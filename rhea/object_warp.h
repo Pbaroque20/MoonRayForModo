@@ -1133,6 +1133,11 @@ public:
         // line's width (pixels; 0: one pixel a 1100 of width, one at least; it was MoonLightIPR's two, and the user found
         // the lines too thick, 2026-11-28); lineColour: the ink (black).
         bool draft = false;
+        // The coarse first picture not shown where the store knows this share of it or more (the coarse nodes on a surface
+        // or the environment, known with half confidence at least): the fine picture follows at once there, and the coarse
+        // one only flashed (the user, 2026-11-28: "it always goes coarse for a split second even though the scene is
+        // learned"). 0: always shown, as before.
+        double skipCoarseKnown = 0.9;
         int lineSamples = 1;
         double lineApart = 0, lineCrease = 0.82, linePlane = 0.03;
         float lineColour[3] = {0, 0, 0};
@@ -1148,6 +1153,7 @@ public:
     // The rays given the first look (the store empty: the material's colour lit from the camera, or the environment's grey):
     // the store knew 1 - unknown - firstLooks of the view (rhea_cache.h's measure of a store taken back).
     double firstLooks = 0;
+    bool coarseSkipped = false;  // the last view's coarse picture not shown (op.skipCoarseKnown)
     // Where the time went (seconds): the coarse grid's rays, its picture (sampled, blurred, written), the rings' grid rays,
     // their pictures (the edges' own rays among them), FXAA, and the stages shown (stage(): the session's part).
     double coarseRaySeconds = 0, coarsePictureSeconds = 0, ringRaySeconds = 0, ringPictureSeconds = 0, fxaaSeconds = 0, stageSeconds = 0;
@@ -1621,7 +1627,15 @@ public:
             cardLooked = lookedOnCard.load();
             seconds = since(began);
         };
-        if (!showStage()) {
+        // A view the store knows: no coarse picture (op.skipCoarseKnown), the fine one shown as the first.
+        size_t seenNodes = 0, knownNodes = 0;
+        for (const Node& o : coarse.nodes) {
+            if (o.kind != 1 && o.kind != 2) continue;
+            ++seenNodes;
+            if (o.known && !o.fill && o.conf >= 0.5f) ++knownNodes;
+        }
+        coarseSkipped = op.skipCoarseKnown > 0 && seenNodes > 0 && double(knownNodes) >= op.skipCoarseKnown * double(seenNodes);
+        if (!coarseSkipped && !showStage()) {
             finish();
             return true;
         }

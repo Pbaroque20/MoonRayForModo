@@ -4336,6 +4336,8 @@ int session(const Args& args, const fs::path& directory) {
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_CREASE")) rheaDraftCrease = std::clamp(std::atof(v), 0.0, 1.0);
                     // The lines' width in pixels (0: one a 1100 pixels of the view's width).
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_WIDTH")) rheaView.objectWarp.op.lineApart = std::clamp(std::atof(v), 0.0, 8.0);
+                    // The coarse first picture left out of a view the store knows this share of (object_warp.h; 0: always shown).
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_SKIP_COARSE")) rheaView.objectWarp.op.skipCoarseKnown = std::clamp(std::atof(v), 0.0, 1.0);
                     // XPU2's samples in Rhea Draft: 0 the picture stays drawn (they teach the store, its colours redrawn),
                     // 1 XPU2's picture fades in as it converges (progressive).
                     rheaDraftXpu2 = envOn("XPU2_SESSION_RHEA_DRAFT_XPU2", false);
