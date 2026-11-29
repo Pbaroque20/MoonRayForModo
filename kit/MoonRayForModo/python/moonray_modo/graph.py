@@ -241,7 +241,7 @@ def layer_over(layer,effect,solid,current,node,rgb,material=None,glass=False,abs
             mask=node('ModoTextureMap',{'background':rgb(layer.get('alpha1',1)),'foreground':rgb(layer.get('alpha2',1)),'opacity':foreground})
         foreground=node('ModoTextureMap',{'background':rgb(layer['color1']),'foreground':rgb(layer['color2']),'opacity':foreground})
     else:
-        prepared = textures.prepare(layer['path'],layer.get('srgb',False),color_space=layer.get('color_space',''))
+        prepared = textures.prepare(layer['path'],layer.get('srgb',False),color_space=layer.get('color_space',''),native8=True)
         tile_modes = {'repeat':0, 'edge':1, 'mirror':2, 'reset':3}
         tile_u = layer.get('tile_u', 'repeat' if layer.get('repeat',True) else 'edge')
         tile_v = layer.get('tile_v', tile_u)
@@ -259,14 +259,15 @@ def layer_over(layer,effect,solid,current,node,rgb,material=None,glass=False,abs
             if 'reset' in (tile_u,tile_v):
                 coverage = node('ModoTextureMap',dict(wrapping,mode='6'))
             coordinates = node('ModoTextureMap',dict(wrapping,mode='5'))
-        attributes = {'texture':string(prepared),'gamma':'0',
+        # An 8-bit sRGB image kept 8-bit is turned linear by MoonRay as it reads it (textures.native_gamma).
+        attributes = {'texture':string(prepared),'gamma':textures.native_gamma(prepared),
             'wrap_around':'false' if wrapped else 'true',
             'scale':vector([1,1] if coordinates else layer.get('scale',[1,1]),'Vec2')}
         if coordinates:
             attributes.update(texture_coordinates='2', input_texture_coordinates=coordinates)
         alpha = node('ImageMap',dict(attributes,alpha_only='true'))
         if layer.get('procedural_alpha'):
-            mask=node('ImageMap',dict(attributes,texture=string(textures.prepare(layer['procedural_alpha'],False,color_space='raw'))))
+            mask=node('ImageMap',dict(attributes,gamma='0',texture=string(textures.prepare(layer['procedural_alpha'],False,color_space='raw'))))
         source_channel = layer.get('image_channel','use' if layer.get('use_alpha') else 'ignore')
         if source_channel not in ('use','ignore','only','red','green','blue'):
             raise ValueError('Unsupported image channel: '+str(source_channel))

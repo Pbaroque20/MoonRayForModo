@@ -2247,19 +2247,17 @@ class Panel(Tools, QtWidgets.QWidget):
                 self.preview.clear();self.image_info.setText('');self._whole=None;self._part=None
                 self.renderer.buffers.forget()
         if self._draft_engine:
-            # A draft is drawn twice. First quickly and small, 640 pixels wide unless Preferences says otherwise, so
-            # that it is up at once. Then finely: as many pixels as the view has and half as many again, so that
-            # its lines are as clean as a drawing's and stay so when looked at closely. Either is told from the
-            # region rendered among the lines by its size, so neither is ever just the size of the preview.
-            if (getattr(self,'_draft_hasty',False) and not self._following):fine=max(64,min(3200,int(self.preferences.get('draft/width') or 640)))
+            # A draft is drawn at one size, finely: its quick picture (a change, a drag's steps: fewer samples,
+            # _draft_samples above) and its careful one alike. The quick one was small (640 pixels wide, the
+            # Preferences' Draft width) and its outlines came out blocky before the fine ones replaced them (the user,
+            # 2026-11-29: "remove draft mode's early blocky/low rez outlines and just keep the hi-rez outline").
             # Twice as many pixels across as the picture has in the view: clean lines, and clean still when looked at
             # closely, and no more than that, since every pixel drawn is one to hand over and show. The picture is
             # fitted into the view, so an upright one is narrower there than the view is: sized by the view's
             # width alone it came out several times too tall.
-            else:
-                scale=self.preview.devicePixelRatioF()
-                across=min(self.preview.width()*scale,self.preview.height()*scale*width/max(1,height))
-                fine=min(3200,max(640,int(2*across)))
+            scale=self.preview.devicePixelRatioF()
+            across=min(self.preview.width()*scale,self.preview.height()*scale*width/max(1,height))
+            fine=min(3200,max(640,int(2*across)))
             # And never more pixels than MoonLightIPR hands over at one go (DRAFT_MOST): asked for more, it handed
             # over nothing and the window waited on it for good.
             fine=max(64,min(fine,int((DRAFT_MOST*width/max(1,height))**.5)))

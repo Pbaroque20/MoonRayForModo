@@ -396,6 +396,13 @@ def displaced_hard_edges():
     return _switch('displaced_hard_edges', 'MOONRAY_MODO_DISPLACED_HARD_EDGES')
 
 
+def eight_bit_textures():
+    """Whether an 8-bit sRGB image is kept 8-bit for MoonRay, linearized as MoonRay reads it (its Image Map's gamma), as
+    MoonRay itself takes 8-bit textures (textures.native_gamma), in a quarter of the memory. Off: made 32-bit float and
+    linearized beforehand, as before. XPU2 follows it; MoonLightIPR makes its own images."""
+    return _switch('eight_bit_textures', 'MOONRAY_MODO_EIGHT_BIT_TEXTURES')
+
+
 def dso_search():
     """Whether MoonRay, looking along PATH for moonray.exe as it starts (tools/port_dso_search.py), passes over entries
     that are files or cannot be read, and stops at the first folder holding it. MoonRay's own goes through all of PATH,
@@ -716,8 +723,9 @@ def xpu2_environment(runtime):
             'XPU2_SESSION_CHAIN': '1' if xpu2_chain() else '0',
             # XPU2 RT's engine: Rhea's frames where the scene lets them (rhea/rhea_realtime.h), else XPU2's.
             'XPU2_SESSION_RT_ENGINE': xpu2_rt_engine(),
-            # Rhea's own outlines (Preferences: Rhea outlines): its lines over its picture, XPU2's picture fading in over both.
-            'XPU2_SESSION_RHEA_DRAFT': '1' if xpu2_rhea_outlines() else '0', 'XPU2_SESSION_RHEA_DRAFT_XPU2': '1',
+            # Rhea's own outlines (Preferences: Rhea outlines) are told as each frame begins (persistent.write_outlines,
+            # draft.txt), so ticking them shows at once; XPU2's picture fades in over Rhea's either way.
+            'XPU2_SESSION_RHEA_DRAFT': '0', 'XPU2_SESSION_RHEA_DRAFT_XPU2': '1',
             # Rhea's radiance cache (rhea/rhea_cache.h): in memory or on disk, in the Cache folder's Rhea folder.
             'XPU2_SESSION_RHEA_CACHE': xpu2_rhea_cache(),
             'XPU2_SESSION_RHEA_CACHE_FOLDER': str(__import__('moonray_modo.cache_folder', fromlist=['rhea_folder']).rhea_folder()),

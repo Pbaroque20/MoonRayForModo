@@ -30,6 +30,11 @@ if os.environ.get('PROBE_NO_CRYPTO'):
     _crypto.enabled = lambda scene: False
     _crypto.multiple = lambda scene: False
     result['cryptomatte'] = 'left out'
+if os.environ.get('PROBE_FLOAT_TEXTURES'):
+    # Every image made 32-bit float, as before the Source Override "8-bit textures kept 8-bit" (a comparison's other side).
+    import moonray_modo.native as _native
+    _native.eight_bit_textures = lambda: False
+    result['textures'] = 'float'
 try:
     lx.eval('@{kit_MoonRayForModo:scripts/export_moonray.py} "%s" "%s" format=%s "report=%s"' % (os.environ['PROBE_SCENE'], target, kind, said))
 except Exception:

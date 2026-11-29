@@ -10,6 +10,18 @@ from . import native
 from .scene_delta import difference
 
 
+def write_outlines(root):
+    """Rhea's outlines (Preferences: Rhea outlines) for XPU2 RT, read by its session in folder root as each frame begins
+    (draft.txt): a change shows at the next picture, not only once the scene is opened again (it was a setting XPU2
+    started with). Nothing where there is no folder yet."""
+    if root is None:
+        return
+    try:
+        staged=Path(root)/'draft.tmp';staged.write_text('on' if native.xpu2_rhea_outlines() else 'off',encoding='ascii')
+        staged.replace(Path(root)/'draft.txt')
+    except (OSError,AttributeError,TypeError):pass
+
+
 def supported(runtime):
     try:
         metadata=json.loads((Path(runtime)/'modo-session.json').read_text(encoding='utf-8'))
@@ -182,6 +194,7 @@ class Session(QtCore.QObject):
         try:
             staged=self.root/'important.tmp';staged.write_text('1' if important else '0',encoding='ascii');staged.replace(self.root/'important.txt')
         except (OSError,AttributeError):pass
+        write_outlines(getattr(self,'root',None))
         request=dict(text=text,runtime=Path(runtime),threads=threads,mode=mode,id=generation,bucket_size=bucket_size,prepared=prepared,
                      again=(prepared or {}).get('again'),moonray_mode=moonray_mode,drag=bool(drag))
         # A change of the toon preference is read by MoonRay only as it starts: it starts again.
