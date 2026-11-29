@@ -1,0 +1,439 @@
+"""Soak tests' judge (stage B of every suite, outside Modo): a suite's captured frames rendered by every engine, each
+cell of the grid cropped by the layout tools/soak/grid.py wrote, and judged.
+
+    judge.py <capture folder> --moonray <MoonRay runtime> [--xpu2 <runtime-xpu2>] [--engines moonray,xpu2,moonlightipr]
+             [--fresh] [--timeout 900]
+
+Each frame (each path: form, moonshine, converted) is rendered once by each engine, timed. A frame's meta may carry
+'env' (environment variables for its render: the Source Overrides suite turns a switch off and on so).
+
+The checks, per cell (or per frame for whole-picture frames):
+  - renders:  finite and not black;
+  - toggle:   the cell on frame 2 differs from frame 1 (the property took effect): the mean of 8x8 tile luminance
+              differences at least RESPOND of the cell's mean;
+  - series:   each cell of a series differs from the one before it (a value that changes nothing is redundant);
+  - frame:    a whole-picture frame against the frame it names: 'differs' (picture or render time: a value that changes
+              neither is redundant), 'same' (the picture within SAME: a switch off renders as MoonRay itself), 'faster'
+              or 'slower' (render time, by TIME);
+  - agrees:   with MoonRay's same cell (XPU2, MoonLightIPR): brightness within LIMITS, most tiles within tolerance;
+  - one way:  the cell through each path within ONE_WAY of the form's.
+A cell's own errors in stage A are failures too. Any failure: NOT SHIPPABLE. Writes <capture>/judged/report.json and
+index.html: a section per frame, its picture with each cell outlined green or red, and a table of every failure."""
+import argparse
+import html
+import json
+import math
+import os
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'kit/MoonRayForModo/python'), str(ROOT / 'xpu2/interactive')]
+TILE = 8
+RESPOND = 0.02
+SAME = 0.01
+TIME = 0.10
+ONE_WAY = 0.10
+LIMITS = {'xpu2': (0.10, 0.80, 0.15), 'moonlightipr': (0.20, 0.60, 0.25)}  # brightness, tile share, tile tolerance
+
+
+# -- images ---------------------------------------------------------------------------------------------------------
+def read_pfm(path):
+    data = Path(path).read_bytes()
+    parts = data.split(b'\n', 3)
+    w, h = map(int, parts[1].split())
+    n = w * h * 3
+    values = struct.unpack(('<' if float(parts[2]) < 0 else '>') + '%df' % n, parts[3][:n * 4])
+    # PFM rows run bottom to top: turned so row 0 is the top, as the layout's rectangles are.
+    rows = [values[(h - 1 - y) * w * 3:(h - y) * w * 3] for y in range(h)]
+    return w, h, [x for row in rows for x in row]
+
+
+def to_pfm(moonray, exr, pfm):
+    """The EXR's RGB as a PFM, and its alpha (where it has one) as <pfm>_alpha.pfm, grey in RGB."""
+    from moonray_modo import native
+    r = subprocess.run([str(moonray / 'oiiotool.exe'), str(exr), '--ch', 'R,G,B', '-d', 'float', '-o', str(pfm)],
+                       env=native.environment(moonray), capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    if r.returncode:
+        raise RuntimeError('oiiotool: ' + (r.stderr or r.stdout)[-400:])
+    alpha = pfm.with_name(pfm.stem + '_alpha.pfm')
+    subprocess.run([str(moonray / 'oiiotool.exe'), str(exr), '--ch', 'A,A,A', '-d', 'float', '-o', str(alpha)],
+                   env=native.environment(moonray), capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def crop_tiles(image, rect):
+    """Mean luminance of TILE x TILE tiles within rect (the whole picture with rect None)."""
+    w, h, v = image
+    x0, y0, x1, y1 = rect or (0, 0, w, h)
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+    out = []
+    for ty in range(y0, y1 - TILE + 1, TILE):
+        for tx in range(x0, x1 - TILE + 1, TILE):
+            s = 0.0
+            for y in range(ty, ty + TILE):
+                row = y * w * 3
+                for x in range(tx, tx + TILE):
+                    i = row + x * 3
+                    s += .2126 * v[i] + .7152 * v[i + 1] + .0722 * v[i + 2]
+            out.append(s / (TILE * TILE))
+    return out
+
+
+def mean(values):
+    return sum(values) / max(1, len(values))
+
+
+def change(a, b):
+    return mean([abs(x - y) for x, y in zip(a, b)]) / max(1e-6, max(mean(a), mean(b)))
+
+
+# -- engines --------------------------------------------------------------------------------------------------------
+def fresh_enough(result, source, args):
+    return result.is_file() and not args.fresh and result.stat().st_mtime > source.stat().st_mtime
+
+
+def render_moonray(stem, args, env_extra):
+    from moonray_modo import native
+    exr, pfm = stem.with_name(stem.name + '_moonray.exr'), stem.with_name(stem.name + '_moonray.pfm')
+    source = stem.with_suffix('.rdla')
+    if fresh_enough(pfm, source, args) and stem.with_name(stem.name + '_moonray.time').is_file():
+        return pfm, float(stem.with_name(stem.name + '_moonray.time').read_text())
+    env = dict(native.environment(args.moonray), **env_extra)
+    began = time.time()
+    r = subprocess.run([str(args.moonray / 'moonray.exe')] + native.arguments(source, exr, 0, 'auto'), env=env, cwd=str(stem.parent),
+                       capture_output=True, text=True, timeout=args.timeout, creationflags=subprocess.CREATE_NO_WINDOW)
+    took = time.time() - began
+    if r.returncode or not exr.is_file():
+        raise RuntimeError('moonray.exe failed: ' + (r.stdout + r.stderr)[-600:])
+    to_pfm(args.moonray, exr, pfm)
+    stem.with_name(stem.name + '_moonray.time').write_text('%.3f' % took)
+    return pfm, took
+
+
+def render_xpu2(stem, args, env_extra):
+    exr, pfm = stem.with_name(stem.name + '_xpu2.exr'), stem.with_name(stem.name + '_xpu2.pfm')
+    source = stem.with_suffix('.rdla')
+    if fresh_enough(pfm, source, args) and stem.with_name(stem.name + '_xpu2.time').is_file():
+        return pfm, float(stem.with_name(stem.name + '_xpu2.time').read_text())
+    env = dict(os.environ, RDL2_DSO_PATH=str(args.xpu2), PATH=os.pathsep.join([str(args.xpu2), str(args.moonray), os.environ.get('PATH', '')]),
+               **env_extra)
+    # The captured scene's outputs name the MoonRay picture: XPU2 renders a copy whose outputs are its own.
+    own = stem.with_name(stem.name + '_xpu2.rdla')
+    own.write_text(source.read_text(encoding='utf-8').replace('_moonray.exr', '_xpu2.exr'), encoding='utf-8')
+    began = time.time()
+    r = subprocess.run([str(args.xpu2 / 'moonray_xpu2.exe'), 'render', '-in', str(own), '-out', str(exr)], env=env, cwd=str(stem.parent),
+                       capture_output=True, text=True, timeout=args.timeout, creationflags=subprocess.CREATE_NO_WINDOW)
+    took = time.time() - began
+    if r.returncode or not exr.is_file():
+        raise RuntimeError('moonray_xpu2 render failed: ' + (r.stdout + r.stderr)[-600:])
+    if 'fallback' in (r.stdout + r.stderr).lower():
+        raise RuntimeError('XPU2 fell back to MoonRay: ' + (r.stdout + r.stderr)[-300:])
+    to_pfm(args.moonray, exr, pfm)
+    stem.with_name(stem.name + '_xpu2.time').write_text('%.3f' % took)
+    return pfm, took
+
+
+class MoonLightIPR:
+    """build/moonlightipr's session, given each snapshot as the kit packs it; a session for each set of environment
+    variables (it reads them as it starts)."""
+
+    def __init__(self, folder, runtime, samples):
+        self.folder, self.runtime, self.samples = folder, runtime, samples
+        self.sessions = {}
+
+    def session(self, env_extra):
+        key = tuple(sorted(env_extra.items()))
+        if key not in self.sessions:
+            import check_moonlightipr_session as fixture
+            saved = {k: os.environ.get(k) for k in env_extra}
+            os.environ.update(env_extra)
+            try:
+                s = fixture.Session(self.folder)
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+            s.runtime = self.runtime
+            self.sessions[key] = s
+        return self.sessions[key]
+
+    def render(self, stem, args, env_extra):
+        from moonray_modo import moonlightipr_scene
+        pfm = stem.with_name(stem.name + '_moonlightipr.pfm')
+        source = stem.with_suffix('.json')
+        timing = stem.with_name(stem.name + '_moonlightipr.time')
+        if fresh_enough(pfm, source, args) and timing.is_file():
+            return pfm, float(timing.read_text())
+        s = self.session(env_extra)
+        scene = json.loads(source.read_text(encoding='utf-8'))
+        w, h = args.size
+        # The fixture keeps only frames of its own size (WIDTH, HEIGHT): the grid's.
+        import check_moonlightipr_session as fixture
+        fixture.WIDTH, fixture.HEIGHT = w, h
+        began = time.time()
+        # The kit's own side of a switch (native._switch outside Modo reads the environment) while the scene is packed.
+        saved = {k: os.environ.get(k) for k in env_extra}
+        os.environ.update(env_extra)
+        try:
+            payload, keys, _ = moonlightipr_scene.pack(scene, w, h, 0.0, s.known, self.samples, denoise=False, runtime=s.runtime)
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        s.send(payload)
+        result = s.wait()
+        took = time.time() - began
+        if result['event'] != 'DONE':
+            raise RuntimeError('MoonLightIPR did not finish the scene')
+        s.known = keys
+        # The session's frames arrive bottom row first, as a PFM holds them (check_moonlightipr_session.py).
+        pfm.write_bytes(('PF\n%d %d\n-1.0\n' % (w, h)).encode() + result['pixels'])
+        timing.write_text('%.3f' % took)
+        return pfm, took
+
+    def close(self):
+        for s in self.sessions.values():
+            try:
+                s.process.stdin.write(b'quit\n')
+                s.process.stdin.flush()
+                s.process.wait(timeout=10)
+            except Exception:  # noqa: BLE001
+                pass
+            if s.process.poll() is None:
+                s.process.kill()
+
+
+def thumbnail(pfm, png, cells=None, fails=()):
+    """The picture as a PNG with each cell outlined: green judged well, red failed."""
+    import validate
+    w, h, v = read_pfm(pfm)
+    v = list(v)
+    for c in cells or ():
+        if not c.get('rect'):
+            continue
+        x0, y0, x1, y1 = c['rect']
+        colour = (1.0, 0.0, 0.0) if c['name'] in fails else (0.0, 0.8, 0.0)
+        for x in range(max(0, x0), min(w, x1)):
+            for y in (max(0, y0), min(h - 1, y1 - 1)):
+                v[(y * w + x) * 3:(y * w + x) * 3 + 3] = colour
+        for y in range(max(0, y0), min(h, y1)):
+            for x in (max(0, x0), min(w - 1, x1 - 1)):
+                v[(y * w + x) * 3:(y * w + x) * 3 + 3] = colour
+    # validate.preview takes rows bottom first, as a PFM holds them.
+    rows = [v[(h - 1 - y) * w * 3:(h - y) * w * 3] for y in range(h)]
+    validate.preview((w, h, 3, [x for r in rows for x in r]), png)
+
+
+# -- judging --------------------------------------------------------------------------------------------------------
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0], formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    p.add_argument('capture', type=Path)
+    p.add_argument('--moonray', type=Path, required=True)
+    p.add_argument('--xpu2', type=Path)
+    p.add_argument('--engines', default='moonray,xpu2,moonlightipr')
+    p.add_argument('--samples', type=int, default=256, help="MoonLightIPR's samples a pixel")
+    p.add_argument('--timeout', type=float, default=900)
+    p.add_argument('--fresh', action='store_true')
+    a = p.parse_args(argv)
+    a.moonray = a.moonray.resolve()
+    engines = [e for e in a.engines.split(',') if e]
+    if 'xpu2' in engines and not a.xpu2:
+        p.error('--xpu2 is needed for the xpu2 engine')
+    if a.xpu2:
+        a.xpu2 = a.xpu2.resolve()
+    os.environ['MOONRAY_MODO_RUNTIME'] = str(a.moonray)
+    layout = json.loads((a.capture / 'layout.json').read_text(encoding='utf-8'))
+    a.size = tuple(layout.get('resolution') or (640, 480))
+    frames = {int(k): v for k, v in layout['frames'].items()}
+    cells = layout['cells']
+    paths = layout.get('paths') or ['form']
+    out = a.capture / 'judged'
+    out.mkdir(exist_ok=True)
+    mlipr = MoonLightIPR(out, a.moonray, a.samples) if 'moonlightipr' in engines else None
+    images, alphas, times, fails, notes = {}, {}, {}, [], []
+    began = time.time()
+
+    def fail(where, why):
+        fails.append({'where': where, 'why': why})
+
+    try:
+        path_env = layout.get('path_env') or {}
+        for f in sorted(frames):
+            frame_env = {k: str(v) for k, v in (frames[f].get('meta') or {}).get('env', {}).items()}
+            for path in paths:
+                env_extra = dict(frame_env, **{k: str(v) for k, v in (path_env.get(path) or {}).items()})
+                stem = a.capture / ('frame_%d__%s' % (f, path))
+                if not stem.with_suffix('.rdla').is_file():
+                    continue
+                for engine in engines:
+                    if (frames[f].get('meta') or {}).get('engines') and engine not in frames[f]['meta']['engines']:
+                        continue  # a frame for some engines only (a setting another engine does not have)
+                    try:
+                        render = {'moonray': render_moonray, 'xpu2': render_xpu2}.get(engine) or mlipr.render
+                        pfm, took = render(stem, a, env_extra)
+                        images[(f, path, engine)] = read_pfm(pfm)
+                        alpha = pfm.with_name(pfm.stem + '_alpha.pfm')
+                        if alpha.is_file():
+                            alphas[(f, path, engine)] = read_pfm(alpha)
+                        times[(f, path, engine)] = took
+                    except Exception as e:  # noqa: BLE001
+                        fail('frame %d %s %s' % (f, path, engine), 'did not render: %s' % str(e)[-300:])
+                    print('frame %-3d %-10s %-13s %s' % (f, path, engine, '%.1f s' % times[(f, path, engine)]
+                                                          if (f, path, engine) in times else 'FAILED'), flush=True)
+        per_cell = {}
+        for c in cells:
+            for e in c.get('errors') or []:
+                fail(c['name'], 'stage A: ' + e[-300:])
+        for (f, path, engine), image in images.items():
+            for c in cells:
+                if f not in c['frames']:
+                    continue
+                t = crop_tiles(image, c['rect'])
+                per_cell[(c['name'], f, path, engine)] = t
+                if not all(math.isfinite(x) for x in t) or mean(t) <= 1e-4:
+                    fail('%s frame %d %s %s' % (c['name'], f, path, engine), 'black or not finite')
+        for c in cells:
+            for path in paths:
+                for engine in engines:
+                    if c['meta'].get('engines') and engine not in c['meta']['engines']:
+                        continue  # a cell judged in some engines only (an override another engine does not have)
+                    where = '%s %s %s' % (c['name'], path, engine)
+                    if c['check'] == 'same':
+                        off, on = per_cell.get((c['name'], 1, path, engine)), per_cell.get((c['name'], 2, path, engine))
+                        if off and on:
+                            d = change(off, on)
+                            notes.append({'where': where, 'change': round(d, 4)})
+                            if d > SAME:
+                                fail(where, 'should not change: %.1f%% change from frame 1 to frame 2' % (100 * d))
+                    if c['check'] == 'alpha_toggle':
+                        x, y = alphas.get((1, path, engine)), alphas.get((2, path, engine))
+                        if x and y:
+                            d = change(crop_tiles(x, c['rect']), crop_tiles(y, c['rect']))
+                            notes.append({'where': where + ' alpha', 'change': round(d, 4)})
+                            if d < RESPOND:
+                                fail(where, "alpha ignores the value: %.1f%% change" % (100 * d))
+                        else:
+                            fail(where, 'no alpha written')
+                    if c['check'] == 'toggle':
+                        off, on = per_cell.get((c['name'], 1, path, engine)), per_cell.get((c['name'], 2, path, engine))
+                        if off and on:
+                            d = change(off, on)
+                            notes.append({'where': where, 'change': round(d, 4)})
+                            if d < RESPOND:
+                                fail(where, 'ignores the value: %.1f%% change from off to on' % (100 * d))
+                    if c['check'] == 'against':
+                        # A cell against another in the same frame (meta 'against'): a graph that is not keyable.
+                        other = c['meta'].get('against')
+                        for f in c['frames']:
+                            x, y = per_cell.get((c['name'], f, path, engine)), per_cell.get((other, f, path, engine))
+                            if x and y:
+                                d = change(x, y)
+                                notes.append({'where': where, 'change': round(d, 4)})
+                                if d < RESPOND:
+                                    fail(where, 'ignores the value: %.1f%% change from %s' % (100 * d, other))
+                    # Agreement with MoonRay, each frame the cell is on.
+                    if engine != 'moonray':
+                        for f in c['frames']:
+                            mine, ref = per_cell.get((c['name'], f, path, engine)), per_cell.get((c['name'], f, path, 'moonray'))
+                            if not mine or not ref:
+                                continue
+                            lim = LIMITS[engine]
+                            ratio = mean(mine) / max(1e-6, mean(ref))
+                            lit = [(x, y) for x, y in zip(mine, ref) if y > 1e-3]
+                            share = sum(1 for x, y in lit if abs(x / y - 1) <= lim[2]) / max(1, len(lit))
+                            if abs(ratio - 1) > lim[0] or share < lim[1]:
+                                fail(where + ' frame %d' % f, 'differs from MoonRay: brightness %.2f, %d%% of tiles within %d%%' % (
+                                    ratio, 100 * share, 100 * lim[2]))
+                    if path != 'form':
+                        for f in c['frames']:
+                            mine, form = per_cell.get((c['name'], f, path, engine)), per_cell.get((c['name'], f, 'form', engine))
+                            if mine and form and abs(mean(mine) / max(1e-6, mean(form)) - 1) > ONE_WAY:
+                                fail(where + ' frame %d' % f, 'differs from the form: brightness %.2f' % (mean(mine) / max(1e-6, mean(form))))
+        # Series: each value against the one before it.
+        series = {}
+        for c in cells:
+            if c['check'] == 'series':
+                series.setdefault(c['meta'].get('series'), []).append(c)
+        for name, members in series.items():
+            members.sort(key=lambda c: c['meta'].get('order', 0))
+            for path in paths:
+                for engine in engines:
+                    for before, after in zip(members, members[1:]):
+                        fb, fa = before['frames'][0], after['frames'][0]
+                        x, y = per_cell.get((before['name'], fb, path, engine)), per_cell.get((after['name'], fa, path, engine))
+                        if x and y:
+                            d = change(x, y)
+                            notes.append({'where': '%s %s %s' % (after['name'], path, engine), 'change': round(d, 4)})
+                            if d < RESPOND:
+                                fail('%s %s %s' % (after['name'], path, engine), 'redundant: %.1f%% change from %s' % (100 * d, before['meta'].get('value')))
+        # Whole-picture frames against the frame they name.
+        for f, spec in frames.items():
+            against = spec.get('against')
+            if against is None:
+                continue
+            for path in paths:
+                for engine in engines:
+                    x, y = images.get((f, path, engine)), images.get((int(against), path, engine))
+                    if not x or not y:
+                        continue
+                    d = change(crop_tiles(x, None), crop_tiles(y, None))
+                    tx, ty = times[(f, path, engine)], times[(int(against), path, engine)]
+                    dt = (tx - ty) / max(1e-3, ty)
+                    where = 'frame %d (%s) %s %s' % (f, spec.get('label'), path, engine)
+                    notes.append({'where': where, 'change': round(d, 4), 'time': round(dt, 3)})
+                    judge = spec.get('judge', 'differs')
+                    if judge == 'differs' and d < RESPOND and abs(dt) < TIME:
+                        fail(where, 'redundant: %.1f%% picture change and %+.0f%% time against frame %s' % (100 * d, 100 * dt, against))
+                    elif judge == 'same' and d > SAME:
+                        fail(where, 'should match frame %s: %.1f%% change' % (against, 100 * d))
+                    elif judge == 'faster' and dt > -TIME:
+                        fail(where, 'not faster than frame %s: %+.0f%%' % (against, 100 * dt))
+                    elif judge == 'slower' and dt < TIME:
+                        fail(where, 'not slower than frame %s: %+.0f%%' % (against, 100 * dt))
+        # Pictures.
+        failed_cells = {x['where'].split(' ')[0] for x in fails}
+        for (f, path, engine) in images:
+            pfm = a.capture / ('frame_%d__%s_%s.pfm' % (f, path, engine))
+            if pfm.is_file():
+                thumbnail(pfm, out / ('frame_%d__%s__%s.png' % (f, path, engine)), [c for c in cells if f in c['frames']], failed_cells)
+    finally:
+        if mlipr:
+            mlipr.close()
+    verdict = 'SHIPPABLE' if not fails else 'NOT SHIPPABLE'
+    summary = {'suite': layout.get('suite'), 'verdict': verdict, 'failures': len(fails), 'cells': len(cells), 'frames': len(frames),
+               'engines': engines, 'seconds': round(time.time() - began),
+               'times': {'%d|%s|%s' % k: round(v, 2) for k, v in times.items()}}
+    (out / 'report.json').write_text(json.dumps({'summary': summary, 'failures': fails, 'notes': notes}, indent=1), encoding='utf-8')
+    page(out, layout, frames, paths, engines, summary, fails, images)
+    print('%s %s: %d failures (%d s). Report: %s' % (layout.get('suite'), verdict, len(fails), summary['seconds'], out / 'index.html'))
+    return 0 if not fails else 1
+
+
+def page(out, layout, frames, paths, engines, summary, fails, images):
+    sections = []
+    for f in sorted(frames):
+        pics = ''.join('<figure><img src="frame_%d__%s__%s.png" alt=""><figcaption>%s, %s, %s s</figcaption></figure>' % (
+            f, p, e, p, e, summary['times'].get('%d|%s|%s' % (f, p, e), '?')) for p in paths for e in engines if (f, p, e) in images)
+        names = ', '.join(c['name'] for c in layout['cells'] if f in c['frames'])
+        sections.append('<h2>Frame %d: %s</h2><p class="cells">%s</p><div class="row">%s</div>' % (
+            f, html.escape(frames[f].get('label', '')), html.escape(names), pics))
+    rows = ''.join('<tr><td>%s</td><td>%s</td></tr>' % (html.escape(x['where']), html.escape(x['why'])) for x in fails)
+    (out / 'index.html').write_text(
+        '<!doctype html><meta charset="utf-8"><title>Soak: %s</title><style>body{font:13px system-ui;margin:20px}'
+        'img{max-width:640px;display:block}figure{margin:0 12px 12px 0}.row{display:flex;flex-wrap:wrap}'
+        'table{border-collapse:collapse}td{border:1px solid #ccc;padding:4px}.verdict{font-size:20px;font-weight:bold}'
+        '.cells{color:#555;font-size:11px}</style><p class="verdict">%s: %s</p><p>%d failures; %d cells; %d frames; engines %s; %d s</p>'
+        '<table>%s</table>%s' % (html.escape(str(layout.get('suite'))), html.escape(str(layout.get('suite'))), summary['verdict'],
+                                 summary['failures'], summary['cells'], summary['frames'], ', '.join(engines), summary['seconds'], rows,
+                                 ''.join(sections)), encoding='utf-8')
+
+
+if __name__ == '__main__':
+    sys.exit(main())
