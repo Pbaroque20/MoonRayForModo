@@ -101,6 +101,9 @@ struct RealtimeOptions {
     // beside the light reflected toward the view that saw it (learning traces each pixel's first hit and its mirror ray),
     // and a new view's specular light is made again from what is reflected toward it. Needs the /rhea_diffuse output.
     bool specular = false;
+    // The reflectance learned (each learned pixel's reflection) whether or not a new view's specular light is made again
+    // (specular). Off: Rhea Draft's vector look needs only the diffuse light the cells keep anyway.
+    bool learnSpecular = false;
     double specMax = 1.5, specShare = 0.3, specBlur = 0.15;
     bool specTrace = false;
     // Edges by object and crease (DESIGN.md 38): ObjectWarp::Options::objectEdges, and cells of one object each
@@ -1232,7 +1235,7 @@ public:
         outs.aov = &film.aov, outs.stride = stride, outs.albedo = o.albedo, outs.emission = o.emission, outs.diffuse = o.diffuse;
         outs.coarser = coarser;
         // Each learned pixel's own first hit (the chief ray's): its object, and the light reflected toward it now.
-        const bool wantSpecular = op.specular && o.diffuse >= 0 && o.albedo >= 0;
+        const bool wantSpecular = (op.specular || op.learnSpecular) && o.diffuse >= 0 && o.albedo >= 0;
         if (scene && scene->plan && (wantSpecular || op.storeObjects)) {
             const auto traced = std::chrono::steady_clock::now();
             learnExtra.assign(n, ObjectStore::PixelExtra{});
