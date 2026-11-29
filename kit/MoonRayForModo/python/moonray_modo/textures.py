@@ -61,8 +61,65 @@ def color_rule(source):
     key=str(asset_path(source)).casefold()
     return next((r["space"] for r in _policy.get().get("rules",[]) if str(asset_path(r["path"])).casefold()==key),"")
 
-def prepare(source,srgb=False,mipmaps=True,color_space="",light=False):
-    return register(_prepare(source,srgb,mipmaps,color_space,light))
+def prepare(source,srgb=False,mipmaps=True,color_space="",light=False,native8=False):
+    """The texture MoonRay reads made from an image. native8: the caller writes the Image Map's gamma from the result
+    (native_gamma), so an 8-bit sRGB image may be kept 8-bit (eight_bit_textures)."""
+    return register(_prepare(source,srgb,mipmaps,color_space,light,native8))
+
+
+# MoonRay's own way with 8-bit images (the Source Override native.eight_bit_textures, on by default; the user,
+# 2026-11-28): an 8-bit sRGB image kept 8-bit (maketx -d uint8, no colour conversion), and MoonRay's Image Map told to
+# linearize it as it reads it (gamma on: a power of 2.2 on its RGB, ImageMap.json), as XPU2 does too
+# (map_admission.h, eightBit). A quarter of the memory and of the reading of the 32-bit float the kit made of every image
+# (a tester's Enterprise: 520 4K tiles, MoonRay's texture cache thrashing, 98% of its time in texturing). Such a
+# texture's name says so ('.srgb8'), and native_gamma reads it. MoonLightIPR makes its own images from the sources.
+SRGB8 = '.srgb8'
+_EIGHT_BIT = {}
+
+
+def native_gamma(prepared):
+    """The Image Map gamma for a texture prepare made: '1' (on) for one kept 8-bit sRGB, '0' otherwise."""
+    return '1' if SRGB8 in str(prepared) else '0'
+
+
+def eight_bit(source):
+    """Whether an image file holds 8 bits a channel (JPEG always; other formats as oiiotool reads them); False where
+    it cannot be told."""
+    source = Path(source)
+    suffix = source.suffix.lower()
+    if suffix in ('.jpg', '.jpeg'):
+        return True
+    if suffix in ('.exr', '.hdr', '.pfm', '.tx', '.dds'):
+        return False
+    try:
+        stat = source.stat()
+    except OSError:
+        return False
+    key = (str(source), stat.st_size, stat.st_mtime_ns)
+    if key in _EIGHT_BIT:
+        return _EIGHT_BIT[key]
+    found = False
+    try:
+        tool = native.tool('oiiotool.exe')
+        result = subprocess.run([str(tool), '--info', str(source)], env=native.environment(tool.parent), stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, timeout=60, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        words = result.stdout.replace(',', ' ').split()
+        found = result.returncode == 0 and 'uint8' in words
+    except (OSError, ValueError, subprocess.SubprocessError):
+        found = False
+    _EIGHT_BIT[key] = found
+    return found
+
+
+def _keeps_eight_bit(source, space, native8, light, mipmaps):
+    if not (native8 and space == 'sRGB' and not light and mipmaps):
+        return False
+    try:
+        if not native.eight_bit_textures():
+            return False
+    except AttributeError:
+        return False
+    return eight_bit(source)
 
 from . import native
 
@@ -192,14 +249,16 @@ def color_conversion(source, srgb=False, color_space=""):
     return space,args,transform_key
 
 
-def _prepare(source, srgb=False, mipmaps=True, color_space="", light=False):
+def _prepare(source, srgb=False, mipmaps=True, color_space="", light=False, native8=False):
     space,colour_args,transform_key=color_conversion(source,srgb,color_space)
     if '<UDIM>' in str(source):
         tiles = source_tiles(source)
         if not tiles:
             raise ValueError('No UDIM tiles found: ' + str(source))
         signature = [(n, str(p), p.stat().st_size, p.stat().st_mtime_ns) for n,p in sorted(tiles.items())]
-        digest = hashlib.sha256(repr((signature,transform_key,mipmaps)).encode()).hexdigest()
+        # A set kept 8-bit only where every tile is (MoonRay's gamma is the Image Map's, for the whole set).
+        keep8 = native8 and all(_keeps_eight_bit(p, space, True, light, mipmaps) for p in tiles.values())
+        digest = hashlib.sha256(repr((signature,transform_key,mipmaps)).encode()).hexdigest() + (SRGB8 if keep8 else '')
         cache = cache_root() / 'Textures' / digest
         cache.mkdir(parents=True, exist_ok=True)
         from . import conversions
@@ -207,7 +266,7 @@ def _prepare(source, srgb=False, mipmaps=True, color_space="", light=False):
             target = cache / ('tile.%d.tx' % tile)
             if not target.is_file():
                 def tile_work(path=path, target=target):
-                    prepared = prepare(path, srgb, mipmaps, space)
+                    prepared = prepare(path, srgb, mipmaps, space, native8=keep8)
                     staged = target.with_name(target.name+'.'+uuid.uuid4().hex+'.tmp')
                     try:
                         shutil.copyfile(prepared, staged)
@@ -222,7 +281,10 @@ def _prepare(source, srgb=False, mipmaps=True, color_space="", light=False):
         # Already a texture made for the renderer, and nothing to change in its colours: it is used as it is.
         return str(source)
     stat = source.stat()
+    keep8 = _keeps_eight_bit(source, space, native8, light, mipmaps)
     key_data = repr((str(source),stat.st_size,stat.st_mtime_ns,transform_key,'v5-monochrome'))
+    if keep8:
+        key_data += '|srgb8'
     if not mipmaps:
         key_data += '|no-mips'
     if light:
@@ -230,7 +292,7 @@ def _prepare(source, srgb=False, mipmaps=True, color_space="", light=False):
     key = hashlib.sha256(key_data.encode('utf-8')).hexdigest()
     cache = cache_root() / 'Textures'
     cache.mkdir(parents=True, exist_ok=True)
-    target = cache / (key + '.tx')
+    target = cache / (key + (SRGB8 if keep8 else '') + '.tx')
     if target.is_file() and target.stat().st_size:
         return str(target)
     # Where the runtime's maketx is (native.tool: the chosen runtime, then the kit's), its folder the runtime it runs in.
@@ -242,10 +304,11 @@ def _prepare(source, srgb=False, mipmaps=True, color_space="", light=False):
     # A grey image (red, green and blue alike throughout) as one channel: renderers read it grey in all three as before, and
     # XPU2 holds a third of it. Not an image that lights the scene (light): MoonRay's lights read its first channel into red
     # alone (Distribution.cc's flip into three channels), and a grey environment lit a tester's scene red.
-    args = [str(converter), '--oiio', '--threads', '2', '-d', 'float', '--unpremult'] + ([] if light else ['--monochrome-detect'])
+    args = [str(converter), '--oiio', '--threads', '2', '-d', 'uint8' if keep8 else 'float', '--unpremult'] + ([] if light else ['--monochrome-detect'])
     if not mipmaps:
         args += ['--nomipmap']
-    args += colour_args
+    # Kept 8-bit: its sRGB values as they are, MoonRay linearizing them as it reads them (native_gamma).
+    args += [] if keep8 else colour_args
     # Inside a scene being written (conversions.together), alongside the scene's other textures.
     from . import conversions
     conversions.run(str(target), convert)

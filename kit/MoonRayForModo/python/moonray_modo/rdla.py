@@ -1355,6 +1355,9 @@ def shared_locals(lines):
 RHEA_OUTPUTS = (('rhea_emission', {'result': 8, 'lpe': 'C[<L.>O]'}),
                 ('rhea_direct', {'result': 8, 'lpe': 'C[DGS][<L.>O]'}),
                 ('rhea_albedo', {'result': 7, 'material_aov': 'albedo'}),
+                # The light reflected diffusely at the first hit, every bounce after (rhea/DESIGN.md 35): the store keeps it
+                # beside each cell, and its highlights' reflectance (the colour less it), for Rhea Draft's vector look.
+                ('rhea_diffuse', {'result': 8, 'lpe': 'CD[DSG]*[<L.>O]'}),
                 ('rhea_depth_min', {'result': 3, 'state_variable': 11, 'math_filter': 2}),
                 ('rhea_depth_max', {'result': 3, 'state_variable': 11, 'math_filter': 3}))
 

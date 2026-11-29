@@ -2809,6 +2809,15 @@ int session(const Args& args, const fs::path& directory) {
         const char* v = std::getenv("XPU2_SESSION_RHEA_CACHE_FADE");
         return v ? std::clamp(std::atof(v), 0.0, 10.0) : 0.4;
     }();
+    // A drag's first picture faded in over the one on screen too (the user, 2026-11-28: "the first pixel image should fade
+    // in quickly when the user starts dragging"), quicker: XPU2_SESSION_RHEA_DRAG_FADE_IN seconds (0: at once, the default; the user tried 0.15 and 0.3 and found the fade "too intrusive"). The
+    // drag's next steps go on with that fade rather than end it.
+    const double rheaDragFadeIn = [] {
+        const char* v = std::getenv("XPU2_SESSION_RHEA_DRAG_FADE_IN");
+        return v ? std::clamp(std::atof(v), 0.0, 10.0) : 0.0;
+    }();
+    double rheaFadeSeconds = rheaCacheFade;  // the fade rheaFadeIn begins: the cache's, or a drag's first step's
+    bool rheaWasDragging = false;            // the last command was a drag's step
     // The GPU's launches out (a stopped frame's, abandoned: RenderOptions::abandonOnCancel) finished, every card's.
     auto drainGpu = [&] {
         if (!gpu) return;
@@ -2921,7 +2930,8 @@ int session(const Args& args, const fs::path& directory) {
     // Rhea Draft (rhea/DESIGN.md 42): on by the environment or by the kit's Draft (draft.txt in the session's folder: "on",
     // and a region's left, top, right and bottom as fractions where one is drawn, or "off"); its line colour, samples a
     // pixel, crease; whether XPU2's picture fades in.
-    bool rheaDraftEnv = false, rheaDraftXpu2 = false, rheaDraftOn = false;
+    bool rheaDraftEnv = false, rheaDraftXpu2 = true, rheaDraftOn = false;
+    double rheaDraftSettle = 1.0;
     float rheaDraftLine[3] = {0, 0, 0};
     int rheaDraftSamples = 2;  // 2 x 2: thin lines (one pixel) drawn smooth, not stepped
     double rheaDraftCrease = 0.82;
@@ -3242,8 +3252,8 @@ int session(const Args& args, const fs::path& directory) {
             std::lock_guard<std::mutex> lock(sharedMutex);
             if (rheaFadeIn) {  // from the picture on screen, at phase one's first picture
                 rheaFadeIn = false;
-                if (shared.begin(key, w, h, rheaCacheFade, sharedMutex))
-                    std::printf("MoonRay XPU2: Rhea: phase one fades in over the picture on screen (%.2f s)\n", rheaCacheFade);
+                if (shared.begin(key, w, h, rheaFadeSeconds, sharedMutex))
+                    std::printf("MoonRay XPU2: Rhea: phase one fades in over the picture on screen (%.2f s)\n", rheaFadeSeconds);
             }
             shared.publish(id, key, w, h, [&](size_t i, float* px) {
                 px[0] = rgb[i * 3];
@@ -3642,11 +3652,17 @@ int session(const Args& args, const fs::path& directory) {
                 // The screen's fade in (FadingShared): begun by this command's phase one where it replaces another picture
                 // (an edit, realtime turned on, the store taken back); a camera move or a drag's step ends one under way.
                 rheaFadeIn = false;
-                if (rheaDragStep || (fresh && (scene.cameraFrom || scene.cameraEdit))) {
+                const bool dragBegins = rheaDragStep && !rheaWasDragging;
+                rheaWasDragging = rheaDragStep;
+                if (dragBegins && rheaWanted && rheaDragFadeIn > 0) {
+                    rheaFadeIn = true, rheaFadeSeconds = rheaDragFadeIn;
+                } else if (rheaDragStep) {
+                    // A drag's later step: its first step's fade goes on (it ends by itself within rheaDragFadeIn).
+                } else if (fresh && (scene.cameraFrom || scene.cameraEdit)) {
                     std::lock_guard<std::mutex> lock(sharedMutex);
                     shared.end();
                 } else if (fresh && rheaWanted && rheaCacheFade > 0) {
-                    rheaFadeIn = true;
+                    rheaFadeIn = true, rheaFadeSeconds = rheaCacheFade;
                 }
                 if (rheaWanted && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_EARLY", true) &&
                     !envOn("XPU2_SESSION_RHEA_PROBES", false) && rheaView.movedSince(*scene.plan) && rhea::unsupported(*scene.plan).empty())
@@ -4336,9 +4352,34 @@ int session(const Args& args, const fs::path& directory) {
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_CREASE")) rheaDraftCrease = std::clamp(std::atof(v), 0.0, 1.0);
                     // The lines' width in pixels (0: one a 1100 pixels of the view's width).
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_WIDTH")) rheaView.objectWarp.op.lineApart = std::clamp(std::atof(v), 0.0, 8.0);
+                    // The lines faded with distance: none at this many times the view's median depth (object_warp.h; 0: no fade).
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_FADE")) rheaView.objectWarp.op.lineFade = std::clamp(std::atof(v), 0.0, 100.0);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_OPACITY")) rheaView.objectWarp.op.lineOpacity = float(std::clamp(std::atof(v), 0.0, 1.0));
+                    // Rhea Draft's vector look (object_warp.h Options::vector): on unless 0; its bands (0 smooth), paper's
+                    // light, and the share over the gradient a highlight shows from.
+                    rheaView.objectWarp.op.vector = envOn("XPU2_SESSION_RHEA_DRAFT_VECTOR", true);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_BANDS")) rheaView.objectWarp.op.vectorBands = std::clamp(std::atoi(v), 0, 16);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_PAPER")) rheaView.objectWarp.op.paper = float(std::clamp(std::atof(v), 0.0, 100.0));
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_HIGHLIGHT")) rheaView.objectWarp.op.highlightFrom = std::clamp(std::atof(v), 0.01, 4.0);
+                    // Its contrast, saturation and the far surfaces' lift toward paper (object_warp.h Options).
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_CONTRAST")) rheaView.objectWarp.op.vectorContrast = std::clamp(std::atof(v), 0.25, 4.0);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_SATURATION")) rheaView.objectWarp.op.vectorSaturation = std::clamp(std::atof(v), 0.0, 3.0);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_LIFT")) rheaView.objectWarp.op.vectorLift = std::clamp(std::atof(v), 0.0, 1.0);
+                    // Its shading and highlights softened: a Gaussian's sigma in fine-grid nodes (0: none).
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_VECTOR_BLUR")) rheaView.objectWarp.op.vectorBlur = std::clamp(std::atof(v), 0.0, 32.0);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_VECTOR_BLUR_CREASE")) rheaView.objectWarp.op.vectorBlurCrease = std::clamp(std::atof(v), -1.0, 1.0);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_VECTOR_GLASS")) rheaView.objectWarp.op.vectorGlass = std::clamp(std::atof(v), 0.0, 4.0);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_VECTOR_FLOOR")) rheaView.objectWarp.op.vectorFloor = std::clamp(std::atof(v), 0.0, 1.0);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_VECTOR_DEBUG")) rheaView.objectWarp.op.vectorDebug = v;
+                    rheaView.op.learnSpecular = envOn("XPU2_SESSION_RHEA_LEARN_SPECULAR", false);
+                    // The coarse first picture left out of a view the store knows this share of (object_warp.h; 0: always shown).
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_SKIP_COARSE")) rheaView.objectWarp.op.skipCoarseKnown = std::clamp(std::atof(v), 0.0, 1.0);
                     // XPU2's samples in Rhea Draft: 0 the picture stays drawn (they teach the store, its colours redrawn),
                     // 1 XPU2's picture fades in as it converges (progressive).
-                    rheaDraftXpu2 = envOn("XPU2_SESSION_RHEA_DRAFT_XPU2", false);
+                    rheaDraftXpu2 = envOn("XPU2_SESSION_RHEA_DRAFT_XPU2", true);
+                    // Rhea Draft at rest: the seconds its vector look takes to give way to the radiance cache's colours, XPU2's
+                    // samples fading in over them (object_warp.h Options::vectorMix; 0: the vector look stays under XPU2).
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_SETTLE")) rheaDraftSettle = std::clamp(std::atof(v), 0.0, 30.0);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SMOOTH_PASSES")) rheaView.op.smoothPasses = std::clamp(std::atoi(v), 0, 6);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SMOOTH_DEPTH")) rheaView.op.smoothDepth = std::max(1e-4, std::atof(v));
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SMOOTH_NORMAL")) rheaView.op.smoothNormal = std::max(0.0, std::atof(v));
@@ -4940,6 +4981,23 @@ int session(const Args& args, const fs::path& directory) {
                     auto lastLearn = Clock::now();
                     size_t learnedPixels = 0;
                     rheaView.learnBegin();
+                    // Rhea Draft's vector look settling into the radiance cache's colours as the frame goes (vectorMix),
+                    // phase one drawn again at each tenth of the way, XPU2's samples fading in over it (progressive).
+                    const auto settleBegan = Clock::now();
+                    const bool vectorSettles = rheaView.objectWarp.op.vector && progressive && !draftDrawn && !draftRegion;
+                    rheaView.objectWarp.op.vectorMix = 0;
+                    auto settleVector = [&] {
+                        if (!vectorSettles) return;
+                        const double since = std::chrono::duration<double>(Clock::now() - settleBegan).count();
+                        const float k = rheaDraftSettle > 0 ? float(std::clamp(since / rheaDraftSettle, 0.0, 1.0)) : 0.0f;
+                        float& mix = rheaView.objectWarp.op.vectorMix;
+                        if (!(k >= 1.0f && mix < 1.0f) && k - mix < 0.1f) return;
+                        mix = k;
+                        async::RenderResult d;
+                        rheaView.traceScene = scene.cpuScene.get();
+                        rheaView.warpInto(*scene.plan, d);
+                        rheaView.traceScene = nullptr;
+                    };
                     rest.previewResult = [&](const async::RenderResult& sofar, double fraction) {
                         lastFraction = fraction;
                         if (rheaView.op.learnRaw) {
@@ -4958,6 +5016,7 @@ int session(const Args& args, const fs::path& directory) {
                             handToFades(withHeadStart(sofar, false));
                             return;
                         }
+                        settleVector();
                         if (draftDrawn) {
                             if (fraction >= 1.0 || std::chrono::duration<double>(Clock::now() - lastDraftDrawn).count() > 0.5) redrawDraft(fraction);
                             return;
@@ -5125,6 +5184,7 @@ int session(const Args& args, const fs::path& directory) {
                     else if (warpOnly) coverage = rheaView.mergeWarp(x, x.cancelled || x.drained ? lastFraction : 1.0, shown);
                     else rheaView.merge(x, x.cancelled || x.drained ? lastFraction : 1.0, shown);
                     shown.cancelled = x.cancelled, shown.drained = x.drained;
+                    rheaView.objectWarp.op.vectorMix = 0;  // the next move's picture: the vector look again
                     // The picture as shown, for the next move's warp: the frame's own, or the last it published (a frame of
                     // whole passes' pictures stopped: the last it showed, not its film part way through a pass).
                     // What is on screen, kept through an edit's reset (Realtime::screenWarp).

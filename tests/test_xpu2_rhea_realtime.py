@@ -61,7 +61,7 @@ class Preferences(unittest.TestCase):
 class Outputs(unittest.TestCase):
     def test_rheas_outputs(self):
         lines = '\n'.join(rdla.rhea_lines('C:/tmp/preview.rhea.exr'))
-        for name in ('/rhea_emission', '/rhea_direct', '/rhea_albedo', '/rhea_depth_min', '/rhea_depth_max'):
+        for name in ('/rhea_emission', '/rhea_direct', '/rhea_albedo', '/rhea_diffuse', '/rhea_depth_min', '/rhea_depth_max'):
             self.assertIn('RenderOutput("%s")' % name, lines)
         self.assertIn('["lpe"] = "C[<L.>O]"', lines)
         self.assertIn('["lpe"] = "C[DGS][<L.>O]"', lines)

@@ -590,8 +590,12 @@ Run each script with `--help` for its full arguments. Notes:
 
 ## 15. Testing against the reference
 
+Two tools check a build end to end against the documented gates, each with an HTML report: `validate.py` (device split, determinism, convergence against MoonRay XPU, the built code's floating-point flags; [VALIDATING.md](/xpu2/interactive/VALIDATING.md)) and `benchmark.py` (MoonRay XPU and XPU2 timed on the same scenes, each timing held to the quality and convergence gates). The rest are the finer tools behind them.
+
 | Check | How |
 |---|---|
+| A build, end to end | `validate.py all --runtime <runtime-xpu2> --moonray <MoonRay XPU> --scene ... --out ...` |
+| Speed against MoonRay XPU | `benchmark.py --runtime <runtime-xpu2> --moonray <MoonRay XPU> --out ...` |
 | Unit tests | `python -m unittest discover -s xpu2/interactive -p "test_*.py"` |
 | Scheduler invariants | `async_grid_test.cc`: every chunk claimed once under 12 workers and the broker, every pixel gets exactly its samples, cellular rules, flip limits |
 | A feature against MoonRay | `feature_tests/make_*_scenes.py` writes a feature's scenes; `feature_tests/feature_compare.py` renders XPU2 and MoonRay and prints 8×8 block error and mean ratio beside the noise floor |

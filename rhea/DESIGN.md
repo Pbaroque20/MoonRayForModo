@@ -1655,3 +1655,44 @@ up to 1 + `progressiveCoverHold` (8) times where XPU2 has sampled little of the 
 `progressiveCover` (8) pixels from it each way at 1280 wide, scaled with the picture; a summed-area table), as
 (1 - its share)^2: XPU2 fades in across an area, and once the area is covered the blend is section 41's.
 `XPU2_SESSION_RHEA_PROGRESSIVE_COVER` (0: off) and `_COVER_HOLD`. Not measured by the harness (the user tested it).
+
+## 45. The vector look, its settling, and the outlines faded (2026-11-28 to 29)
+
+The user: "how can we get the radiance data look more like a vector gradient?"; highlights "eliminative instead of
+additive"; then "most of the colors look muddy and no real difference between them", "we need the shadows to look
+blurrier", "get brighter as surfaces move away", and "an intermediary step between rhea and unbiased xpu2 where rhea's
+vector slowly fades into what we similarly had with the radiance cache, and the unbiased fades in". Paper for missing
+data was tried and refused ("looks really bad"); a drag's first picture fading in was tried at 0.15 and 0.3 s and found
+"too intrusive" (`XPU2_SESSION_RHEA_DRAG_FADE_IN`, 0 by default).
+
+- **The diffuse light.** The kit's realtime scene has `/rhea_diffuse` (LPE `CD[DSG]*[<L.>O]`, rdla.py RHEA_OUTPUTS):
+  the store keeps section 35's diffuse light beside its cells.
+- **Each object one gradient** (`ObjectWarp::Options::vector`, `XPU2_SESSION_RHEA_DRAFT_VECTOR`, on; with outlines
+  or without): its light L(d) = c0 + c1 dx + c2 dy + c3 dz, fitted by least squares to its known nodes, refitted with
+  the nodes far off the first fit weighed less, the normal's terms damped, the sums eased from view to view (half the
+  last view's). d is the normal; for an object seen as it is, the mirror direction. Seen as it is: its albedo under
+  0.05, or its diffuse light under a quarter of its colour (glass, water, metal: MoonRay's albedo output for them is
+  near white, so their diffuse light over it came out black). An object is shaded one way, the way most of its nodes
+  are (`vectorDark`): by their own guess a few nodes of the sea with an albedo just over 0.05 took its near empty
+  diffuse gradient and came out black (479 nodes found by `XPU2_SESSION_RHEA_VECTOR_DEBUG`, a dump of the fine grid).
+  A gradient is held within the light its object was seen with, at least `vectorFloor` (0.35) of its mean; an object
+  with too little of its own takes its kind's gradient across the scene (object 0).
+- **Its colour**: the light as one grey (its luminance), its contrast (`vectorContrast`, 1.4) about the object's own
+  mean (about the view's made the glass dragon black), times the object's colour; saturation `vectorSaturation` (1.3);
+  glass and metal lifted to at least `vectorGlass` (0.75) of a white surface's light; bands where asked.
+- **Highlights**: where the store's colour rises above the gradient by `highlightFrom` (0.3) of the brighter of the
+  view's light and the gradient, the colour goes toward paper (`paper`, 1), from trusted nodes only (confidence over
+  a half): light taken away toward white, not added. A per-node reflection traced cost 128 ms a step and was dropped.
+- **Depth**: past the view's median depth surfaces lift toward paper (`vectorLift`, 0.6, whole at `lineFade` times the
+  median); the outlines fade out over the same span (`lineFade`, 3). The outlines are black at half opacity
+  (`lineOpacity`, `XPU2_SESSION_RHEA_DRAFT_OPACITY`).
+- **Blur**: a Gaussian over the fine grid's nodes (`vectorBlur`, sigma 3 nodes) on the colour over the albedo, within
+  an object, at about its depth (lifted depth within a tenth), not across a crease (`vectorBlurCrease`, 0.82) or a
+  line: shadows and highlights soften, textures and scales stay.
+- **Settling at rest** (`vectorMix`): after a move, Rhea's picture is drawn again at each tenth of
+  `XPU2_SESSION_RHEA_DRAFT_SETTLE` (1 s) with more of the store's own colours, and the outlines less, while XPU2's
+  samples fade in over it (`XPU2_SESSION_RHEA_DRAFT_XPU2`, on); the next move starts from the vector look again.
+- **The outlines' preference** is told as each frame begins (draft.txt, written by the kit's persistent session at
+  each render), not as a setting XPU2 starts with: ticking it shows at the next picture.
+- **Measured** on the dragon test drag: the step's phase one about 50 ms, as before. The harness's error against
+  XPU2's reference does not apply to a stylised picture; pictures were judged instead.
