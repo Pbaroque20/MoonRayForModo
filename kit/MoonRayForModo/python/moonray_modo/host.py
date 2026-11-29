@@ -242,6 +242,19 @@ def tension_maps(materials):
     return sorted(tension.wanted(materials)[0]) + (['parts'] if reads(materials, VARIATION_PART_MAP) else [])
 
 
+def command_running():
+    """Whether Modo is in the middle of a command (lx.service.Command().CurrentExecDepth()). A command that opens a
+    dialog or a menu (Modo's own, or the kit's) runs Qt's event loop inside itself, and the preview's timers fire there:
+    the scene read or written while the command is halfway through (a light being replaced by its conversion, a Shader
+    Tree layer's effect switched, the render camera changed). With realtime on, Modo crashed on such edits and not
+    without it (a tester, 2026-11-29; he: "a timing discrepancy with modo and the scene update"). False where it cannot
+    be told."""
+    try:
+        return lx.service.Command().CurrentExecDepth() > 0
+    except Exception:
+        return False
+
+
 def render_visible(item):
     """Whether Modo would render the item. Render: Yes or No settles it, for the item and what is under it. Left at
     Default, an item renders as it is shown: not with its eye off, nor under a parent hidden with its children."""
