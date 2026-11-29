@@ -21,6 +21,10 @@ Not released yet.
 - **Fewer crashes with realtime on**: the preview no longer reads the scene while Modo is in the middle of a command (a right-click menu's conversion, a Shader Tree layer's effect switched, the render camera changed), where Modo crashed.
 - **MoonRay cameras** with Modo's lens (the default): their MoonRay lens channels (focal length, depth of field, F-stop, focus distance, bokeh, stereo) and the Modo camera's own now follow each other, so whichever you edit is what renders.
 - **Rendering engine** (Preferences > MoonRay > XPU2) says MoonRay XPU2 or MoonRay XPU.
+- **MoonLightIPR lights through glass as MoonRay does**: light that reaches a surface through glass after a bounce (a watch's dial under its crystal with Casts Caustics on) was cut by MoonRay's Sample Clamp as if the whole path were one of MoonRay's split samples, and came out up to three times darker (the dial 0.17 against MoonRay's 0.49; now 0.49). MoonLightIPR's own Sample Clamp, where you set one, is as before.
+- **MoonLightIPR's denoised picture** no longer lets the noise back in: a share of the picture as rendered was kept beside the denoised one by the sample count alone (up to four fifths), noise and all, where glass, caustics and small bright lights were still noisy. Now each small square keeps only as much as its measured noise allows (the watch at 1024 samples: half the error of before).
+- **MoonLightIPR frames save about 2.5× faster** (Render Animation and Playblast): each frame is written in one run of the image tool, where it took up to five (a full HD frame 3.0 s, now 1.2 s), the same pictures.
+- **Realtime with motion blur after a Render Animation** started with "Render unavailable: Motion blur cannot change visibility" until realtime was run once without motion blur: what a mesh is seen by is now taken from the shutter's own readings where the one kept for the frame was older.
 - Install the new kit and runtime, and **Compile XPU2 Shaders once more**.
 
 ## New in 0.5.7
