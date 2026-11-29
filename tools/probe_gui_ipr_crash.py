@@ -132,7 +132,9 @@ def step():
         queue.extend(steps())
         held['round'] += 1
     name, call = queue.pop(0)
-    note('round %d: %s' % (held['round'], name))
+    p = panel()
+    # The preview's own line: realtime really rendering (a status of "Render unavailable" is a failure of its own).
+    note('round %d: %s   [preview: %s]' % (held['round'], name, p.status.text()[:120] if p is not None else 'no panel'))
     try:
         call()
         note('  done')

@@ -133,25 +133,25 @@ class Panel(Tools, QtWidgets.QWidget):
         self.disposed = False
         self.sequence = None
         self.release_timer=QtCore.QTimer(self);self.release_timer.setSingleShot(True);self.release_timer.setInterval(80)
-        self.release_timer.timeout.connect(self._settled(self._after_drag))
+        self.release_timer.timeout.connect(self._out_of_commands(self._after_drag))
         self.timer = QtCore.QTimer(self)
-        self.timer.timeout.connect(self._settled(self._live_tick))
+        self.timer.timeout.connect(self._out_of_commands(self._live_tick))
         self.refine_timer=QtCore.QTimer(self);self.refine_timer.setSingleShot(True);self.refine_timer.setInterval(750)
-        self.refine_timer.timeout.connect(self._settled(self._refine_ipr))
+        self.refine_timer.timeout.connect(self._out_of_commands(self._refine_ipr))
         # MoonLightIPR's meshes cut finer once the scene has been left alone this long (moonlightipr_detail).
         self.detail_timer=QtCore.QTimer(self);self.detail_timer.setSingleShot(True);self.detail_timer.setInterval(1000)
-        self.detail_timer.timeout.connect(self._settled(self._refine_detail))
+        self.detail_timer.timeout.connect(self._out_of_commands(self._refine_detail))
         self.display_timer=QtCore.QTimer(self);self.display_timer.setSingleShot(True);self.display_timer.setInterval(200)
-        self.display_timer.timeout.connect(self._settled(self._commit_exposure))
+        self.display_timer.timeout.connect(self._out_of_commands(self._commit_exposure))
         self.preview_timer=QtCore.QTimer(self);self.preview_timer.setSingleShot(True);self.preview_timer.setInterval(150)
-        self.preview_timer.timeout.connect(self._settled(lambda:self._preview_changed(0)))
+        self.preview_timer.timeout.connect(self._out_of_commands(lambda:self._preview_changed(0)))
         # Draft follows the scene by itself, whatever the engine and whether or not realtime is on: its outlines cost
         # next to nothing. This looks, thirty times a second, for something to redraw them for, and finds it at once
         # where Modo has told of nothing: only then is the scene looked into.
         self.draft_timer=QtCore.QTimer(self);self.draft_timer.setInterval(33)
-        self.draft_timer.timeout.connect(self._settled(self._draft_tick))
+        self.draft_timer.timeout.connect(self._out_of_commands(self._draft_tick))
         self.poll_timer=QtCore.QTimer(self);self.poll_timer.setInterval(500)
-        self.poll_timer.timeout.connect(self._settled(self._poll))
+        self.poll_timer.timeout.connect(self._out_of_commands(self._poll))
 
         layout = QtWidgets.QVBoxLayout(self);layout.setContentsMargins(4,4,4,4);layout.setSpacing(3)
         layout.addLayout(self._toolbar())
@@ -1198,7 +1198,7 @@ class Panel(Tools, QtWidgets.QWidget):
         if status and status!=self.status.text():
             self.status.setText(status);self.status.setToolTip(status)
 
-    def _settled(self, slot):
+    def _out_of_commands(self, slot):
         """slot, for a timer, run only once Modo is out of any command (host.command_running): a command that opens a
         dialog or a menu runs Qt's event loop inside itself, where the timers fire, and the scene was read or written
         halfway through the command (Modo crashed on a light converted, a layer's effect switched, the render camera
@@ -2674,7 +2674,7 @@ class Panel(Tools, QtWidgets.QWidget):
         timer=getattr(self,'_drag_settle_timer',None)
         if timer is None:
             timer=self._drag_settle_timer=QtCore.QTimer(self);timer.setSingleShot(True);timer.setInterval(400)
-            timer.timeout.connect(self._settled(self._drag_settled))
+            timer.timeout.connect(self._out_of_commands(self._drag_settled))
         self._drag_settle_tries=tries
         timer.start()
 
