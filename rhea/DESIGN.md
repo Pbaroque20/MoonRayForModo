@@ -1690,9 +1690,29 @@ data was tried and refused ("looks really bad"); a drag's first picture fading i
   an object, at about its depth (lifted depth within a tenth), not across a crease (`vectorBlurCrease`, 0.82) or a
   line: shadows and highlights soften, textures and scales stay.
 - **Settling at rest** (`vectorMix`): after a move, Rhea's picture is drawn again at each tenth of
-  `XPU2_SESSION_RHEA_DRAFT_SETTLE` (1 s) with more of the store's own colours, and the outlines less, while XPU2's
+  `XPU2_SESSION_RHEA_DRAFT_SETTLE` (3 s; it was 1) with more of the store's own colours, and the outlines less, while XPU2's
   samples fade in over it (`XPU2_SESSION_RHEA_DRAFT_XPU2`, on); the next move starts from the vector look again.
 - **The outlines' preference** is told as each frame begins (draft.txt, written by the kit's persistent session at
   each render), not as a setting XPU2 starts with: ticking it shows at the next picture.
 - **Measured** on the dragon test drag: the step's phase one about 50 ms, as before. The harness's error against
   XPU2's reference does not apply to a stylised picture; pictures were judged instead.
+
+## 46. XPU2 all at once, and learning while the user drags (2026-11-29)
+
+- **XPU2's picture all at once** (the user: "since rhea has that 1 second radiance cache overlay, we can have the
+  unbiased render come all at once instead of progressive"; "at its first whole pass"; "during the 3 seconds when xpu2's
+  picture is able"). At rest, XPU2 renders from the camera's stop on; every picture shown is Rhea's (settling from the
+  vector look into the store's colours, now over 3 s: `XPU2_SESSION_RHEA_DRAFT_SETTLE`) until every pixel has XPU2's
+  samples, then XPU2's crossfades in over it in one go (`XPU2_SESSION_RHEA_WHOLE_FADE`, 0.3 s), during the settle or
+  after it, and refines in place. XPU2's samples and its frame's last picture are as before (XPU2's own, bit for bit);
+  only what is shown before the end changes. `XPU2_SESSION_RHEA_WHOLE=0`: section 41's blend as samples come.
+- **Learning while the user drags** (the user: "rhea learn as the user drags around the scene"; "xpu2 could still send
+  out radiance bounces only during drag and rhea will pick that up"; "the learning burst must be in areas that are not
+  learned"). A drag's step, its phase one on screen, held the card idle until the next command. There now, once a step,
+  a burst of XPU2's samples (`rheaLearnDrag`): only the step's pixels the store did not know or doubted past a half
+  (`Realtime::unknownSamples`, a pixel sample map: the others' tiles do nothing), at the ahead frames' samples a pixel,
+  despeckled and into coarser cells; never shown; for at most `XPU2_SESSION_RHEA_DRAG_LEARN_MS` (40) or until the next
+  command. Stopped by a command, its launches finish behind it and are harvested after the next step's phase one (as an
+  ahead frame's); stopped by its budget, drained and harvested at once. None where the step knew every pixel.
+  `XPU2_SESSION_RHEA_DRAG_LEARN=0`: off. Not measured yet (the harness run was stopped): the store's known share after a
+  drag and the steps' time with it on and off.

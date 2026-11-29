@@ -7,7 +7,8 @@
 Not released yet.
 
 - **XPU2 Rhea's vector look**: while the camera moves, each object is drawn as one smooth gradient over its shape, in its own colours, with more contrast and a little more colour than the light alone gives; glass, water and metal shade by what they reflect and stay bright; highlights go toward white rather than adding light; surfaces far from the camera fade lighter; shadows and highlights are softened within each object, while textures stay sharp. It shows with Rhea outlines or without.
-- **Rhea settles at rest**: once the camera stops, the vector look gives way to Rhea's own colours over about a second, while XPU2's own picture fades in over both.
+- **Rhea settles at rest**: once the camera stops, the vector look gives way to Rhea's own colours over 3 seconds. XPU2 renders from the moment the camera stops, and its picture comes in all at once, crossfading over Rhea's as soon as it covers the whole view, then refines in place.
+- **Rhea learns while you drag**: between drag steps, the parts of the view Rhea does not know yet are rendered for a moment by XPU2 (never shown), so places you drag past come back already learned.
 - **Rhea outlines** are black at half strength and fade out on surfaces far from the camera; ticking Rhea outlines in Preferences shows at the next picture, not only once the scene is opened again.
 - **Draft** draws its outlines finely from the first picture of a change or a drag; its blocky first pass is gone, and with it the Draft quick width preference.
 - **8-bit textures kept 8-bit** (Preferences > MoonRay > Source Overrides, on by default): an 8-bit image is kept 8-bit in the texture MoonRay reads, its colour made linear as MoonRay reads it, as MoonRay itself does, instead of being made a 32-bit float texture beforehand: a quarter of the memory and disk. A tester's scene of 520 4K textures had MoonRay's texture cache overflowing. Textures made before are made again once.

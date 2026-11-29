@@ -1561,6 +1561,21 @@ public:
         return double(n) / double(back.valid.size());
     }
 
+    // The last picture's pixels the store did not know (no colour landed, a hole filled from a neighbour, or doubted past
+    // doubtOver), as a pixel sample map: spp each of them, 0 the rest (a drag's learning burst renders those alone: the
+    // user, 2026-11-29, "the learning burst must be in areas that are not learned"). unknown: how many. Empty where the
+    // last picture is not this size.
+    std::vector<unsigned> unknownSamples(unsigned width, unsigned height, unsigned spp, size_t& unknown, double doubtOver = 0.5) const {
+        unknown = 0;
+        const size_t n = size_t(width) * height;
+        if (!warped.valid || warped.state.size() != n) return {};
+        const bool doubts = warped.doubt.size() == n;
+        std::vector<unsigned> map(n, 0u);
+        for (size_t i = 0; i < n; ++i)
+            if (warped.state[i] != 1 || (doubts && warped.doubt[i] > doubtOver)) map[i] = spp, ++unknown;
+        return map;
+    }
+
 private:
     struct Sums {
         std::vector<double> nb, nd, n, nfull, m, alpha, r1;
