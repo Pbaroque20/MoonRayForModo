@@ -712,6 +712,10 @@ struct Scene {
     // The plan the last placement-only one was made from (the card's instances, mesh records and lights go again,
     // GpuLane::updatePlacements).
     cpu::PlanView placedFrom;
+    // This command's preparation was placement-only (items moved by their transforms, lights): Rhea draws it as it draws a
+    // camera move (phase one from the store, ahead of the GPU), the user, 2026-11-29: Rhea "sluggish" for mesh transforms
+    // against camera moves. Set by prepare, each command.
+    bool placementEdit = false;
     // A placement-only edit's moved volumes whose baked grids are to be made again (cpu::placeVolume, deferred): made on
     // a worker while the frame renders with the old grids moved along, then swapped in (the render loop).
     std::vector<unsigned> pendingBakes;
@@ -1030,6 +1034,7 @@ struct Scene {
     }
     // The plan for the scene as it stands; refusals throw cpu::Unsupported.
     void prepare() {
+        placementEdit = false;
         if (!changed) return;
         cameraEdit = cameraOnly;
         cameraFrom.reset();
@@ -1114,6 +1119,7 @@ struct Scene {
                 std::printf("MoonRay XPU2: the CPU's scene %s (%u geometries moved by their transforms, %u made again) in %.1f ms\n", embree,
                             movedAlone, remade, std::chrono::duration<double>(std::chrono::steady_clock::now() - planned).count() * 1000.0);
                 changed = placementOnly = cameraOnly = false;
+                placementEdit = true;
                 std::printf("MoonRay XPU2: placements and lights alone changed (%zu geometries, %zu lights): prepared in %.1f ms\n",
                             moved.size(), editedLights.size(),
                             std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() * 1000.0);
@@ -3238,6 +3244,11 @@ int session(const Args& args, const fs::path& directory) {
     }();
     size_t rheaDragLearned = 0;
     unsigned rheaDragBursts = 0;
+    // Items moved by their transforms in this command (Scene::placementEdit), drawn as a camera move is: phase one from the
+    // store through the CPU's scene as it now stands, ahead of the GPU, and XPU2 held through a drag. The warp alone would
+    // leave the item where it was (it moves the last picture for the camera). XPU2_SESSION_RHEA_ITEM_MOVES=0: an edit, as
+    // before (the last picture held until XPU2's frame fades in).
+    auto rheaItemMoves = [&]() { return scene.placementEdit && envOn("XPU2_SESSION_RHEA_ITEM_MOVES", true); };
     auto rheaLearnDrag = [&]() {
         if (!rheaDragLearn || !rheaWanted || !scene.plan || !scene.plan->realtime || !scene.cpuScene || waiting() ||
             !rheaView.op.learnRaw || !rhea::unsupported(*scene.plan).empty() || scene.plan->motion.on)
@@ -3729,7 +3740,8 @@ int session(const Args& args, const fs::path& directory) {
                     rheaFadeIn = true, rheaFadeSeconds = rheaCacheFade;
                 }
                 if (rheaWanted && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_EARLY", true) &&
-                    !envOn("XPU2_SESSION_RHEA_PROBES", false) && rheaView.movedSince(*scene.plan) && rhea::unsupported(*scene.plan).empty())
+                    !envOn("XPU2_SESSION_RHEA_PROBES", false) && (rheaView.movedSince(*scene.plan) || rheaItemMoves()) &&
+                    rhea::unsupported(*scene.plan).empty())
                     rheaEarlyDone = rheaEarlyPhaseOne();
                 drainGpu();
                 // The stopped frame's samples the card finished behind it, into the store (rheaHarvest): after this
@@ -4472,7 +4484,9 @@ int session(const Args& args, const fs::path& directory) {
                     // XPU2 alone - no probes placed, no frame of Rhea's, nothing learnt from XPU2's frames; a move is the
                     // camera's change since the last frame. XPU2_SESSION_RHEA_PROBES=1: the probes, Rhea's frame, the planes.
                     const bool probesOn = envOn("XPU2_SESSION_RHEA_PROBES", false);
-                    const bool moving = probesOn ? rheaView.hasProbes() && rheaView.cameraChanged(*scene.plan) : rheaView.movedSince(*scene.plan);
+                    // An item moved by its transform counts as a move (rheaItemMoves): phase one draws it where it now is.
+                    const bool moving = probesOn ? rheaView.hasProbes() && rheaView.cameraChanged(*scene.plan)
+                                                 : rheaView.movedSince(*scene.plan) || rheaItemMoves();
                     rheaView.see(*scene.plan);
                     double rheaSeconds = 0;
                     // Rhea's first pictures denoised in the Beauty view (rheaDenoiseNow): its frame, and XPU2's pictures folded
