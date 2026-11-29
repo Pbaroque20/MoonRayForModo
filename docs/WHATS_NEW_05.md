@@ -2,6 +2,20 @@
 
 0.5 is a **pre-production release**: the plugin is no longer experimental, and it brings a new GPU renderer, MoonRay XPU2.
 
+## New in 0.5.7.1
+
+Not released yet.
+
+- **XPU2 Rhea's vector look**: while the camera moves, each object is drawn as one smooth gradient over its shape, in its own colours, with more contrast and a little more colour than the light alone gives; glass, water and metal shade by what they reflect and stay bright; highlights go toward white rather than adding light; surfaces far from the camera fade lighter; shadows and highlights are softened within each object, while textures stay sharp. It shows with Rhea outlines or without.
+- **Rhea settles at rest**: once the camera stops, the vector look gives way to Rhea's own colours over about a second, while XPU2's own picture fades in over both.
+- **Rhea outlines** are black at half strength and fade out on surfaces far from the camera; ticking Rhea outlines in Preferences shows at the next picture, not only once the scene is opened again.
+- **Draft** draws its outlines finely from the first picture of a change or a drag; its blocky first pass is gone, and with it the Draft quick width preference.
+- **8-bit textures kept 8-bit** (Preferences > MoonRay > Source Overrides, on by default): an 8-bit image is kept 8-bit in the texture MoonRay reads, its colour made linear as MoonRay reads it, as MoonRay itself does, instead of being made a 32-bit float texture beforehand: a quarter of the memory and disk. A tester's scene of 520 4K textures had MoonRay's texture cache overflowing. Textures made before are made again once.
+- **XPU2 on processors without FMA** (Intel before 2013's Haswell, AMD before 2012's Piledriver): one maths step XPU2's processor share took from Windows was a slow software routine there, and slightly wrong. XPU2 now does it itself, exactly. On the dragon test scene, 640×360 at 16 samples a pixel on an i7-4930K, its processor share renders in 45.6 s instead of 104.9 s (**2.3× faster**), and its picture differs from the graphics card's in 0.09% of pixels instead of 19.8%. Processors with FMA were already fast and are unchanged.
+- **XPU2 Rhea** no longer shows a coarse picture for a moment where it already knows the view: the finished one comes straight away.
+- **XPU2 Bench**, for engineers studying XPU2 (`xpu2/interactive`): an app in the browser that renders scenes with XPU2 and MoonRay XPU, checks XPU2 against its quality gates (its processor and graphics card agreeing, its picture converging to MoonRay's) and times both. It makes about 200 test scenes itself, in 31 groups, from recipes in the repository. The same checks run on the command line (`validate.py`, `benchmark.py`).
+- Install the new runtime, and **Compile XPU2 Shaders once more**.
+
 ## New in 0.5.7
 
 - **Every Shader Tree texture into MoonShine**: Shader Tree to MoonShine moves each texture layer into the material's graph as a **Modo Texture** node, which carries the layer's own settings (its source, effect, blend mode, opacity, adjustments with bias and gain, Texture Locator, masks), drawn as Modo draws the layer in every engine. Layer stacks, nested masks, group masks and layers above a material's group convert through it.
