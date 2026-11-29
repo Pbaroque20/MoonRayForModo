@@ -59,6 +59,10 @@ def configure(scene, values):
     scene['_moonlightipr_clamp_depth'] = int(own.get('clamp_depth', 1))
     for key, name in (('sample_clamp', 'sample_clamping_value'), ('roughness_clamp', 'roughness_clamping_factor')):
         scene['_moonlightipr_' + key] = float(own.get(key, values['render'].get(name, 0.0)))
+    if 'sample_clamp' not in own:
+        # MoonRay's clamp followed: as MoonRay applies it, to each of a path's split samples (moonlightipr_scene.path_clamp).
+        from .moonlightipr_scene import path_clamp
+        scene['_moonlightipr_sample_clamp'] = path_clamp(values['render'])
     scene['execution_mode'] = values['execution_mode']
     # XPU2's sampling generations, written into a preview's scene for XPU2 (rdla.py).
     scene['xpu2_generations'] = values['xpu2_generations']

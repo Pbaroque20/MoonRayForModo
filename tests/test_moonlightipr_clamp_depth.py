@@ -26,7 +26,8 @@ def scene(**more):
 class ClampDepth(unittest.TestCase):
     def test_default_is_one_as_moonray(self):
         self.assertEqual(scene_settings.DEFAULTS['moonlightipr']['clamp_depth'], 1)
-        self.assertEqual(packed_depth(scene()), (2.0, 1))
+        # MoonRay's clamp (2) for a whole path: x Material Samples squared (2 x 2, moonlightipr_scene.path_clamp).
+        self.assertEqual(packed_depth(scene()), (8.0, 1))
         # A scene saved with 0 keeps it.
         self.assertEqual(scene_settings.complete({'moonlightipr': {'clamp_depth': 0}})['moonlightipr']['clamp_depth'], 0)
 
@@ -36,7 +37,7 @@ class ClampDepth(unittest.TestCase):
         self.assertEqual(values['render']['sample_clamping_depth'], 1)
         # As scene_setup.configure puts it on the scene (it needs Modo to run whole).
         held = scene(_moonlightipr_clamp_depth=values['moonlightipr']['clamp_depth'])
-        self.assertEqual(packed_depth(held), (2.0, 2))
+        self.assertEqual(packed_depth(held), (8.0, 2))
         self.assertIn("scene['_moonlightipr_clamp_depth']", pathlib.Path(scene_setup.origin).read_text(encoding='utf-8'))
 
     def test_shown_in_the_moonlightipr_group(self):
