@@ -84,6 +84,20 @@ INSTANCE = '<2IiIf12f'
 INSTANCE_FROM_INSTANCER = 1 << 31
 
 
+def path_clamp(settings):
+    """MoonRay's Sample Clamp as MoonLightIPR applies it, to a whole path. MoonRay splits a path at its first surface
+    that is not a mirror: each lobe there takes Material Samples squared samples (bsdf_samples, a square root), each
+    carrying a share of the path, and its clamp holds each share from its Clamp From Bounce on. MoonLightIPR follows one
+    path a sample, unsplit, so the same clamp holds it Material Samples squared times as hard: light reached through
+    glass after a diffuse bounce (a watch's dial under its crystal, Casts Caustics on) came out 2.5 to 3 times darker than
+    MoonRay's (0.17 to 0.49), and matched with the clamp raised so (2026-11-29). 0 is still no clamp."""
+    value = float(settings.get('sample_clamping_value', 0.0) or 0.0)
+    if value <= 0.0:
+        return 0.0
+    root = max(1, int(settings.get('bsdf_samples', 2) or 1))
+    return value * root * root
+
+
 def transform(matrix):
     """Modo and MoonRay store basis vectors in rows; OptiX wants a row-major 3x4."""
     m = finite(matrix)
@@ -1468,7 +1482,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
              # clamp (form 'Q'); then how each further bounce in fog counts for less (form 'G').
              # Its own Sample Clamp, Clamp From Bounce and Roughness Clamp (scene_setup): MoonRay's stay MoonRay's. A scene
              # read without them (a test's) takes MoonRay's clamps and clamps from bounce 1.
-             struct.pack('<fIIf', float(scene.get('_moonlightipr_sample_clamp', settings['sample_clamping_value'])),
+             struct.pack('<fIIf', float(scene.get('_moonlightipr_sample_clamp', path_clamp(settings))),
                          int(scene.get('_moonlightipr_clamp_depth', 1)), int(settings['max_subsurface_per_path']),
                          float(scene.get('_moonlightipr_roughness_clamp', settings.get('roughness_clamping_factor', 0.0)) or 0.0)),
              struct.pack('<3f', *(float(settings[key]) for key in ('volume_attenuation_factor', 'volume_contribution_factor',

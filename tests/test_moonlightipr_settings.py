@@ -33,7 +33,11 @@ class SceneSettings(unittest.TestCase):
         # The clamp is MoonRay's own; the bounce it holds from is MoonLightIPR's own (1 unless the scene says otherwise),
         # whatever MoonRay's is.
         _,clamp,depth=header(moonlightipr_scene.pack(scene(),320,180)[0])
-        self.assertEqual((clamp,depth),(10.0,1))
+        # MoonRay's clamp for a whole path: as MoonRay holds each of a path's Material Samples squared shares
+        # (moonlightipr_scene.path_clamp; 10 x 2 x 2).
+        self.assertEqual((clamp,depth),(40.0,1))
+        _,clamp,depth=header(moonlightipr_scene.pack(scene(bsdf_samples=3),320,180)[0])
+        self.assertEqual(clamp,90.0)
         _,clamp,depth=header(moonlightipr_scene.pack(scene(sample_clamping_value=0.0,sample_clamping_depth=2),320,180)[0])
         self.assertEqual((clamp,depth),(0.0,1))
         _,clamp,depth=header(moonlightipr_scene.pack(dict(scene(sample_clamping_value=0.0),_moonlightipr_clamp_depth=2),320,180)[0])
