@@ -354,6 +354,9 @@ struct Renderer::Impl {
     float cleanBelow = 0.0f;
     uint32_t nextCheck = 0;
     std::vector<uint8_t> tileDone, tilePassed;
+    // Each square's noise as last measured (converge: the mean over its pixels of how far its even samples' mean lies
+    // from all of them, as the screen shows it); below 0, not measured. The denoiser keeps the picture's own detail by it.
+    std::vector<float> tileNoise;
     std::vector<uint32_t> tileSamples;     // the samples a tile had when it was judged clean (Keep Metallic Flakes' mean)
     bool clean = false;
     // The last sample sent to the graphics card: the next waits for it asleep, rather than in the copy of its
@@ -1028,6 +1031,7 @@ struct Renderer::Impl {
                         noise += apart;
                     }
                 const bool passes = noise < cleanBelow * float(pixels);
+                if (tile < tileNoise.size()) tileNoise[tile] = noise / float(std::max(pixels, 1u));
                 if (passes && tilePassed[tile]) {
                     tileDone[tile] = 1;
                     tileSamples[tile] = samples;
@@ -1127,7 +1131,10 @@ struct Renderer::Impl {
         OptixDenoiserParams denoiserParams = {};
         denoiserParams.denoiseAlpha = OPTIX_DENOISER_ALPHA_MODE_COPY;
         denoiserParams.hdrIntensity = denoiserIntensity.ptr;
-        denoiserParams.blendFactor = keptShare();
+        // The picture's own detail is put back afterwards, square by square, as far as its noise allows (keepDetail),
+        // not by the denoiser's one share for the whole picture.
+        const char* fixedShare = std::getenv("MOONLIGHTIPR_DENOISE_KEEP");
+        denoiserParams.blendFactor = fixedShare ? keptShare() : 0.0f;
         auto run = [&](Buffer& input) {
             OptixDenoiserLayer layer = {};
             layer.input = image(input);
@@ -1170,6 +1177,32 @@ struct Renderer::Impl {
                 }
             denoised.upload(light.data(), light.size() * sizeof(float));
         }
+        if (!fixedShare) keepDetail(count);
+    }
+    // The noise the picture's own detail may bring back into the denoised one, as the screen shows it: half a step of an
+    // 8-bit screen. A tester (2026-11-29): with MoonLightIPR's denoiser on in realtime "the image converges well, but there
+    // is still noise leaking into the denoised image": a share of the picture as rendered was kept beside the denoised one
+    // by its samples alone (keptShare: half at 256, four fifths from 1024), whatever noise it still had, and glass,
+    // caustics and small bright lights keep theirs long after. Now each square keeps keptShare at most, and no more than
+    // lets its measured noise (tileNoise) come back as this much; an unmeasured square keeps none.
+    static constexpr float DETAIL_NOISE = 0.5f / 255.0f;
+    void keepDetail(size_t count) {
+        const float most = keptShare();
+        if (most <= 0.0f || tileNoise.empty() || !params.doneColumns) return;
+        std::vector<float> clean(count * 4), rendered(count * 4);
+        ML_CHECK(cudaMemcpy(clean.data(), reinterpret_cast<void*>(denoised.ptr), clean.size() * sizeof(float), cudaMemcpyDeviceToHost));
+        ML_CHECK(cudaMemcpy(rendered.data(), reinterpret_cast<void*>(beauty.ptr), rendered.size() * sizeof(float), cudaMemcpyDeviceToHost));
+        bool any = false;
+        for (size_t i = 0; i < count; ++i) {
+            const size_t tile = (i / params.width / CLEAN_TILE) * params.doneColumns + (i % params.width) / CLEAN_TILE;
+            const float noise = tile < tileNoise.size() ? tileNoise[tile] : -1.0f;
+            if (noise < 0.0f) continue;
+            const float share = std::min(most, DETAIL_NOISE / std::max(noise, 1e-6f));
+            if (share <= 0.0f) continue;
+            any = true;
+            for (int c = 0; c < 3; ++c) clean[i * 4 + c] += share * (rendered[i * 4 + c] - clean[i * 4 + c]);
+        }
+        if (any) denoised.upload(clean.data(), clean.size() * sizeof(float));
     }
     // Keep Metallic Flakes: how much of the flakes' light is put back as rendered (the kit's denoising.FLAKES_KEPT).
     static constexpr float FLAKES_KEPT = 0.5f;
@@ -2364,6 +2397,7 @@ void Renderer::render() {
             impl->tileDone.assign(tiles, 0);
             impl->tilePassed.assign(tiles, 0);
             impl->tileSamples.assign(tiles, 0);
+            impl->tileNoise.assign(tiles, -1.0f);
             impl->done.upload(impl->tileDone);
             impl->params.done = impl->done.ptr;
             impl->nextCheck = 16;
