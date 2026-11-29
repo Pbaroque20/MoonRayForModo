@@ -115,7 +115,7 @@ class ToonTerminator(unittest.TestCase):
         # from single-value grids (scalar_emission), the tilt-shift camera (tilt_shift), shadow catchers (backplate), glass in alpha (glass_alpha),
         # dense glitter's flake caches (flake_caches), displaced hard edges (displaced_hard_edges) and Rhea's radiance cache
         # (xpu2_rhea_cache).
-        self.assertEqual(len(native.source_switches()), 22)
+        self.assertEqual(len(native.source_switches()), 24)
 
     def test_on_the_preferences_page(self):
         page = (KIT / 'preferences.cfg').read_text(encoding='utf-8')

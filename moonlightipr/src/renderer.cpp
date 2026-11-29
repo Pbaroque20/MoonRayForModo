@@ -1214,6 +1214,7 @@ Renderer::Renderer(const std::string& ptxPath) : impl(new Impl) {
     // MoonRay's defaults, including its sample_clamping_value.
     impl->params.maxDepth = 4;
     impl->params.maxDiffuseDepth = impl->params.maxGlossyDepth = 2;
+    impl->params.maxMirrorDepth = 4;
     impl->params.maxSubsurface = 1;
     impl->params.maxVolumeDepth = 1;
     impl->params.sampleClamp = 10.0f;
@@ -1227,6 +1228,12 @@ Renderer::Renderer(const std::string& ptxPath) : impl(new Impl) {
         // Glass in alpha (tools/port_glass_alpha.py): likewise on unless the variable is 0.
         const char* glass = std::getenv("MOONRAY_MODO_GLASS_ALPHA");
         impl->params.glassAlpha = !glass || glass[0] != '0';
+        // Thin glass in shadows (tools/port_thin_glass_shadows.py): likewise.
+        const char* thin = std::getenv("MOONRAY_MODO_THIN_GLASS_SHADOWS");
+        impl->params.thinGlassShadows = !thin || thin[0] != '0';
+        // Smooth glass past Total bounces (tools/port_mirror_outside_total.py): likewise.
+        const char* mirror = std::getenv("MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL");
+        impl->params.mirrorOutsideTotal = !mirror || mirror[0] != '0';
     }
     std::vector<float> albedo = albedoTable(false);
     const std::vector<float> beckmann = albedoTable(true);
@@ -1870,6 +1877,9 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
                 material.flags |= MATERIAL_HAS_PRESENCE;
             else if (layerTable[material.layerStart + i].channel == CHANNEL_BUMP && material.bumpStrength != 0.0f) material.flags |= MATERIAL_HAS_BUMP;
             else if (layerTable[material.layerStart + i].channel == CHANNEL_SLOPE) material.flags |= MATERIAL_HAS_SLOPE;
+        // Thin glass that lets light through is taken by shadow rays' any-hit test too (thinGlassShadows).
+        if (impl->params.thinGlassShadows && (material.flags & MATERIAL_THIN) && material.transmission > 0.0f)
+            material.flags |= MATERIAL_HAS_PRESENCE;
         if (material.flags & (MATERIAL_HAS_PRESENCE | MATERIAL_VOLUME)) impl->params.presence = 1;
     }
     impl->layerTable.upload(layerTable);
@@ -2329,8 +2339,10 @@ void Renderer::setMaxSubsurface(uint32_t perPath) {
     impl->restart();
 }
 
-void Renderer::setMaxDepth(uint32_t bounces, uint32_t diffuseBounces, uint32_t glossyBounces, uint32_t volumeBounces, bool presenceShadows) {
+void Renderer::setMaxDepth(uint32_t bounces, uint32_t diffuseBounces, uint32_t glossyBounces, uint32_t volumeBounces, bool presenceShadows,
+                           uint32_t mirrorBounces) {
     impl->params.opaqueShadows = presenceShadows ? 0 : 1;
+    impl->params.maxMirrorDepth = mirrorBounces;
     impl->params.maxVolumeDepth = volumeBounces;
     impl->params.maxDepth = bounces;
     impl->params.maxDiffuseDepth = diffuseBounces;

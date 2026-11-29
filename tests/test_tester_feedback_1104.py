@@ -243,7 +243,7 @@ class LinkedEngineChoices(unittest.TestCase):
 
     def test_preview_preferences_offer_the_engine(self):
         prefs = (KIT / 'moonray_modo/preferences.py').read_text(encoding='utf-8')
-        self.assertIn("combo('xpu2/renderer', [('XPU2', 'xpu2'), ('MoonRay XPU (standard)', 'xpu')]", prefs)
+        self.assertIn("combo('xpu2/renderer', [('MoonRay XPU2', 'xpu2'), ('MoonRay XPU', 'xpu')]", prefs)
 
     def test_preview_preferences_offer_pbr_validity(self):
         # 2026-11-05: the Diagnostics switch in Preview Preferences too, the same setting as Modo's Preferences.

@@ -712,6 +712,10 @@ struct Scene {
     // The plan the last placement-only one was made from (the card's instances, mesh records and lights go again,
     // GpuLane::updatePlacements).
     cpu::PlanView placedFrom;
+    // This command's preparation was placement-only (items moved by their transforms, lights): Rhea draws it as it draws a
+    // camera move (phase one from the store, ahead of the GPU), the user, 2026-11-29: Rhea "sluggish" for mesh transforms
+    // against camera moves. Set by prepare, each command.
+    bool placementEdit = false;
     // A placement-only edit's moved volumes whose baked grids are to be made again (cpu::placeVolume, deferred): made on
     // a worker while the frame renders with the old grids moved along, then swapped in (the render loop).
     std::vector<unsigned> pendingBakes;
@@ -1030,6 +1034,7 @@ struct Scene {
     }
     // The plan for the scene as it stands; refusals throw cpu::Unsupported.
     void prepare() {
+        placementEdit = false;
         if (!changed) return;
         cameraEdit = cameraOnly;
         cameraFrom.reset();
@@ -1114,6 +1119,7 @@ struct Scene {
                 std::printf("MoonRay XPU2: the CPU's scene %s (%u geometries moved by their transforms, %u made again) in %.1f ms\n", embree,
                             movedAlone, remade, std::chrono::duration<double>(std::chrono::steady_clock::now() - planned).count() * 1000.0);
                 changed = placementOnly = cameraOnly = false;
+                placementEdit = true;
                 std::printf("MoonRay XPU2: placements and lights alone changed (%zu geometries, %zu lights): prepared in %.1f ms\n",
                             moved.size(), editedLights.size(),
                             std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() * 1000.0);
@@ -2931,7 +2937,7 @@ int session(const Args& args, const fs::path& directory) {
     // and a region's left, top, right and bottom as fractions where one is drawn, or "off"); its line colour, samples a
     // pixel, crease; whether XPU2's picture fades in.
     bool rheaDraftEnv = false, rheaDraftXpu2 = true, rheaDraftOn = false;
-    double rheaDraftSettle = 1.0;
+    double rheaDraftSettle = 3.0;  // the settle into the radiance cache: 3 s (the user, 2026-11-29; it was 1)
     float rheaDraftLine[3] = {0, 0, 0};
     int rheaDraftSamples = 2;  // 2 x 2: thin lines (one pixel) drawn smooth, not stepped
     double rheaDraftCrease = 0.82;
@@ -3223,6 +3229,75 @@ int session(const Args& args, const fs::path& directory) {
             std::printf("MoonRay XPU2: Rhea: learned ahead: %u frames, %zu pixels, rendered in %.2f s, views chosen in %.1f ms (%zu cells now)\n",
                         frames, learnedHere, rendered, chosen * 1e3, rheaView.store.cells());
         std::fflush(stdout);
+    };
+    // Rhea learning as the user drags (the user, 2026-11-29: "rhea learn as the user drags around the scene"; "xpu2 could
+    // still send out radiance bounces only during drag and rhea will pick that up"). A drag's step, its phase one on
+    // screen, holds the card idle until the next command: there, a burst of XPU2's samples from the step's own view (as an
+    // ahead frame: rheaAheadSpp a pixel, despeckled, into coarser cells), never shown, for at most rheaDragLearnMs or until
+    // the next command, whichever is first. Stopped by a command, its launches finish behind it and are harvested after the
+    // next step's phase one (as an ahead frame's); stopped by its budget, they are drained and harvested at once. Once a step:
+    // its view again would be the same samples. XPU2_SESSION_RHEA_DRAG_LEARN (on), XPU2_SESSION_RHEA_DRAG_LEARN_MS (40).
+    const bool rheaDragLearn = envOn("XPU2_SESSION_RHEA_DRAG_LEARN", true);
+    const double rheaDragLearnMs = [] {
+        const char* v = std::getenv("XPU2_SESSION_RHEA_DRAG_LEARN_MS");
+        return v ? std::clamp(std::atof(v), 1.0, 5000.0) : 40.0;
+    }();
+    size_t rheaDragLearned = 0;
+    unsigned rheaDragBursts = 0;
+    // Items moved by their transforms in this command (Scene::placementEdit), drawn as a camera move is: phase one from the
+    // store through the CPU's scene as it now stands, ahead of the GPU, and XPU2 held through a drag. The warp alone would
+    // leave the item where it was (it moves the last picture for the camera). XPU2_SESSION_RHEA_ITEM_MOVES=0: an edit, as
+    // before (the last picture held until XPU2's frame fades in).
+    auto rheaItemMoves = [&]() { return scene.placementEdit && envOn("XPU2_SESSION_RHEA_ITEM_MOVES", true); };
+    auto rheaLearnDrag = [&]() {
+        if (!rheaDragLearn || !rheaWanted || !scene.plan || !scene.plan->realtime || !scene.cpuScene || waiting() ||
+            !rheaView.op.learnRaw || !rhea::unsupported(*scene.plan).empty() || scene.plan->motion.on)
+            return;
+        // Only what the store does not know (the user: "the learning burst must be in areas that are not learned"): the
+        // step's picture's unknown and doubted pixels, as a pixel sample map; none: no burst.
+        size_t unknown = 0;
+        std::vector<unsigned> map = rheaView.unknownSamples(scene.plan->width, scene.plan->height, rheaAheadSpp, unknown);
+        if (map.empty() || !unknown) return;
+        auto p = std::make_shared<cpu::Plan>(*scene.plan);
+        p->spp = rheaAheadSpp, p->adaptive = false, p->sampleBudget = 0;
+        p->pixelSamples = std::move(map);
+        p->fullSamples.clear();
+        renderer.reset();  // the session's renderer is made again for its next frame (the release makes it)
+        auto learnScene = std::make_unique<async::CpuScene>(p, std::move(*scene.cpuScene));
+        const bool card = gpu && gpuUsable && gpuPlan;
+        if (card) gpu->updateCamera(p);
+        async::RenderResult x;
+        bool byCommand = false;
+        {
+            auto r = std::make_unique<async::Renderer>(p, *learnScene, card ? gpu.get() : nullptr);
+            async::RenderOptions o;
+            o.threads = args.threads ? args.threads : multi::logicalProcessors();
+            o.mode = card ? mode : 0;
+            o.deviceChain = deviceChain, o.cellular = cellular, o.generationsCpu = generationsCpu, o.partial = partial;
+            o.abandonOnCancel = true;
+            const auto began = Clock::now();
+            async::Watch w;
+            w.stop = [&] {
+                if (waiting()) return byCommand = true;
+                return std::chrono::duration<double, std::milli>(Clock::now() - began).count() > rheaDragLearnMs;
+            };
+            w.previewSeconds = 1e9;
+            o.watch = &w;
+            x = r->render(o);
+            if (x.cancelled && card) {
+                rheaHarvestPlan = p;  // the launches' samples, into the store
+                if (byCommand) rheaAheadRenderer = std::move(r), rheaAheadCard = true;  // drained after the next phase one
+                else drainGpu();                                                       // finished now (r let go below)
+            }
+        }
+        if (!x.failed) {
+            rheaView.learnBegin();
+            rheaDragLearned += rheaView.learn(*p, x, learnScene.get(), rheaAheadDespeckle, rheaAheadCoarser);
+        }
+        scene.cpuScene = std::make_unique<async::CpuScene>(scene.plan, std::move(*learnScene));
+        if (card && !rheaAheadCard) gpu->updateCamera(gpuPlan);
+        if (rheaHarvestPlan && !byCommand) rheaHarvest();
+        ++rheaDragBursts;
     };
     // Rhea's phase one for a camera move before any of the GPU's work (the user's car, 2026-11-22: "a camera move in that
     // car scene takes about 2-3 seconds to update": the stopped frame's GPU launches, 0.25 to 1.3 s there, had come first,
@@ -3665,7 +3740,8 @@ int session(const Args& args, const fs::path& directory) {
                     rheaFadeIn = true, rheaFadeSeconds = rheaCacheFade;
                 }
                 if (rheaWanted && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_EARLY", true) &&
-                    !envOn("XPU2_SESSION_RHEA_PROBES", false) && rheaView.movedSince(*scene.plan) && rhea::unsupported(*scene.plan).empty())
+                    !envOn("XPU2_SESSION_RHEA_PROBES", false) && (rheaView.movedSince(*scene.plan) || rheaItemMoves()) &&
+                    rhea::unsupported(*scene.plan).empty())
                     rheaEarlyDone = rheaEarlyPhaseOne();
                 drainGpu();
                 // The stopped frame's samples the card finished behind it, into the store (rheaHarvest): after this
@@ -3709,6 +3785,7 @@ int session(const Args& args, const fs::path& directory) {
                     }
                     if (!gpu || !gpuUsable || gpuPlan == scene.plan) {
                         const auto held = Clock::now();
+                        rheaLearnDrag();  // the card's idle time: XPU2's samples of this view into the store (once a step)
                         while (!waiting() && std::chrono::duration<double>(Clock::now() - held).count() < rheaDragWait)
                             std::this_thread::sleep_for(std::chrono::milliseconds(2));
                         if (waiting()) {
@@ -4407,7 +4484,9 @@ int session(const Args& args, const fs::path& directory) {
                     // XPU2 alone - no probes placed, no frame of Rhea's, nothing learnt from XPU2's frames; a move is the
                     // camera's change since the last frame. XPU2_SESSION_RHEA_PROBES=1: the probes, Rhea's frame, the planes.
                     const bool probesOn = envOn("XPU2_SESSION_RHEA_PROBES", false);
-                    const bool moving = probesOn ? rheaView.hasProbes() && rheaView.cameraChanged(*scene.plan) : rheaView.movedSince(*scene.plan);
+                    // An item moved by its transform counts as a move (rheaItemMoves): phase one draws it where it now is.
+                    const bool moving = probesOn ? rheaView.hasProbes() && rheaView.cameraChanged(*scene.plan)
+                                                 : rheaView.movedSince(*scene.plan) || rheaItemMoves();
                     rheaView.see(*scene.plan);
                     double rheaSeconds = 0;
                     // Rhea's first pictures denoised in the Beauty view (rheaDenoiseNow): its frame, and XPU2's pictures folded
@@ -4986,6 +5065,18 @@ int session(const Args& args, const fs::path& directory) {
                     const auto settleBegan = Clock::now();
                     const bool vectorSettles = rheaView.objectWarp.op.vector && progressive && !draftDrawn && !draftRegion;
                     rheaView.objectWarp.op.vectorMix = 0;
+                    // XPU2's picture all at once (the user, 2026-11-29: "since rhea has that 1 second radiance cache
+                    // overlay, we can have the unbiased render come all at once instead of progressive"; at its first
+                    // whole pass): Rhea's picture is shown, settling, until every pixel has XPU2's samples; then XPU2's
+                    // crossfades in over it in one go (XPU2_SESSION_RHEA_WHOLE_FADE seconds, 0.3) and refines in place.
+                    // XPU2_SESSION_RHEA_WHOLE=0: XPU2's samples blended in as they come, as before (progressive).
+                    const bool rheaWhole = progressive && envOn("XPU2_SESSION_RHEA_WHOLE", true);
+                    const double rheaWholeFade = [] {
+                        const char* v = std::getenv("XPU2_SESSION_RHEA_WHOLE_FADE");
+                        return v ? std::clamp(std::atof(v), 0.0, 10.0) : 0.3;
+                    }();
+                    bool wholeIn = false;
+                    auto wholeAt = Clock::now();
                     auto settleVector = [&] {
                         if (!vectorSettles) return;
                         const double since = std::chrono::duration<double>(Clock::now() - settleBegan).count();
@@ -5038,6 +5129,32 @@ int session(const Args& args, const fs::path& directory) {
                             size_t lit = 0;
                             for (float a : fade.alpha) lit += a >= 0.5f;
                             sayLight(fade.alpha.empty() ? 0.0 : double(lit) / double(fade.alpha.size()));
+                        } else if (rheaWhole && fraction < 1.0) {
+                            // Rhea's picture until XPU2's first whole pass, then XPU2's crossfading in over it at once.
+                            if (!wholeIn) {
+                                size_t reached = 0;
+                                for (const auto c : sofar.counts) reached += c > 0;
+                                // Whenever XPU2's picture is able, during Rhea's settle into the radiance cache too (the user,
+                                // 2026-11-29: "during the 3 seconds when xpu2's picture is able"): XPU2 renders from the
+                                // camera's rest on, and a heavy scene's first whole pass may take longer than the settle.
+                                if (!sofar.counts.empty() && reached == sofar.counts.size()) wholeIn = true, wholeAt = Clock::now();
+                            }
+                            async::RenderResult rhea;
+                            const bool haveRhea = rheaView.progressive(sofar, rhea, 1e9) && rhea.rgba.size() == sofar.rgba.size();
+                            if (!wholeIn) {
+                                merged = haveRhea ? rhea : sofar;
+                                coverage = haveRhea ? 0.0 : 1.0;
+                                sayLight(0.0);
+                            } else {
+                                const double since = std::chrono::duration<double>(Clock::now() - wholeAt).count();
+                                const double t = rheaWholeFade > 0 ? std::clamp(since / rheaWholeFade, 0.0, 1.0) : 1.0;
+                                merged = sofar;
+                                if (t < 1.0 && haveRhea)
+                                    for (size_t i = 0; i < merged.rgba.size(); ++i)
+                                        merged.rgba[i] = float(rhea.rgba[i] + t * (double(sofar.rgba[i]) - rhea.rgba[i]));
+                                coverage = t;
+                                sayLight(t);
+                            }
                         } else if (progressive && fraction >= 1.0) {
                             merged = sofar;  // the frame's last picture: XPU2's own, bit for bit
                             sayLight(1.0);

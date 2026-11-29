@@ -655,6 +655,57 @@ A box of 2.4 m sides, displaced 5 cm by an image, Modo's 40 degree smoothing (`t
 alone, in all three engines (2.4% of MoonRay's picture), the faces bit for bit as before, and no edge opens. MoonRay and XPU2
 differ by the same amount with the switch on as off (their sampling alone). Off, MoonRay is as its source has it.
 
+## `moonray.patch`: glass and mirrors past Total bounces (`MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL`)
+
+Applied by `tools/port_mirror_outside_total.py`, behind a switch of its own (the plugin's preference, on by default).
+
+### What MoonRay does
+
+`computeRadianceRecurse` (scalar) and `PathIntegratorBundled.ispc` (vector and XPU) end a path's indirect lighting once its
+ray depth reaches `max_depth`, and the ray depth counts every bounce, a pass through smooth glass included. Total bounces (4
+unless changed) so cut glass off before Mirror / Refraction (`max_mirror_depth`) did: a ray through a glass teapot crosses
+four surfaces to pass one wall, more at its base, and ended inside the glass, black; a tester's watch dial went black under
+its crystal's layers. Raising Mirror / Refraction alone changed nothing; raising Total too made glass slow, as MoonRay follows
+every lobe at every hit (at least one sample a lobe), reflection and refraction, so a path doubles at each surface.
+
+### The fix
+
+A path that has reached Total goes on through mirror and refraction lobes alone, up to Mirror / Refraction, and at each such
+hit follows one of them, chosen at random in proportion to the luminance of its sample's throughput, that throughput divided
+by its chance (`PathIntegratorMultiSampler.cc` and `.ispc`, a hash of the pixel, its sample, the depth and the sequence for
+the choice, `core/ModoMirrorDepth.h`). Diffuse and glossy bounces stop at Total as before; before Total nothing changes.
+
+Four nested glass spheres, Total 4, 200x200 at 4x4 samples: off, the middle 0.111 in 2.2 s; on, Mirror / Refraction 8, 0.894
+in 4.5 s (scalar) or 3.4 s (vector), against 0.893 from MoonRay with Total raised to 12 (every lobe followed, 22 s), the mean
+difference 0.014 (noise); at 16, 5.5 s. A first version that only left mirror bounces out of Total, every lobe still
+followed, took 21.8 s at 8 and did not finish at 16. XPU2 picks its lobe the same way (`async_integrator.h`, a pass over the
+hit's mirror lobes first) and matches (0.894). MoonLightIPR follows one way at each surface already: a smooth or thin glass
+crossing goes on past Total up to Mirror / Refraction, which the kit now hands it (scene form `f`). Off, MoonRay is as its
+source has it.
+
+## `moonray.patch`: light through thin glass to its shadows (`MOONRAY_MODO_THIN_GLASS_SHADOWS`)
+
+Applied by `tools/port_thin_glass_shadows.py`, behind a switch of its own (the plugin's preference, on by default).
+
+### What MoonRay does
+
+Shadow rays stop at any surface but one less than wholly present (presence shadows, `accumulateRayPresence`): glass casts as
+dark a shadow as paint, and what lies under it is lit only by bounced light, which never finds a small light and which
+DwaBaseMaterial takes through glass only with Casts Caustics on. A tester's watch crystal left its dial in shadow.
+
+### The fix
+
+A shadow ray that meets a material with Thin Geometry on takes it as present only as far as it does not let light through:
+its presence times 1 - transmission x the luminance of its transmission colour x (1 - metallic), its values as set (not
+through a map); its attributes are looked up by name once per material class a thread (any class with `thin_geometry` and
+`transmission`). Only shadow rays that go through presence take this road; the kit turns presence shadows on where the scene
+has such glass (Automatic Presence Shadows, `presence_shadows.py`). Solid glass is as before.
+
+A thin glass pane (80% transmission, light blue) over a floor beside an opaque board: the floor under the pane 0.22 off, about
+0.45 on (open floor 0.50), the board's shadow unchanged, the same render time; scalar and vector alike. XPU2
+(`dwaTreePresence`, `MatModoThinGlassShadows`) and MoonLightIPR (its presence any-hit, `thinGlassShadows`) do the same:
+XPU2 0.24 to 0.50 against MoonRay's 0.24 to 0.49. Off, MoonRay is as its source has it.
+
 ## `moonshine.patch`: toon lines without gaps (`close_line_gaps`)
 
 A new attribute of `ToonDisplayFilter`, behind the preference "Toon lines without gaps", on by default; with it off the

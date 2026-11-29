@@ -998,6 +998,73 @@ def register():
     except Exception as exc:
         lx.out('MoonRay lights will not take their scale into their size: %s'%exc)
 
+    # The two-way link of a MoonRay camera's lens channels and its Modo camera's own, while it takes Modo's lens
+    # (camera_link; a tester, 2026-11-29; the user: "do the two-way link"). An artist's edit to either side is written
+    # to the other by moonray.entity.lensLink, its own undo step, once the edit is done. Only edits made while undo is
+    # recording are followed: undo and redo, and a scene loading, restore both sides as they were and are left alone
+    # (following them would make a new edit at each undo, and undo would never get past it).
+    from moonray_modo import camera_link
+    register.lens_pending={};register.linking=False
+    class LensLink(lxu.command.BasicCommand):
+        """Each camera edited since the last run: the other side of each linked channel written to agree."""
+        def cmd_Flags(self):return lx.symbol.fCMD_MODEL|lx.symbol.fCMD_UNDO
+        def basic_Execute(self,msg,flags):
+            import modo
+            pending,register.lens_pending=register.lens_pending,{}
+            scene=modo.Scene()
+            register.linking=True
+            try:
+                for ident,changed in pending.items():
+                    try:
+                        item=scene.item(ident)
+                        kind=camera_kind(item)
+                        if kind not in camera_link.LINKED_CAMERAS or not entities.uses_modo_lens(item,kind):continue
+                        for name in changed:
+                            for target,value in camera_link.other_side(name,lambda channel:item.channel(channel).get()):
+                                item.channel(target).set(value)
+                    except Exception:pass
+            finally:
+                register.linking=False
+    lx.bless(LensLink,'moonray.entity.lensLink')
+
+    def link_lenses():
+        try:
+            if not register.lens_pending:return
+            # Not inside another command (a dialog or menu's event loop): tried again once it is done (host.command_running).
+            from moonray_modo.host import command_running
+            if command_running():
+                register.lens_timer.setInterval(50);register.lens_timer.start();return
+            lx.eval('moonray.entity.lensLink')
+        except Exception:pass
+
+    class LensWatcher(lxifc.SceneItemListener):
+        """Sees an edit to a linked lens channel of a camera and has the other side follow it."""
+        def sil_ChannelValue(self,action,item,index):
+            try:
+                if register.linking:return
+                made=lx.object.Item(item)
+                if not made.TestType(register.camera_type):return
+                name=made.ChannelName(index)
+                if name not in register.lens_watched:return
+                # Undo and redo playback, and loading, record no undo: theirs are left alone.
+                if lx.service.Undo().State()!=getattr(lx.symbol,'iUNDO_ACTIVE',1):return
+                register.lens_pending.setdefault(made.Ident(),[])
+                if name not in register.lens_pending[made.Ident()]:register.lens_pending[made.Ident()].append(name)
+                if getattr(register,'lens_timer',None) is None:
+                    from PySide2 import QtCore
+                    register.lens_timer=QtCore.QTimer();register.lens_timer.setSingleShot(True);register.lens_timer.setInterval(0)
+                    register.lens_timer.timeout.connect(link_lenses)
+                register.lens_timer.start()
+            except Exception:pass
+    try:
+        register.camera_type=lx.service.Scene().ItemTypeLookup(lx.symbol.sITYPE_CAMERA)
+        register.lens_watched=camera_link.watched()
+        register.lens_watcher=LensWatcher()
+        from moonray_modo import quit_release
+        quit_release.listen(register.lens_watcher)
+    except Exception as exc:
+        lx.out("MoonRay cameras' lens channels will not follow the Modo camera's: %s"%exc)
+
     # The first, generic item kept its class and values in a tag. It stays registered so that
     # scenes holding one still load and render; new items use the types above.
     class Entity(lxu.package.BasicPackage, lxu.package.BasicItemBehaviors):

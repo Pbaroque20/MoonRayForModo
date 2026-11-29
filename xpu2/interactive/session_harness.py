@@ -191,6 +191,8 @@ def main():
         staged = session / 'command.tmp'
         staged.write_text('%d\n%s\n%s\n%s\n%s' % (identity, mode, delta, full, 'drag\n' if drag else ''), encoding='utf-8')
         staged.replace(session / 'command.txt')
+        # When each command went (each step's first picture measured from it).
+        report['events'].append([round(time.monotonic() - began, 3), 'SENT', identity])
 
     identity = 1
     try:

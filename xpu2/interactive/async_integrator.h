@@ -2646,6 +2646,10 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
             if (pv.glossyDepth < c.maxGlossyDepth) indirectFlags |= shade::AllGlossy;
             if (pv.mirrorDepth < c.maxMirrorDepth) indirectFlags |= shade::AllMirror;
             if (pv.hairDepth < c.maxHairDepth) indirectFlags |= shade::AllSurfaceSides;
+        } else if (c.mirrorOutsideTotal && c.bsdfSamples > 0 && maxDepth > 0 && !pv.noLobe && pv.mirrorDepth < c.maxMirrorDepth) {
+            // MoonRay's Modo override (tools/port_mirror_outside_total.py): past max_depth, on through mirror and
+            // refraction lobes alone, one of them followed (modoChosen below).
+            indirectFlags |= shade::AllMirror;
         }
         const bool doIndirect = indirectFlags != 0;
         // The culling normal: none for a Bsdf with both sides or spherical lobes.
@@ -3050,6 +3054,43 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
         // A shadow catcher seen by the camera spawns no bounces (doIndirect off for its samples), and its BSDF samples'
         // shadow rays carry nothing (modoCatcherShare); their light path expressions are as they were.
         const bool bsdfIndirect = doIndirect && !catcherHere;
+        // MoonRay's Modo override (tools/port_mirror_outside_total.py): past max_depth, one mirror or refraction lobe
+        // followed, chosen in proportion to what its sample carries (pv.T f / pdf: a delta lobe's sample does not depend
+        // on its numbers), its throughput divided by its chance. MoonRay chooses among its drawn samples the same way.
+        const bool modoPastTotal = c.mirrorOutsideTotal && bsdfIndirect && pv.depth >= maxDepth;
+        U32 modoChosen = ~0u;
+        float modoScale = 1.0f;
+        if (modoPastTotal) {
+            float parts[shade::MaxLobes];
+            float whole = 0.0f;
+            for (U32 k = 0; k < bsdf.topCount; ++k) {
+                parts[k] = 0.0f;
+                const U32 record = bsdf.top[k];
+                const shade::Lobe& lobe = bsdf.records[record];
+                if (!(lobe.type & shade::Mirror) || !shade::matchesFlags(lobe.type, indirectFlags) || !lobeSamples[k]) continue;
+                V3 wi;
+                float pdf;
+                const Color f = shade::lobeSample(bsdf, record, slice, 0.5f, 0.5f, wi, pdf);
+                if (!shade::isSampleValid(f, pdf) || !shade::finite3(f) || !shade::finite3(wi)) continue;
+                if (!shade::matchesFlags(lobe.type, shade::surfaceFlags(slice, bsdf.spherical, wi))) continue;
+                parts[k] = fmaxf(shade::luminance(pv.T * f * (1.0f / pdf)), 0.0f);
+                whole += parts[k];
+            }
+            if (whole > 0.0f) {
+                sample::Identity mid = root;
+                mid.branch = childBranch(pv.branch, 0xffe9, 0);
+                Stream ms(mid, pv.depth, 0);
+                float pick = ms.next() * whole;
+                for (U32 k = 0; k < bsdf.topCount; ++k) {
+                    if (parts[k] <= 0.0f) continue;
+                    if (modoChosen == ~0u || pick >= 0.0f) {
+                        modoChosen = k;
+                        modoScale = whole / parts[k];
+                    }
+                    pick -= parts[k];
+                }
+            }
+        }
         // The BSDF samples out of line (X2_OUT_OF_LINE); a full stack of pending paths ends the sample as before.
         [&]() X2_OUT_OF_LINE {
         for (U32 k = 0; k < bsdf.topCount; ++k) {
@@ -3058,7 +3099,8 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
             const U32 nk = lobeSamples[k];
             const bool mirror = (lobe.type & shade::Mirror) != 0, hair = (lobe.flags & shade::FlagHair) != 0;
             const U32 lobeMask = lights::lobeRayMask(lobe.type);
-            const bool lobeIndirect = shade::matchesFlags(lobe.type, indirectFlags) || (hair && pv.hairDepth < c.maxHairDepth && !pv.noLobe);
+            const bool lobeIndirect = (shade::matchesFlags(lobe.type, indirectFlags) && !(modoPastTotal && mirror && k != modoChosen)) ||
+                                      (hair && pv.hairDepth < c.maxHairDepth && !pv.noLobe);
             const U64 lobeBranch = childBranch(pv.branch, k, 0xffff);
             // MOONRAY_MODO_TOON_ALBEDO (Aov.cc): a toon diffuse lobe's own albedo, not its samples' f / pdf.
             const bool toonAlbedo = (c.modoSwitches & 1u) && lobe.kind == shade::KindToon;
@@ -3250,7 +3292,7 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                 child.origin = origin;
                 child.dir = wi;
                 child.diff = shade::scatterDifferentials(bsdf, record, st, wi, r1, r2, origin, primaryScale);
-                child.T = indirect * keptShare;
+                child.T = indirect * (k == modoChosen ? keptShare * modoScale : keptShare);
                 child.branch = sampleBranch;
                 child.depth = pv.depth + 1;
                 child.diffuseDepth = pv.diffuseDepth + ((lobe.type & shade::Diffuse) ? 1 : 0);

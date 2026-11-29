@@ -41,7 +41,7 @@ class Renders(unittest.TestCase):
 
     def test_choosing_the_renderer_refreshes_the_render_form(self):
         commands = (KIT / 'lxserv/moonray_preferences.py').read_text(encoding='utf-8')
-        self.assertIn("choice('xpu2/renderer',(('xpu','MoonRay XPU'),('xpu2','XPU2')),render_settings_changed)", commands)
+        self.assertIn("choice('xpu2/renderer',(('xpu','MoonRay XPU'),('xpu2','MoonRay XPU2')),render_settings_changed)", commands)
 
 
 if __name__ == '__main__':

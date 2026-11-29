@@ -82,6 +82,10 @@ KEYS = {
     'glass_alpha': (True, bool),
     # Dense glitter flakes in Vector and XPU without a stack overflow (native.flake_caches).
     'flake_caches': (True, bool),
+    # Glass and mirrors limited by Mirror / Refraction bounces alone, not by Total (native.mirror_outside_total).
+    'mirror_outside_total': (True, bool),
+    # Thin glass lets light through to its shadows (native.thin_glass_shadows).
+    'thin_glass_shadows': (True, bool),
     # MoonRay given an ocean's shorter waves as a normal map (native.ocean_split).
     'ocean_split': (True, bool),
     # VDB fire coloured by its temperature (native.vdb_blackbody).
@@ -91,7 +95,7 @@ KEYS = {
     # Meshes from Modo's Alembic import read from their files (native.alembic_import).
     'alembic_import': (True, bool),
     'auto_xpu': (True, bool),
-    # Realtime with MoonRay where XPU2 does not render the preview (the standard XPU chosen): off, on MoonRay's processor
+    # Realtime with MoonRay where XPU2 does not render the preview (MoonRay XPU chosen): off, on MoonRay's processor
     # path (vector), or on the graphics card (XPU). xpu_realtime is the switch it was before 0.5.3.1, read for its default.
     'xpu_realtime_mode': ('', str),
     'xpu_realtime': (False, bool),
@@ -124,10 +128,10 @@ KEYS = {
     # them as XPU2's picture comes in; on by default (the user, 2026-11-28). Not Draft, which is MoonLightIPR's as before.
     'xpu2/rhea_outlines': (True, bool),
 }
-# Realtime with the standard XPU: off, on the processor (MoonRay's vector mode), or on the graphics card (XPU).
+# Realtime with MoonRay XPU: off, on the processor (MoonRay's vector mode), or on the graphics card (XPU).
 XPU_REALTIME_MODES = ('off', 'vector', 'xpu')
 XPU_REALTIME_CHOICES = (('off', 'Off'), ('vector', 'On the processor (vector)'), ('xpu', 'On the graphics card (XPU)'))
-XPU_REALTIME_TIP = ("RT with MoonRay and MoonRay LS where XPU2 does not render the preview (the standard MoonRay XPU chosen). "
+XPU_REALTIME_TIP = ("RT with MoonRay and MoonRay LS where XPU2 does not render the preview (MoonRay XPU chosen). "
                     "Off: RT is MoonLightIPR's, or MoonRay's with XPU2. On the processor: MoonRay follows the scene in its vector "
                     "mode, restarting quickly at each edit and leaving the graphics card to Modo's viewport. On the graphics card: "
                     "MoonRay follows the scene in XPU, which is somewhat quicker to render but slower to restart, as each change of "
@@ -296,12 +300,12 @@ class Dialog(QtWidgets.QDialog):
         # Motion blur has no switch here: every engine, realtime too, blurs where the camera rendered through or the render
         # settings say (panel._motion_wanted).
         # The same choice as Preferences > MoonRay > XPU2 > Renderer: one setting. Greyed without XPU2's renderer in the kit.
-        engine = combo('xpu2/renderer', [('XPU2', 'xpu2'), ('MoonRay XPU (standard)', 'xpu')],
-                       "Which renders MoonRay's preview where it would render on the graphics card: XPU2, or the standard MoonRay "
+        engine = combo('xpu2/renderer', [('MoonRay XPU2', 'xpu2'), ('MoonRay XPU', 'xpu')],
+                       "Which renders MoonRay's preview where it would render on the graphics card: MoonRay XPU2, or MoonRay "
                        "XPU. The same choice as Preferences > MoonRay > XPU2. Final renders are MoonRay's either way")
         engine.setEnabled((native.xpu2_runtime() / 'moonray_xpu2.exe').is_file())
         # Above XPU2 RT Sample %, which is XPU2's.
-        form.insertRow(form.getWidgetPosition(self.realtime_share)[0], 'Preview engine', engine)
+        form.insertRow(form.getWidgetPosition(self.realtime_share)[0], 'Rendering engine', engine)
 
         # XPU2 RT's engine and drags, below XPU2 RT Sample %.
         rt_engine = combo('xpu2/rt_engine', [('Rhea', 'rhea'), ('XPU2', 'xpu2')],
@@ -357,7 +361,7 @@ class Dialog(QtWidgets.QDialog):
         rt_engine.currentIndexChanged.connect(engine_chosen)
         engine_chosen()
         # The same choice as Preferences > MoonRay > XPU (graphics card): one setting.
-        form.addRow('Realtime with standard XPU', combo('xpu_realtime_mode', [(label, value) for value, label in XPU_REALTIME_CHOICES],
+        form.addRow('Realtime with MoonRay XPU', combo('xpu_realtime_mode', [(label, value) for value, label in XPU_REALTIME_CHOICES],
                                                         XPU_REALTIME_TIP + '. The same choice as Preferences > MoonRay > XPU (graphics card)'))
         form.addRow(check('memory_hud', 'Memory in the picture',
                           "What the renderer holds, the machine's free RAM and the graphics card's memory, read once a second "
