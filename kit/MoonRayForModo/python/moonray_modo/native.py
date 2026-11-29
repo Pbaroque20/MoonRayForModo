@@ -67,6 +67,10 @@ def environment(directory):
     env['MOONRAY_MODO_GLASS_ALPHA'] = '1' if glass_alpha() else '0'
     # Dense glitter flakes in Vector and XPU renders without a stack overflow (flake_caches).
     env['MOONRAY_MODO_FLAKE_CACHES'] = '1' if flake_caches() else '0'
+    # Glass and mirrors limited by Mirror / Refraction bounces alone, not by Total (mirror_outside_total).
+    env['MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL'] = '1' if mirror_outside_total() else '0'
+    # Thin glass lets light through to its shadows (thin_glass_shadows).
+    env['MOONRAY_MODO_THIN_GLASS_SHADOWS'] = '1' if thin_glass_shadows() else '0'
     # A tilt-shift camera's lens tilted, its plane of focus leaning (tilt_shift).
     env['MOONRAY_MODO_TILT_SHIFT'] = '1' if tilt_shift() else '0'
     # A displaced polygon mesh's hard edges shaded sharp, as in Modo (displaced_hard_edges).
@@ -525,7 +529,7 @@ def engine_name(mode):
 
 def source_switches():
     """The MoonRay Source Overrides MoonRay reads as it starts: a session started with others is started again."""
-    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (displaced_hard_edges(),) + tuple(
+    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows()) + (displaced_hard_edges(),) + tuple(
         globals()[key]() for key in ('usd_specular', 'opaque_alpha', 'transmission_roughness', 'auto_xpu')) + (xpu2(), xpu2_chain(), __import__('moonray_modo.devices', fromlist=['state']).state(),
         # XPU2 started again with another Rhea radiance cache (Preferences), which it reads as it starts.
         xpu2_rhea_cache())
@@ -574,6 +578,22 @@ def flake_caches():
     a 2.8 MB stack frame, more than a Windows thread's 2 MB, and the render ended with a stack overflow; off, they are on
     the stack again."""
     return _switch('flake_caches', 'MOONRAY_MODO_FLAKE_CACHES')
+
+
+def mirror_outside_total():
+    """Whether bounces through smooth glass and off mirrors go on past Total bounces (max_depth), up to Mirror /
+    Refraction, each following one way (reflected or refracted) chosen at random (tools/port_mirror_outside_total.py).
+    MoonRay stops them at Total, which (4 unless changed) ended rays inside thick or layered glass, black; off, it does
+    so again. MoonRay and XPU2 (MoonLightIPR counts its bounces its own way)."""
+    return _switch('mirror_outside_total', 'MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL')
+
+
+def thin_glass_shadows():
+    """Whether glass with Thin Geometry on lets light through to the shadow it casts, as much as it lets through
+    (transmission x its transmission colour), by MoonRay's presence shadows (tools/port_thin_glass_shadows.py;
+    presence_shadows turns them on where the scene has such glass). MoonRay's glass casts as dark a shadow as paint; off,
+    it does so again."""
+    return _switch('thin_glass_shadows', 'MOONRAY_MODO_THIN_GLASS_SHADOWS')
 
 
 def shadow_catcher_runtime(directory=None):

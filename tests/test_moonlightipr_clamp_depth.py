@@ -14,7 +14,7 @@ scene_setup = importlib.util.find_spec("moonray_modo.scene_setup")
 def packed_depth(scene):
     payload, _, _ = moonlightipr_scene.pack(scene, 64, 36, 0.0)
     # After the mark (4 bytes) and the eight numbers of size, depths and samples: the sample clamp, then its bounce.
-    return struct.unpack_from('<fI', payload, 36)
+    return struct.unpack_from('<fI', payload, 40)
 
 
 def scene(**more):
@@ -67,7 +67,7 @@ class OwnClamps(unittest.TestCase):
     def test_packed_in_place_of_moonrays(self):
         held = scene(_moonlightipr_sample_clamp=4.0, _moonlightipr_roughness_clamp=0.5)
         payload, _, _ = moonlightipr_scene.pack(held, 64, 36, 0.0)
-        clamp, depth, _, roughness = struct.unpack_from('<fIIf', payload, 36)
+        clamp, depth, _, roughness = struct.unpack_from('<fIIf', payload, 40)
         self.assertEqual((clamp, depth, roughness), (4.0, 1, 0.5))
 
 

@@ -556,6 +556,14 @@ struct LaunchParams {
     // glossy or mirror transmission alone that leaves the scene takes its throughput out of the alpha, and the sky it
     // finds goes to the Environment background pass.
     unsigned glassAlpha;
+    // Thin glass lets light through to its shadows, as MoonRay patched (tools/port_thin_glass_shadows.py,
+    // MOONRAY_MODO_THIN_GLASS_SHADOWS): a shadow ray keeps a thin glass surface only as far as it does not let light
+    // through, 1 - transmission x luminance(transmission colour) x (1 - metallic).
+    unsigned thinGlassShadows;
+    // Smooth glass past Total bounces, as MoonRay patched (tools/port_mirror_outside_total.py,
+    // MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL): a crossing of smooth or thin glass may go on past maxDepth, up to
+    // maxMirrorDepth such crossings (MoonRay's max_mirror_depth). MoonLightIPR follows one way at each surface already.
+    unsigned mirrorOutsideTotal, maxMirrorDepth;
 
     unsigned long long traversable;
 

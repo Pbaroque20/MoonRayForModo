@@ -165,7 +165,8 @@ class Session(QtCore.QObject):
         self.latest = request
         # The toon and glass-in-alpha switches are read by MoonLightIPR only as it starts: it starts again.
         if self.running() and (request['directory'] != self.directory or native.toon_terminator() != self.toon
-                               or native.glass_alpha() != self.glass):
+                               or native.glass_alpha() != self.glass or native.thin_glass_shadows() != self.thin_glass
+                               or native.mirror_outside_total() != self.mirror_past):
             self.stopping = True; self.process.kill(); return
         if self.stopping: return
         if not self.running(): self._launch()
@@ -177,6 +178,8 @@ class Session(QtCore.QObject):
         self.partial = ''; self.sent = None; self.known = set(); self.directory = request['directory']
         self.toon = native.toon_terminator()
         self.glass = native.glass_alpha()
+        self.thin_glass = native.thin_glass_shadows()
+        self.mirror_past = native.mirror_outside_total()
         # A scene made ready for the process before this one left out what that one held.
         self._abandon()
         env = QtCore.QProcessEnvironment.systemEnvironment()
@@ -187,6 +190,10 @@ class Session(QtCore.QObject):
         env.insert('MOONRAY_MODO_TOON_TERMINATOR', '1' if self.toon else '0')
         # Glass in alpha, as MoonRay has it (native.glass_alpha, tools/port_glass_alpha.py).
         env.insert('MOONRAY_MODO_GLASS_ALPHA', '1' if self.glass else '0')
+        # Thin glass lets light through to its shadows (native.thin_glass_shadows, tools/port_thin_glass_shadows.py).
+        env.insert('MOONRAY_MODO_THIN_GLASS_SHADOWS', '1' if self.thin_glass else '0')
+        # Smooth glass past Total bounces (native.mirror_outside_total, tools/port_mirror_outside_total.py).
+        env.insert('MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL', '1' if self.mirror_past else '0')
         self.process.setProcessEnvironment(env); self.process.setWorkingDirectory(str(self.root))
         self.process.setProgram(str(self.directory / EXECUTABLE))
         self.process.setArguments([str(self.directory / PROGRAM)])

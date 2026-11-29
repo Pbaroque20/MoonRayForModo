@@ -518,7 +518,10 @@ public:
     // volume_contribution_factor and volume_phase_attenuation_factor: raised to the bounce's number.
     void setVolumeScattering(float attenuation, float contribution, float phaseAttenuation);
     // presenceShadows: whether a surface that is partly absent casts a lighter shadow, or a whole one as MoonRay's does unless asked.
-    void setMaxDepth(uint32_t bounces, uint32_t diffuseBounces = 2, uint32_t glossyBounces = 2, uint32_t volumeBounces = 1, bool presenceShadows = true);
+    // mirrorBounces: smooth glass crossings past Total bounces, with MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL on (MoonRay's
+    // max_mirror_depth).
+    void setMaxDepth(uint32_t bounces, uint32_t diffuseBounces = 2, uint32_t glossyBounces = 2, uint32_t volumeBounces = 1, bool presenceShadows = true,
+                     uint32_t mirrorBounces = 4);
 
     // Adds one sample per pixel to the accumulated image, except where the picture is already clean.
     void render();

@@ -13,6 +13,8 @@ struct Config {path::Epoch epoch;surface::Camera camera;surface::V3 sky;U32 widt
     // The rest of MoonRay's integrator settings for the materials' lobes (PathIntegrator::update).
     U32 maxGlossyDepth=0,maxMirrorDepth=0,maxHairDepth=0,maxPresenceDepth=0,shadowTerminatorFix=0;float roughnessClamping=0,transparencyThreshold=1;
     U32 bssrdfSamples=4,maxSubsurfacePerPath=1,enableSss=1;
+    // MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL (tools/port_mirror_outside_total.py): max_depth counts nonMirrorDepth, not depth.
+    U32 mirrorOutsideTotal=0;
     // World to MoonRay's render space (the camera's), 3x4 rows: the maps' render space.
     float worldToRender[12]={1,0,0,0,0,1,0,0,0,0,1,0};
     // Volumes (volume_core.h; PathIntegrator::update's volume settings): how many, and MoonRay's volume scene variables.

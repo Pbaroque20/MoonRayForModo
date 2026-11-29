@@ -1443,6 +1443,9 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     from .presence_shadows import render_values as presence_render_values
     settings = presence_render_values(scene)
     depths = [min(8, settings[key]) for key in ('max_depth', 'max_diffuse_depth', 'max_glossy_depth', 'max_volume_depth')]
+    # Form 'f': Mirror / Refraction bounces too (max_mirror_depth), for smooth glass past Total bounces
+    # (native.mirror_outside_total), at most 16 as XPU2 takes.
+    depths.append(min(16, int(settings.get('max_mirror_depth', 4))))
     # Material colours are worked out in Rec.709; the session takes them to the working space.
     working = working_enabled()
     # The letter after MLS says which form of scene this is; the session refuses any other than its own.
@@ -1454,7 +1457,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     # mesh's slot map is 64 long (moonlightipr_materials.UV_SLOTS), where it was 8, then 32 (form 'a'). Form 'c': a material
     # may have MoonRay's glitter (moonlightipr_materials, MATERIAL_GLITTER). Form 'd': a fog says how it is lit
     # (moonlightipr_volumes.switches).
-    parts = [b'MLSe',struct.pack('<8I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
+    parts = [b'MLSf',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
                                   | (SCENE_WORKING_SPACE if working else 0) | (SCENE_MOTION if motion else 0)
                                   # See-through surfaces cast whole shadows unless the scene asks for lighter ones, as in MoonRay.
                                   | (SCENE_PRESENCE_SHADOWS if settings.get('enable_presence_shadows') else 0)

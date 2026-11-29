@@ -2766,6 +2766,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
     float leastRough = 0.0f, lobeRough = 1.0f;
     bool bounces = true;
     bool sharp = true;          // the ray left a mirror-like event, which light sampling cannot find
+    unsigned mirrorDepth = 0;   // smooth glass crossings so far (params.mirrorOutsideTotal)
     bool clampFound = false;    // whether light found along the ray is subject to the sample clamp
     // Light that scatters beneath a surface: the next ray only looks for where it comes out,
     // within reach of where it went in, and that point is then shaded as plain diffuse.
@@ -3356,6 +3357,8 @@ extern "C" __global__ void __raygen__moonlightipr() {
                                       -dot(ns, normalize(vec(params.cameraW))));
         }
         const bool mayBounce = depth < params.maxDepth;
+        // A smooth or thin glass crossing past Total bounces, up to Mirror / Refraction (params.mirrorOutsideTotal).
+        const bool mirrorPast = params.mirrorOutsideTotal && mirrorDepth < params.maxMirrorDepth;
 
         if (inside && surface.transmission > 0.0f && !surface.thin) {
             // The solid absorbs along the stretch just crossed: its transmission colour is what
@@ -3367,7 +3370,8 @@ extern "C" __global__ void __raygen__moonlightipr() {
                                           powf(clamp(hit.absorption.z, 1e-6f, 1.0f), depths));
             }
             // Leaving a solid the light entered: a plain interface, mirrored back or bent out.
-            if (!mayBounce || (camera && params.aovPass == PASS_DIFFUSE)) break;
+            if (!(mayBounce || (mirrorPast && surface.transmissionAlpha <= 0.0f)) || (camera && params.aovPass == PASS_DIFFUSE)) break;
+            if (surface.transmissionAlpha <= 0.0f) ++mirrorDepth;
             if (params.roughnessClamp > 0.0f) leastRough = clamp(hit.transmissionRoughness * params.roughnessClamp, leastRough, 1.0f);
             PASS_NOW(PASS_GLOSSY);
             float3 tint;
@@ -3435,10 +3439,12 @@ extern "C" __global__ void __raygen__moonlightipr() {
 
         // The light that enters a transmissive surface goes through it rather than scattering.
         seedPhase(seed, QMC_BSDF, 0, 8);
-        const float through = mayBounce ? transmitted(surface, wo) : 0.0f;
+        const bool smoothThrough = surface.thin || surface.transmissionAlpha <= 0.0f;
+        const float through = (mayBounce || (mirrorPast && smoothThrough)) ? transmitted(surface, wo) : 0.0f;
         const float u1 = rnd(seed), u2 = rnd(seed);
         if (rnd(seed) < through) {
             if (camera && params.aovPass == PASS_DIFFUSE) break;
+            if (smoothThrough) ++mirrorDepth;
             if (params.roughnessClamp > 0.0f)
                 leastRough = clamp((surface.thin ? 0.0f : hit.transmissionRoughness) * params.roughnessClamp, leastRough, 1.0f);
             PASS_NOW(PASS_GLOSSY);
@@ -4436,7 +4442,15 @@ ML_INLINE void absent(const DeviceMaterial& material, const DeviceMesh& mesh, un
                                         optixGetWorldRayOrigin() + optixGetWorldRayDirection() * optixGetRayTmax());
     // What is there of the surface: what the dissolve leaves and the stencil leaves of that, as the plugin gives MoonRay
     // its presence (graph.py).
-    const float kept = (1.0f - clamp(average(channel[CHANNEL_DISSOLVE]), 0.0f, 1.0f)) * (1.0f - clamp(average(channel[CHANNEL_STENCIL]), 0.0f, 1.0f));
+    float kept = (1.0f - clamp(average(channel[CHANNEL_DISSOLVE]), 0.0f, 1.0f)) * (1.0f - clamp(average(channel[CHANNEL_STENCIL]), 0.0f, 1.0f));
+    // Thin glass lets a shadow ray through as far as it lets light through, as MoonRay patched (params.thinGlassShadows,
+    // tools/port_thin_glass_shadows.py): its transmission and colour as set, not through a map.
+    if (params.thinGlassShadows && (material.flags & MATERIAL_THIN) && (optixGetRayFlags() & OPTIX_RAY_FLAG_DISABLE_CLOSESTHIT)) {
+        const float* tc = material.transmissionColor;
+        const float through = clamp(material.transmission, 0.0f, 1.0f) *
+                              clamp(0.2126f * tc[0] + 0.7152f * tc[1] + 0.0722f * tc[2], 0.0f, 1.0f) * (1.0f - clamp(material.metallic, 0.0f, 1.0f));
+        kept *= 1.0f - through;
+    }
     // The payload differs from ray to ray and the sample index from pass to pass.
     unsigned state = tea(optixGetPayload_1() ^ (primitive * 0x9e3779b9u) ^ (optixGetInstanceId() * 0x85ebca6bu),
                          optixGetPayload_0() ^ params.sample);

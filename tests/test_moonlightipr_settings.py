@@ -16,8 +16,8 @@ def scene(**settings):
 
 def header(packed):
     """The scene's flags, then its sample clamp and the bounce the clamp holds from."""
-    flags=struct.unpack_from('<I',packed,4+7*4)[0]
-    clamp,depth=struct.unpack_from('<fI',packed,4+8*4)
+    flags=struct.unpack_from('<I',packed,4+8*4)[0]
+    clamp,depth=struct.unpack_from('<fI',packed,4+9*4)
     return flags,clamp,depth
 
 

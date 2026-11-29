@@ -846,7 +846,10 @@ struct PresenceFrame {
     U32 node, phase;
     float t, p0, cast;  // cast: 1 when the result is to be kept as a bool
 };
-X2_CALL float dwaTreePresence(const float* pool, const DwaTree& tree, const State& st, const Color* regs) {
+// thinGlass: MoonRay's Modo override (tools/port_thin_glass_shadows.py): a leaf with Thin Geometry is present only as
+// far as it does not let light through, 1 - transmission x luminance(transmission colour) x (1 - metallic), its values
+// as set (not through a map). Shadow rays alone ask (materialPresence).
+X2_CALL float dwaTreePresence(const float* pool, const DwaTree& tree, const State& st, const Color* regs, bool thinGlass = false) {
     PresenceFrame stack[DwaMaxDepth];
     U32 depth = 0;
     float result = 1.0f;
@@ -870,6 +873,12 @@ X2_CALL float dwaTreePresence(const float* pool, const DwaTree& tree, const Stat
                 const MapBinding* b = reinterpret_cast<const MapBinding*>(pool + n.bindings);
                 for (U32 i = 0; i < n.bindingCount; ++i)
                     if (b[i].offset == U32(X2_OFFSETOF(DwaInputs, presence) / sizeof(float))) applyRule(&p, b[i].rule, regs[b[i].reg]);
+            }
+            if (thinGlass && r.u.up.thinGeometry) {
+                const Color tc = r.in.transmissionColor;
+                const float through = saturate(r.in.transmission) * saturate(0.2126f * tc.x + 0.7152f * tc.y + 0.0722f * tc.z) *
+                                      (1.0f - saturate(r.in.metallic));
+                p *= 1.0f - through;
             }
             finish(saturate(p));
             break;

@@ -849,18 +849,20 @@ index 3f7e1a1..84b4da6 100644
                                           N,
                                           St,
 diff --git a/lib/rendering/geom/prim/PolyMesh.cc b/lib/rendering/geom/prim/PolyMesh.cc
-index f542c19..f0608a4 100644
+index f542c19..20ea715 100644
 --- a/lib/rendering/geom/prim/PolyMesh.cc
 +++ b/lib/rendering/geom/prim/PolyMesh.cc
-@@ -6,6 +6,7 @@
+@@ -6,7 +6,9 @@
  /// $Id$
  ///
  
 +#include <cstdlib>
  #include "PolyMesh.h"
++#include "ModoHardEdges.h"
  
  #include <moonray/rendering/geom/prim/GeomTLState.h>
-@@ -20,6 +21,20 @@
+ #include <moonray/rendering/geom/prim/MeshTessellationUtil.h>
+@@ -20,6 +22,20 @@
  #include <moonray/rendering/geom/BakedAttribute.h>
  #include <scene_rdl2/common/math/MathUtil.h>
  
@@ -881,7 +883,7 @@ index f542c19..f0608a4 100644
  namespace moonray {
  namespace geom {
  namespace internal {
-@@ -168,6 +183,8 @@ PolyMesh::tessellate(const TessellationParams& tessellationParams,
+@@ -168,6 +184,8 @@ PolyMesh::tessellate(const TessellationParams& tessellationParams,
          mIsTessellated = false;
      }
  
@@ -890,7 +892,7 @@ index f542c19..f0608a4 100644
      initAttributesAndDisplace(pRdlLayer,
                                baseFaceCount,
                                baseVertexCount,
-@@ -177,7 +194,8 @@ PolyMesh::tessellate(const TessellationParams& tessellationParams,
+@@ -177,7 +195,8 @@ PolyMesh::tessellate(const TessellationParams& tessellationParams,
                                tessellationParams.mWorld2Render);
  
      // reverse normals reverses orientation and negates normals
@@ -900,19 +902,106 @@ index f542c19..f0608a4 100644
          size_t faceVertexCount = mIsTessellated ?
                                   sQuadVertexCount :
                                   baseFaceVertexCount;
-@@ -1015,6 +1033,12 @@ PolyMesh::initAttributesAndDisplace(const scene_rdl2::rdl2::Layer *pRdlLayer,
+@@ -185,9 +204,16 @@ PolyMesh::tessellate(const TessellationParams& tessellationParams,
+         reverseOrientation(faceVertexCount,
+                            mIndices,
+                            mAttributes);
++        // Modo: the corners' own normals with their faces' corners (tools/port_displaced_hard_edges.py).
++        modo_hard_edges::reverseCorners(mModoCornerNormals, faceVertexCount, mModoCornerSteps);
+     }
+ 
+     if (mIsNormalReversed) mAttributes->negateNormal();
++    if (mIsNormalReversed) {
++        for (Vec3f& n : mModoCornerNormals) {
++            n = -n;
++        }
++    }
+ 
+     // For the baked volume shader grid, we want to set the transform
+     // to world2render if the primitive is shared.
+@@ -974,6 +1000,28 @@ PolyMesh::initAttributesAndDisplace(const scene_rdl2::rdl2::Layer *pRdlLayer,
+         }
+     }
+ 
++    // Modo: a displaced mesh's corner normals as given, for its hard edges once it is displaced
++    // (tools/port_displaced_hard_edges.py): face-varying ones, or a face's own normal at each of its corners.
++    mModoCornerNormals.clear();
++    mModoCornerSteps = 0;
++    std::vector<Vec3f> modoGiven;
++    if (hasDisplacement && modo_hard_edges::on() &&
++        primitiveAttributeTable.hasAttribute(StandardAttributes::sNormal)) {
++        const AttributeRate rate = primitiveAttributeTable.getRate(StandardAttributes::sNormal);
++        const PrimitiveAttribute<Vec3f>& given = primitiveAttributeTable.getAttribute(StandardAttributes::sNormal, 0);
++        if (rate == RATE_FACE_VARYING && given.size() == baseFaceCount * faceVertexCount) {
++            for (size_t i = 0; i < given.size(); ++i) {
++                modoGiven.push_back(given[i]);
++            }
++        } else if (rate == RATE_UNIFORM && given.size() == baseFaceCount) {
++            for (size_t f = 0; f < baseFaceCount; ++f) {
++                for (size_t c = 0; c < faceVertexCount; ++c) {
++                    modoGiven.push_back(given[f]);
++                }
++            }
++        }
++    }
++
+     if (calculateSmoothNormal) {
+         // when we decide to calculate the smooth shading normal,
+         // the attribute rate need to be explicit to RATE_VERTEX
+@@ -1015,6 +1063,36 @@ PolyMesh::initAttributesAndDisplace(const scene_rdl2::rdl2::Layer *pRdlLayer,
          displaceMesh(pRdlLayer, world2render);
      }
  
++    // Modo: each corner's shading normal where a point's faces disagreed as given: a displaced mesh's hard edges
++    // (tools/port_displaced_hard_edges.py, native-port/modo_hard_edges.h).
++    if (!modoGiven.empty()) {
++        const bool quadBase = baseFaceType == MeshIndexType::QUAD;
++        const size_t fvc = (mIsTessellated || quadBase) ? sQuadVertexCount : sTriangleVertexCount;
++        const size_t faces = mIndices.size() / fvc;
++        const std::vector<Vec3f> keys = modo_hard_edges::givenAtCorners(faces, fvc, mIsTessellated, quadBase,
++            mTessellatedToBaseFace.data(), mFaceVaryingUv.data(), modoGiven.data(), faceVertexCount);
++        const Attributes* attributes = getAttributes();
++        const size_t steps = attributes->getTimeSampleCount(StandardAttributes::sNormal);
++        mModoCornerNormals = modo_hard_edges::cornerNormals(faces, fvc, mIndices.data(), mVertices.size(), steps, keys,
++            [&](uint32_t v, size_t t) {
++                const float *p = (const float *)&mVertices(v, t);
++                return Vec3f(p[0], p[1], p[2]);
++            },
++            [&](uint32_t v, size_t t) {
++                return attributes->getVertex(StandardAttributes::sNormal, v, int(t));
++            });
++        mModoCornerSteps = mModoCornerNormals.empty() ? 0 : steps;
++    }
++
 +    // Modo: smooth normals made from a mirrored mesh's faces turned over with them (its own do not); tessellate then
 +    // reverses its orientation (tools/port_mirrored_meshes.py).
 +    if (calculateSmoothNormal && modoMirrored(mPolyMeshData->mXforms)) {
 +        getAttributes()->negateNormal();
++        for (Vec3f& n : mModoCornerNormals) {
++            n = -n;
++        }
 +    }
 +
      // if it's not real time mode, we don't need the smooth normal utility
      // after shading normal computation is done
      if (!realtimeMode) {
+diff --git a/lib/rendering/geom/prim/PolyMesh.h b/lib/rendering/geom/prim/PolyMesh.h
+index 587ef20..e5b62aa 100644
+--- a/lib/rendering/geom/prim/PolyMesh.h
++++ b/lib/rendering/geom/prim/PolyMesh.h
+@@ -341,6 +341,12 @@ protected:
+     bool mSmoothNormal;
+     uint32_t mCurvedMotionBlurSampleCount;
+     scene_rdl2::rdl2::MotionBlurType mMotionBlurType;
++
++    // Modo: a displaced mesh's hard edges (tools/port_displaced_hard_edges.py): each hit face corner's shading normal,
++    // mModoCornerSteps time samples each, or nothing (its points' normals then shade it). Last, after every member
++    // MoonRay has, so that code built against MoonRay's layout reads the others where they were.
++    std::vector<scene_rdl2::math::Vec3f> mModoCornerNormals;
++    size_t mModoCornerSteps = 0;
+ };
+ 
+ //----------------------------------------------------------------------------
 diff --git a/lib/rendering/geom/prim/PolyMeshCalcNv.cc b/lib/rendering/geom/prim/PolyMeshCalcNv.cc
 index f729162..a5d8f6f 100644
 --- a/lib/rendering/geom/prim/PolyMeshCalcNv.cc
@@ -1020,10 +1109,38 @@ index e49b7e5..10ef4c4 100644
  };
  
 diff --git a/lib/rendering/geom/prim/QuadMesh.cc b/lib/rendering/geom/prim/QuadMesh.cc
-index f083739..b518078 100644
+index f083739..4cbdbeb 100644
 --- a/lib/rendering/geom/prim/QuadMesh.cc
 +++ b/lib/rendering/geom/prim/QuadMesh.cc
-@@ -368,6 +368,18 @@ QuadMesh::postIntersect(mcrt_common::ThreadLocalState& tls,
+@@ -7,6 +7,7 @@
+ ///
+ 
+ #include "QuadMesh.h"
++#include "ModoHardEdges.h"
+ 
+ #include <moonray/rendering/geom/prim/MeshTessellationUtil.h>
+ 
+@@ -248,6 +249,19 @@ QuadMesh::setRequiredAttributes(int primId,
+     setExplicitAttributes<MeshInterpolator>(interpolator,
+                                             *primitiveAttributes,
+                                             intersection);
++
++    // Modo: a displaced mesh's hard edges (tools/port_displaced_hard_edges.py): its corners' own normals, weighed as its
++    // points' are (Interpolator::interpolateVertices: the quad's four corners in order).
++    if (!mModoCornerNormals.empty()) {
++        const size_t offset = sQuadVertexCount * size_t(tessFaceId);
++        Vec3f N = scene_rdl2::math::zero;
++        for (int i = 0; i < 4; ++i) {
++            N = N + (Vec3f)(vertexW[i] * modo_hard_edges::at(mModoCornerNormals, offset + i, mModoCornerSteps, time));
++        }
++        N = N.normalize();
++        intersection.setAttribute(StandardAttributes::sNormal, N);
++        intersection.setN(N);
++    }
+ }
+ 
+ void
+@@ -368,6 +382,18 @@ QuadMesh::postIntersect(mcrt_common::ThreadLocalState& tls,
          }
      }
  
@@ -1042,11 +1159,88 @@ index f083739..b518078 100644
      intersection.setDifferentialGeometry(Ng,
                                           N,
                                           St,
+@@ -1195,6 +1221,27 @@ QuadMesh::getAttribute(const TypedAttributeKey<T>& key,
+     return result;
+ }
+ 
++namespace {
++// Modo: a displaced mesh's corners' own normals at its hard edges (tools/port_displaced_hard_edges.py), in place of
++// its points' normals; any other attribute as before.
++template <typename T>
++bool modoCorners(const std::vector<Vec3f>&, size_t, const TypedAttributeKey<T>&, size_t, int, int, int, T&, T&, T&, float)
++{
++    return false;
++}
++bool modoCorners(const std::vector<Vec3f>& corners, size_t steps, const TypedAttributeKey<Vec3f>& key, size_t offset,
++                 int index1, int index2, int index3, Vec3f& v1, Vec3f& v2, Vec3f& v3, float time)
++{
++    if (corners.empty() || !(key == StandardAttributes::sNormal)) {
++        return false;
++    }
++    v1 = modo_hard_edges::at(corners, offset + index1, steps, time);
++    v2 = modo_hard_edges::at(corners, offset + index2, steps, time);
++    v3 = modo_hard_edges::at(corners, offset + index3, steps, time);
++    return true;
++}
++} // namespace
++
+ template <typename T> bool
+ QuadMesh::getQuadAttributes(const TypedAttributeKey<T>& key,
+                             int baseFaceId,
+@@ -1214,6 +1261,12 @@ QuadMesh::getQuadAttributes(const TypedAttributeKey<T>& key,
+         index3 = 1;
+     }
+ 
++    // Modo: a displaced mesh's corners' own normals at its hard edges (tools/port_displaced_hard_edges.py).
++    if (modoCorners(mModoCornerNormals, mModoCornerSteps, key, sQuadVertexCount * size_t(tessFaceId),
++                    index1, index2, index3, v1, v2, v3, time)) {
++        return true;
++    }
++
+     const Attributes* attributes = getAttributes();
+     if (attributes->isSupported(key)) {
+         AttributeRate rate = attributes->getRate(key);
 diff --git a/lib/rendering/geom/prim/TriMesh.cc b/lib/rendering/geom/prim/TriMesh.cc
-index 0ffa409..b13d464 100644
+index 0ffa409..dc4cd25 100644
 --- a/lib/rendering/geom/prim/TriMesh.cc
 +++ b/lib/rendering/geom/prim/TriMesh.cc
-@@ -402,6 +402,18 @@ TriMesh::postIntersect(mcrt_common::ThreadLocalState& tls,
+@@ -7,6 +7,7 @@
+ ///
+ 
+ #include "TriMesh.h"
++#include "ModoHardEdges.h"
+ 
+ #include <moonray/rendering/geom/prim/MeshTessellationUtil.h>
+ 
+@@ -281,6 +282,27 @@ TriMesh::setRequiredAttributes(int primId,
+     setExplicitAttributes<MeshInterpolator>(interpolator,
+                                             *primitiveAttributes,
+                                             intersection);
++
++    // Modo: a displaced mesh's hard edges (tools/port_displaced_hard_edges.py): its corners' own normals, weighed as its
++    // points' are (Interpolator::interpolateVertices: the hit triangle's three corners, w u v).
++    if (!mModoCornerNormals.empty()) {
++        size_t c1 = 0, c2 = 1, c3 = 2, offset = sTriangleVertexCount * size_t(tessFaceId);
++        if (mIsTessellated) {
++            offset = sQuadVertexCount * size_t(tessFaceId);
++            if (isFirst) {
++                c1 = 0; c2 = 1; c3 = 3;
++            } else {
++                c1 = 2; c2 = 3; c3 = 1;
++            }
++        }
++        Vec3f N = scene_rdl2::math::zero;
++        N = N + (Vec3f)(w * modo_hard_edges::at(mModoCornerNormals, offset + c1, mModoCornerSteps, time));
++        N = N + (Vec3f)(u * modo_hard_edges::at(mModoCornerNormals, offset + c2, mModoCornerSteps, time));
++        N = N + (Vec3f)(v * modo_hard_edges::at(mModoCornerNormals, offset + c3, mModoCornerSteps, time));
++        N = N.normalize();
++        intersection.setAttribute(StandardAttributes::sNormal, N);
++        intersection.setN(N);
++    }
+ }
+ 
+ void
+@@ -402,6 +424,18 @@ TriMesh::postIntersect(mcrt_common::ThreadLocalState& tls,
          }
      }
  
@@ -1065,6 +1259,48 @@ index 0ffa409..b13d464 100644
      intersection.setDifferentialGeometry(Ng,
                                           N,
                                           St,
+@@ -1556,6 +1590,27 @@ TriMesh::getAttribute(const TypedAttributeKey<T>& key,
+     return result;
+ }
+ 
++namespace {
++// Modo: a displaced mesh's corners' own normals at its hard edges (tools/port_displaced_hard_edges.py), in place of
++// its points' normals; any other attribute as before.
++template <typename T>
++bool modoCorners(const std::vector<Vec3f>&, size_t, const TypedAttributeKey<T>&, size_t, int, int, int, T&, T&, T&, float)
++{
++    return false;
++}
++bool modoCorners(const std::vector<Vec3f>& corners, size_t steps, const TypedAttributeKey<Vec3f>& key, size_t offset,
++                 int index1, int index2, int index3, Vec3f& v1, Vec3f& v2, Vec3f& v3, float time)
++{
++    if (corners.empty() || !(key == StandardAttributes::sNormal)) {
++        return false;
++    }
++    v1 = modo_hard_edges::at(corners, offset + index1, steps, time);
++    v2 = modo_hard_edges::at(corners, offset + index2, steps, time);
++    v3 = modo_hard_edges::at(corners, offset + index3, steps, time);
++    return true;
++}
++} // namespace
++
+ template <typename T> bool
+ TriMesh::getTriangleAttributes(const TypedAttributeKey<T>& key,
+                                int baseFaceId,
+@@ -1581,6 +1636,13 @@ TriMesh::getTriangleAttributes(const TypedAttributeKey<T>& key,
+         index3 = 2;
+     }
+ 
++    // Modo: a displaced mesh's corners' own normals at its hard edges (tools/port_displaced_hard_edges.py).
++    if (modoCorners(mModoCornerNormals, mModoCornerSteps, key,
++                    (mIsTessellated ? sQuadVertexCount : sTriangleVertexCount) * size_t(tessFaceId),
++                    index1, index2, index3, v1, v2, v3, time)) {
++        return true;
++    }
++
+     const Attributes* attributes = getAttributes();
+     if (attributes->isSupported(key)) {
+         AttributeRate rate = attributes->getRate(key);
 diff --git a/lib/rendering/geom/prim/VdbVolume.cc b/lib/rendering/geom/prim/VdbVolume.cc
 index 011b580..d3162ca 100644
 --- a/lib/rendering/geom/prim/VdbVolume.cc
@@ -2123,10 +2359,10 @@ index 1cc70f8..0888812 100644
                      if (lpeStateId >= 0) {
                          // accumulate results. As this has to do with directly hitting a light, we don't have
 diff --git a/lib/rendering/pbr/integrator/PathIntegrator.cc b/lib/rendering/pbr/integrator/PathIntegrator.cc
-index 227c68e..6d48284 100644
+index 227c68e..6ed0e13 100644
 --- a/lib/rendering/pbr/integrator/PathIntegrator.cc
 +++ b/lib/rendering/pbr/integrator/PathIntegrator.cc
-@@ -16,6 +16,10 @@
+@@ -16,6 +16,11 @@
  #include <moonray/rendering/pbr/core/Aov.h>
  #include <moonray/rendering/pbr/core/Constants.h>
  #include <moonray/rendering/pbr/core/Cryptomatte.h>
@@ -2134,10 +2370,11 @@ index 227c68e..6d48284 100644
 +#include <moonray/rendering/pbr/core/ModoFogAlpha.h>
 +#include <moonray/rendering/pbr/core/ModoGlassAlpha.h>
 +#include <moonray/rendering/pbr/core/ModoShadowCatcher.h>
++#include <moonray/rendering/pbr/core/ModoMirrorDepth.h>
  #include <moonray/rendering/pbr/core/DeepBuffer.h>
  #include <moonray/rendering/pbr/core/PathVisualizer.h>
  #include <moonray/rendering/pbr/core/RayState.h>
-@@ -226,6 +230,7 @@ PathIntegrator::update(const FrameState &fs, const PathIntegratorParams& params)
+@@ -226,6 +231,7 @@ PathIntegrator::update(const FrameState &fs, const PathIntegratorParams& params)
      }
  
      mCryptoIdAttrIdx = mDeepIDAttrIdxs.empty() ? -1 : mDeepIDAttrIdxs[0];
@@ -2145,7 +2382,7 @@ index 227c68e..6d48284 100644
  
      scene_rdl2::rdl2::String cryptoUVAttributeName = vars.get(scene_rdl2::rdl2::SceneVariables::sCryptoUVAttributeName);
      if (!cryptoUVAttributeName.empty()) {
-@@ -424,6 +429,8 @@ PathIntegrator::computeRadianceRecurse0(pbr::TLState *pbrTls, mcrt_common::RayDi
+@@ -424,6 +430,8 @@ PathIntegrator::computeRadianceRecurse0(pbr::TLState *pbrTls, mcrt_common::RayDi
          if (deepParams) deepParams->mHitVolume = hitVolume;
          pv.pathThroughput *= vt.transmittance();
      }
@@ -2154,7 +2391,7 @@ index 227c68e..6d48284 100644
  
      //---------------------------------------------------------------------
      // Add contribution from light hit by the primary ray
-@@ -739,10 +746,71 @@ PathIntegrator::computeRadianceRecurse0(pbr::TLState *pbrTls, mcrt_common::RayDi
+@@ -739,10 +747,71 @@ PathIntegrator::computeRadianceRecurse0(pbr::TLState *pbrTls, mcrt_common::RayDi
  
      //---------------------------------------------------------------------
      // Do bsdf sampling and light sampling
@@ -2226,7 +2463,7 @@ index 227c68e..6d48284 100644
  
      // -------------------------------------------------------------------
      // Cryptomatte handling
-@@ -763,7 +831,7 @@ PathIntegrator::computeRadianceRecurse0(pbr::TLState *pbrTls, mcrt_common::RayDi
+@@ -763,7 +832,7 @@ PathIntegrator::computeRadianceRecurse0(pbr::TLState *pbrTls, mcrt_common::RayDi
              float reciprocalWeight = 1.0f / scene_rdl2::math::max(pv.pathPixelWeight, 0.01f);
              scene_rdl2::math::Color beauty = (radiance - presenceRadiance) * reciprocalWeight;
  
@@ -2235,7 +2472,7 @@ index 227c68e..6d48284 100644
                                                                            cryptomatteResults,
                                                                            beauty,
                                                                            pv.presenceDepth,
-@@ -851,6 +919,10 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
+@@ -851,6 +920,10 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
              aovAccumBackgroundExtraAovs(pbrTls, fs, pv, aovs);
          }
          transparency = reduceTransparency(vt.mTransmittanceAlpha);
@@ -2246,7 +2483,7 @@ index 227c68e..6d48284 100644
          return radiance;
      }
  
-@@ -1037,6 +1109,13 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
+@@ -1037,12 +1110,24 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
      // determined by comparing the various depths to their max allowed values.
      // Note: hair lobes are also glossy lobes. So their max depth is max(mMaxGlossyDepth, mMaxHairDepth).
      // Also note we check there's a lobe, to limit indirect lighting on volumes to a single bounce
@@ -2260,7 +2497,18 @@ index 227c68e..6d48284 100644
      shading::BsdfLobe::Type indirectFlags = shading::BsdfLobe::Type::NONE;
      if ((mBsdfSamples > 0) && (ray.getDepth() < mMaxDepth) && lobe) {
          if (pv.diffuseDepth < mMaxDiffuseDepth) setFlag(indirectFlags, shading::BsdfLobe::Type::ALL_DIFFUSE);
-@@ -1102,6 +1181,75 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
+         if (pv.glossyDepth  < mMaxGlossyDepth ) setFlag(indirectFlags, shading::BsdfLobe::Type::ALL_GLOSSY);
+         if (pv.mirrorDepth  < mMaxMirrorDepth ) setFlag(indirectFlags, shading::BsdfLobe::Type::ALL_MIRROR);
+         if (pv.hairDepth    < mMaxHairDepth   ) setFlag(indirectFlags, shading::BsdfLobe::Type::ALL_SURFACE_SIDES);
++    } else if (modoMirrorOutsideTotal() && (mBsdfSamples > 0) && (mMaxDepth > 0) && lobe &&
++               pv.mirrorDepth < mMaxMirrorDepth) {
++        // Modo: past Total, on through mirror and refraction lobes alone, one of them followed
++        // (PathIntegratorMultiSampler.cc, tools/port_mirror_outside_total.py).
++        setFlag(indirectFlags, shading::BsdfLobe::Type::ALL_MIRROR);
+     }
+     bool doIndirect = (indirectFlags != shading::BsdfLobe::Type::NONE);
+ 
+@@ -1102,6 +1187,75 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
  
      //---------------------------------------------------------------------
      // Do bsdf sampling and light sampling
@@ -2336,7 +2584,7 @@ index 227c68e..6d48284 100644
      radiance += computeRadianceBsdfMultiSampler(pbrTls, sp, pv, ray, isect, *bsdf, slice,
          doIndirect, indirectFlags, newPriorityList, newPriorityListCount, activeLightSet, normalPtr,
          rayEpsilon, shadowRayEpsilon, ssAov, sequenceID, aovs, cryptomatteFlags,
-@@ -1184,6 +1332,9 @@ PathIntegrator::initPrimaryRay(pbr::TLState *pbrTls,
+@@ -1184,6 +1338,9 @@ PathIntegrator::initPrimaryRay(pbr::TLState *pbrTls,
      pv.hairDepth = 0;
      pv.volumeDepth = 0;
      pv.accumOpacity = 0;
@@ -2346,7 +2594,7 @@ index 227c68e..6d48284 100644
      pv.lpeStateId = 0;
      pv.lobeType = 0;
  
-@@ -1326,6 +1477,7 @@ PathIntegrator::computeRadiance(pbr::TLState *pbrTls, int pixelX, int pixelY,
+@@ -1326,6 +1483,7 @@ PathIntegrator::computeRadiance(pbr::TLState *pbrTls, int pixelX, int pixelY,
      VolumeTransmittance vt;
  
      sp.mCryptomatteBuffer = (void *)cryptomatteBuffer;
@@ -2354,7 +2602,7 @@ index 227c68e..6d48284 100644
      CryptomatteResults cryptomatteResultsArray[NUM_CRYPTOMATTE_TYPES];
      sp.mCryptomatteResultsArray = (void *)cryptomatteResultsArray;
  
-@@ -1437,6 +1589,7 @@ PathIntegrator::computeRadiance(pbr::TLState *pbrTls, int pixelX, int pixelY,
+@@ -1437,6 +1595,7 @@ PathIntegrator::computeRadiance(pbr::TLState *pbrTls, int pixelX, int pixelY,
  
          // not deep render
          float transparency;
@@ -2362,7 +2610,7 @@ index 227c68e..6d48284 100644
          radiance = computeRadianceRecurse0(pbrTls, ray, sp, pv, /* lobe = */ nullptr,
                                             transparency, vt,
                                             sequenceID, aovs, depth,
-@@ -1444,6 +1597,10 @@ PathIntegrator::computeRadiance(pbr::TLState *pbrTls, int pixelX, int pixelY,
+@@ -1444,6 +1603,10 @@ PathIntegrator::computeRadiance(pbr::TLState *pbrTls, int pixelX, int pixelY,
                                             Rdl2LightSetList());
  
          alpha = 1.f - transparency;
@@ -2373,7 +2621,7 @@ index 227c68e..6d48284 100644
          pathPixelWeight = pv.pathPixelWeight;
  
          if (checkForNanSimple(radiance, "Path integrator", sp)) {
-@@ -1559,7 +1716,10 @@ PathIntegrator::computeRadiancePresence(pbr::TLState *pbrTls, mcrt_common::RayDi
+@@ -1559,7 +1722,10 @@ PathIntegrator::computeRadiancePresence(pbr::TLState *pbrTls, mcrt_common::RayDi
      }
  
      vt.mTransmittanceE *= vtPresence.mTransmittanceE;
@@ -2386,10 +2634,10 @@ index 227c68e..6d48284 100644
  }
  
 diff --git a/lib/rendering/pbr/integrator/PathIntegrator.isph b/lib/rendering/pbr/integrator/PathIntegrator.isph
-index eab3669..1fce8fd 100644
+index eab3669..86c0b87 100644
 --- a/lib/rendering/pbr/integrator/PathIntegrator.isph
 +++ b/lib/rendering/pbr/integrator/PathIntegrator.isph
-@@ -49,7 +49,19 @@ void computeRadianceBsdfMultiSampler(const uniform PathIntegrator * uniform this
+@@ -49,7 +49,23 @@ void computeRadianceBsdfMultiSampler(const uniform PathIntegrator * uniform this
                                       varying float shadowRayEpsilon,
                                       const varying Color &ssAov,
                                       varying uint32_t &sequenceID,
@@ -2407,11 +2655,15 @@ index eab3669..1fce8fd 100644
 +// Modo: glass in alpha's switch (tools/port_glass_alpha.py)
 +extern "C" uniform int
 +CPP_modoGlassAlpha();
++
++// Modo: mirror and refraction bounces past Total bounces' switch (tools/port_mirror_outside_total.py)
++extern "C" uniform int
++CPP_modoMirrorOutsideTotal();
  
  extern "C" void
  CPP_addOcclusionQueueEntries(           uniform PbrTLState *     uniform pbrTls,
 diff --git a/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc b/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc
-index 05df5b0..92f8977 100644
+index 05df5b0..4a2be06 100644
 --- a/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc
 +++ b/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc
 @@ -53,6 +53,8 @@
@@ -2637,7 +2889,21 @@ index 05df5b0..92f8977 100644
          //---------------------------------------------------------------------
          // Early out if we don't have any Bsdf lobes nor Bssrdf
          if (Bsdf_getLobeCount(bsdf) == 0  &&  Bsdf_hasSubsurface(bsdf) == false) {
-@@ -595,7 +774,7 @@ integrateBundled( const uniform PathIntegrator * uniform this,
+@@ -402,6 +581,13 @@ integrateBundled( const uniform PathIntegrator * uniform this,
+             // are set in indirectFlags.
+             Flags_set(&indirectFlags, (doIndirect  ?
+                     BSDF_LOBE_TYPE_ALL_SURFACE_SIDES :  BSDF_LOBE_TYPE_NONE));
++        } else if (CPP_modoMirrorOutsideTotal() != 0 && this->mBsdfSamples > 0 && this->mMaxDepth > 0 &&
++                   pv.mirrorDepth < this->mMaxMirrorDepth) {
++            // Modo: past Total, on through mirror and refraction lobes alone, one of them followed
++            // (PathIntegratorMultiSampler.ispc, tools/port_mirror_outside_total.py).
++            Flags_set(&indirectFlags, BSDF_LOBE_TYPE_MIRROR);
++            Flags_set(&indirectFlags, BSDF_LOBE_TYPE_ALL_SURFACE_SIDES);
++            doIndirect = true;
+         }
+ 
+         //---------------------------------------------------------------------
+@@ -595,7 +781,7 @@ integrateBundled( const uniform PathIntegrator * uniform this,
                                          isect,
                                          *bsdf,
                                          slice,
@@ -2646,7 +2912,7 @@ index 05df5b0..92f8977 100644
                                          indirectFlags,
                                          activeLightSet,
                                          cullingNormal,
-@@ -603,7 +782,11 @@ integrateBundled( const uniform PathIntegrator * uniform this,
+@@ -603,7 +789,11 @@ integrateBundled( const uniform PathIntegrator * uniform this,
                                          shadowRayEpsilon,
                                          ssAov,
                                          sequenceID,
@@ -2660,18 +2926,19 @@ index 05df5b0..92f8977 100644
  
      MNRY_ASSERT(numRadiances <= numEntries);
 diff --git a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc
-index 6c7d5e7..73da630 100644
+index 6c7d5e7..684d985 100644
 --- a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc
 +++ b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc
-@@ -17,6 +17,7 @@
+@@ -17,6 +17,8 @@
  #include <moonray/rendering/pbr/core/Aov.h>
  #include <moonray/rendering/pbr/core/Constants.h>
  #include <moonray/rendering/pbr/core/Cryptomatte.h>
 +#include <moonray/rendering/pbr/core/ModoShadowCatcher.h>
++#include <moonray/rendering/pbr/core/ModoMirrorDepth.h>
  #include <moonray/rendering/pbr/core/RayState.h>
  #include <moonray/rendering/pbr/core/PathVisualizer.h>
  #include <scene_rdl2/common/rec_time/RecTime.h>
-@@ -28,6 +29,22 @@ using RenderTimer = moonray::time::RAIITimerAverageDouble;
+@@ -28,6 +30,22 @@ using RenderTimer = moonray::time::RAIITimerAverageDouble;
  namespace moonray {
  namespace pbr {
  
@@ -2694,7 +2961,7 @@ index 6c7d5e7..73da630 100644
  finline void
  PathIntegrator::addDirectVisibleBsdfLobeSampleContribution(pbr::TLState *pbrTls,
          const Subpixel &sp, const PathVertex &pv,
-@@ -55,7 +72,7 @@ PathIntegrator::addDirectVisibleBsdfLobeSampleContribution(pbr::TLState *pbrTls,
+@@ -55,7 +73,7 @@ PathIntegrator::addDirectVisibleBsdfLobeSampleContribution(pbr::TLState *pbrTls,
      // bsmp[s].distance is the distance from the surface point to
      // the light, so we use that for the ray length minus an
      // epsilon factor.
@@ -2703,7 +2970,7 @@ index 6c7d5e7..73da630 100644
      float tfar = bsmp.distance * sHitEpsilonEnd;
      float time = parentRay.getTime();
      int rayDepth = parentRay.getDepth() + 1;
-@@ -163,7 +180,14 @@ PathIntegrator::addDirectVisibleLightSampleContributions(pbr::TLState* pbrTls, S
+@@ -163,7 +181,14 @@ PathIntegrator::addDirectVisibleLightSampleContributions(pbr::TLState* pbrTls, S
          if (isBlack(lightT)) {
              continue;
          }
@@ -2719,7 +2986,7 @@ index 6c7d5e7..73da630 100644
          float tfar = lsmp[i].distance * sHitEpsilonEnd;
          float time = parentRay.getTime();
          int rayDepth = parentRay.getDepth() + 1;
-@@ -191,7 +215,13 @@ PathIntegrator::addDirectVisibleLightSampleContributions(pbr::TLState* pbrTls, S
+@@ -191,7 +216,13 @@ PathIntegrator::addDirectVisibleLightSampleContributions(pbr::TLState* pbrTls, S
                  mcrt_common::Ray trRay(P, lsmp[i].wi, scene_rdl2::math::max(rayEpsilon, shadowRayEpsilon), tfar, time, rayDepth);
                  tr = transmittance(pbrTls, trRay, sp.mPixel, sp.mSubpixelIndex, sequenceID, light);
  
@@ -2734,7 +3001,7 @@ index 6c7d5e7..73da630 100644
              }
  
              // Visibility LPE
-@@ -246,6 +276,11 @@ PathIntegrator::addDirectVisibleLightSampleContributions(pbr::TLState* pbrTls, S
+@@ -246,6 +277,11 @@ PathIntegrator::addDirectVisibleLightSampleContributions(pbr::TLState* pbrTls, S
              mcrt_common::Ray trRay(P, lsmp[i].wi, scene_rdl2::math::max(rayEpsilon, shadowRayEpsilon), tfar, time, rayDepth);
              tr = transmittance(pbrTls, trRay, sp.mPixel, sp.mSubpixelIndex, sequenceID, light);
              radiance += tr * lightT;
@@ -2746,7 +3013,74 @@ index 6c7d5e7..73da630 100644
  
              // LPE
              if (aovs) {
-@@ -488,6 +523,8 @@ PathIntegrator::addIndirectAndDirectVisibleContributions(
+@@ -418,6 +454,45 @@ PathIntegrator::addIndirectAndDirectVisibleContributions(
+ 
+     scene_rdl2::math::Vec3f wo = -parentRay.getDirection();
+ 
++    // Modo: past Total, one mirror or refraction direction followed, chosen in proportion to what it carries, its
++    // throughput divided by its chance (tools/port_mirror_outside_total.py).
++    const bool modoPastTotal = modoMirrorOutsideTotal() && parentRay.getDepth() >= mMaxDepth;
++    int modoChosen = -1;
++    float modoScale = 1.0f;
++    if (modoPastTotal) {
++        float whole = 0.0f;
++        for (int l = 0, t = 0; l < bSampler.getLobeCount(); ++l) {
++            const shading::BsdfLobe *held = bSampler.getLobe(l);
++            const bool follows = held->matchesFlags(indirectFlags) && held->matchesFlags(shading::BsdfLobe::ALL_MIRROR);
++            for (int i = 0; i < bSampler.getLobeSampleCount(l); ++i, ++t) {
++                if (follows && !bsmp[t].isInvalid()) {
++                    whole += scene_rdl2::math::max(scene_rdl2::math::luminance(bsmp[t].tIndirect), 0.0f);
++                }
++            }
++        }
++        if (whole > 0.0f) {
++            float pick = modoLobePick(sp.mPixel, sp.mSubpixelIndex, parentRay.getDepth(), sequenceID) * whole;
++            for (int l = 0, t = 0; l < bSampler.getLobeCount(); ++l) {
++                const shading::BsdfLobe *held = bSampler.getLobe(l);
++                const bool follows = held->matchesFlags(indirectFlags) && held->matchesFlags(shading::BsdfLobe::ALL_MIRROR);
++                for (int i = 0; i < bSampler.getLobeSampleCount(l); ++i, ++t) {
++                    if (!follows || bsmp[t].isInvalid()) {
++                        continue;
++                    }
++                    const float part = scene_rdl2::math::max(scene_rdl2::math::luminance(bsmp[t].tIndirect), 0.0f);
++                    if (part <= 0.0f) {
++                        continue;
++                    }
++                    if (modoChosen < 0 || pick >= 0.0f) {
++                        modoChosen = t;
++                        modoScale = whole / part;
++                    }
++                    pick -= part;
++                }
++            }
++        }
++    }
++
+     // Trace bsdf sample continuation rays. We accumulate both direct and
+     // indirect lighting contributions accordingly
+     int s = 0;
+@@ -453,6 +528,10 @@ PathIntegrator::addIndirectAndDirectVisibleContributions(
+             if (!doIndirect) {
+                 continue;
+             }
++            // Modo: past Total, only the chosen mirror or refraction direction (tools/port_mirror_outside_total.py).
++            if (modoPastTotal && mirrorLobe && s != modoChosen) {
++                continue;
++            }
+ 
+             // Check transparency threshold
+             float newAccumOpacity;
+@@ -469,6 +548,9 @@ PathIntegrator::addIndirectAndDirectVisibleContributions(
+             // Prepare a path vertex
+             PathVertex pv;
+             pv.pathThroughput = bsmp[s].tIndirect;
++            if (s == modoChosen) {
++                pv.pathThroughput *= modoScale;   // Modo: divided by its chance (tools/port_mirror_outside_total.py)
++            }
+             pv.pathPixelWeight = 0.0f;
+             // Use previous path pixel weight for aovPathPixelWeight as there's existing logic
+             // in vector mode that sometimes assumes that pv.pathPixelWeight = 0.  Thus, we must seperately
+@@ -488,6 +570,8 @@ PathIntegrator::addIndirectAndDirectVisibleContributions(
              pv.subsurfaceDepth = parentPv.subsurfaceDepth;
              pv.accumOpacity = newAccumOpacity;
              pv.lobeType = lobe->getType();
@@ -2756,7 +3090,7 @@ index 6c7d5e7..73da630 100644
              // LPE
              if (aovs) {
 diff --git a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc
-index f9aed75..1f711d0 100644
+index f9aed75..0561c9e 100644
 --- a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc
 +++ b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc
 @@ -94,6 +94,24 @@ fillOcclRay(       uniform PbrTLState *      uniform pbrTls,
@@ -2857,7 +3191,103 @@ index f9aed75..1f711d0 100644
                  }
  
                  varying int next = 0;
-@@ -677,6 +725,10 @@ addIndirectOrDirectVisibleContributionsBundled( const uniform PathIntegrator * u
+@@ -529,6 +577,18 @@ sampleAndAddDirectLightContributionsBundled( const uniform PathIntegrator *   un
+ }
+ 
+ 
++// Modo: ModoMirrorDepth.h's modoLobePick, the same numbers (tools/port_mirror_outside_total.py).
++inline varying float
++modoLobePick(varying uint32_t pixel, varying int subpixel, varying int depth, varying uint32_t sequence)
++{
++    varying uint32_t h = pixel * 0x9E3779B1u;
++    h ^= ((varying uint32_t)subpixel + 0x7F4A7C15u) * 0x85EBCA77u;
++    h ^= ((varying uint32_t)depth + 1u) * 0xC2B2AE3Du;
++    h ^= sequence * 0x27D4EB2Fu;
++    h ^= h >> 16; h *= 0x7FEB352Du; h ^= h >> 15; h *= 0x846CA68Bu; h ^= h >> 16;
++    return (varying float)(h >> 8) * (1.0f / 16777216.0f);
++}
++
+ // This is a modified version of addIndirectOrDirectVisibleContributions,
+ // which is altered to handle bundling.
+ void
+@@ -579,6 +639,55 @@ addIndirectOrDirectVisibleContributionsBundled( const uniform PathIntegrator * u
+ 
+     snapshotLaneUtilization(pbrTls->mStatistics, STATS_VEC_INDIRECT_A);
+ 
++    // Modo: past Total, one mirror or refraction direction followed, chosen in proportion to what it carries, its
++    // throughput divided by its chance (tools/port_mirror_outside_total.py).
++    const varying bool modoPastTotal = CPP_modoMirrorOutsideTotal() != 0 && parentRay.ext.depth >= this->mMaxDepth;
++    varying int modoChosen = -1;
++    varying float modoScale = 1.0f;
++    if (modoPastTotal) {
++        varying float whole = 0.0f;
++        for (uniform int l = 0; l < BsdfSampler_getLobeCount(&bSampler); ++l) {
++            const varying BsdfLobe * uniform held = BsdfSampler_getLobe(&bSampler, l);
++            if (!isActive(held)) {
++                continue;
++            }
++            const varying bool follows = BsdfLobe_matchesFlags(held, indirectFlags) &&
++                                         BsdfLobe_matchesFlags(held, BSDF_LOBE_TYPE_ALL_MIRROR);
++            const varying int count = BsdfSampler_getLobeSampleCount(&bSampler, l);
++            const uniform int first = bSampler.mLobeToSampleIndex[l];
++            for (uniform int i = 0; i < reduce_max(count); ++i) {
++                if (i < count && follows && !BsdfSample_isInvalid(&bsmp[first + i])) {
++                    whole += max(luminance(bsmp[first + i].tIndirect), 0.0f);
++                }
++            }
++        }
++        if (whole > 0.0f) {
++            varying float pick = modoLobePick(sp.mPixel, sp.mSubpixelIndex, parentRay.ext.depth, sequenceID) * whole;
++            for (uniform int l = 0; l < BsdfSampler_getLobeCount(&bSampler); ++l) {
++                const varying BsdfLobe * uniform held = BsdfSampler_getLobe(&bSampler, l);
++                if (!isActive(held)) {
++                    continue;
++                }
++                const varying bool follows = BsdfLobe_matchesFlags(held, indirectFlags) &&
++                                             BsdfLobe_matchesFlags(held, BSDF_LOBE_TYPE_ALL_MIRROR);
++                const varying int count = BsdfSampler_getLobeSampleCount(&bSampler, l);
++                const uniform int first = bSampler.mLobeToSampleIndex[l];
++                for (uniform int i = 0; i < reduce_max(count); ++i) {
++                    if (i < count && follows && !BsdfSample_isInvalid(&bsmp[first + i])) {
++                        const varying float part = max(luminance(bsmp[first + i].tIndirect), 0.0f);
++                        if (part > 0.0f) {
++                            if (modoChosen < 0 || pick >= 0.0f) {
++                                modoChosen = first + i;
++                                modoScale = whole / part;
++                            }
++                            pick -= part;
++                        }
++                    }
++                }
++            }
++        }
++    }
++
+     // Trace bsdf sample continuation rays. We accumulate either direct or
+     // indirect lighting contributions accordingly
+     uniform int lobeCount = BsdfSampler_getLobeCount(&bSampler);
+@@ -629,6 +738,10 @@ addIndirectOrDirectVisibleContributionsBundled( const uniform PathIntegrator * u
+             if (!doIndirect) {
+                 continue;
+             }
++            // Modo: past Total, only the chosen mirror or refraction direction (tools/port_mirror_outside_total.py).
++            if (modoPastTotal && mirrorLobe && s != modoChosen) {
++                continue;
++            }
+ 
+             varying BsdfSample *uniform currSamp = &bsmp[s];
+ 
+@@ -656,6 +769,9 @@ addIndirectOrDirectVisibleContributionsBundled( const uniform PathIntegrator * u
+             // Prepare a path vertex
+             varying PathVertex &pv = rayState->mPathVertex;
+             pv.pathThroughput = currSamp->tIndirect;
++            if (s == modoChosen) {
++                pv.pathThroughput = pv.pathThroughput * modoScale;   // Modo: divided by its chance
++            }
+             // TODO: Don't set this to parentPv.pathPixelWeight here as this
+             // messes up the weight accumulation in Film::addSampleBundleHandler
+             pv.pathPixelWeight = 0.0f;
+@@ -677,6 +793,10 @@ addIndirectOrDirectVisibleContributionsBundled( const uniform PathIntegrator * u
              pv.subsurfaceDepth = parentPv.subsurfaceDepth;
              pv.accumOpacity = newAccumOpacity;
              pv.lobeType = BsdfLobe_getType(lobe);
@@ -2868,7 +3298,7 @@ index f9aed75..1f711d0 100644
  
              // LPE
              const uniform AovSchema &aovSchema = *((const uniform AovSchema * uniform) fs.mAovSchema);
-@@ -809,6 +861,82 @@ addIndirectOrDirectVisibleContributionsBundled( const uniform PathIntegrator * u
+@@ -809,6 +929,82 @@ addIndirectOrDirectVisibleContributionsBundled( const uniform PathIntegrator * u
      Arena_setPtr(arena, memoryBookmark1);
  }
  
@@ -2951,7 +3381,7 @@ index f9aed75..1f711d0 100644
  void
  computeRadianceBsdfMultiSampler(const uniform PathIntegrator * uniform this,
                                  uniform PbrTLState * uniform pbrTls,
-@@ -825,7 +953,11 @@ computeRadianceBsdfMultiSampler(const uniform PathIntegrator * uniform this,
+@@ -825,7 +1021,11 @@ computeRadianceBsdfMultiSampler(const uniform PathIntegrator * uniform this,
                                  varying float shadowRayEpsilon,
                                  const varying Color &ssAov,
                                  varying uint32_t &sequenceID,
@@ -2964,7 +3394,7 @@ index f9aed75..1f711d0 100644
  {
      // We use a BsdfSampler object to keep track of sampling strategies and
      // sample budget per lobe.
-@@ -964,6 +1096,24 @@ computeRadianceBsdfMultiSampler(const uniform PathIntegrator * uniform this,
+@@ -964,6 +1164,24 @@ computeRadianceBsdfMultiSampler(const uniform PathIntegrator * uniform this,
                                                         isect);
      }
  
@@ -3010,21 +3440,126 @@ index 5a7870c..b302490 100644
      nextPv.pathPixelWeight = 0.0f;
      // Use previous path pixel weight for aovPathPixelWeight as there's existing logic
 diff --git a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
-index 642a901..ffb9cff 100644
+index 642a901..c44d450 100644
 --- a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
 +++ b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
-@@ -32,6 +32,10 @@
+@@ -32,6 +32,11 @@
  // using namespace scene_rdl2::math; // can't use this as it breaks openvdb in clang.
  using namespace moonray::shading;
  
 +#include <moonray/rendering/pbr/core/ModoShadowCatcher.h>
 +#include <moonray/rendering/pbr/core/ModoGlassAlpha.h>
++#include <moonray/rendering/pbr/core/ModoMirrorDepth.h>
 +#include <scene_rdl2/scene/rdl2/Material.h>
 +
  namespace moonray {
  namespace pbr {
  
-@@ -1425,6 +1429,28 @@ CPP_applyVolumeTransmittance(const PathIntegrator *pathIntegrator,
+@@ -677,6 +682,92 @@ stochasticPresence(Subpixel &sp, const PathVertex &pv, unsigned &sequenceID, flo
+     return (prSample < presence) ? 1.f : 0.f;
+ }
+ 
++// Modo: thin glass in shadows (tools/port_thin_glass_shadows.py). True unless MoonRay was started with
++// MOONRAY_MODO_THIN_GLASS_SHADOWS=0. Read once.
++static bool
++modoThinGlassShadows()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_THIN_GLASS_SHADOWS");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++// Modo: how much of a shadow a material with Thin Geometry casts: 1 - transmission x the luminance of its transmission
++// colour x (1 - metallic); 1 for any other (tools/port_thin_glass_shadows.py). Each material class's attributes are
++// looked up once a thread; their values are read at each hit, so that a change to the material is seen.
++static float
++modoThinGlassOpacity(const scene_rdl2::rdl2::Material *material)
++{
++    namespace r = scene_rdl2::rdl2;
++    struct Keys {
++        const r::SceneClass *sceneClass = nullptr;
++        bool valid = false;
++        r::AttributeKey<r::Bool> thin;
++        r::AttributeKey<r::Float> transmission;
++        r::AttributeKey<r::Rgb> colour;
++        bool hasColour = false;
++        r::AttributeKey<r::Float> metallic;
++        bool hasMetallic = false;
++    };
++    thread_local Keys held[8];
++    thread_local int next = 0;
++    const r::SceneClass *sceneClass = &material->getSceneClass();
++    Keys *keys = nullptr;
++    for (Keys &k : held) {
++        if (k.sceneClass == sceneClass) {
++            keys = &k;
++            break;
++        }
++    }
++    if (!keys) {
++        keys = &held[next];
++        next = (next + 1) % 8;
++        *keys = Keys();
++        keys->sceneClass = sceneClass;
++        try {
++            const r::Attribute *thin = sceneClass->getAttribute("thin_geometry");
++            const r::Attribute *transmission = sceneClass->getAttribute("transmission");
++            if (thin->getType() == r::TYPE_BOOL && transmission->getType() == r::TYPE_FLOAT) {
++                keys->thin = r::AttributeKey<r::Bool>(*thin);
++                keys->transmission = r::AttributeKey<r::Float>(*transmission);
++                keys->valid = true;
++            }
++        } catch (...) {
++            keys->valid = false;
++        }
++        if (keys->valid) {
++            try {
++                const r::Attribute *colour = sceneClass->getAttribute("transmission_color");
++                if (colour->getType() == r::TYPE_RGB) {
++                    keys->colour = r::AttributeKey<r::Rgb>(*colour);
++                    keys->hasColour = true;
++                }
++            } catch (...) {}
++            try {
++                const r::Attribute *metallic = sceneClass->getAttribute("metallic");
++                if (metallic->getType() == r::TYPE_FLOAT) {
++                    keys->metallic = r::AttributeKey<r::Float>(*metallic);
++                    keys->hasMetallic = true;
++                }
++            } catch (...) {}
++        }
++    }
++    if (!keys->valid || !material->get(keys->thin)) {
++        return 1.0f;
++    }
++    float through = scene_rdl2::math::clamp(material->get(keys->transmission), 0.0f, 1.0f);
++    if (keys->hasColour) {
++        const r::Rgb colour = material->get(keys->colour);
++        through *= scene_rdl2::math::clamp(0.2126f * colour.r + 0.7152f * colour.g + 0.0722f * colour.b, 0.0f, 1.0f);
++    }
++    if (keys->hasMetallic) {
++        through *= 1.0f - scene_rdl2::math::clamp(material->get(keys->metallic), 0.0f, 1.0f);
++    }
++    return 1.0f - through;
++}
++
+ void
+ accumulateRayPresence(pbr::TLState *pbrTls,
+                       const Light* light,
+@@ -721,6 +812,10 @@ accumulateRayPresence(pbr::TLState *pbrTls,
+             const scene_rdl2::rdl2::Material* material = isect.getMaterial()->asA<scene_rdl2::rdl2::Material>();
+             MNRY_ASSERT(material != nullptr);
+             float presence = shading::presence(material, shadingTls, shading::State(&isect));
++            // Modo: thin glass lets light through (tools/port_thin_glass_shadows.py).
++            if (modoThinGlassShadows()) {
++                presence *= modoThinGlassOpacity(material);
++            }
+ 
+             if (allowStochasticPresence) {
+                 SequenceIDIntegrator sid( pixel,
+@@ -1425,6 +1520,35 @@ CPP_applyVolumeTransmittance(const PathIntegrator *pathIntegrator,
  
  // -----------------------------------------------------------------
  
@@ -3050,14 +3585,21 @@ index 642a901..ffb9cff 100644
 +    return modoGlassAlpha() ? 1 : 0;
 +}
 +
++// Modo: mirror and refraction bounces past Total bounces' switch (tools/port_mirror_outside_total.py).
++int
++CPP_modoMirrorOutsideTotal()
++{
++    return modoMirrorOutsideTotal() ? 1 : 0;
++}
++
  } // namespace pbr
  } // namespace moonray
  
 diff --git a/lib/rendering/pbr/integrator/PathIntegratorUtil.h b/lib/rendering/pbr/integrator/PathIntegratorUtil.h
-index 0f4e294..c848b51 100644
+index 0f4e294..b5e5447 100644
 --- a/lib/rendering/pbr/integrator/PathIntegratorUtil.h
 +++ b/lib/rendering/pbr/integrator/PathIntegratorUtil.h
-@@ -346,6 +346,11 @@ extern "C"
+@@ -346,6 +346,14 @@ extern "C"
  
  bool CPP_isIntegratorAccumulatorRunning(pbr::TLState *pbrTls);
  
@@ -3065,6 +3607,9 @@ index 0f4e294..c848b51 100644
 +void CPP_modoShadowCatcher(int64_t material, float *strength, int *matte);
 +// Modo: glass in alpha's switch, 1 for on (tools/port_glass_alpha.py)
 +int CPP_modoGlassAlpha();
++
++// Modo: mirror and refraction bounces past Total bounces' switch (tools/port_mirror_outside_total.py)
++int CPP_modoMirrorOutsideTotal();
 +
  bool CPP_isIspcAccumulatorRunning(pbr::TLState *pbrTls);
  
@@ -6199,6 +6744,158 @@ new file mode 100644
 +
 +RDL2_DSO_ATTR_END
 +
+diff --git a/lib/rendering/geom/prim/ModoHardEdges.h b/lib/rendering/geom/prim/ModoHardEdges.h
+new file mode 100644
+--- /dev/null
++++ b/lib/rendering/geom/prim/ModoHardEdges.h
+@@ -0,0 +1,147 @@
++// Displaced hard edges (MOONRAY_MODO_DISPLACED_HARD_EDGES, tools/port_displaced_hard_edges.py).
++//
++// MoonRay's PolyMesh drops a displaced polygon mesh's own normals: it displaces each point once along the smooth normal
++// of its faces (so the surface stays closed) and then smooths the shading normals over the displaced shape, so an edge
++// the mesh had hard (Modo's smoothing angle, its corner normals) shades round. Modo keeps it hard. With the switch on
++// (unset: on), the displacement is the same, and afterwards each face corner gets a shading normal of its own: where
++// every face at a point agreed in the mesh as given, the point's normal as MoonRay makes it (bit for bit); where they
++// did not, the normalized sum of the displaced faces' normals (PolyMeshCalcNv's, in its order) of the faces that
++// agreed with this corner's. The edges shade sharp and stay closed.
++//
++// One copy of the rule for every engine that has it: MoonRay (geom/prim/ModoHardEdges.h, written from this file by the
++// port tool) and XPU2's geometry library (xpu2/interactive/xpu2_geom.cc includes this file), so that the two make the
++// same normals from the same faces.
++#pragma once
++
++#include <scene_rdl2/common/math/Vec2.h>
++#include <scene_rdl2/common/math/Vec3.h>
++
++#include <cstddef>
++#include <cstdint>
++#include <cstdlib>
++#include <vector>
++
++namespace modo_hard_edges {
++
++using V3 = scene_rdl2::math::Vec3f;
++using V2 = scene_rdl2::math::Vec2f;
++
++// Whether the switch is on: unless MOONRAY_MODO_DISPLACED_HARD_EDGES=0.
++inline bool on()
++{
++    static const bool value = [] {
++        const char* v = std::getenv("MOONRAY_MODO_DISPLACED_HARD_EDGES");
++        return !v || v[0] != '0';
++    }();
++    return value;
++}
++
++// Two corners at a point belong to one smooth patch when their normals in the mesh as given are this close (under a
++// degree apart): a smooth edge's two faces share the normals at its ends, a hard one's differ by the smoothing angle.
++constexpr float Agree = 0.9999f;
++
++// Each corner of the hit faces (faceCount of them, fvc corners each), its normal as given, from the base faces' corner
++// normals (baseCorners, nb a base face): a tessellated face's corner at its place in its base face (faceVaryingUv),
++// bilinear in a quad, (1 - u - v, u, v) in a triangle; an untessellated face's its own.
++inline std::vector<V3> givenAtCorners(size_t faceCount, size_t fvc, bool tessellated, bool quadBase, const int* tessToBase,
++                                      const V2* faceVaryingUv, const V3* baseCorners, size_t nb)
++{
++    std::vector<V3> keys(faceCount * fvc);
++    for (size_t f = 0; f < faceCount; ++f) {
++        const size_t b = tessellated ? size_t(tessToBase[f]) : f;
++        const V3* n = baseCorners + b * nb;
++        for (size_t c = 0; c < fvc; ++c) {
++            V3 k;
++            if (!tessellated) {
++                k = n[c < nb ? c : nb - 1];
++            } else {
++                const V2 uv = faceVaryingUv[4 * f + c];
++                if (quadBase) {
++                    k = (1.0f - uv[0]) * (1.0f - uv[1]) * n[0] + uv[0] * (1.0f - uv[1]) * n[1] + uv[0] * uv[1] * n[2] +
++                        (1.0f - uv[0]) * uv[1] * n[3];
++                } else {
++                    k = (1.0f - uv[0] - uv[1]) * n[0] + uv[0] * n[1] + uv[1] * n[2];
++                }
++            }
++            const float l = scene_rdl2::math::dot(k, k);
++            keys[f * fvc + c] = l > 0.0f && scene_rdl2::math::isfinite(l) ? k * (1.0f / scene_rdl2::math::sqrt(l)) : V3(0.0f);
++        }
++    }
++    return keys;
++}
++
++// The shading normal of each corner (faceCount faces of fvc corners; steps time samples each, corner-major), or nothing
++// where no point has faces that disagree (the mesh's shading is then the point normals as MoonRay made them).
++// position(v, t): a vertex at a time step, as PolyMeshCalcNv reads it; pointNormal(v, t): the normal MoonRay gave it.
++template <typename Position, typename PointNormal>
++std::vector<V3> cornerNormals(size_t faceCount, size_t fvc, const uint32_t* indices, size_t vertexCount, size_t steps,
++                              const std::vector<V3>& keys, Position position, PointNormal pointNormal)
++{
++    std::vector<V3> corners;
++    if (keys.size() != faceCount * fvc || steps == 0) return corners;
++    // Each point's corners, faces in order and each face's corners in order: PolyMeshCalcNv's vertex-to-face links.
++    std::vector<uint32_t> first(vertexCount + 1, 0);
++    for (size_t i = 0; i < faceCount * fvc; ++i)
++        if (indices[i] < vertexCount) ++first[indices[i] + 1];
++    for (size_t v = 0; v < vertexCount; ++v) first[v + 1] += first[v];
++    std::vector<uint32_t> at(first.begin(), first.end() - 1), entries(first[vertexCount]);
++    for (size_t i = 0; i < faceCount * fvc; ++i)
++        if (indices[i] < vertexCount) entries[at[indices[i]]++] = uint32_t(i);
++    // The faces' normals as PolyMeshCalcNv computes them: a quad's diagonals crossed, a triangle's edges.
++    auto faceNormal = [&](size_t f, size_t t) {
++        const uint32_t* q = indices + f * fvc;
++        const V3 p0 = position(q[0], t), p1 = position(q[1], t), p2 = position(q[2], t);
++        if (fvc == 4) return scene_rdl2::math::cross(p2 - p0, position(q[3], t) - p1);
++        return scene_rdl2::math::cross(p1 - p0, p2 - p0);
++    };
++    std::vector<uint32_t> label;
++    for (size_t v = 0; v < vertexCount; ++v) {
++        const uint32_t begin = first[v], end = first[v + 1];
++        if (end - begin < 2) continue;
++        // The corners' patches: each the first earlier corner's it agrees with, else a new one.
++        label.assign(end - begin, 0);
++        uint32_t patches = 0;
++        for (uint32_t j = begin; j < end; ++j) {
++            uint32_t found = ~0u;
++            for (uint32_t i = begin; i < j && found == ~0u; ++i)
++                if (scene_rdl2::math::dot(keys[entries[i]], keys[entries[j]]) >= Agree) found = label[i - begin];
++            label[j - begin] = found == ~0u ? patches++ : found;
++        }
++        if (patches < 2) continue;
++        if (corners.empty()) {
++            corners.resize(faceCount * fvc * steps);
++            for (size_t i = 0; i < faceCount * fvc; ++i)
++                for (size_t t = 0; t < steps; ++t) corners[i * steps + t] = pointNormal(indices[i], t);
++        }
++        for (uint32_t j = begin; j < end; ++j)
++            for (size_t t = 0; t < steps; ++t) {
++                V3 sum(0.0f, 0.0f, 0.0f);
++                for (uint32_t i = begin; i < end; ++i)
++                    if (label[i - begin] == label[j - begin]) sum += faceNormal(entries[i] / fvc, t);
++                V3 n = scene_rdl2::math::normalize(sum);
++                // PolyMeshCalcNv's fixInvalid: a degenerate patch a valid normal.
++                if (!scene_rdl2::math::isFinite(n)) n = V3(0, 0, 1);
++                corners[size_t(entries[j]) * steps + t] = n;
++            }
++    }
++    return corners;
++}
++
++// A face's corners turned over (Mesh::reverseOrientation reverses each face's corners), with their normals.
++inline void reverseCorners(std::vector<V3>& corners, size_t fvc, size_t steps)
++{
++    if (corners.empty()) return;
++    const size_t faces = corners.size() / (fvc * steps);
++    for (size_t f = 0; f < faces; ++f)
++        for (size_t c = 0; c < fvc / 2; ++c)
++            for (size_t t = 0; t < steps; ++t) std::swap(corners[(f * fvc + c) * steps + t], corners[(f * fvc + fvc - 1 - c) * steps + t]);
++}
++
++// A corner's normal at a time (MoonRay's two-sample attribute rule: (1 - time) * first + time * second).
++inline V3 at(const std::vector<V3>& corners, size_t corner, size_t steps, float time)
++{
++    if (steps < 2) return corners[corner * steps];
++    return (1.0f - time) * corners[corner * steps] + time * corners[corner * steps + 1];
++}
++
++} // namespace modo_hard_edges
 diff --git a/lib/rendering/pbr/camera/TiltShiftCamera.cc b/lib/rendering/pbr/camera/TiltShiftCamera.cc
 new file mode 100644
 --- /dev/null
@@ -6776,6 +7473,44 @@ new file mode 100644
 +{
 +    thread_local float held = 0.f;
 +    return held;
++}
++
++} // namespace pbr
++} // namespace moonray
+diff --git a/lib/rendering/pbr/core/ModoMirrorDepth.h b/lib/rendering/pbr/core/ModoMirrorDepth.h
+new file mode 100644
+--- /dev/null
++++ b/lib/rendering/pbr/core/ModoMirrorDepth.h
+@@ -0,0 +1,33 @@
++// Modo: mirror and refraction bounces past Total bounces, one direction followed (tools/port_mirror_outside_total.py).
++#pragma once
++
++#include <cstdint>
++#include <cstdlib>
++
++namespace moonray {
++namespace pbr {
++
++/// True unless MoonRay was started with MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL=0. Read once.
++inline bool modoMirrorOutsideTotal()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++/// A number in [0, 1) for the choice of a direction past Total, from the pixel, its sample, the depth and the path's
++/// sequence: the same in every run. PathIntegratorMultiSampler.ispc has the same function.
++inline float modoLobePick(uint32_t pixel, int subpixel, int depth, uint32_t sequence)
++{
++    uint32_t h = pixel * 0x9E3779B1u;
++    h ^= (static_cast<uint32_t>(subpixel) + 0x7F4A7C15u) * 0x85EBCA77u;
++    h ^= (static_cast<uint32_t>(depth) + 1u) * 0xC2B2AE3Du;
++    h ^= sequence * 0x27D4EB2Fu;
++    h ^= h >> 16; h *= 0x7FEB352Du; h ^= h >> 15; h *= 0x846CA68Bu; h ^= h >> 16;
++    return static_cast<float>(h >> 8) * (1.0f / 16777216.0f);
 +}
 +
 +} // namespace pbr
