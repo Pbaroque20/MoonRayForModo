@@ -333,55 +333,46 @@ class MoonLightIPRAnimation(Playblast):
             with pfm.open('wb') as stream:
                 stream.write(('PF\n%d %d\n-1.0\n' % (width, height)).encode('ascii'))
                 stream.write(pixels)
-            arguments = [str(runtime / 'oiiotool.exe'), str(pfm)]
-            if alpha and alpha[:2] == (width, height):
-                # Its alpha (grey, as the session sends it) appended as A: R, G, B and A, as MoonRay writes its beauty.
+            # One run of the image tool a frame (a tester: "why does MoonLight need to rerun OIIOtool.exe after every
+            # rendered frame?"): the EXR, premultiplied where the MoonRay Source Override "Premultiplied OpenEXR alpha"
+            # says (image_formats.without_environment, its colour less the Environment background, at least 0), and the
+            # picture type asked for beside it, read back from the EXR in the same run (image_formats.with_alpha or
+            # arguments). It was up to five runs: the EXR, the picture type (and a look at the EXR's channels), and the
+            # EXR made premultiplied (and another look at them). This frame's channels are known here: no look needed.
+            from . import image_formats
+            from .image_formats import find
+            arguments = [str(runtime / 'oiiotool.exe'), '--no-autopremult']
+            covered = bool(alpha and alpha[:2] == (width, height))
+            behind = covered and bool(sky and sky[:2] == (width, height))
+            premultiplied = behind and native.premultiplied_exr()
+            if covered:
+                # Its alpha (grey, as the session sends it), as A: R, G, B and A, as MoonRay writes its beauty.
                 coverage = Path(folder) / 'alpha.pfm'
                 with coverage.open('wb') as stream:
                     stream.write(('PF\n%d %d\n-1.0\n' % (width, height)).encode('ascii'))
                     stream.write(alpha[2])
-                arguments += [str(coverage), '--ch', 'R', '--chnames', 'A', '--chappend']
-                if sky and sky[:2] == (width, height):
-                    seen = Path(folder) / 'environment.pfm'
-                    with seen.open('wb') as stream:
-                        stream.write(('PF\n%d %d\n-1.0\n' % (width, height)).encode('ascii'))
-                        stream.write(sky[2])
-                    from .image_formats import BACKGROUND
-                    arguments += [str(seen), '--ch', '0,1,2', '--chnames', ','.join(BACKGROUND), '--chappend']
-            done = subprocess.run(arguments + ['-o', str(target)], env=native.environment(runtime),
+            if behind:
+                # Its Environment background, as environment_background.R, G and B.
+                seen = Path(folder) / 'environment.pfm'
+                with seen.open('wb') as stream:
+                    stream.write(('PF\n%d %d\n-1.0\n' % (width, height)).encode('ascii'))
+                    stream.write(sky[2])
+            # The picture type from the last picture of the frame: the denoised one where the Denoiser is on.
+            picture = bool(self.export_as) and not (self.denoise and not denoised)
+            shown = beauty.with_suffix('.' + find(self.export_as['type'])[2]) if picture else None
+            arguments += image_formats.frame_arguments(pfm, target, coverage if covered else None, seen if behind else None, premultiplied,
+                                         (self.export_as['type'], shown, getattr(renderer.buffers, 'display', None),
+                                          self.export_as.get('quality', 92)) if picture else None)
+            done = subprocess.run(arguments, env=native.environment(runtime),
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=300)
-        if done.returncode or not target.is_file():
+        if done.returncode or not target.is_file() or (shown is not None and not shown.is_file()):
             raise ValueError(done.stdout.decode(errors='replace').strip()[-300:] or 'oiiotool wrote no EXR')
-        # The picture type from the last picture of the frame: the denoised one where the Denoiser is on.
-        if not self.export_as or (self.denoise and not denoised):
-            _premultiplied(runtime, target)
-            return str(target)
-        from .image_formats import convert, find
-        only = self.export_as.get('only')
-        shown = beauty.with_suffix('.' + find(self.export_as['type'])[2])
-        # With the EXR's alpha, which it has where Alpha is ticked in Render Settings (MoonLightIPR Outputs (AOVs)), as
-        # MoonRay's frames have theirs (render.py): straight, the Environment background taken out first.
-        convert(runtime, self.export_as['type'], target, shown, getattr(renderer.buffers, 'display', None), self.export_as.get('quality', 92),
-                alpha=bool(alpha), background=target)
-        if only:
+        if shown is not None and self.export_as.get('only'):
             target.unlink()
             if denoised and beauty.is_file():
                 beauty.unlink()
             return str(shown)
-        _premultiplied(runtime, target)
         return str(target)
-
-
-
-def _premultiplied(runtime, target):
-    """A MoonLightIPR frame's EXR made premultiplied, as a MoonRay render's is (MoonRay Source Override "Premultiplied
-    OpenEXR alpha", image_formats.take_out_environment), once the picture type beside it has been made from it as it was;
-    left as written where it cannot be."""
-    from .image_formats import take_out_environment
-    try:
-        take_out_environment(runtime, target)
-    except (OSError, RuntimeError, ValueError):
-        pass
 
 
 def scene_range():

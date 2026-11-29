@@ -279,3 +279,30 @@ def arguments(key, kind, source, target, display=None, quality=95):
     if extension == 'jpg':
         args[at:at] = ['--compression', 'jpeg:%d' % max(1, min(100, int(quality)))]
     return args
+
+
+def frame_arguments(beauty, target, alpha=None, sky=None, premultiplied=False, picture=None):
+    """The image tool's arguments (after the tool and --no-autopremult) that write a MoonLightIPR frame in one run:
+    beauty (a PFM of its colour), alpha and sky (PFMs of its alpha and Environment background, or None) as one OpenEXR at
+    target (R, G, B, A, environment_background.R, G and B), its colour less the background where premultiplied; then, read
+    back from it, picture (key, path, display, quality): the picture type asked for, with its alpha (straight, the
+    background taken out unless the EXR is premultiplied already) where the type holds it."""
+    if premultiplied and alpha is not None and sky is not None:
+        args = [str(beauty), str(sky), '--ch', '0,1,2', '--sub', '--clamp:min=0']
+    else:
+        premultiplied = False
+        args = [str(beauty)]
+    if alpha is not None:
+        args += [str(alpha), '--ch', 'R', '--chnames', 'A', '--chappend']
+        if sky is not None:
+            args += [str(sky), '--ch', '0,1,2', '--chnames', ','.join(BACKGROUND), '--chappend']
+    args += ['-o', str(target)]
+    if picture is not None:
+        key, shown, display, quality = picture
+        if alpha is not None and holds_alpha(key):
+            args += with_alpha(key, target, shown, display, background=target if sky is not None and not premultiplied else None)
+        else:
+            # A type without alpha shows the frame as rendered, the sky in it: from its colour itself, which the EXR's no
+            # longer is once premultiplied.
+            args += arguments(key, 'beauty', beauty, shown, display, quality)
+    return args

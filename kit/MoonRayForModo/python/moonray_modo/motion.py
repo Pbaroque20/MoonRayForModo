@@ -146,7 +146,20 @@ def apply_motion(scene, start, end, endpoints, preview=False):
                 if not same_surface(sample,node):
                     raise ValueError('Motion blur requires stable topology: '+str(identity))
                 reordered=sample['faces']!=node['faces']
-                for key in ('material','face_materials','visibility','subdivision','subdivision_level'):
+                if sample.get('visibility')!=node.get('visibility'):
+                    # What a mesh is seen by cannot be blurred, a renderer taking one set of flags for the shutter. A
+                    # tester's watch crystal, after a Render Animation: "Motion blur cannot change visibility:
+                    # mesh262|evaluated_material_3|0", and the preview refused until realtime was started once without
+                    # motion blur, which read the scene afresh. The frame's reading was the stale one, kept by realtime
+                    # from before: where both ends of the shutter (read now) agree, theirs are taken; where they do not,
+                    # the frame's. A notice either way.
+                    if a.get('visibility')==b.get('visibility'):
+                        node['visibility']=list(a.get('visibility') or [])
+                        warning='%s: what it is seen by read again from the shutter (the reading kept for the frame was older).'%(original.get('name') or identity)
+                    else:
+                        warning='%s: what it is seen by changes during the shutter; as at the frame.'%(original.get('name') or identity)
+                    if warning not in warnings:warnings.append(warning)
+                for key in ('material','face_materials','subdivision','subdivision_level'):
                     if key=='face_materials' and reordered and sample.get(key) and node.get(key):
                         # Faces listed in another order: each face's material looked up by the face itself.
                         if face_values(sample,key)!=face_values(node,key):
