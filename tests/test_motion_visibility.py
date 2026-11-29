@@ -24,12 +24,19 @@ def scene(x, visibility, material='glass'):
 
 
 class VisibilityThroughTheShutter(unittest.TestCase):
-    def test_the_frames_flags_are_kept(self):
+    def test_a_stale_frame_takes_the_shutters_flags(self):
+        # Realtime's kept reading for the frame older than the shutter's two (which agree): theirs are taken.
         frame = scene(0.0, [True] * 5 + [False])
         apply_motion(frame, scene(-0.1, [True] * 6), scene(0.1, [True] * 6), [-.25, .25])
         mesh = frame['meshes'][0]
-        self.assertEqual(mesh['visibility'], [True] * 5 + [False])
+        self.assertEqual(mesh['visibility'], [True] * 6)
         self.assertEqual(mesh['matrix_close'][12], 0.1)
+        self.assertTrue(any('read again from the shutter' in w for w in frame['warnings']))
+
+    def test_flags_that_change_through_the_shutter_are_the_frames(self):
+        frame = scene(0.0, [True] * 6)
+        apply_motion(frame, scene(-0.1, [True] * 5 + [False]), scene(0.1, [True] * 6), [-.25, .25])
+        self.assertEqual(frame['meshes'][0]['visibility'], [True] * 6)
         self.assertTrue(any('seen by changes during the shutter' in w for w in frame['warnings']))
 
     def test_the_same_flags_say_nothing(self):
