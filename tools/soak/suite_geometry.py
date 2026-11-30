@@ -230,7 +230,9 @@ def apply_own_frames(g):
     for item, frames in g.own_frames:
         for f in sorted(g.frames):
             try:
-                item.channel('render').set('on' if f in frames else 'off', time=g.seconds(f), key=True)
+                # By number (1 on, 2 off): Render takes no keys by name (grid.hide_outside_frames), so the cage, the
+                # subdivision surface, the instance and the replicator all showed on both frames.
+                item.channel('render').set(1 if f in frames else 2, time=g.seconds(f), key=True)
             except Exception:  # noqa: BLE001
                 g.report['errors'].append('render key on %s: %s' % (item.name, traceback.format_exc(limit=1)))
 
@@ -346,7 +348,8 @@ def surfaces(g):
         source.position.set((c.centre[0] - 0.45, 0.0, c.centre[1]))
         lx.eval('select.item {%s} set' % source.id)
         lx.eval('item.duplicate instance:true')
-        copy = g.scene.selected[-1]
+        import modo
+        copy = modo.LocatorItem(g.scene.selected[-1])   # the selection's plain Item has no transforms
         copy.position.set((c.centre[0] + 0.45, 0.0, c.centre[1] + 0.3))
         c.items.append(copy)
         shown_on(g, copy, (2,))
@@ -594,6 +597,8 @@ def files(g):
         item = g.scene.addItem(entities.item_type('VdbGeometry'), name='soak_vdb')
         g.scene.select(item)
         lx.eval('moonray.entity.loadVdb {%s}' % path)
+        import modo
+        item = modo.LocatorItem(item)   # addItem's plain Item has no transforms
         item.position.set((c.centre[0], 0.85, c.centre[1]))
         item.scale.set((0.7, 0.7, 0.7))
         c.items.append(item)

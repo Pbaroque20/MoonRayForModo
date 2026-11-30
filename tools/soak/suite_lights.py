@@ -556,7 +556,13 @@ def apply_held(g):
     for item, channel, default, overrides in GLOBAL_KEYS:
         try:
             for f in sorted(g.frames):
-                item.channel(channel).set(overrides.get(f, default), time=g.seconds(f), key=True)
+                value = overrides.get(f, default)
+                # A channel of named choices (Render 'on'/'off') takes no keys by name, only its last value: every
+                # whole-picture light (the EnvLight, the suns) was on in every frame, frame 4's grid of lights under
+                # them too slow to finish. Keyed by its number.
+                if isinstance(value, str):
+                    value = grid.choice_number(item, channel, value)
+                item.channel(channel).set(value, time=g.seconds(f), key=True)
         except Exception as e:  # noqa: BLE001
             g.report['errors'].append('%s %s keys: %s' % (getattr(item, 'name', '?'), channel, e))
     turns = getattr(g, 'sun_turns', None)

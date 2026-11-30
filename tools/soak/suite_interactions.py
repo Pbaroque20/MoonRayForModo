@@ -155,13 +155,16 @@ def toggles(g):
 
     def metal_reflector_on_floor(c):
         cx, cz = c.centre
-        wall = extra(g, c, 'reflector', [[((cx - 0.9, 0.0, cz - 0.9), (0, 0)), ((cx - 0.9, 1.2, cz - 0.9), (0, 1)),
-                                           ((cx + 0.9, 1.2, cz - 0.9), (1, 1)), ((cx + 0.9, 0.0, cz - 0.9), (1, 0))]], METAL)
+        # Leant back, its face turned up to the camera and to the tile: standing upright it was edge-on to the camera
+        # straight above, so nothing of it showed (the interactions soak, 2026-11-30).
+        wall = extra(g, c, 'reflector', [[((cx - 0.9, 0.0, cz - 0.3), (0, 0)), ((cx + 0.9, 0.0, cz - 0.3), (1, 0)),
+                                           ((cx + 0.9, 1.0, cz - 0.9), (1, 1)), ((cx - 0.9, 1.0, cz - 0.9), (0, 1))]], METAL)
         if wall is not None:
             keyed(g, c, wall, {'rough': 0.6}, {'rough': 0.02})
 
     def bumped_coat(c):
-        set_all(c, c.material, dict(METAL, coatAmt=0.8, coatRough=0.02))
+        # Bump strong enough to show on the coat from the grid's distance (0.005 left it a 0.5% change).
+        set_all(c, c.material, dict(METAL, coatAmt=0.8, coatRough=0.02, bumpAmp=0.05))
         try:
             group = c.material.parent
             lx.eval('item.create noise')

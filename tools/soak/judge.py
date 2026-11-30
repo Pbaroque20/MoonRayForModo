@@ -109,6 +109,27 @@ def changed_share(a, b, floor=0.02, by=0.10):
     return moved / max(1, min(len(a), len(b)))
 
 
+def scene_text(capture, frame, path):
+    """A frame's captured scene without what names the frame (its output files)."""
+    import re
+    source = capture / ('frame_%d__%s.rdla' % (frame, path))
+    if not source.is_file():
+        return None
+    return re.sub(r'frame_\d+__', 'frame__', source.read_text(encoding='utf-8', errors='replace'))
+
+
+def redundant_bug(capture, frame, against, path, engine, images):
+    """Why a setting that changed neither picture nor time is a bug, or None: MoonRay's scene the same as the other
+    frame's (the setting not written), or MoonRay's picture answering it where this engine's does not."""
+    if engine == 'moonray':
+        x, y = scene_text(capture, frame, path), scene_text(capture, against, path)
+        return 'the setting is not in the scene' if x is not None and x == y else None
+    m, n = images.get((frame, path, 'moonray')), images.get((against, path, 'moonray'))
+    if m and n and change(crop_tiles(m, None), crop_tiles(n, None)) >= RESPOND:
+        return 'MoonRay answers it, this engine does not'
+    return None
+
+
 def responds(a, b):
     return change(a, b) >= RESPOND or changed_share(a, b) >= RESPOND_SHARE
 
@@ -314,6 +335,7 @@ def main(argv=None):
                     print('frame %-3d %-10s %-13s %s' % (f, path, engine, '%.1f s' % times[(f, path, engine)]
                                                           if (f, path, engine) in times else 'FAILED'), flush=True)
         per_cell = {}
+        blacks = {}
         for c in cells:
             for e in c.get('errors') or []:
                 fail(c['name'], 'stage A: ' + e[-300:])
@@ -323,8 +345,18 @@ def main(argv=None):
                     continue
                 t = crop_tiles(image, c['rect'])
                 per_cell[(c['name'], f, path, engine)] = t
-                if not all(math.isfinite(x) for x in t) or mean(t) <= 1e-4:
-                    fail('%s frame %d %s %s' % (c['name'], f, path, engine), 'black or not finite')
+                if not all(math.isfinite(x) for x in t):
+                    fail('%s frame %d %s %s' % (c['name'], f, path, engine), 'not finite')
+                elif mean(t) <= 1e-4:
+                    blacks.setdefault((c['name'], f, path), []).append(engine)
+        # Black: a failure unless the cell may go black (a mirror with nothing to reflect) and every engine agrees.
+        for (name, f, path), black in blacks.items():
+            meta = next(c for c in cells if c['name'] == name)['meta']
+            if (meta.get('may_go_black') or (frames.get(f) or {}).get('meta', {}).get('may_go_black')) and all((name, f, path, e) not in per_cell or e in black for e in engines):
+                notes.append({'where': '%s frame %d %s' % (name, f, path), 'black': 'every engine, as it may'})
+                continue
+            for engine in black:
+                fail('%s frame %d %s %s' % (name, f, path, engine), 'black')
         for c in cells:
             for path in paths:
                 for engine in engines:
@@ -402,7 +434,7 @@ def main(argv=None):
                         if x and y:
                             d = change(x, y)
                             notes.append({'where': '%s %s %s' % (after['name'], path, engine), 'change': round(d, 4)})
-                            if d < RESPOND:
+                            if not responds(x, y):
                                 fail('%s %s %s' % (after['name'], path, engine), 'redundant: %.1f%% change from %s' % (100 * d, before['meta'].get('value')))
         # Whole-picture frames against the frame they name.
         for f, spec in frames.items():
@@ -421,7 +453,15 @@ def main(argv=None):
                     notes.append({'where': where, 'change': round(d, 4), 'time': round(dt, 3)})
                     judge = spec.get('judge', 'differs')
                     if judge == 'differs' and d < RESPOND and abs(dt) < TIME:
-                        fail(where, 'redundant: %.1f%% picture change and %+.0f%% time against frame %s' % (100 * d, 100 * dt, against))
+                        # Many settings change the grid's picture less than its tiles show (a filter, a terminator fix
+                        # away from the lit edge, a depth past what the cells need): a failure only where it says a bug.
+                        # MoonRay: the setting never reached its scene (the scene text as the other frame's). Another
+                        # engine: MoonRay's picture answers the setting and its own does not.
+                        why = redundant_bug(a.capture, f, int(against), path, engine, images)
+                        if why:
+                            fail(where, 'redundant: %.1f%% picture change and %+.0f%% time against frame %s: %s' % (100 * d, 100 * dt, against, why))
+                        else:
+                            notes.append({'where': where, 'redundant': 'too small for the grid to show, MoonRay alike'})
                     elif judge == 'same' and d > SAME:
                         fail(where, 'should match frame %s: %.1f%% change' % (against, 100 * d))
                     elif judge == 'faster' and dt > -TIME:

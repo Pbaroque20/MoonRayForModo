@@ -32,7 +32,7 @@ import lx  # noqa: E402
 from PySide2 import QtGui  # noqa: E402
 
 BASE = {'diffAmt': 0.8, 'diffCol.R': 0.5, 'diffCol.G': 0.5, 'diffCol.B': 0.5, 'specAmt': 0.0, 'reflAmt': 0.0, 'tranAmt': 0.0,
-        'subsAmt': 0.0, 'coatAmt': 0.0, 'lumi': 0.0, 'dissAmt': 0.0, 'rough': 0.4, 'metallic': 0.0, 'sheen': 0.0}
+        'subsAmt': 0.0, 'coatAmt': 0.0, 'radiance': 0.0, 'dissAmt': 0.0, 'rough': 0.4, 'metallic': 0.0, 'sheen': 0.0}
 # The cells: name, material channels over BASE (names as suite_materials.py uses them), shape.
 CELLS = [
     ('diffuse', {}, 'ball'),
@@ -40,7 +40,7 @@ CELLS = [
     ('mirror', {'reflAmt': 1.0, 'specAmt': 1.0, 'rough': 0.0, 'diffAmt': 0.0}, 'ball'),
     ('glass', {'tranAmt': 1.0, 'diffAmt': 0.0, 'specAmt': 0.04, 'rough': 0.0, 'refIndex': 1.5}, 'ball'),
     ('rough_gloss', {'specAmt': 0.8, 'rough': 0.5}, 'ball'),
-    ('emitter', {'lumi': 8.0, 'lumiCol.R': 1.0, 'lumiCol.G': 0.6, 'lumiCol.B': 0.2, 'diffAmt': 0.2}, 'ball'),
+    ('emitter', {'radiance': 8.0, 'lumiCol.R': 1.0, 'lumiCol.G': 0.6, 'lumiCol.B': 0.2, 'diffAmt': 0.2}, 'ball'),
     ('subsurface', {'subsAmt': 0.8, 'subsCol.R': 0.9, 'subsCol.G': 0.3, 'subsCol.B': 0.2}, 'ball'),
     ('dissolve', {'dissAmt': 0.6}, 'ball'),
     ('textured', {}, 'ball'),
@@ -253,7 +253,10 @@ def build_cells(g, frames, judged):
     clip = g.scene.items('videoStill')[-1]
     g.checker = path
     for name, channels, shape in CELLS:
-        c = g.cell(name, frames=judged, check='renders', group='scene', ball=(shape == 'ball'), floor=True)
+        # A mirror (its tile a mirror too) shows only what it reflects: black where the environment is off, in every
+        # engine alike, which the judge then takes as right (meta may_go_black).
+        c = g.cell(name, frames=judged, check='renders', group='scene', ball=(shape == 'ball'), floor=True,
+                   meta={'may_go_black': True} if name == 'mirror' else None)
         try:
             cx, cz = c.centre
             extra = {'coarse': lambda: g.ball(cx, cz, rings=6, around=10), 'cube': lambda: cube(cx, cz)}.get(shape)

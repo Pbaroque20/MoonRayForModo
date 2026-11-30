@@ -147,11 +147,11 @@ def sphere(cx, cy, cz, r, rings=20, around=40):
     out = []
     for i in range(rings):
         for j in range(around):
-            quad = [p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)]
+            quad = [p(i, j), p(i, j + 1), p(i + 1, j + 1), p(i + 1, j)]   # outward, as grid.ball
             if i == 0:
-                quad = [quad[0], quad[1], quad[2]]
+                quad = [quad[0], quad[2], quad[3]]
             elif i == rings - 1:
-                quad = [quad[0], quad[1], quad[3]]
+                quad = [quad[0], quad[1], quad[2]]
             out.append(quad)
     return out
 
@@ -324,7 +324,7 @@ def build(g, clips):
 
     # UsdPreviewSurface specular colour: a MoonRay UsdPreviewSurface in the specular workflow on the ball (a plain Modo
     # material is written DwaBaseMaterial now, through MoonShine, so never shows it); no highlight off, a highlight on.
-    c = cell(g, 'usd_specular', 'MOONRAY_MODO_USD_SPECULAR', ball=False)
+    c = cell(g, 'usd_specular', 'MOONRAY_MODO_USD_SPECULAR', ball=False, always=['moonlightipr'])
     channels(c.material, {}, c.errors)
     cx, cz = c.centre
     _, usd = part(g, c, 'ball', sphere(cx, 0.62, cz, 0.62))
@@ -362,7 +362,7 @@ def build(g, clips):
     channels(c.material, {}, c.errors)
     cx, cz = c.centre
     # Turned onto a corner, so that the camera above sees three faces and the edges between them.
-    cube_item, cube = part(g, c, 'cube', box(0.0, 0.0, 0.0, 0.4), {'diffCol.R': 0.8, 'diffCol.G': 0.8, 'diffCol.B': 0.8, 'displace': 0.04})
+    cube_item, cube = part(g, c, 'cube', box(0.0, 0.0, 0.0, 0.4), {'diffCol.R': 0.8, 'diffCol.G': 0.8, 'diffCol.B': 0.8, 'displace': 0.12})
     if cube_item is not None:
         try:
             cube_item.position.set((cx, 0.7, cz))
@@ -380,7 +380,7 @@ def build(g, clips):
     c = cell(g, 'ngon_ears', 'NGON_EARS (kit side)', ball=False)
     channels(c.material, {}, c.errors)
     cx, cz = c.centre
-    part(g, c, 'u', u_shape(cx, cz), {'diffAmt': 0.0, 'radiance': 1.0, 'lumiCol.R': 1.0, 'lumiCol.G': 0.2, 'lumiCol.B': 0.1})
+    part(g, c, 'u', u_shape(cx, cz), {'diffAmt': 0.0, 'radiance': 1.0, 'lumiCol.R': 1.0, 'lumiCol.G': 1.0, 'lumiCol.B': 1.0})
     cells.append(c)
 
     # Bump node in MoonShine graphs: an image of bumps through a Bump node; flat off.

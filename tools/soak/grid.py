@@ -109,7 +109,10 @@ class Grid:
                     t, f = math.pi * a / rings, 2 * math.pi * b / around
                     return ((cx + r * math.sin(t) * math.cos(f), r + r * math.cos(t), cz + r * math.sin(t) * math.sin(f)),
                             (b / around, 1 - a / rings))
-                quads.append([p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)])
+                # Corners turned so the faces point outward, as the tile's point up: wound the other way the ball was
+                # inside out, and MoonRay (and XPU2) drop a mirror ray that leaves below the geometric normal, so every
+                # mirror and glossy ball came out black (the render_settings soak, 2026-11-30).
+                quads.append([p(i, j), p(i, j + 1), p(i + 1, j + 1), p(i + 1, j)])
         return quads
 
     def position(self, index):
@@ -272,6 +275,20 @@ class Grid:
 def choice_number(item, channel, name):
     """The number of a named choice on a channel of choices (its stored integer), found by setting each in turn and
     reading its name back; the channel's value is put back. A channel that is not one of choices: the name itself."""
+    # Once for each kind of item and channel: found by setting the channel to each number in turn, every set wakes the
+    # kit's listeners, and asked for every light on every frame (the lights suite's held Render keys) the capture never
+    # finished.
+    known = (getattr(item, 'type', ''), channel, name)
+    if known in CHOICES:
+        return CHOICES[known]
+    CHOICES[known] = number = _choice_number(item, channel, name)
+    return number
+
+
+CHOICES = {}
+
+
+def _choice_number(item, channel, name):
     held = item.channel(channel)
     before = held.get()
     if not isinstance(before, str):
