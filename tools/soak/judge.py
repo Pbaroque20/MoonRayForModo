@@ -243,6 +243,9 @@ def main(argv=None):
     p.add_argument('--fresh', action='store_true')
     a = p.parse_args(argv)
     a.moonray = a.moonray.resolve()
+    # Absolute: each engine runs in the capture's folder, and a relative scene path from there named nothing (XPU2: "Could
+    # not open file for reading", every frame FAILED).
+    a.capture = a.capture.resolve()
     engines = [e for e in a.engines.split(',') if e]
     if 'xpu2' in engines and not a.xpu2:
         p.error('--xpu2 is needed for the xpu2 engine')

@@ -32,7 +32,7 @@ import lx  # noqa: E402
 from PySide2 import QtGui  # noqa: E402
 
 BASE = {'diffAmt': 0.8, 'diffCol.R': 0.5, 'diffCol.G': 0.5, 'diffCol.B': 0.5, 'specAmt': 0.0, 'reflAmt': 0.0, 'tranAmt': 0.0,
-        'subsAmt': 0.0, 'coatAmt': 0.0, 'lumi': 0.0, 'dissolve': 0.0, 'rough': 0.4, 'metallic': 0.0, 'sheen': 0.0}
+        'subsAmt': 0.0, 'coatAmt': 0.0, 'lumi': 0.0, 'dissAmt': 0.0, 'rough': 0.4, 'metallic': 0.0, 'sheen': 0.0}
 # The cells: name, material channels over BASE (names as suite_materials.py uses them), shape.
 CELLS = [
     ('diffuse', {}, 'ball'),
@@ -42,7 +42,7 @@ CELLS = [
     ('rough_gloss', {'specAmt': 0.8, 'rough': 0.5}, 'ball'),
     ('emitter', {'lumi': 8.0, 'lumiCol.R': 1.0, 'lumiCol.G': 0.6, 'lumiCol.B': 0.2, 'diffAmt': 0.2}, 'ball'),
     ('subsurface', {'subsAmt': 0.8, 'subsCol.R': 0.9, 'subsCol.G': 0.3, 'subsCol.B': 0.2}, 'ball'),
-    ('dissolve', {'dissolve': 0.6}, 'ball'),
+    ('dissolve', {'dissAmt': 0.6}, 'ball'),
     ('textured', {}, 'ball'),
     ('coarse_ball', {'specAmt': 0.3, 'rough': 0.3}, 'coarse'),
     ('cube', {}, 'cube'),

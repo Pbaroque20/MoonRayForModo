@@ -165,6 +165,10 @@ class Grid:
         if item is None:
             raise ValueError('no item to key %s on' % channel)
         for frame, value in sorted(by_frame.items()):
+            # A channel of named choices takes no keys by name, only its last value (Render, a light's Shadow Type):
+            # keyed by its number for that name.
+            if isinstance(value, str):
+                value = choice_number(item, channel, value)
             item.channel(channel).set(value, time=self.seconds(frame), key=True)
 
     def hide_outside_frames(self):
@@ -174,7 +178,10 @@ class Grid:
             for item in c.items:
                 for f in every:
                     try:
-                        item.channel('render').set('on' if f in c.frames else 'off', time=self.seconds(f), key=True)
+                        # By number (1 on, 2 off): keyed by its text name ('on', 'off') the Render channel took no keys,
+                        # only the last value set, so every cell rendered as on the last frame (the frame-4 cells on every
+                        # frame, all others never) and every keyed cell judged "0% change" (tools/probe_cl_render_channel.py).
+                        item.channel('render').set(1 if f in c.frames else 2, time=self.seconds(f), key=True)
                     except Exception:
                         c.errors.append('render key: ' + traceback.format_exc(limit=1))
 
@@ -239,7 +246,9 @@ class Grid:
                                     str(self.out / (stem + '_moonray.exr'))), encoding='utf-8')
                 for key in [k for k in snapshot if k.startswith('_')]:
                     snapshot.pop(key)
-                (self.out / (stem + '.json')).write_text(json.dumps(snapshot, default=str))
+                # Mesh rows (rows.Rows, Faces, Singles) as plain lists: written with default=str they were their repr,
+                # and MoonLightIPR (the judge) could not read a mesh back ("could not convert string to float").
+                (self.out / (stem + '.json')).write_text(json.dumps(snapshot, default=plain))
                 self.report['captured'].append({'frame': f, 'path': path})
             except Exception:
                 self.report['errors'].append('frame %d %s: %s' % (f, path, traceback.format_exc(limit=4)))
@@ -258,6 +267,41 @@ class Grid:
         if quit:
             from PySide2 import QtCore
             QtCore.QTimer.singleShot(1500, lambda: lx.eval('!app.quit'))
+
+
+def choice_number(item, channel, name):
+    """The number of a named choice on a channel of choices (its stored integer), found by setting each in turn and
+    reading its name back; the channel's value is put back. A channel that is not one of choices: the name itself."""
+    held = item.channel(channel)
+    before = held.get()
+    if not isinstance(before, str):
+        return name
+    try:
+        for number in range(64):
+            try:
+                held.set(number)
+            except Exception:  # noqa: BLE001
+                break
+            if str(held.get()) == name:
+                return number
+    finally:
+        try:
+            held.set(before)
+        except Exception:  # noqa: BLE001
+            pass
+    raise ValueError('%s has no choice %s' % (channel, name))
+
+
+def plain(value):
+    """json.dumps' default for a snapshot: a mesh's rows (rows.Rows and its kinds) as lists of their rows, anything else
+    as text."""
+    try:
+        from moonray_modo.rows import Rows
+    except ImportError:
+        Rows = ()
+    if Rows and isinstance(value, Rows):
+        return [list(row) if isinstance(row, (tuple, list)) else row for row in value]
+    return str(value)
 
 
 def set_channel(item, key, value, errors):

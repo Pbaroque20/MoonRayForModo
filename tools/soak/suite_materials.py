@@ -25,7 +25,7 @@ import lx  # noqa: E402
 from PySide2 import QtGui  # noqa: E402
 
 BASE = {'diffAmt': 0.8, 'diffCol.R': 0.5, 'diffCol.G': 0.5, 'diffCol.B': 0.5, 'specAmt': 0.0, 'reflAmt': 0.0, 'tranAmt': 0.0,
-        'subsAmt': 0.0, 'coatAmt': 0.0, 'radiance': 0.0, 'dissolve': 0.0, 'rough': 0.4, 'metallic': 0.0, 'sheen': 0.0, 'bumpAmp': 0.005}
+        'subsAmt': 0.0, 'coatAmt': 0.0, 'radiance': 0.0, 'dissAmt': 0.0, 'rough': 0.4, 'metallic': 0.0, 'sheen': 0.0, 'bumpAmp': 0.005}
 TEXT_BASE = {'brdfType': 'gtr'}
 
 # Toggles: name, channels on frame 2 (frame 1: BASE).
@@ -40,7 +40,7 @@ TOGGLES = [
     ('clearcoat', {'coatAmt': 0.8, 'coatRough': 0.05}),
     ('sheen', {'sheen': 1.0, 'diffCol.R': 0.1, 'diffCol.G': 0.1, 'diffCol.B': 0.1}),
     ('luminosity', {'radiance': 2.0, 'lumiCol.R': 0.2, 'lumiCol.G': 0.6, 'lumiCol.B': 1.0}),
-    ('dissolve', {'dissolve': 0.6}),
+    ('dissolve', {'dissAmt': 0.6}),
     ('refraction_index', {'tranAmt': 0.9, 'diffAmt': 0.05, 'rough': 0.05, 'refIndex': 2.2}),
     ('anisotropy', {'specAmt': 0.8, 'rough': 0.4, 'aniso': 0.9}),
 ]

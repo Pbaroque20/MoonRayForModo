@@ -30,7 +30,7 @@ import grid  # noqa: E402
 import lx  # noqa: E402
 
 BASE = {'diffAmt': 0.8, 'diffCol.R': 0.5, 'diffCol.G': 0.5, 'diffCol.B': 0.5, 'specAmt': 0.0, 'reflAmt': 0.0, 'tranAmt': 0.0,
-        'subsAmt': 0.0, 'coatAmt': 0.0, 'radiance': 0.0, 'dissolve': 0.0, 'rough': 0.4, 'metallic': 0.0, 'bumpAmp': 0.005}
+        'subsAmt': 0.0, 'coatAmt': 0.0, 'radiance': 0.0, 'dissAmt': 0.0, 'rough': 0.4, 'metallic': 0.0, 'bumpAmp': 0.005}
 GLASS = {'diffAmt': 0.0, 'specAmt': 0.04, 'tranAmt': 1.0, 'refIndex': 1.5, 'rough': 0.0}
 METAL = {'diffAmt': 0.0, 'metallic': 1.0, 'specAmt': 1.0, 'rough': 0.25, 'diffCol.R': 0.9, 'diffCol.G': 0.75, 'diffCol.B': 0.5}
 
@@ -138,7 +138,7 @@ def toggles(g):
             keyed(g, c, glass, {'tranCol.G': 1.0, 'tranCol.B': 1.0}, {'tranCol.G': 0.5, 'tranCol.B': 0.3})
 
     def dissolved_ball_shadow(c):
-        keyed(g, c, c.material, {'dissolve': 0.0}, {'dissolve': 0.6})
+        keyed(g, c, c.material, {'dissAmt': 0.0}, {'dissAmt': 0.6})
 
     def glass_ball_over_checker(c):
         checker_layer(g, c, c.material)
