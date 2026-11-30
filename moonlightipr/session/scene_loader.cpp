@@ -658,6 +658,10 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         material.noCaustics = (materialFlags & 1024) != 0;
         material.randomWalk = (materialFlags & 2048) != 0;
         material.roughnessClamped = (materialFlags & 16384) != 0;
+        // Read since 2026-11-29: the kit has sent it since MoonLight's second day, and the kernel has the curve, but the
+        // flag never reached it, so a dark metal (black anodized, the watch's case) reflected by Schlick's curve, 25-45%
+        // darker than MoonRay where its light comes from the side.
+        material.conductor = (materialFlags & 32) != 0;
         material.layerStart = in.value<uint32_t>();
         material.layerCount = in.value<uint32_t>();
         material.tangentSlot = in.value<uint32_t>();

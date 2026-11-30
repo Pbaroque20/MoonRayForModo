@@ -46,6 +46,7 @@ struct Material {
     unsigned toonMore = 0;      // highlights after the first (a hair toon's second and third), each TOON_EXTRA more numbers
     bool noCaustics = false;        // DwaBaseMaterial with casts_caustics off: plain diffuse once a path has left a diffuse lobe
     bool roughnessClamped = false;  // MoonRay renders it through a Dwa material, whose lobes its roughness clamp roughens
+    bool conductor = false;         // a metal reflects as DwaBaseMaterial's does (its colour and a white edge), not by Schlick's curve
     int roughnessCurve = 0;         // the roughness the layers give is Modo's: 1 Blinn, 2 Ashikhmin, 3 GTR; 0 as it is
     bool beckmann = false;          // Beckmann specular lobe (DwaBaseMaterial as the plugin sets it up) rather than GGX
     float baseColorAmount = 1.0f;   // multiplies the colour after its layers
