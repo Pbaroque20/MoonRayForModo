@@ -61,6 +61,25 @@ def _channels(digest, item, read):
         digest.update(('%d=%r;' % (index, value)).encode('utf-8', errors='replace'))
 
 
+def _smoothing(scene, read):
+    """Every material's Smoothing and Smoothing Angle at the moment read: Modo's render cache smooths a mesh's normals
+    by the angle of the material it wears, which no channel of the mesh holds. Left out of the fingerprint, a material's
+    Smoothing Angle edited (or keyed: the geometry soak, 2026-11-30, 10 degrees then 90) kept the normals read before,
+    faceted, until the mesh itself was edited."""
+    import lx
+    parts = []
+    for material in sorted(scene.items('advancedMaterial'), key=lambda m: m.id):
+        raw = lx.object.Item(material)
+        values = []
+        for name in ('smooth', 'smAngle'):
+            try:
+                values.append(round(read.Double(raw, raw.ChannelLookup(name)), 9))
+            except (LookupError, RuntimeError, TypeError, ValueError, AttributeError):
+                values.append(None)
+        parts.append('%s=%r' % (material.id, values))
+    return hashlib.blake2b(';'.join(parts).encode('utf-8', errors='replace'), digest_size=16).hexdigest()
+
+
 def fingerprints(time, identities=None, watched=None):
     """Each plain mesh's fingerprint by its identity: the adapter's digest of its evaluated mesh, with its own
     channels'. None where the adapter has no digest (older than this kit). watched: what is held in memory for the
@@ -78,7 +97,8 @@ def fingerprints(time, identities=None, watched=None):
     if bent is None:
         return None
     earlier = {}
-    if watched is not None:
+    smoothing = _smoothing(scene, read)
+    if watched is not None and watched.get('smoothing') == smoothing:
         heard = _EDITS.heard(watched)
         # Only where nothing else makes a mesh's geometry (no mesh operations, no kind of item not known to make none)
         # does an edit of the mesh's item say all there is to know.
@@ -112,11 +132,12 @@ def fingerprints(time, identities=None, watched=None):
             continue
         digest = hashlib.blake2b(held, digest_size=16)
         _channels(digest, raw, read)
+        digest.update(smoothing.encode('ascii'))
         found[item.id] = digest.hexdigest()
     LAST['meshes_made_seconds'], LAST['digests_seconds'] = round(spent[0], 3), round(spent[1], 3)
     LAST['digests_kept'] = kept
     if watched is not None and identities is None:
-        watched['prints'], watched['time'] = dict(found), float(time)
+        watched['prints'], watched['time'], watched['smoothing'] = dict(found), float(time), smoothing
     return found
 
 
