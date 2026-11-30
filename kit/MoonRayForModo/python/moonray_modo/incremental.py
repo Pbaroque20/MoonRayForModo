@@ -473,6 +473,59 @@ def named_elsewhere(snapshot):
     return _NAMED['names']
 
 
+# Parts of a scene sent that name items only as who they are, never by where they stand, or that are the items' own
+# records made new by a drag (placed_records): a light's light links, an object's settings and Cryptomatte name, a
+# MoonRay item naming another (a filter its light, a mesh light its mesh: written from that one's record).
+NAMES_ONLY=('lights','entities','asset_owners','production','native_light_links','cryptomatte_objects','motion_policies','warnings')
+_PLACED={'key':None,'names':frozenset()}
+
+
+def named_by_place(snapshot):
+    """Every string a snapshot holds outside its meshes, extra geometry and camera and outside NAMES_ONLY: an item named
+    there (a texture locator, an environment's sun, a scene reference, a dicing camera) renders by more than its matrix."""
+    parts=sorted(key for key in snapshot if key not in ('meshes','extra_geometry','camera')+NAMES_ONLY)
+    key=tuple((name,id(snapshot[name])) for name in parts)
+    if _PLACED['key']!=key:
+        found=set()
+        for name in parts:_names(snapshot[name],found)
+        _PLACED.update(key=key,names=frozenset(found),held=[snapshot[name] for name in parts])
+    return _PLACED['names']
+
+
+def placed_records(scene,snapshot,result,identities,camera):
+    """The records of the moved items (identities) that are only their place, made new in result: a Modo light, a MoonRay
+    item, a geometry file's owner. The set placed; None where one is not only its place: a Mesh Light (its Prototype's
+    shape), a sun placed by its Sun Position channels (host.snapshot sets its matrix from them), the camera's own."""
+    from .host import world_matrix
+    placed=set()
+
+    def moved(record):
+        place=world_matrix(scene.item(record['identity']))
+        return dict(record,matrix=place,**({'matrix_close':list(place)} if 'matrix_close' in record else {}))
+    lights=snapshot.get('lights') or []
+    for light in lights:
+        if light.get('identity') in identities:
+            if light.get('kind')=='MeshLight' or light.get('shape') is not None:return None
+            if light.get('kind')=='DistantLight':
+                try:
+                    if scene.item(light['identity']).channel('sunPos').get():return None
+                except (AttributeError,LookupError,RuntimeError,TypeError):return None
+            placed.add(light['identity'])
+    if placed:
+        result['lights']=[moved(light) if light.get('identity') in placed else light for light in lights]
+    entities=result.get('entities') or snapshot.get('entities') or []
+    mine={entity.get('identity') for entity in entities if entity.get('identity') in identities and entity.get('identity')!=camera}
+    if mine:
+        result['entities']=[moved(entity) if entity.get('identity') in mine else entity for entity in entities]
+        placed|=mine
+    owners=snapshot.get('asset_owners') or {}
+    theirs={identity for identity in owners if identity in identities}
+    if theirs:
+        result['asset_owners']=dict(owners,**{identity:dict(owners[identity],matrix=world_matrix(scene.item(identity))) for identity in theirs})
+        placed|=theirs
+    return placed
+
+
 MOVES=('translation','rotation','scale','transform')
 
 
@@ -504,9 +557,11 @@ def camera_moves_only(scene,snapshot,identities):
 def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matrix=None):
     """The scene sent last (snapshot) with only where things stand made new, for a drag that moves the camera rendered
     through or items that hang meshes: the transforms moved (identities) and every mesh and camera they carry asked
-    where they now stand, nothing else read. None where the drag may change anything more: an item it moves is named
-    anywhere else in the scene (a light, a texture locator, a MoonRay item, a dicing camera), is a volume, or Modo moves
-    more than can be told (instances, replicators, channel modifiers; transform_targets). Reading a heavy car again for
+    where they now stand, nothing else read; a light or MoonRay item it moves is given its new place too (placed_records).
+    None where the drag may change anything more: an item it moves is named where its place matters (a texture locator,
+    a sky's sun, a scene reference: named_by_place), is a light placed by more than its matrix (a Mesh Light, a sun by
+    its Sun Position), is a volume or a dicing camera, or Modo moves more than can be told (instances, replicators,
+    channel modifiers; transform_targets). Reading a heavy car again for
     each step of a camera drag held Modo ~150 ms a step; this asks it only for matrices."""
     from .host import world_matrix
     camera=snapshot.get('camera') or {}
@@ -529,7 +584,12 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
         # A dicing camera may be the camera moved, which tessellates the meshes from where it stands.
         if camera_moved and snapshot.get('dicing_camera'):return _refused('dicing camera')
         targets=set(targets)-{identity}
-        if targets&named_elsewhere(snapshot):return _refused('named elsewhere: '+','.join(sorted(targets&named_elsewhere(snapshot))[:4])+'')
+        # An item named elsewhere in the scene: refused where that names it by where it stands (named_by_place: a texture
+        # locator, an environment's sun); else its own record (a light, a MoonRay item) is given its new place below.
+        # Up to 0.5.7.1 any light or MoonRay item dragged was refused, each step read the usual way: lights and MoonRay
+        # items dragged slowly, and under XPU2 RT not at all until the release (the user, 2026-11-29).
+        named=targets&named_elsewhere(snapshot)
+        if named&named_by_place(snapshot):return _refused('named elsewhere: '+','.join(sorted(named&named_by_place(snapshot))[:4])+'')
         meshes=snapshot.get('meshes') or []
         if any(mesh.get('volumetric') and (mesh.get('source_item') or mesh['identity'].split('|')[0]) in targets for mesh in meshes):return _refused('a volume')
         if targets&set(snapshot.get('particle_items') or ()):return _refused('particles')
@@ -556,6 +616,7 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
                 place=result['camera']['matrix']
                 result['entities']=[dict(entity,matrix=list(place),**({'matrix_close':list(place)} if 'matrix_close' in entity else {}))
                                     if entity.get('identity')==identity else entity for entity in result.get('entities') or snapshot['entities']]
+        if named and placed_records(scene,snapshot,result,named,identity) is None:return _refused('a light placed by more than its matrix')
         if targets:
             result['meshes']=[dict(mesh) for mesh in meshes]
             refresh_transforms(scene,result,identities,loose=loose)

@@ -3125,10 +3125,16 @@ class Panel(Tools, QtWidgets.QWidget):
                 # XPU2 RT: a step of the drag rendered as it comes (Rhea's frames), not held at a first sample; the drag's
                 # end is read the usual way once the mouse is let go (its moved items, below).
                 self._drag_count('sent')
+                kept=getattr(self,'_kept_capture',None) or {}
                 self._drag_scene=fast
                 # Marked a drag's step (_xpu2_drag): Rhea shows its first phase alone for it, XPU2 waiting for the
-                # release (the user, 2026-11-22: no XPU2 during drags).
-                step=dict(scene,_xpu2_drag=True)
+                # release (the user, 2026-11-22: no XPU2 during drags). Not a step that moves a light or a MoonRay item
+                # (incremental.placed_records): Rhea's light is what such a move changes, and the session forgets it,
+                # so its first phase showed the unlit fill until the release; XPU2 renders the step instead (its
+                # placements-and-lights path, the scene not prepared again).
+                relit=not camera_alone and any(fast.get(part) is not kept.get(part) for part in ('lights','entities','asset_owners'))
+                if relit:self._drag_count('lights or MoonRay items moved: XPU2 renders the step')
+                step=dict(scene) if relit else dict(scene,_xpu2_drag=True)
                 if camera_alone:
                     from . import rdla
                     delta=rdla.camera_delta(scene)
