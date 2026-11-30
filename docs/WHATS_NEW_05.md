@@ -4,8 +4,6 @@
 
 ## New in 0.5.7.1
 
-Not released yet.
-
 - **XPU2 Rhea's vector look**: while the camera moves, each object is drawn as one smooth gradient over its shape, in its own colours, with more contrast and a little more colour than the light alone gives; glass, water and metal shade by what they reflect and stay bright; highlights go toward white rather than adding light; surfaces far from the camera fade lighter; shadows and highlights are softened within each object, while textures stay sharp. It shows with Rhea outlines or without.
 - **Rhea settles at rest**: once the camera stops, the vector look gives way to Rhea's own colours over 3 seconds. XPU2 renders from the moment the camera stops, and its picture comes in all at once, crossfading over Rhea's as soon as it covers the whole view, then refines in place.
 - **Rhea learns while you drag**: between drag steps, the parts of the view Rhea does not know yet are rendered for a moment by XPU2 (never shown), so places you drag past come back already learned.
