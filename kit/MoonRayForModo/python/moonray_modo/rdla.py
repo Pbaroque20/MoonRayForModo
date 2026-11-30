@@ -110,7 +110,8 @@ def camera_delta(scene):
     """The render camera's place alone as a scene edit (its node_xform, as scene_text writes it): for a drag step that
     moves only the camera, the edit sent without writing the whole scene again and comparing it with the last (the
     user, 2026-11-22: "it's not drag fast in modo"; a car's steps wrote its whole text, its meshes' fingerprints, each
-    time). None where a MoonRay camera item renders in the Modo camera's place (entities.render_camera)."""
+    time). A MoonRay camera item rendered through (entities.render_camera) as its own class; None for one that is not the
+    scene's camera, or not one a viewport looks through (a bake camera)."""
     from . import entities
     from .camera import SPHERICAL
     try:chosen=entities.render_camera(scene)
@@ -121,6 +122,12 @@ def camera_delta(scene):
         camera=scene.get('camera') or {}
         if chosen.get('identity')==str(camera.get('identity'))+SPHERICAL and chosen.get('class')=='SphericalCamera' and 'matrix' in chosen:
             return 'SphericalCamera("/modo/camera") {\n  ["node_xform"] = %s,\n}\n'%node_matrix(chosen)
+        # A MoonRay camera item rendered through, moved by the drag (incremental.move_only): its place alone, under the
+        # class entities.camera_lines writes it as. A bake camera is left to the whole scene.
+        if chosen.get('identity')==str(camera.get('identity')) and 'matrix' in chosen and chosen.get('class') in entities.VIEWED_CAMERAS:
+            kind=chosen['class']
+            if kind=='TiltShiftCamera' and not entities.tilt_shift():kind='PerspectiveCamera'
+            return '%s("/modo/camera") {\n  ["node_xform"] = %s,\n}\n'%(kind,node_matrix(chosen))
         return None
     camera=scene.get('camera') or {}
     if 'matrix' not in camera:return None

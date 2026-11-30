@@ -548,6 +548,14 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
                 return dict(entity,matrix=place,**({'matrix_close':list(place)} if 'matrix_close' in entity else {}))
             if any(entity.get('identity')==identity+SPHERICAL for entity in snapshot.get('entities') or ()):
                 result['entities']=[placed(entity) if entity.get('identity')==identity+SPHERICAL else entity for entity in snapshot['entities']]
+            # A MoonRay camera item rendered through is written from its own record (entities.render_camera: MoonRay's
+            # and XPU2's camera_lines, MoonLightIPR's camera_view), not from the scene's camera: it goes where the camera
+            # now stands too. Only the Modo camera moved with a drag before; through a MoonRay camera every engine kept
+            # showing where the drag began until the mouse was let go (the user, 2026-11-29).
+            if any(entity.get('identity')==identity for entity in snapshot.get('entities') or ()):
+                place=result['camera']['matrix']
+                result['entities']=[dict(entity,matrix=list(place),**({'matrix_close':list(place)} if 'matrix_close' in entity else {}))
+                                    if entity.get('identity')==identity else entity for entity in result.get('entities') or snapshot['entities']]
         if targets:
             result['meshes']=[dict(mesh) for mesh in meshes]
             refresh_transforms(scene,result,identities,loose=loose)
