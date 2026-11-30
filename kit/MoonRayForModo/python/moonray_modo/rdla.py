@@ -1103,6 +1103,10 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
               '  ["camera"] = camera,', '  ["layer"] = layer,', *(['  ["dicing_camera"] = %s,' % dicing] if dicing else []),
               '  ["scene_scale"] = 1,',
               '  ["fps"] = %s,'%number(scene.get('fps',24)),
+              # The frame, which MoonRay (and XPU2, a whole number) draws each frame's noise from unless Same Noise Every
+              # Frame is on: unwritten, every frame was frame 0, the same noise all through an animation (the animation
+              # soak, 2026-11-30).
+              *(['  ["frame"] = %d,' % max(0, int(round(float(scene['frame']))))] if scene.get('frame') is not None else []),
               '  ["texture_cache_size"] = %d,'%max(64,min(131072,int(scene.get('asset_settings',{}).get('texture_cache_mb',4000)))),
               '  ["image_width"] = %d,' % int(width), '  ["image_height"] = %d,' % int(height),
               *overscan_lines(scene, width, height, output_file),
