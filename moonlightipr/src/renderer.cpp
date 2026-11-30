@@ -257,7 +257,8 @@ DeviceMaterial toDevice(const Material& m) {
     d.flags = (m.thin ? MATERIAL_THIN : 0) | (m.clearcoatDims ? MATERIAL_COAT_DIMS : 0) | (m.dissolve > 0.0f ? MATERIAL_HAS_PRESENCE : 0)
             | (m.beckmann ? MATERIAL_BECKMANN : 0) | ((unsigned(m.roughnessCurve) & 3u) << MATERIAL_ROUGH_SHIFT)
             | (m.noCaustics ? MATERIAL_NO_CAUSTICS : 0) | (m.randomWalk ? MATERIAL_RANDOM_WALK : 0)
-            | (m.roughnessClamped ? MATERIAL_ROUGHNESS_CLAMPED : 0) | (m.clearcoatStraight ? MATERIAL_COAT_STRAIGHT : 0);
+            | (m.roughnessClamped ? MATERIAL_ROUGHNESS_CLAMPED : 0) | (m.clearcoatStraight ? MATERIAL_COAT_STRAIGHT : 0)
+            | (m.conductor ? MATERIAL_CONDUCTOR : 0);
     // The kit's shadow catcher (MATERIAL_SHADOW_CATCHER); not on a fog or a hair.
     if (m.shadowCatcher >= 0.0f && !m.volume && !m.hair) {
         d.flags |= MATERIAL_SHADOW_CATCHER | (m.shadowMatte ? MATERIAL_CATCHER_MATTE : 0u);
