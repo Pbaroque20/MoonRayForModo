@@ -76,5 +76,31 @@ class Reporting(unittest.TestCase):
         self.assertIs(report.left, report.missing)                         # shader_tree_environment.put_back reports there
 
 
+class SettingsPutBack(unittest.TestCase):
+    """A reverted material's MoonShine settings as before the conversion, its shader and node override too: left as
+    the conversion set them (DwaBaseMaterial, node override on), each Convert and Revert darkened a plain material by its
+    Diffuse Amount again (the materials soak, 2026-11-30)."""
+    CONVERTED = {'shader': 'DwaBaseMaterial', 'node_override': True, 'moonshine_override': True, 'native_shader': 'DwaBaseMaterial',
+                 'native_parameters': {'albedo': [0.2] * 3}, 'node_graph': {'nodes': {}}, 'thin_geometry': False}
+
+    def test_plain_material_is_plain_again(self):
+        before = {'moonshine_override': None, 'native_shader': None, 'native_parameters': None, 'shader': None, 'node_override': None}
+        back = revert.put_back(self.CONVERTED, before)
+        self.assertEqual(back, {'moonshine_override': False, 'thin_geometry': False})
+
+    def test_older_conversion_of_a_plain_material(self):
+        # Held no shader or node override: a material with no MoonShine before had neither.
+        back = revert.put_back(self.CONVERTED, {'moonshine_override': None, 'native_shader': None, 'native_parameters': None})
+        self.assertNotIn('shader', back)
+        self.assertNotIn('node_override', back)
+
+    def test_moonray_material_keeps_its_own(self):
+        before = {'moonshine_override': True, 'native_shader': 'DwaToonMaterial', 'native_parameters': {'albedo': [1, 0, 0]},
+                  'shader': 'DwaBaseMaterial', 'node_override': False}
+        back = revert.put_back(self.CONVERTED, before)
+        self.assertEqual((back['shader'], back['node_override'], back['native_shader']), ('DwaBaseMaterial', False, 'DwaToonMaterial'))
+        self.assertNotIn('node_graph', back)
+
+
 if __name__ == '__main__':
     unittest.main()

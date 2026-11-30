@@ -534,6 +534,14 @@ def beneath(material, tree):
 STRIPPED = ('layers', 'textures', 'material_stack', 'node_graph', 'native_dependencies', 'baked_effects')
 
 
+# A material's MoonShine settings the conversion changes (material_override.synchronize), held for MoonShine -> Shader
+# Tree to put back. shader and node_override were not held before 2026-11-30: a converted material reverted kept
+# DwaBaseMaterial with its node override on, and was read as MoonRay's own, its diffuse colour times its Diffuse
+# Amount taken as the colour beneath the Shader Tree, so each Convert and Revert darkened it by its Diffuse Amount
+# again (the materials soak: frame 2 0.8 as bright, frame 3 0.64).
+BEFORE_KEYS = ('moonshine_override', 'native_shader', 'native_parameters', 'shader', 'node_override')
+
+
 def stack_rows(scene, material, tree):
     """The rows of a Modo material's stack as a render reads them (layers.material_stack), with no layers: the material over
     the materials beneath it, which it covers but which still count in how its highlight is drawn."""
@@ -812,7 +820,7 @@ def read_job(scene, material, render, sources, report):
                 'post': {'bump_strength': value.get('bump_strength', .005), 'displacement_distance': value.get('displacement_distance', .02)},
                 'stack': rows,
                 # Its MoonShine settings before the graph, for MoonShine -> Shader Tree (shader_tree_revert) to put back.
-                'before': {key: copy.deepcopy(settings.get(key)) for key in ('moonshine_override', 'native_shader', 'native_parameters')}}
+                'before': {key: copy.deepcopy(settings.get(key)) for key in BEFORE_KEYS}}
         if whole:
             try:
                 rows, covers = whole_rows(scene, material, row, tree)

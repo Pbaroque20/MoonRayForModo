@@ -296,21 +296,34 @@ def revert_material(scene, clips, material, settings, graph, report):
         left = [node.get('label') or identity for identity, node in others.items() if node.get('type') != modo_texture.KIND]
         if left:
             report.dropped.append((material.name, left))
-        before = meta.get('before') or {'moonshine_override': False}
-        settings = dict(settings)
-        settings.pop('node_graph', None)
-        for key in ('moonshine_override', 'native_shader', 'native_parameters'):
-            if before.get(key) is None:
-                settings.pop(key, None)
-            else:
-                settings[key] = copy.deepcopy(before[key])
-        settings['moonshine_override'] = bool(before.get('moonshine_override', False))
+        settings = put_back(settings, meta.get('before') or {'moonshine_override': False})
         properties.write(material, settings)
         report.materials.append(material.name)
     else:
         kept = without_ours(graph)
         properties.write(material, material_override.synchronize(settings, kept))
         report.kept_graphs.append(material.name)
+
+
+def put_back(settings, before):
+    """A converted material's settings as they were before Shader Tree -> MoonShine (shader_tree_scene.BEFORE_KEYS).
+    A conversion from before 2026-11-30 held no shader or node override: a material that was not MoonRay's own then
+    (no MoonShine override, no native shader) had neither, so it is given neither back; left as the conversion set them,
+    the material was read as MoonRay's own and came out darker at each conversion after."""
+    before = dict(before)
+    if 'shader' not in before and 'node_override' not in before and not before.get('moonshine_override') and not before.get('native_shader'):
+        before.update(shader=None, node_override=None)
+    settings = dict(settings)
+    settings.pop('node_graph', None)
+    for key in ('moonshine_override', 'native_shader', 'native_parameters', 'shader', 'node_override'):
+        if key not in before:
+            continue
+        if before.get(key) is None:
+            settings.pop(key, None)
+        else:
+            settings[key] = copy.deepcopy(before[key])
+    settings['moonshine_override'] = bool(before.get('moonshine_override', False))
+    return settings
 
 
 def run():
