@@ -32,6 +32,7 @@ from PySide2 import QtCore, QtWidgets
 ROOT = pathlib.Path(r'C:\Users\Raphael Tobar\MoonRayForModo')
 OUT = pathlib.Path(os.environ.get('MOONRAY_SOAK_OUT') or ROOT / 'test-results/soak/session')
 OUT.mkdir(parents=True, exist_ok=True)
+ROOT_KIT_RUNTIME = ROOT / 'dist/personal-kit/Luxology/Kits/MoonRayForModo/runtime'
 MINUTES = float(os.environ.get('MOONRAY_SOAK_MINUTES', '10'))
 ENGINES = os.environ.get('MOONRAY_SOAK_ENGINES', 'moonray xpu2 moonlightipr').split()
 PICTURE_SECONDS = float(os.environ.get('MOONRAY_SOAK_PICTURE_SECONDS', '60'))
@@ -237,6 +238,17 @@ def start_engine():
             raise RuntimeError('no MoonRay preview window after moonray.page preview')
         later(1000, start_engine)
         return
+    if not held.get('runtime_set'):
+        # The test profile's kit is the repo's, which has no runtime of its own: its preview said "The selected runtime
+        # has no XPU GPU program/CUDA runtime" and rendered nothing in any engine (the session soak, 2026-11-30). The
+        # staged kit's runtime (MOONRAY_PROBE_RUNTIME names another), in the test profile's preferences only.
+        held['runtime_set'] = True
+        chosen = os.environ.get('MOONRAY_PROBE_RUNTIME') or str(ROOT_KIT_RUNTIME)
+        try:
+            panel().preferences.set('runtime', chosen)
+            line('runtime', runtime=chosen)
+        except Exception:
+            report['errors'].append({'t': stamp(), 'phase': 'setup', 'in': 'runtime', 'error': traceback.format_exc(limit=2)})
     name = ENGINES[held['engine_index']]
     held['phase'] = name
     held['engine_began'] = time.monotonic()

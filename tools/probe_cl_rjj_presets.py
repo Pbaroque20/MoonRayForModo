@@ -40,8 +40,14 @@ def plane(scene):
 def case(label, kind, t):
     lx.eval('scene.new')
     scene = modo.Scene()
-    plane(scene)
-    material = scene.items('advancedMaterial')[0]
+    mesh = plane(scene)
+    # A material group of its own, as the soak's cells have (grid.material_for).
+    lx.eval('select.item {%s} set' % mesh.id)
+    lx.eval('select.typeFrom polygon')
+    lx.eval('select.all')
+    lx.eval('poly.setMaterial {rjj_paint} {0.5 0.5 0.5} 0.8 0.0 true false false')
+    lx.eval('select.typeFrom item')
+    material = [m for m in scene.items('advancedMaterial') if m.parent is not None and 'rjj_paint' in (m.parent.name or '')][-1]
     material.channel('diffAmt').set(0.8)
     group = material.parent
     lx.eval('item.create %s' % kind)
@@ -58,6 +64,9 @@ def case(label, kind, t):
     render = scene.renderItem
     render.channel('resX').set(128)
     render.channel('resY').set(128)
+    render.channel('first').set(1)
+    render.channel('last').set(1)
+    report['cases'].setdefault(label, {})['layer'] = (layer.type, layer.name, layer.channel('effect').get())
     lx.eval('!render.animation {%s} openexr' % str(out / label))
     return [p.name for p in out.glob(label + '*')]
 
@@ -68,7 +77,7 @@ try:
     for label in wanted or sorted(every):
         try:
             kind, t = every[label]
-            report['cases'][label] = {'kind': kind, 'type': t, 'files': case(label, kind, t)}
+            report['cases'].setdefault(label, {}).update(kind=kind, type=t, files=case(label, kind, t))
         except Exception:
             report['cases'][label] = {'error': traceback.format_exc(limit=3)}
 except Exception:

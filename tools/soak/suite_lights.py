@@ -274,7 +274,9 @@ def modo_channels(g, light, key, value):
 def modo_light(g, c, kind, at, turn, channels):
     """A Modo light of the kind, at the cell's centre plus at, among the cell's items."""
     cx, cz = c.centre if c is not None else (0.0, 0.0)
-    lx.eval('item.create %s' % kind)
+    # '!': no dialogs. A photometric light made by the command asks for its IES file in a file browser, which held the
+    # capture until it was answered by hand (the lights soak, 2026-11-30); the profile is set below.
+    lx.eval('!item.create %s' % kind)
     light = g.scene.selected[0]
     place(light, (cx + at[0], at[1], cz + at[2]), turn)
     for key, value in channels.items():
