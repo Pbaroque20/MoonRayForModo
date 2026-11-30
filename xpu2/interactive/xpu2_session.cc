@@ -4441,6 +4441,7 @@ int session(const Args& args, const fs::path& directory) {
                     // Its contrast, saturation and the far surfaces' lift toward paper (object_warp.h Options).
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_CONTRAST")) rheaView.objectWarp.op.vectorContrast = std::clamp(std::atof(v), 0.25, 4.0);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_SATURATION")) rheaView.objectWarp.op.vectorSaturation = std::clamp(std::atof(v), 0.0, 3.0);
+                    rheaView.objectWarp.op.vectorMaterialAlbedo = envOn("XPU2_SESSION_RHEA_DRAFT_MATERIAL_ALBEDO", true);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_LIFT")) rheaView.objectWarp.op.vectorLift = std::clamp(std::atof(v), 0.0, 1.0);
                     // Its shading and highlights softened: a Gaussian's sigma in fine-grid nodes (0: none).
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_VECTOR_BLUR")) rheaView.objectWarp.op.vectorBlur = std::clamp(std::atof(v), 0.0, 32.0);
