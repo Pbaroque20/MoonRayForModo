@@ -378,7 +378,7 @@ def capture(g, frames=None, static=None, path='form'):
             for key in [k for k in snapshot if k.startswith('_')]:
                 if not isinstance(snapshot[key], (bool, int, float, str)):
                     snapshot.pop(key)
-            (g.out / (stem + '.json')).write_text(json.dumps(snapshot, default=str))
+            (g.out / (stem + '.json')).write_text(json.dumps(snapshot, default=grid.plain))
             g.report['captured'].append({'frame': f, 'path': path, 'samples': held['samples']})
         except Exception:
             g.report['errors'].append('frame %d %s: %s' % (f, path, traceback.format_exc(limit=4)))
@@ -392,6 +392,7 @@ try:
     from moonray_modo import properties
     if not properties.has_render_channels(g.render):
         lx.eval('!moonray.render.toChannels')
+    g.checker = checker(g.out)   # plan() names it for the background image case; build_cells used to set it after
     numbered, every, keyed, static = plan(g)
     judged = tuple(f for f in every if f not in [numbered.get(n) for n in REGION_CASES])
     build_cells(g, every, judged)

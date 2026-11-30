@@ -61,7 +61,7 @@ ANGLES = ('cone', 'edge', 'spread', 'elevation', 'azimuth')   # Modo channels in
 COLOURS = {'white': (1.0, 1.0, 1.0), 'orange': (1.0, 0.45, 0.1), 'blue': (0.15, 0.35, 1.0)}
 
 BASE = {'diffAmt': 0.8, 'diffCol.R': 0.5, 'diffCol.G': 0.5, 'diffCol.B': 0.5, 'specAmt': 0.0, 'reflAmt': 0.0, 'tranAmt': 0.0,
-        'subsAmt': 0.0, 'coatAmt': 0.0, 'lumi': 0.0, 'rough': 0.4}
+        'subsAmt': 0.0, 'coatAmt': 0.0, 'radiance': 0.0, 'rough': 0.4}
 GLOSSY = {'diffAmt': 0.2, 'specAmt': 0.8, 'rough': 0.1}
 MIRROR = {'diffAmt': 0.0, 'specAmt': 0.0, 'reflAmt': 1.0, 'rough': 0.0}
 
@@ -96,9 +96,9 @@ DW_TOGGLES = [
     ('dw_rect', 'RectLight', TOP, DOWN, {}, {'on': (False, True)}, None),
     ('dw_disk', 'DiskLight', TOP, DOWN, {}, {'on': (False, True)}, None),
     ('dw_cylinder', 'CylinderLight', SIDE, DOWN, {}, {'on': (False, True)}, None),
-    # Popup values as Modo stores them (entities.hint_name of 'force off' / 'force on').
+    # MoonRay's numbers (0 force off, 1 force on): the entity's popup channel stores the integer, so takes no name.
     ('dw_sphere_camera', 'SphereLight', HIGH, DOWN, {'radius': 0.3, 'intensity': 20.0},
-     {'visible_in_camera': ('force_off', 'force_on')}, None),
+     {'visible_in_camera': (0, 1)}, None),
     ('dw_diffuse_lobe', 'SphereLight', SIDE, DOWN, {}, {'visible_diffuse_reflection': (False, True)}, None),
     ('dw_glossy_lobe', 'SphereLight', SIDE, DOWN, {'radius': 0.2}, {'visible_glossy_reflection': (False, True)}, GLOSSY),
     ('dw_mirror_lobe', 'SphereLight', SIDE, DOWN, {'radius': 0.3}, {'visible_mirror_reflection': (False, True)}, MIRROR),
@@ -531,7 +531,7 @@ def whole_pictures(g, groups):
         for axis, v in zip('RGB', (0.45, 0.25, 0.1)):
             held(layer, 'zenColor.' + axis, {31: v}, 0.25)
         env = dw_item(g, None, 'EnvLight', (0.0, 0.0, 0.0), (0.0, 0.0, 0.0),
-                      {'intensity': 1.0, 'color': [1.0, 0.6, 0.3], 'modo_replace_environment': True, 'visible_in_camera': 'force_off'},
+                      {'intensity': 1.0, 'color': [1.0, 0.6, 0.3], 'modo_replace_environment': True, 'visible_in_camera': 0},
                       'soak_EnvLight')
         held(env, 'render', {32: 'on'}, 'off')
         if 'gaps' in groups:
@@ -602,7 +602,7 @@ def capture(g, path='form'):
                 rdla.scene_text(snapshot, w, h, g.samples, 0.0, str(g.out / (stem + '_moonray.exr'))), encoding='utf-8')
             for key in [k for k in snapshot if k.startswith('_')]:
                 snapshot.pop(key)
-            (g.out / (stem + '.json')).write_text(json.dumps(snapshot, default=str))
+            (g.out / (stem + '.json')).write_text(json.dumps(snapshot, default=grid.plain))
             g.report['captured'].append({'frame': f, 'path': path, 'warnings': snapshot.get('warnings', [])[:40]})
         except Exception:
             g.report['errors'].append('frame %d %s: %s' % (f, path, traceback.format_exc(limit=4)))

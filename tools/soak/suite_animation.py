@@ -263,7 +263,7 @@ def capture(g, path, frames, motion=False, lock=None):
                 rdla.scene_text(snapshot, w, h, g.samples, 0.0, str(g.out / (stem + '_moonray.exr'))), encoding='utf-8')
             for key in [k for k in snapshot if k.startswith('_')]:
                 snapshot.pop(key)
-            (g.out / (stem + '.json')).write_text(json.dumps(snapshot, default=str))
+            (g.out / (stem + '.json')).write_text(json.dumps(snapshot, default=grid.plain))
             g.report['captured'].append({'frame': f, 'path': path, 'motion': motion,
                                          'moves': bool(snapshot.get('motion_steps')), 'lock_frame_noise': lock})
         except Exception:

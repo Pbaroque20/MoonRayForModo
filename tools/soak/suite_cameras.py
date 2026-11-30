@@ -182,8 +182,21 @@ def argument(value):
     return '{%s}' % value
 
 
+# Modo's channels that take an edit only with their feature on ("This only applies when Depth of Field is enabled").
+NEEDS = {'focusDist': 'dof', 'fStop': 'dof', 'irisBlades': 'dof', 'irisRot': 'dof', 'irisBias': 'dof',
+         'ioDist': 'stereo', 'convDist': 'stereo'}
+
+
 def edit(item, name, value):
-    """An edit as an artist's (a command, so undo records it and the link's listener follows it), and the link run."""
+    """An edit as an artist's (a command, so undo records it and the link's listener follows it), and the link run.
+    A channel Modo locks without its feature has the feature switched on first, as an artist would."""
+    if name in NEEDS:
+        try:
+            if not item.channel(NEEDS[name]).get():
+                lx.eval('item.channel {%s} 1 item:{%s}' % (NEEDS[name], item.id))
+                lx.eval('moonray.entity.lensLink')
+        except Exception:  # noqa: BLE001
+            pass
     lx.eval('item.channel {%s} %s item:{%s}' % (name, argument(value), item.id))
     flushed = ''
     try:
@@ -361,7 +374,7 @@ def capture(g, frames=None, path='form'):
             for key in [k for k in snapshot if k.startswith('_')]:
                 if not isinstance(snapshot[key], (bool, int, float, str)):
                     snapshot.pop(key)
-            (g.out / (stem + '.json')).write_text(json.dumps(snapshot, default=str))
+            (g.out / (stem + '.json')).write_text(json.dumps(snapshot, default=grid.plain))
             # The camera the frame was rendered through, to check against the case's.
             g.report['captured'].append({'frame': f, 'path': path, 'through': through})
             wanted = (g.frames.get(f, {}).get('meta') or {}).get('camera')

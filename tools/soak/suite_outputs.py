@@ -226,7 +226,7 @@ def capture_outputs(g):
             record['outputs'] = written_outputs(scene)
             if name == 'outputs':
                 kept = {k: v for k, v in scene.items() if not k.startswith('_')}
-                (g.out / (stem + '.json')).write_text(json.dumps(kept, default=str))
+                (g.out / (stem + '.json')).write_text(json.dumps(kept, default=grid.plain))
             g.report['captured'].append({'frame': FRAME, 'path': name})
         except Exception:
             record['error'] = traceback.format_exc(limit=4)

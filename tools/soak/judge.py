@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'kit/MoonRayForModo/python'), str(ROOT / 'xpu2/interactive')]
 TILE = 8
 RESPOND = 0.02
+RESPOND_SHARE = 0.03
 SAME = 0.01
 TIME = 0.10
 ONE_WAY = 0.10
@@ -54,14 +55,24 @@ def read_pfm(path):
 
 def to_pfm(moonray, exr, pfm):
     """The EXR's RGB as a PFM, and its alpha (where it has one) as <pfm>_alpha.pfm, grey in RGB."""
-    from moonray_modo import native
-    r = subprocess.run([str(moonray / 'oiiotool.exe'), str(exr), '--ch', 'R,G,B', '-d', 'float', '-o', str(pfm)],
-                       env=native.environment(moonray), capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
-    if r.returncode:
-        raise RuntimeError('oiiotool: ' + (r.stderr or r.stdout)[-400:])
-    alpha = pfm.with_name(pfm.stem + '_alpha.pfm')
-    subprocess.run([str(moonray / 'oiiotool.exe'), str(exr), '--ch', 'A,A,A', '-d', 'float', '-o', str(alpha)],
-                   env=native.environment(moonray), capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    # Through a float TIFF (pfm_files): oiiotool's own PFM writer turns each block of rows over, and the grid's frames
+    # (2240 x 2560, over its ~5.7 Mpx block) came out with MoonRay's and XPU2's pictures 64 rows off, which judged every
+    # cell of theirs against the wrong pixels (MoonLightIPR's PFMs, written by its session, were right).
+    from moonray_modo import native, pfm_files
+
+    def oiio(channels, target):
+        def write(tiff):
+            r = subprocess.run([str(moonray / 'oiiotool.exe'), str(exr), '--ch', channels, '-d', 'float', '--compression', 'none',
+                                '-o', str(tiff)], env=native.environment(moonray), capture_output=True, text=True,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+            if r.returncode:
+                raise RuntimeError('oiiotool: ' + (r.stderr or r.stdout)[-400:])
+        pfm_files.through_tiff(write, target)
+    oiio('R,G,B', pfm)
+    try:
+        oiio('A,A,A', pfm.with_name(pfm.stem + '_alpha.pfm'))
+    except RuntimeError:
+        pass   # no alpha
 
 
 def crop_tiles(image, rect):
@@ -88,6 +99,18 @@ def mean(values):
 
 def change(a, b):
     return mean([abs(x - y) for x, y in zip(a, b)]) / max(1e-6, max(mean(a), mean(b)))
+
+
+def changed_share(a, b, floor=0.02, by=0.10):
+    """The share of tiles that changed by more than a tenth of their own value: what a change confined to a small
+    part of a cell shows (an n-gon's gap filled, a pane's shadow lightened), which the mean over the cell hides
+    beside a bright glow."""
+    moved = sum(1 for x, y in zip(a, b) if abs(x - y) > by * max(x, y, floor))
+    return moved / max(1, min(len(a), len(b)))
+
+
+def responds(a, b):
+    return change(a, b) >= RESPOND or changed_share(a, b) >= RESPOND_SHARE
 
 
 # -- engines --------------------------------------------------------------------------------------------------------
@@ -320,16 +343,19 @@ def main(argv=None):
                         if x and y:
                             d = change(crop_tiles(x, c['rect']), crop_tiles(y, c['rect']))
                             notes.append({'where': where + ' alpha', 'change': round(d, 4)})
-                            if d < RESPOND:
+                            if not responds(crop_tiles(x, c['rect']), crop_tiles(y, c['rect'])):
                                 fail(where, "alpha ignores the value: %.1f%% change" % (100 * d))
                         else:
                             fail(where, 'no alpha written')
-                    if c['check'] == 'toggle':
+                    # An engine that always does what the override turns on (it has no off: MoonLightIPR's own
+                    # mirrored meshes, images without alpha, rough glass) is judged against MoonRay with it on only.
+                    always = engine in (c['meta'].get('always') or [])
+                    if c['check'] == 'toggle' and not always:
                         off, on = per_cell.get((c['name'], 1, path, engine)), per_cell.get((c['name'], 2, path, engine))
                         if off and on:
                             d = change(off, on)
-                            notes.append({'where': where, 'change': round(d, 4)})
-                            if d < RESPOND:
+                            notes.append({'where': where, 'change': round(d, 4), 'share': round(changed_share(off, on), 4)})
+                            if not responds(off, on):
                                 fail(where, 'ignores the value: %.1f%% change from off to on' % (100 * d))
                     if c['check'] == 'against':
                         # A cell against another in the same frame (meta 'against'): a graph that is not keyable.
@@ -344,6 +370,8 @@ def main(argv=None):
                     # Agreement with MoonRay, each frame the cell is on.
                     if engine != 'moonray':
                         for f in c['frames']:
+                            if always and c['check'] == 'toggle' and f == 1:
+                                continue
                             mine, ref = per_cell.get((c['name'], f, path, engine)), per_cell.get((c['name'], f, path, 'moonray'))
                             if not mine or not ref:
                                 continue
@@ -409,6 +437,15 @@ def main(argv=None):
     finally:
         if mlipr:
             mlipr.close()
+    # A suite whose capture failed has nothing judged: never SHIPPABLE (render_settings once passed with no frame).
+    if not frames:
+        fail('capture', 'no frame was captured')
+    try:
+        stage_a = json.loads((a.capture / 'report.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        stage_a = {}
+    for error in (stage_a.get('errors') or []):
+        fail('capture', 'stage A: ' + str(error).strip().splitlines()[-1][:200])
     verdict = 'SHIPPABLE' if not fails else 'NOT SHIPPABLE'
     summary = {'suite': layout.get('suite'), 'verdict': verdict, 'failures': len(fails), 'cells': len(cells), 'frames': len(frames),
                'engines': engines, 'seconds': round(time.time() - began),

@@ -71,12 +71,14 @@ NOT_BY_PICTURE = {
     'MOONRAY_MODO_DSO_SEARCH': 'start MoonRay with a file entry in PATH: on starts, off stops with "cannot open directory"',
     'MOONRAY_MODO_AUTO_XPU': "-info log: 'auto' starts in XPU on, vector off (held 1 here)",
     'MOONRAY_MODO_PREMULTIPLIED_EXR': 'output file: EXR beauty colour where alpha 0 is 0 on, sky kept off (image_formats)',
+    'MOONRAY_MODO_TOON_TERMINATOR': 'a coarse smooth ball in DwaToonMaterial lit from the side the camera sees its terminator '
+        'on: the lit band smooth on, stepped per face off (the grid has one key light, which leaves every terminator out of view)',  # noqa: E501
     'MOONRAY_MODO_TOON_ALBEDO': 'albedo AOV of a toon material: no values far above 1 on',
     'MOONRAY_MODO_DENOISE_CLEAN_GUIDES': 'denoise.exe run on a textured noisy render: less residual noise on',
     'MOONRAY_MODO_CRYPTO_VOLUMES': 'Cryptomatte AOV: fog has its own matte on',
     'MOONRAY_MODO_CRYPTO_ONCE': 'Cryptomatte AOV in vector/XPU: coverage per pixel sums to 1 on',
     'MOONRAY_MODO_CAMERA_LIGHT_LPE': 'Environment background LPE output not black in vector/XPU on',
-    'MOONRAY_MODO_GLASS_ALPHA': "alpha: cell glass_alpha (check 'alpha_toggle') needs a judge that crops channel A",
+    'MOONRAY_MODO_GLASS_ALPHA (MoonLightIPR)': 'the judge reads no MoonLightIPR alpha: its glass alpha by the alpha output of the session',
     'MOONRAY_MODO_FOG_ALPHA': 'alpha: fog in front of a presence 0.4 pane against the sky, 0.76 on, 0.40 off',
     'MOONRAY_MODO_SCALAR_EMISSION': 'needs a VDB with a float temperature grid (none in the repo): glows on, dark off',
     'MOONRAY_MODO_TILT_SHIFT': 'camera-wide: a frame of its own with a TiltShiftCamera (lens_tilt) over a slanted plane',
@@ -209,7 +211,7 @@ def u_shape(cx, cz, size=0.8, y=0.01):
 # -- materials --------------------------------------------------------------------------------------------------------
 PLAIN = {'diffAmt': 0.8, 'diffCol.R': 0.5, 'diffCol.G': 0.5, 'diffCol.B': 0.5, 'specAmt': 0.0, 'reflAmt': 0.0, 'tranAmt': 0.0,
          'rough': 0.6, 'metallic': 0.0, 'radiance': 0.0}
-GLASS = {'diffAmt': 0.0, 'specAmt': 1.0, 'reflAmt': 0.0, 'tranAmt': 1.0, 'rough': 0.0, 'tranRough': 0.0, 'refIndex': 1.5}
+GLASS = {'diffAmt': 0.0, 'specAmt': 0.04, 'reflAmt': 0.0, 'tranAmt': 1.0, 'rough': 0.0, 'tranRough': 0.0, 'refIndex': 1.5}
 
 
 def channels(material, values, errors):
@@ -311,7 +313,8 @@ def build(g, clips):
 
     # Rough glass under a smooth surface: specular roughness 0, refraction roughness 0.6, over a checker: sharp off,
     # blurred on.
-    c = cell(g, 'transmission_roughness', 'MOONRAY_MODO_TRANSMISSION_ROUGHNESS', ball=False, floor=False, also=['MIRROR_OUTSIDE_TOTAL'])
+    c = cell(g, 'transmission_roughness', 'MOONRAY_MODO_TRANSMISSION_ROUGHNESS', ball=False, floor=False, also=['MIRROR_OUTSIDE_TOTAL'],
+             always=['moonlightipr'])
     cx, cz = c.centre
     light, dark = checker_floor(cx, cz, g.spacing * 0.45, n=10)
     part(g, c, 'light', light, {'diffCol.R': 0.9, 'diffCol.G': 0.9, 'diffCol.B': 0.9})
@@ -319,26 +322,20 @@ def build(g, clips):
     part(g, c, 'ball', sphere(cx, 0.62, cz, 0.62), dict(GLASS, tranRough=0.6))
     cells.append(c)
 
-    # Smooth toon edges on coarse meshes: a coarse smooth ball in DwaToonMaterial; the lit band stepped off, smooth on.
-    c = cell(g, 'toon_terminator', 'MOONRAY_MODO_TOON_TERMINATOR', ball=False)
+    # UsdPreviewSurface specular colour: a MoonRay UsdPreviewSurface in the specular workflow on the ball (a plain Modo
+    # material is written DwaBaseMaterial now, through MoonShine, so never shows it); no highlight off, a highlight on.
+    c = cell(g, 'usd_specular', 'MOONRAY_MODO_USD_SPECULAR', ball=False)
     channels(c.material, {}, c.errors)
     cx, cz = c.centre
-    _, toon = part(g, c, 'ball', sphere(cx, 0.62, cz, 0.62, 6, 12))
-    if toon is not None:
-        from moonray_modo import node_defaults
-        native_material(toon, 'DwaToonMaterial', dict(node_defaults.STARTS['DwaToonMaterial'], albedo=[0.9, 0.5, 0.2]), c.errors,
-                        smoothing=True, smoothing_angle=89.0)
-    cells.append(c)
-
-    # UsdPreviewSurface specular colour: a plain Modo material (the kit writes it UsdPreviewSurface, specular workflow);
-    # no highlight off, a highlight on. Every other plain material here has specAmt 0, so writes no specular colour.
-    c = cell(g, 'usd_specular', 'MOONRAY_MODO_USD_SPECULAR')
-    channels(c.material, {'specAmt': 0.9, 'specCol.R': 1.0, 'specCol.G': 1.0, 'specCol.B': 1.0, 'rough': 0.2}, c.errors)
+    _, usd = part(g, c, 'ball', sphere(cx, 0.62, cz, 0.62))
+    if usd is not None:
+        native_material(usd, 'UsdPreviewSurface', {'useSpecularWorkflow': 1, 'specularColor': [1.0, 1.0, 1.0],
+                                                   'diffuseColor': [0.1, 0.1, 0.4], 'roughness': 0.15}, c.errors)
     cells.append(c)
 
     # Images without alpha are opaque: a red image with no alpha channel as the diffuse colour, its layer's Alpha Use;
     # grey off (alpha 0), red on.
-    c = cell(g, 'opaque_alpha', 'MOONRAY_MODO_OPAQUE_ALPHA')
+    c = cell(g, 'opaque_alpha', 'MOONRAY_MODO_OPAQUE_ALPHA', always=['moonlightipr'])
     channels(c.material, {}, c.errors)
     try:
         add_layer(g, c, c.material, {'image': 'red_no_alpha', 'effect': 'diffColor', 'alpha': 'use'}, clips)
@@ -347,7 +344,7 @@ def build(g, clips):
     cells.append(c)
 
     # Mirrored meshes face outward: a ball with normals of its own, scaled -1 in X about its centre; black off.
-    c = cell(g, 'mirrored_meshes', 'MOONRAY_MODO_MIRRORED_MESHES', ball=False)
+    c = cell(g, 'mirrored_meshes', 'MOONRAY_MODO_MIRRORED_MESHES', ball=False, always=['moonlightipr'])
     channels(c.material, {}, c.errors)
     cx, cz = c.centre
     ball_item, _ = part(g, c, 'ball', sphere(0.0, 0.62, 0.0, 0.62), {'diffCol.R': 0.2, 'diffCol.G': 0.6, 'diffCol.B': 0.9},
@@ -364,7 +361,14 @@ def build(g, clips):
     c = cell(g, 'displaced_hard_edges', 'MOONRAY_MODO_DISPLACED_HARD_EDGES', ball=False, unverified='displacement layer')
     channels(c.material, {}, c.errors)
     cx, cz = c.centre
-    _, cube = part(g, c, 'cube', box(cx, 0.6, cz, 0.5), {'diffCol.R': 0.8, 'diffCol.G': 0.8, 'diffCol.B': 0.8, 'displace': 0.04})
+    # Turned onto a corner, so that the camera above sees three faces and the edges between them.
+    cube_item, cube = part(g, c, 'cube', box(0.0, 0.0, 0.0, 0.4), {'diffCol.R': 0.8, 'diffCol.G': 0.8, 'diffCol.B': 0.8, 'displace': 0.04})
+    if cube_item is not None:
+        try:
+            cube_item.position.set((cx, 0.7, cz))
+            cube_item.rotation.set((35.26, 45.0, 0.0), degrees=True)
+        except Exception:
+            c.errors.append(traceback.format_exc(limit=2))
     if cube is not None:
         try:
             add_layer(g, c, cube, {'image': 'height', 'effect': 'displace'}, clips)     # UNVERIFIED effect name 'displace'
@@ -422,7 +426,8 @@ def build(g, clips):
     cells.append(c)
 
     # Glass in alpha: a glass ball over nothing (the sky): the alpha see-through on, opaque off; RGB alike.
-    c = cell(g, 'glass_alpha', 'MOONRAY_MODO_GLASS_ALPHA', check='alpha_toggle', ball=False, floor=False, channel='A')
+    c = cell(g, 'glass_alpha', 'MOONRAY_MODO_GLASS_ALPHA', check='alpha_toggle', ball=False, floor=False, channel='A',
+             engines=('moonray', 'xpu2'))
     cx, cz = c.centre
     part(g, c, 'ball', sphere(cx, 0.62, cz, 0.62), GLASS)
     cells.append(c)
