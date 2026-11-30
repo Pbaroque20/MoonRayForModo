@@ -30,27 +30,61 @@ try:
     with mesh.geometry as geo:
         pts = [geo.vertices.new(p) for p in ((-1, 0, -1), (-1, 0, 1), (1, 0, 1), (1, 0, -1))]
         geo.polygons.new(pts)
-    material = scene.items('advancedMaterial')[0]
+    # A material group of its own, as an artist's (tools/soak/grid.py material_for): the root Base Material is not converted.
+    lx.eval('select.item {%s} set' % mesh.id)
+    lx.eval('select.typeFrom polygon')
+    lx.eval('select.all')
+    lx.eval('poly.setMaterial {probe_paint} {0.5 0.5 0.5} 0.8 0.0 true false false')
+    lx.eval('select.typeFrom item')
+    material = [m for m in scene.items('advancedMaterial') if m.parent is not None and 'probe_paint' in (m.parent.name or '')][-1]
     material.channel('diffAmt').set(0.4)
     for axis in 'RGB':
         material.channel('diffCol.' + axis).set(0.5)
     # A layer, so that there is a Shader Tree to move: a constant on the roughness.
     group = material.parent
-    lx.eval('shader.create constant')
+    # An image layer (the conversion moves image layers only) at half opacity on the diffuse colour.
+    image = pathlib.Path(r'C:\Users\Raphael Tobar\MoonRayForModo\test-results\soak\source_overrides\soak_override_checker.png')
+    lx.eval('clip.addStill {%s}' % image)
+    clip = scene.items('videoStill')[-1]
+    lx.eval('item.create imageMap')
     layer = scene.selected[0]
     lx.eval('texture.parent {%s} %d item:{%s}' % (group.id, len(group.children()), layer.id))
-    layer.channel('effect').set('rough')
+    layer.channel('effect').set('diffColor')
+    locator = next(i for i in layer.itemGraph('shadeLoc').forward() if i.type == 'txtrLocator')
+    locator.channel('projType').set('planar')
+    layer.channel('opacity').set(0.5)
+    lx.eval('select.item {%s} set' % layer.id)
+    lx.eval('texture.setIMap {%s}' % clip.id)
+    # A second material with no layers of its own (the soak's darkened cells had none), Diffuse Amount 0.4.
+    plain_mesh = scene.addMesh('plain')
+    with plain_mesh.geometry as geo:
+        pts = [geo.vertices.new(p) for p in ((2, 0, -1), (2, 0, 1), (4, 0, 1), (4, 0, -1))]
+        geo.polygons.new(pts)
+    lx.eval('select.item {%s} set' % plain_mesh.id)
+    lx.eval('select.typeFrom polygon')
+    lx.eval('select.all')
+    lx.eval('poly.setMaterial {probe_plain} {0.5 0.5 0.5} 0.8 0.0 true false false')
+    lx.eval('select.typeFrom item')
+    plain = [m for m in scene.items('advancedMaterial') if m.parent is not None and 'probe_plain' in (m.parent.name or '')][-1]
+    plain.channel('diffAmt').set(0.4)
     report['start'] = settings_of(material)
     for round_ in range(3):
-        shader_tree_dialog.run('current', show=False)
+        said = shader_tree_dialog.run('current', show=False)
         held = settings_of(material)
+        report.setdefault('where', []).append({m.name: sorted(settings_of(m)) for m in scene.items('advancedMaterial')})
         graph = held.get('node_graph') or {}
         meta = graph.get('shader_tree_transfer') or {}
         root = (graph.get('nodes') or {}).get(graph.get('root'), {})
         entry = {'bases_diffCol': (meta.get('bases') or {}).get('diffCol'), 'bases_diffAmt': (meta.get('bases') or {}).get('diffAmt'),
                  'albedo': (root.get('parameters') or {}).get('albedo'), 'before': meta.get('before'),
-                 'channels': [material.channel('diffCol.R').get(), material.channel('diffAmt').get()]}
+                 'channels': [material.channel('diffCol.R').get(), material.channel('diffAmt').get()], 'said': said}
+        g2 = settings_of(plain).get('node_graph') or {}
+        entry['plain_channels_converted'] = [plain.channel('diffCol.R').get(), plain.channel('diffAmt').get()]
+        entry['plain'] = {'bases_diffCol': ((g2.get('shader_tree_transfer') or {}).get('bases') or {}).get('diffCol'),
+                          'albedo': ((g2.get('nodes') or {}).get(g2.get('root'), {}).get('parameters') or {}).get('albedo')}
         shader_tree_dialog.revert(show=False, ask=False)
+        entry['plain_channels_reverted'] = [plain.channel('diffCol.R').get(), plain.channel('diffAmt').get()]
+        entry['plain_after'] = {k: settings_of(plain).get(k) for k in ('shader', 'node_override', 'moonshine_override', 'native_shader', 'native_parameters')}
         after = settings_of(material)
         entry['after_revert'] = {k: after.get(k) for k in ('shader', 'node_override', 'moonshine_override', 'native_shader', 'native_parameters')}
         report['rounds'].append(entry)
