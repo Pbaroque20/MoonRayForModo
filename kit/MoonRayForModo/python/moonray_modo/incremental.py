@@ -554,14 +554,15 @@ def camera_moves_only(scene,snapshot,identities):
     except (RuntimeError,LookupError,AttributeError):return None
 
 
-def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matrix=None):
+def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matrix=None,watched=None):
     """The scene sent last (snapshot) with only where things stand made new, for a drag that moves the camera rendered
     through or items that hang meshes: the transforms moved (identities) and every mesh and camera they carry asked
     where they now stand, nothing else read; a light or MoonRay item it moves is given its new place too (placed_records).
     None where the drag may change anything more: an item it moves is named where its place matters (a texture locator,
     a sky's sun, a scene reference: named_by_place), is a light placed by more than its matrix (a Mesh Light, a sun by
     its Sun Position), is a volume or a dicing camera, or Modo moves more than can be told (instances, replicators,
-    channel modifiers; transform_targets). Reading a heavy car again for
+    channel modifiers; transform_targets). watched: the camera navigated (the panel's _camera_moved), when it is a MoonRay
+    camera item chosen to render through rather than the scene's camera (Modo's render camera). Reading a heavy car again for
     each step of a camera drag held Modo ~150 ms a step; this asks it only for matrices."""
     from .host import world_matrix
     camera=snapshot.get('camera') or {}
@@ -594,6 +595,17 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
         if any(mesh.get('volumetric') and (mesh.get('source_item') or mesh['identity'].split('|')[0]) in targets for mesh in meshes):return _refused('a volume')
         if targets&set(snapshot.get('particle_items') or ()):return _refused('particles')
         result=dict(snapshot)
+        # A MoonRay camera item chosen to render through (camera_choice) is not the scene's camera, which stays Modo's
+        # render camera: the viewport navigated through it moves its own record (entities.render_camera), which every
+        # engine renders through, and leaves the Modo camera where it stands. Its place was put on the Modo camera
+        # before, and the picture stayed where the drag began until the release (the user, 2026-11-29).
+        if camera_moved and watched and watched!=identity:
+            entities=snapshot.get('entities') or []
+            if not any(entity.get('identity')==watched for entity in entities):return _refused('the camera navigated is not in the scene sent')
+            place=list(camera_matrix) if camera_matrix else world_matrix(scene.item(watched))
+            result['entities']=[dict(entity,matrix=list(place),**({'matrix_close':list(place)} if 'matrix_close' in entity else {}))
+                                if entity.get('identity')==watched else entity for entity in entities]
+            camera_moved=False
         # camera_matrix: where a viewport navigated through the camera looks from, before Modo moves the camera itself.
         if camera_moved:
             result['camera']=dict(camera,matrix=list(camera_matrix) if camera_matrix else world_matrix(scene.item(identity)))

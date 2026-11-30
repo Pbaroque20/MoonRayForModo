@@ -28,7 +28,9 @@ def camera_item(kind='PerspectiveCamera', **extra):
 
 def delta(scene):
     """rdla.camera_delta with this file's entities module (patched here), not one imported anew."""
-    with mock.patch.dict(sys.modules, {'moonray_modo.entities': entities}):
+    # rdla's `from . import entities` resolves through the package's attribute, which another test may have set anew.
+    with mock.patch.dict(sys.modules, {'moonray_modo.entities': entities}), \
+            mock.patch.object(sys.modules['moonray_modo'], 'entities', entities, create=True):
         return rdla.camera_delta(scene)
 
 
@@ -82,6 +84,30 @@ class MoonRayCameraDrag(unittest.TestCase):
     def test_a_bake_camera_is_left_to_the_whole_scene(self):
         moved = step(self.snapshot(camera_item('BakeCamera')))
         self.assertIsNone(delta(moved))
+
+    def test_a_camera_chosen_to_render_through_moves_and_the_modo_camera_stays(self):
+        """The usual case: the MoonRay camera picked in the preview's camera list (camera_choice), the scene's camera
+        Modo's render camera, whose id it does not share. The viewport navigated through it (the panel's _camera_moved,
+        watched) moves its record; its place went on the Modo camera's before, and nothing moved (the user, 2026-11-29:
+        "the moonray camera drag doesn't work")."""
+        snapshot = {'camera': {'identity': 'modocam', 'matrix': list(BEGAN)}, 'entities': [camera_item()], 'meshes': []}
+        with mock.patch.dict(sys.modules, dict(_stubs, **{'moonray_modo.host': host})):
+            moved = incremental.move_only(None, snapshot, [], camera_moved=True, camera_matrix=MOVED, watched='mrcam')
+        self.assertIsNotNone(moved, incremental.REFUSED)
+        self.assertEqual(moved['entities'][0]['matrix'], MOVED)
+        self.assertEqual(moved['camera']['matrix'], BEGAN)
+        lines = '\n'.join(entities.camera_lines(moved, entities.render_camera(moved)))
+        self.assertIn(rdla.matrix(MOVED), lines)
+        edit = delta(moved)
+        self.assertTrue(edit.startswith('PerspectiveCamera("/modo/camera")'), edit)
+        self.assertIn(rdla.matrix(MOVED), edit)
+        entity = entities.render_camera(moved)
+        self.assertEqual(entities.camera_view(moved['camera'], entity, entity['matrix'], lambda what: None)['matrix'], MOVED)
+
+    def test_a_camera_navigated_that_is_not_in_the_scene_sent_is_read_the_usual_way(self):
+        snapshot = {'camera': {'identity': 'modocam', 'matrix': list(BEGAN)}, 'entities': [], 'meshes': []}
+        with mock.patch.dict(sys.modules, dict(_stubs, **{'moonray_modo.host': host})):
+            self.assertIsNone(incremental.move_only(None, snapshot, [], camera_moved=True, camera_matrix=MOVED, watched='mrcam'))
 
     def test_a_camera_item_not_rendered_through_is_left_alone(self):
         other = dict(camera_item(), identity='other', parameters={})

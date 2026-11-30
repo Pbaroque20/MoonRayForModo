@@ -994,7 +994,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 from .incremental import move_only
                 scene=move_only(modo.Scene(),self._kept_capture,[identity for identity in items if identity not in polled],
                                 camera_moved=bool(polled),camera_matrix=getattr(self,'_camera_place',None) if polled else None,
-                                loose=(self._geometry_cache or {}).get('_loose_items') or ())
+                                loose=(self._geometry_cache or {}).get('_loose_items') or (),watched=next(iter(polled),None))
             # In the middle of a drag the outlines are drawn in fewer passes, so that more pictures of it are shown.
             # A change is shown first in a quick, small picture, and then, once that is up and nothing more has
             # changed, in a fine one.
@@ -3068,7 +3068,8 @@ class Panel(Tools, QtWidgets.QWidget):
                 from .incremental import move_only
                 others=[identity for identity in items if identity not in polled]
                 fast=move_only(modo.Scene(),self._kept_capture,others,
-                               camera_moved=bool(polled),camera_matrix=getattr(self,'_camera_place',None) if polled else None,loose=(self._geometry_cache or {}).get('_loose_items') or ())
+                               camera_moved=bool(polled),camera_matrix=getattr(self,'_camera_place',None) if polled else None,loose=(self._geometry_cache or {}).get('_loose_items') or (),
+                               watched=next(iter(polled),None))
                 # The viewport's camera alone moved, nothing else Modo told of: XPU2 RT's step is the camera's place alone
                 # (rdla.camera_delta), the scene not written again.
                 camera_alone=fast is not None and not others and bool(polled)
