@@ -349,7 +349,7 @@ def surfaces(g):
         lx.eval('select.item {%s} set' % source.id)
         lx.eval('item.duplicate instance:true')
         import modo
-        copy = modo.LocatorItem(g.scene.selected[-1])   # the selection's plain Item has no transforms
+        copy = modo.item.Locator(g.scene.selected[-1])   # the selection's plain Item has no transforms
         copy.position.set((c.centre[0] + 0.45, 0.0, c.centre[1] + 0.3))
         c.items.append(copy)
         shown_on(g, copy, (2,))
@@ -598,7 +598,7 @@ def files(g):
         g.scene.select(item)
         lx.eval('moonray.entity.loadVdb {%s}' % path)
         import modo
-        item = modo.LocatorItem(item)   # addItem's plain Item has no transforms
+        item = modo.item.Locator(item)   # addItem's plain Item has no transforms
         item.position.set((c.centre[0], 0.85, c.centre[1]))
         item.scale.set((0.7, 0.7, 0.7))
         c.items.append(item)

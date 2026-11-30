@@ -253,7 +253,9 @@ def link_checks(g):
         check(g, item, kind, 'mr_bokeh', False, 'irisBlades', 0)
         check(g, item, kind, 'irisBlades', 6, 'mr_bokeh', True)
     item = make_camera(g, 'link_off', 'PerspectiveCamera', False)
-    check(g, item, 'PerspectiveCamera, Modo lens off', 'mr_focal', 70.0, 'focalLen', None, linked=False)
+    # Not linked, but driven: with Modo's lens off, the lens modifier sets Modo's focal length from mr_focal, so that
+    # Modo's viewport frames what MoonRay renders (lxserv/moonray_entities.py lens_modifiers): 70 mm reads 0.07.
+    check(g, item, 'PerspectiveCamera, Modo lens off', 'mr_focal', 70.0, 'focalLen', 0.07)
     item = make_camera(g, 'link_ortho', 'OrthographicCamera', True)
     # The orthographic camera is not among camera_link.LINKED_CAMERAS: its mr_dof is not linked.
     check(g, item, 'OrthographicCamera', 'mr_dof_aperture', 2.8, 'fStop', None, linked=False)
