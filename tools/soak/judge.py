@@ -408,7 +408,10 @@ def main(argv=None):
                             if not mine or not ref:
                                 continue
                             lim = LIMITS[engine]
-                            ratio = mean(mine) / max(1e-6, mean(ref))
+                            # Each tile as a display shows it (above 1 is white): a glint of the sun on a glass ball, a
+                            # few tiles at tens, swung the cell's mean by its noise alone (render_settings, 2026-11-30:
+                            # glass 0.3 to 1.4 as bright as MoonRay's, 99% of its tiles alike).
+                            ratio = mean([min(x, 1.0) for x in mine]) / max(1e-6, mean([min(y, 1.0) for y in ref]))
                             lit = [(x, y) for x, y in zip(mine, ref) if y > 1e-3]
                             share = sum(1 for x, y in lit if abs(x / y - 1) <= lim[2]) / max(1, len(lit))
                             if abs(ratio - 1) > lim[0] or share < lim[1]:
