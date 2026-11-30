@@ -9,6 +9,8 @@
 - **MoonShine to Shader Tree (Revert)** (MoonRay menu): puts the scene back as Modo materials and texture layers, their images loaded again, in one undo. Changes made in the graph to the converted texture nodes go back onto their layers (image, blend, opacity, projection...); an image node added in a graph becomes a new layer; a node the Shader Tree cannot hold is named in the summary. Renamed materials and layers keep their names.
 - Converting and reverting switch realtime off while they change the scene.
 - **Photometric (IES) lights** shine with their profiles, and a light's own Shader Tree image colours its light, in MoonRay, XPU2 and MoonLightIPR.
+
+  ![A downlight (top) and an asymmetric IES profile (bottom) on a white floor: Modo (left), MoonRay (middle) and MoonLightIPR (right), the same light](images/ies-lights.jpg)
 - **Open MoonShine Graph Editor** (MoonRay menu): the graph editor in a window of its own, for the material selected in Modo or one chosen from its list.
 - **MoonLightIPR** follows Metallic Color maps.
 - **UDIM sets** show as sets in the graph editor and the material form, the node's picture the set's first tile; the material form's Load Image takes a picked tile's whole set.
