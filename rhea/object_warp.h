@@ -1177,6 +1177,7 @@ public:
         double vectorBlurCrease = 0.82;
         std::string vectorDebug;  // a file: the fine grid's nodes of each view written there (debugging the vector look)
         double vectorFloor = 0.35;  // a gradient's least: this share of its object's mean light (no black patches)
+        bool vectorMaterialAlbedo = true;  // known nodes take the material's diffuse albedo, as fills do (vectorNode's colour)
         double vectorGlass = 0.75;  // glass and metal lifted to this share of a white surface's light (vectorNode)  // the cosine between normals the blur does not cross (lineCrease's)
         int smoothPasses = 3;
         double smoothDepth = 0.02, smoothNormal = 32, smoothLight = 0.25, smoothFloor = 0.02;
@@ -1314,6 +1315,14 @@ public:
             o.known = found && (up <= 1 || (up <= op.trustUp && o.conf >= op.trust));
             if (found)
                 for (int ch = 0; ch < 3; ++ch) o.a[ch] = parts.albedo[ch];
+            // The vector look's albedo: the material's own diffuse one, as a fill takes below. The store's is the render's
+            // albedo, its specular lobes too: a glossy floor's known nodes came out brighter than its unknown ones beside
+            // them, a staircase along the store's cells (the coffee maker's floor, 2026-11-29).
+            if (found && op.vector && op.vectorMaterialAlbedo) {
+                surface::Lambert l{};
+                backend.material(hit, ray, l);
+                o.a[0] = l.albedo.x, o.a[1] = l.albedo.y, o.a[2] = l.albedo.z;
+            }
             // The specular light made again for this view: the reflectance the cells saw times the light reflected now.
             if (found && op.specular && parts.share >= op.specShare && scene.plan) {
                 const double spec = parts.specular[0] + parts.specular[1] + parts.specular[2];
