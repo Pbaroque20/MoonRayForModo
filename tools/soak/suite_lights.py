@@ -63,7 +63,9 @@ COLOURS = {'white': (1.0, 1.0, 1.0), 'orange': (1.0, 0.45, 0.1), 'blue': (0.15, 
 BASE = {'diffAmt': 0.8, 'diffCol.R': 0.5, 'diffCol.G': 0.5, 'diffCol.B': 0.5, 'specAmt': 0.0, 'reflAmt': 0.0, 'tranAmt': 0.0,
         'subsAmt': 0.0, 'coatAmt': 0.0, 'radiance': 0.0, 'rough': 0.4}
 GLOSSY = {'diffAmt': 0.2, 'specAmt': 0.8, 'rough': 0.1}
-MIRROR = {'diffAmt': 0.0, 'specAmt': 0.0, 'reflAmt': 1.0, 'rough': 0.0}
+# Specular as much as Reflection: under Match Specular (Modo's default) the reflection is the specular's, so a mirror of
+# Specular 0 reflected nothing in every engine and the mirror lobe cell stayed black (soak lights, 2026-12-01).
+MIRROR = {'diffAmt': 0.0, 'specAmt': 1.0, 'reflAmt': 1.0, 'rough': 0.0}
 
 # MoonRay light items: what each starts with here (entities.STARTING's sizes; intensities set, not the preference's).
 DW = {'SphereLight': {'intensity': 50.0, 'radius': 0.1}, 'SpotLight': {'intensity': 50.0, 'lens_radius': 0.05},
@@ -75,7 +77,8 @@ MODO_TOGGLES = [
     ('point', 'pointLight', SIDE, DOWN, {'radius': 0.05}, {'radiance': (0.0, 4.0)}, None),
     ('spot', 'spotLight', TOP, DOWN, {'cone': 35.0, 'edge': 5.0}, {'radiance': (0.0, 4.0)}, None),
     ('area', 'areaLight', TOP, DOWN, {'size': 0.8}, {'radiance': (0.0, 2.0)}, None),
-    ('area_ellipse', 'areaLight', TOP, DOWN, {'size': 1.2, 'radiance': 2.0}, {'shape': ('rectangle', 'ellipse')}, None),
+    # Large, so its corners (where a rectangle and an ellipse differ) light the tile: at 1.2 the shape changed 0.5%.
+    ('area_ellipse', 'areaLight', TOP, DOWN, {'size': 2.2, 'radiance': 2.0}, {'shape': ('rectangle', 'ellipse')}, None),
     ('photometric', 'photometryLight', TOP, DOWN, {'ies': 'down'}, {'radiance': (0.0, 2.0)}, None),
     # visCam: verified on areaLight (tools/probe_cl_light_convert.py); host.py reads it on every light, but a point
     # light's having it is UNVERIFIED.
@@ -109,7 +112,9 @@ FILTER_TOGGLES = [
     ('filter_intensity', 'IntensityLightFilter', 'light', {'intensity': 0.2}, 'SphereLight'),
     ('filter_decay', 'DecayLightFilter', 'light', {'falloff_far': True, 'far_start': 0.5, 'far_end': 1.6}, 'SphereLight'),
     ('filter_rod', 'RodLightFilter', 'ball', {'width': 1.0, 'height': 1.0, 'depth': 1.0, 'edge': 0.1}, 'SphereLight'),
-    ('filter_barn', 'BarnDoorLightFilter', 'light', {'size_top': 0.4, 'size_left': 0.4, 'edge': 0.05}, 'SpotLight'),
+    # An opening narrower than the spot's cone (projector_width / height: the frustum's width at distance 1; size_top and
+    # size_left add to it): the doors' 1 x 1 opening and 0.4 more cut 0.4% of the spot's light on the tile.
+    ('filter_barn', 'BarnDoorLightFilter', 'light', {'projector_width': 0.3, 'projector_height': 0.3, 'edge': 0.05}, 'SpotLight'),
     ('filter_cookie', 'CookieLightFilter_v2', 'light', {'texture': 'cookie'}, 'SpotLight'),
 ]
 SPOT_FOR_FILTERS = {'outer_cone_angle': 60.0, 'inner_cone_angle': 40.0}

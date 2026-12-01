@@ -19,7 +19,7 @@ branch, committed locally; none are pushed or packaged yet.
 | materials | 215 | 2026-12-01 | 150 failures | 8 procedurals black in every engine (Modo check needed); MoonLightIPR Specular Amount layers (fixed); converted roughness map brighter; weak cells strengthened. Capture hit its 60 min cap (frames 3-4 not converted) |
 | render_settings | 12 | 2026-12-01 | 36 failures | MoonRay Camera Background black (fixed, override); MoonRay-only settings no longer judged in MoonLightIPR; see round 5 below |
 | source_overrides | 23 | 2026-11-30 (new builds) | 7 failures | Thin glass, glass alpha, hard edges now pass; XPU2 opaque alpha and Bump node, 8-bit textures open |
-| lights | 91 | 2026-11-30 | 51 failures | MoonRay NaN with cookie filters and IES; see below |
+| lights | 91 | 2026-12-01 | 44 failures | MoonRay NaN with cookie filters and IES (fixed, override); MoonLightIPR lobe switches (fixed); see round 5 below |
 | outputs | — | 2026-11-30 | 40 failures | Now 16 samples a pixel (was 256); MoonLightIPR AOVs judged for themselves; re-judge running |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
 
@@ -104,6 +104,18 @@ frames hit the 15-minute limit: the suite wrote 256 samples a pixel where every 
 | XPU2's frame fell back to MoonRay, which then could not find its scene classes | XPU2 | Harness: XPU2 was started with RDL2_DSO_PATH, which the kit never gives it; judge fixed (c6291bc2), round 5 re-judges |
 | Object ID AOV not the Cryptomatte matte's (12 cells) | MoonRay | Fixed (2f2d087c): the IDs were averaged over each pixel's samples, which moved their bits (0x2d23d54 for 0x2d23d55, one by an exponent); the output now keeps the closest sample (math_filter closest), which XPU2 reads too. Round 5's outputs capture has it |
 | Wireframe AOV up to 1.6 | MoonRay | Only the dissolve cell: MoonRay adds the wireframe of what is seen through a dissolved surface. Upstream behaviour; decision backlog item 4 |
+
+### Lights, round 5 (judged 2026-12-01, 44 failures; was 51)
+
+| Finding | Engines | State |
+|---|---|---|
+| Every IES light and Cookie filter cell NaN (18 failures, and the "differs" against them) | MoonRay | Fixed as a Source Override, uncommitted: "Cookie filters and IES lights without blur" (`MOONRAY_MODO_COOKIE_UNBLURRED`, on by default; tools/port_cookie_unblurred.py, tests/test_cookie_unblurred.py). CookieLightFilter_v2 moves each lookup by a random pair times the blur radius and draws the pair only when there is blur; with none (its default, and every IES profile, which the kit gives MoonRay as a cookie) the pair was uninitialised and NaN x 0 is NaN. Built in round 9, judged again in round 11 |
+| Visible Diffuse Reflection, Visible Glossy Reflection off alone did nothing | MoonLightIPR | Fixed, uncommitted (round 6 build): MoonLightIPR paired each switch with another (diffuse reflection with transmission, glossy with mirror) and showed the light if either was on. Diffuse light now follows Visible Diffuse Reflection, and glossy and mirror reflections have a bit each (HIDDEN_FROM_MIRROR); tests/test_moonlightipr_light_lobes.py |
+| Mirror lobe cell black in every engine | all | Suite: its mirror had Specular 0, and under Match Specular (Modo's default) Reflection follows Specular, so it reflected nothing. Specular 1 now; recaptured in round 12 |
+| Area light ellipse and Barn Door filter change under 1% in every engine | all | Suite: the ellipse light is larger (2.2), and the barn doors' opening narrower than the spot (projector 0.3: size_top and size_left add to the opening, they do not close it); round 12 |
+| RectLight Spread ignored (0.874 at spread 0.1, 0.5, 1; MoonRay 0.39, 0.59, 0.87) | MoonLightIPR | Open: MoonLightIPR's kernel has no spread (MoonRay limits the part of the rectangle each point sees). A feature to add to its rect light |
+| Modo Mesh Light: MoonLightIPR adds 0.004 where MoonRay adds 0.058 | MoonLightIPR | Open: packed without a warning, same winding, same normalisation (intensity / (pi x area)) and the kernel shines from the same side; needs a MoonLightIPR render to trace |
+| A light link leaving the light out (to the environment alone): 1.28x MoonRay | MoonLightIPR | Open: not yet traced |
 
 ### Cameras, round 5 (judged 2026-12-01, 25 failures; was 130)
 
