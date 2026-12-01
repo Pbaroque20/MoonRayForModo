@@ -72,6 +72,11 @@ DEPENDS = {
 }
 
 
+# Controls a preference greys out while it is on (Automatic Presence Shadows decides presence shadows itself and leaves
+# the Render Settings control unread): traced with that preference off, where the control is live.
+PREFERENCES_OFF = {'enable_presence_shadows': ('presence_shadows', 'automatic')}
+
+
 def choice(field, stored_value):
     """A choice's place in its list, as its control gives it, from the value it stores."""
     return [v for _, v in field['choices']].index(stored_value)
@@ -211,10 +216,22 @@ def render_settings():
             after = copy.deepcopy(before)
             scene_settings.put(after, f, value)
             row.update(default=default, tried=value, needs=needs)
-            key = json.dumps(before, sort_keys=True, default=str)
-            if key not in firsts:
-                firsts[key] = made(before)
-            first, now = firsts[key], made(after)
+            import importlib
+            held = None
+            if f['key'] in PREFERENCES_OFF:
+                module, name = PREFERENCES_OFF[f['key']]
+                module = importlib.import_module('moonray_modo.' + module)
+                held = (module, name, getattr(module, name))
+                setattr(module, name, lambda: False)
+                row['preference_off'] = '.'.join(PREFERENCES_OFF[f['key']])
+            try:
+                key = json.dumps(before, sort_keys=True, default=str) + (row.get('preference_off') or '')
+                if key not in firsts:
+                    firsts[key] = made(before)
+                first, now = firsts[key], made(after)
+            finally:
+                if held:
+                    setattr(*held)
         except Exception as e:
             row['result'] = 'error: %s' % e
             rows.append(row)
