@@ -143,6 +143,8 @@ class MoonLightIPR:
     def __init__(self, folder, runtime, samples):
         self.folder, self.runtime, self.samples = folder, runtime, samples
         self.sessions = {}
+        # Each frame's Uniform Fill Light by its stem, where its meta sets one (main).
+        self.environment = {}
 
     def session(self, env_extra):
         key = tuple(sorted(env_extra.items()))
@@ -171,6 +173,9 @@ class MoonLightIPR:
             return pfm, float(timing.read_text())
         s = self.session(env_extra)
         scene = json.loads(source.read_text(encoding='utf-8'))
+        # The Uniform Fill Light: the kit hands it to MoonLightIPR beside the snapshot (render.py, the panel's
+        # 'environment'), as stage A hands it to rdla.scene_text, so the snapshot does not carry it; the frame's meta does.
+        environment = float(scene.get('_environment', self.environment.get(stem.name, 0.0)))
         w, h = args.size
         # The fixture keeps only frames of its own size (WIDTH, HEIGHT): the grid's.
         import check_moonlightipr_session as fixture
@@ -180,7 +185,7 @@ class MoonLightIPR:
         saved = {k: os.environ.get(k) for k in env_extra}
         os.environ.update(env_extra)
         try:
-            payload, keys, _ = moonlightipr_scene.pack(scene, w, h, 0.0, s.known, self.samples, denoise=False, runtime=s.runtime)
+            payload, keys, _ = moonlightipr_scene.pack(scene, w, h, environment, s.known, self.samples, denoise=False, runtime=s.runtime)
         finally:
             for k, v in saved.items():
                 if v is None:
@@ -257,6 +262,12 @@ def main(argv=None):
     out = a.capture / 'judged'
     out.mkdir(exist_ok=True)
     mlipr = MoonLightIPR(out, a.moonray, a.samples) if 'moonlightipr' in engines else None
+    if mlipr:
+        for f, spec in frames.items():
+            fill = ((spec.get('meta') or {}).get('settings') or {}).get('environment')
+            if fill is not None:
+                for path in paths:
+                    mlipr.environment['frame_%d__%s' % (f, path)] = float(fill)
     images, alphas, times, fails, notes = {}, {}, {}, [], []
     began = time.time()
 

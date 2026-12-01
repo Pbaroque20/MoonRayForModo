@@ -927,6 +927,11 @@ struct Renderer::Impl {
         params.cameraShift[1] = camera.filmShift[1] * float(params.width) / float(params.height);
         params.focusTilt[0] = std::isfinite(camera.focusTilt[0]) ? camera.focusTilt[0] : 0.0f;
         params.focusTilt[1] = std::isfinite(camera.focusTilt[1]) ? camera.focusTilt[1] : 0.0f;
+        const auto positive = [](float v) { return std::isfinite(v) && v > 0.0f ? v : 0.0f; };
+        params.cameraNear = positive(camera.nearClip);
+        params.cameraFar = positive(camera.farClip);
+        params.domeOffset = std::isfinite(camera.domeOffset) ? camera.domeOffset : 0.0f;
+        params.domeParallax = positive(camera.domeParallax);
         params.region[0] = edge(camera.region[0], params.width);
         params.region[2] = edge(camera.region[2], params.width);
         params.region[1] = edge(1.0f - camera.region[3], params.height);
@@ -2381,6 +2386,12 @@ void Renderer::setMaxDepth(uint32_t bounces, uint32_t diffuseBounces, uint32_t g
     impl->params.maxDepth = bounces;
     impl->params.maxDiffuseDepth = diffuseBounces;
     impl->params.maxGlossyDepth = glossyBounces;
+    impl->restart();
+}
+
+void Renderer::setRenderSettings(const RenderSettings& settings) {
+    if (impl->params.noiseSeed == settings.noiseSeed) return;
+    impl->params.noiseSeed = settings.noiseSeed;
     impl->restart();
 }
 

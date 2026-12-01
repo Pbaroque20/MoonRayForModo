@@ -76,12 +76,14 @@ ML_INLINE float rnd(Seed& s) {
     return rnd(s.lcg);
 }
 
-// The draws for one pixel's sample: the camera's first (a place in the pixel, and one on the lens).
-ML_INLINE Seed startSeed(unsigned x, unsigned y, unsigned pixel, unsigned sample) {
+// The draws for one pixel's sample: the camera's first (a place in the pixel, and one on the lens). frame is the
+// frame's noise (LaunchParams::noiseSeed): 0, the same noise every frame, draws exactly as before it was given; any
+// other gives every pixel other draws, as MoonRay seeds each frame of an animation from its number.
+ML_INLINE Seed startSeed(unsigned x, unsigned y, unsigned pixel, unsigned sample, unsigned frame = 0) {
     Seed s;
-    s.lcg = tea(pixel, sample);
+    s.lcg = tea(pixel, frame ? sample ^ tea(frame, 0x2545f491u) : sample);
 #if ML_QMC
-    s.bounce = oqmc::SobolSampler(int(x), int(y), 0, int(sample), nullptr);
+    s.bounce = oqmc::SobolSampler(int(x), int(y), int(frame & 0x7fffffffu), int(sample), nullptr);
     s.held = 0.0f;
     s.part = qmcPart(0, 0, 4);
 #endif

@@ -79,7 +79,7 @@ class Engines(unittest.TestCase):
     def test_moonlightipr_session(self):
         loader = text('moonlightipr/session/scene_loader.cpp')
         self.assertIn('MESH_HARD_EDGES = 4096', loader)
-        self.assertIn('0x66534c4d', loader)
+        self.assertIn('0x67534c4d', loader)
         self.assertIn('hardEdgeVertices(indices, cornerKeys, vertexCount, pointOf, drawn)', loader)
 
 

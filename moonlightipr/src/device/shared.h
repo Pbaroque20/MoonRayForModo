@@ -564,6 +564,10 @@ struct LaunchParams {
     // MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL): a crossing of smooth or thin glass may go on past maxDepth, up to
     // maxMirrorDepth such crossings (MoonRay's max_mirror_depth). MoonLightIPR follows one way at each surface already.
     unsigned mirrorOutsideTotal, maxMirrorDepth;
+    // The frame's noise (scene form 'g'), folded into each sample's draws as MoonRay seeds a frame from its number
+    // (RenderContext getInitialSeed): an animation's frames have noise of their own.
+    unsigned noiseSeed;
+    unsigned renderPad;
 
     unsigned long long traversable;
 
@@ -584,7 +588,13 @@ struct LaunchParams {
     float cameraProjectionValues[4];
     float cameraShift[2];           // a perspective camera's film offset, in halves of the picture across and up
     float focusTilt[2];             // a tilted lens's plane of focus: its normal is the view plus these much of right and up
-    unsigned region[4];     // the pixels to render: from column, from row, to column, to row; the rest are black
+    // A MoonRay camera item's clipping planes (form 'g'): camera rays find nothing nearer than cameraNear or farther than
+    // cameraFar, measured along the view for a perspective camera, from the near plane for an orthographic one and along
+    // the ray for the others; 0 and 0 clip nothing. And a DomeMaster3D camera's stereo eye: its signed offset across
+    // (negative the left eye), which turns with the ray about the up axis, and the convergence (parallax) distance.
+    float cameraNear, cameraFar;
+    float domeOffset, domeParallax;
+    unsigned region[4];    // the pixels to render: from column, from row, to column, to row; the rest are black
     unsigned draft;         // 0 none, 1 lines outside the region, 2 lines everywhere
     unsigned mixedVisibility;   // some instance is hidden from one kind of ray and not from another
     // The geometry AOVs, gathered beside the beauty while this is set: AOV_SLOTS float[4] per pixel, pixel after pixel,
