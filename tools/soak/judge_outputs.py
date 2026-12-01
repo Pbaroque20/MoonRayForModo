@@ -64,7 +64,8 @@ CHANNELS = {'light': (3,), 'albedo': (3,), 'background': (3,), 'unit': (1, 3), '
 # Passes that may rightly be empty in this scene (no diffuse transmission; caustics only under the glass ball).
 MAY_BE_ZERO = ('subsurface', 'translucency', 'caustics')
 PARTITION = ('lp_reflect_diffuse', 'lp_reflect_glossy', 'lp_reflect_mirror', 'lp_transmit', 'lp_seen')
-# MoonLightIPR's buffers (moonlightipr_aovs.AOVS) and MoonRay's outputs each is to agree with (summed).
+# MoonRay's outputs nearest each MoonLightIPR buffer: kept for reading the two side by side, not judged (MoonLightIPR's
+# AOVs are its own set).
 MLIPR_REF = {'moonlightipr_diffuse': ['lp_reflect_diffuse'], 'moonlightipr_glossy': ['lp_reflect_glossy', 'lp_reflect_mirror', 'lp_transmit'],
              'emission': ['emission'], 'environment_background': ['environment_background'], 'albedo': ['albedo'], 'depth': ['depth'],
              'normal': ['normal'], 'position': ['position'], 'alpha': ['alpha']}
@@ -768,16 +769,8 @@ def main(argv=None):
                 judge.thumbnail(normalised(image, out / ('moonlightipr__%s__view.pfm' % key), kind), out / ('moonlightipr__%s.png' % key), list(cells.values()))
             sums(j, 'moonlightipr light passes', [summaries[('moonlightipr', k)] for k in MLIPR_PASSES], summaries[('moonlightipr', 'beauty')],
                  SUM['moonlightipr'], cells)
-            scale = {'cells': {c: lum(summaries[('moonray', 'beauty')]['cells'][c]['mean']) for c in cells}} if ('moonray', 'beauty') in summaries else None
-            for key, refs in MLIPR_REF.items():
-                mine = summaries.get(('moonlightipr', key))
-                parts = [summaries.get(('moonray', r)) for r in refs]
-                if not mine or not all(parts):
-                    continue
-                ref = {'cells': {c: {'mean': [sum(p['cells'][c]['mean'][i] for p in parts) for i in range(3)],
-                                     'tiles': [sum(t) for t in zip(*(p['cells'][c]['tiles'] for p in parts))] if all(p['cells'][c]['tiles'] for p in parts) else None}
-                                 for c in cells}}
-                agree(j, 'moonlightipr %s' % key, KIND.get(key), mine, ref, opaque, judge.LIMITS['moonlightipr'], scale)
+            # MoonLightIPR's AOVs are its own set, not MoonRay's (his word, 2026-11-30): each is judged for itself above
+            # (written, values in range) and its light passes against its own beauty, never against MoonRay's outputs.
         except Exception as e:  # noqa: BLE001
             j.fail('moonlightipr AOVs', 'did not render: %s' % str(e)[-300:])
         finally:
