@@ -1,0 +1,69 @@
+# Soak test results
+
+The soak tests (`tools/soak/`) build scenes in a test Modo, one cell per setting, and render each frame in MoonRay,
+XPU2 and MoonLightIPR. `tools/soak/judge.py` then checks every cell: does the setting change the picture, does it
+change it as MoonRay does, and is anything black that should not be. Each suite writes
+`test-results/soak/<suite>/judged/index.html` and `report.json`.
+
+This page records what each run found and what was done about it. Newest run first. Fixes are on the `MoonLightIPR`
+branch, committed locally; none are pushed or packaged yet.
+
+## Suites
+
+| Suite | Cells | Last judged | Verdict | Notes |
+|---|---|---|---|---|
+| animation | 16 | 2026-11-30 | Shippable | Motion blur, shutter, frame noise, light motion |
+| cameras | 8 | 2026-11-30 | 130 failures | Mostly MoonLightIPR camera settings (fixes written, not built) |
+| geometry | many | 2026-11-30 | 34 failures | Subdivision, smoothing, hair and curve settings; see below |
+| interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
+| materials | — | 2026-11-30 | 263 failures | Black procedurals (fixed), converter brightness (one left) |
+| render_settings | — | 2026-11-30 | 61 failures | Mostly MoonLightIPR ignoring settings (fixes written, not built) |
+| source_overrides | 23 | 2026-11-30 | 7 failures | XPU2 build not compiled at the time; hard edges (judge fixed) |
+| lights | 91 | in progress | — | First run failed to capture (disabled linked light); rerun rendering |
+| outputs | — | queued | — | Re-judge with a longer MoonRay time limit |
+| session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
+
+The failure counts are from the first judging, before the fixes below. Each suite is judged again once the fixes are
+staged in personal-kit.
+
+## Run of 2026-11-30
+
+### Fixed (committed)
+
+| What was wrong | Engines | Commit |
+|---|---|---|
+| 16 Modo procedural textures (Leather, FrogSkin, Scratches, Scruffed, DiamondDeck, Counter, Water Surf, Space ...) rendered black or unlike Modo | all three | bf14373d |
+| Converting Shader Tree to MoonShine (and back) darkened a material: Modo's Diffuse Color was changed | kit | a5db9289, a08b1948 |
+| Every frame of an animation had the same noise | MoonRay, XPU2 | 7aba340b |
+| Motion blur dropped fur; strands without IDs on a moving skin stood still | MoonRay | 7aba340b, a14763d8 |
+| A material's Smoothing Angle change did not reach the render (geometry cache) | kit | e6a9fdc6 |
+| A new MoonRay camera's focal length undid an `mr_focal` set just after | kit | 36cdf9a0 |
+| A light link naming a disabled light stopped the whole export | kit | c0b75cd5 |
+
+### Fixed, waiting for test
+
+| What was wrong | Engines | State |
+|---|---|---|
+| Thin-glass shadows ignored on ordinary Shader Tree materials | MoonRay, XPU2 | Built in `test-results/soak-fixes`; MoonRay responds (25% change); XPU2 compiled, to be judged |
+| XPU2 ignored Shadows off | XPU2 | Built and compiled, to be judged |
+| MoonLightIPR ignored about 15 render and camera settings (clip planes, dome stereo, pixel aspect, pixel filter, texture blur, presence threshold, shadows off, SSS samples, lights seen by camera, clamp from bounce) and repeated noise every frame | MoonLightIPR | Code written, not yet built or tested |
+| Displacement Tessellation (Uniform, Fixed) did nothing on meshes Modo had already diced | kit | Code written, not yet tested in Modo |
+
+### Open
+
+| Finding | Engines | Notes |
+|---|---|---|
+| Converted rough materials render too bright (0.785 vs 0.317) | all | Narrowed to `transmission` / `transmission_color`, which the original binds to maps and the converter writes as 0 / white |
+| Lights frames take over 15 minutes in MoonRay | MoonRay | Fast for the first ~40% of the frame, then very slow; being traced |
+| Reflection, subsurface and bump rotation cells show no change | all | Not yet checked: real bug or soak cell |
+| Hair count, curve width, mesh instance show no change; VDB cell fails in the probe; Alembic needs a test file | all | Not yet checked |
+| XPU2: one RDLA error and a black subsurface cell (render_settings) | XPU2 | Not yet checked |
+| MoonLightIPR differs from MoonRay on nested and rough glass, fur length, ocean plane | MoonLightIPR | After its settings fixes are built |
+
+### Not bugs (soak harness or expectations)
+
+- More background seen through dissolve in XPU2 than MoonRay: the MoonRay picture compared against was stale.
+- Displaced hard edges "ignores the value": the change is only along the cube's edges, about 1% of the cell. The judge
+  now accepts an edge-only change that stands clear of the control cells' noise (3346b5de).
+- Many harness fixes along the way (cell winding, keying by frame, Modo dialogs, judge metrics): 53f297b8, 39be6e02,
+  92db9ec5, 3f0f1ae7, abdf6652, e9bfa539, c3f7c869.
