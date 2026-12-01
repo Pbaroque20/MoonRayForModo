@@ -724,6 +724,28 @@ def modo_process(layer, channel):
             'color1': [0.0, 0.0, 0.0], 'color2': [1.0, 1.0, 1.0], 'alpha1': 1.0, 'alpha2': 1.0, 'rows': IDENTITY_ROWS, 'process': True}, moved
 
 
+# Enhance: Modo's Waveforms as processes of the value beneath them (modo_patterns.h mp_waveform, pattern 420 on): each one's
+# own settings, in mp_waveform's order.
+WAVEFORMS = {'BiasGain': ('Bias', 'Gain'), 'Fresnel': ('IOR',), 'Gamma': ('GammaAmount',), 'Gaussian': ('Spread',),
+             'Impulse': ('Start', 'End'), 'Noise': ('NoiseSeed', 'Octaves', 'Scale', 'Increment'), 'Ramp': (), 'Rounded': (),
+             'SCurve': ('Start', 'End'), 'SawTooth': ('Falling',), 'Scallop': (), 'Sine': (), 'Smooth': ('Rising', 'Falling'),
+             'SmoothImpulse': ('Start', 'End', 'Smooth'), 'SmoothStep': ('Start', 'Smooth'), 'Staircase': ('Levels', 'Slant')}
+SURFACE_KINDS += tuple('val.Waveforms_%s.RJJ' % name for name in WAVEFORMS)
+
+
+def waveform_process(layer, channel):
+    """An Enhance: Modo Waveform as Modo draws it: a curve made of the value beneath it (Modo's own pictures over a
+    constant and over a ramp, 2026-12-01), not a pattern through the object. Its settings in mp_waveform's order."""
+    name = layer.type.replace('val.Waveforms_', '').replace('.RJJ', '')
+    own = [float(channel(layer, key, 0.0)) for key in WAVEFORMS[name]]
+    rest = [float(channel(layer, key, default)) for key, default in
+            (('Amplitude', 1.0), ('Frequency', 1.0), ('Phase', .5), ('Shift', .5), ('Lower', 0.0), ('Upper', 1.0))]
+    switches = [1.0 if channel(layer, key, 0) else 0.0 for key in ('Invert', 'Reverse', 'Repeat', 'Triangle')]
+    settings = _finite(own + [0.0] * (4 - len(own)) + rest + switches, 'Waveform setting')
+    return {'pattern': 420 + list(WAVEFORMS).index(name), 'type': 0, 'settings': settings + [0.0] * (22 - len(settings)) + [.5, .5],
+            'color1': [0.0, 0.0, 0.0], 'color2': [1.0, 1.0, 1.0], 'alpha1': 1.0, 'alpha2': 1.0, 'rows': IDENTITY_ROWS, 'process': True}
+
+
 def weight_curve(t, bias, gain):
     """How far from Low to High a weight of t lies, under the layer's Bias and Gain; both at 0.5 leave it as it is.
     Schlick's bias then gain, each of 1 less the channel's value: found from Modo's renders (probe_gui_weight_layer.py)."""

@@ -2084,9 +2084,62 @@ MP_HEAVY MP_Rgb mp_modo_process(float r, float g, float b, MP_Settings s) {
 }
 
 // A process: a colour made from the colour beneath it: Enhance: Modo's RegionalHSV (400), Modo's Process (401).
+// Enhance: Modo's Waveforms, 420 on (420 + their place from BiasGain, 220): a curve made of the value beneath them, not
+// a pattern of their own (Modo's pictures, 2026-12-01: Ramp over a constant gives the constant back, over a ramp up the
+// wall the same ramp; tools/probe_cl_rjj_reference.py MOONRAY_RJJ_BENEATH_KIND). The curves are fitted to Modo's at its
+// defaults. Settings: s.v[0..3] the waveform's own (procedurals.WAVEFORMS), then Amplitude, Frequency, Phase, Shift
+// (Phase and Shift 0.5 is none), Lower, Upper, and the switches Invert, Reverse, Repeat, Triangle.
+MP_HEAVY float mp_waveform(int index, float t, MP_Settings s) {
+    float u = t * s.v[5] + (s.v[6] - 0.5f);
+    u = s.v[12] != 0.0f ? mp_fract(u) : mp_clamp01(u);           // Repeat: the wave again past 1; off, held at its ends
+    if (s.v[11] != 0.0f) u = 1.0f - u;                            // Reverse
+    if (s.v[13] != 0.0f) u = 1.0f - MP_ABS(2.0f * u - 1.0f);      // Triangle: up and back down
+    float w = u;
+    if (index == 0) w = mp_gain(mp_bias(u, s.v[0]), s.v[1]);                              // BiasGain: bias, gain
+    else if (index == 1) {                                                                 // Fresnel: IOR
+        float f0 = (MP_MAX(1.0001f, s.v[0]) - 1.0f) / (MP_MAX(1.0001f, s.v[0]) + 1.0f);
+        f0 *= f0;
+        float c = 1.0f - u;
+        w = 1.0f - (f0 + (1.0f - f0) * c * c * c * c * c);
+    } else if (index == 2) w = MP_POW(u, 1.0f / MP_MAX(0.01f, s.v[0]));                  // Gamma: amount (0.5: u squared)
+    else if (index == 3) {                                                                 // Gaussian: spread
+        float d = (u - 0.5f) / MP_MAX(0.001f, s.v[0]);
+        w = MP_EXP(-0.5f * d * d);
+    } else if (index == 4) w = (u >= s.v[0] && u <= s.v[1]) ? 1.0f : 0.0f;                // Impulse: start, end
+    else if (index == 5) {                                                                 // Noise: seed, octaves, scale, increment
+        w = mp_unit(mp_fbm(0, u / MP_MAX(0.01f, s.v[2]), 0.5f, 0.5f, (int)s.v[0], MP_MAX(1.0f, s.v[1]), 2.0f, s.v[3], 0));
+    } else if (index == 7) w = MP_SQRT(mp_clamp01(1.0f - (1.0f - u) * (1.0f - u)));      // Rounded: a quarter circle
+    else if (index == 8) w = s.v[1] > s.v[0] ? mp_smooth((u - s.v[0]) / (s.v[1] - s.v[0])) : mp_smooth(u);  // SCurve
+    else if (index == 9) {                                                                 // SawTooth: where it falls
+        float f = mp_clamp01(s.v[0]);
+        w = u < f ? u / MP_MAX(0.001f, f) : (u - f) / MP_MAX(0.001f, 1.0f - f);
+    } else if (index == 10) w = MP_SIN(MP_PI * u);                                         // Scallop
+    else if (index == 11) w = 0.5f + 0.5f * MP_SIN(2.0f * MP_PI * u);                     // Sine
+    else if (index == 12) {                                                                // Smooth: rising, falling
+        float up = mp_smooth(u / MP_MAX(0.001f, s.v[0]));
+        float down = 1.0f - mp_smooth((u - s.v[1]) / MP_MAX(0.001f, 1.0f - s.v[1]));
+        w = MP_MIN(up, down);
+    } else if (index == 13) {                                                              // SmoothImpulse: start, end, smooth
+        float k = MP_MAX(0.001f, s.v[2]);
+        w = MP_MIN(mp_smooth((u - (s.v[0] - k)) / k), 1.0f - mp_smooth((u - (s.v[1] - k)) / k));
+    } else if (index == 14) w = mp_smooth((u - s.v[0]) / MP_MAX(0.001f, s.v[1] - s.v[0])); // SmoothStep: start, end
+    else if (index == 15) {                                                                // Staircase: levels, slant
+        float n = MP_MAX(1.0f, MP_FLOOR(s.v[0]));
+        float k = MP_FLOOR(u * n + 0.5f);
+        w = mp_clamp01((k + mp_clamp01(s.v[1]) * (u * n + 0.5f - k - 0.5f)) / n);
+    }
+    w = 0.5f + s.v[4] * (w - 0.5f) + (s.v[7] - 0.5f);             // Amplitude about the middle, then Shift
+    if (s.v[10] != 0.0f) w = 1.0f - w;                            // Invert
+    return s.v[8] + (s.v[9] - s.v[8]) * mp_clamp01(w);            // Lower to Upper
+}
+
 MP_HEAVY MP_Rgb mp_process(int pattern, float r, float g, float b, MP_Settings s) {
     if (pattern == 400) return mp_regional_hsv(r, g, b, s);
     if (pattern == 401) return mp_modo_process(r, g, b, s);
+    if (pattern >= 420 && pattern < 436) {
+        const float f = mp_waveform(pattern - 420, (r + g + b) / 3.0f, s);
+        return mp_rgb(f, f, f);
+    }
     return mp_rgb(r, g, b);
 }
 

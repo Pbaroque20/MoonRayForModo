@@ -277,6 +277,10 @@ def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, mat
                     node['solid_map'] = procedurals.regional(layer,channel,color)
                     node['procedural'] = None
                     warnings.append('RegionalHSV '+layer.name+': each colour beneath it given its own at random; Modo equivalence is unverified.')
+                elif layer.type.startswith('val.Waveforms_') and layer.type.endswith('.RJJ'):
+                    # Enhance: Modo's Waveforms: a curve of the value beneath them (pattern 420 on), as Modo draws them.
+                    node['solid_map'] = procedurals.waveform_process(layer,channel)
+                    node['procedural'] = None
                 elif layer.type == 'process':
                     # Modo's own Process: hue, saturation, value and hue shift on the colour beneath (pattern 401).
                     node['solid_map'],moved = procedurals.modo_process(layer,channel)
