@@ -19,7 +19,7 @@ branch, committed locally; none are pushed or packaged yet.
 | materials | — | 2026-11-30 | 263 failures | Black procedurals (fixed), converter brightness (one left) |
 | render_settings | — | 2026-11-30 | 61 failures | Mostly MoonLightIPR ignoring settings (fixes written, not built) |
 | source_overrides | 23 | 2026-11-30 | 7 failures | XPU2 build not compiled at the time; hard edges (judge fixed) |
-| lights | 91 | in progress | — | First run failed to capture (disabled linked light); rerun rendering |
+| lights | 91 | 2026-11-30 | 51 failures | MoonRay NaN with cookie filters and IES; see below |
 | outputs | — | queued | — | Re-judge with a longer MoonRay time limit |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
 
@@ -59,6 +59,19 @@ staged in personal-kit.
 | Hair count, curve width, mesh instance show no change; VDB cell fails in the probe; Alembic needs a test file | all | Not yet checked |
 | XPU2: one RDLA error and a black subsurface cell (render_settings) | XPU2 | Not yet checked |
 | MoonLightIPR differs from MoonRay on nested and rough glass, fur length, ocean plane | MoonLightIPR | After its settings fixes are built |
+
+### Lights (judged 2026-11-30, 17 frames, 51 failures)
+
+First capture failed on every frame (a disabled linked light stopped the export, fixed c0b75cd5). The rerun's MoonRay
+frames hit the 15-minute limit: the suite wrote 256 samples a pixel where every other suite uses 16 (fixed 9cfabe1c).
+
+| Finding | Engines | State |
+|---|---|---|
+| Whole cells NaN (not a number) where a `CookieLightFilter_v2` lights them: the cookie filter cell, and Modo photometric (IES) lights, which the kit renders through a cookie | MoonRay | Open. The images are fine (0 to 1, no NaN); XPU2 and MoonLightIPR render the same scene. First test: MoonRay's XPU mode (the judge renders `-exec_mode auto`) against vector |
+| The other engines "differ from MoonRay" in those cells | XPU2, MoonLightIPR | Follows from MoonRay's NaN |
+| DW mirror lobe cell black | all | Not yet checked: likely the cell has nothing a light's mirror lobe can show |
+| Ellipse area light, barn doors: change under 0.5% | all | Not yet checked: small change for the cell, or ignored |
+| MoonLightIPR: rect light spread, light links out, mesh light, diffuse/glossy lobe switches | MoonLightIPR | Open |
 
 ### Not bugs (soak harness or expectations)
 
