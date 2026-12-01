@@ -23,8 +23,10 @@ class ProductionTests(unittest.TestCase):
         value=scene();value['production']={'lights':{'key':{'label':'key','filter_enabled':True}},'objects':{'mesh1':{'link_enabled':True,'lights':['key'],'shadow_exclude':['key']}}}
         text=rdla.scene_text(value)
         self.assertIn('ShadowSet(',text);self.assertIn('IntensityLightFilter(',text);self.assertIn('["label"] = "key"',text)
-        value['production']['objects']['mesh1']['lights']=['missing']
-        with self.assertRaises(ValueError):rdla.scene_text(value)
+        # A linked light that is disabled is not in the render, as in Modo: the link set goes on without it.
+        value['production']['objects']['mesh1']['lights']=['missing','key']
+        text=rdla.scene_text(value)
+        self.assertIn('objectLightSets[',text);self.assertNotIn('missing',text.split('objectLightSets[')[1].split('\n')[0])
 
     def test_crypto_manifest_primvar_and_precision(self):
         value=scene();value['custom_aovs']=[{'name':'ids','kind':'cryptomatte','precision':1}]

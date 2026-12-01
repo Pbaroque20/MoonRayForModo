@@ -154,9 +154,10 @@ def emit(scene,meshes,environment,lines):
     for prefix, records in (('object', objects), ('material', material_links)):
         for identity, settings in sorted(records.items()):
             def selected(key):
-                keys=settings.get(key,[]);missing=[k for k in keys if k not in known]
-                if missing:raise ValueError('Linked light is missing or disabled: '+', '.join(missing))
-                return list(dict.fromkeys(ref for k in keys for ref in known[k]))
+                # A linked light that is disabled (or hidden from the render) is simply not there, as in Modo:
+                # the object keeps its other linked lights, and the render goes on.
+                keys=settings.get(key,[])
+                return list(dict.fromkeys(ref for k in keys if k in known for ref in known[k]))
             if settings.get('link_enabled'):
                 lines.append('%sLightSets[%s] = LightSet(%s)(%s)' %
                              (prefix, string(identity), string('/modo/links/' + ('material/' if prefix == 'material' else '') + identity), array(selected('lights'))))
