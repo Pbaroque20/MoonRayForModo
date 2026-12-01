@@ -607,7 +607,9 @@ def capture(g, path='form'):
             stem = 'frame_%d__%s' % (f, path)
             w, h = g.resolution
             (g.out / (stem + '.rdla')).write_text(
-                rdla.scene_text(snapshot, w, h, g.samples, 0.0, str(g.out / (stem + '_moonray.exr'))), encoding='utf-8')
+                # The scene's own Pixel Samples (4: 16 a pixel), as the grid writes every other suite's: Grid.samples (16)
+                # is read by MoonRay as the square root, 256 a pixel, which with 41 lights took 25 minutes a frame.
+                rdla.scene_text(snapshot, w, h, values['samples'], 0.0, str(g.out / (stem + '_moonray.exr'))), encoding='utf-8')
             for key in [k for k in snapshot if k.startswith('_')]:
                 snapshot.pop(key)
             (g.out / (stem + '.json')).write_text(json.dumps(snapshot, default=grid.plain))
