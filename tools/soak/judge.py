@@ -139,12 +139,26 @@ def fresh_enough(result, source, args):
     return result.is_file() and not args.fresh and result.stat().st_mtime > source.stat().st_mtime
 
 
+def textures_gone(source):
+    """The texture files a captured scene names that are no longer on disk: the kit's texture cache lets old files go
+    once it is full, and a capture judged days later then renders magenta where they were (2026-12-01: XPU2's
+    source overrides and outputs). Raised as a stale capture, to be captured again, not judged."""
+    import re
+    text = source.read_text(encoding='utf-8', errors='replace')
+    gone = sorted({p for p in re.findall(r'"([A-Za-z]:[^"]+\.(?:tx|exr|png|jpe?g|tiff?|hdr))"', text)
+                   if not Path(p.replace('\\', '/')).is_file()})
+    if gone:
+        raise RuntimeError('stale capture: %d texture file(s) it names are gone (the texture cache let them go), '
+                           'capture again: %s' % (len(gone), ', '.join(Path(g.replace('\\', '/')).name for g in gone[:3])))
+
+
 def render_moonray(stem, args, env_extra):
     from moonray_modo import native
     exr, pfm = stem.with_name(stem.name + '_moonray.exr'), stem.with_name(stem.name + '_moonray.pfm')
     source = stem.with_suffix('.rdla')
     if fresh_enough(pfm, source, args) and stem.with_name(stem.name + '_moonray.time').is_file():
         return pfm, float(stem.with_name(stem.name + '_moonray.time').read_text())
+    textures_gone(source)
     env = dict(native.environment(args.moonray), **env_extra)
     began = time.time()
     r = subprocess.run([str(args.moonray / 'moonray.exe')] + native.arguments(source, exr, 0, 'auto'), env=env, cwd=str(stem.parent),
@@ -166,6 +180,7 @@ def render_xpu2(stem, args, env_extra):
     # to MoonRay it puts back the caller's, which named the proxies alone (MoonRay could not find PerspectiveCamera).
     env = dict(os.environ, PATH=os.pathsep.join([str(args.xpu2), str(args.moonray), os.environ.get('PATH', '')]), **env_extra)
     env.pop('RDL2_DSO_PATH', None)
+    textures_gone(source)
     # The captured scene's outputs name the MoonRay picture: XPU2 renders a copy whose outputs are its own.
     own = stem.with_name(stem.name + '_xpu2.rdla')
     own.write_text(source.read_text(encoding='utf-8').replace('_moonray.exr', '_xpu2.exr'), encoding='utf-8')
