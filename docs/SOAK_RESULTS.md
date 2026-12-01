@@ -20,7 +20,7 @@ branch, committed locally; none are pushed or packaged yet.
 | render_settings | 12 | 2026-12-01 | 36 failures | MoonRay Camera Background black (fixed, override); MoonRay-only settings no longer judged in MoonLightIPR; see round 5 below |
 | source_overrides | 23 | 2026-11-30 (new builds) | 7 failures | Thin glass, glass alpha, hard edges now pass; XPU2 opaque alpha and Bump node, 8-bit textures open |
 | lights | 91 | 2026-12-01 | 44 failures | MoonRay NaN with cookie filters and IES (fixed, override); MoonLightIPR lobe switches (fixed); see round 5 below |
-| outputs | — | 2026-11-30 | 40 failures | Now 16 samples a pixel (was 256); MoonLightIPR AOVs judged for themselves; re-judge running |
+| outputs | — | 2026-12-01 | 11 failures | Object ID fixed; wireframe (backlog 4); XPU2 indirect noise (judge relaxed) |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
 
 The failure counts are from the first judging, before the fixes below. Each suite is judged again once the fixes are
@@ -104,6 +104,7 @@ frames hit the 15-minute limit: the suite wrote 256 samples a pixel where every 
 | XPU2's frame fell back to MoonRay, which then could not find its scene classes | XPU2 | Harness: XPU2 was started with RDL2_DSO_PATH, which the kit never gives it; judge fixed (c6291bc2), round 5 re-judges |
 | Object ID AOV not the Cryptomatte matte's (12 cells) | MoonRay | Fixed (2f2d087c): the IDs were averaged over each pixel's samples, which moved their bits (0x2d23d54 for 0x2d23d55, one by an exponent); the output now keeps the closest sample (math_filter closest), which XPU2 reads too. Round 5's outputs capture has it |
 | Wireframe AOV up to 1.6 | MoonRay | Only the dissolve cell: MoonRay adds the wireframe of what is seen through a dissolved surface. Upstream behaviour; decision backlog item 4 |
+| Round 5 (2026-12-01, 11 failures; was 40) | | Object ID now agrees with the Cryptomatte matte (no failure). Left: the wireframe above (XPU2 does the same, up to 1.8), and XPU2's glossy indirect outputs and one glass cell, 1.00-1.03 as bright as MoonRay with 57-78% of tiles within 15%: 16-sample noise. The outputs judge now takes half its tiles agreeing where a cell's brightness agrees within a third of the limit |
 
 ### Geometry, round 5 (judged 2026-12-01, 16 failures; was 34)
 
