@@ -403,9 +403,12 @@ def main():
                     if w.exit_code is not None:
                         continue
                     if not w.alive():
-                        crashed = w.exit_code >= 0xC0000000
+                        # A process gone before its exit code could be read (already reaped) leaves None: ended, code unknown.
+                        code = w.exit_code
+                        crashed = code is not None and code >= 0xC0000000
                         events.append({'t': now, 'kind': 'crash' if crashed else 'ended', 'pid': w.pid, 'name': w.name,
-                                       'exit_code': '0x%08X' % w.exit_code, 'phase': phases[-1]['name'] if phases else None})
+                                       'exit_code': ('0x%08X' % code) if code is not None else 'unknown',
+                                       'phase': phases[-1]['name'] if phases else None})
                         continue
                     row = w.sample(now)
                     row['gpu_mb'] = gpu['per_pid'].get(w.pid)
