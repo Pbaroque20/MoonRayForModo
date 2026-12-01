@@ -65,8 +65,8 @@ SERIES = [
     ('roughness', 'rough', [0.05, 0.3, 0.6, 0.95], {'specAmt': 0.8}),
     ('specular_amount', 'specAmt', [0.1, 0.4, 0.7, 1.0], {'rough': 0.2}),
     ('diffuse_amount', 'diffAmt', [0.1, 0.4, 0.7, 1.0], {}),
-    # 0.0 -> 0.3 changed 2% in every engine (round 8): a whole coat, roughened further, shows.
-    ('coat_roughness', 'coatRough', [0.0, 0.4, 0.8], {'coatAmt': 1.0}),
+    # 0.0 -> 0.3 changed 2% in every engine (round 8), 0.4 -> 0.8 1.8% (round 16): a whole coat, to wholly rough.
+    ('coat_roughness', 'coatRough', [0.0, 0.4, 1.0], {'coatAmt': 1.0}),
 ]
 LAYER_SERIES = [
     ('uv_rotation', 'uvRotation', [0, 30, 60, 90], {'image': 'checker', 'effect': 'diffColor'}),
