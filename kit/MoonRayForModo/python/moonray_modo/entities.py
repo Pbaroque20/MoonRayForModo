@@ -1744,6 +1744,9 @@ def camera_view(camera, entity, matrix, note):
     view = dict(camera, matrix=matrix, dof=False, film_offset=[0.0, 0.0], pixel_aspect=1.0, projection_values=[0.0, 0.0, 0.0, 0.0])
     view.pop('matrix_close', None)
     view.pop('focal_mm_close', None)
+    # Its clipping planes, as MoonRay is given them (camera_lines: near as near as a Modo camera sees unless set).
+    if 'near' in catalog()[name]['attributes']:
+        view.update(near=float(entity['parameters'].get('near', CAMERA_NEAR)), far=float(value(entity, 'far')))
     if entity.get('matrix_close'):
         # Moving while the shutter is open (motion.apply_motion), where the item stands as it closes, as MoonRay blurs
         # it (block's node_xform): the spherical camera made for a Modo Spherical Map or VR camera did not blur here.
@@ -1781,8 +1784,16 @@ def camera_view(camera, entity, matrix, note):
             return None
         across = math.radians(float(value(entity, 'FOV_horizontal_angle'))) * (-1.0 if value(entity, 'flip_ray_x') else 1.0)
         up = math.radians(float(value(entity, 'FOV_vertical_angle'))) * (-1.0 if value(entity, 'flip_ray_y') else 1.0)
-        if int(value(entity, 'stereo_view') or 0):
-            note('a stereo eye, shown from the middle')
+        eye = int(value(entity, 'stereo_view') or 0)
+        if eye in (1, 2):
+            # The eye it renders (moonlightipr_scene.dome_eye): off the middle by half the interocular distance, turned
+            # with each ray about the up axis, its rays meeting the middle's at the convergence distance. Its
+            # interocular distance map and head tilt map are not read.
+            view['dome_stereo'] = {'eye': 'left' if eye == 1 else 'right', 'flip_x': bool(value(entity, 'flip_ray_x')),
+                                   'interocular': float(value(entity, 'stereo_interocular_distance')),
+                                   'convergence': float(value(entity, 'stereo_convergence_distance'))}
+            if entity['parameters'].get('interocular_distance_map_file_name'):
+                note('its interocular distance map')
         view.update(projection='spherical', projection_values=[up, -up / 2, across, -across / 2])
         return view
     lens = camera_projection(entity)
