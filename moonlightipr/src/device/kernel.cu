@@ -1964,6 +1964,13 @@ ML_INLINE unsigned visibleLobes(unsigned only, unsigned hidden) {
 }
 // How much of a light a ray finds by its kind: a mirror's or a refraction's all or none, a rough surface's the shares of
 // its diffuse and glossy lobes (glossyShare) that may see it.
+// A light's hidden bits as a ray off a mirror lobe meets it: its Visible Mirror Reflection where the glossy share is read
+// (seenBy), for a mirror's bounce is not sharp in that sense (MIS weighs it as a sampled lobe). Before, the glossy switch
+// stood for it and Visible Mirror Reflection did nothing (soak lights, dw_mirror_lobe, 2026-12-01).
+ML_INLINE unsigned offMirror(unsigned hidden, bool viaMirror) {
+    if (!viaMirror) return hidden;
+    return (hidden & ~HIDDEN_FROM_REFLECTED) | ((hidden & HIDDEN_FROM_MIRROR) ? HIDDEN_FROM_REFLECTED : 0u);
+}
 ML_INLINE float3 seenBy(unsigned hidden, bool sharp, unsigned seen, float3 glossyShare) {
     if (!hidden) return make_float3(1.0f, 1.0f, 1.0f);
     if (sharp) {
@@ -2825,6 +2832,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
     unsigned subsurfaces = 0;
     // The kind of ray being followed, which finds only what is visible to its kind.
     unsigned seen = SEEN_CAMERA;
+    bool viaMirror = false;   // the last bounce was a mirror lobe (offMirror)
     // The fog the ray is in, as its entry among the volumes, and how many edges of fog the path has crossed.
     int medium = -1;
     unsigned crossings = 0;
@@ -3112,7 +3120,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             float pdf;
             float3 emitted;
             if (hitLight(lights[i], origin, direction, lightReach, pdf, emitted))
-                radiance += clampSample(throughput * lightWeight * emitted * seenBy(hiddenOf(lights[i]), sharp, seen, glossyShare)
+                radiance += clampSample(throughput * lightWeight * emitted * seenBy(offMirror(hiddenOf(lights[i]), viaMirror), sharp, seen, glossyShare)
                                         * (sharp ? 1.0f : powerHeuristic(bsdfPdf, params.lightPick ? pdf * lights[i].pick : pdf)), clampFound);
         }
         if (!lightBlocked) {
@@ -3154,7 +3162,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
                 if (!camera && !reaches(fromSet, 1 + i)) continue;
                 const DeviceDistantLight& light = distantLights[i];
                 // A ray of a kind the light is hidden from finds nothing of it (the camera's own switch is visible).
-                const float3 open = camera ? vec(1.0f) : seenBy(light.hidden, sharp, seen, glossyShare);
+                const float3 open = camera ? vec(1.0f) : seenBy(offMirror(light.hidden, viaMirror), sharp, seen, glossyShare);
                 if (maxComponent(open) <= 0.0f) continue;
                 if (camera || (sharp && light.visible > 0.0f)) {
                     // The camera, and a mirror, see the disc they are told to: for a sun in a physical sky, not the one that
@@ -3214,7 +3222,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             const float cosine = -dot(direction, hit.ng);
             if (cosine > 1e-6f) {
                 const float pdf = hit.t * hit.t / (light.area * cosine);
-                radiance += clampSample(throughput * lightWeight * vec(light.radiance) * seenBy(hiddenOf(light), sharp, seen, glossyShare)
+                radiance += clampSample(throughput * lightWeight * vec(light.radiance) * seenBy(offMirror(hiddenOf(light), viaMirror), sharp, seen, glossyShare)
                                         * (sharp ? 1.0f : powerHeuristic(bsdfPdf, params.lightPick ? pdf * light.pick : pdf)), clampFound);
             }
         }
@@ -3345,6 +3353,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             if (bsdfPdf <= 0.0f || maxComponent(f) <= 0.0f) break;
             direction = wi;
             seen = SEEN_DIFFUSE;
+            viaMirror = false;
             lightWeight = bounceWeight = f * (1.0f / bsdfPdf);
             glossyShare = vec(0.0f);    // a fibre's light is the lighting environment's, as its light samples are
             bounces = true;
@@ -3441,6 +3450,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
                 tint = tint * iridescenceTint(*surface.iridescence, clamp(dot(wo, h), 0.0f, 1.0f));
             direction = frame.toWorld(wi);
             seen = kept ? SEEN_REFLECTED : SEEN_THROUGH;
+            viaMirror = false;
             // MoonRay's material tints the light at every crossing of the surface, in as out: its transmission colour
             // is the colour of the lobe itself. Light thrown back inside is not tinted.
             lightWeight = bounceWeight = kept ? tint : tint * surface.transmissionColor;
@@ -3516,6 +3526,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             }
             direction = frame.toWorld(wi);
             seen = SEEN_THROUGH;
+            viaMirror = false;
             // Chosen in proportion to its share of the light, so only the tint remains.
             lightWeight = bounceWeight = surface.transmissionColor * tint;
             sharp = true;
@@ -3663,6 +3674,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             origin = from;
             direction = along;
             seen = SEEN_ALL;
+            viaMirror = false;
             reach = far * 1.01f + 1e-5f;
             probing = true;
             walked = true;
@@ -3783,6 +3795,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             origin = from[taken];
             direction = way[taken];
             seen = SEEN_ALL;
+            viaMirror = false;
             reach = span[taken];
             probing = true;
             walked = through_[taken];
@@ -3886,6 +3899,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
         }
         // Light through a rough surface is diffuse light; off its shine, a reflection.
         seen = glossy ? SEEN_REFLECTED : SEEN_DIFFUSE;
+        viaMirror = mirrorLobe;
         origin = offsetOrigin(hit.p, ng, direction);
     }
 #if ML_GLITTER_CODE

@@ -12,14 +12,14 @@ branch, committed locally; none are pushed or packaged yet.
 
 | Suite | Cells | Last judged | Verdict | Notes |
 |---|---|---|---|---|
-| animation | 16 | 2026-12-01 | 4 failures | XPU2 fur on a moving skin fell back (fixed, built in round 13) |
+| animation | 16 | 2026-12-01 | SHIPPABLE (0 failures) | Round 21: XPU2 fur on a moving skin under motion blur |
 | cameras | 8 | 2026-12-01 | SHIPPABLE (0 failures) | Round 10: MoonLightIPR Inside Out, Zenith Mode, pixel aspect and lobe switches fixed (3cf922a3); was 25 |
 | geometry | many | 2026-12-01 | 16 failures | Frame 2 wrongly called stale (UDIM; judge fixed, round 14); MoonLightIPR fur and ocean open |
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
 | materials | 215 | 2026-12-01 | 53 failures | Round 8: Revert hung on Modo's "Item Channel Value" dialog (fixed f72bd4e0; frames 3-4 not converted, recaptured in round 16); MoonRay grainy on some solid procedurals where XPU2 and MoonLightIPR are clean (round 9b: every MoonRay mode alike, a floor on the pattern's plane y = 0; rows moved 1/4096 off it, 14e18024); converted roughness map brighter; weak cells strengthened |
 | render_settings | 12 | 2026-12-01 | 36 failures | MoonRay Camera Background black (fixed, override); MoonRay-only settings no longer judged in MoonLightIPR; see round 5 below |
 | source_overrides | 23 | 2026-12-01 | 2 failures | Only 8-bit textures (MoonRay's 2.2 power, 1.5%: the cell now allows 3%) |
-| lights | 91 | 2026-12-01 | 44 failures | MoonRay NaN with cookie filters and IES (fixed, override; 0 not-finite pixels in scalar, vector and XPU, was ~45,000); MoonLightIPR lobe switches (fixed); see round 5 below |
+| lights | 91 | 2026-12-01 | 8 failures | Round 22: MoonRay NaN gone, MoonLightIPR mirror lobe switch fixed, barn door cell fixed; ellipse judged as an edge; MoonLightIPR Mesh Light, Rect spread, link with a light left out open |
 | outputs | — | 2026-12-01 | 11 failures | Object ID fixed; wireframe (backlog 4); XPU2 indirect noise (judge relaxed) |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
 
@@ -185,6 +185,23 @@ Judged again in round 10, after round 6's MoonLightIPR build.
 | XPU2 shows no change for Mirror / Refraction 8 and Texture Blur 0.2 (MoonRay 2-4%) | XPU2 | Not bugs: XPU2 reads both (cpu_scene.h; the blur reaches the GPU's texture derivatives). Texture Blur changes XPU2's picture 1.9% against MoonRay's 2.3%, just under the judge's 2%. Mirror / Refraction 8 changes only the glass cell, where each engine's mean swings with a few pixels of the sun seen through the ball (values in the thousands): MoonRay 0.60 -> 0.95, XPU2 0.82 -> 0.63, both noise |
 | MoonLightIPR at Total 0 and Mirror / Refraction 0: the glass ball lit (1.42x), and the glass cell dark (0.05x) where MoonRay and XPU2 still show the background through the glass tile | MoonLightIPR | Not yet checked: MoonRay sees the environment through one smooth glass surface even with no mirror bounces left |
 | MoonLightIPR does not show the sun seen through glass (Environment off: a few pixels of 1600-2800 in MoonRay and XPU2, under 1.5 in MoonLightIPR) | MoonLightIPR | Not yet checked; hidden under the environment otherwise |
+
+### Rounds 18-22 (2026-12-01)
+
+- **Animation: SHIPPABLE** with XPU2 built with fur on a moving skin (round 21). The same build takes images up to
+  Modo's 16384 a side (XPU2 sent a 3000 x 3000 render to MoonRay XPU for its 8 Mpx "Image budget"); round 25 checks
+  3000 x 3000.
+- **Lights: 8 failures** (was 30). MoonRay's cookie and IES cells finite (the judge's own call gives 0 pixels not
+  finite; round 12's could not be made again). MoonLightIPR: a ray off a mirror lobe now meets a light by its Visible
+  Mirror Reflection, not by its glossy switch. Open in MoonLightIPR: Mesh Light (barely lights), Rect Light spread
+  (1.3-1.5x), a link with a light left out (1.28x; the link is applied to lights found by bounces too, so not that).
+- **Render settings: 8 failures.** MoonLightIPR's glass ball now dark at Total bounces 0, as MoonRay's; the glass tile
+  under it stays the grey of every other frame in MoonRay and XPU2 at Total 0 and Mirror 0 alike, and goes dark in
+  MoonLightIPR: open. XPU2 at mirror depth 8 and texture blur 0.2 differ from MoonRay by noise.
+- **Procedurals wiring (round 20)**, with ModoProceduralMap in the runtime: 2,758 channels reach all engines. The rest
+  came out inflated by the tracer (doubling a 0-1 value Modo held at 1, value-only channels called dead), fixed; round 24
+  traces again. Settings the kit does not read (Full3D, Regions, Repeats, Distrib, Triangle, Repeat, Reverse, Invert,
+  Upper...) are to be ported from round 24's list.
 
 ### Wiring test, round 15 (MoonRay items and procedurals with the fixed tracer, 2026-12-01)
 

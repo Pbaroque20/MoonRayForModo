@@ -383,7 +383,12 @@ def build_light(g, c, spec):
 def toggles(g, groups):
     rows = (MODO_TOGGLES if 'modo' in groups else []) + (GAP_TOGGLES if 'gaps' in groups else [])
     for name, kind, at, turn, channels, keyed, ball in rows:
-        c = lit_cell(g, name, (1, 2), 'toggle', 'modo light', {'kind': kind, 'keyed': sorted(keyed)}, ball)
+        meta = {'kind': kind, 'keyed': sorted(keyed)}
+        if name == 'area_ellipse':
+            # The shape shows along the light's outline in the mirror tile alone (0.7%, round 22): judged as an edge,
+            # against the control cells' noise.
+            meta['edges_only'] = True
+        c = lit_cell(g, name, (1, 2), 'toggle', 'modo light', meta, ball)
         try:
             light = modo_light(g, c, kind, at, turn, channels)
             for key, (off, on) in keyed.items():

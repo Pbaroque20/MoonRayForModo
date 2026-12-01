@@ -410,10 +410,12 @@ def procedural_value(value, name, kind):
     from moonray_modo import procedurals
     if isinstance(value, bool):
         return not value
+    # A switch held as 0 or 1 is turned over, and a share up to 1 halved: 1 + 1 and 1.0 * 2 were held at 1 by Modo, and
+    # read as settings the kit does not read (round 20: ForeAlpha, BackAlpha, Full3D...).
     if isinstance(value, int):
-        return value + 1
+        return 1 - value if value in (0, 1) else value + 1
     if isinstance(value, float):
-        return value * 2 if value else 0.5
+        return value / 2 if 0 < value <= 1 else (value * 2 if value else 0.5)
     if isinstance(value, str):
         options = procedurals.CHOICES.get((kind, name), procedurals.CHOICES.get(name, ())) or procedurals.TYPES.get(kind, ())
         others = [o for o in options if o != value]
@@ -487,8 +489,15 @@ def procedurals_group():
             try:
                 lx.eval('item.channel {%s} {%s} item:{%s}' % (name, value, layer.id))
                 now = read(layer)
-                if now == first:
+                held = layer.channel(name).get()
+                if held == before:
+                    row['result'] = 'not traced (Modo kept %r)' % (before,)
+                elif now == first:
                     row['result'] = 'NOT READ by the kit'
+                elif now[True] == first[True] and now[False] != first[False]:
+                    # Value 1 and 2, and the like: the value a layer with a value effect takes; the colour scenes the
+                    # engines are traced with do not show it (round 20 called them dead).
+                    row['result'] = 'read (value effect only)'
                 elif base is None or not now[True]:
                     row['result'] = 'read (value effect only)' if now[False] != first[False] else 'error: no solid map'
                 else:
