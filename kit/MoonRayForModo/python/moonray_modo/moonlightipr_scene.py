@@ -1292,6 +1292,13 @@ def light_sets(scene, named, linked, instances, warnings):
                 warnings.append('MoonLightIPR lights all of %s as its first material is lit; its materials are linked to different '
                                 'lights, which MoonRay shows.' % owner)
             allowed, key = chosen[0], None
+            gone = sorted((allowed or set()) - every - surroundings)
+            if gone:
+                # A linked light not in the render (disabled or deleted): left out, as MoonRay leaves it (lighting).
+                from .lighting import dropped_link_notice
+                note = dropped_link_notice(owner, gone)
+                if note not in warnings:
+                    warnings.append(note)
             if allowed is not None:
                 bits = ([0] if allowed & surroundings else []) + [1 + i for i, name in enumerate(named['distant']) if name in allowed]
                 bits += [1 + len(named['distant']) + i for i, name in enumerate(named['local']) if name in allowed]

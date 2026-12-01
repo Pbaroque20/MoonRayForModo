@@ -20,6 +20,13 @@ def light_triangles(vertices,faces):
         else:out+=[[face[0],face[k],face[k+1]] for k in range(1,len(face)-1)]
     return out
 
+def dropped_link_notice(identity,lights):
+    """What the render says when a light named in a Light Link is not there (disabled, hidden or deleted): it drops
+    out of the link, as in Modo, and the object keeps its other linked lights."""
+    return 'Light Links of %s: %s %s not in the render (disabled or deleted), left out of the link.' % (
+        identity, ', '.join(sorted(lights)), 'is' if len(lights) == 1 else 'are')
+
+
 def owner(geometry):
     return geometry.get('source_item') or str(geometry.get('identity','')).split('|')[0]
 
@@ -157,6 +164,10 @@ def emit(scene,meshes,environment,lines):
                 # A linked light that is disabled (or hidden from the render) is simply not there, as in Modo:
                 # the object keeps its other linked lights, and the render goes on.
                 keys=settings.get(key,[])
+                gone=[k for k in keys if k not in known]
+                if gone:
+                    note=dropped_link_notice(identity,gone)
+                    if note not in scene.setdefault('warnings',[]):scene['warnings'].append(note)
                 return list(dict.fromkeys(ref for k in keys if k in known for ref in known[k]))
             if settings.get('link_enabled'):
                 lines.append('%sLightSets[%s] = LightSet(%s)(%s)' %

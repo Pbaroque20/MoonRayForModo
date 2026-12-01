@@ -27,6 +27,8 @@ class ProductionTests(unittest.TestCase):
         value['production']['objects']['mesh1']['lights']=['missing','key']
         text=rdla.scene_text(value)
         self.assertIn('objectLightSets[',text);self.assertNotIn('missing',text.split('objectLightSets[')[1].split('\n')[0])
+        # And the render says so.
+        self.assertTrue(any('missing' in w and 'left out of the link' in w for w in value.get('warnings',[])))
 
     def test_crypto_manifest_primvar_and_precision(self):
         value=scene();value['custom_aovs']=[{'name':'ids','kind':'cryptomatte','precision':1}]
