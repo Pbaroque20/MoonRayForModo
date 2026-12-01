@@ -1,7 +1,6 @@
-"""MoonRay's render and camera settings MoonLightIPR follows since scene form 'g': the frame's noise (lock_frame_noise),
-the pixel filter, texture blur, presence threshold, shadows, subsurface samples, Lights Seen by the Camera, Clamp From
-Bounce, a camera's pixel aspect ratio, a MoonRay camera item's clipping planes and a DomeMaster3D camera's stereo eye.
-Run outside Modo; no GPU needed."""
+"""What MoonLightIPR follows since scene form 'g': each frame's own noise, a camera's pixel aspect ratio, a MoonRay camera
+item's clipping planes and a DomeMaster3D camera's stereo eye. MoonRay's render settings stay MoonRay's (his word,
+2026-11-30): MoonLightIPR keeps its own simple controls. Run outside Modo; no GPU needed."""
 import math
 import pathlib
 import struct
@@ -36,10 +35,9 @@ def read(payload):
     at += 20 + 20 + 8 + 8
     clip = struct.unpack_from('<4f', payload, at)
     at += 16
-    rendering = struct.unpack_from('<IIfffII', payload, at)
+    noise = struct.unpack_from('<I', payload, at)[0]
     return {'depths': numbers[2:7], 'clamp_depth': clamp[1], 'fov': pose[9], 'projection': projection, 'clip': clip,
-            'noise': rendering[0], 'filter': rendering[1:3], 'blur': rendering[3], 'threshold': rendering[4],
-            'shadowing': rendering[5], 'bssrdf': rendering[6]}
+            'noise': noise}
 
 
 def packed(held):
@@ -52,36 +50,19 @@ class FormG(unittest.TestCase):
         loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
         self.assertIn('0x67534c4d', loader)
 
-    def test_each_frame_has_its_own_noise_unless_locked(self):
+    def test_each_frame_has_its_own_noise(self):
         a, b = packed(dict(scene(), frame=1)), packed(dict(scene(), frame=2))
         self.assertNotEqual(a['noise'], b['noise'])
         self.assertNotEqual(a['noise'], 0)
         # MoonRay's getInitialSeed: (frame + 8429) x (2 (1193047 + eye + 6037) + 1), 32 bits.
         self.assertEqual(a['noise'], ((1 + 8429) * (2 * (1193047 + 6037) + 1)) & 0xffffffff)
-        locked = [packed(dict(scene(lock_frame_noise=1), frame=f))['noise'] for f in (1, 2)]
-        self.assertEqual(locked, [0, 0])
-
-    def test_path_settings(self):
-        values = packed(scene(pixel_filter=5, pixel_filter_width=2.0, texture_blur=0.2, presence_threshold=0.3,
-                              enable_shadowing=0, bssrdf_samples=4))
-        self.assertEqual(values['filter'], (5, 2.0))
-        self.assertAlmostEqual(values['blur'], 0.2, places=6)
-        self.assertAlmostEqual(values['threshold'], 0.3, places=6)
-        self.assertEqual((values['shadowing'], values['bssrdf']), (0, 4))
-        defaults = packed(scene())
-        self.assertEqual(defaults['filter'], (1, 3.0))     # MoonRay's own: cubic B-spline, 3 pixels
-        self.assertEqual((defaults['shadowing'], defaults['bssrdf']), (1, 2))
+        # Same Noise Every Frame is MoonRay's: MoonLightIPR's frames keep their own noise.
+        held = [packed(dict(scene(lock_frame_noise=1), frame=f))['noise'] for f in (1, 2)]
+        self.assertNotEqual(held[0], held[1])
 
     def test_mirror_depth_reaches_the_session(self):
         self.assertEqual(packed(scene(max_mirror_depth=0))['depths'][4], 0)
         self.assertEqual(packed(scene(max_mirror_depth=8, max_depth=8))['depths'], (8, 2, 2, 1, 8))
-
-    def test_clamp_from_bounce_follows_moonray_until_set(self):
-        self.assertEqual(packed(scene(sample_clamping_depth=0))['clamp_depth'], 0)
-        self.assertEqual(packed(dict(scene(sample_clamping_depth=0), _moonlightipr_clamp_depth=2))['clamp_depth'], 2)
-        self.assertEqual(scene_settings.complete({'render': {'sample_clamping_depth': 0}})['moonlightipr']['clamp_depth'], 0)
-        self.assertEqual(scene_settings.complete({'render': {'sample_clamping_depth': 0},
-                                                  'moonlightipr': {'clamp_depth': 3}})['moonlightipr']['clamp_depth'], 3)
 
     def test_pixel_aspect(self):
         plain, tall = packed(scene()), packed(scene({'pixel_aspect': 1.5}))
@@ -118,18 +99,6 @@ class FormG(unittest.TestCase):
         view = entities.camera_view({'matrix': IDENTITY, 'focal_mm': 50.0, 'film_mm': 36.0}, item, IDENTITY, notes.append)
         self.assertEqual(packed(scene(view))['clip'][2], -5.0)
 
-    def test_lights_seen_by_the_camera(self):
-        def seen(**settings):
-            held = scene(**settings)
-            held['lights'] = [{'kind': 'SphereLight', 'identity': 'l', 'name': 'L', 'color': [1, 1, 1], 'intensity': 1.0,
-                               'matrix': IDENTITY, 'radius': .1},
-                              {'kind': 'SphereLight', 'identity': 'm', 'name': 'M', 'color': [1, 1, 1], 'intensity': 1.0,
-                               'matrix': IDENTITY, 'radius': .1, 'camera_visible': False, 'camera_global': False}]
-            _, local = moonlightipr_scene.lights(held, [])
-            return [struct.unpack_from('<I', record, 4 + 20 * 4 + 4)[0] & 1 for record in local]
-        self.assertEqual(seen(), [0, 0])
-        # Left to the default, the Modo light is seen; the item forced off is not.
-        self.assertEqual(seen(lights_visible_in_camera=1), [1, 0])
 
 
 if __name__ == '__main__':

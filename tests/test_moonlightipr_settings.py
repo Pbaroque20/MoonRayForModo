@@ -41,7 +41,7 @@ class SceneSettings(unittest.TestCase):
         _,clamp,depth=header(moonlightipr_scene.pack(scene(sample_clamping_value=0.0,sample_clamping_depth=2),320,180)[0])
         self.assertEqual((clamp,depth),(0.0,1))
         _,clamp,depth=header(moonlightipr_scene.pack(dict(scene(sample_clamping_value=0.0),_moonlightipr_clamp_depth=2),320,180)[0])
-        self.assertEqual((clamp,depth),(0.0,1))
+        self.assertEqual((clamp,depth),(0.0,2))
 
 
 class MaterialKinds(unittest.TestCase):
