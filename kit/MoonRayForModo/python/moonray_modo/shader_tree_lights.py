@@ -168,7 +168,7 @@ def run(scene=None, also_moved=()):
             item = layer['item']
             by_id[item.id] = item
             moved_ids.add(item.id)
-            lx.eval('item.channel textureLayer$enable false item:{%s}' % item.id)
+            lx.eval('!item.channel textureLayer$enable false item:{%s}' % item.id)
             report.moved.append((layer['name'], light.name))
         if new != records:
             changed = merged_settings(changed, light.id, new)
@@ -207,7 +207,7 @@ def restore(scene=None):
                 from .host import channel
                 if not channel(layer, 'enable', 1):
                     import lx
-                    lx.eval('item.channel textureLayer$enable true item:{%s}' % layer.id)
+                    lx.eval('!item.channel textureLayer$enable true item:{%s}' % layer.id)
                 report.restored.append(layer.name)
             elif shader_tree_scene.restore(scene, layer, held['source']):
                 report.restored.append(layer.name)

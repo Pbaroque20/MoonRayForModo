@@ -173,7 +173,7 @@ class Harness(unittest.TestCase):
 
     def eval(self, command):
         self.evals.append(command)
-        if command.startswith('item.channel textureLayer$enable '):
+        if command.startswith('!item.channel textureLayer$enable '):   # '!': never Modo's value dialog
             _, _, value, target = command.split(' ')
             self.scene.item(target[len('item:{'):-1]).channels['enable'] = value == 'true'
         elif command.startswith('select.item ') or command == '!item.delete':
