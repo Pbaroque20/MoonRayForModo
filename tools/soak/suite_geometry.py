@@ -186,6 +186,16 @@ def to_subdivision(item):
 
 
 # -- cells and their items -----------------------------------------------------------------------------------------
+def move(item, position, scale=None):
+    """An item moved (and scaled) by Modo's own transform commands, which take any locator-type item: a MoonRay item
+    (a VDB) or a mesh instance, which modo.item.Locator refuses ('Locator item is required')."""
+    lx.eval('select.item {%s} set' % item.id)
+    for axis, v in zip('XYZ', position):
+        lx.eval('transform.channel pos.%s %r' % (axis, float(v)))
+    for axis, v in zip('XYZ', scale or ()):
+        lx.eval('transform.channel scl.%s %r' % (axis, float(v)))
+
+
 def place(c, item, y=0.0):
     item.position.set((c.centre[0], y, c.centre[1]))
 
@@ -348,9 +358,8 @@ def surfaces(g):
         source.position.set((c.centre[0] - 0.45, 0.0, c.centre[1]))
         lx.eval('select.item {%s} set' % source.id)
         lx.eval('item.duplicate instance:true')
-        import modo
-        copy = modo.item.Locator(g.scene.selected[-1])   # the selection's plain Item has no transforms
-        copy.position.set((c.centre[0] + 0.45, 0.0, c.centre[1] + 0.3))
+        copy = g.scene.selected[-1]
+        move(copy, (c.centre[0] + 0.45, 0.0, c.centre[1] + 0.3))
         c.items.append(copy)
         shown_on(g, copy, (2,))
     guarded(c, instance)
@@ -597,10 +606,7 @@ def files(g):
         item = g.scene.addItem(entities.item_type('VdbGeometry'), name='soak_vdb')
         g.scene.select(item)
         lx.eval('moonray.entity.loadVdb {%s}' % path)
-        import modo
-        item = modo.item.Locator(item)   # addItem's plain Item has no transforms
-        item.position.set((c.centre[0], 0.85, c.centre[1]))
-        item.scale.set((0.7, 0.7, 0.7))
+        move(item, (c.centre[0], 0.85, c.centre[1]), (0.7, 0.7, 0.7))
         c.items.append(item)
     guarded(c, vdb)
 
@@ -626,7 +632,7 @@ def files(g):
             import modo
             from moonray_modo import extra_geometry
             lows, highs = [math.inf] * 3, [-math.inf] * 3
-            for held in extra_geometry.alembic_meshes_cached(abc_path, abc_seconds):
+            for held in extra_geometry.alembic_meshes_cached(abc_path, abc_seconds, os.environ.get('MOONRAY_MODO_RUNTIME') or None):
                 m = held['matrix']
                 for v in held['vertices']:
                     p = [v[0] * m[0 + k] + v[1] * m[4 + k] + v[2] * m[8 + k] + m[12 + k] for k in range(3)]
