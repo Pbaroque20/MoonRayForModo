@@ -305,6 +305,18 @@ MAP_SETTINGS = {'noise': (('freqs', 4), ('freqRatio', 2.0), ('ampRatio', .5)),
 AXES = {'x': 0, 'y': 1, 'z': 2}
 
 
+# Where the rows put a point a little off the pattern's whole planes (the procedural soak, 2026-12-01): a surface lying on
+# one (a floor at y = 0, a wall at x = 0) is met by MoonRay a few millionths to either side, by its ray, and patterns that
+# take fract or floor there (Plaid, Shingles, Display Counter...) came out grainy in MoonRay alone, in all its modes; XPU2
+# and MoonLightIPR meet it at 0 exactly. 1/4096 of the pattern's unit, the same in every engine, keeps each to one side.
+STEADY = 1.0 / 4096.0
+
+
+def steady(rows):
+    """The rows with STEADY added to each one's offset."""
+    return [[r[0], r[1], r[2], r[3] + STEADY] for r in rows]
+
+
 def checker_rows(rows, axis, cube=False):
     """The rows for a Checker laid as Modo lays it (measured against Modo's renders of a plane, tools/
     probe_cl_checker_variants.py): Modo reads the point with its Y and Z turned over (a half turn about X) before the
@@ -342,7 +354,7 @@ def solid(layer, channel, color, is_color, locator_matrix, axis=2):
             'color1': color(layer, 'color1', (0, 0, 0)) if is_color else [float(channel(layer, 'value1', 0))] * 3,
             'color2': color(layer, 'color2', (1, 1, 1)) if is_color else [float(channel(layer, 'value2', 1))] * 3,
             'alpha1': float(channel(layer, 'alpha1', 1)), 'alpha2': float(channel(layer, 'alpha2', 1)),
-            'rows': checker_rows(rows, axis, chosen == 'cube') if kind == 'checker' else rows}
+            'rows': steady(checker_rows(rows, axis, chosen == 'cube') if kind == 'checker' else rows)}
     if not all(math.isfinite(v) for v in data['settings'] + [v for row in data['rows'] for v in row]):
         raise ValueError('Nonfinite procedural parameter')
     return data
@@ -631,7 +643,7 @@ def enhance(layer, channel, color, is_color, locator_matrix):
             'settings': settings + [0.0] * (22 - len(settings)) + ([.5, .5] if pattern == 220 else
                                                                     [float(channel(layer, 'Bias', .5)), float(channel(layer, 'Gain', .5))]),
             'color1': fore, 'color2': back, 'alpha1': fore_alpha, 'alpha2': back_alpha,
-            'rows': [[inv[0], inv[4], inv[8], inv[12]], [inv[1], inv[5], inv[9], inv[13]], [inv[2], inv[6], inv[10], inv[14]]]}
+            'rows': steady([[inv[0], inv[4], inv[8], inv[12]], [inv[1], inv[5], inv[9], inv[13]], [inv[2], inv[6], inv[10], inv[14]]])}
     if not all(math.isfinite(v) for v in data['settings'] + [v for row in data['rows'] for v in row]):
         raise ValueError('Nonfinite procedural parameter')
     return data

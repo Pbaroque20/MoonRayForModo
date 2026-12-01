@@ -13,13 +13,13 @@ branch, committed locally; none are pushed or packaged yet.
 | Suite | Cells | Last judged | Verdict | Notes |
 |---|---|---|---|---|
 | animation | 16 | 2026-12-01 | 4 failures | XPU2 fur on a moving skin fell back (fixed, built in round 13) |
-| cameras | 8 | 2026-12-01 | 25 failures | MoonLightIPR: Inside Out, Zenith Mode, pixel aspect (fixed, uncommitted); see round 5 below |
+| cameras | 8 | 2026-12-01 | SHIPPABLE (0 failures) | Round 10: MoonLightIPR Inside Out, Zenith Mode, pixel aspect and lobe switches fixed (3cf922a3); was 25 |
 | geometry | many | 2026-12-01 | 16 failures | Frame 2 wrongly called stale (UDIM; judge fixed, round 14); MoonLightIPR fur and ocean open |
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
-| materials | 215 | 2026-12-01 | 53 failures | Round 8: Revert hung on Modo's "Item Channel Value" dialog (fixed f72bd4e0; frames 3-4 not converted, recaptured in round 16); MoonRay grainy on some solid procedurals where XPU2 and MoonLightIPR are clean (mode test, round 9b); converted roughness map brighter; weak cells strengthened |
+| materials | 215 | 2026-12-01 | 53 failures | Round 8: Revert hung on Modo's "Item Channel Value" dialog (fixed f72bd4e0; frames 3-4 not converted, recaptured in round 16); MoonRay grainy on some solid procedurals where XPU2 and MoonLightIPR are clean (round 9b: every MoonRay mode alike, a floor on the pattern's plane y = 0; rows moved 1/4096 off it, 14e18024); converted roughness map brighter; weak cells strengthened |
 | render_settings | 12 | 2026-12-01 | 36 failures | MoonRay Camera Background black (fixed, override); MoonRay-only settings no longer judged in MoonLightIPR; see round 5 below |
 | source_overrides | 23 | 2026-12-01 | 2 failures | Only 8-bit textures (MoonRay's 2.2 power, 1.5%: the cell now allows 3%) |
-| lights | 91 | 2026-12-01 | 44 failures | MoonRay NaN with cookie filters and IES (fixed, override); MoonLightIPR lobe switches (fixed); see round 5 below |
+| lights | 91 | 2026-12-01 | 44 failures | MoonRay NaN with cookie filters and IES (fixed, override; 0 not-finite pixels in scalar, vector and XPU, was ~45,000); MoonLightIPR lobe switches (fixed); see round 5 below |
 | outputs | — | 2026-12-01 | 11 failures | Object ID fixed; wireframe (backlog 4); XPU2 indirect noise (judge relaxed) |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
 
@@ -185,6 +185,41 @@ Judged again in round 10, after round 6's MoonLightIPR build.
 | XPU2 shows no change for Mirror / Refraction 8 and Texture Blur 0.2 (MoonRay 2-4%) | XPU2 | Not bugs: XPU2 reads both (cpu_scene.h; the blur reaches the GPU's texture derivatives). Texture Blur changes XPU2's picture 1.9% against MoonRay's 2.3%, just under the judge's 2%. Mirror / Refraction 8 changes only the glass cell, where each engine's mean swings with a few pixels of the sun seen through the ball (values in the thousands): MoonRay 0.60 -> 0.95, XPU2 0.82 -> 0.63, both noise |
 | MoonLightIPR at Total 0 and Mirror / Refraction 0: the glass ball lit (1.42x), and the glass cell dark (0.05x) where MoonRay and XPU2 still show the background through the glass tile | MoonLightIPR | Not yet checked: MoonRay sees the environment through one smooth glass surface even with no mirror bounces left |
 | MoonLightIPR does not show the sun seen through glass (Environment off: a few pixels of 1600-2800 in MoonRay and XPU2, under 1.5 in MoonLightIPR) | MoonLightIPR | Not yet checked; hidden under the environment otherwise |
+
+### Wiring test, round 15 (MoonRay items and procedurals with the fixed tracer, 2026-12-01)
+
+**MoonRay items (966 attributes):** 169 reach all three engines, 450 MoonRay and XPU2, 107 MoonRay alone; 173 are kinds the
+tracer does not change (strings, item links, lists). 67 read as dead (was 434), all from the tracer's small scene:
+Mesh Light's 33 (no mesh given to it), each light's Presence Shadows (dropped while the Automatic Presence Shadows
+preference is on), the cameras' Render Camera and Modo Lens (the tracer's scene renders through its own camera), Bake
+Camera's 12 (refused by every engine without geometry to bake), VDB's Modo settings (no VDB file), and the environment
+light's Replace Modo Environment (nothing to replace).
+
+**Procedurals:** colours, alphas, bias and gain reach all engines; every pattern setting read as MoonLightIPR's alone
+because the tracer's Modo had no runtime with ModoProceduralMap, so MoonRay and XPU2 were given baked images whose pixels,
+not the scene's text, change. The tracer now refuses such a runtime; round 20 traces them again with one. 640 channels are
+not read by the kit at all (Modo's own settings that make no picture of their own, to be sorted in round 20's results).
+
+### Materials, round 16 (judged 2026-12-01, 14 failures; was 53)
+
+The capture took 11 minutes (Revert no longer waits on a dialog) and converted all four frames. Every procedural cell
+passes: MoonRay's grain was a floor on the pattern's whole plane y = 0, met by MoonRay's ray a few millionths to either
+side; solid patterns are now laid 1/4096 of a unit off their planes in every engine (14e18024). Left:
+
+- **Converted roughness 1.3x to 2.5x the form** (roughness 0.6 and 0.95, and the roughness map), MoonRay and XPU2 alike,
+  though every attribute of the two materials evaluates the same (roughness 0.9, specular 0.616). Round 19 renders the
+  form with one binding at a time made constant to find which MoonRay reads otherwise.
+- **MoonLightIPR roughness 0.95** 1.42x MoonRay: open.
+- **Coat roughness 0.4 -> 0.8** 1.8% in every engine: the series now goes to 1.0.
+
+### Cameras, round 10: SHIPPABLE (0 failures; was 25)
+
+### Lights, round 12 (recaptured, 30 failures)
+
+MoonRay's cookie, IES and photometric cells are not finite again on the new capture, though round 9c found none with the
+same build on the old one; round 13b renders the new frame with each override off in turn. MoonLightIPR: Rect Light
+spread (1.3-1.5x), a link with a light left out (1.28x), Mesh Light and the mirror lobe switch barely change; the
+ellipse and barn door cells still change under 0.5% in every engine.
 
 ### Wiring test, round 7 (MoonRay items and procedurals, 2026-12-01)
 

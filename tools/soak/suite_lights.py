@@ -78,7 +78,8 @@ MODO_TOGGLES = [
     ('spot', 'spotLight', TOP, DOWN, {'cone': 35.0, 'edge': 5.0}, {'radiance': (0.0, 4.0)}, None),
     ('area', 'areaLight', TOP, DOWN, {'size': 0.8}, {'radiance': (0.0, 2.0)}, None),
     # Large, so its corners (where a rectangle and an ellipse differ) light the tile: at 1.2 the shape changed 0.5%.
-    ('area_ellipse', 'areaLight', TOP, DOWN, {'size': 2.2, 'radiance': 2.0}, {'shape': ('rectangle', 'ellipse')}, None),
+    # And at 2.2 too (round 12: the engines keep a light's power whatever its shape): a mirror tile shows its outline.
+    ('area_ellipse', 'areaLight', TOP, DOWN, {'size': 1.2, 'radiance': 2.0}, {'shape': ('rectangle', 'ellipse')}, MIRROR),
     ('photometric', 'photometryLight', TOP, DOWN, {'ies': 'down'}, {'radiance': (0.0, 2.0)}, None),
     # visCam: verified on areaLight (tools/probe_cl_light_convert.py); host.py reads it on every light, but a point
     # light's having it is UNVERIFIED.
@@ -114,7 +115,9 @@ FILTER_TOGGLES = [
     ('filter_rod', 'RodLightFilter', 'ball', {'width': 1.0, 'height': 1.0, 'depth': 1.0, 'edge': 0.1}, 'SphereLight'),
     # An opening narrower than the spot's cone (projector_width / height: the frustum's width at distance 1; size_top and
     # size_left add to it): the doors' 1 x 1 opening and 0.4 more cut 0.4% of the spot's light on the tile.
-    ('filter_barn', 'BarnDoorLightFilter', 'light', {'projector_width': 0.3, 'projector_height': 0.3, 'edge': 0.05}, 'SpotLight'),
+    # MoonRay measures the opening at projector_focal_distance, 30 by default: at 0.3 there it changed 0.4% (round 12).
+    ('filter_barn', 'BarnDoorLightFilter', 'light', {'projector_focal_distance': 1.0, 'projector_width': 0.3,
+                                                     'projector_height': 0.3, 'edge': 0.05}, 'SpotLight'),
     ('filter_cookie', 'CookieLightFilter_v2', 'light', {'texture': 'cookie'}, 'SpotLight'),
 ]
 SPOT_FOR_FILTERS = {'outer_cone_angle': 60.0, 'inner_cone_angle': 40.0}
