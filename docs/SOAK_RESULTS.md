@@ -56,7 +56,8 @@ staged in personal-kit.
 | Converted rough materials render too bright (0.785 vs 0.317) | all | Narrowed to `transmission` / `transmission_color`, which the original binds to maps and the converter writes as 0 / white |
 | Lights frames take over 15 minutes in MoonRay | MoonRay | Fast for the first ~40% of the frame, then very slow; being traced |
 | Reflection, subsurface and bump rotation cells show no change | all | Not yet checked: real bug or soak cell |
-| Hair count, curve width, mesh instance show no change; VDB cell fails in the probe; Alembic needs a test file | all | Not yet checked |
+| Hair count, curve width, mesh instance show no change; VDB cell fails in the probe | all | Not yet checked |
+| Alembic cell had no file | all | Mesher.abc (fluid, 2.8 to 7.96 s) given: the cell now shows a named file on a frame inside its samples (5 s), fitted to the cell. Runs with the geometry recapture (MOONRAY_SOAK_ABC) |
 | XPU2: one RDLA error and a black subsurface cell (render_settings) | XPU2 | Not yet checked |
 | MoonLightIPR differs from MoonRay on nested and rough glass, fur length, ocean plane | MoonLightIPR | After its settings fixes are built |
 
