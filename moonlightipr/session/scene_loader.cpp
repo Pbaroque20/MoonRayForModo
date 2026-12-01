@@ -778,6 +778,9 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         if (layer.flags & LAYER_UDIM) layer.texture = texture;
         else if (texture >= int32_t(textureIndices.size())) throw std::runtime_error("MoonLightIPR scene layer refers to a missing texture");
         else layer.texture = texture < 0 ? -1 : int32_t(textureIndices[texture]);
+        // Its demand slot in the scene's own numbering, as the plugin knows its textures (moonlightipr_textures.note_slot):
+        // an image by its index among the scene's, a UDIM run after them.
+        if (texture >= 0) layer.demand = uint32_t((layer.flags & LAYER_UDIM) ? textureIndices.size() + size_t(texture) : size_t(texture)) + 1u;
         layer.uvSlot = in.value<uint32_t>();
         in.floats(layer.value, 3);
         layer.opacity = in.value<float>();
@@ -860,7 +863,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         // Bit 1: seen by the camera; bits 3 to 5 (form S): hidden from diffuse light, reflections, refractions.
         const uint32_t seen = in.value<uint32_t>();
         light.visibleInCamera = (seen & 1u) != 0;
-        light.hiddenFrom = (seen >> 2) & 7u;
+        light.hiddenFrom = (seen >> 2) & 15u;
         in.floats(light.axisX, 3);
         in.floats(light.axisY, 3);
         light.texture = image(in.value<int32_t>());
@@ -893,7 +896,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         const uint32_t seen = in.value<uint32_t>();
         light.visibleInCamera = (seen & 1u) != 0;
         light.alone = (seen & 2u) != 0;
-        light.hiddenFrom = (seen >> 2) & 7u;
+        light.hiddenFrom = (seen >> 2) & 15u;
         readPicture(light.picture);
         lightFilters[l].resize(in.value<uint32_t>());
         for (LightFilter& filter : lightFilters[l]) {

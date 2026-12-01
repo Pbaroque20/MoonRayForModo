@@ -124,6 +124,9 @@ class Session(QtCore.QObject):
     # True while OptiX compiles a kernel its cache does not hold (the first preview of a kind of scene after an install),
     # nothing shown till it is done; False once it is.
     compiling = QtCore.Signal(bool)
+    # A texture set to On demand in the Texture Manager is now read finer than it was given (moonlightipr_textures):
+    # the scene is to be packed again.
+    texture_demand = QtCore.Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -305,6 +308,15 @@ class Session(QtCore.QObject):
                 # The samples a pixel of the frame about to come, for the label under the picture.
                 try: self.samples_now = (int(parts[2]), int(parts[3]))
                 except ValueError: pass
+                continue
+            if len(parts) >= 4 and parts[1] == 'DEMAND':
+                # What the camera read each image at (the Texture Manager's On demand).
+                try:
+                    from .moonlightipr_textures import take_demand
+                    if take_demand([int(v) for v in parts[4:]]):
+                        self.texture_demand.emit()
+                except (ValueError, IndexError):
+                    pass
                 continue
             if len(parts) != 3: continue
             try: generation = int(parts[2])

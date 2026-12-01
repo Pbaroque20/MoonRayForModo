@@ -1167,6 +1167,10 @@ class Compiler:
         self.side = side
         # Each image's own, where the Texture Manager sets one (moonlightipr_textures.chooser: a path -> its side).
         self.sides = sides
+        if side:
+            # Which texture each of the session's demand slots is (On demand), for this scene.
+            from .moonlightipr_textures import slots_reset
+            slots_reset()
         self.textures = {}      # record -> index, in first-use order
         self.slots = {}         # coordinate key -> scene-wide slot
         self.grids = {}         # a fog's grid of densities, as its record -> its index
@@ -1200,7 +1204,11 @@ class Compiler:
     def record(self, target, flags):
         path = str(target).encode('utf-8')
         record = hashlib.blake2b(path + struct.pack('<I', flags), digest_size=8).digest() + struct.pack('<2I', flags, len(path)) + path
-        return self.textures.setdefault(record, len(self.textures))
+        index = self.textures.setdefault(record, len(self.textures))
+        if self.side:
+            from .moonlightipr_textures import note_slot
+            note_slot(None, count=len(self.textures))
+        return index
 
     def texture(self, layer, source=None, wrap=None):
         """Convert an image once to a file the session reads directly; return its index."""
@@ -1233,8 +1241,12 @@ class Compiler:
             raise ValueError('Unsupported texture repeat mode')
         # An OCIO conversion leaves ordinary images sRGB encoded, so eight bits hold them well.
         decoded = (space == 'sRGB' or ocio) and not hdr
-        return self.record(target, (TEXTURE_FLOAT if hdr else 0) | (TEXTURE_SRGB if decoded else 0)
-                           | WRAP[tile_u] << TEXTURE_WRAP_U_SHIFT | WRAP[tile_v] << TEXTURE_WRAP_V_SHIFT)
+        index = self.record(target, (TEXTURE_FLOAT if hdr else 0) | (TEXTURE_SRGB if decoded else 0)
+                            | WRAP[tile_u] << TEXTURE_WRAP_U_SHIFT | WRAP[tile_v] << TEXTURE_WRAP_V_SHIFT)
+        if self.side:
+            from .moonlightipr_textures import note_slot
+            note_slot(index, source)
+        return index
 
     def side_for(self, source):
         """The longer side this image is given at (0: its full size): the Texture Manager's choice for it, else self.side."""
@@ -1359,6 +1371,9 @@ class Compiler:
             self.tile_runs[key] = len(self.tiles)
             count = max(indices) + 1
             self.tiles += [count] + [indices.get(i, -1) for i in range(count)]
+        if self.side:
+            from .moonlightipr_textures import note_slot
+            note_slot(None, path=layer['path'], run=self.tile_runs[key])
         return self.tile_runs[key]
 
     def layer(self, channel, blend=0, flags=0, texture=-1, slot=0, value=(0, 0, 0), opacity=1.0, gain=1.0, offset=0.0,
@@ -1438,6 +1453,10 @@ class Compiler:
         if source.get('opacity', 1) < 1:
             self.note('opacity', name)
         effects = {textures.EFFECT_ALIASES.get(layer['effect'], layer['effect']) for layer in layers}
+        if 'specAmt' in effects and stack and supported(stack) and stack[-1].get('standard_material'):
+            # A Specular Amount layer sets the amount where it is: the lobe is the most any amount can be, and each
+            # row's amount and each layer's value a share of it (the _specShare channel), as MoonRay takes the layer.
+            ceiling, shares = .99, True
         # Each row's glow whole, as MoonRay's material has it (graph.glow_whole), where no layer sets the luminous
         # colour or amount on its own.
         whole_glow = graph.glows_whole(layers)
@@ -1553,6 +1572,8 @@ class Compiler:
                     continue
                 channel = LAYER_MASK_BASE + free[0]
                 pending[layer.get('mask_target', '')] = free[0]
+            elif effect == 'specAmt' and shares:
+                channel = CHANNELS['_specShare']
             elif effect not in CHANNELS:
                 self.note('%s layers' % textures.EFFECTS.get(effect, effect), name)
                 continue
@@ -1728,12 +1749,14 @@ class Compiler:
             from .texture_controls import remap
             span, low = remap(corrections)
             plain = (contrast, brightness, corrections.get('gamma', 1), layer.get('bias', .5), layer.get('gain', .5), span, low) == (1, 1, 1, .5, .5, 1, 0)
+            # A Specular Amount layer's value as its share of the lobe (above).
+            share = 1.0 / ceiling if effect == 'specAmt' and channel == CHANNELS['_specShare'] else 1.0
             if kind == 'constant' and plain and effect != 'layerMask':
-                put(effect, channel, blend, mode, flags, value, layer.get('opacity', 1), constant=True)
+                put(effect, channel, blend, mode, flags, [v * share for v in triple(value)], layer.get('opacity', 1), constant=True)
                 continue
             foldable.discard(effect)
             self.layer(channel, mode, flags, texture, slot, value, layer.get('opacity', 1),
-                       span * contrast * brightness, low + span * .5 * (1 - contrast) * brightness, gamma=float(corrections.get('gamma', 1)),
+                       share * span * contrast * brightness, share * (low + span * .5 * (1 - contrast) * brightness), gamma=float(corrections.get('gamma', 1)),
                        bias=float(layer.get('bias', .5)), gain_curve=float(layer.get('gain', .5)), **extra)
         enter([])
         defaults = dict(defaults, **{effect: value if FOLDED[effect] is None else value[0] for effect, value in folded.items()})

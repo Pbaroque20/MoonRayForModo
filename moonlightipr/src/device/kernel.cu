@@ -1954,7 +1954,7 @@ ML_INLINE BsdfEval onlyLobes(BsdfEval e, unsigned only) {
 
 // A light's kinds of rays it is hidden from (HIDDEN_FROM_*), and the lobes its samples may light as onlyLobes takes them
 // (0 all, 1 diffuse, 2 glossy), within those a light pass asks for (only): 3 where none may.
-ML_INLINE unsigned hiddenOf(const DeviceLight& light) { return (light.pad >> LIGHT_HIDDEN_SHIFT) & 7u; }
+ML_INLINE unsigned hiddenOf(const DeviceLight& light) { return (light.pad >> LIGHT_HIDDEN_SHIFT) & 15u; }
 ML_INLINE unsigned visibleLobes(unsigned only, unsigned hidden) {
     const bool diffuse = !(hidden & HIDDEN_FROM_DIFFUSE), glossy = !(hidden & HIDDEN_FROM_REFLECTED);
     if (!diffuse && !glossy) return 3u;
@@ -1967,7 +1967,8 @@ ML_INLINE unsigned visibleLobes(unsigned only, unsigned hidden) {
 ML_INLINE float3 seenBy(unsigned hidden, bool sharp, unsigned seen, float3 glossyShare) {
     if (!hidden) return make_float3(1.0f, 1.0f, 1.0f);
     if (sharp) {
-        const unsigned kind = seen == SEEN_REFLECTED ? HIDDEN_FROM_REFLECTED : seen == SEEN_THROUGH ? HIDDEN_FROM_THROUGH : HIDDEN_FROM_DIFFUSE;
+        // A sharp reflection is a mirror's (visible_mirror_reflection), apart from a glossy one.
+        const unsigned kind = seen == SEEN_REFLECTED ? HIDDEN_FROM_MIRROR : seen == SEEN_THROUGH ? HIDDEN_FROM_THROUGH : HIDDEN_FROM_DIFFUSE;
         const float open = (hidden & kind) ? 0.0f : 1.0f;
         return make_float3(open, open, open);
     }
@@ -4434,6 +4435,10 @@ ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMes
                     const float covered = fabsf(du.x * dv.y - du.y * dv.x) * fabsf(layer.scale[0] * layer.scale[1]);
                     if (area > 0.0f) across = footprint * sqrtf(covered / area);
                 }
+                // What the camera's ray reads the image at, noted for the Texture Manager's On demand: the texels across
+                // the picture its footprint asks for here.
+                if (across > 0.0f && layer.demand && params.textureDemand && layer.demand <= params.demandSlots)
+                    atomicMax(reinterpret_cast<unsigned*>(params.textureDemand) + (layer.demand - 1), unsigned(fminf(ceilf(1.0f / across), 65535.0f)));
                 // Images are stored top row first; texture v runs upwards.
                 const float4 texel = sampleImage(texture, tu, 1.0f - tv, across);
                 value = (layer.flags & LAYER_ALPHA_ONLY) ? vec(texel.w) : make_float3(texel.x, texel.y, texel.z);

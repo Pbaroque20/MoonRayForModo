@@ -65,5 +65,47 @@ class TextureManager(unittest.TestCase):
         self.assertIn('moonray.page moonlightipr_textures', (kit / 'render_settings.cfg').read_text(encoding='utf-8'))
 
 
+class OnDemand(unittest.TestCase):
+    def setUp(self):
+        mt.DEMANDED.clear()
+        mt.slots_reset()
+        mt.LAST.update(settings={'texture_sizes': {'C:/maps/skin.<UDIM>.exr': 'demand', 'C:/maps/hero.png': 'demand'},
+                                 'texture_default': 1024}, width=1600, side=1024)
+
+    def test_offered(self):
+        self.assertIn(mt.DEMAND, [v for v, _ in mt.SIZES])
+        self.assertIn(mt.DEMAND, [v for v, _ in mt.DEFAULTS])
+
+    def test_sized_to_what_the_camera_reads(self):
+        self.assertEqual(mt.demand_side('C:/maps/hero.png', 1024), 1024)
+        mt.DEMANDED['C:/maps/hero.png'] = 1500
+        self.assertEqual(mt.demand_side('C:/maps/hero.png', 1024), 2048)
+        mt.DEMANDED['C:/maps/hero.png'] = 100000
+        self.assertEqual(mt.demand_side('C:/maps/hero.png', 1024), mt.DEMAND_MOST)
+
+    def test_slots_and_growth(self):
+        mt.note_slot(0, 'C:/maps/hero.png', count=2)
+        mt.note_slot(1, 'C:/maps/wood.png', count=2)
+        mt.note_slot(None, path='C:/maps/skin.1001.exr', run=0)
+        # Images first (2 of them), then the UDIM run starting at 0 in the tile list.
+        self.assertTrue(mt.take_demand([3000, 0, 900]))           # hero grows past 1024
+        self.assertEqual(mt.DEMANDED['C:/maps/hero.png'], 3000)
+        self.assertFalse(mt.take_demand([2000, 5000, 0]))         # hero no larger; wood is not On demand
+        self.assertEqual(mt.DEMANDED['C:/maps/hero.png'], 3000)   # only ever larger
+        self.assertTrue(mt.take_demand([0, 0, 4000]))             # the UDIM set grows
+        side = mt.chooser(mt.LAST['settings'], 1600, 1024)
+        self.assertEqual((side('C:/maps/hero.png'), side('C:/maps/skin.1003.exr'), side('C:/maps/wood.png')), (4096, 4096, 1024))
+
+    def test_the_path_through_kernel_renderer_session_and_kit(self):
+        text = lambda p: (ROOT / p).read_text(encoding='utf-8')
+        self.assertIn('atomicMax(reinterpret_cast<unsigned*>(params.textureDemand)', text('moonlightipr/src/device/kernel.cu'))
+        self.assertIn('unsigned demand;', text('moonlightipr/src/device/shared.h'))
+        self.assertIn('std::vector<uint32_t> Renderer::textureDemand() const', text('moonlightipr/src/renderer.cpp'))
+        self.assertIn('@@MODO_SESSION DEMAND', text('moonlightipr/session/moonlightipr_session.cpp'))
+        self.assertIn('layer.demand = uint32_t(', text('moonlightipr/session/scene_loader.cpp'))
+        self.assertIn("parts[1] == 'DEMAND'", text('kit/MoonRayForModo/python/moonray_modo/moonlightipr_session.py'))
+        self.assertIn('note_slot(index, source)', text('kit/MoonRayForModo/python/moonray_modo/moonlightipr_materials.py'))
+
+
 if __name__ == '__main__':
     unittest.main()

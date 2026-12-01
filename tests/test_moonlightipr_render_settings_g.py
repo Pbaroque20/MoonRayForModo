@@ -66,8 +66,12 @@ class FormG(unittest.TestCase):
 
     def test_pixel_aspect(self):
         plain, tall = packed(scene()), packed(scene({'pixel_aspect': 1.5}))
-        # The field of view's height over the pixel aspect ratio, as MoonRay's window.
-        self.assertAlmostEqual(math.tan(math.radians(tall['fov']) / 2) * 1.5, math.tan(math.radians(plain['fov']) / 2), places=5)
+        # The window's height over the pixel aspect ratio, as MoonRay's, its width kept: the field of view as before and
+        # the ratio beside it for the session (Renderer cameraFrame); dividing the field of view zoomed both ways.
+        self.assertAlmostEqual(tall['fov'], plain['fov'], places=5)
+        self.assertEqual(tall['projection'][0], 0)
+        self.assertAlmostEqual(tall['projection'][2], 1.5)
+        self.assertEqual(plain['projection'][2], 0.0)
         ortho = packed(scene({'projection': 'ortho', 'ortho_width': 4.0, 'pixel_aspect': 1.5}))
         self.assertEqual(ortho['projection'][0], 3)
         self.assertAlmostEqual(ortho['projection'][2], 1.5)

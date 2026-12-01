@@ -235,6 +235,9 @@ struct Layer {
     // the channel whose value looks it up. With the UDIM flag, texture is instead where this
     // row's run starts in the tile list given to setMaterials: a count, then that many textures
     // for tiles 1001 onwards, -1 where a tile is missing.
+    // 1 + the slot what the camera reads its image at is noted in (Renderer::textureDemand), in the scene's own numbering
+    // (an image's index among the scene's, then a UDIM run after them); 0 for none.
+    uint32_t demand = 0;
 };
 
 // Buffers are copied; they need not outlive the call.
@@ -537,6 +540,10 @@ public:
     // max_mirror_depth).
     void setMaxDepth(uint32_t bounces, uint32_t diffuseBounces = 2, uint32_t glossyBounces = 2, uint32_t volumeBounces = 1, bool presenceShadows = true,
                      uint32_t mirrorBounces = 4);
+    // What the camera's rays read each image at, as rendered so far: the most texels across each image (by its index),
+    // then each UDIM set (by its run in the tile list), that a ray's footprint asked for; 0 where none read it. For the
+    // Texture Manager's On demand.
+    std::vector<uint32_t> textureDemand() const;
     // The frame's noise (RenderSettings).
     void setRenderSettings(const RenderSettings& settings);
 

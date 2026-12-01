@@ -520,7 +520,7 @@ def lights(scene, warnings, environment=0.0, compiler=None, closing=None, named=
             # sees is seen as it shines.
             seen = light.get('disc')
             shown = working_color(finite(seen['radiance'])) + [float(seen['angle'])] if seen else [c * scale for c in color] + [angle]
-            distant.append(unit(matrix[8:11]) + [c * scale for c in color] + [angle, (1 if seen or light.get('camera_visible') else 0) | (int(light.get('hidden_from', 0)) & 7) << 2]
+            distant.append(unit(matrix[8:11]) + [c * scale for c in color] + [angle, (1 if seen or light.get('camera_visible') else 0) | (int(light.get('hidden_from', 0)) & 15) << 2]
                            + unit(matrix[0:3]) + unit(matrix[4:7]) + [texture] + shown + picture_transform(light if texture >= 0 else {}))
             if closing is not None:
                 closing.setdefault('distant', []).append(unit(ending[8:11]) + unit(ending[0:3]) + unit(ending[4:7]))
@@ -557,8 +557,8 @@ def lights(scene, warnings, environment=0.0, compiler=None, closing=None, named=
         if named is not None:
             named.setdefault('local', []).append(light.get('identity', str(index)))
         # Seen by the camera where it stands, as MoonRay shows a light whose Visible in Camera is on (a portal never).
-        # Bit 1: the camera sees it; bits 3 to 5: the kinds of rays it is hidden from (entities.hidden_bits).
-        seen = (1 if light.get('camera_visible') and kind != 'PortalLight' else 0) | (int(light.get('hidden_from', 0)) & 7) << 2
+        # Bit 1: the camera sees it; bits 3 to 6: the kinds of rays it is hidden from (entities.hidden_bits).
+        seen = (1 if light.get('camera_visible') and kind != 'PortalLight' else 0) | (int(light.get('hidden_from', 0)) & 15) << 2
         local.append(struct.pack('<I20fiI', LOCAL_LIGHTS[kind], *(matrix[12:15] + unit(matrix[0:3]) + unit(matrix[4:7])
             + [-v for v in unit(matrix[8:11])] + [width, height, radius] + [c * normalization for c in color]
             + [cone, max(0.0, cone - 2 * float(light.get('soft_edge', 0)))]), texture, seen)
@@ -609,7 +609,7 @@ def emitter(mesh, settings, warnings):
     # Mesh Light's shape has no such control and goes by light_seen.
     from .lighting import mesh_camera
     shown, surface = mesh_camera(settings) if 'mesh_camera_mode' in settings else (settings.get('light_seen', True), True)
-    seen = (1 if shown else 0) | (2 if settings.get('light_alone') or not (shown or surface) else 0) | (int(settings.get('light_hidden', 0)) & 7) << 2
+    seen = (1 if shown else 0) | (2 if settings.get('light_alone') or not (shown or surface) else 0) | (int(settings.get('light_hidden', 0)) & 15) << 2
     return (struct.pack('<I20fiI', MESH_LIGHT, *([0.0] * 12 + [1.0, 1.0, 1.0] + [c / (math.pi * cached[1]) for c in color] + [0.0, 0.0]), -1, seen)
             + struct.pack('<11fI', *picture_transform({})) + struct.pack('<I', 0) + cached[0])
 
@@ -1493,11 +1493,17 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         camera = dict(camera, **{key: slid(camera[key]) for key in ('matrix', 'matrix_close') if camera.get(key)})
     elif any(camera.get('film_offset', [0, 0])):
         warnings.append('MoonLightIPR ignores the film offset of a fisheye or spherical camera.')
-    tall = pixel_aspect if projection == 'persp' else 1.0
+    if projection == 'persp' and pixel_aspect != 1.0:
+        # The pixel aspect ratio shortens the window alone, as wide as before (MoonRay's PerspectiveCamera divides its
+        # window's height by it): the session's camera takes it beside its field of view (Renderer cameraFrame,
+        # projectionValues[1], as an orthographic camera's). Dividing the field of view by it narrowed the picture both
+        # ways, a zoom (soak cameras, 2026-12-01, frame p_off_pixel_aspect).
+        camera = dict(camera, projection_values=[0.0, pixel_aspect, 0.0, 0.0])
+    tall = 1.0
 
     def placed(matrix, focal):
         """Eye, target, up and vertical field of view. The camera looks down its local -Z axis;
-        MoonRay's field of view is horizontal, and its height is less by the pixel aspect ratio."""
+        MoonRay's field of view is horizontal (the pixel aspect ratio is the session's, above)."""
         matrix = finite(matrix)
         eye = matrix[12:15]
         return (eye + [e - z for e, z in zip(eye, unit(matrix[8:11]))] + unit(matrix[4:7])

@@ -136,15 +136,16 @@ class TextureManager(QtWidgets.QDialog):
             box.setCurrentIndex(max(0, box.findData(value)))
             del blocker
 
-    def _side(self, choice):
+    def _side(self, choice, key=None):
         if choice == mt.DEFAULT:
             choice = self.default
-        return mt.resolve(choice, self.preview_width, mt.FIT_LEAST)
+        # On demand: as large as the camera has read it so far this session (1024 until it has).
+        return mt.resolve(choice, self.preview_width, mt.FIT_LEAST, key)
 
     def _refresh(self):
         total = 0
         for i, row in enumerate(self.rows):
-            side = self._side(self.choices[i].currentData())
+            side = self._side(self.choices[i].currentData(), row['key'])
             size = row['size']
             given = 'full size' if side == 0 else '%d' % side
             if size and side and max(size[:2]) <= side:

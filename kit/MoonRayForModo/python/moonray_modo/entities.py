@@ -1780,8 +1780,6 @@ def camera_view(camera, entity, matrix, note):
     if name == 'DomeMaster3DCamera':
         # Its rays are a spherical camera's (DomeMaster3DCamera.cc): across and up the picture by its two fields of
         # view, about the middle. A flipped ray is the same picture mirrored.
-        if value(entity, 'zenith_mode'):
-            return None
         across = math.radians(float(value(entity, 'FOV_horizontal_angle'))) * (-1.0 if value(entity, 'flip_ray_x') else 1.0)
         up = math.radians(float(value(entity, 'FOV_vertical_angle'))) * (-1.0 if value(entity, 'flip_ray_y') else 1.0)
         eye = int(value(entity, 'stereo_view') or 0)
@@ -1795,12 +1793,32 @@ def camera_view(camera, entity, matrix, note):
             if entity['parameters'].get('interocular_distance_map_file_name'):
                 note('its interocular distance map')
         view.update(projection='spherical', projection_values=[up, -up / 2, across, -across / 2])
+        if value(entity, 'zenith_mode'):
+            # Zenith mode (DomeMaster3DCamera::createDirection): the dome looks up its own up axis. Its ray for a place
+            # is the other mode's (x, y, z) as (x, z, -y) in the camera's space: the same picture through axes turned a
+            # quarter about the right one, up becoming the back, the back down.
+            view = turned(view, lambda right, up, back: (right, [-v for v in back], up))
         return view
     lens = camera_projection(entity)
     if lens is None:
         return None
+    if lens.pop('inside_out', False):
+        # Inside Out (SphericalCamera::createRayImpl) at no offset radius: each ray the other way, from the middle.
+        # -d is d through axes turned half about the up axis (right and back reversed) with the latitude reversed.
+        lens['projection_values'] = [-lens['projection_values'][0], -lens['projection_values'][1]] + lens['projection_values'][2:]
+        view = turned(view, lambda right, up, back: ([-v for v in right], up, [-v for v in back]))
     view.update(lens)
     return view
+
+
+def turned(view, axes):
+    """The view with its camera's axes as axes(right, up, back) gives them (rows 0-2 of each matrix), its place kept."""
+    def turn(matrix):
+        matrix = [float(v) for v in matrix]
+        right, up, back = axes(matrix[0:3], matrix[4:7], matrix[8:11])
+        matrix[0:3], matrix[4:7], matrix[8:11] = list(right), list(up), list(back)
+        return matrix
+    return dict(view, **{key: turn(view[key]) for key in ('matrix', 'matrix_close') if view.get(key)})
 
 
 def camera_projection(entity):
@@ -1816,7 +1834,10 @@ def camera_projection(entity):
         low, high = math.radians(float(value(entity, 'min_latitude'))), math.radians(float(value(entity, 'max_latitude')))
         middle = (low + high) / 2 + math.radians(float(value(entity, 'latitude_zoom_offset')))
         latitude = [zoom * (high - low), middle + (low - middle) * zoom]
-        if bool(value(entity, 'inside_out')) or float(value(entity, 'offset_radius') or 0):
+        # Inside Out turns each ray about (camera_view); its offset radius, which MoonRay reads with Inside Out alone,
+        # starts each ray off the middle, which MoonLightIPR's camera cannot.
+        inside_out = bool(value(entity, 'inside_out'))
+        if inside_out and float(value(entity, 'offset_radius') or 0):
             return None
         if [float(value(entity, key)) for key in ('min_latitude', 'max_latitude', 'min_longitude', 'max_longitude')] == [-90.0, 90.0, -180.0, 180.0]:
             # MoonRay keeps its earlier convention for the whole sphere: the view axis is in the
@@ -1825,7 +1846,8 @@ def camera_projection(entity):
         else:
             low, high = math.radians(float(value(entity, 'min_longitude'))), math.radians(float(value(entity, 'max_longitude')))
         middle = (low + high) / 2 + math.radians(float(value(entity, 'longitude_zoom_offset')))
-        return {'projection': 'spherical', 'projection_values': latitude + [zoom * (high - low), middle + (low - middle) * zoom]}
+        return {'projection': 'spherical', 'projection_values': latitude + [zoom * (high - low), middle + (low - middle) * zoom],
+                **({'inside_out': True} if inside_out else {})}
     return None
 
 
@@ -1887,26 +1909,37 @@ LOBE_PAIRS = (('indirect', ('diffuse_reflection', 'diffuse_transmission')),
 
 
 def lobes_seen(entity, label, warnings):
-    """A MoonRay light's six lobe switches (visible_diffuse_*, visible_glossy_*, visible_mirror_*) by the three kinds of rays
-    MoonLightIPR tells apart: diffuse light (diffuse reflection and transmission), reflections (glossy and mirror) and
-    refractions (glossy and mirror). {'indirect', 'reflection', 'refraction': seen}; a pair set differently is seen by
-    that kind, with a notice. A class without the switches is seen by all."""
+    """A MoonRay light's six lobe switches (visible_diffuse_*, visible_glossy_*, visible_mirror_*) by the kinds of rays
+    MoonLightIPR tells apart: diffuse light ('indirect'), glossy reflections ('glossy'), mirror reflections ('mirror') and
+    refractions ('refraction', glossy and mirror alike); 'reflection' is glossy or mirror, for an environment's reflected
+    map. Diffuse light follows Visible Diffuse Reflection (Visible Diffuse Transmission, which only see-through diffuse
+    surfaces use, goes with it, with a notice where it differs); a refraction pair set differently is seen, with a notice.
+    Each reflection switch was paired with the other before, so Visible Glossy Reflection or Visible Mirror Reflection
+    off alone, and Visible Diffuse Reflection off alone, changed nothing (soak lights, 2026-12-01). A class without the
+    switches is seen by all."""
     attributes = catalog()[entity['class']]['attributes']
-    shown = {}
-    for kind, (first, second) in LOBE_PAIRS:
-        pair = [bool(value(entity, 'visible_' + lobe)) if 'visible_' + lobe in attributes else True for lobe in (first, second)]
-        shown[kind] = any(pair)
-        if pair[0] != pair[1]:
-            warnings.append('MoonLightIPR shows %s to %s and %s rays alike: Visible %s and Visible %s differ, so both see it.'
+    seen = {lobe: bool(value(entity, 'visible_' + lobe)) if 'visible_' + lobe in attributes else True
+            for _, pair in LOBE_PAIRS for lobe in pair}
+
+    def differ(first, second, how):
+        if seen[first] != seen[second]:
+            warnings.append('MoonLightIPR shows %s to %s and %s rays alike: Visible %s and Visible %s differ, so %s.'
                             % (label, first.replace('_', ' '), second.replace('_', ' '),
-                               first.replace('_', ' ').title(), second.replace('_', ' ').title()))
-    return shown
+                               first.replace('_', ' ').title(), second.replace('_', ' ').title(), how))
+    differ('diffuse_reflection', 'diffuse_transmission', 'both follow Visible Diffuse Reflection')
+    differ('glossy_transmission', 'mirror_transmission', 'both see it')
+    return {'indirect': seen['diffuse_reflection'], 'glossy': seen['glossy_reflection'], 'mirror': seen['mirror_reflection'],
+            'reflection': seen['glossy_reflection'] or seen['mirror_reflection'],
+            'refraction': seen['glossy_transmission'] or seen['mirror_transmission']}
 
 
 def hidden_bits(shown):
     """The engine's bits for the kinds of rays a light is hidden from (shared.h HIDDEN_FROM_*): 1 diffuse light,
-    2 reflections, 4 refractions."""
-    return sum(bit for kind, bit in (('indirect', 1), ('reflection', 2), ('refraction', 4)) if not shown.get(kind, True))
+    2 glossy reflections, 4 refractions, 8 mirror reflections. Where the glossy and mirror switches are not told apart,
+    'reflection' stands for both."""
+    glossy, mirror = shown.get('glossy', shown.get('reflection', True)), shown.get('mirror', shown.get('reflection', True))
+    return ((0 if shown.get('indirect', True) else 1) | (0 if glossy else 2) | (0 if shown.get('refraction', True) else 4)
+            | (0 if mirror else 8))
 
 
 def preview(scene, warnings):
