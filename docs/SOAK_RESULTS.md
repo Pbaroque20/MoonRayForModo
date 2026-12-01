@@ -101,9 +101,9 @@ frames hit the 15-minute limit: the suite wrote 256 samples a pixel where every 
 | MoonRay's roughness material AOV has two channels | MoonRay | Expected (a Vec2f): judge fixed (e751912c) |
 | MoonLightIPR's AOVs compared with MoonRay's | MoonLightIPR | Not to be compared (its own set): judge fixed (60b81993) |
 | MoonLightIPR rejected the scene | MoonLightIPR | The kit's scene form 'g' against an older build: rebuilt in round 4 |
-| XPU2's frame fell back to MoonRay, which then could not find its scene classes | XPU2 | Open |
-| Object ID AOV not the Cryptomatte matte's (12 cells) | MoonRay | Open |
-| Wireframe AOV up to 1.6 | MoonRay | Open: overlapping lines or filtering, to check |
+| XPU2's frame fell back to MoonRay, which then could not find its scene classes | XPU2 | Harness: XPU2 was started with RDL2_DSO_PATH, which the kit never gives it; judge fixed (c6291bc2), round 5 re-judges |
+| Object ID AOV not the Cryptomatte matte's (12 cells) | MoonRay | Fixed (2f2d087c): the IDs were averaged over each pixel's samples, which moved their bits (0x2d23d54 for 0x2d23d55, one by an exponent); the output now keeps the closest sample (math_filter closest), which XPU2 reads too. Round 5's outputs capture has it |
+| Wireframe AOV up to 1.6 | MoonRay | Only the dissolve cell: MoonRay adds the wireframe of what is seen through a dissolved surface. Upstream behaviour; decision backlog item 4 |
 
 ### Wiring test (Render Settings, 2026-12-01)
 

@@ -16,6 +16,14 @@ inherits them.
 - Keep or remove `XPU2_SESSION_RHEA_SPARSE` as you intended it.
 - Until then my Rhea measurements force the default path themselves.
 
+### 4. MoonRay's Wireframe output adds up through dissolved surfaces (2026-12-01)
+On a surface with Dissolve (presence below 1), MoonRay's Wireframe output adds the edges of what is seen through it to
+its own: the soak's dissolve cell (Dissolve 60%) reads up to 1.6 where a wireframe is 0 to 1. Everything else stays
+within 0 to 1. It is upstream MoonRay's way (pbr/core/Aov.cc, the wireframe taken at each hit), not the kit's.
+- **Option A (recommended):** a Source Override (on by default, as the other MoonRay fixes) that keeps the wireframe at
+  the most of its hits, so it stays 0 to 1; XPU2 to match.
+- **Option B:** leave it as MoonRay has it; the soak then expects it on dissolved cells.
+
 ### 3. Exported scenes point into the texture cache (2026-12-01)
 A scene written by Export as MoonRay Scene (and every soak capture) names its textures in the kit's cache
 (`%LOCALAPPDATA%\MoonRayForModo\Textures\<hash>.tx`). After the cache is cleared (Clear Cache in the Cache folder
