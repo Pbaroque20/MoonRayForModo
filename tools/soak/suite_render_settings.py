@@ -19,8 +19,8 @@ host.snapshot, scene_setup.configure, the scene's Pixel Samples and Uniform Fill
 preview's render.py gives a snapshot (_xpu2 on, so XPU2's sampling generations are written; the newer pixel filters).
 
 Settings that cannot change this scene's picture or time as judge.py renders it are in SKIP, with the reason; the
-report lists them (report.json 'skipped'). A case only some engine reads carries meta 'engines' (judge.py does not read
-it yet: see the suite's notes)."""
+report lists them (report.json 'skipped'). A case only some engine reads carries meta 'engines' (judge.py renders and judges
+it in those alone)."""
 import os
 import pathlib
 import sys
@@ -55,6 +55,18 @@ CELLS = [
 MOONRAY = ('moonray',)
 XPU2 = ('xpu2',)
 MLIPR = ('moonlightipr',)
+# MoonRay render settings MoonLightIPR does not read, by decision (it keeps its own simple controls): a case of these alone
+# is judged in MoonRay and XPU2 (the wiring test's "only moonray, xpu2", test-results/soak/trace/render_settings.json).
+MOONRAY_ONLY = {
+    'light_sampling_mode', 'light_sampling_quality', 'light_samples', 'bsdf_samples', 'bssrdf_samples',
+    'max_presence_depth', 'shadow_terminator_fix', 'sample_clamping_depth', 'russian_roulette_threshold', 'pixel_filter',
+    'pixel_filter_width', 'texture_blur', 'transparency_threshold', 'presence_threshold', 'presence_quality',
+    'enable_subsurface_scattering', 'enable_shadowing', 'lights_visible_in_camera', 'enable_max_geometry_resolution'}
+# What the read keys need beside them in a case (a clamp's depth needs a clamp value, which MoonLightIPR reads).
+MOONRAY_ONLY_BESIDE = {'sample_clamping_value', 'surface', 'displacement_tessellation', 'max_geometry_resolution'}
+# Cells that go black on a case in every engine judged, as MoonRay has it: Subsurface off leaves a subsurface-only
+# material nothing (upstream PathIntegratorSubsurface.cc returns black when enable_subsurface_scattering is off).
+MAY_GO_BLACK = {'subsurface_off'}
 CASES = [
     # XPU Sampling: MoonRay's (XPU2 samples by its generations, MoonLightIPR by judge.py's --samples).
     ('samples_2', {'samples': 2}, None, 'differs', MOONRAY),
@@ -309,9 +321,14 @@ def plan(g):
         if unknown:
             g.report['errors'].append('case %s: no such setting %s' % (name, unknown))
             continue
+        if engines is None and any(k in MOONRAY_ONLY for k in settings) and all(
+                k in MOONRAY_ONLY or k in MOONRAY_ONLY_BESIDE for k in settings):
+            engines = ('moonray', 'xpu2')
         numbered[name] = frame
-        g.frame_case(frame, name, against=numbered.get(against, 1), judge=judge,
-                     meta={'settings': settings, 'engines': list(engines) if engines else None})
+        meta = {'settings': settings, 'engines': list(engines) if engines else None}
+        if name in MAY_GO_BLACK:
+            meta['may_go_black'] = True
+        g.frame_case(frame, name, against=numbered.get(against, 1), judge=judge, meta=meta)
         for key, value in settings.items():
             values.setdefault(key, {})[frame] = value
         frame += 1

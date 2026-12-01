@@ -477,7 +477,18 @@ def main(argv=None):
                             notes.append({'where': '%s %s %s' % (after['name'], path, engine), 'change': round(d, 4)})
                             if not responds(x, y):
                                 fail('%s %s %s' % (after['name'], path, engine), 'redundant: %.1f%% change from %s' % (100 * d, before['meta'].get('value')))
-        # Whole-picture frames against the frame they name.
+        # Whole-picture frames against the frame they name. A 'same' frame may differ by the engine's own frame-to-frame
+        # noise (each frame its own seed): the median change of its 'differs' frames, most of which change little.
+        floor = {}
+        for f, spec in frames.items():
+            if spec.get('against') is None or spec.get('judge', 'differs') != 'differs':
+                continue
+            for path in paths:
+                for engine in engines:
+                    x, y = images.get((f, path, engine)), images.get((int(spec['against']), path, engine))
+                    if x and y:
+                        floor.setdefault(engine, []).append(change(crop_tiles(x, None), crop_tiles(y, None)))
+        floor = {e: sorted(v)[len(v) // 2] for e, v in floor.items() if v}
         for f, spec in frames.items():
             against = spec.get('against')
             if against is None:
@@ -503,8 +514,8 @@ def main(argv=None):
                             fail(where, 'redundant: %.1f%% picture change and %+.0f%% time against frame %s: %s' % (100 * d, 100 * dt, against, why))
                         else:
                             notes.append({'where': where, 'redundant': 'too small for the grid to show, MoonRay alike'})
-                    elif judge == 'same' and d > SAME:
-                        fail(where, 'should match frame %s: %.1f%% change' % (against, 100 * d))
+                    elif judge == 'same' and d > max(SAME, 1.5 * floor.get(engine, 0)):
+                        fail(where, 'should match frame %s: %.1f%% change (noise %.1f%%)' % (against, 100 * d, 100 * floor.get(engine, 0)))
                     elif judge == 'faster' and dt > -TIME:
                         fail(where, 'not faster than frame %s: %+.0f%%' % (against, 100 * dt))
                     elif judge == 'slower' and dt < TIME:

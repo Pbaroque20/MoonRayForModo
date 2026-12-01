@@ -17,7 +17,7 @@ branch, committed locally; none are pushed or packaged yet.
 | geometry | many | 2026-12-01 | 34 failures | Displacement Tessellation fixed; VDB, mesh instance, Alembic cells fixed in the suite, recapture running; hair, curve, subdivision, smoothing cells too small to show |
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
 | materials | 215 | 2026-12-01 | 150 failures | 8 procedurals black in every engine (Modo check needed); MoonLightIPR Specular Amount layers (fixed); converted roughness map brighter; weak cells strengthened. Capture hit its 60 min cap (frames 3-4 not converted) |
-| render_settings | — | 2026-11-30 | 61 failures | Mostly MoonLightIPR ignoring settings (fixes written, not built) |
+| render_settings | 12 | 2026-12-01 | 36 failures | MoonRay Camera Background black (fixed, override); MoonRay-only settings no longer judged in MoonLightIPR; see round 5 below |
 | source_overrides | 23 | 2026-11-30 (new builds) | 7 failures | Thin glass, glass alpha, hard edges now pass; XPU2 opaque alpha and Bump node, 8-bit textures open |
 | lights | 91 | 2026-11-30 | 51 failures | MoonRay NaN with cookie filters and IES; see below |
 | outputs | — | 2026-11-30 | 40 failures | Now 16 samples a pixel (was 256); MoonLightIPR AOVs judged for themselves; re-judge running |
@@ -61,7 +61,7 @@ staged in personal-kit.
 | Reflection, subsurface and bump rotation cells show no change | all | Soak cells (2026-12-01): all three engines agree. Reflection Amount alone does nothing under Match Specular (Modo's default; the kit warns when it is off); subsurface at 5 mm and bumps at 0.02 are below the threshold. The cells now use specular 0.6, 5 cm and 0.08 |
 | Hair count, curve width, mesh instance show no change; VDB cell fails in the probe | all | Not yet checked |
 | Alembic cell had no file | all | Mesher.abc (fluid, 2.8 to 7.96 s) given: the cell now shows a named file on a frame inside its samples (5 s), fitted to the cell. Runs with the geometry recapture (MOONRAY_SOAK_ABC) |
-| XPU2: one RDLA error and a black subsurface cell (render_settings) | XPU2 | Not yet checked |
+| XPU2: one RDLA error and a black subsurface cell (render_settings) | XPU2 | Black subsurface: Subsurface off, as MoonRay (round 5). The RDLA error did not come back in round 5 |
 | MoonLightIPR differs from MoonRay on nested and rough glass, fur length, ocean plane | MoonLightIPR | After its settings fixes are built |
 
 ### Lights (judged 2026-11-30, 17 frames, 51 failures)
@@ -104,6 +104,18 @@ frames hit the 15-minute limit: the suite wrote 256 samples a pixel where every 
 | XPU2's frame fell back to MoonRay, which then could not find its scene classes | XPU2 | Harness: XPU2 was started with RDL2_DSO_PATH, which the kit never gives it; judge fixed (c6291bc2), round 5 re-judges |
 | Object ID AOV not the Cryptomatte matte's (12 cells) | MoonRay | Fixed (2f2d087c): the IDs were averaged over each pixel's samples, which moved their bits (0x2d23d54 for 0x2d23d55, one by an exponent); the output now keeps the closest sample (math_filter closest), which XPU2 reads too. Round 5's outputs capture has it |
 | Wireframe AOV up to 1.6 | MoonRay | Only the dissolve cell: MoonRay adds the wireframe of what is seen through a dissolved surface. Upstream behaviour; decision backlog item 4 |
+
+### Render settings, round 5 (judged 2026-12-01, 91 frames, 36 failures; was 61)
+
+| Finding | Engines | State |
+|---|---|---|
+| Camera Background Color and Image rendered black (frames background_red, _blue, _bright, _image: the gaps between the tiles black, and the dissolve cell 1.6-3.6x darker than XPU2's) | MoonRay | Fixed as a Source Override, uncommitted: "Camera Background seen in MoonRay" (`MOONRAY_MODO_CAMERA_ONLY_LIGHTS`, on by default; tools/port_camera_only_lights.py, tests/test_camera_only_lights.py). The kit's background is an EnvLight seen by the camera and lighting nothing; MoonRay tests what a camera ray sees of a light against the light's other visibility switches (LightUtil.cc isLightActive), so it was never seen. XPU2 and MoonLightIPR were right. Built, checked and judged again in round 9 |
+| MoonLightIPR judged on MoonRay render settings it does not read by decision (shadows off, subsurface off, clamp from bounce, texture blur: 17 failures) | MoonLightIPR | Suite: a case of MoonRay-only settings (the wiring test's "only moonray, xpu2") is judged in MoonRay and XPU2 alone |
+| The subsurface cell black with Subsurface off | MoonRay, XPU2 | Expected: MoonRay returns no light from a subsurface-only material when subsurface is off (PathIntegratorSubsurface.cc); the case may go black now |
+| EXR compression, multipart and evaluated geometry frames 1.0-2.3% off frame 1 | MoonRay, XPU2 | Each frame's own noise (its own seed): a 'same' frame may now differ by 1.5x the engine's median frame-to-frame change |
+| XPU2 shows no change for Mirror / Refraction 8 and Texture Blur 0.2 (MoonRay 2-4%) | XPU2 | Not yet checked |
+| MoonLightIPR at Total 0 and Mirror / Refraction 0: the glass ball lit (1.42x), and the glass cell dark (0.05x) where MoonRay and XPU2 still show the background through the glass tile | MoonLightIPR | Not yet checked: MoonRay sees the environment through one smooth glass surface even with no mirror bounces left |
+| MoonLightIPR does not show the sun seen through glass (Environment off: a few pixels of 1600-2800 in MoonRay and XPU2, under 1.5 in MoonLightIPR) | MoonLightIPR | Not yet checked; hidden under the environment otherwise |
 
 ### Wiring test (Render Settings, 2026-12-01)
 
