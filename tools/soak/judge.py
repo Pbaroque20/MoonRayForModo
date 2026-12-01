@@ -406,7 +406,7 @@ def main(argv=None):
                         if off and on:
                             d = change(off, on)
                             notes.append({'where': where, 'change': round(d, 4)})
-                            if d > SAME:
+                            if d > c['meta'].get('same_within', SAME):
                                 fail(where, 'should not change: %.1f%% change from frame 1 to frame 2' % (100 * d))
                     if c['check'] == 'alpha_toggle':
                         x, y = alphas.get((1, path, engine)), alphas.get((2, path, engine))

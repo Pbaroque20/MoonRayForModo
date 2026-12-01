@@ -419,6 +419,9 @@ def build(g, clips):
 
     # 8-bit textures kept 8-bit: the same picture either way (check 'same').
     c = cell(g, 'eight_bit_textures', 'EIGHT_BIT_TEXTURES (kit side)', check='same', expect='unchanged')
+    # MoonRay turns an 8-bit image linear by a power of 2.2, not the exact sRGB curve: its darker squares come out a
+    # little different (the preference's tooltip says so), 1.5% over the cell in MoonRay and XPU2 (2026-12-01).
+    c.meta['same_within'] = 0.03
     channels(c.material, {}, c.errors)
     try:
         add_layer(g, c, c.material, {'image': 'checker', 'effect': 'diffColor'}, clips)
