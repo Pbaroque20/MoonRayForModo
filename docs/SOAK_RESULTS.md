@@ -82,6 +82,26 @@ frames hit the 15-minute limit: the suite wrote 256 samples a pixel where every 
 | Bump node in MoonShine graphs ignored (0.4%) | XPU2 | Open |
 | 8-bit textures: MoonRay's picture changes 1.6% where it should not; XPU2 1.16x MoonRay on that cell | MoonRay, XPU2 | Open |
 
+### Geometry recapture (2026-12-01)
+
+| Finding | Engines | State |
+|---|---|---|
+| Curves and hair made from line meshes vanished with Surface: Modo evaluated geometry (the render cache has no line polygons, and the kit's own curve reading was skipped in that mode) | all | Fixed (d453688d); probe `tools/probe_cl_line_curves.py`. The soak's curve and hair cells rendered empty because of it |
+| VDB shape, mesh instance and Alembic (Mesher.abc) cells | all | Pass now (the suite's item moves and runtime fixed) |
+| A keyed material Smoothing Angle is not followed with Modo evaluated geometry: Modo's render cache keeps the angle it had, while a set (unkeyed) angle is followed | Modo | Modo's own behaviour, recorded; an animated smoothing angle is rare. Probe `tools/probe_cl_smoothing_angle.py` |
+| Subdivision level, hair count, curve width cells change little | all | Cells too small to show it (and hair cells were empty, above); to look at again after the recapture |
+
+### Outputs (2026-12-01)
+
+| Finding | Engines | State |
+|---|---|---|
+| MoonRay's roughness material AOV has two channels | MoonRay | Expected (a Vec2f): judge fixed (e751912c) |
+| MoonLightIPR's AOVs compared with MoonRay's | MoonLightIPR | Not to be compared (its own set): judge fixed (60b81993) |
+| MoonLightIPR rejected the scene | MoonLightIPR | The kit's scene form 'g' against an older build: rebuilt in round 4 |
+| XPU2's frame fell back to MoonRay, which then could not find its scene classes | XPU2 | Open |
+| Object ID AOV not the Cryptomatte matte's (12 cells) | MoonRay | Open |
+| Wireframe AOV up to 1.6 | MoonRay | Open: overlapping lines or filtering, to check |
+
 ### Wiring test (Render Settings, 2026-12-01)
 
 Every Render Settings control is changed as the control changes it (`scene_settings.put`) and traced to MoonRay's scene
