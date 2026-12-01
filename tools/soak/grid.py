@@ -52,7 +52,10 @@ class Cell:
 class Grid:
     """Cells on a floor of tiles, seen straight down by a long lens (each cell's rectangle is exact enough to crop)."""
 
-    def __init__(self, suite, columns=12, cell_pixels=160, spacing=2.4, samples=16, out=None):
+    def __init__(self, suite, columns=12, cell_pixels=160, spacing=2.4, samples=4, out=None):
+        # samples: MoonRay's Pixel Samples as rdla.scene_text writes it, the square root (4: 16 a pixel, the scene's
+        # own default). It was 16, 256 a pixel: the lights and outputs suites, which wrote with it, took 25 minutes
+        # and more a frame.
         self.suite = suite
         self.out = pathlib.Path(out or os.environ.get('MOONRAY_SOAK_OUT') or ROOT / 'test-results/soak' / suite)
         self.out.mkdir(parents=True, exist_ok=True)
