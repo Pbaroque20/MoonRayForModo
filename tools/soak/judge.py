@@ -162,8 +162,10 @@ def render_xpu2(stem, args, env_extra):
     source = stem.with_suffix('.rdla')
     if fresh_enough(pfm, source, args) and stem.with_name(stem.name + '_xpu2.time').is_file():
         return pfm, float(stem.with_name(stem.name + '_xpu2.time').read_text())
-    env = dict(os.environ, RDL2_DSO_PATH=str(args.xpu2), PATH=os.pathsep.join([str(args.xpu2), str(args.moonray), os.environ.get('PATH', '')]),
-               **env_extra)
+    # No RDL2_DSO_PATH, as the kit gives none: moonray_xpu2 names its own folder's scene classes, and where it falls back
+    # to MoonRay it puts back the caller's, which named the proxies alone (MoonRay could not find PerspectiveCamera).
+    env = dict(os.environ, PATH=os.pathsep.join([str(args.xpu2), str(args.moonray), os.environ.get('PATH', '')]), **env_extra)
+    env.pop('RDL2_DSO_PATH', None)
     # The captured scene's outputs name the MoonRay picture: XPU2 renders a copy whose outputs are its own.
     own = stem.with_name(stem.name + '_xpu2.rdla')
     own.write_text(source.read_text(encoding='utf-8').replace('_moonray.exr', '_xpu2.exr'), encoding='utf-8')
