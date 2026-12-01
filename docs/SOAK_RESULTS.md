@@ -12,7 +12,7 @@ branch, committed locally; none are pushed or packaged yet.
 
 | Suite | Cells | Last judged | Verdict | Notes |
 |---|---|---|---|---|
-| animation | 16 | 2026-11-30 | Shippable | Motion blur, shutter, frame noise, light motion |
+| animation | 16 | 2026-12-01 | 4 failures | XPU2 fur on a moving skin fell back (fixed, built in round 13) |
 | cameras | 8 | 2026-12-01 | 25 failures | MoonLightIPR: Inside Out, Zenith Mode, pixel aspect (fixed, uncommitted); see round 5 below |
 | geometry | many | 2026-12-01 | 34 failures | Displacement Tessellation fixed; VDB, mesh instance, Alembic cells fixed in the suite, recapture running; hair, curve, subdivision, smoothing cells too small to show |
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
@@ -104,6 +104,12 @@ frames hit the 15-minute limit: the suite wrote 256 samples a pixel where every 
 | XPU2's frame fell back to MoonRay, which then could not find its scene classes | XPU2 | Harness: XPU2 was started with RDL2_DSO_PATH, which the kit never gives it; judge fixed (c6291bc2), round 5 re-judges |
 | Object ID AOV not the Cryptomatte matte's (12 cells) | MoonRay | Fixed (2f2d087c): the IDs were averaged over each pixel's samples, which moved their bits (0x2d23d54 for 0x2d23d55, one by an exponent); the output now keeps the closest sample (math_filter closest), which XPU2 reads too. Round 5's outputs capture has it |
 | Wireframe AOV up to 1.6 | MoonRay | Only the dissolve cell: MoonRay adds the wireframe of what is seen through a dissolved surface. Upstream behaviour; decision backlog item 4 |
+
+### Animation, round 5 (judged 2026-12-01, 4 failures)
+
+| Finding | Engines | State |
+|---|---|---|
+| Fur on a moving skin: every motion-blur frame fell back to MoonRay ("node_xform: animated value unsupported") | XPU2 | Fixed, uncommitted: since the kit gives fur its skin's motion (7aba340b), ModoFurGeometry carries node_xform as blur(open, close), which XPU2's curves took for meshes and plain curves but not for fur. Its points are now placed at the shutter's two ends (xpu2/interactive/cpu_scene.h admitCurves). Built and judged again in round 13 |
 
 ### Interactions, round 5 (judged 2026-12-01, 3 failures)
 
