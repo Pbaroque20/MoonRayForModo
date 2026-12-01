@@ -22,7 +22,7 @@ PATCHES = ROOT / 'patches/native-windows'
 SWITCHES = ('TOON_TERMINATOR', 'TOON_ALBEDO', 'DENOISE_CLEAN_GUIDES', 'CRYPTO_VOLUMES', 'CRYPTO_ONCE', 'FOG_ALPHA',
             'CAMERA_LIGHT_LPE', 'MIRRORED_MESHES', 'SCALAR_EMISSION', 'DSO_SEARCH', 'USD_SPECULAR', 'OPAQUE_ALPHA',
             'TRANSMISSION_ROUGHNESS', 'AUTO_XPU', 'TILT_SHIFT', 'SHADOW_CATCHER', 'GLASS_ALPHA', 'FLAKE_CACHES',
-            'DISPLACED_HARD_EDGES', 'MIRROR_OUTSIDE_TOTAL', 'THIN_GLASS_SHADOWS')
+            'DISPLACED_HARD_EDGES', 'MIRROR_OUTSIDE_TOTAL', 'THIN_GLASS_SHADOWS', 'CAMERA_ONLY_LIGHTS', 'COOKIE_UNBLURRED')
 VARIABLE = '(MOONRAY_MODO_(?:%s))' % '|'.join(SWITCHES)
 
 # Where MoonRay reads each switch, and how many times.
@@ -44,6 +44,10 @@ READS = {
     # tools/port_thin_glass_shadows.py), written with the new reading from the start. (Displaced hard edges,
     # geom/prim/ModoHardEdges.h, reads its switch the same way under another name, not counted here.)
     'moonray/lib/rendering/pbr/core/ModoMirrorDepth.h': 1,
+    # The camera background seen and cookie filters without blur (tools/port_camera_only_lights.py,
+    # tools/port_cookie_unblurred.py), written with the new reading from the start.
+    'moonray/lib/rendering/pbr/core/ModoCameraLights.h': 1,
+    'moonray/lib/rendering/pbr/lightfilter/ModoCookieUnblurred.h': 1,
     'moonray/lib/rendering/pbr/integrator/PathIntegratorUtil.cc': 1,
     # The kit's tilt-shift camera (tools/port_tilt_shift.py), written with the new reading from the start.
     'moonray/lib/rendering/pbr/camera/TiltShiftCamera.cc': 1,
