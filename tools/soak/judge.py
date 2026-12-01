@@ -430,7 +430,8 @@ def main(argv=None):
                             noise = max([change(per_cell[(k[0], 1, path, engine)], per_cell[(k[0], 2, path, engine)])
                                          for k in per_cell if k[0].startswith('control_') and k[1] == 1 and k[2] == path and k[3] == engine
                                          and (k[0], 2, path, engine) in per_cell] or [0.0])
-                            edges = c['meta'].get('edges_only') and d >= max(0.001, 2 * noise)
+                            # Likewise a cell marked 'faint' (a sparse pattern at Modo's defaults: a few drops).
+                            edges = (c['meta'].get('edges_only') or c['meta'].get('faint')) and d >= max(0.001, 2 * noise)
                             if not responds(off, on) and not edges:
                                 fail(where, 'ignores the value: %.1f%% change from off to on' % (100 * d))
                     if c['check'] == 'against':

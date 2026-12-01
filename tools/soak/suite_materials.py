@@ -39,8 +39,9 @@ TOGGLES = [
     ('reflection', {'reflAmt': 0.6, 'specAmt': 0.6, 'rough': 0.1}),
     ('metallic', {'metallic': 1.0, 'specAmt': 1.0, 'rough': 0.3}),
     ('transmission', {'tranAmt': 0.9, 'diffAmt': 0.05, 'rough': 0.05}),
-    # Subsurface at Modo's 5 mm distance changed 1% of the cell in every engine (round 5): 5 cm lets it show.
-    ('subsurface', {'subsAmt': 0.8, 'subsDist': 0.05, 'subsCol.R': 0.9, 'subsCol.G': 0.3, 'subsCol.B': 0.2}),
+    # Subsurface at Modo's 5 mm distance changed 1% of the cell in every engine (round 5), and at 5 cm 1% still
+    # (round 8): 30 cm, wholly subsurface, lets it show.
+    ('subsurface', {'subsAmt': 1.0, 'subsDist': 0.3, 'subsCol.R': 0.9, 'subsCol.G': 0.3, 'subsCol.B': 0.2}),
     ('clearcoat', {'coatAmt': 0.8, 'coatRough': 0.05}),
     ('sheen', {'sheen': 1.0, 'diffCol.R': 0.1, 'diffCol.G': 0.1, 'diffCol.B': 0.1}),
     ('luminosity', {'radiance': 2.0, 'lumiCol.R': 0.2, 'lumiCol.G': 0.6, 'lumiCol.B': 1.0}),
@@ -64,11 +65,13 @@ SERIES = [
     ('roughness', 'rough', [0.05, 0.3, 0.6, 0.95], {'specAmt': 0.8}),
     ('specular_amount', 'specAmt', [0.1, 0.4, 0.7, 1.0], {'rough': 0.2}),
     ('diffuse_amount', 'diffAmt', [0.1, 0.4, 0.7, 1.0], {}),
-    ('coat_roughness', 'coatRough', [0.0, 0.3, 0.6], {'coatAmt': 0.8}),
+    # 0.0 -> 0.3 changed 2% in every engine (round 8): a whole coat, roughened further, shows.
+    ('coat_roughness', 'coatRough', [0.0, 0.4, 0.8], {'coatAmt': 1.0}),
 ]
 LAYER_SERIES = [
     ('uv_rotation', 'uvRotation', [0, 30, 60, 90], {'image': 'checker', 'effect': 'diffColor'}),
-    ('bump_strength', 'amp', [0.005, 0.02, 0.06], {'image': 'height', 'effect': 'bump'}),
+    # 0.005 -> 0.02 changed 1.8% in every engine (round 8).
+    ('bump_strength', 'amp', [0.01, 0.05, 0.15], {'image': 'height', 'effect': 'bump'}),
     ('uv_repeat', 'wrap', [1.0, 2.0, 4.0], {'image': 'checker', 'effect': 'diffColor'}),
 ]
 
@@ -140,6 +143,12 @@ def add_layer(g, cell, spec, clips):
     return layer
 
 
+# Procedurals Modo itself draws black at their defaults (tools/probe_cl_rjj_reference.py, 2026-12-01): black agrees.
+MODO_BLACK = {'proc_Tiles_RoundedTile', 'proc_Space_Windows', 'proc_Tiles_Stamped'}
+# Sparse at their defaults (a few drops over the cell): a small change, judged against the control cells' noise.
+FAINT = {'proc_Water_DripDrop'}
+
+
 def procedural_specs():
     from moonray_modo import procedurals
     found = []
@@ -195,7 +204,8 @@ def build(g, groups):
     if 'procedurals' in groups:
         try:
             for name, spec in procedural_specs():
-                c = g.cell(name, frames=(1, 2), check='toggle', group='procedural', meta=spec)
+                meta = dict(spec, **({'may_go_black': True} if name in MODO_BLACK else {}), **({'faint': True} if name in FAINT else {}))
+                c = g.cell(name, frames=(1, 2), check='toggle', group='procedural', meta=meta)
                 if c.material is None:
                     continue
                 base(c)
