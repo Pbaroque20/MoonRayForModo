@@ -443,6 +443,8 @@ def main(argv=None):
                             mine, ref = per_cell.get((c['name'], f, path, engine)), per_cell.get((c['name'], f, path, 'moonray'))
                             if not mine or not ref:
                                 continue
+                            if mean(mine) <= 1e-4 and mean(ref) <= 1e-4:
+                                continue  # both black: they agree (the black check above judges the black itself)
                             lim = LIMITS[engine]
                             # Each tile as a display shows it (above 1 is white): a glint of the sun on a glass ball, a
                             # few tiles at tens, swung the cell's mean by its noise alone (render_settings, 2026-11-30:
@@ -456,7 +458,7 @@ def main(argv=None):
                     if path != 'form':
                         for f in c['frames']:
                             mine, form = per_cell.get((c['name'], f, path, engine)), per_cell.get((c['name'], f, 'form', engine))
-                            if mine and form and abs(mean(mine) / max(1e-6, mean(form)) - 1) > ONE_WAY:
+                            if mine and form and not (mean(mine) <= 1e-4 and mean(form) <= 1e-4) and abs(mean(mine) / max(1e-6, mean(form)) - 1) > ONE_WAY:
                                 fail(where + ' frame %d' % f, 'differs from the form: brightness %.2f' % (mean(mine) / max(1e-6, mean(form))))
         # Series: each value against the one before it.
         series = {}

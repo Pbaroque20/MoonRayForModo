@@ -16,7 +16,7 @@ branch, committed locally; none are pushed or packaged yet.
 | cameras | 8 | 2026-11-30 | 130 failures | Mostly MoonLightIPR camera settings (fixes written, not built) |
 | geometry | many | 2026-12-01 | 34 failures | Displacement Tessellation fixed; VDB, mesh instance, Alembic cells fixed in the suite, recapture running; hair, curve, subdivision, smoothing cells too small to show |
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
-| materials | — | 2026-11-30 | 263 failures | Black procedurals (fixed), converter brightness (one left) |
+| materials | 215 | 2026-12-01 | 150 failures | 8 procedurals black in every engine (Modo check needed); MoonLightIPR Specular Amount layers (fixed); converted roughness map brighter; weak cells strengthened. Capture hit its 60 min cap (frames 3-4 not converted) |
 | render_settings | — | 2026-11-30 | 61 failures | Mostly MoonLightIPR ignoring settings (fixes written, not built) |
 | source_overrides | 23 | 2026-11-30 (new builds) | 7 failures | Thin glass, glass alpha, hard edges now pass; XPU2 opaque alpha and Bump node, 8-bit textures open |
 | lights | 91 | 2026-11-30 | 51 failures | MoonRay NaN with cookie filters and IES; see below |
@@ -53,9 +53,12 @@ staged in personal-kit.
 
 | Finding | Engines | Notes |
 |---|---|---|
-| Converted rough materials render too bright (0.785 vs 0.317) | all | `transmission`: the original binds it to a chain of maps; the bound one renders dark in every runtime, thin glass override off or on, so the chain is not 0 there. Finding which map, then which side matches Modo |
+| Converted rough materials render too bright (0.785 vs 0.317); converted roughness map 1.37x the form | all | `transmission`: the original binds it to a chain of maps; the bound one renders dark in every runtime, thin glass override off or on. 2026-12-01, roughness map: the form and converted MoonRay graphs are node for node alike (image, roughness and strength ramps, divide blend, IOR; transmission chain all 0), yet the rough squares are 0.48 on the form and 0.89 converted, and MoonLightIPR, which reads no MoonRay graph, splits the same way (1.28). So the difference is in the scene data both renderers get, not in MoonRay's handling of a bound map. Which side matches Modo needs a Modo render |
+| 8 Modo procedurals black in every engine at their defaults (Space Blast, Glint, Rings, Windows; Display Counter 1, 2; Tiles Rounded Tile, Stamped) | all | 2026-12-01: the three engines agree (the judge now counts black against black as agreement), so it is the procedural or its defaults in the cell. Needs Modo's own render of the same cells (the Modo comparison, decision 5b); Water Drip Drop changes 1% for the same reason |
+| MoonLightIPR: a Specular Amount image layer did nothing on the form path (1% against 22%) | MoonLightIPR | Fixed 2026-12-01, uncommitted: the layer goes to the _specShare channel as its share of the lobe (tests/test_moonlightipr_specular_amount.py). Built with round 6; judged with the next materials capture |
+| MoonLightIPR's roughness 0.95 is 1.42x MoonRay's (series, frame 3) | MoonLightIPR | Not yet checked |
 | Lights frames take over 15 minutes in MoonRay | MoonRay | Fast for the first ~40% of the frame, then very slow; being traced |
-| Reflection, subsurface and bump rotation cells show no change | all | Not yet checked: real bug or soak cell |
+| Reflection, subsurface and bump rotation cells show no change | all | Soak cells (2026-12-01): all three engines agree. Reflection Amount alone does nothing under Match Specular (Modo's default; the kit warns when it is off); subsurface at 5 mm and bumps at 0.02 are below the threshold. The cells now use specular 0.6, 5 cm and 0.08 |
 | Hair count, curve width, mesh instance show no change; VDB cell fails in the probe | all | Not yet checked |
 | Alembic cell had no file | all | Mesher.abc (fluid, 2.8 to 7.96 s) given: the cell now shows a named file on a frame inside its samples (5 s), fitted to the cell. Runs with the geometry recapture (MOONRAY_SOAK_ABC) |
 | XPU2: one RDLA error and a black subsurface cell (render_settings) | XPU2 | Not yet checked |

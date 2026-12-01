@@ -33,10 +33,13 @@ TOGGLES = [
     ('diffuse_amount', {'diffAmt': 0.2}),
     ('diffuse_colour', {'diffCol.R': 0.8, 'diffCol.G': 0.1, 'diffCol.B': 0.1}),
     ('specular', {'specAmt': 0.5, 'rough': 0.2}),
-    ('reflection', {'reflAmt': 0.6, 'rough': 0.1}),
+    # Reflection: with Match Specular on (Modo's default) the reflection is the specular amount's, so Reflection Amount
+    # alone changed nothing in any engine (round 5, 0.2%); the kit warns where Match Specular is off.
+    ('reflection', {'reflAmt': 0.6, 'specAmt': 0.6, 'rough': 0.1}),
     ('metallic', {'metallic': 1.0, 'specAmt': 1.0, 'rough': 0.3}),
     ('transmission', {'tranAmt': 0.9, 'diffAmt': 0.05, 'rough': 0.05}),
-    ('subsurface', {'subsAmt': 0.8, 'subsCol.R': 0.9, 'subsCol.G': 0.3, 'subsCol.B': 0.2}),
+    # Subsurface at Modo's 5 mm distance changed 1% of the cell in every engine (round 5): 5 cm lets it show.
+    ('subsurface', {'subsAmt': 0.8, 'subsDist': 0.05, 'subsCol.R': 0.9, 'subsCol.G': 0.3, 'subsCol.B': 0.2}),
     ('clearcoat', {'coatAmt': 0.8, 'coatRough': 0.05}),
     ('sheen', {'sheen': 1.0, 'diffCol.R': 0.1, 'diffCol.G': 0.1, 'diffCol.B': 0.1}),
     ('luminosity', {'radiance': 2.0, 'lumiCol.R': 0.2, 'lumiCol.G': 0.6, 'lumiCol.B': 1.0}),
@@ -49,8 +52,9 @@ LAYERS = [
     ('texture', {'image': 'checker', 'effect': 'diffColor'}),
     ('texture_rot45', {'image': 'checker', 'effect': 'diffColor', 'uvRotation': 45}),
     ('texture_wrap2', {'image': 'checker', 'effect': 'diffColor', 'wrap': 2.0}),
-    ('bump', {'image': 'height', 'effect': 'bump', 'amp': 0.02}),
-    ('bump_rot45', {'image': 'height', 'effect': 'bump', 'amp': 0.02, 'uvRotation': 45}),
+    # Bumps at 0.02 changed 2% of the cell in every engine, at the edge of the threshold (round 5): 0.08 shows them.
+    ('bump', {'image': 'height', 'effect': 'bump', 'amp': 0.08}),
+    ('bump_rot45', {'image': 'height', 'effect': 'bump', 'amp': 0.08, 'uvRotation': 45}),
     ('specular_map', {'image': 'checker', 'effect': 'specAmount', 'channels': {'specAmt': 0.8, 'rough': 0.2}}),
     ('roughness_map', {'image': 'checker', 'effect': 'rough', 'channels': {'specAmt': 0.8}}),
 ]
