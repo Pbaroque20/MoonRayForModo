@@ -306,7 +306,7 @@ using PlanView=std::shared_ptr<const Plan>;
 // camera's visible geometry first (visibility_first.h); a stand-in of the plan before is taken over as it is.
 // cancel: set, the preparation ends (Cancelled) before its next geometry, never inside a tessellation: the session's
 // quit, or a scene loaded anew, abandons the full plan behind a coarse first pass without waiting for it.
-struct Limits {size_t vertices=16000000,triangles=16000000,bytes=1ull<<30,objects=1000000,pixels=8388608,gpuBytes=~size_t(0);bool coarse=false;
+struct Limits {size_t vertices=16000000,triangles=16000000,bytes=1ull<<30,objects=1000000,pixels=size_t(16384)*16384,gpuBytes=~size_t(0);bool coarse=false;
  std::shared_ptr<const std::set<std::string>> fullDetail;std::shared_ptr<const std::atomic<bool>> cancel;};
 // A preparation abandoned (Limits::cancel).
 struct Cancelled:std::exception{const char* what()const noexcept override{return "preparation abandoned";}};
@@ -2186,7 +2186,7 @@ inline void admitCurves(const rdl::SceneObject& o,const rdl::Mat4d& transform,Me
  std::vector<unsigned> counts;std::vector<float> points;  // object space: x, y, z, radius
  int type=0;
  if(fur){
-  {std::set<std::string> allowed{"file","curves_subtype","tessellation_rate","node_xform"};allowed.insert(geometryVisibilityAttributes().begin(),geometryVisibilityAttributes().end());attributes(o,allowed);}
+  {std::set<std::string> allowed{"file","curves_subtype","tessellation_rate","node_xform"};allowed.insert(geometryVisibilityAttributes().begin(),geometryVisibilityAttributes().end());attributes(o,allowed,{},{"node_xform"});}
   const std::string path=get<rdl::String>(o,"file");std::ifstream source(path,std::ios::binary);
   char magic[4];uint32_t fibres=0;uint64_t total=0;float ends[2];
   need(bool(source.read(magic,4))&&std::memcmp(magic,"MFC1",4)==0&&bool(source.read(reinterpret_cast<char*>(&fibres),4))&&bool(source.read(reinterpret_cast<char*>(&total),8))&&bool(source.read(reinterpret_cast<char*>(ends),8)),o.getName()+": cannot read the fur file");
@@ -2291,6 +2291,26 @@ inline void admitCurves(const rdl::SceneObject& o,const rdl::Mat4d& transform,Me
     need(std::isfinite(step[4*i+3])&&step[4*i+3]>=0,o.getName()+": invalid curve point");}
    if(k==0)m.curvePoints=std::move(step);else m.curveSteps.push_back(std::move(step));}
   for(const auto& s:m.curveSteps)m.curveStepPointers.push_back(s.data());
+ }
+ // Fur (ModoFurGeometry) on a moving skin: the kit gives it node_xform as blur(open, close) (7aba340b). Its points at
+ // the shutter's two ends through the transform there (applyTransformation: geometry2render lerped at each step's time),
+ // the radii scaled by each; it was refused ("animated value unsupported") and the frame fell back to MoonRay.
+ if(fur&&motion&&motion->on){namespace sm=scene_rdl2::math;
+  const sm::Mat4f x0=sm::toFloat(o.get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_BEGIN)),x1=sm::toFloat(o.get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_END));
+  if(!sm::isEqual(x0,x1)){
+   std::vector<float> first;
+   for(int k=0;k<2;++k){const float t=k?motion->closeDelta:motion->openDelta;
+    const sm::Xform3f p2r(sm::lerp(sm::xform<sm::Xform3f>(x0),sm::xform<sm::Xform3f>(x1),t));
+    const float s=(sm::length(p2r.l.vx)+sm::length(p2r.l.vy)+sm::length(p2r.l.vz))/3.f;
+    std::vector<float> step(points.size());
+    for(size_t i=0;i<vertices;++i){const sm::Vec3f q=sm::transformPoint(p2r,sm::Vec3f(points[4*i],points[4*i+1],points[4*i+2]));
+     step[4*i]=q.x;step[4*i+1]=q.y;step[4*i+2]=q.z;step[4*i+3]=points[4*i+3]*s;
+     need(std::isfinite(q.x)&&std::isfinite(q.y)&&std::isfinite(q.z)&&std::isfinite(step[4*i+3])&&step[4*i+3]>=0&&
+          std::abs(q.x)<=10000&&std::abs(q.y)<=10000&&std::abs(q.z)<=10000,o.getName()+": invalid curve point");}
+    if(k==0)first=std::move(step);else m.curveSteps.push_back(std::move(step));}
+   m.curvePoints=std::move(first);
+   for(const auto& s:m.curveSteps)m.curveStepPointers.push_back(s.data());
+  }
  }
  // The index buffer: a span's first point, its curve, its place along the curve.
  unsigned offset=0;
