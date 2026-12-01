@@ -397,6 +397,7 @@ template <class Backend>
 X2_HD inline float scalarShadowKeep(const mixed::Config& c, Backend& backend, const lights::Light& L, V3 org, V3 dir, float near, float far,
                                     U32 depth, bool stochastic, Stream& s) {
     backend.shadowFor(L.index, backend.shadowReceiver);
+    if (!c.shadows) return 1.0f;  // Shadows off (PathIntegrator::isRayOccluded: mEnableShadowing)
     if (!L.presenceShadows) return backend.visible(org, dir, near, far) ? 1.0f : 0.0f;
     const float p = rayPresence(c, backend, org, dir, near, far, depth, stochastic, s);
     return p > c.presenceThreshold ? 0.0f : 1.0f - p;
@@ -2961,8 +2962,8 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                 lightShadowSpan(L, lh.distance, shadowNear, shadowFar);
                 float kept;
                 backend.shadowFor(i, hit.geom);
-                if (L.rayTerminator) {
-                    kept = 1.0f;  // FORCE_NOT_OCCLUDED
+                if (L.rayTerminator || !c.shadows) {
+                    kept = 1.0f;  // FORCE_NOT_OCCLUDED; Shadows off
                 } else if (L.presenceShadows) {
                     // The presence shadows' queue: the light less the presence it passes.
                     sample::Identity sid = lid;
@@ -3223,11 +3224,11 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                     const lights::Light& L = backend.light(lightIndex);
                     lightShadowSpan(L, lightDistance, shadowNear, shadowFar);
                     backend.shadowFor(lightIndex, hit.geom);
-                    held = bounces && thinning >= 1.0f && top + PendingReserve < MaxPending && !forceUnoccluded && !L.presenceShadows && lobeMask && (c.shadowReuse & lobeMask) == lobeMask &&
+                    held = bounces && thinning >= 1.0f && top + PendingReserve < MaxPending && !forceUnoccluded && c.shadows && !L.presenceShadows && lobeMask && (c.shadowReuse & lobeMask) == lobeMask &&
                            !c.volumeCount && shadowNear == start && shadowFrom.x == origin.x && shadowFrom.y == origin.y && shadowFrom.z == origin.z;
                     if (held) {
                         backend.countRay(RayCountHeld);
-                    } else if (forceUnoccluded) {
+                    } else if (forceUnoccluded || !c.shadows) {
                         kept = 1.0f;
                     } else if (L.presenceShadows) {
                         sample::Identity sid = bid;
