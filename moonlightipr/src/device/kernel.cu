@@ -3405,7 +3405,8 @@ extern "C" __global__ void __raygen__moonlightipr() {
         }
         const bool mayBounce = depth < params.maxDepth;
         // A smooth or thin glass crossing past Total bounces, up to Mirror / Refraction (params.mirrorOutsideTotal).
-        const bool mirrorPast = params.mirrorOutsideTotal && mirrorDepth < params.maxMirrorDepth;
+        // Not at Total bounces 0: MoonRay (and XPU2, async_integrator.h) follow no lobe at all then, the glass dark.
+        const bool mirrorPast = params.mirrorOutsideTotal && params.maxDepth > 0 && mirrorDepth < params.maxMirrorDepth;
         // MoonRay's mirror lobes (a smooth reflection, a smooth or thin glass crossing) are counted apart from the glossy
         // ones, against Mirror / Refraction bounces (max_mirror_depth), and within Total bounces (PathIntegrator: a lobe
         // may be followed while the ray's depth is under max_depth and its own kind's count under its own limit).
