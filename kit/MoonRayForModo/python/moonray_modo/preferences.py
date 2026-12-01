@@ -86,6 +86,10 @@ KEYS = {
     'mirror_outside_total': (True, bool),
     # Thin glass lets light through to its shadows (native.thin_glass_shadows).
     'thin_glass_shadows': (True, bool),
+    # A light seen by the camera alone is seen: Camera Background Color and Image (native.camera_only_lights).
+    'camera_only_lights': (True, bool),
+    # A cookie filter or IES profile with no blur lights as it should, not NaN (native.cookie_unblurred).
+    'cookie_unblurred': (True, bool),
     # MoonRay given an ocean's shorter waves as a normal map (native.ocean_split).
     'ocean_split': (True, bool),
     # VDB fire coloured by its temperature (native.vdb_blackbody).

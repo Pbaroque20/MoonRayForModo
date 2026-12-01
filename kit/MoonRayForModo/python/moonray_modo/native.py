@@ -75,6 +75,10 @@ def environment(directory):
     env['MOONRAY_MODO_TILT_SHIFT'] = '1' if tilt_shift() else '0'
     # A displaced polygon mesh's hard edges shaded sharp, as in Modo (displaced_hard_edges).
     env['MOONRAY_MODO_DISPLACED_HARD_EDGES'] = '1' if displaced_hard_edges() else '0'
+    # A light seen by the camera alone is seen: Camera Background Color and Image (camera_only_lights).
+    env['MOONRAY_MODO_CAMERA_ONLY_LIGHTS'] = '1' if camera_only_lights() else '0'
+    # A cookie filter (and an IES profile) with no blur lights as it should, not NaN (cookie_unblurred).
+    env['MOONRAY_MODO_COOKIE_UNBLURRED'] = '1' if cookie_unblurred() else '0'
     # PATH entries that are not folders passed over as MoonRay looks for itself (dso_search).
     env['MOONRAY_MODO_DSO_SEARCH'] = '1' if dso_search() else '0'
     # The four overrides of tools/port_source_switches.py, each read by MoonRay as it starts.
@@ -400,6 +404,22 @@ def displaced_hard_edges():
     return _switch('displaced_hard_edges', 'MOONRAY_MODO_DISPLACED_HARD_EDGES')
 
 
+def camera_only_lights():
+    """Whether a light seen by the camera alone shows (tools/port_camera_only_lights.py). MoonRay tests what a camera ray
+    sees of a light against the light's lobe visibility, so a light with Visible in Camera on and every other
+    visibility off is never seen: the kit's Camera Background (Color or Image) is such a light, and rendered black.
+    XPU2 and MoonLightIPR show it either way."""
+    return _switch('camera_only_lights', 'MOONRAY_MODO_CAMERA_ONLY_LIGHTS')
+
+
+def cookie_unblurred():
+    """Whether a cookie filter with no blur takes no blur offset (tools/port_cookie_unblurred.py). MoonRay moves each
+    cookie lookup by a random pair times the blur radius, and draws the pair only for a filter with blur: with none
+    (the defaults, and every IES profile, which the kit gives MoonRay as a cookie) the pair is whatever memory held, and
+    the light came out NaN where it reached. XPU2 and MoonLightIPR were right either way."""
+    return _switch('cookie_unblurred', 'MOONRAY_MODO_COOKIE_UNBLURRED')
+
+
 def eight_bit_textures():
     """Whether an 8-bit sRGB image is kept 8-bit for MoonRay, linearized as MoonRay reads it (its Image Map's gamma), as
     MoonRay itself takes 8-bit textures (textures.native_gamma), in a quarter of the memory. Off: made 32-bit float and
@@ -529,7 +549,7 @@ def engine_name(mode):
 
 def source_switches():
     """The MoonRay Source Overrides MoonRay reads as it starts: a session started with others is started again."""
-    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows()) + (displaced_hard_edges(),) + tuple(
+    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred()) + tuple(
         globals()[key]() for key in ('usd_specular', 'opaque_alpha', 'transmission_roughness', 'auto_xpu')) + (xpu2(), xpu2_chain(), __import__('moonray_modo.devices', fromlist=['state']).state(),
         # XPU2 started again with another Rhea radiance cache (Preferences), which it reads as it starts.
         xpu2_rhea_cache())

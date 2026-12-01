@@ -113,9 +113,10 @@ class ToonTerminator(unittest.TestCase):
         # A session started with other switches is started again: the nine above and XPU2's three (renderer, adaptive
         # passes, devices), with the PATH look (dso_search), mirrored meshes facing outward (mirrored_meshes), VDB fire
         # from single-value grids (scalar_emission), the tilt-shift camera (tilt_shift), shadow catchers (backplate), glass in alpha (glass_alpha),
-        # dense glitter's flake caches (flake_caches), displaced hard edges (displaced_hard_edges) and Rhea's radiance cache
-        # (xpu2_rhea_cache).
-        self.assertEqual(len(native.source_switches()), 24)
+        # dense glitter's flake caches (flake_caches), displaced hard edges (displaced_hard_edges), Rhea's radiance cache
+        # (xpu2_rhea_cache), the Camera Background in MoonRay (camera_only_lights) and cookie filters without blur
+        # (cookie_unblurred).
+        self.assertEqual(len(native.source_switches()), 26)
 
     def test_on_the_preferences_page(self):
         page = (KIT / 'preferences.cfg').read_text(encoding='utf-8')
