@@ -201,8 +201,8 @@ partly, 86 far: the patterns were written after Modo's look, not measured.
   curves: within 0.03 on average for 15 of 16, with Invert, Reverse, Repeat and Triangle. Noise is flat white in Modo:
   not matched.
 - **To do, family by family:** Geometric (Linear runs along Y in Modo, its cells turned by Region Seed), Skins, Panels,
-  Organic, Noise, Space, Water. Round 32 builds the three engines with the Tiles and Waveform changes and judges the
-  materials suite with them.
+  Organic, Noise, Space, Water. Built into all three engines (rounds 32-34; XPU2's GPU programs compiled again): the materials suite's
+  Waveform cells pass in all three (a checker beneath each). Fish Scales: XPU2 and MoonLightIPR agree, MoonRay 1.5x: open.
 
 ### Rounds 18-22 (2026-12-01)
 
