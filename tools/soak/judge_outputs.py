@@ -59,7 +59,9 @@ KIND = {'albedo': 'albedo', 'pbr_validity': 'unit', 'environment_background': 'b
         'motion': 'motion', 'wireframe': 'unit', 'sample_count': 'count', 'time_per_pixel': 'time', 'material': 'unit',
         'visibility': 'unit', 'lpe': 'light', 'object_id': 'object_id', 'cryptomatte': 'cryptomatte',
         'moonlightipr_diffuse': 'light', 'moonlightipr_glossy': 'light', 'emission': 'light', 'moonlightipr_shadow': 'unit'}
-CHANNELS = {'light': (3,), 'albedo': (3,), 'background': (3,), 'unit': (1, 3), 'alpha': (1,), 'depth': (1,), 'normal': (3,),
+# A unit output may have two channels: MoonRay's roughness material AOV is a Vec2f (each direction of an anisotropic lobe,
+# Aov.cc computeRoughness).
+CHANNELS = {'light': (3,), 'albedo': (3,), 'background': (3,), 'unit': (1, 2, 3), 'alpha': (1,), 'depth': (1,), 'normal': (3,),
             'position': (3,), 'uv': (2,), 'motion': (2,), 'count': (1,), 'time': (1,), 'object_id': (1,)}
 # Passes that may rightly be empty in this scene (no diffuse transmission; caustics only under the glass ball).
 MAY_BE_ZERO = ('subsurface', 'translucency', 'caustics')
