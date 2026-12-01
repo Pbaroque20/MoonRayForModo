@@ -277,7 +277,97 @@ def judge_routes(first, now, names):
     return {'routes': routes, 'reached': reached, 'result': verdict}
 
 
-GROUPS = {'render_settings': render_settings}
+def small_scene():
+    """A triangle under a distant light: what the MoonRay items' tracing adds its items to (quick to write and pack)."""
+    from moonray_modo import rdla
+    return {'camera': {'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 4, 1], 'focal_mm': 50, 'film_mm': 36},
+            'materials': {'': {'color': [.5, .5, .5], 'roughness': .3}},
+            'meshes': [{'name': 'Triangle', 'identity': 'mesh1', 'vertices': [[-1, -1, 0], [1, -1, 0], [0, 1, 0]],
+                        'faces': [[0, 1, 2]], 'matrix': rdla.IDENTITY}],
+            'lights': [{'identity': 'key', 'kind': 'DistantLight', 'color': [1, 1, 1], 'intensity': 1, 'matrix': rdla.IDENTITY}],
+            'frame': 1, 'width': 64, 'height': 64}
+
+
+def entity_value(attribute):
+    """An attribute's value unlike its default, as a MoonRay item's property gives it; None where there is nothing to
+    try here (a reference to another item, a list, a file: the render sweep's)."""
+    kind, default = attribute['type'], attribute.get('default')
+    if attribute.get('enum'):
+        others = [v for v in attribute['enum'].values() if v != default]
+        return others[-1] if others else None
+    if kind == 'Bool':
+        return not bool(default)
+    if kind in ('Float', 'Int'):
+        low, high = attribute.get('min'), attribute.get('max')
+        current = float(default or 0)
+        for v in (current * 2 if current else 1.0, current / 2, current + 1, high, low):
+            if v is None or v == current:
+                continue
+            if (low is None or v >= low) and (high is None or v <= high):
+                return int(round(v)) if kind == 'Int' else v
+        return None
+    if kind == 'Rgb':
+        return [0.25, 0.5, 0.75] if list(default or [0, 0, 0]) != [0.25, 0.5, 0.75] else [0.75, 0.5, 0.25]
+    if kind in ('Vec2f', 'Vec3f'):
+        return [float(v) + 1.0 for v in (default or ([0, 0] if kind == 'Vec2f' else [0, 0, 0]))]
+    return None
+
+
+def moonray_items():
+    """Each MoonRay item's attributes (entities.catalog), on an item of its own (a camera rendered through, a light filter
+    on a MoonRay light), each changed from its default in turn, as its property sets it."""
+    from moonray_modo import entities as ent, scene_settings, scene_setup, rdla
+    catalog = ent.catalog()
+    names = xpu2_names()
+    values = scene_settings.complete({})
+    values['preview_buffer'] = 'beauty'
+    rows = []
+
+    def made(cls, params):
+        scene = small_scene()
+        scene_setup.configure(scene, values)
+        item = {'identity': 'trace.' + cls, 'name': 'trace_' + cls, 'class': cls, 'matrix': list(rdla.IDENTITY),
+                'parameters': dict(params, on=True), 'attributes': []}
+        extra = [item]
+        category = catalog[cls]['category']
+        if category == 'camera':
+            item['parameters']['modo_render_camera'] = True
+        if category == 'lightfilter':
+            extra.append({'identity': 'trace.host', 'name': 'trace_host', 'class': 'SphereLight', 'matrix': list(rdla.IDENTITY),
+                          'parameters': {'on': True, 'light_filters': [item['name']]}, 'attributes': []})
+        scene['entities'] = list(scene.get('entities') or []) + extra
+        return engines(scene, values)
+
+    for cls in sorted(catalog):
+        attributes = catalog[cls]['attributes']
+        try:
+            first = made(cls, {})
+        except Exception as e:
+            rows.append({'key': cls, 'result': 'error: the item alone: %s' % e})
+            continue
+        for name, attribute in sorted(attributes.items()):
+            row = {'key': '%s.%s' % (cls, name), 'label': attribute.get('label') or name, 'kind': attribute['type'],
+                   'category': catalog[cls]['category']}
+            value = entity_value(attribute)
+            if value is None:
+                row['result'] = 'not traced (%s): render sweep' % attribute['type']
+                rows.append(row)
+                continue
+            row.update(default=attribute.get('default'), tried=value)
+            try:
+                now = made(cls, {name: value})
+            except Exception as e:
+                row['result'] = 'error: %s' % e
+                rows.append(row)
+                continue
+            row.update(judge_routes(first, now, names))
+            rows.append(row)
+            if PROGRESS:
+                PROGRESS.write_text('%s: %d rows, seconds by route %s' % (cls, len(rows), {k: round(v) for k, v in TIMES.items()}))
+    return rows
+
+
+GROUPS = {'render_settings': render_settings, 'moonray_items': moonray_items}
 
 
 def main(argv=None):
