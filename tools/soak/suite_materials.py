@@ -217,6 +217,11 @@ def moonshine_cells(g, clips):
                 settings = properties.read(c.material)
                 settings['node_graph'] = nodes.validate(graph)
                 lx.eval('moonray.material.applyGraph {%s} %s' % (c.material.id, properties.encode(settings)))
+                # Linked to Modo's diffuse now, as a MoonShine material the kit makes is (materials.assign): left to the
+                # kit's settle after the diffuse edits above (DiffuseToColour), the 'form' capture had MoonRay's default
+                # colour and the 'converted' one Modo's diffuse, 0.49 as bright (the materials soak, 2026-11-30).
+                from moonray_modo.material_diffuse import from_diffuse
+                from_diffuse(c.material)
             except Exception:
                 c.errors.append(traceback.format_exc(limit=4))
 

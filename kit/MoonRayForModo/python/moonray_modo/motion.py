@@ -250,9 +250,13 @@ def apply_motion(scene, start, end, endpoints, preview=False):
                 node=dict(original,matrix=a.get('matrix',IDENTITY),matrix_close=b.get('matrix',IDENTITY),vertices=a['vertices'],vertices_close=b['vertices'])
                 extras.append(node);continue
             if not preview and policy!='auto':raise
-            warning='Strands or points of '+str(original.get('name',identity))+' have no IDs to follow through the shutter; '+('the preview shows them still.' if preview else 'they render still.')
+            # Their own shapes held as at the frame, but moved with their item through the shutter where it moves (fur on
+            # a moving skin): rigidly blurred, not still.
+            moved=a.get('matrix') is not None and b.get('matrix') is not None and a.get('matrix')!=b.get('matrix')
+            warning='Strands or points of '+str(original.get('name',identity))+' have no IDs to follow through the shutter; '+(
+                'they move with their item, their own shapes held.' if moved else ('the preview shows them still.' if preview else 'they render still.'))
             if warning not in warnings:warnings.append(warning)
-            extras.append(dict(original));continue
+            extras.append(dict(original,matrix=a['matrix'],matrix_close=b['matrix']) if moved else dict(original));continue
         if len(a['vertices'])!=len(original['vertices']) or len(b['vertices'])!=len(original['vertices']) or a.get('counts')!=b.get('counts'):raise ValueError('Motion blur requires stable curve/point topology')
         node=dict(original,matrix=a.get('matrix',IDENTITY),matrix_close=b.get('matrix',IDENTITY),vertices=a['vertices'],vertices_close=b['vertices'])
         extras.append(node)

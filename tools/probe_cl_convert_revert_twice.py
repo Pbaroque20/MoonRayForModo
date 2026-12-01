@@ -67,6 +67,22 @@ try:
     lx.eval('select.typeFrom item')
     plain = [m for m in scene.items('advancedMaterial') if m.parent is not None and 'probe_plain' in (m.parent.name or '')][-1]
     plain.channel('diffAmt').set(0.4)
+    # A third, with a MoonShine graph of its own that sets no colour (the soak's MoonShine cells: Convert wrote 0.5 into it).
+    ms_mesh = scene.addMesh('graphed')
+    with ms_mesh.geometry as geo:
+        pts = [geo.vertices.new(p) for p in ((5, 0, -1), (5, 0, 1), (7, 0, 1), (7, 0, -1))]
+        geo.polygons.new(pts)
+    lx.eval('select.item {%s} set' % ms_mesh.id)
+    lx.eval('select.typeFrom polygon')
+    lx.eval('select.all')
+    lx.eval('poly.setMaterial {probe_graphed} {0.5 0.5 0.5} 0.8 0.0 true false false')
+    lx.eval('select.typeFrom item')
+    graphed = [m for m in scene.items('advancedMaterial') if m.parent is not None and 'probe_graphed' in (m.parent.name or '')][-1]
+    from moonray_modo import nodes, properties
+    held_settings = properties.read(graphed)
+    held_settings['node_graph'] = nodes.validate(nodes.new())
+    lx.eval('moonray.material.applyGraph {%s} %s' % (graphed.id, properties.encode(held_settings)))
+    report['graphed_start'] = settings_of(graphed)
     report['start'] = settings_of(material)
     for round_ in range(3):
         said = shader_tree_dialog.run('current', show=False)
@@ -82,6 +98,7 @@ try:
         entry['plain_channels_converted'] = [plain.channel('diffCol.R').get(), plain.channel('diffAmt').get()]
         entry['plain'] = {'bases_diffCol': ((g2.get('shader_tree_transfer') or {}).get('bases') or {}).get('diffCol'),
                           'albedo': ((g2.get('nodes') or {}).get(g2.get('root'), {}).get('parameters') or {}).get('albedo')}
+        entry['graphed'] = settings_of(graphed)
         shader_tree_dialog.revert(show=False, ask=False)
         entry['plain_channels_reverted'] = [plain.channel('diffCol.R').get(), plain.channel('diffAmt').get()]
         entry['plain_after'] = {k: settings_of(plain).get(k) for k in ('shader', 'node_override', 'moonshine_override', 'native_shader', 'native_parameters')}
