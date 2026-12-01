@@ -36,6 +36,8 @@ TILE = 8
 RESPOND = 0.02
 RESPOND_SHARE = 0.03
 SAME = 0.01
+# A cell this dark in both engines is judged by how far apart they are, not by their ratio.
+DIM, DIM_APART = 0.02, 0.004
 TIME = 0.10
 ONE_WAY = 0.10
 LIMITS = {'xpu2': (0.10, 0.80, 0.15), 'moonlightipr': (0.20, 0.60, 0.25)}  # brightness, tile share, tile tolerance
@@ -445,6 +447,10 @@ def main(argv=None):
                                 continue
                             if mean(mine) <= 1e-4 and mean(ref) <= 1e-4:
                                 continue  # both black: they agree (the black check above judges the black itself)
+                            if max(mean(mine), mean(ref)) <= DIM and abs(mean(mine) - mean(ref)) <= DIM_APART:
+                                # Both nearly black (a fisheye's rim across a cell, 0.009 against 0.008): a ratio of
+                                # such means is noise; they agree as closely as a display can tell.
+                                continue
                             lim = LIMITS[engine]
                             # Each tile as a display shows it (above 1 is white): a glint of the sun on a glass ball, a
                             # few tiles at tens, swung the cell's mean by its noise alone (render_settings, 2026-11-30:

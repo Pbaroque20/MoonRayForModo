@@ -13,7 +13,7 @@ branch, committed locally; none are pushed or packaged yet.
 | Suite | Cells | Last judged | Verdict | Notes |
 |---|---|---|---|---|
 | animation | 16 | 2026-11-30 | Shippable | Motion blur, shutter, frame noise, light motion |
-| cameras | 8 | 2026-11-30 | 130 failures | Mostly MoonLightIPR camera settings (fixes written, not built) |
+| cameras | 8 | 2026-12-01 | 25 failures | MoonLightIPR: Inside Out, Zenith Mode, pixel aspect (fixed, uncommitted); see round 5 below |
 | geometry | many | 2026-12-01 | 34 failures | Displacement Tessellation fixed; VDB, mesh instance, Alembic cells fixed in the suite, recapture running; hair, curve, subdivision, smoothing cells too small to show |
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
 | materials | 215 | 2026-12-01 | 150 failures | 8 procedurals black in every engine (Modo check needed); MoonLightIPR Specular Amount layers (fixed); converted roughness map brighter; weak cells strengthened. Capture hit its 60 min cap (frames 3-4 not converted) |
@@ -105,6 +105,19 @@ frames hit the 15-minute limit: the suite wrote 256 samples a pixel where every 
 | Object ID AOV not the Cryptomatte matte's (12 cells) | MoonRay | Fixed (2f2d087c): the IDs were averaged over each pixel's samples, which moved their bits (0x2d23d54 for 0x2d23d55, one by an exponent); the output now keeps the closest sample (math_filter closest), which XPU2 reads too. Round 5's outputs capture has it |
 | Wireframe AOV up to 1.6 | MoonRay | Only the dissolve cell: MoonRay adds the wireframe of what is seen through a dissolved surface. Upstream behaviour; decision backlog item 4 |
 
+### Cameras, round 5 (judged 2026-12-01, 25 failures; was 130)
+
+All 25 are MoonLightIPR's, on five frames.
+
+| Finding | Engines | State |
+|---|---|---|
+| Spherical camera Inside Out, and Offset Radius, rendered through the Modo camera (frames s_inside_out, s_offset_radius) | MoonLightIPR | Fixed, uncommitted (with the round 6 build): Inside Out is each ray the other way, the camera's axes turned half about up and the latitude reversed (entities.camera_view); Offset Radius, which MoonRay reads with Inside Out alone, no longer sends MoonLightIPR to the Modo camera. Inside Out with an offset radius still does (each ray off the middle), with its notice. tests/test_moonlightipr_turned_cameras.py checks each ray against MoonRay's formula |
+| DomeMaster3D Zenith Mode rendered through the Modo camera (frame d_zenith) | MoonLightIPR | Fixed, uncommitted: the dome's rays through axes turned a quarter about right (up becomes back), as DomeMaster3DCamera's zenith directions are; same test |
+| Pixel aspect 1.5 zoomed the picture both ways (frame p_off_pixel_aspect) | MoonLightIPR | Fixed, uncommitted: the field of view is left as it is and the session shortens the window's height alone (Renderer cameraFrame, projectionValues[1]), as MoonRay's PerspectiveCamera does; the field of view divided by it had narrowed the width too |
+| Fisheye Equidistant: mirror and gloss cells 0.87-0.89 | MoonLightIPR | Not a bug: those cells hold only the fisheye circle's rim (0.009 against 0.008). The judge now compares cells this dark (both under 0.02) by their difference (under 0.004), not their ratio. The kernel's mappings are MoonRay's line for line |
+
+Judged again in round 10, after round 6's MoonLightIPR build.
+
 ### Render settings, round 5 (judged 2026-12-01, 91 frames, 36 failures; was 61)
 
 | Finding | Engines | State |
@@ -113,7 +126,7 @@ frames hit the 15-minute limit: the suite wrote 256 samples a pixel where every 
 | MoonLightIPR judged on MoonRay render settings it does not read by decision (shadows off, subsurface off, clamp from bounce, texture blur: 17 failures) | MoonLightIPR | Suite: a case of MoonRay-only settings (the wiring test's "only moonray, xpu2") is judged in MoonRay and XPU2 alone |
 | The subsurface cell black with Subsurface off | MoonRay, XPU2 | Expected: MoonRay returns no light from a subsurface-only material when subsurface is off (PathIntegratorSubsurface.cc); the case may go black now |
 | EXR compression, multipart and evaluated geometry frames 1.0-2.3% off frame 1 | MoonRay, XPU2 | Each frame's own noise (its own seed): a 'same' frame may now differ by 1.5x the engine's median frame-to-frame change |
-| XPU2 shows no change for Mirror / Refraction 8 and Texture Blur 0.2 (MoonRay 2-4%) | XPU2 | Not yet checked |
+| XPU2 shows no change for Mirror / Refraction 8 and Texture Blur 0.2 (MoonRay 2-4%) | XPU2 | Not bugs: XPU2 reads both (cpu_scene.h; the blur reaches the GPU's texture derivatives). Texture Blur changes XPU2's picture 1.9% against MoonRay's 2.3%, just under the judge's 2%. Mirror / Refraction 8 changes only the glass cell, where each engine's mean swings with a few pixels of the sun seen through the ball (values in the thousands): MoonRay 0.60 -> 0.95, XPU2 0.82 -> 0.63, both noise |
 | MoonLightIPR at Total 0 and Mirror / Refraction 0: the glass ball lit (1.42x), and the glass cell dark (0.05x) where MoonRay and XPU2 still show the background through the glass tile | MoonLightIPR | Not yet checked: MoonRay sees the environment through one smooth glass surface even with no mirror bounces left |
 | MoonLightIPR does not show the sun seen through glass (Environment off: a few pixels of 1600-2800 in MoonRay and XPU2, under 1.5 in MoonLightIPR) | MoonLightIPR | Not yet checked; hidden under the environment otherwise |
 
