@@ -16,6 +16,16 @@ inherits them.
 - Keep or remove `XPU2_SESSION_RHEA_SPARSE` as you intended it.
 - Until then my Rhea measurements force the default path themselves.
 
+### 3. Exported scenes point into the texture cache (2026-12-01)
+A scene written by Export as MoonRay Scene (and every soak capture) names its textures in the kit's cache
+(`%LOCALAPPDATA%\MoonRayForModo\Textures\<hash>.tx`). After the cache is cleared (Clear Cache in the Cache folder
+preferences) or moved, such a scene renders those textures as missing (magenta in XPU2). Found when most soak captures had
+lost their textures overnight.
+- **Option A (recommended):** Export as MoonRay Scene copies the converted textures it uses into a folder beside the scene
+  and names them there, so an exported scene stands on its own (Package already does this for a whole package).
+- **Option B:** keep as is, and have Export say that its textures live in the cache.
+- The soak judge now reports such a capture as stale instead of judging magenta pictures, either way.
+
 ### 2. When the 0.6 work goes to main (2026-12-01)
 Everything is on MoonLightIPR (pushed). `codex/native-avx-modo` (main) holds released work only, and you said 0.6 is to be
 tested before publishing. Options: merge into main at the 0.6 release (as before), or earlier.
