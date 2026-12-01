@@ -652,8 +652,19 @@ _MODO_DISPLACES = _contextvars.ContextVar('modo_displaces', default=True)
 
 
 def modo_displaces():
-    """Whether readings now take Modo's displaced geometry (see _MODO_DISPLACES)."""
-    return _MODO_DISPLACES.get()
+    """Whether readings now take Modo's displaced geometry (see _MODO_DISPLACES): for MoonRay and XPU2, only while the
+    scene's Displacement Tessellation is Follow Modo, Modo's own dicing at its Displacement Rate. Uniform and Fixed
+    dicing camera are MoonRay's: the meshes are read undisplaced, their Displacement layers kept, and MoonRay dices and
+    displaces them as the setting says. Read displaced whatever the setting, it changed nothing for a mesh from Modo's
+    render cache (the geometry soak, 2026-11-30: Follow Modo and Uniform rendered the same scene)."""
+    if not _MODO_DISPLACES.get():
+        return False
+    try:
+        stored = properties.scene_settings()
+        rendering = stored.get('render', {}) if isinstance(stored.get('render'), dict) else {}
+        return int(rendering.get('displacement_tessellation', 1)) == 1
+    except Exception:
+        return True
 
 
 @_contextlib.contextmanager
