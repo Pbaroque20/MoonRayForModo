@@ -186,6 +186,24 @@ Judged again in round 10, after round 6's MoonLightIPR build.
 | MoonLightIPR at Total 0 and Mirror / Refraction 0: the glass ball lit (1.42x), and the glass cell dark (0.05x) where MoonRay and XPU2 still show the background through the glass tile | MoonLightIPR | Not yet checked: MoonRay sees the environment through one smooth glass surface even with no mirror bounces left |
 | MoonLightIPR does not show the sun seen through glass (Environment off: a few pixels of 1600-2800 in MoonRay and XPU2, under 1.5 in MoonLightIPR) | MoonLightIPR | Not yet checked; hidden under the environment otherwise |
 
+### Procedural sweep: Enhance: Modo against Modo's own pictures (rounds 27-31, 2026-12-01)
+
+Modo renders each Enhance: Modo texture alone on a 2 m plane, lit by its own glow (tools/probe_cl_rjj_reference.py);
+tools/rjj_compare.py sets the kit's pattern beside it. On a wall, at their defaults, 29 of 145 were close to Modo's, 30
+partly, 86 far: the patterns were written after Modo's look, not measured.
+
+- **Tiles (31):** Modo lays them by X Repeats and Y Repeats (24 x 12 to the unit, through the object too) and varies each
+  tile's value only with Regions on; the kit did neither (5-10x too coarse, every tile a random grey). Fixed (b31b5f2c):
+  far ones 24 -> 12. Spots, Diamond Deck and Tacos read the repeats otherwise; Rounded Tile, Fish Scales, Parquet,
+  Lattice2 and Shingles still far.
+- **Waveforms (16):** not patterns at all. Modo's are flat over nothing, give back a constant beneath them (Ramp), and over
+  a ramp draw their curve: curves of the value beneath. Now processes (49e90c8e, pattern 420 on), fitted to Modo's
+  curves: within 0.03 on average for 15 of 16, with Invert, Reverse, Repeat and Triangle. Noise is flat white in Modo:
+  not matched.
+- **To do, family by family:** Geometric (Linear runs along Y in Modo, its cells turned by Region Seed), Skins, Panels,
+  Organic, Noise, Space, Water. Round 32 builds the three engines with the Tiles and Waveform changes and judges the
+  materials suite with them.
+
 ### Rounds 18-22 (2026-12-01)
 
 - **Animation: SHIPPABLE** with XPU2 built with fur on a moving skin (round 21). The same build takes images up to
