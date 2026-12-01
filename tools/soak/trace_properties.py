@@ -15,6 +15,7 @@ Writes <out>/<group>.json and prints a summary."""
 import argparse
 import copy
 import json
+import os
 import re
 import sys
 import types
@@ -428,6 +429,12 @@ def procedurals_group():
     import lx
     import modo
     from moonray_modo import procedurals, host, scene_settings
+    # Without ModoProceduralMap in the runtime MoonRay and XPU2 are given the patterns baked: a setting then changes the
+    # baked image's pixels, not the scene's text, and every setting read as MoonLightIPR's alone (round 15, no
+    # MOONRAY_MODO_RUNTIME given). Traced only against a runtime that has the map.
+    if not procedurals.map_available():
+        return [{'key': 'procedurals', 'result': 'error: the runtime (%s) has no ModoProceduralMap: set MOONRAY_MODO_RUNTIME'
+                 % os.environ.get('MOONRAY_MODO_RUNTIME', 'default')}]
     names = xpu2_names()
     values = scene_settings.complete({})
     values['preview_buffer'] = 'beauty'
