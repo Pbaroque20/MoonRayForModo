@@ -22,6 +22,7 @@ import traceback
 sys.path.insert(0, str(pathlib.Path(r'C:\Users\Raphael Tobar\MoonRayForModo\tools\soak')))
 import grid  # noqa: E402
 import lx  # noqa: E402
+import modo  # noqa: E402
 from PySide2 import QtGui  # noqa: E402
 
 BASE = {'diffAmt': 0.8, 'diffCol.R': 0.5, 'diffCol.G': 0.5, 'diffCol.B': 0.5, 'specAmt': 0.0, 'reflAmt': 0.0, 'tranAmt': 0.0,
@@ -113,6 +114,16 @@ def add_layer(g, cell, spec, clips):
     locator.channel('projType').set(spec.get('projection', 'uv'))
     if spec.get('projection', 'uv') == 'uv':
         grid.set_channel(locator, 'uvMap', 'Texture', cell.errors)
+    elif spec.get('projection') == 'solid':
+        # A solid texture placed at the cell, not at the scene's origin: patterns drawn about their own middle (Space
+        # Blast, Rings, Glint, Display Counter) were black over a cell 30 m away in every engine (soak materials,
+        # 2026-12-01), as Modo shows them there too; Modo's own pictures of them (tools/probe_cl_rjj_reference.py) are of
+        # a plane at the origin.
+        try:
+            cx, cz = cell.centre
+            modo.LocatorSuperType(locator).position.set((float(cx), 0.0, float(cz)))
+        except Exception:  # noqa: BLE001
+            cell.errors.append('texture locator: ' + traceback.format_exc(limit=2))
     if spec.get('type'):
         grid.set_channel(layer, 'type', spec['type'], cell.errors)
     if spec.get('uvRotation'):

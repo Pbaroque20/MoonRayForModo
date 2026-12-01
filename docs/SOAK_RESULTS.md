@@ -54,7 +54,7 @@ staged in personal-kit.
 | Finding | Engines | Notes |
 |---|---|---|
 | Converted rough materials render too bright (0.785 vs 0.317); converted roughness map 1.37x the form | all | `transmission`: the original binds it to a chain of maps; the bound one renders dark in every runtime, thin glass override off or on. 2026-12-01, roughness map: the form and converted MoonRay graphs are node for node alike (image, roughness and strength ramps, divide blend, IOR; transmission chain all 0), yet the rough squares are 0.48 on the form and 0.89 converted, and MoonLightIPR, which reads no MoonRay graph, splits the same way (1.28). So the difference is in the scene data both renderers get, not in MoonRay's handling of a bound map. Which side matches Modo needs a Modo render |
-| 8 Modo procedurals black in every engine at their defaults (Space Blast, Glint, Rings, Windows; Display Counter 1, 2; Tiles Rounded Tile, Stamped) | all | 2026-12-01: the three engines agree (the judge now counts black against black as agreement), so it is the procedural or its defaults in the cell. Needs Modo's own render of the same cells (the Modo comparison, decision 5b); Water Drip Drop changes 1% for the same reason |
+| 8 Modo procedurals black in every engine at their defaults (Space Blast, Glint, Rings, Windows; Display Counter 1, 2; Tiles Rounded Tile, Stamped) | all | Suite, not the engines (2026-12-01): each solid texture sat at the scene origin, 30 m from its cell, and these are drawn about their own middle; Modo's own pictures of them at the origin (tools/probe_cl_rjj_reference.py, test-results/rjj-reference) are not black, and Windows, Rounded Tile and Stamped are black in Modo too at their defaults. The texture is now placed at its cell (the kit reads the locator into the layer, procedurals.py); recaptured in round 8 |
 | MoonLightIPR: a Specular Amount image layer did nothing on the form path (1% against 22%) | MoonLightIPR | Fixed 2026-12-01, uncommitted: the layer goes to the _specShare channel as its share of the lobe (tests/test_moonlightipr_specular_amount.py). Built with round 6; judged with the next materials capture |
 | MoonLightIPR's roughness 0.95 is 1.42x MoonRay's (series, frame 3) | MoonLightIPR | Not yet checked |
 | Lights frames take over 15 minutes in MoonRay | MoonRay | Fast for the first ~40% of the frame, then very slow; being traced |
@@ -104,6 +104,13 @@ frames hit the 15-minute limit: the suite wrote 256 samples a pixel where every 
 | XPU2's frame fell back to MoonRay, which then could not find its scene classes | XPU2 | Harness: XPU2 was started with RDL2_DSO_PATH, which the kit never gives it; judge fixed (c6291bc2), round 5 re-judges |
 | Object ID AOV not the Cryptomatte matte's (12 cells) | MoonRay | Fixed (2f2d087c): the IDs were averaged over each pixel's samples, which moved their bits (0x2d23d54 for 0x2d23d55, one by an exponent); the output now keeps the closest sample (math_filter closest), which XPU2 reads too. Round 5's outputs capture has it |
 | Wireframe AOV up to 1.6 | MoonRay | Only the dissolve cell: MoonRay adds the wireframe of what is seen through a dissolved surface. Upstream behaviour; decision backlog item 4 |
+
+### Interactions, round 5 (judged 2026-12-01, 3 failures)
+
+| Finding | Engines | State |
+|---|---|---|
+| Rough glass over a checker: MoonLightIPR 1.1% change | MoonLightIPR | A weak cell more than a bug: the checker's contrast through the slab hardly changes in any engine (MoonRay 0.546 -> 0.548); MoonRay's mean moves 4%, MoonLightIPR's 1% |
+| Nested glass: MoonLightIPR 1.06x, 55% of tiles within 25% | MoonLightIPR | Open, as on 2026-11-30 |
 
 ### Lights, round 5 (judged 2026-12-01, 44 failures; was 51)
 
