@@ -165,6 +165,20 @@ Judged again in round 10, after round 6's MoonLightIPR build.
 | MoonLightIPR at Total 0 and Mirror / Refraction 0: the glass ball lit (1.42x), and the glass cell dark (0.05x) where MoonRay and XPU2 still show the background through the glass tile | MoonLightIPR | Not yet checked: MoonRay sees the environment through one smooth glass surface even with no mirror bounces left |
 | MoonLightIPR does not show the sun seen through glass (Environment off: a few pixels of 1600-2800 in MoonRay and XPU2, under 1.5 in MoonLightIPR) | MoonLightIPR | Not yet checked; hidden under the environment otherwise |
 
+### Wiring test, round 7 (MoonRay items and procedurals, 2026-12-01)
+
+The first run of the MoonRay items group read 434 of 966 attributes as dead, and the procedurals group failed on all 155
+channels. Both were the tracer's own faults (tools/soak/trace_properties.py, fixed; traced again in round 15):
+- every item was given On, which cameras, geometry, display filters and BackplateEnvironment do not have, so every route
+  refused the whole item ("Unknown ... attribute: on": 375 attributes);
+- On was also forced back on over the value being traced, so turning a light or a light filter off was never tried;
+- the procedurals group's scenes used scene_setup without importing it.
+
+Of what was traced: 111 attributes reach all three engines, 248 MoonRay and XPU2 (MoonRay settings and items MoonLightIPR
+does not draw, decision 1/2 apply per item). Left as dead and not faults: a light's Presence Shadows (dropped while
+Automatic Presence Shadows decides, presence_shadows.automatic; on in the test Modo), and EnvLight's Replace Modo
+Environment (nothing to replace in the tracer's scene). MeshLight's 24 need a mesh to name (the tracer gives none).
+
 ### Wiring test (Render Settings, 2026-12-01)
 
 Every Render Settings control is changed as the control changes it (`scene_settings.put`) and traced to MoonRay's scene

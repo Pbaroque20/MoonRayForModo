@@ -329,8 +329,12 @@ def moonray_items():
     def made(cls, params):
         scene = small_scene()
         scene_setup.configure(scene, values)
+        # On where the class has an On (the value traced wins: 'on' itself, off, was overwritten on before); a class
+        # without one (cameras, geometry, display filters, BackplateEnvironment) given it was refused by every route,
+        # "Unknown ... attribute: on" (round 7, 2026-12-01: 375 attributes read as dead).
+        on = {'on': True} if 'on' in catalog[cls]['attributes'] else {}
         item = {'identity': 'trace.' + cls, 'name': 'trace_' + cls, 'class': cls, 'matrix': list(rdla.IDENTITY),
-                'parameters': dict(params, on=True), 'attributes': []}
+                'parameters': dict(on, **params), 'attributes': []}
         extra = [item]
         category = catalog[cls]['category']
         if category == 'camera':
@@ -447,6 +451,7 @@ def procedurals_group():
         return out
 
     def scenes(layer, data):
+        from moonray_modo import scene_setup
         s = small_scene()
         scene_setup.configure(s, values)
         return engines(procedural_scene(layer.type, json.loads(data), values), values)
