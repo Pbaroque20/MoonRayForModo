@@ -83,11 +83,14 @@ def choice(field, stored_value):
 
 
 def xpu2_names():
-    """Every quoted name in XPU2's own source: an attribute it may read."""
+    """Every quoted name in XPU2's own source, and each map field it declares: an attribute it may read."""
     names = set()
     for path in (ROOT / 'xpu2/interactive').rglob('*'):
         if path.suffix in ('.h', '.cc', '.cpp', '.cu', '.py'):
-            names.update(re.findall(r'"(\w+)"', path.read_text(encoding='utf-8', errors='replace')))
+            text = path.read_text(encoding='utf-8', errors='replace')
+            names.update(re.findall(r'"(\w+)"', text))
+            # Map nodes' attributes declared through field macros (shade_mapnodes.h: F(Rgb, color2)).
+            names.update(re.findall(r'\bF\(\s*\w+\s*,\s*(\w+)\s*\)', text))
     return names
 
 
@@ -367,7 +370,131 @@ def moonray_items():
     return rows
 
 
-GROUPS = {'render_settings': render_settings, 'moonray_items': moonray_items}
+PROCEDURAL_LAYER = {'identity': 'trace.layer', 'kind': 'noise', 'effect': 'diffCol', 'opacity': 1.0, 'blend': 'normal', 'uv_map': '',
+                    'invert': False, 'groups': [], 'absolute_groups': [], 'projection': 'cubic', 'uv_matrix': [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                    'rotation': 0.0, 'scale': [1.0, 1.0], 'locator_matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 'axis': 2,
+                    'coordinate_key': 'trace'}
+
+
+PROCEDURAL_SNAPSHOT = ROOT / 'test-results/soak/materials/frame_2__form.json'
+_PROCEDURAL_MATERIAL = []
+
+
+def procedural_scene(kind, solid_map, values):
+    """The small scene with one material as the materials soak captured its Simple Noise cell (a Modo material stack,
+    as layers.collect gives it), its layer made this procedural (its colours and alphas also on the layer)."""
+    from moonray_modo import scene_setup
+    if not _PROCEDURAL_MATERIAL:
+        _PROCEDURAL_MATERIAL.append(json.loads(PROCEDURAL_SNAPSHOT.read_text(encoding='utf-8'))['materials']['soak_proc_noise_simple'])
+    material = copy.deepcopy(_PROCEDURAL_MATERIAL[0])
+    s = small_scene()
+    scene_setup.configure(s, values)
+    for row in material.get('material_stack') or []:
+        for layer in row.get('layers') or []:
+            if layer.get('solid_map'):
+                for k in [k for k in layer if k not in PROCEDURAL_LAYER and k not in ('solid_map', 'kind')]:
+                    layer.pop(k)  # the Simple Noise's own channels (octaves...)
+                layer.update(kind=kind, solid_map=solid_map, absolute_groups=[], bias=solid_map['settings'][-2], gain=solid_map['settings'][-1],
+                             **{k: solid_map[k] for k in ('color1', 'color2', 'alpha1', 'alpha2')})
+    s['materials'][''] = material
+    return s
+
+
+def procedural_value(value, name, kind):
+    """A channel value unlike the current one, as Modo's channel can take it; None where there is nothing to try."""
+    from moonray_modo import procedurals
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, int):
+        return value + 1
+    if isinstance(value, float):
+        return value * 2 if value else 0.5
+    if isinstance(value, str):
+        options = procedurals.CHOICES.get((kind, name), procedurals.CHOICES.get(name, ())) or procedurals.TYPES.get(kind, ())
+        others = [o for o in options if o != value]
+        return others[-1] if others else None
+    return None
+
+
+def procedurals_group():
+    """Modo's procedural textures, each made in Modo (needs Modo: tools/probe_cl_trace_properties.py): each of its own
+    channels changed in turn, read as the kit reads the layer (procedurals.solid, as a colour and as a value), and the
+    layer carried through each engine's scene on a small scene. A channel that changes nothing the kit reads is 'not
+    read'; one the kit reads and an engine's scene does not show is that engine's gap."""
+    import lx
+    import modo
+    from moonray_modo import procedurals, host, scene_settings
+    names = xpu2_names()
+    values = scene_settings.complete({})
+    values['preview_buffer'] = 'beauty'
+    scene = modo.Scene()
+    kinds = list(procedurals.PATTERNS) + list(procedurals.ENHANCE)
+    made, rows = {}, []
+    for kind in kinds:
+        try:
+            lx.eval('item.create %s' % kind)
+            made[kind] = scene.selected[0]
+        except Exception as e:
+            rows.append({'key': kind, 'result': 'error: could not make it: %s' % e})
+    # Channels every texture layer has (enable, opacity, blend, effect...): the layer reader's, traced elsewhere.
+    common = set.intersection(*[set(item.channelNames) for item in made.values()]) if made else set()
+
+    def read(layer):
+        out = {}
+        for is_color in (True, False):
+            data = procedurals.solid(layer, host.channel, host.color, is_color, list(PROCEDURAL_LAYER['locator_matrix']), 2)
+            out[is_color] = json.dumps(data, sort_keys=True, default=str) if data else None
+        return out
+
+    def scenes(layer, data):
+        s = small_scene()
+        scene_setup.configure(s, values)
+        return engines(procedural_scene(layer.type, json.loads(data), values), values)
+
+    for kind, layer in made.items():
+        try:
+            first = read(layer)
+            base = scenes(layer, first[True]) if first[True] else None
+        except Exception as e:
+            rows.append({'key': kind, 'result': 'error: the layer alone: %s' % e})
+            continue
+        for name in sorted(set(layer.channelNames) - common):
+            row = {'key': '%s.%s' % (kind, name), 'label': name, 'category': 'procedural'}
+            try:
+                before = layer.channel(name).get()
+            except Exception as e:
+                row['result'] = 'not traced (unreadable: %s)' % e
+                rows.append(row)
+                continue
+            value = procedural_value(before, name, kind)
+            if value is None:
+                row['result'] = 'not traced (%s): render sweep' % type(before).__name__
+                rows.append(row)
+                continue
+            row.update(default=before, tried=value)
+            try:
+                lx.eval('item.channel {%s} {%s} item:{%s}' % (name, value, layer.id))
+                now = read(layer)
+                if now == first:
+                    row['result'] = 'NOT READ by the kit'
+                elif base is None or not now[True]:
+                    row['result'] = 'read (value effect only)' if now[False] != first[False] else 'error: no solid map'
+                else:
+                    row.update(judge_routes(base, scenes(layer, now[True]), names))
+            except Exception as e:
+                row['result'] = 'error: %s' % e
+            finally:
+                try:
+                    lx.eval('item.channel {%s} {%s} item:{%s}' % (name, before, layer.id))
+                except Exception:
+                    pass
+            rows.append(row)
+        if PROGRESS:
+            PROGRESS.write_text('procedurals %s: %d rows' % (kind, len(rows)))
+    return rows
+
+
+GROUPS = {'render_settings': render_settings, 'moonray_items': moonray_items, 'procedurals': procedurals_group}
 
 
 def main(argv=None):
