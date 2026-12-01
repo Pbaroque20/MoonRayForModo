@@ -210,6 +210,10 @@ def build(g, groups):
                     continue
                 base(c)
                 try:
+                    if name.startswith('proc_Waveforms_'):
+                        # A Waveform is a curve of the value beneath it, as Modo draws it: over the cell's plain colour
+                        # Ramp gives it back unchanged (round 32). A checker beneath gives it values to bend.
+                        add_layer(g, c, {'image': 'checker', 'effect': 'diffColor'}, clips)
                     layer = add_layer(g, c, spec, clips)
                     grid.key_channel(g, layer, 'enable', {1: False, 2: True}, c.errors)
                 except Exception:

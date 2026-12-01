@@ -627,6 +627,11 @@ def enhance(layer, channel, color, is_color, locator_matrix):
     settings = [_setting(layer, channel, name) for name in names]
     if len(settings) > 22:
         raise ValueError('Too many settings for the procedural map')
+    tiles = layer.type.startswith('val.Tiles_')
+    if tiles and 'Distrib' in names and not channel(layer, 'Regions', 0):
+        # Modo varies each tile's value (Distrib) only with Regions on; off, as it is by default, every tile is whole
+        # (Modo's own pictures on a wall, 2026-12-01: plain white bricks, a black and white Checks).
+        settings[names.index('Distrib')] = 0.0
 
     def side(prefix):
         if is_color:
@@ -638,12 +643,18 @@ def enhance(layer, channel, color, is_color, locator_matrix):
     fore, fore_alpha = side('Fore')
     back, back_alpha = side('Back')
     inv = inverse(locator_matrix)
+    rows = [[inv[0], inv[4], inv[8], inv[12]], [inv[1], inv[5], inv[9], inv[13]], [inv[2], inv[6], inv[10], inv[14]]]
+    if tiles:
+        # X Repeats and Y Repeats (24 and 12 by default): so many tiles to the locator's unit, across and up, through the
+        # object too (Modo's pictures on a wall: Checks matched cell for cell with them, 5-10x too coarse without).
+        rows[0] = [v * float(channel(layer, 'XRepeats', 1.0) or 1.0) for v in rows[0]]
+        rows[1] = [v * float(channel(layer, 'YRepeats', 1.0) or 1.0) for v in rows[1]]
     data = {'pattern': pattern, 'type': options.index(chosen) if chosen in options else 0,
             # The BiasGain waveform's Bias and Gain are its own, shaping its wave: not again over the whole.
             'settings': settings + [0.0] * (22 - len(settings)) + ([.5, .5] if pattern == 220 else
                                                                     [float(channel(layer, 'Bias', .5)), float(channel(layer, 'Gain', .5))]),
             'color1': fore, 'color2': back, 'alpha1': fore_alpha, 'alpha2': back_alpha,
-            'rows': steady([[inv[0], inv[4], inv[8], inv[12]], [inv[1], inv[5], inv[9], inv[13]], [inv[2], inv[6], inv[10], inv[14]]])}
+            'rows': steady(rows)}
     if not all(math.isfinite(v) for v in data['settings'] + [v for row in data['rows'] for v in row]):
         raise ValueError('Nonfinite procedural parameter')
     return data
@@ -711,6 +722,28 @@ def modo_process(layer, channel):
     moved = any(abs(float(channel(layer, name, .5)) - .5) > 1e-6 for name in ('bias', 'gain'))
     return {'pattern': 401, 'type': 0, 'settings': settings + [0.0] * (22 - len(settings)) + [.5, .5],
             'color1': [0.0, 0.0, 0.0], 'color2': [1.0, 1.0, 1.0], 'alpha1': 1.0, 'alpha2': 1.0, 'rows': IDENTITY_ROWS, 'process': True}, moved
+
+
+# Enhance: Modo's Waveforms as processes of the value beneath them (modo_patterns.h mp_waveform, pattern 420 on): each one's
+# own settings, in mp_waveform's order.
+WAVEFORMS = {'BiasGain': ('Bias', 'Gain'), 'Fresnel': ('IOR',), 'Gamma': ('GammaAmount',), 'Gaussian': ('Spread',),
+             'Impulse': ('Start', 'End'), 'Noise': ('NoiseSeed', 'Octaves', 'Scale', 'Increment'), 'Ramp': (), 'Rounded': (),
+             'SCurve': ('Start', 'End'), 'SawTooth': ('Falling',), 'Scallop': (), 'Sine': (), 'Smooth': ('Rising', 'Falling'),
+             'SmoothImpulse': ('Start', 'End', 'Smooth'), 'SmoothStep': ('Start', 'Smooth'), 'Staircase': ('Levels', 'Slant')}
+SURFACE_KINDS += tuple('val.Waveforms_%s.RJJ' % name for name in WAVEFORMS)
+
+
+def waveform_process(layer, channel):
+    """An Enhance: Modo Waveform as Modo draws it: a curve made of the value beneath it (Modo's own pictures over a
+    constant and over a ramp, 2026-12-01), not a pattern through the object. Its settings in mp_waveform's order."""
+    name = layer.type.replace('val.Waveforms_', '').replace('.RJJ', '')
+    own = [float(channel(layer, key, 0.0)) for key in WAVEFORMS[name]]
+    rest = [float(channel(layer, key, default)) for key, default in
+            (('Amplitude', 1.0), ('Frequency', 1.0), ('Phase', .5), ('Shift', .5), ('Lower', 0.0), ('Upper', 1.0))]
+    switches = [1.0 if channel(layer, key, 0) else 0.0 for key in ('Invert', 'Reverse', 'Repeat', 'Triangle')]
+    settings = _finite(own + [0.0] * (4 - len(own)) + rest + switches, 'Waveform setting')
+    return {'pattern': 420 + list(WAVEFORMS).index(name), 'type': 0, 'settings': settings + [0.0] * (22 - len(settings)) + [.5, .5],
+            'color1': [0.0, 0.0, 0.0], 'color2': [1.0, 1.0, 1.0], 'alpha1': 1.0, 'alpha2': 1.0, 'rows': IDENTITY_ROWS, 'process': True}
 
 
 def weight_curve(t, bias, gain):

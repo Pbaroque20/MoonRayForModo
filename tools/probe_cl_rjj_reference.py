@@ -24,6 +24,9 @@ HALF = float(os.environ.get('MOONRAY_RJJ_HALF', '1'))
 # Channels of the layer set after it is made: 'AxisType=YAxis;Seed=3'. SUFFIX names the case apart.
 SET = [kv.split('=', 1) for kv in os.environ.get('MOONRAY_RJJ_SET', '').split(';') if '=' in kv]
 SUFFIX = os.environ.get('MOONRAY_RJJ_SUFFIX', '' if FACING == 'floor' else '_wall')
+# A constant value laid beneath the texture, 0 to 1 (unset: nothing beneath).
+BENEATH = float(os.environ['MOONRAY_RJJ_BENEATH']) if os.environ.get('MOONRAY_RJJ_BENEATH') else None
+BENEATH_KIND = os.environ.get('MOONRAY_RJJ_BENEATH_KIND', '')
 report = {'cases': {}}
 
 
@@ -56,6 +59,24 @@ def case(label, kind):
     for axis in 'RGB':
         material.channel('lumiCol.' + axis).set(1.0)
     group = material.parent
+    if BENEATH_KIND:
+        # A texture beneath it instead (MOONRAY_RJJ_BENEATH_KIND, e.g. val.Geometric_Linear.RJJ: a ramp up the wall),
+        # so one picture shows the whole curve a Waveform makes of the values under it.
+        lx.eval('!item.create %s' % BENEATH_KIND)
+        under = scene.selected[0]
+        lx.eval('texture.parent {%s} %d item:{%s}' % (group.id, len(group.children()), under.id))
+        next(i for i in under.itemGraph('shadeLoc').forward() if i.type == 'txtrLocator').channel('projType').set('solid')
+        under.channel('effect').set('lumiColor')
+    elif BENEATH is not None:
+        # A constant value beneath the texture (MOONRAY_RJJ_BENEATH): what a texture that reshapes the value under it
+        # (the Waveforms, flat over nothing on the floor and on a wall alike) is given to work on.
+        lx.eval('!item.create constant')
+        under = scene.selected[0]
+        lx.eval('texture.parent {%s} %d item:{%s}' % (group.id, len(group.children()), under.id))
+        under.channel('effect').set('lumiColor')
+        for axis in 'RGB':
+            under.channel('color.' + axis).set(BENEATH)
+        under.channel('value').set(BENEATH)
     lx.eval('!item.create %s' % kind)
     layer = scene.selected[0]
     lx.eval('texture.parent {%s} %d item:{%s}' % (group.id, len(group.children()), layer.id))
