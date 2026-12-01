@@ -14,7 +14,7 @@ branch, committed locally; none are pushed or packaged yet.
 |---|---|---|---|---|
 | animation | 16 | 2026-12-01 | 4 failures | XPU2 fur on a moving skin fell back (fixed, built in round 13) |
 | cameras | 8 | 2026-12-01 | 25 failures | MoonLightIPR: Inside Out, Zenith Mode, pixel aspect (fixed, uncommitted); see round 5 below |
-| geometry | many | 2026-12-01 | 34 failures | Displacement Tessellation fixed; VDB, mesh instance, Alembic cells fixed in the suite, recapture running; hair, curve, subdivision, smoothing cells too small to show |
+| geometry | many | 2026-12-01 | 16 failures | Frame 2 wrongly called stale (UDIM; judge fixed, round 14); MoonLightIPR fur and ocean open |
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
 | materials | 215 | 2026-12-01 | 150 failures | 8 procedurals black in every engine (Modo check needed); MoonLightIPR Specular Amount layers (fixed); converted roughness map brighter; weak cells strengthened. Capture hit its 60 min cap (frames 3-4 not converted) |
 | render_settings | 12 | 2026-12-01 | 36 failures | MoonRay Camera Background black (fixed, override); MoonRay-only settings no longer judged in MoonLightIPR; see round 5 below |
@@ -104,6 +104,15 @@ frames hit the 15-minute limit: the suite wrote 256 samples a pixel where every 
 | XPU2's frame fell back to MoonRay, which then could not find its scene classes | XPU2 | Harness: XPU2 was started with RDL2_DSO_PATH, which the kit never gives it; judge fixed (c6291bc2), round 5 re-judges |
 | Object ID AOV not the Cryptomatte matte's (12 cells) | MoonRay | Fixed (2f2d087c): the IDs were averaged over each pixel's samples, which moved their bits (0x2d23d54 for 0x2d23d55, one by an exponent); the output now keeps the closest sample (math_filter closest), which XPU2 reads too. Round 5's outputs capture has it |
 | Wireframe AOV up to 1.6 | MoonRay | Only the dissolve cell: MoonRay adds the wireframe of what is seen through a dissolved surface. Upstream behaviour; decision backlog item 4 |
+
+### Geometry, round 5 (judged 2026-12-01, 16 failures; was 34)
+
+| Finding | Engines | State |
+|---|---|---|
+| Frame 2 not rendered: "stale capture", tile.<UDIM>.tx gone | MoonRay, XPU2 | Judge: a UDIM set was looked for as one file of that name; its tiles are there. textures_gone now looks for the tiles; judged again in round 14 |
+| Smoothing Angle keyed 10 -> 90: MoonLightIPR 0.1% | MoonLightIPR | As its input: Modo's evaluated geometry gives the same normals on both frames (a keyed Smoothing Angle is not followed by Modo's render cache, found earlier). Each value set on its own (the series) changes all three engines alike (1.1-1.2%, 2.3%) |
+| Subdivision level 2, 3 and Smoothing Angle 30 under the judge's threshold | all | All three engines alike (0.3-0.4%, 1.1-1.2%): too small for the cell to show, not engine faults |
+| Fur length, ocean plane | MoonLightIPR | Open, as before |
 
 ### Animation, round 5 (judged 2026-12-01, 4 failures)
 

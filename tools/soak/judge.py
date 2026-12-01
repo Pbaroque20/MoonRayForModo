@@ -149,8 +149,14 @@ def textures_gone(source):
     # Not the scene's own outputs (a RenderOutput's file_name, written by the render), only what it reads.
     text = '\n'.join(line for line in source.read_text(encoding='utf-8', errors='replace').splitlines()
                      if '"file_name"' not in line and 'output' not in line.split('=')[0].lower())
-    gone = sorted({p for p in re.findall(r'"([A-Za-z]:[^"]+\.(?:tx|exr|png|jpe?g|tiff?|hdr))"', text)
-                   if not Path(p.replace('\\', '/')).is_file()})
+    def present(name):
+        path = Path(name.replace('\\', '/'))
+        if '<UDIM>' in path.name:
+            # A UDIM set: its tiles (tile.1001.tx ...), not a file of that name (geometry, 2026-12-01: every UDIM
+            # capture was called stale).
+            return any(path.parent.glob(path.name.replace('<UDIM>', '[0-9][0-9][0-9][0-9]')))
+        return path.is_file()
+    gone = sorted({p for p in re.findall(r'"([A-Za-z]:[^"]+\.(?:tx|exr|png|jpe?g|tiff?|hdr))"', text) if not present(p)})
     if gone:
         raise RuntimeError('stale capture: %d texture file(s) it names are gone (the texture cache let them go), '
                            'capture again: %s' % (len(gone), ', '.join(Path(g.replace('\\', '/')).name for g in gone[:3])))
