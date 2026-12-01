@@ -550,16 +550,16 @@ class Editor(QtWidgets.QDialog):
             # Docked: lean, for the whole graph to be read in a viewport (graph_dock). No node library (Tab and Node >
             # Add Node add nodes; View > Node Library shows it), no MoonRay Widget (the preview window shows the
             # material), no footer: the graph alone. The material's settings are in Modo's own form outside it; the
-            # selected node's inputs (a noise's or an ocean's own settings) in Node Inputs, a narrow list toggled from
-            # the toolbar or View > Node Inputs, hidden until asked for and kept so for the next dock.
+            # selected node's inputs (a noise's or an ocean's own settings) in Properties (named Node Inputs until 2026-11-30), a narrow list toggled from
+            # the toolbar or View > Properties, hidden until asked for and kept so for the next dock.
             self.material_preview=_NoWidget()
             self.show_library.setChecked(False);self.library.setVisible(False)
             self.property_search.hide();self.property_help.hide()
             stored=QtCore.QSettings('MoonRayForModo','GraphEditor').value('dock_node_inputs',False)
             shown=stored in (True,'true','1',1)
-            self.show_inputs=checkable(view_menu,'Node Inputs',shown)
-            button=QtWidgets.QToolButton();button.setText('Node Inputs');button.setCheckable(True);button.setChecked(shown);button.setAutoRaise(True)
-            button.setToolTip('Show the selected node\'s inputs beside the graph: a noise\'s or an ocean\'s own settings. The material\'s settings are in its Modo form.')
+            self.show_inputs=checkable(view_menu,'Properties',shown)
+            button=QtWidgets.QToolButton();button.setText('Properties');button.setCheckable(True);button.setChecked(shown);button.setAutoRaise(True)
+            button.setToolTip('Show the selected node\'s properties beside the graph: a noise\'s or an ocean\'s own settings. The material\'s settings are in its Modo form.')
             toolbar.insertWidget(toolbar.count()-2,button)
 
             def inputs_shown(on,button=button,inspector=inspector,splitter=splitter):
