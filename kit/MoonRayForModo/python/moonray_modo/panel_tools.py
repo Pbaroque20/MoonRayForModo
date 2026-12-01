@@ -72,7 +72,7 @@ class Tools:
             scene = self._capture()
             entries = [{'path': name, 'files': list(source_tiles(name).values())} for name in paths(scene)]
         except Exception as exc:
-            self.status.setText('Cannot read the scene's textures: ' + str(exc))
+            self.status.setText("Cannot read the scene's textures: " + str(exc))
             return
         own = self._settings_values().get('moonlightipr') or {}
         width = self.preview.width() * self.preview.devicePixelRatioF() if hasattr(self, 'preview') else 0
