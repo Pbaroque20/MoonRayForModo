@@ -18,7 +18,7 @@ branch, committed locally; none are pushed or packaged yet.
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
 | materials | — | 2026-11-30 | 263 failures | Black procedurals (fixed), converter brightness (one left) |
 | render_settings | — | 2026-11-30 | 61 failures | Mostly MoonLightIPR ignoring settings (fixes written, not built) |
-| source_overrides | 23 | 2026-11-30 | 7 failures | XPU2 build not compiled at the time; hard edges (judge fixed) |
+| source_overrides | 23 | 2026-11-30 (new builds) | 7 failures | Thin glass, glass alpha, hard edges now pass; XPU2 opaque alpha and Bump node, 8-bit textures open |
 | lights | 91 | 2026-11-30 | 51 failures | MoonRay NaN with cookie filters and IES; see below |
 | outputs | — | queued | — | Re-judge with a longer MoonRay time limit |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
@@ -44,8 +44,8 @@ staged in personal-kit.
 
 | What was wrong | Engines | State |
 |---|---|---|
-| Thin-glass shadows ignored on ordinary Shader Tree materials | MoonRay, XPU2 | Built in `test-results/soak-fixes`; MoonRay responds (25% change); XPU2 compiled, to be judged |
-| XPU2 ignored Shadows off | XPU2 | Built and compiled, to be judged |
+| Thin-glass shadows ignored on ordinary Shader Tree materials | MoonRay, XPU2 | Fixed in the `test-results/soak-fixes` builds: both respond (25% change); to be staged |
+| XPU2 ignored Shadows off | XPU2 | Built and compiled; judged with the render_settings re-run |
 | MoonLightIPR ignored about 15 render and camera settings (clip planes, dome stereo, pixel aspect, pixel filter, texture blur, presence threshold, shadows off, SSS samples, lights seen by camera, clamp from bounce) and repeated noise every frame | MoonLightIPR | Code written, not yet built or tested |
 | Displacement Tessellation (Uniform, Fixed) did nothing on meshes Modo had already diced | kit | Code written, not yet tested in Modo |
 
@@ -53,7 +53,7 @@ staged in personal-kit.
 
 | Finding | Engines | Notes |
 |---|---|---|
-| Converted rough materials render too bright (0.785 vs 0.317) | all | Narrowed to `transmission` / `transmission_color`, which the original binds to maps and the converter writes as 0 / white |
+| Converted rough materials render too bright (0.785 vs 0.317) | all | `transmission`: the original binds it to maps that come to 0, the converter writes 0, and the bound one alone renders dark. Suspect: the thin glass override (first version) reads a bound transmission as 1. Checking with it off and with the v2 build |
 | Lights frames take over 15 minutes in MoonRay | MoonRay | Fast for the first ~40% of the frame, then very slow; being traced |
 | Reflection, subsurface and bump rotation cells show no change | all | Not yet checked: real bug or soak cell |
 | Hair count, curve width, mesh instance show no change; VDB cell fails in the probe | all | Not yet checked |
@@ -73,6 +73,14 @@ frames hit the 15-minute limit: the suite wrote 256 samples a pixel where every 
 | DW mirror lobe cell black | all | Not yet checked: likely the cell has nothing a light's mirror lobe can show |
 | Ellipse area light, barn doors: change under 0.5% | all | Not yet checked: small change for the cell, or ignored |
 | MoonLightIPR: rect light spread, light links out, mesh light, diffuse/glossy lobe switches | MoonLightIPR | Open |
+
+### Source overrides with the new builds (judged 2026-11-30)
+
+| Finding | Engines | State |
+|---|---|---|
+| Opaque Alpha ignored (0.3% change), and 0.72x / 2.2x MoonRay's brightness | XPU2 | Open |
+| Bump node in MoonShine graphs ignored (0.4%) | XPU2 | Open |
+| 8-bit textures: MoonRay's picture changes 1.6% where it should not; XPU2 1.16x MoonRay on that cell | MoonRay, XPU2 | Open |
 
 ### Not bugs (soak harness or expectations)
 
