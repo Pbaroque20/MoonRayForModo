@@ -1,0 +1,40 @@
+# Decisions backlog
+
+Findings from the soak and wiring tests (and related work) that need the user's decision before anything is done. Newest
+first. Each item says what was found, the options, and what is recommended. Nothing here has been changed without a
+decision; work that needed none is in `docs/SOAK_RESULTS.md`.
+
+## Open
+
+### 1. Leftover Rhea test switches in your Windows user environment (2026-12-01)
+`XPU2_SESSION_RHEA_PROGRESSIVE=0` and `XPU2_SESSION_RHEA_SPARSE=1` are set for your Windows account. The first makes Rhea
+use its older region-by-region fade after a release (slower to show XPU2's whole picture than today's default); the
+second turns on the sparse radiance cache. Every Modo you start, and every test harness started from this machine,
+inherits them.
+- **Recommended:** remove `XPU2_SESSION_RHEA_PROGRESSIVE` (PowerShell, then restart Modo):
+  `[Environment]::SetEnvironmentVariable('XPU2_SESSION_RHEA_PROGRESSIVE', $null, 'User')`
+- Keep or remove `XPU2_SESSION_RHEA_SPARSE` as you intended it.
+- Until then my Rhea measurements force the default path themselves.
+
+### 4. MoonRay's Wireframe output adds up through dissolved surfaces (2026-12-01)
+On a surface with Dissolve (presence below 1), MoonRay's Wireframe output adds the edges of what is seen through it to
+its own: the soak's dissolve cell (Dissolve 60%) reads up to 1.6 where a wireframe is 0 to 1. Everything else stays
+within 0 to 1. It is upstream MoonRay's way (pbr/core/Aov.cc, the wireframe taken at each hit), not the kit's.
+- **Option A (recommended):** a Source Override (on by default, as the other MoonRay fixes) that keeps the wireframe at
+  the most of its hits, so it stays 0 to 1; XPU2 to match.
+- **Option B:** leave it as MoonRay has it; the soak then expects it on dissolved cells.
+
+### 3. Exported scenes point into the texture cache (2026-12-01)
+A scene written by Export as MoonRay Scene (and every soak capture) names its textures in the kit's cache
+(`%LOCALAPPDATA%\MoonRayForModo\Textures\<hash>.tx`). After the cache is cleared (Clear Cache in the Cache folder
+preferences) or moved, such a scene renders those textures as missing (magenta in XPU2). Found when most soak captures had
+lost their textures overnight.
+- **Option A (recommended):** Export as MoonRay Scene copies the converted textures it uses into a folder beside the scene
+  and names them there, so an exported scene stands on its own (Package already does this for a whole package).
+- **Option B:** keep as is, and have Export say that its textures live in the cache.
+- The soak judge now reports such a capture as stale instead of judging magenta pictures, either way.
+
+### 2. When the 0.6 work goes to main (2026-12-01)
+Everything is on MoonLightIPR (pushed). `codex/native-avx-modo` (main) holds released work only, and you said 0.6 is to be
+tested before publishing. Options: merge into main at the 0.6 release (as before), or earlier.
+- **Recommended:** at the 0.6 release, after your testing of the 0.6 test kit.

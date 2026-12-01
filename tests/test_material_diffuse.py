@@ -91,6 +91,16 @@ class ToDiffuseTests(unittest.TestCase):
         material_diffuse.to_diffuse(item, dict(base(), node_graph=graph([.4, .5, .6])))
         self.assertEqual(material_diffuse.diffuse(item), [.4, .5, .6])
 
+    def test_a_shader_tree_conversion_leaves_modos_diffuse(self):
+        # Its colour is Modo's Diffuse Color times the Diffuse Amount: written to the Diffuse Color, each Convert and
+        # Revert darkened the material by its amount again.
+        item = Item({}, (.5, .5, .5))
+        converted = dict(graph([.2, .2, .2]), shader_tree_transfer={'bases': {'diffCol': [.5, .5, .5], 'diffAmt': .4}})
+        self.assertFalse(material_diffuse.to_diffuse(item, dict(base(), node_graph=converted)))
+        self.assertEqual(item.sets, 0)
+        linked = dict(base(), node_graph=converted, diffuse_linked=True)
+        self.assertIs(material_diffuse.read_linked(item, linked), linked)
+
 
 class LinkedTests(unittest.TestCase):
     def setUp(self):

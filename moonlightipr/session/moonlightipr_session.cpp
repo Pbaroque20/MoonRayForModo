@@ -14,6 +14,7 @@
 //   @@MODO_SHARED <generation> beauty ...  a frame is waiting in shared memory
 //   @@MODO_SESSION DONE <generation>       the picture is clean, or the sample target was reached
 //   @@MODO_SESSION SAMPLES <generation> <n> the frame about to be sent holds n samples a pixel
+//   @@MODO_SESSION DEMAND <generation> <n> ... what the camera read each image at (demandSaid), once a scene has settled
 // AOVs ("aov <n> <name>", 0 for the beauty): 1 to 4 a light pass (AovPass), 5 to 10 a geometry AOV (AovSlot n - 5), 11 the
 // shadow matte (PASS_SHADOW). All
 // of them are gathered beside the beauty, from its own paths, from the start; choosing one is only another picture
@@ -92,6 +93,15 @@ std::string compilingFor = "0";
 
 void samplesSent(const std::string& generation, uint32_t samples) {
     std::cout << "\n@@MODO_SESSION SAMPLES " << generation << " " << samples << std::endl;
+}
+
+// What the camera's rays read each image at (Renderer::textureDemand), for the Texture Manager's On demand: the slots in
+// order (each image by its index, then each UDIM set), 0 where none read it. Said once a scene's picture has settled.
+//   @@MODO_SESSION DEMAND <generation> <slots> <texels across, a number a slot ...>
+void demandSaid(const std::string& generation, const std::vector<uint32_t>& demand) {
+    std::cout << "\n@@MODO_SESSION DEMAND " << generation << " " << demand.size();
+    for (uint32_t value : demand) std::cout << " " << value;
+    std::cout << std::endl;
 }
 
 }
@@ -315,6 +325,17 @@ int main(int argc, char** argv) {
             resumed = false;
             auto lastFrame = began;
             uint32_t published = 0;
+            // The Texture Manager's On demand: what the camera read each image at, once 16 samples are in (or at the end).
+            bool demandSent = false;
+            auto sendDemand = [&]() {
+                if (demandSent) return;
+                demandSent = true;
+                try {
+                    demandSaid(generation, renderer.textureDemand());
+                } catch (const std::exception& error) {
+                    std::cerr << "MoonLightIPR texture demand not read: " << error.what() << std::endl;
+                }
+            };
             auto publish = [&]() {
                 if (!sharedImage.ready()) return false;
                 const std::string key = readPicture(settings);
@@ -326,6 +347,7 @@ int main(int argc, char** argv) {
             };
             while (renderer.sampleCount() < settings.targetSamples && !renderer.converged() && !interrupted()) {
                 renderer.render();
+                if (renderer.sampleCount() >= 16) sendDemand();
                 // Paced: the samples are spread over about PACE, however quickly the graphics card could gather
                 // them, so that it is left room between them and an edit (a step of a drag) has it at once. The
                 // first is shown as soon as it is rendered, with no wait; a scene the card cannot render that quickly is not slowed.
@@ -355,6 +377,7 @@ int main(int argc, char** argv) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
             if (renderer.converged() && !interrupted())
                 std::cout << "MoonLightIPR clean at " << renderer.sampleCount() << " samples a pixel" << std::endl;
+            if (!interrupted()) sendDemand();
             if (!interrupted()) event("DONE", generation);
         }
     } catch (const std::exception& error) {

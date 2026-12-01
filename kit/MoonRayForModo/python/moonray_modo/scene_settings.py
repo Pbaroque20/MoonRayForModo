@@ -32,7 +32,9 @@ DEFAULTS = {
     # Sample Clamp, the bounce it holds from (1, as MoonRay: what the camera sees directly, a sun in a mirror too, is
     # left alone; 0 clamps through clear glass too, where its fireflies are) and its Roughness Clamp. A scene that has
     # not set its Sample Clamp or Roughness Clamp takes MoonRay's (complete).
-    'moonlightipr': {'render_samples': 300, 'sample_clamp': 10.0, 'clamp_depth': 1, 'roughness_clamp': 0.0},
+    # Its Texture Manager's (moonlightipr_textures): each texture's size in realtime by its file, and the default for the rest.
+    'moonlightipr': {'render_samples': 300, 'sample_clamp': 10.0, 'clamp_depth': 1, 'roughness_clamp': 0.0,
+                     'texture_sizes': {}, 'texture_default': 1024},
     'execution_mode': 'auto', 'preview_buffer': 'beauty',
     # The camera MoonRay tessellates adaptive geometry for, by its item's identity; '' for the render camera.
     'dicing_camera': '',
@@ -155,6 +157,7 @@ GROUPS = [
         field('moonlightipr_sample_clamp', ('moonlightipr', 'sample_clamp'), 'float', 'Sample Clamp', "MoonLightIPR's own: limits how bright one sample (a whole path) may be, which removes fireflies; 0 is no limit. Until it is set it follows MoonRay's, held over a whole path as MoonRay holds each of the Material Samples squared it splits a path into (10 x 2 x 2 = 40 unless changed); set, it is MoonLightIPR's own, saved with the scene. MoonRay's own is under Noise and Filtering", 0.0, 1000000.0),
         field('moonlightipr_clamp_depth', ('moonlightipr', 'clamp_depth'), 'int', 'Clamp From Bounce', "MoonLightIPR's own: the Sample Clamp applies from this bounce on. 1, the default, as MoonRay, leaves what the camera sees directly or through glass alone, a sun in a mirror too; 0 clamps from what the camera sees, which takes away the fireflies seen through clear glass (refraction through smooth glass is not a bounce) but dims glints. MoonRay's own is under Noise and Filtering. Saved with the scene", 0, 100),
         field('moonlightipr_roughness_clamp', ('moonlightipr', 'roughness_clamp'), 'float', 'Roughness Clamp', "MoonLightIPR's own: roughens shiny surfaces seen after a bounce, which removes fireflies from indirect caustics; 0 is off, 1 the most. As in MoonRay, it roughens hair and the materials MoonRay renders as DwaBase, not plain materials. Until it is set it is MoonRay's (0 unless changed); set, it is MoonLightIPR's own, saved with the scene. MoonRay's own is under Noise and Filtering", 0.0, 1.0),
+        field('moonlightipr_textures', None, 'button', 'Texture Manager...', "How large each image is in MoonLightIPR's realtime preview: 1024 pixels on its longer side unless chosen otherwise, Fit to preview, 2048, 4096 or its full size, each texture or many at once. Render and Render Animation always use full size. Saved with the scene"),
     ]),
     ('Bounces', False, [
         render_field('max_depth', 'Total'),
@@ -197,7 +200,7 @@ GROUPS = [
     # MoonRay's switches over the whole render, as it has them.
     ('Global Switches', True, [
         render_field('enable_displacement', 'Displacement', 'Off renders every displaced surface flat, as it is before its displacement'),
-        render_field('displacement_tessellation', 'Displacement Tessellation', "How subdivision surfaces and displaced polygon meshes are cut into triangles. Follow Modo: finely where they are large on screen and coarsely where small, to Modo's Displacement Rate (Render item), as Modo does: far less geometry and a quicker start. Fixed dicing camera: the same, worked out from the Dicing Camera (or the render camera) held at the Dicing Frame, so the triangles stay put while the camera moves (no shimmer in an animation). Uniform: by each mesh's resolution (a subdivision surface's level), the same whatever the camera. An object's own Subdivision Screen Error wins; instances stay uniform"),
+        render_field('displacement_tessellation', 'Displacement Tessellation', "How displaced meshes and subdivision surfaces are cut into triangles. Follow Modo: displaced meshes come from Modo as Modo dices and displaces them (its Displacement Rate on the Render item), so they look exactly as in Modo, every displacement layer included; subdivision surfaces are cut by MoonRay to that rate. Uniform and Fixed dicing camera: MoonRay dices and displaces the meshes itself, from the plain mesh and its displacement layers: quicker to hand over and lighter on memory for heavy displacement, though a displacement layer the kit cannot carry is left out. Uniform: by each mesh's resolution (a subdivision surface's level), the same whatever the camera. Fixed dicing camera: finely where large on screen, worked out from the Dicing Camera (or the render camera) held at the Dicing Frame, so the triangles stay put while the camera moves (no shimmer in an animation). An object's own Subdivision Screen Error wins; instances stay uniform"),
         render_field('displacement_adaptive_error', 'Adaptive Error Override', "Pixels of screen error in place of Modo's Displacement Rate (lower is finer). 0: Modo's"),
         render_field('dicing_frame', 'Dicing Frame', "The frame the fixed dicing camera is held at. -1: the scene's first frame"),
         render_field('enable_subsurface_scattering', 'Subsurface Scattering', 'Off renders subsurface materials with plain diffuse light, which is quicker'),

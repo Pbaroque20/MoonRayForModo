@@ -208,6 +208,7 @@ class Panel(Tools, QtWidgets.QWidget):
         self.renderer.finished.connect(self._finished)
         self.renderer.stopped.connect(self._stopped_plain)
         self.renderer.kept.connect(self._kept)
+        self.renderer.texture_demand.connect(self._texture_demand)
         self.renderer.settled_clean.connect(self._smart_settled)
         self.renderer.notices.connect(self._engine_notices)
         self.renderer.picture_memory.connect(self._picture_memory)
@@ -465,6 +466,8 @@ class Panel(Tools, QtWidgets.QWidget):
         self.handoff_tiles.toggled.connect(self._overlay_changed)
         menu.addSeparator()
         menu.addAction('Compositor...',self.open_compositor)
+        # MoonLightIPR's realtime texture sizes (texture_manager_dialog), as Render Settings' MoonLightIPR button opens it.
+        menu.addAction('MoonLightIPR Texture Manager...',lambda:self.run('moonlightipr_textures'))
         menu.addSeparator()
         menu.addAction('Render EXR...',self.render_final)
         menu.addAction('Render Animation...',self.render_animation)
@@ -2316,6 +2319,13 @@ class Panel(Tools, QtWidgets.QWidget):
         if resume:self.status.setText('Continuing the stopped render.')
         self.last_digest = original_digest
         self._rendered_scene=self._scene_key()
+
+    def _texture_demand(self):
+        """A texture set to On demand (MoonLightIPR's Texture Manager) is read finer than it was given: the scene read and
+        packed again, the grown textures converted at their new size (only ever larger, so this comes a few times at
+        most)."""
+        self.changes.invalidate()
+        self.status.setText('MoonLightIPR loads finer textures where the camera is close (Texture Manager: On demand).')
 
     def _scene_key(self):
         """What tells the scene open in Modo from others: its name, its file and its render item."""

@@ -23,13 +23,20 @@ class ProductionTests(unittest.TestCase):
         value=scene();value['production']={'lights':{'key':{'label':'key','filter_enabled':True}},'objects':{'mesh1':{'link_enabled':True,'lights':['key'],'shadow_exclude':['key']}}}
         text=rdla.scene_text(value)
         self.assertIn('ShadowSet(',text);self.assertIn('IntensityLightFilter(',text);self.assertIn('["label"] = "key"',text)
-        value['production']['objects']['mesh1']['lights']=['missing']
-        with self.assertRaises(ValueError):rdla.scene_text(value)
+        # A linked light that is disabled is not in the render, as in Modo: the link set goes on without it.
+        value['production']['objects']['mesh1']['lights']=['missing','key']
+        text=rdla.scene_text(value)
+        self.assertIn('objectLightSets[',text);self.assertNotIn('missing',text.split('objectLightSets[')[1].split('\n')[0])
+        # And the render says so.
+        self.assertTrue(any('missing' in w and 'left out of the link' in w for w in value.get('warnings',[])))
 
     def test_crypto_manifest_primvar_and_precision(self):
         value=scene();value['custom_aovs']=[{'name':'ids','kind':'cryptomatte','precision':1}]
         text=rdla.scene_text(value,output_file='beauty.exr')
         self.assertIn('deep_id_attribute_names',text);self.assertIn('modo_object_id',text);self.assertIn('MurmurHash3_32',text)
+        # The Object ID output keeps each pixel's closest sample (math_filter 5): an averaged ID is not the manifest's.
+        block=text.split('RenderOutput("/modo/aov/object_id")')[1].split('}')[0] if 'RenderOutput("/modo/aov/object_id")' in text else ''
+        self.assertIn('["math_filter"] = 5',block)
         self.assertEqual(outputs.values(value['custom_aovs'])[0]['precision'],0)
         self.assertEqual(cryptomatte.hash32('foo'),0xf6a5c420)
 

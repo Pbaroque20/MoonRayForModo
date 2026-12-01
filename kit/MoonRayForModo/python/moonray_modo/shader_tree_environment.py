@@ -579,7 +579,7 @@ def put_back(scene, environment, held, report):
                 report.left.append((layer.name, 'its image %s could not be loaded again; load it by hand' % ((source or {}).get('filename') or '')))
             continue
         if not channel(layer, 'enable', 1):
-            lx.eval('item.channel textureLayer$enable true item:{%s}' % layer.id)
+            lx.eval('!item.channel textureLayer$enable true item:{%s}' % layer.id)
             report.restored.append(layer.name)
 
 
@@ -678,7 +678,7 @@ def run(scene, report):
                 continue
             freed[layer.id] = layer
             if host.channel(layer, 'enable', 1):
-                lx.eval('item.channel textureLayer$enable false item:{%s}' % layer.id)
+                lx.eval('!item.channel textureLayer$enable false item:{%s}' % layer.id)
                 report.moved.append((layer.name, environment.name))
         for child_id, reason in unread.items():
             report.left.append((names.get(child_id, child_id), reason + ('; it stays switched off, its image kept in the graph' if child_id in kept else '')))

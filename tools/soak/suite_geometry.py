@@ -186,6 +186,16 @@ def to_subdivision(item):
 
 
 # -- cells and their items -----------------------------------------------------------------------------------------
+def move(item, position, scale=None):
+    """An item moved (and scaled) by Modo's own transform commands, which take any locator-type item: a MoonRay item
+    (a VDB) or a mesh instance, which modo.item.Locator refuses ('Locator item is required')."""
+    lx.eval('select.item {%s} set' % item.id)
+    for axis, v in zip('XYZ', position):
+        lx.eval('transform.channel pos.%s %r' % (axis, float(v)))
+    for axis, v in zip('XYZ', scale or ()):
+        lx.eval('transform.channel scl.%s %r' % (axis, float(v)))
+
+
 def place(c, item, y=0.0):
     item.position.set((c.centre[0], y, c.centre[1]))
 
@@ -230,7 +240,9 @@ def apply_own_frames(g):
     for item, frames in g.own_frames:
         for f in sorted(g.frames):
             try:
-                item.channel('render').set('on' if f in frames else 'off', time=g.seconds(f), key=True)
+                # By number (1 on, 2 off): Render takes no keys by name (grid.hide_outside_frames), so the cage, the
+                # subdivision surface, the instance and the replicator all showed on both frames.
+                item.channel('render').set(1 if f in frames else 2, time=g.seconds(f), key=True)
             except Exception:  # noqa: BLE001
                 g.report['errors'].append('render key on %s: %s' % (item.name, traceback.format_exc(limit=1)))
 
@@ -347,7 +359,7 @@ def surfaces(g):
         lx.eval('select.item {%s} set' % source.id)
         lx.eval('item.duplicate instance:true')
         copy = g.scene.selected[-1]
-        copy.position.set((c.centre[0] + 0.45, 0.0, c.centre[1] + 0.3))
+        move(copy, (c.centre[0] + 0.45, 0.0, c.centre[1] + 0.3))
         c.items.append(copy)
         shown_on(g, copy, (2,))
     guarded(c, instance)
@@ -594,23 +606,48 @@ def files(g):
         item = g.scene.addItem(entities.item_type('VdbGeometry'), name='soak_vdb')
         g.scene.select(item)
         lx.eval('moonray.entity.loadVdb {%s}' % path)
-        item.position.set((c.centre[0], 0.85, c.centre[1]))
-        item.scale.set((0.7, 0.7, 0.7))
+        move(item, (c.centre[0], 0.85, c.centre[1]), (0.7, 0.7, 0.7))
         c.items.append(item)
     guarded(c, vdb)
 
-    c = g.cell('alembic_mesh', frames=(1,), check='renders', group='files', ball=False)
+    # A file of one's own (MOONRAY_SOAK_ABC: a fluid such as Mesher.abc, whose samples begin seconds in) is shown on a
+    # frame of its own inside its samples (MOONRAY_SOAK_ABC_SECONDS, 5 s unless set), fitted to the cell from its size
+    # there; the small bent.abc probe_alembic.py makes stands in XY at frame 1.
+    abc_named = os.environ.get('MOONRAY_SOAK_ABC')
+    abc_path = pathlib.Path(abc_named or ROOT / 'test-results/alembic/bent.abc')
+    abc_seconds = float(os.environ.get('MOONRAY_SOAK_ABC_SECONDS') or (5.0 if abc_named else 0.0))
+    abc_frame = max(1, int(round(abc_seconds * float(g.scene.fps)))) if abc_named else 1
+    c = g.cell('alembic_mesh', frames=(abc_frame,), check='renders', group='files', ball=False)
 
     def alembic():
-        path = pathlib.Path(os.environ.get('MOONRAY_SOAK_ABC') or ROOT / 'test-results/alembic/bent.abc')
-        c.meta['file'] = str(path)
-        if not path.is_file():
-            raise FileNotFoundError('needs an Alembic file: set MOONRAY_SOAK_ABC, or run tools/probe_alembic.py, which makes %s' % path)
+        c.meta['file'] = str(abc_path)
+        if not abc_path.is_file():
+            raise FileNotFoundError('needs an Alembic file: set MOONRAY_SOAK_ABC, or run tools/probe_alembic.py, which makes %s' % abc_path)
         owner = g.scene.addItem('locator', name='soak_alembic')
-        place(c, owner, 0.1)
-        owner.rotation.set((-90.0, 0.0, 0.0), degrees=True)   # bent.abc stands in XY: laid flat to be seen from above
-        owner.scale.set((1.6, 1.6, 1.6))
-        production_object(g, owner, {'geometry_file': str(path), 'material': g.paint})
+        if not abc_named:
+            place(c, owner, 0.1)
+            owner.rotation.set((-90.0, 0.0, 0.0), degrees=True)   # bent.abc stands in XY: laid flat to be seen from above
+            owner.scale.set((1.6, 1.6, 1.6))
+        else:
+            import modo
+            from moonray_modo import extra_geometry
+            lows, highs = [math.inf] * 3, [-math.inf] * 3
+            for held in extra_geometry.alembic_meshes_cached(abc_path, abc_seconds, os.environ.get('MOONRAY_MODO_RUNTIME') or None):
+                m = held['matrix']
+                for v in held['vertices']:
+                    p = [v[0] * m[0 + k] + v[1] * m[4 + k] + v[2] * m[8 + k] + m[12 + k] for k in range(3)]
+                    lows = [min(a, b) for a, b in zip(lows, p)]
+                    highs = [max(a, b) for a, b in zip(highs, p)]
+            if not all(math.isfinite(v) for v in lows + highs):
+                raise ValueError('no mesh in %s at %.2f s' % (abc_path, abc_seconds))
+            across = max(highs[0] - lows[0], highs[2] - lows[2], 1e-6)
+            scale = 1.8 / across                  # the cell's tile is 2.4 across: a margin around it
+            c.meta.update(seconds=abc_seconds, size=[h - l for h, l in zip(highs, lows)], scale=scale)
+            owner = modo.item.Locator(owner)
+            owner.scale.set((scale, scale, scale))
+            owner.position.set((c.centre[0] - scale * (lows[0] + highs[0]) / 2, -scale * lows[1] + 0.01,
+                                c.centre[1] - scale * (lows[2] + highs[2]) / 2))
+        production_object(g, owner, {'geometry_file': str(abc_path), 'material': g.paint})
         c.items.append(owner)
     guarded(c, alembic)
 

@@ -1954,7 +1954,7 @@ ML_INLINE BsdfEval onlyLobes(BsdfEval e, unsigned only) {
 
 // A light's kinds of rays it is hidden from (HIDDEN_FROM_*), and the lobes its samples may light as onlyLobes takes them
 // (0 all, 1 diffuse, 2 glossy), within those a light pass asks for (only): 3 where none may.
-ML_INLINE unsigned hiddenOf(const DeviceLight& light) { return (light.pad >> LIGHT_HIDDEN_SHIFT) & 7u; }
+ML_INLINE unsigned hiddenOf(const DeviceLight& light) { return (light.pad >> LIGHT_HIDDEN_SHIFT) & 15u; }
 ML_INLINE unsigned visibleLobes(unsigned only, unsigned hidden) {
     const bool diffuse = !(hidden & HIDDEN_FROM_DIFFUSE), glossy = !(hidden & HIDDEN_FROM_REFLECTED);
     if (!diffuse && !glossy) return 3u;
@@ -1967,7 +1967,8 @@ ML_INLINE unsigned visibleLobes(unsigned only, unsigned hidden) {
 ML_INLINE float3 seenBy(unsigned hidden, bool sharp, unsigned seen, float3 glossyShare) {
     if (!hidden) return make_float3(1.0f, 1.0f, 1.0f);
     if (sharp) {
-        const unsigned kind = seen == SEEN_REFLECTED ? HIDDEN_FROM_REFLECTED : seen == SEEN_THROUGH ? HIDDEN_FROM_THROUGH : HIDDEN_FROM_DIFFUSE;
+        // A sharp reflection is a mirror's (visible_mirror_reflection), apart from a glossy one.
+        const unsigned kind = seen == SEEN_REFLECTED ? HIDDEN_FROM_MIRROR : seen == SEEN_THROUGH ? HIDDEN_FROM_THROUGH : HIDDEN_FROM_DIFFUSE;
         const float open = (hidden & kind) ? 0.0f : 1.0f;
         return make_float3(open, open, open);
     }
@@ -2498,6 +2499,9 @@ ML_INLINE bool draftEdge(const Hit& a, const Hit& b) {
     return fabsf(dot(b.p - a.p, a.ng)) > 0.03f * fminf(a.t, b.t);
 }
 
+// A lobe this smooth is a mirror (MoonRay makes a MirrorReflection lobe where roughness is zero: isZero, sEpsilon).
+constexpr float MIRROR_ROUGHNESS = 1e-6f;
+
 // The way a camera ray goes for a place on the picture, from -1 to 1 across and up, by the camera's own lens;
 // outside is set where the lens sees nothing.
 ML_INLINE float3 cameraDirection(float sx, float sy, bool& outside) {
@@ -2543,11 +2547,49 @@ ML_INLINE float3 cameraDirection(float sx, float sy, bool& outside) {
 }
 
 // Where a camera ray starts for a place on the picture: the eye, or for an orthographic camera the place on its window.
+// An orthographic camera's window is shorter by its pixel aspect ratio (cameraProjectionValues[1], 0 read as 1), as
+// MoonRay's OrthographicCamera divides its window's height by it.
 ML_INLINE float3 cameraStart(float sx, float sy) {
     const float3 eye = vec(params.cameraOrigin);
     if (params.cameraProjection != 3) return eye;
     const float half = 0.5f * params.cameraProjectionValues[0];
-    return eye + normalize(vec(params.cameraU)) * (sx * half) + normalize(vec(params.cameraV)) * (sy * half * float(params.height) / float(params.width));
+    const float aspect = params.cameraProjectionValues[1] > 0.0f ? params.cameraProjectionValues[1] : 1.0f;
+    return eye + normalize(vec(params.cameraU)) * (sx * half)
+         + normalize(vec(params.cameraV)) * (sy * half * float(params.height) / (float(params.width) * aspect));
+}
+
+// A DomeMaster3D camera's stereo eye (DomeMaster3DCamera::createRayImpl): the eye sits params.domeOffset across from the
+// middle, turned with the ray's longitude about the up axis, and the ray goes from it to where the middle's ray reaches at
+// the convergence distance. Only for a spherical camera that has an eye; sx is the place across the picture.
+ML_INLINE void domeEye(float sx, float3& origin, float3& direction) {
+    if (params.cameraProjection != 2 || params.domeOffset == 0.0f) return;
+    const float longitude = params.cameraProjectionValues[2] * (0.5f * sx + 0.5f) + params.cameraProjectionValues[3];
+    const float3 right = normalize(vec(params.cameraU)), forward = normalize(vec(params.cameraW));
+    // In the camera's own space (x right, z back), the eye is (offset cos phi, 0, offset sin phi).
+    const float3 eye = right * (params.domeOffset * cosf(longitude)) - forward * (params.domeOffset * sinf(longitude));
+    const float reach = params.domeParallax > 0.0f ? params.domeParallax : 1.0f;
+    direction = normalize(direction * reach - eye);
+    origin = origin + eye;
+}
+
+// A MoonRay camera item's clipping planes (params.cameraNear, cameraFar): the camera ray moved up to the near plane, and
+// how far it may then go, by MoonRay's own rules for each kind of camera. Nothing is changed where neither is set.
+ML_INLINE void cameraClip(float3& origin, float3 direction, float& reach) {
+    if (!(params.cameraNear > 0.0f) && !(params.cameraFar > 0.0f)) return;
+    const float farthest = params.cameraFar > 0.0f ? params.cameraFar : 1e16f;
+    float from = params.cameraNear > 0.0f ? params.cameraNear : 0.0f, to = farthest;
+    if (params.cameraProjection == 0) {
+        // Planes square to the view (PerspectiveCamera getClipPlaneT): a ray off the middle reaches them later.
+        const float along = dot(direction, normalize(vec(params.cameraW)));
+        if (!(along > 1e-6f)) return;
+        from /= along;
+        to = params.cameraFar > 0.0f ? farthest / along : 1e16f;
+    } else if (params.cameraProjection == 3) {
+        // The rays start on the near plane and run (far - near) (OrthographicCamera createSimpleRay).
+        to = params.cameraFar > 0.0f ? farthest : 1e16f;
+    }
+    origin = origin + direction * from;
+    reach = fmaxf(to - from, 0.0f);
 }
 
 // Depth of field (a perspective camera with a lens): the ray leaves a point on the lens, drawn from seed, and still
@@ -2688,7 +2730,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
         // Draft: three rays, to here and to the pixels beside and above, and a line where what they find parts.
         // Nothing is lit or shaded, so it costs next to nothing however heavy the scene, and what is behind the
         // nearest surface is not drawn.
-        Seed seed = startSeed(index.x, index.y, pixel, params.sample);
+        Seed seed = startSeed(index.x, index.y, pixel, params.sample, params.noiseSeed);
         const float sx = 2.0f * (index.x + rnd(seed)) / params.width - 1.0f;
         const float sy = 2.0f * (index.y + rnd(seed)) / params.height - 1.0f;
         const float3 from = cameraStart(sx, sy);
@@ -2723,13 +2765,14 @@ extern "C" __global__ void __raygen__moonlightipr() {
         reinterpret_cast<float4*>(params.normal)[pixel] = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
-    Seed seed = startSeed(index.x, index.y, pixel, params.sample);
+    Seed seed = startSeed(index.x, index.y, pixel, params.sample, params.noiseSeed);
 
     const float sx = 2.0f * (index.x + rnd(seed)) / params.width - 1.0f;
     const float sy = 2.0f * (index.y + rnd(seed)) / params.height - 1.0f;
     float3 origin = cameraStart(sx, sy);
     bool outside = false;
     float3 direction = cameraDirection(sx, sy, outside);
+    domeEye(sx, origin, direction);
     if (outside) {
         // Beyond the lens's field of view there is no picture.
         const float weight = 1.0f / float(params.sample + 1);
@@ -2743,6 +2786,9 @@ extern "C" __global__ void __raygen__moonlightipr() {
         return;
     }
     lensRay(origin, direction, seed);
+    // A MoonRay camera's clipping planes: how far the first ray may go (cameraClip); later rays are not clipped.
+    float firstReach = 1e16f;
+    cameraClip(origin, direction, firstReach);
 
     const DeviceDistantLight* distantLights = reinterpret_cast<const DeviceDistantLight*>(params.distantLights);
     const DeviceLight* lights = reinterpret_cast<const DeviceLight*>(params.lights);
@@ -2816,7 +2862,8 @@ extern "C" __global__ void __raygen__moonlightipr() {
                 hit.coneSpread = narrower * 2.0f * length(vec(params.cameraV)) / (float(params.height) * length(vec(params.cameraW)));
             else hit.coneSpread = narrower * ML_PI / float(params.height);
         }
-        traceRadiance(origin, direction, hit, reach, seen);
+        traceRadiance(origin, direction, hit, firstReach < 1e16f ? fminf(reach, firstReach) : reach, seen);
+        firstReach = 1e16f;
         // A light pass takes nothing of fog before the first surface.
         const bool fogCounts = !(params.aovPass && depth == 0);
         if (ML_HAS(FEATURE_FOG) && params.volumeCount && !probing) {
@@ -3359,6 +3406,10 @@ extern "C" __global__ void __raygen__moonlightipr() {
         const bool mayBounce = depth < params.maxDepth;
         // A smooth or thin glass crossing past Total bounces, up to Mirror / Refraction (params.mirrorOutsideTotal).
         const bool mirrorPast = params.mirrorOutsideTotal && mirrorDepth < params.maxMirrorDepth;
+        // MoonRay's mirror lobes (a smooth reflection, a smooth or thin glass crossing) are counted apart from the glossy
+        // ones, against Mirror / Refraction bounces (max_mirror_depth), and within Total bounces (PathIntegrator: a lobe
+        // may be followed while the ray's depth is under max_depth and its own kind's count under its own limit).
+        const bool mirrorBounces = (mayBounce && mirrorDepth < params.maxMirrorDepth) || mirrorPast;
 
         if (inside && surface.transmission > 0.0f && !surface.thin) {
             // The solid absorbs along the stretch just crossed: its transmission colour is what
@@ -3370,7 +3421,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
                                           powf(clamp(hit.absorption.z, 1e-6f, 1.0f), depths));
             }
             // Leaving a solid the light entered: a plain interface, mirrored back or bent out.
-            if (!(mayBounce || (mirrorPast && surface.transmissionAlpha <= 0.0f)) || (camera && params.aovPass == PASS_DIFFUSE)) break;
+            if (!(surface.transmissionAlpha <= 0.0f ? mirrorBounces : mayBounce) || (camera && params.aovPass == PASS_DIFFUSE)) break;
             if (surface.transmissionAlpha <= 0.0f) ++mirrorDepth;
             if (params.roughnessClamp > 0.0f) leastRough = clamp(hit.transmissionRoughness * params.roughnessClamp, leastRough, 1.0f);
             PASS_NOW(PASS_GLOSSY);
@@ -3400,7 +3451,10 @@ extern "C" __global__ void __raygen__moonlightipr() {
 
         // Which lobes may send the path on. MoonRay counts diffuse and glossy bounces apart.
         const bool diffuseBounces = mayBounce && diffuseDepth < params.maxDiffuseDepth;
-        const bool glossyBounces = mayBounce && glossyDepth < params.maxGlossyDepth;
+        const bool roughBounces = mayBounce && glossyDepth < params.maxGlossyDepth;
+        // A smooth reflection (roughness 0, as MoonRay makes a MirrorReflection lobe of it) is a mirror bounce.
+        const bool smoothShine = hit.roughness < MIRROR_ROUGHNESS && (surface.coat <= 0.0f || hit.coatRoughness < MIRROR_ROUGHNESS);
+        const bool glossyBounces = smoothShine ? mirrorBounces : roughBounces;
         Lobes lobes = lobeWeights(surface, wo);
         // Light that scatters beneath the surface is gathered where it comes out again, so at
         // this point only the mirror-like lobes are lit. The share that scatters is chosen by
@@ -3440,7 +3494,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
         // The light that enters a transmissive surface goes through it rather than scattering.
         seedPhase(seed, QMC_BSDF, 0, 8);
         const bool smoothThrough = surface.thin || surface.transmissionAlpha <= 0.0f;
-        const float through = (mayBounce || (mirrorPast && smoothThrough)) ? transmitted(surface, wo) : 0.0f;
+        const float through = (smoothThrough ? mirrorBounces : mayBounce) ? transmitted(surface, wo) : 0.0f;
         const float u1 = rnd(seed), u2 = rnd(seed);
         if (rnd(seed) < through) {
             if (camera && params.aovPass == PASS_DIFFUSE) break;
@@ -3780,6 +3834,9 @@ extern "C" __global__ void __raygen__moonlightipr() {
         }
         if (params.roughnessClamp > 0.0f)
             leastRough = clamp((glossy ? lobeRough : 1.0f) * params.roughnessClamp, leastRough, 1.0f);
+        // Left by a smooth reflection: a mirror bounce, as MoonRay counts it (mirror depth, not glossy, and not one of the
+        // rough things the sample clamp counts).
+        const bool mirrorLobe = glossy && lobeRough < MIRROR_ROUGHNESS;
         lobeRough = 1.0f;
 #if ML_GLITTER_CODE
         surface.glitterThrough = glitterThrough;
@@ -3807,7 +3864,8 @@ extern "C" __global__ void __raygen__moonlightipr() {
             passShare = make_float3(whole.x > 0.0f ? e.diffuse.x / whole.x : 0.0f, whole.y > 0.0f ? e.diffuse.y / whole.y : 0.0f,
                                     whole.z > 0.0f ? e.diffuse.z / whole.z : 0.0f);
         }
-        bounceWeight = ((diffuseBounces ? e.diffuse : vec(0.0f)) + (glossyBounces ? e.specular : vec(0.0f))) * scale;
+        const bool shineBounces = mirrorLobe ? mirrorBounces : roughBounces;
+        bounceWeight = ((diffuseBounces ? e.diffuse : vec(0.0f)) + (shineBounces ? e.specular : vec(0.0f))) * scale;
 #if ML_GLITTER_CODE
         if (flakeSum && camera) {
             // What comes back along the bounce from here on, the glitter's part of it (Keep Metallic Flakes).
@@ -3817,11 +3875,14 @@ extern "C" __global__ void __raygen__moonlightipr() {
             flakeMark = radiance;
         }
 #endif
-        bounces = diffuseBounces || glossyBounces;
+        bounces = diffuseBounces || shineBounces;
         sharp = false;
         clampFound = roughDepth >= params.sampleClampDepth;
-        ++roughDepth;
-        if (glossy) ++glossyDepth; else ++diffuseDepth;
+        if (mirrorLobe) ++mirrorDepth;
+        else {
+            ++roughDepth;
+            if (glossy) ++glossyDepth; else ++diffuseDepth;
+        }
         // Light through a rough surface is diffuse light; off its shine, a reflection.
         seen = glossy ? SEEN_REFLECTED : SEEN_DIFFUSE;
         origin = offsetOrigin(hit.p, ng, direction);
@@ -3911,21 +3972,27 @@ extern "C" __global__ void __raygen__aovs() {
     }
     if (!alphaHeld) aovBegin(pixel);
     markGlass(pixel, glassMarked);
-    Seed seed = startSeed(index.x, index.y, pixel, params.sample);
+    Seed seed = startSeed(index.x, index.y, pixel, params.sample, params.noiseSeed);
     const float sx = 2.0f * (index.x + rnd(seed)) / params.width - 1.0f;
     const float sy = 2.0f * (index.y + rnd(seed)) / params.height - 1.0f;
     float3 origin = cameraStart(sx, sy);
     bool outside = false;
     float3 direction = cameraDirection(sx, sy, outside);
     if (outside) return;
+    domeEye(sx, origin, direction);
     // Through the lens, as the beauty's ray of this sample goes (the same numbers drawn): with depth of field, the
     // alpha and the other AOVs are blurred as the picture is. They were sharp where the picture was not (a report).
     lensRay(origin, direction, seed);
     const float3 forward = normalize(vec(params.cameraW));
-    float travelled = 0.0f;
+    // Clipped as the beauty's camera ray is (cameraClip), the depth still measured from the camera.
+    float reach = 1e16f;
+    const float3 unclipped = origin;
+    cameraClip(origin, direction, reach);
+    float travelled = length(origin - unclipped);
     for (int crossing = 0; crossing < 16; ++crossing) {
         Hit hit;
-        traceRadiance(origin, direction, hit, 1e16f, SEEN_CAMERA);
+        traceRadiance(origin, direction, hit, reach, SEEN_CAMERA);
+        reach = 1e16f;
         if (!hit.valid) return;
         travelled += hit.t;
         if (hit.flags & MATERIAL_VOLUME) {
@@ -4368,6 +4435,10 @@ ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMes
                     const float covered = fabsf(du.x * dv.y - du.y * dv.x) * fabsf(layer.scale[0] * layer.scale[1]);
                     if (area > 0.0f) across = footprint * sqrtf(covered / area);
                 }
+                // What the camera's ray reads the image at, noted for the Texture Manager's On demand: the texels across
+                // the picture its footprint asks for here.
+                if (across > 0.0f && layer.demand && params.textureDemand && layer.demand <= params.demandSlots)
+                    atomicMax(reinterpret_cast<unsigned*>(params.textureDemand) + (layer.demand - 1), unsigned(fminf(ceilf(1.0f / across), 65535.0f)));
                 // Images are stored top row first; texture v runs upwards.
                 const float4 texel = sampleImage(texture, tu, 1.0f - tv, across);
                 value = (layer.flags & LAYER_ALPHA_ONLY) ? vec(texel.w) : make_float3(texel.x, texel.y, texel.z);

@@ -76,5 +76,61 @@ class Reporting(unittest.TestCase):
         self.assertIs(report.left, report.missing)                         # shader_tree_environment.put_back reports there
 
 
+class SettingsPutBack(unittest.TestCase):
+    """A reverted material's MoonShine settings as before the conversion, its shader and node override too: left as
+    the conversion set them (DwaBaseMaterial, node override on), each Convert and Revert darkened a plain material by its
+    Diffuse Amount again (the materials soak, 2026-11-30)."""
+    CONVERTED = {'shader': 'DwaBaseMaterial', 'node_override': True, 'moonshine_override': True, 'native_shader': 'DwaBaseMaterial',
+                 'native_parameters': {'albedo': [0.2] * 3}, 'node_graph': {'nodes': {}}, 'thin_geometry': False}
+
+    def test_plain_material_is_plain_again(self):
+        before = {'moonshine_override': None, 'native_shader': None, 'native_parameters': None, 'shader': None, 'node_override': None}
+        back = revert.put_back(self.CONVERTED, before)
+        self.assertEqual(back, {'moonshine_override': False, 'thin_geometry': False})
+
+    def test_older_conversion_of_a_plain_material(self):
+        # Held no shader or node override: a material with no MoonShine before had neither.
+        back = revert.put_back(self.CONVERTED, {'moonshine_override': None, 'native_shader': None, 'native_parameters': None})
+        self.assertNotIn('shader', back)
+        self.assertNotIn('node_override', back)
+
+    def test_moonray_material_keeps_its_own(self):
+        before = {'moonshine_override': True, 'native_shader': 'DwaToonMaterial', 'native_parameters': {'albedo': [1, 0, 0]},
+                  'shader': 'DwaBaseMaterial', 'node_override': False}
+        back = revert.put_back(self.CONVERTED, before)
+        self.assertEqual((back['shader'], back['node_override'], back['native_shader']), ('DwaBaseMaterial', False, 'DwaToonMaterial'))
+        self.assertNotIn('node_graph', back)
+
+
+class NoDialogs(unittest.TestCase):
+    """An empty UV map written back as 'item.channel txtrLocator$uvMap {}' made Modo ask for the value in its modal
+    "Item Channel Value" dialog, and Revert waited there (the materials soak, frame 3's procedurals, 2026-12-01)."""
+
+    def setUp(self):
+        self.evals = []
+        self.lx = types.SimpleNamespace(eval=self.evals.append)
+        self.patch = mock.patch.object(revert, 'lx', self.lx)
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+    def test_every_channel_is_set_without_a_dialog(self):
+        revert._set(types.SimpleNamespace(id='L'), 'textureLayer$opacity', 0.5)
+        self.assertEqual(self.evals, ['!item.channel textureLayer$opacity 0.5 item:{L}'])
+
+    def test_an_empty_value_is_not_written(self):
+        with self.assertRaises(RuntimeError):
+            revert._set(types.SimpleNamespace(id='L'), 'txtrLocator$uvMap', '')
+        self.assertEqual(self.evals, [])
+
+    def test_an_empty_uv_map_on_a_locator_without_one_is_left(self):
+        layer, locator = types.SimpleNamespace(id='L', name='Noise'), types.SimpleNamespace(id='T')
+        report = revert.Report()
+        with mock.patch.object(revert, 'locator_of', return_value=locator), \
+                mock.patch.object(revert, 'channel', return_value=None):
+            revert.write_back(layer, {'parameters': {'uv_map': ''}}, report)
+        self.assertEqual(self.evals, [])
+        self.assertEqual(report.not_carried, [])
+
+
 if __name__ == '__main__':
     unittest.main()

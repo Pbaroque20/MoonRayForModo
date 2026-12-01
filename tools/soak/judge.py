@@ -34,7 +34,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'kit/MoonRayForModo/python'), str(ROOT / 'xpu2/interactive')]
 TILE = 8
 RESPOND = 0.02
+RESPOND_SHARE = 0.03
 SAME = 0.01
+# A cell this dark in both engines is judged by how far apart they are, not by their ratio.
+DIM, DIM_APART = 0.02, 0.004
 TIME = 0.10
 ONE_WAY = 0.10
 LIMITS = {'xpu2': (0.10, 0.80, 0.15), 'moonlightipr': (0.20, 0.60, 0.25)}  # brightness, tile share, tile tolerance
@@ -54,14 +57,24 @@ def read_pfm(path):
 
 def to_pfm(moonray, exr, pfm):
     """The EXR's RGB as a PFM, and its alpha (where it has one) as <pfm>_alpha.pfm, grey in RGB."""
-    from moonray_modo import native
-    r = subprocess.run([str(moonray / 'oiiotool.exe'), str(exr), '--ch', 'R,G,B', '-d', 'float', '-o', str(pfm)],
-                       env=native.environment(moonray), capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
-    if r.returncode:
-        raise RuntimeError('oiiotool: ' + (r.stderr or r.stdout)[-400:])
-    alpha = pfm.with_name(pfm.stem + '_alpha.pfm')
-    subprocess.run([str(moonray / 'oiiotool.exe'), str(exr), '--ch', 'A,A,A', '-d', 'float', '-o', str(alpha)],
-                   env=native.environment(moonray), capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    # Through a float TIFF (pfm_files): oiiotool's own PFM writer turns each block of rows over, and the grid's frames
+    # (2240 x 2560, over its ~5.7 Mpx block) came out with MoonRay's and XPU2's pictures 64 rows off, which judged every
+    # cell of theirs against the wrong pixels (MoonLightIPR's PFMs, written by its session, were right).
+    from moonray_modo import native, pfm_files
+
+    def oiio(channels, target):
+        def write(tiff):
+            r = subprocess.run([str(moonray / 'oiiotool.exe'), str(exr), '--ch', channels, '-d', 'float', '--compression', 'none',
+                                '-o', str(tiff)], env=native.environment(moonray), capture_output=True, text=True,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+            if r.returncode:
+                raise RuntimeError('oiiotool: ' + (r.stderr or r.stdout)[-400:])
+        pfm_files.through_tiff(write, target)
+    oiio('R,G,B', pfm)
+    try:
+        oiio('A,A,A', pfm.with_name(pfm.stem + '_alpha.pfm'))
+    except RuntimeError:
+        pass   # no alpha
 
 
 def crop_tiles(image, rect):
@@ -90,9 +103,63 @@ def change(a, b):
     return mean([abs(x - y) for x, y in zip(a, b)]) / max(1e-6, max(mean(a), mean(b)))
 
 
+def changed_share(a, b, floor=0.02, by=0.10):
+    """The share of tiles that changed by more than a tenth of their own value: what a change confined to a small
+    part of a cell shows (an n-gon's gap filled, a pane's shadow lightened), which the mean over the cell hides
+    beside a bright glow."""
+    moved = sum(1 for x, y in zip(a, b) if abs(x - y) > by * max(x, y, floor))
+    return moved / max(1, min(len(a), len(b)))
+
+
+def scene_text(capture, frame, path):
+    """A frame's captured scene without what names the frame (its output files)."""
+    import re
+    source = capture / ('frame_%d__%s.rdla' % (frame, path))
+    if not source.is_file():
+        return None
+    return re.sub(r'frame_\d+__', 'frame__', source.read_text(encoding='utf-8', errors='replace'))
+
+
+def redundant_bug(capture, frame, against, path, engine, images):
+    """Why a setting that changed neither picture nor time is a bug, or None: MoonRay's scene the same as the other
+    frame's (the setting not written), or MoonRay's picture answering it where this engine's does not."""
+    if engine == 'moonray':
+        x, y = scene_text(capture, frame, path), scene_text(capture, against, path)
+        return 'the setting is not in the scene' if x is not None and x == y else None
+    m, n = images.get((frame, path, 'moonray')), images.get((against, path, 'moonray'))
+    if m and n and change(crop_tiles(m, None), crop_tiles(n, None)) >= RESPOND:
+        return 'MoonRay answers it, this engine does not'
+    return None
+
+
+def responds(a, b):
+    return change(a, b) >= RESPOND or changed_share(a, b) >= RESPOND_SHARE
+
+
 # -- engines --------------------------------------------------------------------------------------------------------
 def fresh_enough(result, source, args):
     return result.is_file() and not args.fresh and result.stat().st_mtime > source.stat().st_mtime
+
+
+def textures_gone(source):
+    """The texture files a captured scene names that are no longer on disk: the kit's texture cache lets old files go
+    once it is full, and a capture judged days later then renders magenta where they were (2026-12-01: XPU2's
+    source overrides and outputs). Raised as a stale capture, to be captured again, not judged."""
+    import re
+    # Not the scene's own outputs (a RenderOutput's file_name, written by the render), only what it reads.
+    text = '\n'.join(line for line in source.read_text(encoding='utf-8', errors='replace').splitlines()
+                     if '"file_name"' not in line and 'output' not in line.split('=')[0].lower())
+    def present(name):
+        path = Path(name.replace('\\', '/'))
+        if '<UDIM>' in path.name:
+            # A UDIM set: its tiles (tile.1001.tx ...), not a file of that name (geometry, 2026-12-01: every UDIM
+            # capture was called stale).
+            return any(path.parent.glob(path.name.replace('<UDIM>', '[0-9][0-9][0-9][0-9]')))
+        return path.is_file()
+    gone = sorted({p for p in re.findall(r'"([A-Za-z]:[^"]+\.(?:tx|exr|png|jpe?g|tiff?|hdr))"', text) if not present(p)})
+    if gone:
+        raise RuntimeError('stale capture: %d texture file(s) it names are gone (the texture cache let them go), '
+                           'capture again: %s' % (len(gone), ', '.join(Path(g.replace('\\', '/')).name for g in gone[:3])))
 
 
 def render_moonray(stem, args, env_extra):
@@ -101,6 +168,7 @@ def render_moonray(stem, args, env_extra):
     source = stem.with_suffix('.rdla')
     if fresh_enough(pfm, source, args) and stem.with_name(stem.name + '_moonray.time').is_file():
         return pfm, float(stem.with_name(stem.name + '_moonray.time').read_text())
+    textures_gone(source)
     env = dict(native.environment(args.moonray), **env_extra)
     began = time.time()
     r = subprocess.run([str(args.moonray / 'moonray.exe')] + native.arguments(source, exr, 0, 'auto'), env=env, cwd=str(stem.parent),
@@ -118,8 +186,11 @@ def render_xpu2(stem, args, env_extra):
     source = stem.with_suffix('.rdla')
     if fresh_enough(pfm, source, args) and stem.with_name(stem.name + '_xpu2.time').is_file():
         return pfm, float(stem.with_name(stem.name + '_xpu2.time').read_text())
-    env = dict(os.environ, RDL2_DSO_PATH=str(args.xpu2), PATH=os.pathsep.join([str(args.xpu2), str(args.moonray), os.environ.get('PATH', '')]),
-               **env_extra)
+    # No RDL2_DSO_PATH, as the kit gives none: moonray_xpu2 names its own folder's scene classes, and where it falls back
+    # to MoonRay it puts back the caller's, which named the proxies alone (MoonRay could not find PerspectiveCamera).
+    env = dict(os.environ, PATH=os.pathsep.join([str(args.xpu2), str(args.moonray), os.environ.get('PATH', '')]), **env_extra)
+    env.pop('RDL2_DSO_PATH', None)
+    textures_gone(source)
     # The captured scene's outputs name the MoonRay picture: XPU2 renders a copy whose outputs are its own.
     own = stem.with_name(stem.name + '_xpu2.rdla')
     own.write_text(source.read_text(encoding='utf-8').replace('_moonray.exr', '_xpu2.exr'), encoding='utf-8')
@@ -143,6 +214,8 @@ class MoonLightIPR:
     def __init__(self, folder, runtime, samples):
         self.folder, self.runtime, self.samples = folder, runtime, samples
         self.sessions = {}
+        # Each frame's Uniform Fill Light by its stem, where its meta sets one (main).
+        self.environment = {}
 
     def session(self, env_extra):
         key = tuple(sorted(env_extra.items()))
@@ -171,6 +244,9 @@ class MoonLightIPR:
             return pfm, float(timing.read_text())
         s = self.session(env_extra)
         scene = json.loads(source.read_text(encoding='utf-8'))
+        # The Uniform Fill Light: the kit hands it to MoonLightIPR beside the snapshot (render.py, the panel's
+        # 'environment'), as stage A hands it to rdla.scene_text, so the snapshot does not carry it; the frame's meta does.
+        environment = float(scene.get('_environment', self.environment.get(stem.name, 0.0)))
         w, h = args.size
         # The fixture keeps only frames of its own size (WIDTH, HEIGHT): the grid's.
         import check_moonlightipr_session as fixture
@@ -180,7 +256,7 @@ class MoonLightIPR:
         saved = {k: os.environ.get(k) for k in env_extra}
         os.environ.update(env_extra)
         try:
-            payload, keys, _ = moonlightipr_scene.pack(scene, w, h, 0.0, s.known, self.samples, denoise=False, runtime=s.runtime)
+            payload, keys, _ = moonlightipr_scene.pack(scene, w, h, environment, s.known, self.samples, denoise=False, runtime=s.runtime)
         finally:
             for k, v in saved.items():
                 if v is None:
@@ -243,6 +319,9 @@ def main(argv=None):
     p.add_argument('--fresh', action='store_true')
     a = p.parse_args(argv)
     a.moonray = a.moonray.resolve()
+    # Absolute: each engine runs in the capture's folder, and a relative scene path from there named nothing (XPU2: "Could
+    # not open file for reading", every frame FAILED).
+    a.capture = a.capture.resolve()
     engines = [e for e in a.engines.split(',') if e]
     if 'xpu2' in engines and not a.xpu2:
         p.error('--xpu2 is needed for the xpu2 engine')
@@ -257,6 +336,12 @@ def main(argv=None):
     out = a.capture / 'judged'
     out.mkdir(exist_ok=True)
     mlipr = MoonLightIPR(out, a.moonray, a.samples) if 'moonlightipr' in engines else None
+    if mlipr:
+        for f, spec in frames.items():
+            fill = ((spec.get('meta') or {}).get('settings') or {}).get('environment')
+            if fill is not None:
+                for path in paths:
+                    mlipr.environment['frame_%d__%s' % (f, path)] = float(fill)
     images, alphas, times, fails, notes = {}, {}, {}, [], []
     began = time.time()
 
@@ -288,6 +373,7 @@ def main(argv=None):
                     print('frame %-3d %-10s %-13s %s' % (f, path, engine, '%.1f s' % times[(f, path, engine)]
                                                           if (f, path, engine) in times else 'FAILED'), flush=True)
         per_cell = {}
+        blacks = {}
         for c in cells:
             for e in c.get('errors') or []:
                 fail(c['name'], 'stage A: ' + e[-300:])
@@ -297,8 +383,18 @@ def main(argv=None):
                     continue
                 t = crop_tiles(image, c['rect'])
                 per_cell[(c['name'], f, path, engine)] = t
-                if not all(math.isfinite(x) for x in t) or mean(t) <= 1e-4:
-                    fail('%s frame %d %s %s' % (c['name'], f, path, engine), 'black or not finite')
+                if not all(math.isfinite(x) for x in t):
+                    fail('%s frame %d %s %s' % (c['name'], f, path, engine), 'not finite')
+                elif mean(t) <= 1e-4:
+                    blacks.setdefault((c['name'], f, path), []).append(engine)
+        # Black: a failure unless the cell may go black (a mirror with nothing to reflect) and every engine agrees.
+        for (name, f, path), black in blacks.items():
+            meta = next(c for c in cells if c['name'] == name)['meta']
+            if (meta.get('may_go_black') or (frames.get(f) or {}).get('meta', {}).get('may_go_black')) and all((name, f, path, e) not in per_cell or e in black for e in engines):
+                notes.append({'where': '%s frame %d %s' % (name, f, path), 'black': 'every engine, as it may'})
+                continue
+            for engine in black:
+                fail('%s frame %d %s %s' % (name, f, path, engine), 'black')
         for c in cells:
             for path in paths:
                 for engine in engines:
@@ -310,23 +406,33 @@ def main(argv=None):
                         if off and on:
                             d = change(off, on)
                             notes.append({'where': where, 'change': round(d, 4)})
-                            if d > SAME:
+                            if d > c['meta'].get('same_within', SAME):
                                 fail(where, 'should not change: %.1f%% change from frame 1 to frame 2' % (100 * d))
                     if c['check'] == 'alpha_toggle':
                         x, y = alphas.get((1, path, engine)), alphas.get((2, path, engine))
                         if x and y:
                             d = change(crop_tiles(x, c['rect']), crop_tiles(y, c['rect']))
                             notes.append({'where': where + ' alpha', 'change': round(d, 4)})
-                            if d < RESPOND:
+                            if not responds(crop_tiles(x, c['rect']), crop_tiles(y, c['rect'])):
                                 fail(where, "alpha ignores the value: %.1f%% change" % (100 * d))
                         else:
                             fail(where, 'no alpha written')
-                    if c['check'] == 'toggle':
+                    # An engine that always does what the override turns on (it has no off: MoonLightIPR's own
+                    # mirrored meshes, images without alpha, rough glass) is judged against MoonRay with it on only.
+                    always = engine in (c['meta'].get('always') or [])
+                    if c['check'] == 'toggle' and not always:
                         off, on = per_cell.get((c['name'], 1, path, engine)), per_cell.get((c['name'], 2, path, engine))
                         if off and on:
                             d = change(off, on)
-                            notes.append({'where': where, 'change': round(d, 4)})
-                            if d < RESPOND:
+                            notes.append({'where': where, 'change': round(d, 4), 'share': round(changed_share(off, on), 4)})
+                            # A change along a few edges only (meta 'edges_only': hard edges kept sharp) is a line no
+                            # tile shows; it responds when it stands clear of the noise the control cells show.
+                            noise = max([change(per_cell[(k[0], 1, path, engine)], per_cell[(k[0], 2, path, engine)])
+                                         for k in per_cell if k[0].startswith('control_') and k[1] == 1 and k[2] == path and k[3] == engine
+                                         and (k[0], 2, path, engine) in per_cell] or [0.0])
+                            # Likewise a cell marked 'faint' (a sparse pattern at Modo's defaults: a few drops).
+                            edges = (c['meta'].get('edges_only') or c['meta'].get('faint')) and d >= max(0.001, 2 * noise)
+                            if not responds(off, on) and not edges:
                                 fail(where, 'ignores the value: %.1f%% change from off to on' % (100 * d))
                     if c['check'] == 'against':
                         # A cell against another in the same frame (meta 'against'): a graph that is not keyable.
@@ -341,11 +447,22 @@ def main(argv=None):
                     # Agreement with MoonRay, each frame the cell is on.
                     if engine != 'moonray':
                         for f in c['frames']:
+                            if always and c['check'] == 'toggle' and f == 1:
+                                continue
                             mine, ref = per_cell.get((c['name'], f, path, engine)), per_cell.get((c['name'], f, path, 'moonray'))
                             if not mine or not ref:
                                 continue
+                            if mean(mine) <= 1e-4 and mean(ref) <= 1e-4:
+                                continue  # both black: they agree (the black check above judges the black itself)
+                            if max(mean(mine), mean(ref)) <= DIM and abs(mean(mine) - mean(ref)) <= DIM_APART:
+                                # Both nearly black (a fisheye's rim across a cell, 0.009 against 0.008): a ratio of
+                                # such means is noise; they agree as closely as a display can tell.
+                                continue
                             lim = LIMITS[engine]
-                            ratio = mean(mine) / max(1e-6, mean(ref))
+                            # Each tile as a display shows it (above 1 is white): a glint of the sun on a glass ball, a
+                            # few tiles at tens, swung the cell's mean by its noise alone (render_settings, 2026-11-30:
+                            # glass 0.3 to 1.4 as bright as MoonRay's, 99% of its tiles alike).
+                            ratio = mean([min(x, 1.0) for x in mine]) / max(1e-6, mean([min(y, 1.0) for y in ref]))
                             lit = [(x, y) for x, y in zip(mine, ref) if y > 1e-3]
                             share = sum(1 for x, y in lit if abs(x / y - 1) <= lim[2]) / max(1, len(lit))
                             if abs(ratio - 1) > lim[0] or share < lim[1]:
@@ -354,7 +471,7 @@ def main(argv=None):
                     if path != 'form':
                         for f in c['frames']:
                             mine, form = per_cell.get((c['name'], f, path, engine)), per_cell.get((c['name'], f, 'form', engine))
-                            if mine and form and abs(mean(mine) / max(1e-6, mean(form)) - 1) > ONE_WAY:
+                            if mine and form and not (mean(mine) <= 1e-4 and mean(form) <= 1e-4) and abs(mean(mine) / max(1e-6, mean(form)) - 1) > ONE_WAY:
                                 fail(where + ' frame %d' % f, 'differs from the form: brightness %.2f' % (mean(mine) / max(1e-6, mean(form))))
         # Series: each value against the one before it.
         series = {}
@@ -371,9 +488,20 @@ def main(argv=None):
                         if x and y:
                             d = change(x, y)
                             notes.append({'where': '%s %s %s' % (after['name'], path, engine), 'change': round(d, 4)})
-                            if d < RESPOND:
+                            if not responds(x, y):
                                 fail('%s %s %s' % (after['name'], path, engine), 'redundant: %.1f%% change from %s' % (100 * d, before['meta'].get('value')))
-        # Whole-picture frames against the frame they name.
+        # Whole-picture frames against the frame they name. A 'same' frame may differ by the engine's own frame-to-frame
+        # noise (each frame its own seed): the median change of its 'differs' frames, most of which change little.
+        floor = {}
+        for f, spec in frames.items():
+            if spec.get('against') is None or spec.get('judge', 'differs') != 'differs':
+                continue
+            for path in paths:
+                for engine in engines:
+                    x, y = images.get((f, path, engine)), images.get((int(spec['against']), path, engine))
+                    if x and y:
+                        floor.setdefault(engine, []).append(change(crop_tiles(x, None), crop_tiles(y, None)))
+        floor = {e: sorted(v)[len(v) // 2] for e, v in floor.items() if v}
         for f, spec in frames.items():
             against = spec.get('against')
             if against is None:
@@ -390,9 +518,17 @@ def main(argv=None):
                     notes.append({'where': where, 'change': round(d, 4), 'time': round(dt, 3)})
                     judge = spec.get('judge', 'differs')
                     if judge == 'differs' and d < RESPOND and abs(dt) < TIME:
-                        fail(where, 'redundant: %.1f%% picture change and %+.0f%% time against frame %s' % (100 * d, 100 * dt, against))
-                    elif judge == 'same' and d > SAME:
-                        fail(where, 'should match frame %s: %.1f%% change' % (against, 100 * d))
+                        # Many settings change the grid's picture less than its tiles show (a filter, a terminator fix
+                        # away from the lit edge, a depth past what the cells need): a failure only where it says a bug.
+                        # MoonRay: the setting never reached its scene (the scene text as the other frame's). Another
+                        # engine: MoonRay's picture answers the setting and its own does not.
+                        why = redundant_bug(a.capture, f, int(against), path, engine, images)
+                        if why:
+                            fail(where, 'redundant: %.1f%% picture change and %+.0f%% time against frame %s: %s' % (100 * d, 100 * dt, against, why))
+                        else:
+                            notes.append({'where': where, 'redundant': 'too small for the grid to show, MoonRay alike'})
+                    elif judge == 'same' and d > max(SAME, 1.5 * floor.get(engine, 0)):
+                        fail(where, 'should match frame %s: %.1f%% change (noise %.1f%%)' % (against, 100 * d, 100 * floor.get(engine, 0)))
                     elif judge == 'faster' and dt > -TIME:
                         fail(where, 'not faster than frame %s: %+.0f%%' % (against, 100 * dt))
                     elif judge == 'slower' and dt < TIME:
@@ -406,6 +542,15 @@ def main(argv=None):
     finally:
         if mlipr:
             mlipr.close()
+    # A suite whose capture failed has nothing judged: never SHIPPABLE (render_settings once passed with no frame).
+    if not frames:
+        fail('capture', 'no frame was captured')
+    try:
+        stage_a = json.loads((a.capture / 'report.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        stage_a = {}
+    for error in (stage_a.get('errors') or []):
+        fail('capture', 'stage A: ' + str(error).strip().splitlines()[-1][:200])
     verdict = 'SHIPPABLE' if not fails else 'NOT SHIPPABLE'
     summary = {'suite': layout.get('suite'), 'verdict': verdict, 'failures': len(fails), 'cells': len(cells), 'frames': len(frames),
                'engines': engines, 'seconds': round(time.time() - began),

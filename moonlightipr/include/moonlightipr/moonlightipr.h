@@ -235,6 +235,9 @@ struct Layer {
     // the channel whose value looks it up. With the UDIM flag, texture is instead where this
     // row's run starts in the tile list given to setMaterials: a count, then that many textures
     // for tiles 1001 onwards, -1 where a tile is missing.
+    // 1 + the slot what the camera reads its image at is noted in (Renderer::textureDemand), in the scene's own numbering
+    // (an image's index among the scene's, then a UDIM run after them); 0 for none.
+    uint32_t demand = 0;
 };
 
 // Buffers are copied; they need not outlive the call.
@@ -439,6 +442,20 @@ struct Camera {
     // A tilted lens's plane of focus (a tilt-shift camera, as MoonRay's TiltShiftCamera): its normal is the view
     // direction plus these much of the picture's right and up. {0, 0} is square to the view.
     float focusTilt[2] = {0, 0};
+    // A MoonRay camera item's clipping planes: nothing nearer than nearClip or farther than farClip is seen by the
+    // camera, measured as MoonRay measures them for its kind of camera; 0 for no plane.
+    float nearClip = 0.0f, farClip = 0.0f;
+    // A DomeMaster3D camera's stereo eye (projection 2): the eye's signed offset across from the middle (negative the
+    // left eye, as MoonRay's computeInterocularOffset), which turns with the ray about the up axis, and its convergence
+    // distance. 0 for no eye.
+    float domeOffset = 0.0f, domeParallax = 0.0f;
+};
+
+// What a frame draws apart from others (Renderer::setRenderSettings).
+struct RenderSettings {
+    // The frame's noise: any other number gives every pixel other draws, as MoonRay seeds each frame of an animation
+    // from its number; 0 draws as MoonLightIPR did before frames had noise of their own.
+    uint32_t noiseSeed = 0;
 };
 
 // Called with true once OptiX has been compiling a kernel for a second and a half, one its cache does not hold (the
@@ -523,6 +540,12 @@ public:
     // max_mirror_depth).
     void setMaxDepth(uint32_t bounces, uint32_t diffuseBounces = 2, uint32_t glossyBounces = 2, uint32_t volumeBounces = 1, bool presenceShadows = true,
                      uint32_t mirrorBounces = 4);
+    // What the camera's rays read each image at, as rendered so far: the most texels across each image (by its index),
+    // then each UDIM set (by its run in the tile list), that a ray's footprint asked for; 0 where none read it. For the
+    // Texture Manager's On demand.
+    std::vector<uint32_t> textureDemand() const;
+    // The frame's noise (RenderSettings).
+    void setRenderSettings(const RenderSettings& settings);
 
     // Adds one sample per pixel to the accumulated image, except where the picture is already clean.
     void render();

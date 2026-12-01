@@ -134,7 +134,8 @@ struct DeviceLayer {
     float color2[3];                // a pattern's second colour
     float alpha1, alpha2;           // how much of the row a pattern's two colours cover
     float octaves, lacunarity, persistence;     // noise
-    float pad;
+    // 1 + the slot its image's need is noted in (LaunchParams::textureDemand: the Texture Manager's On demand), 0 none.
+    unsigned demand;
     // LAYER_PROCEDURAL: Modo's pattern (bits 0-15) and its Type (16-31), its six settings then its bias and gain, and
     // rows that take a point of the world into the texture locator's space (modo_patterns.h, shared with MoonRay).
     unsigned pattern;
@@ -389,7 +390,8 @@ struct DeviceDistantLight {
 // LIGHT_HIDDEN_SHIFT, the kinds of rays it is hidden from (HIDDEN_FROM_*: MoonRay's visible_diffuse_*, visible_glossy_*
 // and visible_mirror_* off), which neither find it nor are lit by it.
 const unsigned LIGHT_SEEN = 1, LIGHT_ALONE = 2, LIGHT_HIDDEN_SHIFT = 2;
-const unsigned HIDDEN_FROM_DIFFUSE = 1, HIDDEN_FROM_REFLECTED = 2, HIDDEN_FROM_THROUGH = 4;
+// HIDDEN_FROM_REFLECTED is a glossy reflection's (visible_glossy_reflection); a mirror's has its own (visible_mirror_reflection).
+const unsigned HIDDEN_FROM_DIFFUSE = 1, HIDDEN_FROM_REFLECTED = 2, HIDDEN_FROM_THROUGH = 4, HIDDEN_FROM_MIRROR = 8;
 const unsigned LIGHT_SPHERE = 0, LIGHT_RECT = 1, LIGHT_DISK = 2, LIGHT_SPOT = 3, LIGHT_CYLINDER = 4,
                LIGHT_PORTAL = 5, LIGHT_MESH = 6;
 struct DeviceLight {
@@ -564,6 +566,15 @@ struct LaunchParams {
     // MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL): a crossing of smooth or thin glass may go on past maxDepth, up to
     // maxMirrorDepth such crossings (MoonRay's max_mirror_depth). MoonLightIPR follows one way at each surface already.
     unsigned mirrorOutsideTotal, maxMirrorDepth;
+    // The frame's noise (scene form 'g'), folded into each sample's draws as MoonRay seeds a frame from its number
+    // (RenderContext getInitialSeed): an animation's frames have noise of their own.
+    unsigned noiseSeed;
+    unsigned renderPad;
+    // What the camera reads each image at (the Texture Manager's On demand, moonlightipr_textures): in each slot the most
+    // texels across the image that a camera ray's footprint asks for (1 / its share of the picture where it lands), a
+    // slot for each image by its index, then one for each UDIM set; 0 where it is not read. Read back by the session.
+    unsigned long long textureDemand;
+    unsigned demandSlots, demandPad;
 
     unsigned long long traversable;
 
@@ -584,7 +595,13 @@ struct LaunchParams {
     float cameraProjectionValues[4];
     float cameraShift[2];           // a perspective camera's film offset, in halves of the picture across and up
     float focusTilt[2];             // a tilted lens's plane of focus: its normal is the view plus these much of right and up
-    unsigned region[4];     // the pixels to render: from column, from row, to column, to row; the rest are black
+    // A MoonRay camera item's clipping planes (form 'g'): camera rays find nothing nearer than cameraNear or farther than
+    // cameraFar, measured along the view for a perspective camera, from the near plane for an orthographic one and along
+    // the ray for the others; 0 and 0 clip nothing. And a DomeMaster3D camera's stereo eye: its signed offset across
+    // (negative the left eye), which turns with the ray about the up axis, and the convergence (parallax) distance.
+    float cameraNear, cameraFar;
+    float domeOffset, domeParallax;
+    unsigned region[4];    // the pixels to render: from column, from row, to column, to row; the rest are black
     unsigned draft;         // 0 none, 1 lines outside the region, 2 lines everywhere
     unsigned mixedVisibility;   // some instance is hidden from one kind of ray and not from another
     // The geometry AOVs, gathered beside the beauty while this is set: AOV_SLOTS float[4] per pixel, pixel after pixel,

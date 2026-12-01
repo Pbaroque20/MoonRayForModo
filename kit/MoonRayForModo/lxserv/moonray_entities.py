@@ -1048,8 +1048,11 @@ def register():
                 if name not in register.lens_watched:return
                 # Undo and redo playback, and loading, record no undo: theirs are left alone.
                 if lx.service.Undo().State()!=getattr(lx.symbol,'iUNDO_ACTIVE',1):return
-                register.lens_pending.setdefault(made.Ident(),[])
-                if name not in register.lens_pending[made.Ident()]:register.lens_pending[made.Ident()].append(name)
+                held=register.lens_pending.setdefault(made.Ident(),[])
+                # The latest edit of a linked pair is the one followed: its other side's pending edit goes, and it is
+                # put last (camera_link.partners).
+                drop=camera_link.partners(name)|{name}
+                held[:]=[n for n in held if n not in drop]+[name]
                 if getattr(register,'lens_timer',None) is None:
                     from PySide2 import QtCore
                     register.lens_timer=QtCore.QTimer();register.lens_timer.setSingleShot(True);register.lens_timer.setInterval(0)

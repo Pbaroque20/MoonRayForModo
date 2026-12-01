@@ -390,13 +390,13 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     // "MLS" and a letter for the form of the scene, which changes whenever what is written in it does: "C" since
     // the scene's sample clamp is written in it, "D" since a toon material's ramps are, "E" since a hair toon's highlights are,
     // "F" since the lights' poses at the shutter's close are, "G" since the volume scattering factors are, "H" since the
-    // camera's film offset is, "I" since a material's fuzz is, "J" since the light sets are, "K" since a mesh may be displaced, "L" since by a program of displacement nodes, "M" since a material's clearcoat bump strength is, "N" since whether the camera sees each light is, "O" since the subsurface scatterings a path may have are, "P" since each instance's own number is, "Q" since the roughness clamp is, "R" since what reflections and refractions see of the environment is, "S" since the kinds of rays each light is hidden from are, "T" since a displaced mesh may be split by its distance from the camera, "U" since where each moving instance stands at the frame is, "W" since how each light's picture is repeated, turned and moved across it is, "X" since a material's iridescence is, "Y" since a tilted lens's plane of focus is, "Z" since a material's shadow catcher is, "a" since a mesh's slot map is 32 long, "b" since it is 64 long, "c" since a material's glitter is, "d" since how a fog is lit is, "e" since a displaced mesh's corners' normals as given may be, "f" since the Mirror / Refraction bounces are. A plugin and a session of different versions say so plainly, in
+    // camera's film offset is, "I" since a material's fuzz is, "J" since the light sets are, "K" since a mesh may be displaced, "L" since by a program of displacement nodes, "M" since a material's clearcoat bump strength is, "N" since whether the camera sees each light is, "O" since the subsurface scatterings a path may have are, "P" since each instance's own number is, "Q" since the roughness clamp is, "R" since what reflections and refractions see of the environment is, "S" since the kinds of rays each light is hidden from are, "T" since a displaced mesh may be split by its distance from the camera, "U" since where each moving instance stands at the frame is, "W" since how each light's picture is repeated, turned and moved across it is, "X" since a material's iridescence is, "Y" since a tilted lens's plane of focus is, "Z" since a material's shadow catcher is, "a" since a mesh's slot map is 32 long, "b" since it is 64 long, "c" since a material's glitter is, "d" since how a fog is lit is, "e" since a displaced mesh's corners' normals as given may be, "f" since the Mirror / Refraction bounces are, "g" since a MoonRay camera's clipping planes and DomeMaster3D eye, and the frame's noise, are. A plugin and a session of different versions say so plainly, in
     // place of reading each other's scenes wrongly.
     const uint32_t mark = in.value<uint32_t>();
     if ((mark & 0x00ffffff) != 0x00534c4d) throw std::runtime_error("Not a MoonLightIPR scene: " + path);
-    if (mark != 0x66534c4d)
+    if (mark != 0x67534c4d)
         throw std::runtime_error("This MoonLightIPR and the plugin are of different versions (the scene is form '" + std::string(1, char(mark >> 24))
-                                 + "', this MoonLightIPR reads 'f'). Install the kit and its runtime from the same release.");
+                                 + "', this MoonLightIPR reads 'g'). Install the kit and its runtime from the same release.");
     ++generation;
     SceneSettings settings;
     settings.width = in.value<uint32_t>();
@@ -437,6 +437,15 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     in.floats(camera.filmShift, 2);
     // The tilt of the plane of focus (form 'Y').
     in.floats(camera.focusTilt, 2);
+    // A MoonRay camera item's clipping planes and a DomeMaster3D camera's stereo eye (form 'g').
+    camera.nearClip = in.value<float>();
+    camera.farClip = in.value<float>();
+    camera.domeOffset = in.value<float>();
+    camera.domeParallax = in.value<float>();
+    // The frame's noise (form 'g').
+    RenderSettings rendering;
+    rendering.noiseSeed = in.value<uint32_t>();
+    renderer.setRenderSettings(rendering);
     // A bokeh image: its size, then its brightnesses, top row first (form 'B'); 0 for none.
     camera.bokehSize = in.value<uint32_t>();
     if (camera.bokehSize > 256) throw std::runtime_error("MoonLightIPR bokeh image is too large");
@@ -769,6 +778,9 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         if (layer.flags & LAYER_UDIM) layer.texture = texture;
         else if (texture >= int32_t(textureIndices.size())) throw std::runtime_error("MoonLightIPR scene layer refers to a missing texture");
         else layer.texture = texture < 0 ? -1 : int32_t(textureIndices[texture]);
+        // Its demand slot in the scene's own numbering, as the plugin knows its textures (moonlightipr_textures.note_slot):
+        // an image by its index among the scene's, a UDIM run after them.
+        if (texture >= 0) layer.demand = uint32_t((layer.flags & LAYER_UDIM) ? textureIndices.size() + size_t(texture) : size_t(texture)) + 1u;
         layer.uvSlot = in.value<uint32_t>();
         in.floats(layer.value, 3);
         layer.opacity = in.value<float>();
@@ -851,7 +863,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         // Bit 1: seen by the camera; bits 3 to 5 (form S): hidden from diffuse light, reflections, refractions.
         const uint32_t seen = in.value<uint32_t>();
         light.visibleInCamera = (seen & 1u) != 0;
-        light.hiddenFrom = (seen >> 2) & 7u;
+        light.hiddenFrom = (seen >> 2) & 15u;
         in.floats(light.axisX, 3);
         in.floats(light.axisY, 3);
         light.texture = image(in.value<int32_t>());
@@ -884,7 +896,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         const uint32_t seen = in.value<uint32_t>();
         light.visibleInCamera = (seen & 1u) != 0;
         light.alone = (seen & 2u) != 0;
-        light.hiddenFrom = (seen >> 2) & 7u;
+        light.hiddenFrom = (seen >> 2) & 15u;
         readPicture(light.picture);
         lightFilters[l].resize(in.value<uint32_t>());
         for (LightFilter& filter : lightFilters[l]) {

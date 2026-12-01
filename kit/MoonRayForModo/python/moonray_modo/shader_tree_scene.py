@@ -534,6 +534,14 @@ def beneath(material, tree):
 STRIPPED = ('layers', 'textures', 'material_stack', 'node_graph', 'native_dependencies', 'baked_effects')
 
 
+# A material's MoonShine settings the conversion changes (material_override.synchronize), held for MoonShine -> Shader
+# Tree to put back. shader and node_override were not held before 2026-11-30: a converted material reverted kept
+# DwaBaseMaterial with its node override on, and was read as MoonRay's own, its diffuse colour times its Diffuse
+# Amount taken as the colour beneath the Shader Tree, so each Convert and Revert darkened it by its Diffuse Amount
+# again (the materials soak: frame 2 0.8 as bright, frame 3 0.64).
+BEFORE_KEYS = ('moonshine_override', 'native_shader', 'native_parameters', 'shader', 'node_override')
+
+
 def stack_rows(scene, material, tree):
     """The rows of a Modo material's stack as a render reads them (layers.material_stack), with no layers: the material over
     the materials beneath it, which it covers but which still count in how its highlight is drawn."""
@@ -812,7 +820,7 @@ def read_job(scene, material, render, sources, report):
                 'post': {'bump_strength': value.get('bump_strength', .005), 'displacement_distance': value.get('displacement_distance', .02)},
                 'stack': rows,
                 # Its MoonShine settings before the graph, for MoonShine -> Shader Tree (shader_tree_revert) to put back.
-                'before': {key: copy.deepcopy(settings.get(key)) for key in ('moonshine_override', 'native_shader', 'native_parameters')}}
+                'before': {key: copy.deepcopy(settings.get(key)) for key in BEFORE_KEYS}}
         if whole:
             try:
                 rows, covers = whole_rows(scene, material, row, tree)
@@ -947,7 +955,7 @@ def write(scene, jobs, sources, overrides, by_id, report, progress=None, environ
                 continue
             moved_now.add(identity)
             if channel(layer, 'enable', 1):
-                lx.eval('item.channel textureLayer$enable false item:{%s}' % layer.id)
+                lx.eval('!item.channel textureLayer$enable false item:{%s}' % layer.id)
                 report.moved.append((layer.name, material.name))
         for name, why in job.left:
             report.left.append((name, why))
@@ -963,7 +971,7 @@ def write(scene, jobs, sources, overrides, by_id, report, progress=None, environ
             # Every material this layer reaches holds it in its graph now.
             moved_now.add(identity)
             if channel(layer, 'enable', 1):
-                lx.eval('item.channel textureLayer$enable false item:{%s}' % layer.id)
+                lx.eval('!item.channel textureLayer$enable false item:{%s}' % layer.id)
                 report.moved.append((layer.name, ', '.join(sorted(by_id[i].name for i in held if i in by_id))))
         else:
             report.left.append((layer.name, 'it also reaches materials that stay in the Shader Tree; the graphs that hold it draw it, and it stays on for the rest'))
@@ -975,7 +983,7 @@ def write(scene, jobs, sources, overrides, by_id, report, progress=None, environ
         if not source:
             # A layer with no image this command moved, moved nowhere now: switched on again.
             if not channel(layer, 'enable', 1):
-                lx.eval('item.channel textureLayer$enable true item:{%s}' % layer.id)
+                lx.eval('!item.channel textureLayer$enable true item:{%s}' % layer.id)
                 report.restored.append(layer.name)
             continue
         if image_of(layer) != (None, None):
@@ -1001,7 +1009,7 @@ def write(scene, jobs, sources, overrides, by_id, report, progress=None, environ
         for clip in list(scene.items('videoStill')):
             held = stood_in(clip)
             if held is not None:
-                lx.eval('item.channel videoStill$filename {%s} item:{%s}' % (held['filename'], clip.id))
+                lx.eval('!item.channel videoStill$filename {%s} item:{%s}' % (held['filename'], clip.id))
                 report.notes.append('Image clip %s loads its image: a layer that stays in the Shader Tree, or something else, uses it.' % clip.name)
 
 
@@ -1039,14 +1047,14 @@ def restore(scene, layer, source):
         clip = made[0]
     try:
         if source.get('colorspace') and source['colorspace'] != '(default)':
-            lx.eval('item.channel %s$colorspace {%s} item:{%s}' % (clip.type, source['colorspace'], clip.id))
+            lx.eval('!item.channel %s$colorspace {%s} item:{%s}' % (clip.type, source['colorspace'], clip.id))
         if 'alpha_mode' in source:
-            lx.eval('item.channel %s$alphaMode %d item:{%s}' % (clip.type, int(source['alpha_mode']), clip.id))
+            lx.eval('!item.channel %s$alphaMode %d item:{%s}' % (clip.type, int(source['alpha_mode']), clip.id))
     except RuntimeError:
         pass
     lx.eval('select.item {%s} set' % layer.id)
     lx.eval('texture.setIMap {%s}' % clip.name)
-    lx.eval('item.channel textureLayer$enable true item:{%s}' % layer.id)
+    lx.eval('!item.channel textureLayer$enable true item:{%s}' % layer.id)
     return True
 
 
@@ -1065,9 +1073,12 @@ def restore_sequence(scene, source):
     if not made:
         return None
     clip = made[0]
-    for name, key in (('firstFrame', 'first_frame'), ('lastFrame', 'last_frame'), ('startFrame', 'start_frame')):
-        lx.eval('item.channel videoSequence$%s %d item:{%s}' % (name, int(source[key]), clip.id))
-    lx.eval('item.channel videoSequence$endBehavior {%s} item:{%s}' % (source.get('end_behavior', 'hold'), clip.id))
+    try:
+        for name, key in (('firstFrame', 'first_frame'), ('lastFrame', 'last_frame'), ('startFrame', 'start_frame')):
+            lx.eval('!item.channel videoSequence$%s %d item:{%s}' % (name, int(source[key]), clip.id))
+        lx.eval('!item.channel videoSequence$endBehavior {%s} item:{%s}' % (source.get('end_behavior') or 'hold', clip.id))
+    except (RuntimeError, KeyError, TypeError, ValueError):
+        pass  # the clip loads with Modo's own frame range
     return clip
 
 

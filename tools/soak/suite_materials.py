@@ -22,10 +22,11 @@ import traceback
 sys.path.insert(0, str(pathlib.Path(r'C:\Users\Raphael Tobar\MoonRayForModo\tools\soak')))
 import grid  # noqa: E402
 import lx  # noqa: E402
+import modo  # noqa: E402
 from PySide2 import QtGui  # noqa: E402
 
 BASE = {'diffAmt': 0.8, 'diffCol.R': 0.5, 'diffCol.G': 0.5, 'diffCol.B': 0.5, 'specAmt': 0.0, 'reflAmt': 0.0, 'tranAmt': 0.0,
-        'subsAmt': 0.0, 'coatAmt': 0.0, 'radiance': 0.0, 'dissolve': 0.0, 'rough': 0.4, 'metallic': 0.0, 'sheen': 0.0, 'bumpAmp': 0.005}
+        'subsAmt': 0.0, 'coatAmt': 0.0, 'radiance': 0.0, 'dissAmt': 0.0, 'rough': 0.4, 'metallic': 0.0, 'sheen': 0.0, 'bumpAmp': 0.005}
 TEXT_BASE = {'brdfType': 'gtr'}
 
 # Toggles: name, channels on frame 2 (frame 1: BASE).
@@ -33,14 +34,18 @@ TOGGLES = [
     ('diffuse_amount', {'diffAmt': 0.2}),
     ('diffuse_colour', {'diffCol.R': 0.8, 'diffCol.G': 0.1, 'diffCol.B': 0.1}),
     ('specular', {'specAmt': 0.5, 'rough': 0.2}),
-    ('reflection', {'reflAmt': 0.6, 'rough': 0.1}),
+    # Reflection: with Match Specular on (Modo's default) the reflection is the specular amount's, so Reflection Amount
+    # alone changed nothing in any engine (round 5, 0.2%); the kit warns where Match Specular is off.
+    ('reflection', {'reflAmt': 0.6, 'specAmt': 0.6, 'rough': 0.1}),
     ('metallic', {'metallic': 1.0, 'specAmt': 1.0, 'rough': 0.3}),
     ('transmission', {'tranAmt': 0.9, 'diffAmt': 0.05, 'rough': 0.05}),
-    ('subsurface', {'subsAmt': 0.8, 'subsCol.R': 0.9, 'subsCol.G': 0.3, 'subsCol.B': 0.2}),
+    # Subsurface at Modo's 5 mm distance changed 1% of the cell in every engine (round 5), and at 5 cm 1% still
+    # (round 8): 30 cm, wholly subsurface, lets it show.
+    ('subsurface', {'subsAmt': 1.0, 'subsDist': 0.3, 'subsCol.R': 0.9, 'subsCol.G': 0.3, 'subsCol.B': 0.2}),
     ('clearcoat', {'coatAmt': 0.8, 'coatRough': 0.05}),
     ('sheen', {'sheen': 1.0, 'diffCol.R': 0.1, 'diffCol.G': 0.1, 'diffCol.B': 0.1}),
     ('luminosity', {'radiance': 2.0, 'lumiCol.R': 0.2, 'lumiCol.G': 0.6, 'lumiCol.B': 1.0}),
-    ('dissolve', {'dissolve': 0.6}),
+    ('dissolve', {'dissAmt': 0.6}),
     ('refraction_index', {'tranAmt': 0.9, 'diffAmt': 0.05, 'rough': 0.05, 'refIndex': 2.2}),
     ('anisotropy', {'specAmt': 0.8, 'rough': 0.4, 'aniso': 0.9}),
 ]
@@ -49,8 +54,9 @@ LAYERS = [
     ('texture', {'image': 'checker', 'effect': 'diffColor'}),
     ('texture_rot45', {'image': 'checker', 'effect': 'diffColor', 'uvRotation': 45}),
     ('texture_wrap2', {'image': 'checker', 'effect': 'diffColor', 'wrap': 2.0}),
-    ('bump', {'image': 'height', 'effect': 'bump', 'amp': 0.02}),
-    ('bump_rot45', {'image': 'height', 'effect': 'bump', 'amp': 0.02, 'uvRotation': 45}),
+    # Bumps at 0.02 changed 2% of the cell in every engine, at the edge of the threshold (round 5): 0.08 shows them.
+    ('bump', {'image': 'height', 'effect': 'bump', 'amp': 0.08}),
+    ('bump_rot45', {'image': 'height', 'effect': 'bump', 'amp': 0.08, 'uvRotation': 45}),
     ('specular_map', {'image': 'checker', 'effect': 'specAmount', 'channels': {'specAmt': 0.8, 'rough': 0.2}}),
     ('roughness_map', {'image': 'checker', 'effect': 'rough', 'channels': {'specAmt': 0.8}}),
 ]
@@ -59,11 +65,13 @@ SERIES = [
     ('roughness', 'rough', [0.05, 0.3, 0.6, 0.95], {'specAmt': 0.8}),
     ('specular_amount', 'specAmt', [0.1, 0.4, 0.7, 1.0], {'rough': 0.2}),
     ('diffuse_amount', 'diffAmt', [0.1, 0.4, 0.7, 1.0], {}),
-    ('coat_roughness', 'coatRough', [0.0, 0.3, 0.6], {'coatAmt': 0.8}),
+    # 0.0 -> 0.3 changed 2% in every engine (round 8): a whole coat, roughened further, shows.
+    ('coat_roughness', 'coatRough', [0.0, 0.4, 0.8], {'coatAmt': 1.0}),
 ]
 LAYER_SERIES = [
     ('uv_rotation', 'uvRotation', [0, 30, 60, 90], {'image': 'checker', 'effect': 'diffColor'}),
-    ('bump_strength', 'amp', [0.005, 0.02, 0.06], {'image': 'height', 'effect': 'bump'}),
+    # 0.005 -> 0.02 changed 1.8% in every engine (round 8).
+    ('bump_strength', 'amp', [0.01, 0.05, 0.15], {'image': 'height', 'effect': 'bump'}),
     ('uv_repeat', 'wrap', [1.0, 2.0, 4.0], {'image': 'checker', 'effect': 'diffColor'}),
 ]
 
@@ -109,6 +117,16 @@ def add_layer(g, cell, spec, clips):
     locator.channel('projType').set(spec.get('projection', 'uv'))
     if spec.get('projection', 'uv') == 'uv':
         grid.set_channel(locator, 'uvMap', 'Texture', cell.errors)
+    elif spec.get('projection') == 'solid':
+        # A solid texture placed at the cell, not at the scene's origin: patterns drawn about their own middle (Space
+        # Blast, Rings, Glint, Display Counter) were black over a cell 30 m away in every engine (soak materials,
+        # 2026-12-01), as Modo shows them there too; Modo's own pictures of them (tools/probe_cl_rjj_reference.py) are of
+        # a plane at the origin.
+        try:
+            cx, cz = cell.centre
+            modo.LocatorSuperType(locator).position.set((float(cx), 0.0, float(cz)))
+        except Exception:  # noqa: BLE001
+            cell.errors.append('texture locator: ' + traceback.format_exc(limit=2))
     if spec.get('type'):
         grid.set_channel(layer, 'type', spec['type'], cell.errors)
     if spec.get('uvRotation'):
@@ -123,6 +141,12 @@ def add_layer(g, cell, spec, clips):
     if spec.get('amp') is not None:
         grid.set_channel(cell.material, 'bumpAmp', spec['amp'], cell.errors)
     return layer
+
+
+# Procedurals Modo itself draws black at their defaults (tools/probe_cl_rjj_reference.py, 2026-12-01): black agrees.
+MODO_BLACK = {'proc_Tiles_RoundedTile', 'proc_Space_Windows', 'proc_Tiles_Stamped'}
+# Sparse at their defaults (a few drops over the cell): a small change, judged against the control cells' noise.
+FAINT = {'proc_Water_DripDrop'}
 
 
 def procedural_specs():
@@ -180,7 +204,8 @@ def build(g, groups):
     if 'procedurals' in groups:
         try:
             for name, spec in procedural_specs():
-                c = g.cell(name, frames=(1, 2), check='toggle', group='procedural', meta=spec)
+                meta = dict(spec, **({'may_go_black': True} if name in MODO_BLACK else {}), **({'faint': True} if name in FAINT else {}))
+                c = g.cell(name, frames=(1, 2), check='toggle', group='procedural', meta=meta)
                 if c.material is None:
                     continue
                 base(c)
@@ -217,6 +242,11 @@ def moonshine_cells(g, clips):
                 settings = properties.read(c.material)
                 settings['node_graph'] = nodes.validate(graph)
                 lx.eval('moonray.material.applyGraph {%s} %s' % (c.material.id, properties.encode(settings)))
+                # Linked to Modo's diffuse now, as a MoonShine material the kit makes is (materials.assign): left to the
+                # kit's settle after the diffuse edits above (DiffuseToColour), the 'form' capture had MoonRay's default
+                # colour and the 'converted' one Modo's diffuse, 0.49 as bright (the materials soak, 2026-11-30).
+                from moonray_modo.material_diffuse import from_diffuse
+                from_diffuse(c.material)
             except Exception:
                 c.errors.append(traceback.format_exc(limit=4))
 

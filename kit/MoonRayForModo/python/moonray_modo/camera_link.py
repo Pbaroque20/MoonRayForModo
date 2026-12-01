@@ -38,6 +38,24 @@ def watched():
     return names
 
 
+def partners(changed):
+    """The channels whose pending edit an edit to channel changed replaces: the other side of its link (and the bokeh
+    switch with Modo's blades). Both sides edited before the link ran, the later edit is the one followed; queued in
+    the order first seen, the older won (a new MoonRay camera's Modo focal length, set as it was made, put back over
+    the mr_focal set just after: the cameras soak, 2026-11-30)."""
+    found = set()
+    for attribute, modo_name, _, _ in LINKS:
+        if changed == PREFIX + attribute:
+            found.add(modo_name)
+        elif changed == modo_name:
+            found.add(PREFIX + attribute)
+    if changed == PREFIX + 'bokeh':
+        found.add('irisBlades')
+    elif changed == 'irisBlades':
+        found.add(PREFIX + 'bokeh')
+    return found
+
+
 def other_side(changed, read):
     """What to write so both sides agree after an edit to channel changed: [(channel, value)], from read(channel) of
     the camera's current values. Nothing where they agree already (an edit's own echo)."""

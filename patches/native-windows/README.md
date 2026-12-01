@@ -842,3 +842,48 @@ threads, touched only as it is used. In XPU mode, with many render outputs and a
 out and the render stops with "timed out whilst trying to allocate a CacheLine1". It changes no picture, so it is not a
 MoonRay Source Override; `MOONRAY_MODO_CL1_POOL_SCALE` sets another multiple, from 1 (MoonRay's own) to 8.
 
+
+## `moonray.patch`: the camera background seen (`MOONRAY_MODO_CAMERA_ONLY_LIGHTS`)
+
+Behind the preference "Camera Background seen in MoonRay", on by default (`tools/port_camera_only_lights.py`).
+
+### What MoonRay does
+
+A camera ray looks for the lights it sees among those with Visible in Camera on (`Scene::intersectVisibleLight`,
+`Scene::pickVisibleLights`), then tests each against the ray's lobe mask (`LightUtil.cc` `isLightActive`). A light whose
+every lobe visibility is off fails that test. The kit's camera background (Render Settings > Camera Background: Color or
+Image) is such a light: an EnvLight the camera sees that lights nothing. MoonRay drew it black where XPU2 and
+MoonLightIPR show it.
+
+### The change
+
+`pbr/core/ModoCameraLights.h`: a camera ray's mask carries a bit of its own (`1 << 30`), and `isLightActive` lets a light
+in the visible set through for such a ray whatever its lobe visibility. Lighting rays are as before. With
+`MOONRAY_MODO_CAMERA_ONLY_LIGHTS=0` the bit is not set and nothing changes.
+
+### How it was checked
+
+Built (`ninja bin/librendering_rndr.dll` in `build/native-renderer-avx`) and rendered the render-settings soak frames with
+a red camera background: the gaps between the tiles are red with the switch on and black with it off
+(`tests/test_camera_only_lights.py` for the port itself).
+
+## `moonray.patch`: cookie filters and IES lights without blur (`MOONRAY_MODO_COOKIE_UNBLURRED`)
+
+Behind the preference "Cookie filters and IES lights without blur", on by default (`tools/port_cookie_unblurred.py`).
+
+### What MoonRay does
+
+`CookieLightFilter_v2::eval` (and its ISPC copy) moves each lookup by a random pair times the blur radius. MoonRay draws
+the pair only for a filter that asks for samples (a blur above 0), so with no blur, the default and every IES profile the
+kit writes as a cookie, the pair is whatever memory held. NaN times 0 is NaN. In vector and XPU modes about 45,000 of a
+lights frame's 2.56 million pixels were not finite; scalar mode happened to hold zeros.
+
+### The change
+
+`lightfilter/ModoCookieUnblurred.h`: where the blur radius is 0 the offset is 0 and the pair is not read, in C++ and in
+ISPC (through `CPP_modoCookieUnblurred`). With `MOONRAY_MODO_COOKIE_UNBLURRED=0` MoonRay reads the pair as before.
+
+### How it was checked
+
+Built with the change above, and the lights soak frame rendered in scalar, vector and XPU modes, counting pixels that are
+not finite (`tests/test_cookie_unblurred.py` for the port itself).

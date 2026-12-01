@@ -34,14 +34,14 @@ import grid  # noqa: E402
 import lx  # noqa: E402
 
 BASE = {'diffAmt': 0.8, 'diffCol.R': 0.5, 'diffCol.G': 0.5, 'diffCol.B': 0.5, 'specAmt': 0.0, 'reflAmt': 0.0, 'tranAmt': 0.0,
-        'lumi': 0.0, 'rough': 0.4, 'metallic': 0.0}
+        'radiance': 0.0, 'rough': 0.4, 'metallic': 0.0}
 CELLS = [
     ('diffuse', {}),
     ('red', {'diffCol.R': 0.8, 'diffCol.G': 0.1, 'diffCol.B': 0.1}),
     ('metal', {'metallic': 1.0, 'specAmt': 1.0, 'rough': 0.25}),
     ('mirror', {'reflAmt': 1.0, 'specAmt': 1.0, 'rough': 0.0, 'diffAmt': 0.0}),
     ('glass', {'tranAmt': 1.0, 'diffAmt': 0.0, 'specAmt': 0.04, 'rough': 0.0, 'refIndex': 1.5}),
-    ('emitter', {'lumi': 30.0, 'lumiCol.R': 1.0, 'lumiCol.G': 0.8, 'lumiCol.B': 0.5, 'diffAmt': 0.2}),
+    ('emitter', {'radiance': 30.0, 'lumiCol.R': 1.0, 'lumiCol.G': 0.8, 'lumiCol.B': 0.5, 'diffAmt': 0.2}),
     ('blue', {'diffCol.R': 0.1, 'diffCol.G': 0.2, 'diffCol.B': 0.8}),
     ('gloss', {'specAmt': 0.8, 'rough': 0.3}),
 ]
@@ -182,9 +182,28 @@ def argument(value):
     return '{%s}' % value
 
 
+# Modo's channels that take an edit only with their feature on ("This only applies when Depth of Field is enabled").
+NEEDS = {'focusDist': 'dof', 'fStop': 'dof', 'irisBlades': 'dof', 'irisRot': 'dof', 'irisBias': 'dof',
+         'ioDist': 'stereo', 'convDist': 'stereo'}
+
+
+ANGLE_CHANNELS = ('irisRot',)
+
+
 def edit(item, name, value):
-    """An edit as an artist's (a command, so undo records it and the link's listener follows it), and the link run."""
-    lx.eval('item.channel {%s} %s item:{%s}' % (name, argument(value), item.id))
+    """An edit as an artist's (a command, so undo records it and the link's listener follows it), and the link run.
+    A channel Modo locks without its feature has the feature switched on first, as an artist would."""
+    if name in NEEDS:
+        try:
+            if not item.channel(NEEDS[name]).get():
+                lx.eval('item.channel {%s} 1 item:{%s}' % (NEEDS[name], item.id))
+                lx.eval('moonray.entity.lensLink')
+        except Exception:  # noqa: BLE001
+            pass
+    # A command takes an angle channel in degrees, as the artist types it (it holds radians): irisRot set to 0.785 was
+    # 0.785 degrees, and the link rightly wrote 0.785 to mr_bokeh_angle (the cameras soak, 2026-11-30).
+    typed = math.degrees(value) if name in ANGLE_CHANNELS else value
+    lx.eval('item.channel {%s} %s item:{%s}' % (name, argument(typed), item.id))
     flushed = ''
     try:
         lx.eval('moonray.entity.lensLink')
@@ -234,7 +253,9 @@ def link_checks(g):
         check(g, item, kind, 'mr_bokeh', False, 'irisBlades', 0)
         check(g, item, kind, 'irisBlades', 6, 'mr_bokeh', True)
     item = make_camera(g, 'link_off', 'PerspectiveCamera', False)
-    check(g, item, 'PerspectiveCamera, Modo lens off', 'mr_focal', 70.0, 'focalLen', None, linked=False)
+    # Not linked, but driven: with Modo's lens off, the lens modifier sets Modo's focal length from mr_focal, so that
+    # Modo's viewport frames what MoonRay renders (lxserv/moonray_entities.py lens_modifiers): 70 mm reads 0.07.
+    check(g, item, 'PerspectiveCamera, Modo lens off', 'mr_focal', 70.0, 'focalLen', 0.07)
     item = make_camera(g, 'link_ortho', 'OrthographicCamera', True)
     # The orthographic camera is not among camera_link.LINKED_CAMERAS: its mr_dof is not linked.
     check(g, item, 'OrthographicCamera', 'mr_dof_aperture', 2.8, 'fStop', None, linked=False)
@@ -296,7 +317,10 @@ def plan(g, items, lens):
     g.frame_case(1, 'modo camera')
     for name, camera, channels, against, judge in every_case:
         g.frame_case(frames[name], name, against=None if against == BASELINE else frames.get(against, 1), judge=judge,
-                     meta={'camera': camera, 'channels': channels})
+                     meta={'camera': camera, 'channels': channels,
+                           # A fisheye, spherical or dome picture is a circle or a strip, low over the grid: cells outside
+                           # it are black in every engine alike, as they should be (judge: may_go_black).
+                           'may_go_black': camera in ('F', 'S', 'D')})
     # Which camera renders each frame.
     for key, item in items.items():
         rendering = {f: False for f in every}
@@ -361,7 +385,7 @@ def capture(g, frames=None, path='form'):
             for key in [k for k in snapshot if k.startswith('_')]:
                 if not isinstance(snapshot[key], (bool, int, float, str)):
                     snapshot.pop(key)
-            (g.out / (stem + '.json')).write_text(json.dumps(snapshot, default=str))
+            (g.out / (stem + '.json')).write_text(json.dumps(snapshot, default=grid.plain))
             # The camera the frame was rendered through, to check against the case's.
             g.report['captured'].append({'frame': f, 'path': path, 'through': through})
             wanted = (g.frames.get(f, {}).get('meta') or {}).get('camera')

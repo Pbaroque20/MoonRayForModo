@@ -2068,10 +2068,18 @@ index 2e41df1..d3fb52d 100644
  
  #define RAY_STATE_MEMBERS                                                   \
 diff --git a/lib/rendering/pbr/core/Scene.cc b/lib/rendering/pbr/core/Scene.cc
-index 78e5d50..f4559c6 100644
+index 78e5d50..2984d2b 100644
 --- a/lib/rendering/pbr/core/Scene.cc
 +++ b/lib/rendering/pbr/core/Scene.cc
-@@ -17,6 +17,7 @@
+@@ -9,6 +9,7 @@
+ #include "PbrTLState.h"
+ #include "Scene.h"
+ #include "Util.h"
++#include "ModoCameraLights.h"
+ #include <moonray/common/time/Timer.h>
+ #include <moonray/rendering/pbr/camera/BakeCamera.h>
+ #include <moonray/rendering/pbr/camera/Camera.h>
+@@ -17,6 +18,7 @@
  #include <moonray/rendering/pbr/camera/OrthographicCamera.h>
  #include <moonray/rendering/pbr/camera/PerspectiveCamera.h>
  #include <moonray/rendering/pbr/camera/SphericalCamera.h>
@@ -2079,7 +2087,7 @@ index 78e5d50..f4559c6 100644
  #include <moonray/rendering/pbr/integrator/PathIntegratorUtil.h>
  #include <moonray/rendering/pbr/light/CylinderLight.h>
  #include <moonray/rendering/pbr/light/DiskLight.h>
-@@ -86,6 +87,9 @@ std::unique_ptr<Camera> cameraFactory(const rdl2::Camera* rdlCamera)
+@@ -86,6 +88,9 @@ std::unique_ptr<Camera> cameraFactory(const rdl2::Camera* rdlCamera)
          return std::unique_ptr<Camera>(new BakeCamera(rdlCamera));
      } else if (className == "FisheyeCamera") {
          return std::unique_ptr<Camera>(new FisheyeCamera(rdlCamera));
@@ -2089,6 +2097,27 @@ index 78e5d50..f4559c6 100644
      } else {
          MNRY_ASSERT(!"Should not get here");
          throw std::runtime_error("No valid camera type specified");
+@@ -995,8 +1000,9 @@ Scene::intersectVisibleLight(const mcrt_common::Ray &ray, float maxDistance,
+     // (which aren't fired from a material and thus lobe lightsets are not applicable) and for vector mode
+     // light calculations (where lobe lightsets have not yet been implemented).  This function will need
+     // to be updated for the vector mode implementation.
++    // Modo: a camera ray sees a light whatever its lobe visibility (tools/port_camera_only_lights.py).
+     int lightIdx = mVisibleLightSet.intersect(ray.getOrigin(), nullptr, ray.getDirection(), ray.getTime(),
+-        maxDistance, false, samples, ray.getDepth(), rdl2::ALL_VISIBLE, lightIsect, numHits,
++        maxDistance, false, samples, ray.getDepth(), modoCameraRayMask(rdl2::ALL_VISIBLE), lightIsect, numHits,
+         /* lightset */ nullptr, Rdl2LightSetList());
+     if (lightIdx == -1) {
+         return nullptr;
+@@ -1014,7 +1020,8 @@ Scene::pickVisibleLights(const mcrt_common::Ray &ray, float maxDistance, std::ve
+         LightIntersection currentIsect;
+         const Light* light = mVisibleLightSet.getLight(l);
+ 
+-        if (!(rdl2::ALL_VISIBLE & light->getVisibilityMask())) {
++        // Modo: not when a camera ray sees a light whatever its lobe visibility (tools/port_camera_only_lights.py).
++        if (!modoCameraOnlyLights() && !(rdl2::ALL_VISIBLE & light->getVisibilityMask())) {
+             // skip light if it is masked
+             continue;
+         }
 diff --git a/lib/rendering/pbr/handlers/RayHandlerUtils.cc b/lib/rendering/pbr/handlers/RayHandlerUtils.cc
 index c376a2e..2955a67 100644
 --- a/lib/rendering/pbr/handlers/RayHandlerUtils.cc
@@ -3440,10 +3469,18 @@ index 5a7870c..b302490 100644
      nextPv.pathPixelWeight = 0.0f;
      // Use previous path pixel weight for aovPathPixelWeight as there's existing logic
 diff --git a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
-index 642a901..c44d450 100644
+index 642a901..a7a3019 100644
 --- a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
 +++ b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
-@@ -32,6 +32,11 @@
+@@ -19,6 +19,7 @@
+ #include <moonray/rendering/rt/rt.h>
+ #include <moonray/rendering/shading/bssrdf/VolumeSubsurface.h>
+ #include <moonray/rendering/shading/EvalShader.h>
++#include <moonray/rendering/shading/EvalAttribute.h>
+ 
+ #define DEBUG_BSDF_SAMPLES 0
+ #if DEBUG_BSDF_SAMPLES
+@@ -32,6 +33,11 @@
  // using namespace scene_rdl2::math; // can't use this as it breaks openvdb in clang.
  using namespace moonray::shading;
  
@@ -3455,7 +3492,7 @@ index 642a901..c44d450 100644
  namespace moonray {
  namespace pbr {
  
-@@ -677,6 +682,92 @@ stochasticPresence(Subpixel &sp, const PathVertex &pv, unsigned &sequenceID, flo
+@@ -677,6 +683,206 @@ stochasticPresence(Subpixel &sp, const PathVertex &pv, unsigned &sequenceID, flo
      return (prSample < presence) ? 1.f : 0.f;
  }
  
@@ -3472,10 +3509,124 @@ index 642a901..c44d450 100644
 +}
 +
 +// Modo: how much of a shadow a material with Thin Geometry casts: 1 - transmission x the luminance of its transmission
-+// colour x (1 - metallic); 1 for any other (tools/port_thin_glass_shadows.py). Each material class's attributes are
-+// looked up once a thread; their values are read at each hit, so that a change to the material is seen.
++// colour x (1 - metallic), each as the material renders it at the hit (a bound value is its map sampled times its
++// own); a layered material (material_A, material_B: DwaLayerMaterial) as its sides mixed by its mask; 1 for any other
++// (tools/port_thin_glass_shadows.py, tools/port_thin_glass_shadows_v2.py). Each material class's attributes are looked
++// up once a thread.
 +static float
-+modoThinGlassOpacity(const scene_rdl2::rdl2::Material *material)
++modoThinGlassOpacity(const scene_rdl2::rdl2::Material *material, shading::TLState *tls, const shading::State &state,
++                     int depth)
++{
++    namespace r = scene_rdl2::rdl2;
++    struct Keys {
++        const r::SceneClass *sceneClass = nullptr;
++        bool valid = false;
++        r::AttributeKey<r::Bool> thin;
++        r::AttributeKey<r::Float> transmission;
++        r::AttributeKey<r::Rgb> colour;
++        bool hasColour = false;
++        r::AttributeKey<r::Float> metallic;
++        bool hasMetallic = false;
++        bool layer = false;
++        r::AttributeKey<r::SceneObject *> sideA;
++        r::AttributeKey<r::SceneObject *> sideB;
++        r::AttributeKey<r::Float> mask;
++        bool hasMask = false;
++    };
++    thread_local Keys held[8];
++    thread_local int next = 0;
++    if (!material || depth > 4) {
++        return 1.0f;
++    }
++    const r::SceneClass *sceneClass = &material->getSceneClass();
++    Keys *keys = nullptr;
++    for (Keys &k : held) {
++        if (k.sceneClass == sceneClass) {
++            keys = &k;
++            break;
++        }
++    }
++    if (!keys) {
++        keys = &held[next];
++        next = (next + 1) % 8;
++        *keys = Keys();
++        keys->sceneClass = sceneClass;
++        try {
++            const r::Attribute *thin = sceneClass->getAttribute("thin_geometry");
++            const r::Attribute *transmission = sceneClass->getAttribute("transmission");
++            if (thin->getType() == r::TYPE_BOOL && transmission->getType() == r::TYPE_FLOAT) {
++                keys->thin = r::AttributeKey<r::Bool>(*thin);
++                keys->transmission = r::AttributeKey<r::Float>(*transmission);
++                keys->valid = true;
++            }
++        } catch (...) {
++            keys->valid = false;
++        }
++        if (keys->valid) {
++            try {
++                const r::Attribute *colour = sceneClass->getAttribute("transmission_color");
++                if (colour->getType() == r::TYPE_RGB) {
++                    keys->colour = r::AttributeKey<r::Rgb>(*colour);
++                    keys->hasColour = true;
++                }
++            } catch (...) {}
++            try {
++                const r::Attribute *metallic = sceneClass->getAttribute("metallic");
++                if (metallic->getType() == r::TYPE_FLOAT) {
++                    keys->metallic = r::AttributeKey<r::Float>(*metallic);
++                    keys->hasMetallic = true;
++                }
++            } catch (...) {}
++        } else {
++            try {
++                const r::Attribute *a = sceneClass->getAttribute("material_A");
++                const r::Attribute *b = sceneClass->getAttribute("material_B");
++                if (a->getType() == r::TYPE_SCENE_OBJECT && b->getType() == r::TYPE_SCENE_OBJECT) {
++                    keys->sideA = r::AttributeKey<r::SceneObject *>(*a);
++                    keys->sideB = r::AttributeKey<r::SceneObject *>(*b);
++                    keys->layer = true;
++                }
++            } catch (...) {}
++            if (keys->layer) {
++                try {
++                    const r::Attribute *mask = sceneClass->getAttribute("mask");
++                    if (mask->getType() == r::TYPE_FLOAT) {
++                        keys->mask = r::AttributeKey<r::Float>(*mask);
++                        keys->hasMask = true;
++                    }
++                } catch (...) {}
++            }
++        }
++    }
++    if (keys->layer) {
++        // Copied out before the sides are looked at: their own lookups may reuse this thread's slot.
++        const r::SceneObject *a = material->get(keys->sideA);
++        const r::SceneObject *b = material->get(keys->sideB);
++        const float t = keys->hasMask ? scene_rdl2::math::clamp(shading::evalFloat(material, keys->mask, tls, state), 0.0f, 1.0f)
++                                      : 1.0f;
++        const float opacityA = (a && a->isA<r::Material>()) ? modoThinGlassOpacity(a->asA<r::Material>(), tls, state, depth + 1) : 1.0f;
++        const float opacityB = (b && b->isA<r::Material>()) ? modoThinGlassOpacity(b->asA<r::Material>(), tls, state, depth + 1) : 1.0f;
++        return opacityA + (opacityB - opacityA) * t;
++    }
++    if (!keys->valid || !material->get(keys->thin)) {
++        return 1.0f;
++    }
++    const bool hasColour = keys->hasColour, hasMetallic = keys->hasMetallic;
++    const r::AttributeKey<r::Float> transmissionKey = keys->transmission, metallicKey = keys->metallic;
++    const r::AttributeKey<r::Rgb> colourKey = keys->colour;
++    float through = scene_rdl2::math::clamp(shading::evalFloat(material, transmissionKey, tls, state), 0.0f, 1.0f);
++    if (hasColour) {
++        const scene_rdl2::math::Color colour = shading::evalColor(material, colourKey, tls, state);
++        through *= scene_rdl2::math::clamp(0.2126f * colour.r + 0.7152f * colour.g + 0.0722f * colour.b, 0.0f, 1.0f);
++    }
++    if (hasMetallic) {
++        through *= 1.0f - scene_rdl2::math::clamp(shading::evalFloat(material, metallicKey, tls, state), 0.0f, 1.0f);
++    }
++    return 1.0f - through;
++}
++
++static float
++modoThinGlassOpacityV1Unused(const scene_rdl2::rdl2::Material *material)
 +{
 +    namespace r = scene_rdl2::rdl2;
 +    struct Keys {
@@ -3548,18 +3699,18 @@ index 642a901..c44d450 100644
  void
  accumulateRayPresence(pbr::TLState *pbrTls,
                        const Light* light,
-@@ -721,6 +812,10 @@ accumulateRayPresence(pbr::TLState *pbrTls,
+@@ -721,6 +927,10 @@ accumulateRayPresence(pbr::TLState *pbrTls,
              const scene_rdl2::rdl2::Material* material = isect.getMaterial()->asA<scene_rdl2::rdl2::Material>();
              MNRY_ASSERT(material != nullptr);
              float presence = shading::presence(material, shadingTls, shading::State(&isect));
 +            // Modo: thin glass lets light through (tools/port_thin_glass_shadows.py).
 +            if (modoThinGlassShadows()) {
-+                presence *= modoThinGlassOpacity(material);
++                presence *= modoThinGlassOpacity(material, shadingTls, shading::State(&isect), 0);
 +            }
  
              if (allowStochasticPresence) {
                  SequenceIDIntegrator sid( pixel,
-@@ -1425,6 +1520,35 @@ CPP_applyVolumeTransmittance(const PathIntegrator *pathIntegrator,
+@@ -1425,6 +1635,35 @@ CPP_applyVolumeTransmittance(const PathIntegrator *pathIntegrator,
  
  // -----------------------------------------------------------------
  
@@ -3795,6 +3946,90 @@ index 44c7b8c..b30a3f2 100644
 -//----------------------------------------------------------------------------
 \ No newline at end of file
 +//----------------------------------------------------------------------------
+diff --git a/lib/rendering/pbr/light/LightUtil.cc b/lib/rendering/pbr/light/LightUtil.cc
+index 58c12b1..9802dc1 100644
+--- a/lib/rendering/pbr/light/LightUtil.cc
++++ b/lib/rendering/pbr/light/LightUtil.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "LightUtil.h"
+ #include "LightSet.h"
++#include <moonray/rendering/pbr/core/ModoCameraLights.h>
+ 
+ #include <moonray/rendering/shading/Intersection.h>
+ #include <moonray/rendering/pbr/core/RayState.h>
+@@ -154,7 +155,9 @@ bool chooseThisLight(const IntegratorSample1D &samples, int depth, unsigned int
+ bool isLightActive(const Light* light, const int visibilityMask, const bool includeRayTerminationLights,
+                    const scene_rdl2::rdl2::LightSet* bsdfLobeLightSet, const Rdl2LightSetList* parentLobeLightSets)
+ {
+-    if ((visibilityMask & light->getVisibilityMask()) == 0) {
++    // Modo: a camera ray (its own bit, sModoCameraRayMask) sees a light whatever its lobe visibility
++    // (tools/port_camera_only_lights.py).
++    if ((visibilityMask & light->getVisibilityMask()) == 0 && !(visibilityMask & sModoCameraRayMask)) {
+         // skip light if it is masked
+         return false;
+     }
+diff --git a/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.cc b/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.cc
+index dc5697b..daa7f9e 100644
+--- a/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.cc
++++ b/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.cc
+@@ -9,6 +9,7 @@
+ #include <moonray/rendering/shading/State.h>
+ #include <moonray/rendering/pbr/core/Util.h>
+ #include <moonray/rendering/pbr/lightfilter/CookieLightFilter_v2_ispc_stubs.h>
++#include <moonray/rendering/pbr/lightfilter/ModoCookieUnblurred.h>
+ 
+ namespace moonray {
+ namespace pbr{
+@@ -440,8 +441,10 @@ CookieLightFilter_v2::eval(const EvalData& data) const
+     // Box filter, kept here for debugging.
+     // Vec2f offset((r.x - 0.5f) * filterRadius, (r.y - 0.5f) * filterRadius;
+ 
+-    Vec2f offset;
++    Vec2f offset(0.0f, 0.0f);
+ 
++    // Modo: no blur, no offset; the random pair is not drawn then (tools/port_cookie_unblurred.py).
++    if (!(modoCookieUnblurred() && filterRadius == 0.f))
+     switch (mBlurType) {
+     case GAUSSIAN:
+         // Quadratic bspline "gaussian" filter, which is the same filter the regular camera uses.
+@@ -494,3 +497,9 @@ CookieLightFilter_v2::eval(const EvalData& data) const
+ } //namespace pbr
+ } //namespace moonray
+ 
++// Modo: the cookie filter's no-blur switch for its ISPC copy (tools/port_cookie_unblurred.py).
++extern "C" int
++CPP_modoCookieUnblurred()
++{
++    return moonray::pbr::modoCookieUnblurred() ? 1 : 0;
++}
+diff --git a/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.ispc b/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.ispc
+index 91aa967..3263b4c 100644
+--- a/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.ispc
++++ b/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.ispc
+@@ -10,6 +10,10 @@
+ 
+ ISPC_UTIL_EXPORT_UNIFORM_STRUCT_TO_HEADER(CookieLightFilter_v2);
+ 
++// Modo: no blur, no offset (tools/port_cookie_unblurred.py).
++extern "C" uniform int
++CPP_modoCookieUnblurred();
++
+ export uniform uint32_t
+ CookieLightFilter_v2_hudValidation(uniform bool verbose)
+ {
+@@ -112,8 +116,10 @@ CookieLightFilter_v2_eval(const uniform LightFilter * uniform lif,
+     // Box filter, kept here for debugging.
+     // Vec2f offset = {(r.x - 0.5f) * filterRadius, (r.y - 0.5f) * filterRadius};
+ 
+-    Vec2f offset;
++    Vec2f offset = {0.0f, 0.0f};
+ 
++    // Modo: no blur, no offset; the random pair is not drawn then (tools/port_cookie_unblurred.py).
++    if (!(CPP_modoCookieUnblurred() != 0 && filterRadius == 0.f))
+     switch (lf->mBlurType) {
+     case GAUSSIAN:
+         // Quadratic bspline "gaussian" filter, which is the same filter the regular camera uses.
 diff --git a/lib/rendering/pbr/sampler/PixelFilter.h b/lib/rendering/pbr/sampler/PixelFilter.h
 index 0a048e2..2f0249d 100644
 --- a/lib/rendering/pbr/sampler/PixelFilter.h
@@ -7384,6 +7619,40 @@ new file mode 100644
 +    for name in sys.argv[2:]:
 +        with Path(name).open('rb') as source:
 +            shutil.copyfileobj(source, destination, 1024 * 1024)
+diff --git a/lib/rendering/pbr/core/ModoCameraLights.h b/lib/rendering/pbr/core/ModoCameraLights.h
+new file mode 100644
+--- /dev/null
++++ b/lib/rendering/pbr/core/ModoCameraLights.h
+@@ -0,0 +1,29 @@
++// Modo: a light seen by the camera alone is seen, whatever its lobe visibility (tools/port_camera_only_lights.py).
++#pragma once
++
++#include <cstdlib>
++
++namespace moonray {
++namespace pbr {
++
++/// True unless MoonRay was started with MOONRAY_MODO_CAMERA_ONLY_LIGHTS=0. Read once.
++inline bool modoCameraOnlyLights()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_CAMERA_ONLY_LIGHTS");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++/// A camera ray's own bit in a light visibility mask, past every lobe bit (scene_rdl2 ALL_VISIBLE is 0x7ff).
++constexpr int sModoCameraRayMask = 1 << 30;
++
++/// The mask a camera ray tests the visible lights with.
++inline int modoCameraRayMask(int lobes)
++{
++    return modoCameraOnlyLights() ? (lobes | sModoCameraRayMask) : lobes;
++}
++
++} // namespace pbr
++} // namespace moonray
 diff --git a/lib/rendering/pbr/core/ModoCryptoOnce.h b/lib/rendering/pbr/core/ModoCryptoOnce.h
 new file mode 100644
 --- /dev/null
@@ -7657,6 +7926,31 @@ new file mode 100644
 +        modoReadCryptoId(data, "modo_material_id", ids.mMaterialId);
 +        modoReadCryptoId(data, "modo_asset_id", ids.mAssetId);
 +    }
++}
++
++} // namespace pbr
++} // namespace moonray
+diff --git a/lib/rendering/pbr/lightfilter/ModoCookieUnblurred.h b/lib/rendering/pbr/lightfilter/ModoCookieUnblurred.h
+new file mode 100644
+--- /dev/null
++++ b/lib/rendering/pbr/lightfilter/ModoCookieUnblurred.h
+@@ -0,0 +1,20 @@
++// Modo: a cookie filter with no blur takes no blur offset (tools/port_cookie_unblurred.py).
++#pragma once
++
++#include <cstdlib>
++
++namespace moonray {
++namespace pbr {
++
++/// True unless MoonRay was started with MOONRAY_MODO_COOKIE_UNBLURRED=0. Read once.
++inline bool modoCookieUnblurred()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_COOKIE_UNBLURRED");
++        return !value || value[0] != '0';
++    }();
++    return on;
 +}
 +
 +} // namespace pbr

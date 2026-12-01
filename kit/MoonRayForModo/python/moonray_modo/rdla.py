@@ -1103,6 +1103,10 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
               '  ["camera"] = camera,', '  ["layer"] = layer,', *(['  ["dicing_camera"] = %s,' % dicing] if dicing else []),
               '  ["scene_scale"] = 1,',
               '  ["fps"] = %s,'%number(scene.get('fps',24)),
+              # The frame, which MoonRay (and XPU2, a whole number) draws each frame's noise from unless Same Noise Every
+              # Frame is on: unwritten, every frame was frame 0, the same noise all through an animation (the animation
+              # soak, 2026-11-30).
+              *(['  ["frame"] = %d,' % max(0, int(round(float(scene['frame']))))] if scene.get('frame') is not None else []),
               '  ["texture_cache_size"] = %d,'%max(64,min(131072,int(scene.get('asset_settings',{}).get('texture_cache_mb',4000)))),
               '  ["image_width"] = %d,' % int(width), '  ["image_height"] = %d,' % int(height),
               *overscan_lines(scene, width, height, output_file),
@@ -1204,7 +1208,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
             glass = {'environment_background': GLASS_SKY_LPE, 'environment_lighting': GLASS_LIT_LPE}
             render_outputs = [(key, dict(attrs, lpe=glass[key]) if key in glass else attrs, name)
                               for key, attrs, name in render_outputs]
-        if crypto:render_outputs.append(('object_id',{'result':4,'primitive_attribute':'modo_object_id','primitive_attribute_type':0},'modo_object_id'))
+        # An ID is a pattern of bits, not an amount: averaged over a pixel's samples it came out a few bits (or an
+        # exponent) off the Cryptomatte manifest's (soak outputs, 2026-12-01), so each pixel keeps its closest sample's.
+        if crypto:render_outputs.append(('object_id',{'result':4,'primitive_attribute':'modo_object_id','primitive_attribute_type':0,'math_filter':5},'modo_object_id'))
         render_outputs += [(v['name'],outputs.attributes(v,multi_crypto),v['name']) for v in outputs.values(scene.get('custom_aovs',[]))]
         # Each display filter's picture is a channel of the EXR, named after its item; what the filters take in goes
         # to a file of its own, out of the way.

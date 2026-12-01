@@ -30,7 +30,7 @@ import grid  # noqa: E402
 import lx  # noqa: E402
 
 BASE = {'diffAmt': 0.8, 'diffCol.R': 0.5, 'diffCol.G': 0.5, 'diffCol.B': 0.5, 'specAmt': 0.0, 'reflAmt': 0.0, 'tranAmt': 0.0,
-        'subsAmt': 0.0, 'coatAmt': 0.0, 'radiance': 0.0, 'dissolve': 0.0, 'rough': 0.4, 'metallic': 0.0, 'bumpAmp': 0.005}
+        'subsAmt': 0.0, 'coatAmt': 0.0, 'radiance': 0.0, 'dissAmt': 0.0, 'rough': 0.4, 'metallic': 0.0, 'bumpAmp': 0.005}
 GLASS = {'diffAmt': 0.0, 'specAmt': 0.04, 'tranAmt': 1.0, 'refIndex': 1.5, 'rough': 0.0}
 METAL = {'diffAmt': 0.0, 'metallic': 1.0, 'specAmt': 1.0, 'rough': 0.25, 'diffCol.R': 0.9, 'diffCol.G': 0.75, 'diffCol.B': 0.5}
 
@@ -138,7 +138,7 @@ def toggles(g):
             keyed(g, c, glass, {'tranCol.G': 1.0, 'tranCol.B': 1.0}, {'tranCol.G': 0.5, 'tranCol.B': 0.3})
 
     def dissolved_ball_shadow(c):
-        keyed(g, c, c.material, {'dissolve': 0.0}, {'dissolve': 0.6})
+        keyed(g, c, c.material, {'dissAmt': 0.0}, {'dissAmt': 0.6})
 
     def glass_ball_over_checker(c):
         checker_layer(g, c, c.material)
@@ -155,13 +155,16 @@ def toggles(g):
 
     def metal_reflector_on_floor(c):
         cx, cz = c.centre
-        wall = extra(g, c, 'reflector', [[((cx - 0.9, 0.0, cz - 0.9), (0, 0)), ((cx - 0.9, 1.2, cz - 0.9), (0, 1)),
-                                           ((cx + 0.9, 1.2, cz - 0.9), (1, 1)), ((cx + 0.9, 0.0, cz - 0.9), (1, 0))]], METAL)
+        # Leant back, its face turned up to the camera and to the tile: standing upright it was edge-on to the camera
+        # straight above, so nothing of it showed (the interactions soak, 2026-11-30).
+        wall = extra(g, c, 'reflector', [[((cx - 0.9, 0.0, cz - 0.3), (0, 0)), ((cx + 0.9, 0.0, cz - 0.3), (1, 0)),
+                                           ((cx + 0.9, 1.0, cz - 0.9), (1, 1)), ((cx - 0.9, 1.0, cz - 0.9), (0, 1))]], METAL)
         if wall is not None:
             keyed(g, c, wall, {'rough': 0.6}, {'rough': 0.02})
 
     def bumped_coat(c):
-        set_all(c, c.material, dict(METAL, coatAmt=0.8, coatRough=0.02))
+        # Bump strong enough to show on the coat from the grid's distance (0.005 left it a 0.5% change).
+        set_all(c, c.material, dict(METAL, coatAmt=0.8, coatRough=0.02, bumpAmp=0.05))
         try:
             group = c.material.parent
             lx.eval('item.create noise')

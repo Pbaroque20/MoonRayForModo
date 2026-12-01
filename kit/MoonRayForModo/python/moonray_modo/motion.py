@@ -72,6 +72,14 @@ def moves(scene):
     return False
 
 
+def same_layout(original, a, b):
+    """Whether two shutter samples hold the same points and strands as the frame's, in counts: what lets a sample with
+    no IDs be followed by its order."""
+    size = len(original.get('vertices') or [])
+    return (len(a.get('vertices') or []) == size and len(b.get('vertices') or []) == size and size > 0
+            and a.get('counts') == original.get('counts') == b.get('counts'))
+
+
 def apply_motion(scene, start, end, endpoints, preview=False):
     """preview: strands or points that cannot be followed through the shutter (no IDs to match them by, as with Modo's
     fur) are shown still, where they are at the frame, with a notice, rather than the render refused."""
@@ -236,10 +244,19 @@ def apply_motion(scene, start, end, endpoints, preview=False):
         from .geometry_ids import align
         try:a,b=align(original,a),align(original,b)
         except ValueError:
-            if not preview:raise
-            warning='Strands or points of '+str(original.get('name',identity))+' have no IDs to follow through the shutter; the preview shows them still.'
+            if policy=='auto' and original.get('ids') is None and a.get('ids') is None and b.get('ids') is None and same_layout(original,a,b):
+                # No IDs, and the same strands and points at both ends (Modo's fur, made the same way every frame): followed
+                # by their order. A render with fur and motion blur stopped here before (the animation soak, 2026-11-30).
+                node=dict(original,matrix=a.get('matrix',IDENTITY),matrix_close=b.get('matrix',IDENTITY),vertices=a['vertices'],vertices_close=b['vertices'])
+                extras.append(node);continue
+            if not preview and policy!='auto':raise
+            # Their own shapes held as at the frame, but moved with their item through the shutter where it moves (fur on
+            # a moving skin): rigidly blurred, not still.
+            moved=a.get('matrix') is not None and b.get('matrix') is not None and a.get('matrix')!=b.get('matrix')
+            warning='Strands or points of '+str(original.get('name',identity))+' have no IDs to follow through the shutter; '+(
+                'they move with their item, their own shapes held.' if moved else ('the preview shows them still.' if preview else 'they render still.'))
             if warning not in warnings:warnings.append(warning)
-            extras.append(dict(original));continue
+            extras.append(dict(original,matrix=a['matrix'],matrix_close=b['matrix']) if moved else dict(original));continue
         if len(a['vertices'])!=len(original['vertices']) or len(b['vertices'])!=len(original['vertices']) or a.get('counts')!=b.get('counts'):raise ValueError('Motion blur requires stable curve/point topology')
         node=dict(original,matrix=a.get('matrix',IDENTITY),matrix_close=b.get('matrix',IDENTITY),vertices=a['vertices'],vertices_close=b['vertices'])
         extras.append(node)

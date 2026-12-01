@@ -90,9 +90,13 @@ def _set(item, name, value):
         text = '{%s}' % ' '.join(repr(float(v)) for v in value)
     elif isinstance(value, float):
         text = repr(value)
+    elif value is None or value == '':
+        # An empty argument makes Modo ask for it ("Item Channel Value", modal): nothing to write.
+        raise RuntimeError('no value for %s' % name)
     else:
         text = '{%s}' % value
-    lx.eval('item.channel %s %s item:{%s}' % (name, text, item.id))
+    # '!': a value Modo cannot take raises here (said in the report), never a dialog that waits on the artist.
+    lx.eval('!item.channel %s %s item:{%s}' % (name, text, item.id))
 
 
 def locator_of(layer):
@@ -133,9 +137,9 @@ class Clips:
         clip = made[0]
         try:
             if colorspace and colorspace != '(default)':
-                lx.eval('item.channel videoStill$colorspace {%s} item:{%s}' % (colorspace, clip.id))
+                lx.eval('!item.channel videoStill$colorspace {%s} item:{%s}' % (colorspace, clip.id))
             if alpha_mode is not None:
-                lx.eval('item.channel videoStill$alphaMode %d item:{%s}' % (int(alpha_mode), clip.id))
+                lx.eval('!item.channel videoStill$alphaMode %d item:{%s}' % (int(alpha_mode), clip.id))
         except RuntimeError:
             pass
         self.held[key] = clip
@@ -180,6 +184,8 @@ def write_back(layer, node, report):
             if held is not None and EFFECT_ALIASES.get(held, held) == value:
                 continue
             value = MODO_EFFECTS.get(value, value)
+        if (held or '') == '' and value == '':
+            continue
         if held is not None and (held == value or (isinstance(held, (int, float)) and isinstance(value, (int, float)) and abs(held - value) < 1e-6)):
             continue
         try:
@@ -286,7 +292,7 @@ def revert_material(scene, clips, material, settings, graph, report):
         if node.get('type') == modo_texture.KIND:
             write_back(layer, node, report)
         if not channel(layer, 'enable', 1):
-            lx.eval('item.channel textureLayer$enable true item:{%s}' % layer.id)
+            lx.eval('!item.channel textureLayer$enable true item:{%s}' % layer.id)
         report.restored.append(layer.name)
     others = foreign(graph)
     if meta.get('profile', 'modo') == 'modo':
@@ -296,21 +302,34 @@ def revert_material(scene, clips, material, settings, graph, report):
         left = [node.get('label') or identity for identity, node in others.items() if node.get('type') != modo_texture.KIND]
         if left:
             report.dropped.append((material.name, left))
-        before = meta.get('before') or {'moonshine_override': False}
-        settings = dict(settings)
-        settings.pop('node_graph', None)
-        for key in ('moonshine_override', 'native_shader', 'native_parameters'):
-            if before.get(key) is None:
-                settings.pop(key, None)
-            else:
-                settings[key] = copy.deepcopy(before[key])
-        settings['moonshine_override'] = bool(before.get('moonshine_override', False))
+        settings = put_back(settings, meta.get('before') or {'moonshine_override': False})
         properties.write(material, settings)
         report.materials.append(material.name)
     else:
         kept = without_ours(graph)
         properties.write(material, material_override.synchronize(settings, kept))
         report.kept_graphs.append(material.name)
+
+
+def put_back(settings, before):
+    """A converted material's settings as they were before Shader Tree -> MoonShine (shader_tree_scene.BEFORE_KEYS).
+    A conversion from before 2026-11-30 held no shader or node override: a material that was not MoonRay's own then
+    (no MoonShine override, no native shader) had neither, so it is given neither back; left as the conversion set them,
+    the material was read as MoonRay's own and came out darker at each conversion after."""
+    before = dict(before)
+    if 'shader' not in before and 'node_override' not in before and not before.get('moonshine_override') and not before.get('native_shader'):
+        before.update(shader=None, node_override=None)
+    settings = dict(settings)
+    settings.pop('node_graph', None)
+    for key in ('moonshine_override', 'native_shader', 'native_parameters', 'shader', 'node_override'):
+        if key not in before:
+            continue
+        if before.get(key) is None:
+            settings.pop(key, None)
+        else:
+            settings[key] = copy.deepcopy(before[key])
+    settings['moonshine_override'] = bool(before.get('moonshine_override', False))
+    return settings
 
 
 def run():

@@ -18,7 +18,7 @@ MAPS={
  'divide':{'in1':('Rgb',[1,1,1]),'in2':('Rgb',[1,1,1])},
  'mix':{'bg':('Rgb',[0,0,0]),'fg':('Rgb',[1,1,1]),'mix':('Float',.5)},
  'checker':{'color1':('Rgb',[0,0,0]),'color2':('Rgb',[1,1,1]),'scale':('Vec2f',[8,8])},
- 'normalmap':{'in':('Rgb',[.5,.5,1]),'scale':('Float',1),'basis_mode':('Int',0),'uv_map':('String',''),'basis_scale':('Vec2f',[1,1]),'basis_rotation':('Float',0),'basis_offset':('Vec2f',[0,0])},
+ 'normalmap':{'in':('Rgb',[.5,.5,1]),'linear':('Bool',True),'scale':('Float',1),'basis_mode':('Int',0),'uv_map':('String',''),'basis_scale':('Vec2f',[1,1]),'basis_rotation':('Float',0),'basis_offset':('Vec2f',[0,0])},
  # A bump map: a height (an image, mostly) turned into a shading normal, as a Shader Tree Bump layer with the
  # material's Bump Amplitude; step, where it is not 0, is how far apart in UV the height is read.
  'bump':{'height':('Float',0),'amplitude':('Float',.005),'step':('Float',0),'normal':('Rgb',[.5,.5,1])},
@@ -120,8 +120,11 @@ def specs(kind):
     if kind in map_library.catalog():return map_library.catalog()[kind]['attributes']
     if kind not in MAPS: raise ValueError('Unsupported node type: '+str(kind))
     result={key:{'name':key,'type':value[0],'default_value':value[1],
-                  'flags':'FLAGS_BINDABLE' if key not in ('file','srgb','color_space','uv_map','scale','channel','channels','index','doclamp','uaddressmode','vaddressmode','default','filtertype','basis_mode','basis_scale','basis_rotation','basis_offset','amplitude','step','sequence','first_frame','last_frame','start_frame','end_behavior') and not (kind in MODO_NODES and key not in ('bg','fg','opacity','mask','input')+_masks.BINDABLE.get(kind,())+((('bg','mask','input')) if kind==_texture.KIND else ()) and (kind,key)!=('modo_environment','color')) and not (kind=='modo_mask') else ''} for key,value in MAPS[kind].items()}
+                  'flags':'FLAGS_BINDABLE' if key not in ('file','srgb','linear','color_space','uv_map','scale','channel','channels','index','doclamp','uaddressmode','vaddressmode','default','filtertype','basis_mode','basis_scale','basis_rotation','basis_offset','amplitude','step','sequence','first_frame','last_frame','start_frame','end_behavior') and not (kind in MODO_NODES and key not in ('bg','fg','opacity','mask','input')+_masks.BINDABLE.get(kind,())+((('bg','mask','input')) if kind==_texture.KIND else ()) and (kind,key)!=('modo_environment','color')) and not (kind=='modo_mask') else ''} for key,value in MAPS[kind].items()}
     if kind=='normalmap':
+        result['linear']['comment']=("Reads the image feeding it as linear data, whatever its own sRGB switch says, as Modo "
+                                     "asks to when a texture is set to Normal: a normal map read as sRGB bends every normal "
+                                     "and darkens surfaces at grazing angles. Off: the image as its node reads it.")
         result['basis_mode']['enum']={'Connected image UVs':0,'Explicit UV basis':1,'Primary shading basis':2}
         result['basis_rotation']['comment']='UV basis rotation in degrees; used only with Explicit UV basis.'
     if kind=='image':
@@ -201,7 +204,22 @@ def effective(graph):
         for key,value in override.get('inputs',{}).items():
             if value is None: node.setdefault('inputs',{}).pop(key,None)
             else: node.setdefault('inputs',{})[key]=value
-    return result
+    return linear_normal_images(result)
+
+
+def linear_normal_images(graph):
+    """A Normal Map node's image read as linear data where its Linear switch is on (as it is unless turned off): the
+    image node's sRGB off and its colour space raw, for MoonRay, XPU2 and MoonLightIPR alike (the user, 2026-12-01:
+    normal maps left sRGB gave black outlines at the Fresnel angle; Modo asks to make a texture linear when it is set to
+    Normal). graph is effective()'s own copy."""
+    for node in graph['nodes'].values():
+        if node.get('type')!='normalmap' or not (node.get('parameters') or {}).get('linear',True):continue
+        source=normal_image(graph,(node.get('inputs') or {}).get('in'))
+        if source.get('type')=='image':
+            params=source.setdefault('parameters',{})
+            params['srgb']=False
+            params['color_space']='raw'
+    return graph
 
 
 def has_ocean(scene):

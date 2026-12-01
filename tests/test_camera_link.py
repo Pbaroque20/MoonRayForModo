@@ -57,6 +57,24 @@ class CameraLinkTests(unittest.TestCase):
             self.assertIn(name, names)
         self.assertNotIn('apertureX', names)
 
+    def test_a_later_edit_replaces_its_partners_pending_one(self):
+        """Both sides of a link edited before it runs: the later edit is followed (the watcher drops its partner's pending
+        edit). Before, the older won: a new camera's focal length set as it was made overwrote the mr_focal set after."""
+        self.assertEqual(camera_link.partners('mr_focal'), {'focalLen'})
+        self.assertEqual(camera_link.partners('focalLen'), {'mr_focal'})
+        self.assertIn('irisBlades', camera_link.partners('mr_bokeh'))
+        self.assertIn('mr_bokeh', camera_link.partners('irisBlades'))
+        self.assertEqual(camera_link.partners('apertureX'), set())
+        # The watcher's queue as it now keeps it: focalLen (made), then mr_focal (the artist's): mr_focal alone, last.
+        held = []
+        for name in ('focalLen', 'mr_focal'):
+            drop = camera_link.partners(name) | {name}
+            held[:] = [n for n in held if n not in drop] + [name]
+        self.assertEqual(held, ['mr_focal'])
+        values = {'mr_focal': 50.0, 'focalLen': 0.75}
+        writes = [w for n in held for w in camera_link.other_side(n, values.get)]
+        self.assertEqual(writes, [('focalLen', 0.05)])
+
 
 if __name__ == '__main__':
     unittest.main()

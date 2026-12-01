@@ -61,9 +61,11 @@ ANGLES = ('cone', 'edge', 'spread', 'elevation', 'azimuth')   # Modo channels in
 COLOURS = {'white': (1.0, 1.0, 1.0), 'orange': (1.0, 0.45, 0.1), 'blue': (0.15, 0.35, 1.0)}
 
 BASE = {'diffAmt': 0.8, 'diffCol.R': 0.5, 'diffCol.G': 0.5, 'diffCol.B': 0.5, 'specAmt': 0.0, 'reflAmt': 0.0, 'tranAmt': 0.0,
-        'subsAmt': 0.0, 'coatAmt': 0.0, 'lumi': 0.0, 'rough': 0.4}
+        'subsAmt': 0.0, 'coatAmt': 0.0, 'radiance': 0.0, 'rough': 0.4}
 GLOSSY = {'diffAmt': 0.2, 'specAmt': 0.8, 'rough': 0.1}
-MIRROR = {'diffAmt': 0.0, 'specAmt': 0.0, 'reflAmt': 1.0, 'rough': 0.0}
+# Specular as much as Reflection: under Match Specular (Modo's default) the reflection is the specular's, so a mirror of
+# Specular 0 reflected nothing in every engine and the mirror lobe cell stayed black (soak lights, 2026-12-01).
+MIRROR = {'diffAmt': 0.0, 'specAmt': 1.0, 'reflAmt': 1.0, 'rough': 0.0}
 
 # MoonRay light items: what each starts with here (entities.STARTING's sizes; intensities set, not the preference's).
 DW = {'SphereLight': {'intensity': 50.0, 'radius': 0.1}, 'SpotLight': {'intensity': 50.0, 'lens_radius': 0.05},
@@ -75,7 +77,8 @@ MODO_TOGGLES = [
     ('point', 'pointLight', SIDE, DOWN, {'radius': 0.05}, {'radiance': (0.0, 4.0)}, None),
     ('spot', 'spotLight', TOP, DOWN, {'cone': 35.0, 'edge': 5.0}, {'radiance': (0.0, 4.0)}, None),
     ('area', 'areaLight', TOP, DOWN, {'size': 0.8}, {'radiance': (0.0, 2.0)}, None),
-    ('area_ellipse', 'areaLight', TOP, DOWN, {'size': 1.2, 'radiance': 2.0}, {'shape': ('rectangle', 'ellipse')}, None),
+    # Large, so its corners (where a rectangle and an ellipse differ) light the tile: at 1.2 the shape changed 0.5%.
+    ('area_ellipse', 'areaLight', TOP, DOWN, {'size': 2.2, 'radiance': 2.0}, {'shape': ('rectangle', 'ellipse')}, None),
     ('photometric', 'photometryLight', TOP, DOWN, {'ies': 'down'}, {'radiance': (0.0, 2.0)}, None),
     # visCam: verified on areaLight (tools/probe_cl_light_convert.py); host.py reads it on every light, but a point
     # light's having it is UNVERIFIED.
@@ -96,9 +99,9 @@ DW_TOGGLES = [
     ('dw_rect', 'RectLight', TOP, DOWN, {}, {'on': (False, True)}, None),
     ('dw_disk', 'DiskLight', TOP, DOWN, {}, {'on': (False, True)}, None),
     ('dw_cylinder', 'CylinderLight', SIDE, DOWN, {}, {'on': (False, True)}, None),
-    # Popup values as Modo stores them (entities.hint_name of 'force off' / 'force on').
+    # MoonRay's numbers (0 force off, 1 force on): the entity's popup channel stores the integer, so takes no name.
     ('dw_sphere_camera', 'SphereLight', HIGH, DOWN, {'radius': 0.3, 'intensity': 20.0},
-     {'visible_in_camera': ('force_off', 'force_on')}, None),
+     {'visible_in_camera': (0, 1)}, None),
     ('dw_diffuse_lobe', 'SphereLight', SIDE, DOWN, {}, {'visible_diffuse_reflection': (False, True)}, None),
     ('dw_glossy_lobe', 'SphereLight', SIDE, DOWN, {'radius': 0.2}, {'visible_glossy_reflection': (False, True)}, GLOSSY),
     ('dw_mirror_lobe', 'SphereLight', SIDE, DOWN, {'radius': 0.3}, {'visible_mirror_reflection': (False, True)}, MIRROR),
@@ -109,7 +112,9 @@ FILTER_TOGGLES = [
     ('filter_intensity', 'IntensityLightFilter', 'light', {'intensity': 0.2}, 'SphereLight'),
     ('filter_decay', 'DecayLightFilter', 'light', {'falloff_far': True, 'far_start': 0.5, 'far_end': 1.6}, 'SphereLight'),
     ('filter_rod', 'RodLightFilter', 'ball', {'width': 1.0, 'height': 1.0, 'depth': 1.0, 'edge': 0.1}, 'SphereLight'),
-    ('filter_barn', 'BarnDoorLightFilter', 'light', {'size_top': 0.4, 'size_left': 0.4, 'edge': 0.05}, 'SpotLight'),
+    # An opening narrower than the spot's cone (projector_width / height: the frustum's width at distance 1; size_top and
+    # size_left add to it): the doors' 1 x 1 opening and 0.4 more cut 0.4% of the spot's light on the tile.
+    ('filter_barn', 'BarnDoorLightFilter', 'light', {'projector_width': 0.3, 'projector_height': 0.3, 'edge': 0.05}, 'SpotLight'),
     ('filter_cookie', 'CookieLightFilter_v2', 'light', {'texture': 'cookie'}, 'SpotLight'),
 ]
 SPOT_FOR_FILTERS = {'outer_cone_angle': 60.0, 'inner_cone_angle': 40.0}
@@ -274,7 +279,9 @@ def modo_channels(g, light, key, value):
 def modo_light(g, c, kind, at, turn, channels):
     """A Modo light of the kind, at the cell's centre plus at, among the cell's items."""
     cx, cz = c.centre if c is not None else (0.0, 0.0)
-    lx.eval('item.create %s' % kind)
+    # '!': no dialogs. A photometric light made by the command asks for its IES file in a file browser, which held the
+    # capture until it was answered by hand (the lights soak, 2026-11-30); the profile is set below.
+    lx.eval('!item.create %s' % kind)
     light = g.scene.selected[0]
     place(light, (cx + at[0], at[1], cz + at[2]), turn)
     for key, value in channels.items():
@@ -531,7 +538,7 @@ def whole_pictures(g, groups):
         for axis, v in zip('RGB', (0.45, 0.25, 0.1)):
             held(layer, 'zenColor.' + axis, {31: v}, 0.25)
         env = dw_item(g, None, 'EnvLight', (0.0, 0.0, 0.0), (0.0, 0.0, 0.0),
-                      {'intensity': 1.0, 'color': [1.0, 0.6, 0.3], 'modo_replace_environment': True, 'visible_in_camera': 'force_off'},
+                      {'intensity': 1.0, 'color': [1.0, 0.6, 0.3], 'modo_replace_environment': True, 'visible_in_camera': 0},
                       'soak_EnvLight')
         held(env, 'render', {32: 'on'}, 'off')
         if 'gaps' in groups:
@@ -556,7 +563,13 @@ def apply_held(g):
     for item, channel, default, overrides in GLOBAL_KEYS:
         try:
             for f in sorted(g.frames):
-                item.channel(channel).set(overrides.get(f, default), time=g.seconds(f), key=True)
+                value = overrides.get(f, default)
+                # A channel of named choices (Render 'on'/'off') takes no keys by name, only its last value: every
+                # whole-picture light (the EnvLight, the suns) was on in every frame, frame 4's grid of lights under
+                # them too slow to finish. Keyed by its number.
+                if isinstance(value, str):
+                    value = grid.choice_number(item, channel, value)
+                item.channel(channel).set(value, time=g.seconds(f), key=True)
         except Exception as e:  # noqa: BLE001
             g.report['errors'].append('%s %s keys: %s' % (getattr(item, 'name', '?'), channel, e))
     turns = getattr(g, 'sun_turns', None)
@@ -599,10 +612,12 @@ def capture(g, path='form'):
             stem = 'frame_%d__%s' % (f, path)
             w, h = g.resolution
             (g.out / (stem + '.rdla')).write_text(
-                rdla.scene_text(snapshot, w, h, g.samples, 0.0, str(g.out / (stem + '_moonray.exr'))), encoding='utf-8')
+                # The scene's own Pixel Samples (4: 16 a pixel), as the grid writes every other suite's: Grid.samples (16)
+                # is read by MoonRay as the square root, 256 a pixel, which with 41 lights took 25 minutes a frame.
+                rdla.scene_text(snapshot, w, h, values['samples'], 0.0, str(g.out / (stem + '_moonray.exr'))), encoding='utf-8')
             for key in [k for k in snapshot if k.startswith('_')]:
                 snapshot.pop(key)
-            (g.out / (stem + '.json')).write_text(json.dumps(snapshot, default=str))
+            (g.out / (stem + '.json')).write_text(json.dumps(snapshot, default=grid.plain))
             g.report['captured'].append({'frame': f, 'path': path, 'warnings': snapshot.get('warnings', [])[:40]})
         except Exception:
             g.report['errors'].append('frame %d %s: %s' % (f, path, traceback.format_exc(limit=4)))

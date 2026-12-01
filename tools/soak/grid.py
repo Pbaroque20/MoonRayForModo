@@ -52,7 +52,10 @@ class Cell:
 class Grid:
     """Cells on a floor of tiles, seen straight down by a long lens (each cell's rectangle is exact enough to crop)."""
 
-    def __init__(self, suite, columns=12, cell_pixels=160, spacing=2.4, samples=16, out=None):
+    def __init__(self, suite, columns=12, cell_pixels=160, spacing=2.4, samples=4, out=None):
+        # samples: MoonRay's Pixel Samples as rdla.scene_text writes it, the square root (4: 16 a pixel, the scene's
+        # own default). It was 16, 256 a pixel: the lights and outputs suites, which wrote with it, took 25 minutes
+        # and more a frame.
         self.suite = suite
         self.out = pathlib.Path(out or os.environ.get('MOONRAY_SOAK_OUT') or ROOT / 'test-results/soak' / suite)
         self.out.mkdir(parents=True, exist_ok=True)
@@ -109,7 +112,10 @@ class Grid:
                     t, f = math.pi * a / rings, 2 * math.pi * b / around
                     return ((cx + r * math.sin(t) * math.cos(f), r + r * math.cos(t), cz + r * math.sin(t) * math.sin(f)),
                             (b / around, 1 - a / rings))
-                quads.append([p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)])
+                # Corners turned so the faces point outward, as the tile's point up: wound the other way the ball was
+                # inside out, and MoonRay (and XPU2) drop a mirror ray that leaves below the geometric normal, so every
+                # mirror and glossy ball came out black (the render_settings soak, 2026-11-30).
+                quads.append([p(i, j), p(i, j + 1), p(i + 1, j + 1), p(i + 1, j)])
         return quads
 
     def position(self, index):
@@ -165,6 +171,10 @@ class Grid:
         if item is None:
             raise ValueError('no item to key %s on' % channel)
         for frame, value in sorted(by_frame.items()):
+            # A channel of named choices takes no keys by name, only its last value (Render, a light's Shadow Type):
+            # keyed by its number for that name.
+            if isinstance(value, str):
+                value = choice_number(item, channel, value)
             item.channel(channel).set(value, time=self.seconds(frame), key=True)
 
     def hide_outside_frames(self):
@@ -174,7 +184,10 @@ class Grid:
             for item in c.items:
                 for f in every:
                     try:
-                        item.channel('render').set('on' if f in c.frames else 'off', time=self.seconds(f), key=True)
+                        # By number (1 on, 2 off): keyed by its text name ('on', 'off') the Render channel took no keys,
+                        # only the last value set, so every cell rendered as on the last frame (the frame-4 cells on every
+                        # frame, all others never) and every keyed cell judged "0% change" (tools/probe_cl_render_channel.py).
+                        item.channel('render').set(1 if f in c.frames else 2, time=self.seconds(f), key=True)
                     except Exception:
                         c.errors.append('render key: ' + traceback.format_exc(limit=1))
 
@@ -239,7 +252,9 @@ class Grid:
                                     str(self.out / (stem + '_moonray.exr'))), encoding='utf-8')
                 for key in [k for k in snapshot if k.startswith('_')]:
                     snapshot.pop(key)
-                (self.out / (stem + '.json')).write_text(json.dumps(snapshot, default=str))
+                # Mesh rows (rows.Rows, Faces, Singles) as plain lists: written with default=str they were their repr,
+                # and MoonLightIPR (the judge) could not read a mesh back ("could not convert string to float").
+                (self.out / (stem + '.json')).write_text(json.dumps(snapshot, default=plain))
                 self.report['captured'].append({'frame': f, 'path': path})
             except Exception:
                 self.report['errors'].append('frame %d %s: %s' % (f, path, traceback.format_exc(limit=4)))
@@ -258,6 +273,55 @@ class Grid:
         if quit:
             from PySide2 import QtCore
             QtCore.QTimer.singleShot(1500, lambda: lx.eval('!app.quit'))
+
+
+def choice_number(item, channel, name):
+    """The number of a named choice on a channel of choices (its stored integer), found by setting each in turn and
+    reading its name back; the channel's value is put back. A channel that is not one of choices: the name itself."""
+    # Once for each kind of item and channel: found by setting the channel to each number in turn, every set wakes the
+    # kit's listeners, and asked for every light on every frame (the lights suite's held Render keys) the capture never
+    # finished.
+    known = (getattr(item, 'type', ''), channel, name)
+    if known in CHOICES:
+        return CHOICES[known]
+    CHOICES[known] = number = _choice_number(item, channel, name)
+    return number
+
+
+CHOICES = {}
+
+
+def _choice_number(item, channel, name):
+    held = item.channel(channel)
+    before = held.get()
+    if not isinstance(before, str):
+        return name
+    try:
+        for number in range(64):
+            try:
+                held.set(number)
+            except Exception:  # noqa: BLE001
+                break
+            if str(held.get()) == name:
+                return number
+    finally:
+        try:
+            held.set(before)
+        except Exception:  # noqa: BLE001
+            pass
+    raise ValueError('%s has no choice %s' % (channel, name))
+
+
+def plain(value):
+    """json.dumps' default for a snapshot: a mesh's rows (rows.Rows and its kinds) as lists of their rows, anything else
+    as text."""
+    try:
+        from moonray_modo.rows import Rows
+    except ImportError:
+        Rows = ()
+    if Rows and isinstance(value, Rows):
+        return [list(row) if isinstance(row, (tuple, list)) else row for row in value]
+    return str(value)
 
 
 def set_channel(item, key, value, errors):

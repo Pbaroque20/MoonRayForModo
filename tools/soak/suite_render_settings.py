@@ -19,8 +19,8 @@ host.snapshot, scene_setup.configure, the scene's Pixel Samples and Uniform Fill
 preview's render.py gives a snapshot (_xpu2 on, so XPU2's sampling generations are written; the newer pixel filters).
 
 Settings that cannot change this scene's picture or time as judge.py renders it are in SKIP, with the reason; the
-report lists them (report.json 'skipped'). A case only some engine reads carries meta 'engines' (judge.py does not read
-it yet: see the suite's notes)."""
+report lists them (report.json 'skipped'). A case only some engine reads carries meta 'engines' (judge.py renders and judges
+it in those alone)."""
 import os
 import pathlib
 import sys
@@ -32,7 +32,7 @@ import lx  # noqa: E402
 from PySide2 import QtGui  # noqa: E402
 
 BASE = {'diffAmt': 0.8, 'diffCol.R': 0.5, 'diffCol.G': 0.5, 'diffCol.B': 0.5, 'specAmt': 0.0, 'reflAmt': 0.0, 'tranAmt': 0.0,
-        'subsAmt': 0.0, 'coatAmt': 0.0, 'lumi': 0.0, 'dissolve': 0.0, 'rough': 0.4, 'metallic': 0.0, 'sheen': 0.0}
+        'subsAmt': 0.0, 'coatAmt': 0.0, 'radiance': 0.0, 'dissAmt': 0.0, 'rough': 0.4, 'metallic': 0.0, 'sheen': 0.0}
 # The cells: name, material channels over BASE (names as suite_materials.py uses them), shape.
 CELLS = [
     ('diffuse', {}, 'ball'),
@@ -40,9 +40,9 @@ CELLS = [
     ('mirror', {'reflAmt': 1.0, 'specAmt': 1.0, 'rough': 0.0, 'diffAmt': 0.0}, 'ball'),
     ('glass', {'tranAmt': 1.0, 'diffAmt': 0.0, 'specAmt': 0.04, 'rough': 0.0, 'refIndex': 1.5}, 'ball'),
     ('rough_gloss', {'specAmt': 0.8, 'rough': 0.5}, 'ball'),
-    ('emitter', {'lumi': 8.0, 'lumiCol.R': 1.0, 'lumiCol.G': 0.6, 'lumiCol.B': 0.2, 'diffAmt': 0.2}, 'ball'),
+    ('emitter', {'radiance': 8.0, 'lumiCol.R': 1.0, 'lumiCol.G': 0.6, 'lumiCol.B': 0.2, 'diffAmt': 0.2}, 'ball'),
     ('subsurface', {'subsAmt': 0.8, 'subsCol.R': 0.9, 'subsCol.G': 0.3, 'subsCol.B': 0.2}, 'ball'),
-    ('dissolve', {'dissolve': 0.6}, 'ball'),
+    ('dissolve', {'dissAmt': 0.6}, 'ball'),
     ('textured', {}, 'ball'),
     ('coarse_ball', {'specAmt': 0.3, 'rough': 0.3}, 'coarse'),
     ('cube', {}, 'cube'),
@@ -55,6 +55,18 @@ CELLS = [
 MOONRAY = ('moonray',)
 XPU2 = ('xpu2',)
 MLIPR = ('moonlightipr',)
+# MoonRay render settings MoonLightIPR does not read, by decision (it keeps its own simple controls): a case of these alone
+# is judged in MoonRay and XPU2 (the wiring test's "only moonray, xpu2", test-results/soak/trace/render_settings.json).
+MOONRAY_ONLY = {
+    'light_sampling_mode', 'light_sampling_quality', 'light_samples', 'bsdf_samples', 'bssrdf_samples',
+    'max_presence_depth', 'shadow_terminator_fix', 'sample_clamping_depth', 'russian_roulette_threshold', 'pixel_filter',
+    'pixel_filter_width', 'texture_blur', 'transparency_threshold', 'presence_threshold', 'presence_quality',
+    'enable_subsurface_scattering', 'enable_shadowing', 'lights_visible_in_camera', 'enable_max_geometry_resolution'}
+# What the read keys need beside them in a case (a clamp's depth needs a clamp value, which MoonLightIPR reads).
+MOONRAY_ONLY_BESIDE = {'sample_clamping_value', 'surface', 'displacement_tessellation', 'max_geometry_resolution'}
+# Cells that go black on a case in every engine judged, as MoonRay has it: Subsurface off leaves a subsurface-only
+# material nothing (upstream PathIntegratorSubsurface.cc returns black when enable_subsurface_scattering is off).
+MAY_GO_BLACK = {'subsurface_off'}
 CASES = [
     # XPU Sampling: MoonRay's (XPU2 samples by its generations, MoonLightIPR by judge.py's --samples).
     ('samples_2', {'samples': 2}, None, 'differs', MOONRAY),
@@ -253,7 +265,10 @@ def build_cells(g, frames, judged):
     clip = g.scene.items('videoStill')[-1]
     g.checker = path
     for name, channels, shape in CELLS:
-        c = g.cell(name, frames=judged, check='renders', group='scene', ball=(shape == 'ball'), floor=True)
+        # A mirror (its tile a mirror too) shows only what it reflects: black where the environment is off, in every
+        # engine alike, which the judge then takes as right (meta may_go_black).
+        c = g.cell(name, frames=judged, check='renders', group='scene', ball=(shape == 'ball'), floor=True,
+                   meta={'may_go_black': True} if name == 'mirror' else None)
         try:
             cx, cz = c.centre
             extra = {'coarse': lambda: g.ball(cx, cz, rings=6, around=10), 'cube': lambda: cube(cx, cz)}.get(shape)
@@ -306,9 +321,14 @@ def plan(g):
         if unknown:
             g.report['errors'].append('case %s: no such setting %s' % (name, unknown))
             continue
+        if engines is None and any(k in MOONRAY_ONLY for k in settings) and all(
+                k in MOONRAY_ONLY or k in MOONRAY_ONLY_BESIDE for k in settings):
+            engines = ('moonray', 'xpu2')
         numbered[name] = frame
-        g.frame_case(frame, name, against=numbered.get(against, 1), judge=judge,
-                     meta={'settings': settings, 'engines': list(engines) if engines else None})
+        meta = {'settings': settings, 'engines': list(engines) if engines else None}
+        if name in MAY_GO_BLACK:
+            meta['may_go_black'] = True
+        g.frame_case(frame, name, against=numbered.get(against, 1), judge=judge, meta=meta)
         for key, value in settings.items():
             values.setdefault(key, {})[frame] = value
         frame += 1
@@ -378,7 +398,7 @@ def capture(g, frames=None, static=None, path='form'):
             for key in [k for k in snapshot if k.startswith('_')]:
                 if not isinstance(snapshot[key], (bool, int, float, str)):
                     snapshot.pop(key)
-            (g.out / (stem + '.json')).write_text(json.dumps(snapshot, default=str))
+            (g.out / (stem + '.json')).write_text(json.dumps(snapshot, default=grid.plain))
             g.report['captured'].append({'frame': f, 'path': path, 'samples': held['samples']})
         except Exception:
             g.report['errors'].append('frame %d %s: %s' % (f, path, traceback.format_exc(limit=4)))
@@ -392,6 +412,7 @@ try:
     from moonray_modo import properties
     if not properties.has_render_channels(g.render):
         lx.eval('!moonray.render.toChannels')
+    g.checker = checker(g.out)   # plan() names it for the background image case; build_cells used to set it after
     numbered, every, keyed, static = plan(g)
     judged = tuple(f for f in every if f not in [numbered.get(n) for n in REGION_CASES])
     build_cells(g, every, judged)

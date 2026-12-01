@@ -325,6 +325,8 @@ struct Renderer::Impl {
     std::vector<int32_t> distantTextures;
     std::vector<Instance> instances;
     size_t materialCount = 0, layerCount = 0, lightCount = 0;
+    // What the camera reads each image at (LaunchParams::textureDemand), a slot an image then one a UDIM set.
+    Buffer textureDemand;
     Buffer meshTable, instanceTable, materialTable, layerTable, tileTable, hairTable, volumeTable, toonTable, iridescenceTable, albedoTables, instanceInput, instanceAccel, accelTemp;
     // MoonRay's glitter: each material's tables (glitter::tables), kept by its seed and randomness while materials use them.
     std::vector<std::pair<std::pair<int32_t, float>, std::unique_ptr<Buffer>>> glitterTables;
@@ -858,7 +860,10 @@ struct Renderer::Impl {
         const float halfHeight = std::tan(c.verticalFovDegrees * 3.14159265358979323846f / 360.0f);
         scaleTo(u, halfHeight * float(params.width) / float(params.height));
         cross(u, w, v);
-        scaleTo(v, halfHeight);
+        // A perspective camera's pixel aspect ratio (projectionValues[1], 0 read as 1): its window is shorter by it, as
+        // MoonRay's PerspectiveCamera divides the window's height by it, and as wide (the picture stretched up and down).
+        const float aspect = camera.projection == 0 && camera.projectionValues[1] > 0.0f ? camera.projectionValues[1] : 1.0f;
+        scaleTo(v, halfHeight / aspect);
         std::copy(c.eye, c.eye + 3, out);
         std::copy(u, u + 3, out + 3);
         std::copy(v, v + 3, out + 6);
@@ -927,6 +932,11 @@ struct Renderer::Impl {
         params.cameraShift[1] = camera.filmShift[1] * float(params.width) / float(params.height);
         params.focusTilt[0] = std::isfinite(camera.focusTilt[0]) ? camera.focusTilt[0] : 0.0f;
         params.focusTilt[1] = std::isfinite(camera.focusTilt[1]) ? camera.focusTilt[1] : 0.0f;
+        const auto positive = [](float v) { return std::isfinite(v) && v > 0.0f ? v : 0.0f; };
+        params.cameraNear = positive(camera.nearClip);
+        params.cameraFar = positive(camera.farClip);
+        params.domeOffset = std::isfinite(camera.domeOffset) ? camera.domeOffset : 0.0f;
+        params.domeParallax = positive(camera.domeParallax);
         params.region[0] = edge(camera.region[0], params.width);
         params.region[2] = edge(camera.region[2], params.width);
         params.region[1] = edge(1.0f - camera.region[3], params.height);
@@ -1858,6 +1868,16 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
         i += run + 1;
     }
     impl->tileTable.upload(tileTable);
+    // A slot for each layer's demand (Layer::demand, in the scene's numbering), each 0: what the camera reads its image at,
+    // noted as it renders.
+    {
+        uint32_t slots = 1;
+        for (size_t i = 0; i < layerCount; ++i) slots = std::max(slots, layers[i].demand);
+        const std::vector<uint32_t> zero(slots, 0u);
+        impl->textureDemand.upload(zero);
+        impl->params.textureDemand = impl->textureDemand.ptr;
+        impl->params.demandSlots = unsigned(zero.size());
+    }
     for (size_t i = 0; i < layerCount; ++i) {
         const Layer& layer = layers[i];
         DeviceLayer& out = layerTable[i];
@@ -1882,6 +1902,7 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
         out.pattern = layer.pattern;
         std::copy(layer.settings, layer.settings + 24, out.settings);
         std::copy(layer.rows, layer.rows + 12, out.rows);
+        out.demand = layer.demand;
         if (layer.gamma != 1.0f || layer.bias != 0.5f || layer.gainCurve != 0.5f) out.flags |= LAYER_CURVES;
         // Coordinates and channels are followed on the GPU without checks.
         const unsigned sources = out.flags & (LAYER_RAMP | LAYER_CHECKER | LAYER_NOISE | LAYER_UDIM | LAYER_PROCEDURAL | LAYER_WIREFRAME);
@@ -2075,7 +2096,7 @@ void Renderer::setDistantLights(const DistantLight* lights, size_t count) {
         const float sinHalf = std::sin(0.5f * radius);
         table[i].versine = 2.0f * sinHalf * sinHalf;
         table[i].visible = lights[i].visibleInCamera ? 1.0f : 0.0f;
-        table[i].hidden = lights[i].hiddenFrom & 7u;
+        table[i].hidden = lights[i].hiddenFrom & 15u;
         std::copy(lights[i].seenRadiance, lights[i].seenRadiance + 3, table[i].seen);
         const float seenHalf = std::sin(0.5f * std::clamp(lights[i].seenExtentDegrees, 0.01f, 360.0f) * 3.14159265358979323846f / 360.0f);
         table[i].seenVersine = 2.0f * seenHalf * seenHalf;
@@ -2171,7 +2192,7 @@ void Renderer::setLights(const Light* lights, size_t count) {
         }
         // Whether the camera sees the light itself, as MoonRay shows a light whose Visible in Camera is on.
         out.pad = (light.visibleInCamera && light.kind != Light::Portal ? LIGHT_SEEN : 0u) | (light.alone ? LIGHT_ALONE : 0u)
-                | ((light.hiddenFrom & 7u) << LIGHT_HIDDEN_SHIFT);
+                | ((light.hiddenFrom & 15u) << LIGHT_HIDDEN_SHIFT);
         if (light.kind == Light::Mesh) {
             // A corner, two edges and the running share of the area, which picks a triangle.
             if (!light.triangles || !light.triangleCount || light.triangleCount > 0xffffffffu)
@@ -2381,6 +2402,19 @@ void Renderer::setMaxDepth(uint32_t bounces, uint32_t diffuseBounces, uint32_t g
     impl->params.maxDepth = bounces;
     impl->params.maxDiffuseDepth = diffuseBounces;
     impl->params.maxGlossyDepth = glossyBounces;
+    impl->restart();
+}
+
+std::vector<uint32_t> Renderer::textureDemand() const {
+    std::vector<uint32_t> held(impl->params.textureDemand ? impl->params.demandSlots : 0u);
+    if (!held.empty())
+        ML_CHECK(cudaMemcpy(held.data(), reinterpret_cast<const void*>(impl->textureDemand.ptr), held.size() * sizeof(uint32_t), cudaMemcpyDeviceToHost));
+    return held;
+}
+
+void Renderer::setRenderSettings(const RenderSettings& settings) {
+    if (impl->params.noiseSeed == settings.noiseSeed) return;
+    impl->params.noiseSeed = settings.noiseSeed;
     impl->restart();
 }
 

@@ -255,6 +255,22 @@ def command_running():
         return False
 
 
+def evaluated_extras(found, scene, warnings):
+    """Read with Modo's evaluated geometry, the extra geometry its render cache gave (and fur), with the curves and loose
+    points of line meshes it does not give: a mesh of LINE or curve polygons with its object overrides' Curves on, hair
+    grown from guides, points to render. Without them they were left out of every evaluated reading (the geometry soak,
+    2026-12-01: its curve and hair cells rendered empty). Entries of an item the render cache gave are kept as it gave them."""
+    from .extra_geometry import collect as collect_extra
+    from . import properties
+    given = {str(entry.get('source_item') or str(entry.get('identity', '')).split('|')[0]) for entry in found}
+    try:
+        more = collect_extra(scene, warnings, properties.scene_settings().get('production', {}))
+    except (LookupError, RuntimeError, TypeError, ValueError) as exc:
+        warnings.append('Curves and points of line meshes were not read: %s' % exc)
+        return list(found)
+    return list(found) + [entry for entry in more if str(entry.get('source_item') or '') not in given]
+
+
 def render_visible(item):
     """Whether Modo would render the item. Render: Yes or No settles it, for the item and what is under it. Left at
     Default, an item renders as it is shown: not with its eye off, nor under a parent hidden with its children."""
@@ -652,8 +668,19 @@ _MODO_DISPLACES = _contextvars.ContextVar('modo_displaces', default=True)
 
 
 def modo_displaces():
-    """Whether readings now take Modo's displaced geometry (see _MODO_DISPLACES)."""
-    return _MODO_DISPLACES.get()
+    """Whether readings now take Modo's displaced geometry (see _MODO_DISPLACES): for MoonRay and XPU2, only while the
+    scene's Displacement Tessellation is Follow Modo, Modo's own dicing at its Displacement Rate. Uniform and Fixed
+    dicing camera are MoonRay's: the meshes are read undisplaced, their Displacement layers kept, and MoonRay dices and
+    displaces them as the setting says. Read displaced whatever the setting, it changed nothing for a mesh from Modo's
+    render cache (the geometry soak, 2026-11-30: Follow Modo and Uniform rendered the same scene)."""
+    if not _MODO_DISPLACES.get():
+        return False
+    try:
+        stored = properties.scene_settings()
+        rendering = stored.get('render', {}) if isinstance(stored.get('render'), dict) else {}
+        return int(rendering.get('displacement_tessellation', 1)) == 1
+    except Exception:
+        return True
 
 
 @_contextlib.contextmanager
@@ -1567,7 +1594,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                         % ', '.join(environment['name'] for environment in lit))
     solar_discs(result)
     from .extra_geometry import collect as collect_extra,furs as furs_extra
-    result['extra_geometry']=reuse_geometry.get('extra_geometry',[]) if reuse_geometry is not None and not dirty_meshes and not (evaluated_geometry and refresh_materials) else result.get('extra_geometry',[])+furs_extra(scene,warnings,result['meshes']) if evaluated_geometry else collect_extra(scene,warnings,properties.scene_settings().get('production',{}))
+    result['extra_geometry']=reuse_geometry.get('extra_geometry',[]) if reuse_geometry is not None and not dirty_meshes and not (evaluated_geometry and refresh_materials) else evaluated_extras(result.get('extra_geometry',[])+furs_extra(scene,warnings,result['meshes']),scene,warnings) if evaluated_geometry else collect_extra(scene,warnings,properties.scene_settings().get('production',{}))
     from .extra_geometry import without_fur_bases
     # A Fur material that grows nothing is most often on a mesh that is hidden or set not to render: said, since
     # nothing else does.

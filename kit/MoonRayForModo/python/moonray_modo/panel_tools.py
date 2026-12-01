@@ -11,7 +11,7 @@ from .preferences import moonlightipr_render_samples
 
 # What Panel.run() does in the window; any other page is a group of render settings.
 WINDOW_PAGES = ('preferences', 'final', 'bake', 'export', 'animation', 'stop', 'log', 'objects', 'outputs', 'colors',
-                'report', 'package', 'package_sequence', 'preview', 'playblast', 'cameras')
+                'report', 'package', 'package_sequence', 'preview', 'playblast', 'cameras', 'moonlightipr_textures')
 
 
 class Tools:
@@ -21,7 +21,8 @@ class Tools:
                    'animation': self.render_animation, 'playblast': self.render_playblast, 'stop': self.stop, 'log': self.show_log,
                    'objects': self._edit_production, 'outputs': self._edit_outputs, 'colors': self._edit_assets,
                    'report': self._report_assets, 'package': self._package_assets,
-                   'package_sequence': self._package_sequence, 'preview': lambda: None, 'cameras': self.camera_sequence}
+                   'package_sequence': self._package_sequence, 'preview': lambda: None, 'cameras': self.camera_sequence,
+                   'moonlightipr_textures': self._texture_manager}
         # Anything else names a group of render settings, which are on the Render item.
         actions.get(page, self.open_settings)()
 
@@ -61,6 +62,26 @@ class Tools:
         dialog = AssetsDialog(self._settings_values()['asset_settings'], self)
         if dialog.exec_() == QtWidgets.QDialog.Accepted and self._store(asset_settings=dialog.entries):
             self.changes.invalidate()
+
+    def _texture_manager(self):
+        """MoonLightIPR's Texture Manager: the scene's images and how large realtime is given each (texture_manager_dialog)."""
+        from .assets import paths
+        from .textures import source_tiles
+        from .texture_manager_dialog import TextureManager
+        try:
+            scene = self._capture()
+            entries = [{'path': name, 'files': list(source_tiles(name).values())} for name in paths(scene)]
+        except Exception as exc:
+            self.status.setText("Cannot read the scene's textures: " + str(exc))
+            return
+        own = self._settings_values().get('moonlightipr') or {}
+        width = self.preview.width() * self.preview.devicePixelRatioF() if hasattr(self, 'preview') else 0
+        dialog = TextureManager(entries, own, width, self, runtime=getattr(self, 'runtime_path', lambda: None)())
+        if dialog.exec_() == QtWidgets.QDialog.Accepted:
+            held = dict(own, texture_sizes=dialog.sizes, texture_default=dialog.default)
+            if self._store(moonlightipr=held):
+                self.changes.invalidate()
+                self.status.setText('MoonLightIPR texture sizes saved. Realtime reloads the textures it changed.')
 
     def _edit_production(self):
         from .production_dialog import Controls

@@ -563,11 +563,14 @@ ENHANCE.update({
     'val.Water_WindyWaves.RJJ': (295, 'WaveNoiseType', _laid(('WaveNoiseSeed', 'WaveOctaves', 'WaveFrequency', 'WaveIncrement', 'WaveAmplitude',
                                                              'WindNoiseType', 'WindNoiseSeed', 'WindOctaves', 'WindFrequency', 'WindIncrement',
                                                              'WindAmplitude'))),
-    # Display, 300 on: the Counters read the scene's time and frame rate (@time, @fps).
+    # Display, 300 on: the Counters read the scene's time and frame rate (@time, @fps), and show their Count (Format
+    # Count), laid out by X and Y Repeats and Offsets, as Modo lays them out.
     'val.Display_Counter1.RJJ': (300, None, _laid(('Characters', 'CharacterGap', 'Scroll', 'SegThick', 'SegGap', 'LeadingZeros', 'DecimalPoint',
-                                                   'BaseType', 'FormatType', '@time', '@fps'), ranged=False)),
+                                                   'BaseType', 'FormatType', '@time', '@fps', 'Count', 'XRepeats', 'YRepeats',
+                                                   'XOff', 'YOff'), ranged=False)),
     'val.Display_Counter2.RJJ': (301, None, _laid(('Characters', 'CharacterGap', 'Scroll', 'SegThick', 'SegGap', 'LeadingZeros', 'DecimalPoint',
-                                                   'BaseType', 'FormatType', '@time', '@fps'), ranged=False)),
+                                                   'BaseType', 'FormatType', '@time', '@fps', 'Count', 'XRepeats', 'YRepeats',
+                                                   'XOff', 'YOff'), ranged=False)),
     'val.Display_UVLEDs.RJJ': (302, None, _laid(('Seed', 'Gap', 'Width', 'LEDsOn', 'Time', 'LEDs', 'ShapeType'), ranged=False)),
 })
 CHOICES.update({

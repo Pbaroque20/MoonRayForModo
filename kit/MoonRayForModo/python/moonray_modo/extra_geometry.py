@@ -604,6 +604,10 @@ def furs(scene,warnings,meshes):
     return made
 
 
+# A mesh of more polygons than this is asked of the native reader before its polygons are walked for curves (collect).
+WALK_LIMIT=20000
+
+
 def collect(scene,warnings,controls):
     import lx,modo,lxu.utils
     from .host import render_visible,world_matrix,first_map
@@ -617,6 +621,12 @@ def collect(scene,warnings,controls):
         # A heavy mesh the scene reader has just found to hold only surface polygons has no curves or loose points to look for.
         from . import mesh_reader
         known=mesh_reader.SURFACES_ONLY.get(item.id)==(mesh.PolygonCount(),mesh.PointCount())
+        if not known and mesh.PolygonCount()>WALK_LIMIT:
+            # Not read yet (a reading of Modo's evaluated geometry reads no mesh itself): the native reader says in one go
+            # whether a heavy mesh has any line or curve polygons, before a walk over each of them in Python.
+            whole=mesh_reader.read(mesh)
+            if whole is not None and not whole.lines and not whole.small:
+                mesh_reader.SURFACES_ONLY[item.id]=(mesh.PolygonCount(),mesh.PointCount());known=True
         for i in range(0 if known else mesh.PolygonCount()):
             polygons.SelectByIndex(i);kind=lxu.utils.decodeID4(polygons.Type())
             splines+=kind in ('CURV','BEZR','BSPL');lines+=kind=='LINE'

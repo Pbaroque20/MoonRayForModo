@@ -79,9 +79,18 @@ def diffuse(item):
     return [float(item.channel('diffCol.' + axis).get()) for axis in AXES]
 
 
+def converted(settings):
+    """Whether settings hold a graph Shader Tree -> MoonShine made (shader_tree_transfer): its colour is the Shader Tree's
+    as it renders, Modo's Diffuse Color times its Diffuse Amount, while Modo's own channels stay as they were for
+    MoonShine -> Shader Tree to find. Linked, the conversion wrote that product into the Diffuse Color and kept the
+    amount, so each Convert and Revert darkened the material by its Diffuse Amount again (the materials soak and
+    tools/probe_cl_convert_revert_twice.py, 2026-11-30: 0.5, then 0.2, then 0.08 at Diffuse Amount 0.4)."""
+    return bool(((settings or {}).get('node_graph') or {}).get('shader_tree_transfer'))
+
+
 def to_diffuse(item, settings):
     """The material's colour, as just written, into its diffuse. Whether it has one, and so is linked from now on."""
-    if not properties.is_material(item):
+    if not properties.is_material(item) or converted(settings):
         return False
     value = stored_colour(settings)[1]
     if value is None:
@@ -94,7 +103,7 @@ def to_diffuse(item, settings):
 
 def read_linked(item, settings):
     """Settings as read, a linked material's colour being its diffuse as it stands."""
-    if not settings.get(LINKED):
+    if not settings.get(LINKED) or converted(settings):
         return settings
     key = colour_key(settings.get('native_shader') or '')
     return with_colour(settings, key, diffuse(item)) if key else settings

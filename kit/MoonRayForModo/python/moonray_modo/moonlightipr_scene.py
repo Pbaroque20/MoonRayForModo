@@ -520,7 +520,7 @@ def lights(scene, warnings, environment=0.0, compiler=None, closing=None, named=
             # sees is seen as it shines.
             seen = light.get('disc')
             shown = working_color(finite(seen['radiance'])) + [float(seen['angle'])] if seen else [c * scale for c in color] + [angle]
-            distant.append(unit(matrix[8:11]) + [c * scale for c in color] + [angle, (1 if seen or light.get('camera_visible') else 0) | (int(light.get('hidden_from', 0)) & 7) << 2]
+            distant.append(unit(matrix[8:11]) + [c * scale for c in color] + [angle, (1 if seen or light.get('camera_visible') else 0) | (int(light.get('hidden_from', 0)) & 15) << 2]
                            + unit(matrix[0:3]) + unit(matrix[4:7]) + [texture] + shown + picture_transform(light if texture >= 0 else {}))
             if closing is not None:
                 closing.setdefault('distant', []).append(unit(ending[8:11]) + unit(ending[0:3]) + unit(ending[4:7]))
@@ -557,8 +557,8 @@ def lights(scene, warnings, environment=0.0, compiler=None, closing=None, named=
         if named is not None:
             named.setdefault('local', []).append(light.get('identity', str(index)))
         # Seen by the camera where it stands, as MoonRay shows a light whose Visible in Camera is on (a portal never).
-        # Bit 1: the camera sees it; bits 3 to 5: the kinds of rays it is hidden from (entities.hidden_bits).
-        seen = (1 if light.get('camera_visible') and kind != 'PortalLight' else 0) | (int(light.get('hidden_from', 0)) & 7) << 2
+        # Bit 1: the camera sees it; bits 3 to 6: the kinds of rays it is hidden from (entities.hidden_bits).
+        seen = (1 if light.get('camera_visible') and kind != 'PortalLight' else 0) | (int(light.get('hidden_from', 0)) & 15) << 2
         local.append(struct.pack('<I20fiI', LOCAL_LIGHTS[kind], *(matrix[12:15] + unit(matrix[0:3]) + unit(matrix[4:7])
             + [-v for v in unit(matrix[8:11])] + [width, height, radius] + [c * normalization for c in color]
             + [cone, max(0.0, cone - 2 * float(light.get('soft_edge', 0)))]), texture, seen)
@@ -609,7 +609,7 @@ def emitter(mesh, settings, warnings):
     # Mesh Light's shape has no such control and goes by light_seen.
     from .lighting import mesh_camera
     shown, surface = mesh_camera(settings) if 'mesh_camera_mode' in settings else (settings.get('light_seen', True), True)
-    seen = (1 if shown else 0) | (2 if settings.get('light_alone') or not (shown or surface) else 0) | (int(settings.get('light_hidden', 0)) & 7) << 2
+    seen = (1 if shown else 0) | (2 if settings.get('light_alone') or not (shown or surface) else 0) | (int(settings.get('light_hidden', 0)) & 15) << 2
     return (struct.pack('<I20fiI', MESH_LIGHT, *([0.0] * 12 + [1.0, 1.0, 1.0] + [c / (math.pi * cached[1]) for c in color] + [0.0, 0.0]), -1, seen)
             + struct.pack('<11fI', *picture_transform({})) + struct.pack('<I', 0) + cached[0])
 
@@ -1292,6 +1292,13 @@ def light_sets(scene, named, linked, instances, warnings):
                 warnings.append('MoonLightIPR lights all of %s as its first material is lit; its materials are linked to different '
                                 'lights, which MoonRay shows.' % owner)
             allowed, key = chosen[0], None
+            gone = sorted((allowed or set()) - every - surroundings)
+            if gone:
+                # A linked light not in the render (disabled or deleted): left out, as MoonRay leaves it (lighting).
+                from .lighting import dropped_link_notice
+                note = dropped_link_notice(owner, gone)
+                if note not in warnings:
+                    warnings.append(note)
             if allowed is not None:
                 bits = ([0] if allowed & surroundings else []) + [1 + i for i, name in enumerate(named['distant']) if name in allowed]
                 bits += [1 + len(named['distant']) + i for i, name in enumerate(named['local']) if name in allowed]
@@ -1337,6 +1344,46 @@ def lens_focus_tilt(camera, scene_scale=1.0):
     turn = math.radians(float(camera.get('tilt_direction', 0.0)))
     tilt = [slope * math.sin(turn), -slope * math.cos(turn)]
     return tilt if all(math.isfinite(v) for v in tilt) else [0.0, 0.0]
+
+
+def frame_noise(scene, settings):
+    """The frame's noise for the kernel: MoonRay's own seed from the frame's number and the stereo eye
+    (RenderContext.cc getInitialSeed: (frame + 8429) x (2 (1193047 + eye + 6037) + 1)), which is never 0, so that an
+    animation's frames have noise of their own. A snapshot without a frame is frame 0. MoonRay's render settings
+    (Same Noise Every Frame among them) are MoonRay's: MoonLightIPR keeps its own simple controls."""
+    try:
+        frame = int(round(float(scene.get('frame') or 0)))
+    except (TypeError, ValueError):
+        frame = 0
+    camera = scene.get('camera') or {}
+    from . import stereo
+    eye = stereo.VIEWS.get(stereo.view(camera, scene) or '', 0) if camera else 0
+    if camera.get('dome_stereo'):
+        eye = stereo.VIEWS.get(camera['dome_stereo'].get('eye'), 0)
+    seed = ((frame + 8429) * (2 * (1193047 + eye + 6037) + 1)) & 0xffffffff
+    return seed or 1
+
+
+def camera_clip(camera):
+    """A MoonRay camera item's near and far clipping planes (entities.camera_view gives it near and far), in the scene's
+    units; 0, 0 for a camera that clips nothing (a Modo camera's view, as MoonLightIPR always drew it)."""
+    near, far = (float(camera.get(key) or 0.0) for key in ('near', 'far'))
+    near, far = (v if math.isfinite(v) and v > 0 else 0.0 for v in (near, far))
+    return [near, far]
+
+
+def dome_eye(camera):
+    """A DomeMaster3D camera's stereo eye (entities.camera_view gives it dome_stereo): its signed offset across, by
+    MoonRay's computeInterocularOffset (-half the interocular distance for the left eye), negated for a camera whose
+    rays are flipped across (the kit flips its longitude), and the convergence distance. 0, 0 for none."""
+    held = camera.get('dome_stereo')
+    if not held or camera.get('projection') != 'spherical':
+        return [0.0, 0.0]
+    offset = (-0.5 if held.get('eye') == 'left' else 0.5) * float(held.get('interocular', 6.5))
+    if held.get('flip_x'):
+        offset = -offset
+    parallax = float(held.get('convergence', 360.0))
+    return [offset if math.isfinite(offset) else 0.0, parallax if math.isfinite(parallax) and parallax > 0 else 0.0]
 
 
 def _configured(scene, width, height, environment=0.15, known=(), samples=256, denoise=True, runtime=None):
@@ -1396,12 +1443,18 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     projection = camera.get('projection', 'persp')
     if projection not in PROJECTIONS:
         raise ValueError('MoonLightIPR previews perspective, orthographic, fisheye and spherical cameras only')
+    # The pixel aspect ratio (y over x), as MoonRay's perspective and orthographic cameras divide their window's height by
+    # it (PerspectiveCamera / OrthographicCamera computeProjectionMatrix; 0 read as 1); its other cameras have none.
+    pixel_aspect = float(camera.get('pixel_aspect', 1) or 1)
+    if not (math.isfinite(pixel_aspect) and pixel_aspect > 0):
+        pixel_aspect = 1.0
     if projection == 'ortho':
-        # An orthographic camera's rays run side by side over a window this wide, in the scene's units.
+        # An orthographic camera's rays run side by side over a window this wide, in the scene's units, and as high as
+        # the picture's shape over the pixel aspect ratio.
         width_across = float(camera.get('ortho_width', 1.0))
         if not width_across > 0:
             raise ValueError('Orthographic width must be positive')
-        camera = dict(camera, projection_values=[width_across, 0.0, 0.0, 0.0], dof=False)
+        camera = dict(camera, projection_values=[width_across, pixel_aspect, 0.0, 0.0], dof=False)
     if camera['focal_mm'] <= 0 or camera['film_mm'] <= 0:
         raise ValueError('Camera focal length and film width must be positive')
     # How many metres a unit of the scene is: 1 for Modo's scenes, MoonRay's 0.01 for one brought in that set none.
@@ -1429,7 +1482,8 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         # An orthographic camera's film offset slides its window, in the scene's units, as MoonRay's does. Its rays
         # stay side by side, so the eye moves instead, along the camera's own right and up (it was left out, and an
         # offset Modo orthographic camera's picture sat away from where Modo's is: a report).
-        offset = [float(v) for v in camera['film_offset']]
+        # Up the window, by the offset over the pixel aspect ratio, as MoonRay's window is placed.
+        offset = [float(camera['film_offset'][0]), float(camera['film_offset'][1]) / pixel_aspect]
 
         def slid(matrix):
             matrix = [float(v) for v in matrix]
@@ -1439,15 +1493,21 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         camera = dict(camera, **{key: slid(camera[key]) for key in ('matrix', 'matrix_close') if camera.get(key)})
     elif any(camera.get('film_offset', [0, 0])):
         warnings.append('MoonLightIPR ignores the film offset of a fisheye or spherical camera.')
-    if camera.get('pixel_aspect', 1) != 1:
-        warnings.append('MoonLightIPR ignores pixel aspect.')
+    if projection == 'persp' and pixel_aspect != 1.0:
+        # The pixel aspect ratio shortens the window alone, as wide as before (MoonRay's PerspectiveCamera divides its
+        # window's height by it): the session's camera takes it beside its field of view (Renderer cameraFrame,
+        # projectionValues[1], as an orthographic camera's). Dividing the field of view by it narrowed the picture both
+        # ways, a zoom (soak cameras, 2026-12-01, frame p_off_pixel_aspect).
+        camera = dict(camera, projection_values=[0.0, pixel_aspect, 0.0, 0.0])
+    tall = 1.0
+
     def placed(matrix, focal):
         """Eye, target, up and vertical field of view. The camera looks down its local -Z axis;
-        MoonRay's field of view is horizontal."""
+        MoonRay's field of view is horizontal (the pixel aspect ratio is the session's, above)."""
         matrix = finite(matrix)
         eye = matrix[12:15]
         return (eye + [e - z for e, z in zip(eye, unit(matrix[8:11]))] + unit(matrix[4:7])
-                + [math.degrees(2 * math.atan(camera['film_mm'] / (2 * focal) * height / width))])
+                + [math.degrees(2 * math.atan(camera['film_mm'] / (2 * focal) * height / width / tall))])
     pose = placed(camera.get('matrix', IDENTITY), camera['focal_mm'])
     # A snapshot captured with motion blur says where everything is when the shutter opens, and
     # again, under keys ending in _close, when it closes.
@@ -1471,7 +1531,9 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     # mesh's slot map is 64 long (moonlightipr_materials.UV_SLOTS), where it was 8, then 32 (form 'a'). Form 'c': a material
     # may have MoonRay's glitter (moonlightipr_materials, MATERIAL_GLITTER). Form 'd': a fog says how it is lit
     # (moonlightipr_volumes.switches).
-    parts = [b'MLSf',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
+    # Form 'g': a MoonRay camera item's clipping planes and a DomeMaster3D camera's eye, and the frame's noise
+    # (camera_clip, dome_eye, frame_noise).
+    parts = [b'MLSg',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
                                   | (SCENE_WORKING_SPACE if working else 0) | (SCENE_MOTION if motion else 0)
                                   # See-through surfaces cast whole shadows unless the scene asks for lighter ones, as in MoonRay.
                                   | (SCENE_PRESENCE_SHADOWS if settings.get('enable_presence_shadows') else 0)
@@ -1493,7 +1555,11 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
              # Draft: 1 draws what is outside the region as lines, 2 the whole picture.
              struct.pack('<4fI', *region, int(scene.get('_draft') or 0)),
              # The film offset (form 'H'), and the tilt of the plane of focus (form 'Y').
-             struct.pack('<2f', *film_shift), struct.pack('<2f', *focus_tilt)]
+             struct.pack('<2f', *film_shift), struct.pack('<2f', *focus_tilt),
+             # A MoonRay camera item's clipping planes and a DomeMaster3D camera's stereo eye (form 'g').
+             struct.pack('<4f', *camera_clip(camera), *dome_eye(camera)),
+             # The frame's noise (form 'g', frame_noise).
+             struct.pack('<I', frame_noise(scene, settings))]
     # A bokeh image: its size and its brightnesses, top row first (form 'B'); 0 for none.
     import subprocess
     bokeh = None
@@ -1558,7 +1624,10 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     material_index = {tag: index for index, tag in enumerate(sorted(materials))}
     # A Render's images at their full size, realtime's no larger than MAX_TEXTURE_SIDE (moonlightipr_materials).
     from .moonlightipr_materials import MAX_TEXTURE_SIDE
-    compiler = Compiler(runtime, 0 if scene.get('_full_textures') else MAX_TEXTURE_SIDE)
+    # The Texture Manager's sizes (moonlightipr_textures): an image's own, or the scene's default, past the cap.
+    from .moonlightipr_textures import chooser
+    realtime_side = 0 if scene.get('_full_textures') else MAX_TEXTURE_SIDE
+    compiler = Compiler(runtime, realtime_side, chooser(scene.get('_moonlightipr_textures'), width, realtime_side))
     records = [compiler.material(materials[tag], tag or 'base material') for tag in sorted(materials)]
     # Lights now, since a filter's ramp or a light's picture adds to the images.
     # Where each light is when the shutter closes: lights move as the camera and the meshes do.

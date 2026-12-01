@@ -139,6 +139,8 @@ class Renderer(QtCore.QObject):
     kept = QtCore.Signal(bool)
     # Smart Render: the picture has become clean enough for the denoiser. With how noisy it read.
     settled_clean = QtCore.Signal(float)
+    # MoonLightIPR reads a texture set to On demand finer than it was given: the scene to be read and packed again.
+    texture_demand = QtCore.Signal()
     progress = QtCore.Signal(int,str)
 
     def __init__(self, parent=None):
@@ -182,6 +184,7 @@ class Renderer(QtCore.QObject):
         self.moonlightipr.failed.connect(self.failed.emit)
         self.moonlightipr.status.connect(self.status.emit)
         self.moonlightipr.compiling.connect(self._moonlightipr_compiling)
+        self.moonlightipr.texture_demand.connect(self.texture_demand.emit)
         # While MoonLightIPR compiles a kernel for the first time: the status line says so, with how long it has taken.
         self.moonlightipr_compile=None
         self.moonlightipr_compile_tick=QtCore.QTimer(self);self.moonlightipr_compile_tick.setInterval(1000)
