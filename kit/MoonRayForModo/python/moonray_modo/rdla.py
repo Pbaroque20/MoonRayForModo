@@ -1208,7 +1208,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
             glass = {'environment_background': GLASS_SKY_LPE, 'environment_lighting': GLASS_LIT_LPE}
             render_outputs = [(key, dict(attrs, lpe=glass[key]) if key in glass else attrs, name)
                               for key, attrs, name in render_outputs]
-        if crypto:render_outputs.append(('object_id',{'result':4,'primitive_attribute':'modo_object_id','primitive_attribute_type':0},'modo_object_id'))
+        # An ID is a pattern of bits, not an amount: averaged over a pixel's samples it came out a few bits (or an
+        # exponent) off the Cryptomatte manifest's (soak outputs, 2026-12-01), so each pixel keeps its closest sample's.
+        if crypto:render_outputs.append(('object_id',{'result':4,'primitive_attribute':'modo_object_id','primitive_attribute_type':0,'math_filter':5},'modo_object_id'))
         render_outputs += [(v['name'],outputs.attributes(v,multi_crypto),v['name']) for v in outputs.values(scene.get('custom_aovs',[]))]
         # Each display filter's picture is a channel of the EXR, named after its item; what the filters take in goes
         # to a file of its own, out of the way.

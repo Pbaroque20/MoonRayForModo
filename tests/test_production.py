@@ -34,6 +34,9 @@ class ProductionTests(unittest.TestCase):
         value=scene();value['custom_aovs']=[{'name':'ids','kind':'cryptomatte','precision':1}]
         text=rdla.scene_text(value,output_file='beauty.exr')
         self.assertIn('deep_id_attribute_names',text);self.assertIn('modo_object_id',text);self.assertIn('MurmurHash3_32',text)
+        # The Object ID output keeps each pixel's closest sample (math_filter 5): an averaged ID is not the manifest's.
+        block=text.split('RenderOutput("/modo/aov/object_id")')[1].split('}')[0] if 'RenderOutput("/modo/aov/object_id")' in text else ''
+        self.assertIn('["math_filter"] = 5',block)
         self.assertEqual(outputs.values(value['custom_aovs'])[0]['precision'],0)
         self.assertEqual(cryptomatte.hash32('foo'),0xf6a5c420)
 
