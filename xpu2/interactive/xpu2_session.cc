@@ -5079,7 +5079,7 @@ int session(const Args& args, const fs::path& directory) {
                     bool wholeIn = false;
                     auto wholeAt = Clock::now();
                     auto settleVector = [&] {
-                        if (!vectorSettles) return;
+                        if (!vectorSettles || wholeIn) return;  // XPU2's picture in: Rhea's settle is no longer seen
                         const double since = std::chrono::duration<double>(Clock::now() - settleBegan).count();
                         const float k = rheaDraftSettle > 0 ? float(std::clamp(since / rheaDraftSettle, 0.0, 1.0)) : 0.0f;
                         float& mix = rheaView.objectWarp.op.vectorMix;
@@ -5090,9 +5090,14 @@ int session(const Args& args, const fs::path& directory) {
                         rheaView.warpInto(*scene.plan, d);
                         rheaView.traceScene = nullptr;
                     };
+                    // Off XPU2's path after a release (the user, 2026-12-01: XPU2 RT alone reached its last picture
+                    // sooner, "the timing into unbiased would be as fast as normal xpu2 rt"): with XPU2's picture all at
+                    // once, the store learns once, from what XPU2 rendered when the frame ends or is stopped (below), not
+                    // at each pass between XPU2's launches. XPU2_SESSION_RHEA_LEARN_DURING=1: at each pass, as before.
+                    const bool learnDuring = envOn("XPU2_SESSION_RHEA_LEARN_DURING", !rheaWhole);
                     rest.previewResult = [&](const async::RenderResult& sofar, double fraction) {
                         lastFraction = fraction;
-                        if (rheaView.op.learnRaw) {
+                        if (rheaView.op.learnRaw && learnDuring) {
                             const U32 retired = renderer->retiredPasses();
                             if (retired > learnedPasses || std::chrono::duration<double>(Clock::now() - lastLearn).count() > 0.5) {
                                 learnedPasses = retired, lastLearn = Clock::now();
@@ -5140,8 +5145,12 @@ int session(const Args& args, const fs::path& directory) {
                                 // camera's rest on, and a heavy scene's first whole pass may take longer than the settle.
                                 if (!sofar.counts.empty() && reached == sofar.counts.size()) wholeIn = true, wholeAt = Clock::now();
                             }
+                            const double sinceWhole = wholeIn ? std::chrono::duration<double>(Clock::now() - wholeAt).count() : 0.0;
+                            const bool rheaShown = !wholeIn || (rheaWholeFade > 0 && sinceWhole < rheaWholeFade);
+                            // Rhea's picture only while it is on screen: past the crossfade, XPU2's alone (not made again
+                            // at each of XPU2's pictures, between its launches).
                             async::RenderResult rhea;
-                            const bool haveRhea = rheaView.progressive(sofar, rhea, 1e9) && rhea.rgba.size() == sofar.rgba.size();
+                            const bool haveRhea = rheaShown && rheaView.progressive(sofar, rhea, 1e9) && rhea.rgba.size() == sofar.rgba.size();
                             if (!wholeIn) {
                                 merged = haveRhea ? rhea : sofar;
                                 coverage = haveRhea ? 0.0 : 1.0;

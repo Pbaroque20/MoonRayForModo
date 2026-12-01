@@ -1716,3 +1716,21 @@ data was tried and refused ("looks really bad"); a drag's first picture fading i
   ahead frame's); stopped by its budget, drained and harvested at once. None where the step knew every pixel.
   `XPU2_SESSION_RHEA_DRAG_LEARN=0`: off. Not measured yet (the harness run was stopped): the store's known share after a
   drag and the steps' time with it on and off.
+
+## 47. XPU2's release as quick as XPU2 RT alone (2026-12-01)
+
+The user, from a tester: XPU2 RT alone reached its last picture sooner than Rhea; "on drag, the vectorized view is kept but
+on release the timing into unbiased would be as fast as normal xpu2 rt so the unbiased image fades in once it gets loaded.
+if it takes longer then the inbetween radiance cache that fades in between can fill that gap". With XPU2's picture all at
+once (section 46), nothing of Rhea's is done between XPU2's launches that XPU2 alone would not do:
+
+- **The store learns once**, from what XPU2 rendered when the frame ends or a move stops it, not at each pass or twice a
+  second (`XPU2_SESSION_RHEA_LEARN_DURING=1`: as before).
+- **The settle's re-warps stop** once XPU2's whole picture is in.
+- **Rhea's picture is made only while it is shown**: before XPU2's first whole pass and through the crossfade, not at each of
+  XPU2's pictures after.
+
+Drags are as before. Measuring it found the user's own environment set `XPU2_SESSION_RHEA_PROGRESSIVE=0` (and
+`_SPARSE=1`), leftover test switches that ran the older regions' fade (section 29) in his Modo and in every harness started
+from it; the first measurement (car 55.8 s against XPU2 alone 64.8 s, dragon 15.4 against 13.2) was of that path, not
+this one. Not yet measured on this path.
