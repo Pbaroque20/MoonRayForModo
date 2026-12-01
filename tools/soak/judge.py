@@ -387,7 +387,13 @@ def main(argv=None):
                         if off and on:
                             d = change(off, on)
                             notes.append({'where': where, 'change': round(d, 4), 'share': round(changed_share(off, on), 4)})
-                            if not responds(off, on):
+                            # A change along a few edges only (meta 'edges_only': hard edges kept sharp) is a line no
+                            # tile shows; it responds when it stands clear of the noise the control cells show.
+                            noise = max([change(per_cell[(k[0], 1, path, engine)], per_cell[(k[0], 2, path, engine)])
+                                         for k in per_cell if k[0].startswith('control_') and k[1] == 1 and k[2] == path and k[3] == engine
+                                         and (k[0], 2, path, engine) in per_cell] or [0.0])
+                            edges = c['meta'].get('edges_only') and d >= max(0.001, 2 * noise)
+                            if not responds(off, on) and not edges:
                                 fail(where, 'ignores the value: %.1f%% change from off to on' % (100 * d))
                     if c['check'] == 'against':
                         # A cell against another in the same frame (meta 'against'): a graph that is not keyable.

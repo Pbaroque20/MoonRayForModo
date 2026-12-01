@@ -358,7 +358,8 @@ def build(g, clips):
     cells.append(c)
 
     # Displaced hard edges stay sharp: a welded cube (90 degree edges, smoothing 40) displaced by bumps; round edges off.
-    c = cell(g, 'displaced_hard_edges', 'MOONRAY_MODO_DISPLACED_HARD_EDGES', ball=False, unverified='displacement layer')
+    c = cell(g, 'displaced_hard_edges', 'MOONRAY_MODO_DISPLACED_HARD_EDGES', ball=False, unverified='displacement layer',
+             edges_only=True)    # the shading along the cube's edges alone changes
     channels(c.material, {}, c.errors)
     cx, cz = c.centre
     # Turned onto a corner, so that the camera above sees three faces and the edges between them.
