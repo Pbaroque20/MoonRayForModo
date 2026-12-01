@@ -16,7 +16,7 @@ branch, committed locally; none are pushed or packaged yet.
 | cameras | 8 | 2026-12-01 | 25 failures | MoonLightIPR: Inside Out, Zenith Mode, pixel aspect (fixed, uncommitted); see round 5 below |
 | geometry | many | 2026-12-01 | 16 failures | Frame 2 wrongly called stale (UDIM; judge fixed, round 14); MoonLightIPR fur and ocean open |
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
-| materials | 215 | 2026-12-01 | 150 failures | 8 procedurals black in every engine (Modo check needed); MoonLightIPR Specular Amount layers (fixed); converted roughness map brighter; weak cells strengthened. Capture hit its 60 min cap (frames 3-4 not converted) |
+| materials | 215 | 2026-12-01 | 53 failures | Round 8: Revert hung on Modo's "Item Channel Value" dialog (fixed f72bd4e0; frames 3-4 not converted, recaptured in round 16); MoonRay grainy on some solid procedurals where XPU2 and MoonLightIPR are clean (mode test, round 9b); converted roughness map brighter; weak cells strengthened |
 | render_settings | 12 | 2026-12-01 | 36 failures | MoonRay Camera Background black (fixed, override); MoonRay-only settings no longer judged in MoonLightIPR; see round 5 below |
 | source_overrides | 23 | 2026-12-01 | 2 failures | Only 8-bit textures (MoonRay's 2.2 power, 1.5%: the cell now allows 3%) |
 | lights | 91 | 2026-12-01 | 44 failures | MoonRay NaN with cookie filters and IES (fixed, override); MoonLightIPR lobe switches (fixed); see round 5 below |
@@ -105,6 +105,27 @@ frames hit the 15-minute limit: the suite wrote 256 samples a pixel where every 
 | Object ID AOV not the Cryptomatte matte's (12 cells) | MoonRay | Fixed (2f2d087c): the IDs were averaged over each pixel's samples, which moved their bits (0x2d23d54 for 0x2d23d55, one by an exponent); the output now keeps the closest sample (math_filter closest), which XPU2 reads too. Round 5's outputs capture has it |
 | Wireframe AOV up to 1.6 | MoonRay | Only the dissolve cell: MoonRay adds the wireframe of what is seen through a dissolved surface. Upstream behaviour; decision backlog item 4 |
 | Round 5 (2026-12-01, 11 failures; was 40) | | Object ID now agrees with the Cryptomatte matte (no failure). Left: the wireframe above (XPU2 does the same, up to 1.8), and XPU2's glossy indirect outputs and one glass cell, 1.00-1.03 as bright as MoonRay with 57-78% of tiles within 15%: 16-sample noise. The outputs judge now takes half its tiles agreeing where a cell's brightness agrees within a third of the limit |
+
+### Materials, round 8 (judged 2026-12-01, 53 failures; was 150)
+
+Solid procedurals placed at their cells (round 7's fix) took 97 failures away. What is left:
+
+- **Revert hung the capture.** Revert wrote a Modo Texture node's empty UV map back as `item.channel txtrLocator$uvMap {}`.
+  Modo asked for the value in its modal "Item Channel Value" dialog and waited. Fixed (f72bd4e0): every channel the
+  converter, Revert and the light and environment moves set is set without a dialog, and empty values are skipped. Round 1's
+  60-minute stop was the same hang. Frames 3 and 4 were not converted; round 16 captures again.
+- **Black in every engine:** Tiles Rounded Tile and Space Windows. Modo draws them black at their defaults too; the suite
+  now marks them (with Stamped) as allowed to be black.
+- **Too weak to judge (every engine alike):** subsurface (1% at 5 cm), coat roughness 0 -> 0.3 (2%), bump strength
+  0.005 -> 0.02 (1.8%), Drip Drop (1.5%, a few drops). The cells are stronger now; Drip Drop is judged against the control
+  cells' noise.
+- **MoonRay unlike XPU2 and MoonLightIPR** on Plaid (0.67), Shingles (0.37), Display Counter 1 and 2, Weave and Random
+  Linear. All three use the same pattern code (`modo_patterns.h`) and the same placement rows; MoonRay draws them grainy,
+  the others clean (Plaid on a floor is stripes in X, as its code says). Round 9b renders the cells in MoonRay's scalar,
+  vector and XPU modes to find which.
+- **Converted roughness map 1.3x the form** in every engine: the converted graph's smooth squares come out white where the
+  form's are grey. The two scene files' roughness and strength ramps read the same; open.
+- **MoonLightIPR roughness 0.95** 1.42x MoonRay: open.
 
 ### Geometry, round 5 (judged 2026-12-01, 16 failures; was 34)
 
