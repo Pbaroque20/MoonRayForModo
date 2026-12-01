@@ -22,15 +22,18 @@ class FullTexturesForRender(unittest.TestCase):
 
     def test_the_scene_chooses_the_size(self):
         scene = (KIT / 'moonray_modo/moonlightipr_scene.py').read_text(encoding='utf-8')
-        self.assertIn("Compiler(runtime, 0 if scene.get('_full_textures') else MAX_TEXTURE_SIDE)", scene)
+        self.assertIn("realtime_side = 0 if scene.get('_full_textures') else MAX_TEXTURE_SIDE", scene)
+        self.assertIn("Compiler(runtime, realtime_side, chooser(scene.get('_moonlightipr_textures'), width, realtime_side))", scene)
         self.assertIn("environment_image(baked, runtime, bool(scene.get('_full_textures')))", scene)
 
     def test_full_size_is_cached_apart(self):
         source = (KIT / 'moonray_modo/moonlightipr_materials.py').read_text(encoding='utf-8')
         # 1024 keeps the cache key it had; a Render's full size has its own, named anew ('full-rows') once its rows
         # were written in order (pfm_files): the full-size copies made before had their bands out of order.
-        self.assertIn("stat.st_mtime_ns, self.side or 'full-rows', 'moonlightipr-v4'", source)
-        self.assertIn("elif self.side and max(width, height) > self.side:", source)
+        # Each image's own side (the Texture Manager's), 1024 unless chosen: its key as it had, full size 'full-rows'.
+        self.assertIn("stat.st_mtime_ns, side or 'full-rows', 'moonlightipr-v4'", source)
+        self.assertIn("side = self.side_for(source)", source)
+        self.assertIn("elif (self.side if side is None else side) and max(width, height) > (self.side if side is None else side):", source)
 
 
 if __name__ == '__main__':

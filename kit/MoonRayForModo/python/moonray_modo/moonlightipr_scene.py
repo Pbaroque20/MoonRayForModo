@@ -1618,7 +1618,10 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     material_index = {tag: index for index, tag in enumerate(sorted(materials))}
     # A Render's images at their full size, realtime's no larger than MAX_TEXTURE_SIDE (moonlightipr_materials).
     from .moonlightipr_materials import MAX_TEXTURE_SIDE
-    compiler = Compiler(runtime, 0 if scene.get('_full_textures') else MAX_TEXTURE_SIDE)
+    # The Texture Manager's sizes (moonlightipr_textures): an image's own, or the scene's default, past the cap.
+    from .moonlightipr_textures import chooser
+    realtime_side = 0 if scene.get('_full_textures') else MAX_TEXTURE_SIDE
+    compiler = Compiler(runtime, realtime_side, chooser(scene.get('_moonlightipr_textures'), width, realtime_side))
     records = [compiler.material(materials[tag], tag or 'base material') for tag in sorted(materials)]
     # Lights now, since a filter's ramp or a light's picture adds to the images.
     # Where each light is when the shutter closes: lights move as the camera and the meshes do.

@@ -465,6 +465,8 @@ class Panel(Tools, QtWidgets.QWidget):
         self.handoff_tiles.toggled.connect(self._overlay_changed)
         menu.addSeparator()
         menu.addAction('Compositor...',self.open_compositor)
+        # MoonLightIPR's realtime texture sizes (texture_manager_dialog), as Render Settings' MoonLightIPR button opens it.
+        menu.addAction('MoonLightIPR Texture Manager...',lambda:self.run('moonlightipr_textures'))
         menu.addSeparator()
         menu.addAction('Render EXR...',self.render_final)
         menu.addAction('Render Animation...',self.render_animation)

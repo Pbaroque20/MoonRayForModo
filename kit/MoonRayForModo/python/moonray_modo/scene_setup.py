@@ -57,6 +57,10 @@ def configure(scene, values):
     # MoonLightIPR's own firefly controls (moonlightipr_scene), apart from MoonRay's in render_settings.
     own = values.get('moonlightipr') or {}
     scene['_moonlightipr_clamp_depth'] = int(own.get('clamp_depth', 1))
+    # The Texture Manager's sizes for MoonLightIPR's realtime (moonlightipr_textures), where any are set.
+    if own.get('texture_sizes') or own.get('texture_default', 1024) != 1024:
+        scene['_moonlightipr_textures'] = {'texture_sizes': dict(own.get('texture_sizes') or {}),
+                                           'texture_default': own.get('texture_default', 1024)}
     for key, name in (('sample_clamp', 'sample_clamping_value'), ('roughness_clamp', 'roughness_clamping_factor')):
         scene['_moonlightipr_' + key] = float(own.get(key, values['render'].get(name, 0.0)))
     if 'sample_clamp' not in own:

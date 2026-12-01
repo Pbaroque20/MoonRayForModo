@@ -1161,10 +1161,12 @@ def metallic_tint(graph, root, switches, made, metal, note):
 class Compiler:
     """Collects the materials of one scene; textures and coordinate slots are shared between them."""
 
-    def __init__(self, runtime=None, side=MAX_TEXTURE_SIDE):
+    def __init__(self, runtime=None, side=MAX_TEXTURE_SIDE, sides=None):
         self.runtime = runtime
         # The largest side an image is given at; 0 for each at its full size (a Render's).
         self.side = side
+        # Each image's own, where the Texture Manager sets one (moonlightipr_textures.chooser: a path -> its side).
+        self.sides = sides
         self.textures = {}      # record -> index, in first-use order
         self.slots = {}         # coordinate key -> scene-wide slot
         self.grids = {}         # a fog's grid of densities, as its record -> its index
@@ -1205,20 +1207,24 @@ class Compiler:
         source = Path(source or layer['path'])
         stat = source.stat()
         hdr = source.suffix.lower() in HDR_SUFFIXES
+        side = self.side_for(source)
         space, ocio = color_space(source, layer.get('color_space', ''), layer.get('srgb'))
         # A Render's full-size images are named anew ('full-rows'): those made before pfm_files had their bands out of
         # order wherever they were larger than one block of oiiotool's rows. Realtime's, made smaller, were right.
-        digest = hashlib.sha256(repr((str(source.resolve()), stat.st_size, stat.st_mtime_ns, self.side or 'full-rows', 'moonlightipr-v4', ocio and (space, ocio))).encode()).hexdigest()
+        digest = hashlib.sha256(repr((str(source.resolve()), stat.st_size, stat.st_mtime_ns, side or 'full-rows', 'moonlightipr-v4', ocio and (space, ocio))).encode()).hexdigest()
         target = cache_folder() / (digest + ('.pfm' if hdr else '.tga'))
-        if not ocio and self.plain_pfm(source):
+        if not ocio and self.plain_pfm(source, side):
             # Already what the session reads (an Ocean tile, a new one each frame): no conversion, which ran oiiotool
             # twice for each image of each frame of a playblast.
             target = source
         elif not target.is_file() or not target.stat().st_size:
             # Alongside the scene's other textures, while the scene is packed (moonlightipr_scene.pack).
             from . import conversions
-            conversions.run(str(target), (lambda: self.convert_space(source, target, hdr, space, ocio)) if ocio
-                            else (lambda: self.convert(source, target, hdr)))
+            conversions.run(str(target), (lambda: self.convert_space(source, target, hdr, space, ocio, side)) if ocio
+                            else (lambda: self.convert(source, target, hdr, side=side)))
+        if self.side:
+            from .moonlightipr_textures import note_used
+            note_used(source, side)
         tile_u = layer.get('tile_u', 'repeat' if layer.get('repeat', True) else 'edge')
         tile_v = layer.get('tile_v', tile_u)
         if wrap:
@@ -1230,7 +1236,16 @@ class Compiler:
         return self.record(target, (TEXTURE_FLOAT if hdr else 0) | (TEXTURE_SRGB if decoded else 0)
                            | WRAP[tile_u] << TEXTURE_WRAP_U_SHIFT | WRAP[tile_v] << TEXTURE_WRAP_V_SHIFT)
 
-    def plain_pfm(self, source):
+    def side_for(self, source):
+        """The longer side this image is given at (0: its full size): the Texture Manager's choice for it, else self.side."""
+        if self.sides is not None and self.side:
+            try:
+                return int(self.sides(source))
+            except Exception:
+                return self.side
+        return self.side
+
+    def plain_pfm(self, source, side=None):
         """Whether an image is a colour PFM the session reads as it is: three channels of floats, its sides within the
         size limit."""
         if source.suffix.lower() != '.pfm':
@@ -1241,7 +1256,8 @@ class Compiler:
             width, height = (int(v) for v in head[1].split())
         except (OSError, ValueError, IndexError):
             return False
-        return head[0].strip() == b'PF' and 0 < width and 0 < height and (not self.side or max(width, height) <= self.side)
+        side = self.side if side is None else side
+        return head[0].strip() == b'PF' and 0 < width and 0 < height and (not side or max(width, height) <= side)
 
     def run(self, args, name):
         from . import native
@@ -1253,7 +1269,7 @@ class Compiler:
             raise ValueError('Texture conversion failed for %s: %s' % (name, result.stdout[-600:]))
         return result.stdout
 
-    def convert(self, source, target, hdr, resample=None, encode=False):
+    def convert(self, source, target, hdr, resample=None, encode=False, side=None):
         """Write source as a Targa, or a PFM when hdr; resample replaces the default size limit.
 
         encode stores linear pixels sRGB encoded.
@@ -1272,10 +1288,10 @@ class Compiler:
             args += ['--colorconvert', 'linear', 'sRGB']
         if resample is not None:
             args += list(resample)
-        elif self.side and max(width, height) > self.side:
+        elif (self.side if side is None else side) and max(width, height) > (self.side if side is None else side):
             # Its own shape, its longer side at the limit: --fit pads to the square, and Dose's 2103x1673 label filled
             # only the middle of its UVs, the can dark above and below it.
-            args += ['--resize', '%dx%d' % fitted(width, height, self.side)]
+            args += ['--resize', '%dx%d' % fitted(width, height, self.side if side is None else side)]
         target.parent.mkdir(parents=True, exist_ok=True)
         staged = target.with_name(target.stem + '-' + uuid.uuid4().hex + target.suffix)
         try:
@@ -1291,14 +1307,14 @@ class Compiler:
             if staged.exists():
                 staged.unlink()
 
-    def convert_space(self, source, target, hdr, space, ocio):
+    def convert_space(self, source, target, hdr, space, ocio, side=None):
         """Take an image from an OCIO colour space to linear first, as the plugin's maketx step does."""
         config, _, linear = ocio
         target.parent.mkdir(parents=True, exist_ok=True)
         staged = target.with_name(target.stem + '-' + uuid.uuid4().hex + '.exr')
         try:
             self.run(['--colorconfig', config, str(source), '--colorconvert', space, linear, '-d', 'float', '-o', str(staged)], source.name)
-            self.convert(staged, target, hdr, encode=not hdr)
+            self.convert(staged, target, hdr, encode=not hdr, side=side)
         finally:
             if staged.exists():
                 staged.unlink()
