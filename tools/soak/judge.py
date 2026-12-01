@@ -144,7 +144,9 @@ def textures_gone(source):
     once it is full, and a capture judged days later then renders magenta where they were (2026-12-01: XPU2's
     source overrides and outputs). Raised as a stale capture, to be captured again, not judged."""
     import re
-    text = source.read_text(encoding='utf-8', errors='replace')
+    # Not the scene's own outputs (a RenderOutput's file_name, written by the render), only what it reads.
+    text = '\n'.join(line for line in source.read_text(encoding='utf-8', errors='replace').splitlines()
+                     if '"file_name"' not in line and 'output' not in line.split('=')[0].lower())
     gone = sorted({p for p in re.findall(r'"([A-Za-z]:[^"]+\.(?:tx|exr|png|jpe?g|tiff?|hdr))"', text)
                    if not Path(p.replace('\\', '/')).is_file()})
     if gone:
