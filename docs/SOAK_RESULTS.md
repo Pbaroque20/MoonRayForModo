@@ -14,13 +14,13 @@ branch, committed locally; none are pushed or packaged yet.
 |---|---|---|---|---|
 | animation | 16 | 2026-11-30 | Shippable | Motion blur, shutter, frame noise, light motion |
 | cameras | 8 | 2026-11-30 | 130 failures | Mostly MoonLightIPR camera settings (fixes written, not built) |
-| geometry | many | 2026-11-30 | 34 failures | Subdivision, smoothing, hair and curve settings; see below |
+| geometry | many | 2026-12-01 | 34 failures | Displacement Tessellation fixed; VDB, mesh instance, Alembic cells fixed in the suite, recapture running; hair, curve, subdivision, smoothing cells too small to show |
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
 | materials | — | 2026-11-30 | 263 failures | Black procedurals (fixed), converter brightness (one left) |
 | render_settings | — | 2026-11-30 | 61 failures | Mostly MoonLightIPR ignoring settings (fixes written, not built) |
 | source_overrides | 23 | 2026-11-30 (new builds) | 7 failures | Thin glass, glass alpha, hard edges now pass; XPU2 opaque alpha and Bump node, 8-bit textures open |
 | lights | 91 | 2026-11-30 | 51 failures | MoonRay NaN with cookie filters and IES; see below |
-| outputs | — | queued | — | Re-judge with a longer MoonRay time limit |
+| outputs | — | 2026-11-30 | 40 failures | Now 16 samples a pixel (was 256); MoonLightIPR AOVs judged for themselves; re-judge running |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
 
 The failure counts are from the first judging, before the fixes below. Each suite is judged again once the fixes are
@@ -46,14 +46,14 @@ staged in personal-kit.
 |---|---|---|
 | Thin-glass shadows ignored on ordinary Shader Tree materials | MoonRay, XPU2 | Fixed in the `test-results/soak-fixes` builds: both respond (25% change); to be staged |
 | XPU2 ignored Shadows off | XPU2 | Built and compiled; judged with the render_settings re-run |
-| MoonLightIPR ignored about 15 render and camera settings (clip planes, dome stereo, pixel aspect, pixel filter, texture blur, presence threshold, shadows off, SSS samples, lights seen by camera, clamp from bounce) and repeated noise every frame | MoonLightIPR | Code written, not yet built or tested |
-| Displacement Tessellation (Uniform, Fixed) did nothing on meshes Modo had already diced | kit | Code written, not yet tested in Modo |
+| MoonLightIPR ignored a MoonRay camera's clip planes, dome stereo and pixel aspect, and repeated noise every frame | MoonLightIPR | Fixed and merged (8f30df5c), 206 tests pass; built, session check passes. MoonRay's render settings (pixel filter, texture blur, presence threshold, shadows off, SSS samples, lights seen, clamp from bounce) are kept MoonRay-only by decision: MoonLightIPR keeps its own simple controls |
+| Displacement Tessellation (Uniform, Fixed) did nothing on meshes Modo had already diced | kit | Fixed (620db3cc): Follow Modo takes Modo's diced mesh; Uniform and Fixed give MoonRay the plain mesh and its displacement. Soak: scene 4.15 MB -> 0.16 MB, picture within 0.2% |
 
 ### Open
 
 | Finding | Engines | Notes |
 |---|---|---|
-| Converted rough materials render too bright (0.785 vs 0.317) | all | `transmission`: the original binds it to maps that come to 0, the converter writes 0, and the bound one alone renders dark. Suspect: the thin glass override (first version) reads a bound transmission as 1. Checking with it off and with the v2 build |
+| Converted rough materials render too bright (0.785 vs 0.317) | all | `transmission`: the original binds it to a chain of maps; the bound one renders dark in every runtime, thin glass override off or on, so the chain is not 0 there. Finding which map, then which side matches Modo |
 | Lights frames take over 15 minutes in MoonRay | MoonRay | Fast for the first ~40% of the frame, then very slow; being traced |
 | Reflection, subsurface and bump rotation cells show no change | all | Not yet checked: real bug or soak cell |
 | Hair count, curve width, mesh instance show no change; VDB cell fails in the probe | all | Not yet checked |
@@ -82,10 +82,23 @@ frames hit the 15-minute limit: the suite wrote 256 samples a pixel where every 
 | Bump node in MoonShine graphs ignored (0.4%) | XPU2 | Open |
 | 8-bit textures: MoonRay's picture changes 1.6% where it should not; XPU2 1.16x MoonRay on that cell | MoonRay, XPU2 | Open |
 
+### Wiring test (Render Settings, 2026-12-01)
+
+Every Render Settings control is changed as the control changes it (`scene_settings.put`) and traced to MoonRay's scene
+(preview and file), its command line, XPU2's scene, MoonLightIPR's scene and the window (`tools/soak/trace_properties.py`).
+Of 152: 20 reach all engines, 72 MoonRay and XPU2 (MoonRay render settings: MoonRay-only by decision), 6 MoonLightIPR
+alone (its own controls), 20 the window (denoise, display, timeout, checkpoints). 23 read as dead, most of them routes the
+tracer does not follow yet (read from Modo at capture: tessellation, surface, subdivision; MoonLightIPR's AOVs, sent to its
+session). To look at: deep output's four settings, the background image, the environment background AOV, the Uniform
+Fill Light reaching XPU2.
+
 ### Not bugs (soak harness or expectations)
 
 - More background seen through dissolve in XPU2 than MoonRay: the MoonRay picture compared against was stale.
 - Displaced hard edges "ignores the value": the change is only along the cube's edges, about 1% of the cell. The judge
   now accepts an edge-only change that stands clear of the control cells' noise (3346b5de).
+- The soak grid wrote 256 samples a pixel (Pixel Samples 16, read by MoonRay as the square root): lights, outputs and
+  animation frames took 25 minutes and more (62acfa43, 9cfabe1c).
+- MoonLightIPR's AOVs are its own set, not MoonRay's: no longer compared to MoonRay's outputs (60b81993).
 - Many harness fixes along the way (cell winding, keying by frame, Modo dialogs, judge metrics): 53f297b8, 39be6e02,
   92db9ec5, 3f0f1ae7, abdf6652, e9bfa539, c3f7c869.
