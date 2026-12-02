@@ -119,6 +119,58 @@ class Kept(QtCore.QObject):
             pass
 
 
+def rendered(graph, identity):
+    """Whether a node's picture is rendered by MoonRay: a texture node it can draw on its own (graph_bake) that reads no
+    image file. In 0.5 these came out white in Modo, as of a texture MoonRay could not open (images are made ready for
+    MoonRay as they are asked for); a chain with an image in it is not rendered for its picture until that is followed."""
+    shown = preview_graph(graph, identity)
+    return graph_bake.reason(shown, identity) is None and not graph_bake.files(shown, identity)
+
+
+# A Waveform or Process with nothing wired to what it reshapes is shown reshaping this: black to white, left to right.
+PREVIEW_RAMP = '__preview_ramp'
+
+
+def preview_graph(graph, identity):
+    """The graph (as nodes.effective gives it) the node's picture is drawn from: where a Waveform or Process in the node's
+    chain has nothing wired to what it reshapes, a ramp across the picture is, so that its curve shows (alone it reshapes
+    black, and its picture said nothing)."""
+    open_inputs = [key for key, node in graph_bake.feeding(graph, identity).items()
+                   if node.get('type') == 'modo_procedural' and (node.get('parameters') or {}).get('process')
+                   and not (node.get('inputs') or {}).get('input')]
+    if not open_inputs:
+        return graph
+    shown = dict(graph, nodes=dict(graph['nodes']))
+    shown['nodes'][PREVIEW_RAMP] = {'type': 'RampMap', 'inputs': {},
+                                    'parameters': {'ramp_type': 1, 'space': nodes.SPACE_TEXTURE,
+                                                   'positions': [0.0, 1.0], 'colors': [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]],
+                                                   'interpolations': [1, 1]}}
+    for key in open_inputs:
+        shown['nodes'][key] = dict(graph['nodes'][key], inputs=dict(graph['nodes'][key].get('inputs') or {}, input=PREVIEW_RAMP))
+    return shown
+
+
+def frame(source_graph, graph, identity):
+    """How a node's picture is framed (graph_bake.scene's frame), or None for the one unit of UV every other picture
+    covers: a chain with a Modo procedural in it is seen over a few of its features (its Scale times its locator's size,
+    at least a metre) and off the plane z = 0, on which some of Modo's patterns are flat (Organic Scatter, Skins FrogSkin
+    drew black at their defaults). source_graph is the graph as the editor holds it, whose nodes have their kinds."""
+    from . import procedural_nodes
+    extent = None
+    for key in graph_bake.feeding(graph, identity):
+        node = (source_graph.get('nodes') or {}).get(key)
+        if not node or not procedural_nodes.is_kind(node.get('type')):
+            continue
+        values = node.get('parameters') or {}
+        size = max([abs(float(v)) for v in values.get('size', [1.0, 1.0, 1.0])] or [1.0]) or 1.0
+        scale = float(values.get('Scale', 1.0) or 1.0)
+        found = max(1.0, size * max(1.0, abs(scale)))
+        extent = found if extent is None else max(extent, found)
+    if extent is None:
+        return None
+    return {'extent': extent, 'depth': 0.61 * extent}
+
+
 # A plain image node needs no render: its picture is its file, made small. The node's type and where it keeps the file.
 IMAGE_NODES = {'image': 'file', 'ImageMap': 'texture'}
 # What Qt reads itself, at the size wanted and in this process; the rest goes through the runtime's oiiotool.
@@ -282,15 +334,16 @@ class Previews(QtCore.QObject):
         return held is None or held.isChecked()
 
     def wanted(self, identity):
-        """Whether a node of the graph as it stands has a picture: a texture node that can be baked."""
+        """Whether a node of the graph as it stands has a picture: an image node, shown as its file, or a texture node
+        MoonRay can draw on its own that reads no file (rendered)."""
         if not self.enabled():
             return False
         try:
             graph = nodes.effective(self.editor.graph)
             node = graph['nodes'].get(identity)
-            # Image nodes only, shown as their file (IMAGE_NODES): nodes worked out by MoonRay are not rendered for a
-            # picture of their own for now (0.5); the material widget's render shows what they make.
-            return node is not None and node['type'] in IMAGE_NODES and nodes.category(node['type']) == 'map'
+            if node is None or nodes.category(node['type']) != 'map':
+                return False
+            return node['type'] in IMAGE_NODES or rendered(graph, identity)
         except Exception:
             return False
 
@@ -335,7 +388,8 @@ class Previews(QtCore.QObject):
                     self.pool.start(Thumbnail(key, image[0], image[1], image[2], png, runtime, self.signals, badge=image[3]))
                 continue
             try:
-                exr, text = graph_bake.written(graph, identity, size=SIZE)
+                shown, framed = preview_graph(graph, identity), frame(self.editor.graph, graph, identity)
+                exr, text = graph_bake.written(shown, identity, size=SIZE, frame=framed)
             except Exception:
                 item.show_preview(None)
                 continue
@@ -351,12 +405,12 @@ class Previews(QtCore.QObject):
             if self.kept and text is not None:
                 self.kept.add(key, text, png)
             else:
-                self._alone(key, graph, identity, runtime, exr, png)
+                self._alone(key, shown, identity, runtime, exr, png, framed)
 
-    def _alone(self, key, graph, identity, runtime, exr, png):
+    def _alone(self, key, graph, identity, runtime, exr, png, framed=None):
         """A picture made by a MoonRay of its own, on a thread of the pool."""
         try:
-            exr, render = graph_bake.prepared(graph, identity, runtime, size=SIZE)
+            exr, render = graph_bake.prepared(graph, identity, runtime, size=SIZE, frame=framed)
         except Exception:
             self.signals.ready.emit(key, '')
             return
