@@ -26,6 +26,54 @@ branch, committed locally; none are pushed or packaged yet.
 The failure counts are from the first judging, before the fixes below. Each suite is judged again once the fixes are
 staged in personal-kit.
 
+## Pictures
+
+One frame of each suite as each engine renders it: **MoonRay, XPU2 and MoonLightIPR, left to right**. Each square
+is a cell testing one thing; a green border is a cell that passed, a red one a cell that failed. The judged pictures
+of every frame are in each suite's `judged/index.html` (test-results, not in the repository).
+
+**Materials, frame 2: Modo procedurals, one in each cell, switched on (frame 1 has them off)**
+
+![Materials, frame 2: Modo procedurals, one in each cell, switched on (frame 1 has them off)](images/soak/materials.jpg)
+
+**Lights, frame 2: Modo and MoonRay lights, light filters, IES profiles**
+
+![Lights, frame 2: Modo and MoonRay lights, light filters, IES profiles](images/soak/lights.jpg)
+
+**Cameras, frame 1: Modo and MoonRay camera types and lenses**
+
+![Cameras, frame 1: Modo and MoonRay camera types and lenses](images/soak/cameras.jpg)
+
+**Render settings, frame 1: the defaults every other frame changes one setting from**
+
+![Render settings, frame 1: the defaults every other frame changes one setting from](images/soak/render_settings.jpg)
+
+**Geometry, frame 2: subdivision, smoothing, displacement, instances, curves, volumes**
+
+![Geometry, frame 2: subdivision, smoothing, displacement, instances, curves, volumes](images/soak/geometry.jpg)
+
+**Animation, frame 10: motion blur on moving items, lights and fur**
+
+![Animation, frame 10: motion blur on moving items, lights and fur](images/soak/animation.jpg)
+
+**Interactions, frame 1: features used together**
+
+![Interactions, frame 1: features used together](images/soak/interactions.jpg)
+
+**Source Overrides, frame 1: each MoonRay fix switched on**
+
+![Source Overrides, frame 1: each MoonRay fix switched on](images/soak/source_overrides.jpg)
+
+**Procedural grain, before and after** (Tiles Plaid on a floor at height 0): before (top), MoonRay grainy beside XPU2 and
+MoonLightIPR; now (bottom), all three alike.
+
+![Plaid before and after](images/soak/procedural-grain.jpg)
+
+**Tiles against Modo** (Checks and Bricks on a wall): Modo left of each pair, the plugin right; before (left column),
+now (right column).
+
+![Tiles against Modo](images/soak/tiles-against-modo.jpg)
+
 ## Run of 2026-11-30
 
 ### Fixed (committed)

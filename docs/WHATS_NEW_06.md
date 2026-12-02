@@ -1,0 +1,49 @@
+# What's new in 0.6, the Pre-Production Checks update
+
+0.6 is not released yet. It is about **every setting working in every engine**. Each property the plugin exposes was changed in turn and traced through MoonRay, XPU2 and MoonLightIPR, and suites of test scenes (materials, lights, cameras, render settings, geometry, animation, outputs, Source Overrides) were rendered in all three and judged against each other, and against Modo's own pictures where Modo draws the same thing. What the checks found is fixed below. The full record, with what is still open, is in [Soak test results](SOAK_RESULTS.md).
+
+## Modo's textures as Modo draws them
+
+- **Enhance: Modo Tiles** are laid by their own **X Repeats and Y Repeats** (24 by 12 to the unit by default), through the object too, and each tile is whole unless **Regions** is on. Before, every tile was five to ten times too large and a random grey. Against Modo's own pictures, 12 of the 31 Tiles now match closely, where 2 did.
+
+  ![Tiles Checks and Bricks: Modo (left of each pair) and the plugin (right), before (left column) and now (right column)](images/soak/tiles-against-modo.jpg)
+
+- **Enhance: Modo Waveforms** bend the value beneath them, as Modo's do: Ramp gives back what is under it, Gamma darkens it, Sine turns it into waves. They were drawn as stripes of their own. Their curves follow Modo's to within 3% on average for 15 of the 16 Waveforms, with **Invert, Reverse, Repeat and Triangle**.
+- **13 Enhance: Modo textures** that rendered black or wrong (Leather, Frog Skin, Scratches, Scruffed, Diamond Deck, Counter, Water Surf, Space...) now look as Modo draws them.
+- **Solid procedural textures on a floor at height 0** are no longer grainy in MoonRay. A surface lying exactly on one of a pattern's whole planes flickered from side to side of it in MoonRay alone; XPU2 and MoonLightIPR drew it clean.
+
+  ![A Plaid procedural on a floor: before (top), MoonRay grainy beside XPU2 and MoonLightIPR; now (bottom), all three alike](images/soak/procedural-grain.jpg)
+
+## MoonRay
+
+- **The Camera Background shows in MoonRay** (Render Settings > Camera Background, a colour or an image). MoonRay rendered it black where XPU2 and MoonLightIPR showed it. A Source Override, on by default.
+- **Cookie filters and IES lights** no longer turn the lit area black in MoonRay's vector and XPU modes. A Source Override, on by default.
+- **Thin glass shadows** work on Shader Tree materials too.
+- **Motion blur renders with fur**, and each frame of an animation has its own noise.
+
+## XPU2
+
+- **Pictures larger than 8 megapixels** (a 3000 × 3000 render) are rendered by XPU2 itself, up to Modo's 16384 a side. They went to MoonRay XPU.
+- **Fur on a moving skin with motion blur** is rendered by XPU2; it went to MoonRay XPU.
+
+## MoonLightIPR
+
+- Follows a **MoonRay camera's** Inside Out, Zenith Mode, pixel aspect, clipping planes and a DomeMaster3D camera's stereo eye.
+- Follows **each lobe switch of a MoonRay light** (Visible Diffuse, Glossy, Mirror Reflection and Transmission), and a mirror's reflection of a light follows its Visible Mirror Reflection.
+- **Glass at Total bounces 0** is dark, as in MoonRay and XPU2.
+- **Texture Manager**: each texture's realtime size (Default, Fit to preview, 2048, 4096, Full) past the scene's 1024 cap, and **On demand** sizes.
+- **Specular Amount layers** are followed.
+
+## Materials, lights and the rest
+
+- **Shader Tree to MoonShine** and **MoonShine to Shader Tree** no longer darken a material, and no longer stop on Modo's "Item Channel Value" dialog.
+- The **Normal Map** node has a **Linear** switch, on by default: it reads its image as linear data whatever the image node says (normal maps left sRGB darkened surfaces).
+- **Displacement Tessellation: Follow Modo** takes Modo's own displaced meshes; Uniform and Fixed dicing give MoonRay the plain mesh and its displacement.
+- A light that is disabled or deleted from a **Light Link** renders without it, as in Modo, and is named in the render's notices, in all three engines.
+- **Object ID** output keeps each pixel's closest sample, so its IDs match the Cryptomatte manifest.
+- **Curves and hair from line meshes** render with Surface: Modo evaluated geometry.
+- A material's **Smoothing Angle** change is picked up by the geometry cache.
+- The **lens link** between a MoonRay camera and Modo's keeps the later of two edits.
+- In the docked MoonShine graph, **Node Inputs** is now **Properties**, as in the full graph editor.
+
+Install the new kit and runtime together, and **Compile XPU2 Shaders once more**.
