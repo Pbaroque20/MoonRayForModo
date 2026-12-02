@@ -1745,9 +1745,14 @@ MP_HEAVY float mp_enhance_skins(int pattern, int type, float x, float y, float z
         float little = mp_smooth(mp_worley(fx * 4.0f, fy * 4.0f, fz * 4.0f, seed + 1, mp_clamp01(s.v[1]), 4) * 3.0f);
         t = mp_clip(big * mp_lerp(1.0f, 0.4f + 0.6f * little, mp_clamp01(s.v[3])), s.v[2]);
     } else if (pattern == 249) {
-        // Peened: seed, dispersion, clip, levels. Round dents, as of a hammered surface.
-        float d = mp_clamp01(mp_worley(fx, fy, fz, seed, mp_clamp01(s.v[1]), 0) * 1.6f);
-        t = mp_levels(mp_clip(d * d, s.v[2]), s.v[3]);
+        // Peened: seed, dispersion, clip, levels. Round dents, as of a hammered surface: Modo's are soft bright spots
+        // on black about a metre apart (Scale does not size them), pushed out of round by the noise as Detail rises
+        // (fitted to Modo's pictures at Detail 0: (1 - d / 0.44)^0.75). Clip and Levels act from their defaults on.
+        float wx = 0.3f * s.v[20] * mp_fbm(type, x * 2.0f, y * 2.0f, z * 2.0f, seed + 3, octaves, 2.0f, 0.5f, 0);
+        float wy = 0.3f * s.v[20] * mp_fbm(type, x * 2.0f, y * 2.0f, z * 2.0f, seed + 4, octaves, 2.0f, 0.5f, 0);
+        float d = mp_worley(x * 1.05f + wx, y * 1.05f + wy, z * 1.05f, seed, mp_clamp01(s.v[1] / 0.55f), 0);
+        float spot = MP_POW(MP_MAX(0.0f, 1.0f - d / 0.44f), 0.75f);
+        t = mp_levels(mp_clip(spot, s.v[2] - 0.75f), s.v[3] - 1.0f);
     } else if (pattern == 250) {
         // Scratches: seed, dispersion, clip, levels. Modo's: long fine scratches, most of them one way (dispersion
         // turns them apart), over soft grey stains. Each is a short thin slab in space, so any surface shows it as a
