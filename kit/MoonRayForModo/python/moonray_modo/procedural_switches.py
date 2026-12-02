@@ -1,11 +1,11 @@
-"""Procedural settings that take effect only once another is set (the render notice, layers.collect), as the effect
-check found them through modo_patterns.h (2026-12-01): each Enhance: Modo texture, each of its settings that does nothing
-until a switch is turned over, with Modo's default for each. Made from the check's results; docs/PROCEDURAL_SWITCHES.md lists
-the same."""
+"""Procedural settings that take effect only once another is set (the render notice, layers.collect), as the
+wiring test's effect check found them through modo_patterns.h: each Enhance: Modo texture, each of its settings that
+does nothing until another is set, with Modo's defaults. Made by tools/soak/make_procedural_switches.py from the
+check's results; docs/PROCEDURAL_SWITCHES.md lists the same."""
 
-# Switches that are on or off; the rest (Magnitude, Time, a thread's amplitude) count once they are not 0.
-TOGGLES = ('Fractalize', 'Regions', 'Absolute', 'Stagger')
-# kind -> {setting: (switch, setting's Modo default, switch's Modo default)}
+# Switches that are on or off; the rest count once they are other than Modo's default (Magnitude above 0, Octaves above 1).
+TOGGLES = ('Fractalize', 'Regions', 'Absolute', 'Stagger', 'Full3D')
+# kind -> {setting: (the setting it waits on, the setting's Modo default, that one's Modo default)}
 NEEDS = {
     'val.Geometric_Box.RJJ': {
         'Detail': ('Magnitude', 1.0, 0.0),
@@ -91,9 +91,21 @@ NEEDS = {
         'Scale': ('Magnitude', 2.0, 0.0),
         'Seed': ('Magnitude', 500.0, 0.0),
     },
+    'val.Noise_MarbleVein.RJJ': {
+        'Frequency': ('Octaves', 2.0, 1.0),
+        'Increment': ('Octaves', 0.5, 1.0),
+    },
     'val.Noise_VectorBozo.RJJ': {
         'Frequency': ('Fractalize', 1.0, 0.0),
         'Octaves': ('Fractalize', 4.0, 0.0),
+    },
+    'val.Organic_ArtDeco.RJJ': {
+        'Frequency': ('Octaves', 2.0, 0.0),
+        'Increment': ('Octaves', 0.5, 0.0),
+    },
+    'val.Organic_Caustic.RJJ': {
+        'Frequency': ('Octaves', 2.0, 1.0),
+        'Increment': ('Octaves', 0.5, 1.0),
     },
     'val.Organic_Cellular.RJJ': {
         'Frequency': ('Fractalize', 2.0, 0.0),
@@ -101,10 +113,19 @@ NEEDS = {
         'Octaves': ('Fractalize', 3.0, 0.0),
     },
     'val.Organic_Crackle.RJJ': {
+        'Fractalize': ('Octaves', 0.0, 1.0),
         'Octaves': ('Fractalize', 1.0, 0.0),
+    },
+    'val.Organic_Electric.RJJ': {
+        'Frequency': ('Octaves', 2.0, 0.0),
+        'Increment': ('Octaves', 0.5, 0.0),
     },
     'val.Organic_Fire.RJJ': {
         'Speed': ('Time', 1.0, 0.0),
+    },
+    'val.Organic_Wires.RJJ': {
+        'Frequency': ('Octaves', 2.0, 1.0),
+        'Increment': ('Octaves', 0.5, 1.0),
     },
     'val.Panels_Peel.RJJ': {
         'Detail': ('Magnitude', 1.0, 0.0),
@@ -141,6 +162,14 @@ NEEDS = {
         'NoiseSeed': ('Magnitude', 500.0, 0.0),
         'Octaves': ('Magnitude', 3.0, 0.0),
         'Scale': ('Magnitude', 2.0, 0.0),
+    },
+    'val.Skins_Disease.RJJ': {
+        'Frequency': ('Octaves', 8.0, 1.0),
+        'Increment': ('Octaves', 0.9, 1.0),
+    },
+    'val.Space_Nurnies.RJJ': {
+        'Frequency': ('Octaves', 2.0, 0.0),
+        'Increment': ('Octaves', 0.5, 0.0),
     },
     'val.Tiles_Basket.RJJ': {
         'Detail': ('Magnitude', 1.0, 0.0),
@@ -338,9 +367,18 @@ def title(kind):
     return kind.replace('val.', '').replace('.RJJ', '').replace('_', ' - ', 1)
 
 
+def state(switch, switch_default):
+    """What the setting waited on must be: Fractalize on, Magnitude other than 0, Octaves above 1."""
+    if switch in TOGGLES:
+        return '%s %s' % (words(switch), 'on' if not switch_default else 'off')
+    if switch_default == 0:
+        return '%s other than 0' % words(switch)
+    return '%s above %g' % (words(switch), switch_default)
+
+
 def notice(kind, value, label=None):
-    """The render notice for a layer of this kind: the settings it changed from Modo's default whose switch is still as
-    Modo starts it, grouped by switch; None where there are none. value(channel, default) reads the layer."""
+    """The render notice for a layer of this kind: the settings it changed from Modo's default while what each waits on
+    is still as Modo starts it, grouped; None where there are none. value(channel, default) reads the layer."""
     found = {}
     for setting, (switch, default, switch_default) in sorted(NEEDS.get(kind, {}).items()):
         try:
@@ -350,12 +388,11 @@ def notice(kind, value, label=None):
                 continue
         except (TypeError, ValueError):
             continue
-        found.setdefault(switch, []).append(words(setting))
+        found.setdefault((switch, switch_default), []).append(words(setting))
     if not found:
         return None
     parts = []
-    for switch, settings in sorted(found.items()):
+    for (switch, switch_default), settings in sorted(found.items()):
         listed = settings[0] if len(settings) == 1 else ', '.join(settings[:-1]) + ' and ' + settings[-1]
-        state = ('%s on' % words(switch)) if switch in TOGGLES else ('%s other than 0' % words(switch))
-        parts.append('%s %s effect only with %s' % (listed, 'takes' if len(settings) == 1 else 'take', state))
+        parts.append('%s %s effect only with %s' % (listed, 'takes' if len(settings) == 1 else 'take', state(switch, switch_default)))
     return '%s%s: %s.' % (title(kind), (' (%s)' % label) if label else '', '; '.join(parts))

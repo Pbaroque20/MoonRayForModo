@@ -57,7 +57,12 @@ for kind, (pattern, typekey, names) in sorted((k, v) for k, v in P.ENHANCE.items
     pat, typ, s = found
     s = (s + [0.0] * 24)[:24]
     named = [(i, n) for i, n in enumerate(names) if n and i < 22 and n not in ('Lower', 'Upper') and not n.startswith('@')]
-    switches = [(i, n) for i, n in named if s[i] in (0.0, 1.0) and n not in ('Octaves', 'Seed', 'NoiseSeed', 'RegionSeed')]
+    # Enablers: each switch (a setting at 0 or 1) turned over, and the settings that let others count once they are
+    # raised (a single octave has no Frequency or Increment to show; a noise of Magnitude 0 no Seed or Scale): each
+    # set to 4.
+    RAISED = ('Octaves', 'Magnitude', 'Amplitude', 'Time', 'Levels', 'WaveAmplitude', 'WindAmplitude')
+    switches = [(i, n, 1.0 - s[i]) for i, n in named if s[i] in (0.0, 1.0) and n not in RAISED + ('Seed', 'NoiseSeed', 'RegionSeed')]
+    switches += [(i, n, 4.0) for i, n in named if n in RAISED and s[i] != 4.0]
     # Every picture this kind needs: the default, each setting changed, and each again over each switch turned over.
     jobs = [s]
     plan = []
@@ -65,9 +70,9 @@ for kind, (pattern, typekey, names) in sorted((k, v) for k, v in P.ENHANCE.items
         for v in changed(s[i]):
             t = list(s); t[i] = v
             plan.append((i, n, None, len(jobs))); jobs.append(t)
-            for k, kn in switches:
+            for k, kn, on in switches:
                 if k == i: continue
-                b = list(s); b[k] = 1.0 - s[k]
+                b = list(s); b[k] = on
                 c = list(b); c[i] = v
                 plan.append((i, n, kn, len(jobs))); jobs += [b, c]
     vals = run([line(pat, typ, j) for j in jobs])
@@ -83,5 +88,5 @@ for kind, (pattern, typekey, names) in sorted((k, v) for k, v in P.ENHANCE.items
             verdict = 'works'
         else:
             need = [kn for kn, d in r['with'].items() if d > 1e-4]
-            verdict = ('works with %s turned over' % ' or '.join(need)) if need else 'DOES NOTHING'
+            verdict = ('works with %s set' % ' or '.join(need)) if need else 'DOES NOTHING'
         print('%s | %s | %s (Modo default %g)' % (kind, n, verdict, r['default']))
