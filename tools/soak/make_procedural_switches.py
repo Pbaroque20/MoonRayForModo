@@ -29,18 +29,31 @@ def found():
             continue
         kind, setting, switches, default = m.groups()
         if ' or ' in switches:
-            continue
-        needs[kind][setting] = (switches, float(default))
+            # Other choices of one setting (Noise's Type Fractal or Turbulence): said together; anything else is left
+            # unsaid (a texture whose settings wait on several others at once).
+            parts = switches.split(' or ')
+            names = {p.split('=', 1)[0] for p in parts}
+            if len(names) != 1 or not all('=' in p for p in parts):
+                continue
+            switches = '%s=%s' % (names.pop(), '|'.join(p.split('=', 1)[1] for p in parts))
+        try:
+            needs[kind][setting] = (switches, float(default))
+        except ValueError:
+            needs[kind][setting] = (switches, default)     # a choice (a Noise Type)
     return needs
 
 
 def defaults(kind):
-    base = 'proc_' + kind.replace('val.', '').replace('.RJJ', '')
-    for name in (base + '_wall.json', base + '.json'):
-        path = ROOT / 'test-results/rjj-reference' / name
-        if path.is_file():
-            return json.loads(path.read_text(encoding='utf-8'))['data']['settings']
-    raise SystemExit('no Modo defaults for ' + kind)
+    """Modo's default of each channel the kit reads of this kind, by name, as the effect check recorded them."""
+    held = {}
+    for line in (ROOT / 'test-results/soak/trace/effect.txt').read_text(encoding='utf-8').splitlines():
+        m = re.match(r'(\S+) \| (\S+) \| .*\(Modo default (.*)\)$', line)
+        if m and m.group(1) == kind:
+            try:
+                held[m.group(2)] = float(m.group(3))
+            except ValueError:
+                held[m.group(2)] = m.group(3)
+    return held
 
 
 def main():
@@ -55,28 +68,45 @@ def main():
              "# kind -> {setting: (the setting it waits on, the setting's Modo default, that one's Modo default)}",
              'NEEDS = {']
     for kind in sorted(needs):
-        names = list(procedurals.ENHANCE[kind][2])
         settings = defaults(kind)
         lines.append('    %r: {' % kind)
         for setting, (switch, default) in sorted(needs[kind].items()):
-            lines.append('        %r: (%r, %r, %r),' % (setting, switch, default, float(settings[names.index(switch)])))
+            if '=' in switch:
+                # A choice that lets it count (Noise's Type Fractal): held as '=' and the choice.
+                switch, wanted = switch.split('=', 1)
+                lines.append('        %r: (%r, %r, %r),' % (setting, switch, default, '=' + wanted))
+            else:
+                lines.append('        %r: (%r, %r, %r),' % (setting, switch, default, float(settings.get(switch, 0.0))))
         lines.append('    },')
     lines.append('}')
     lines.append('''
 
+# Modo's own labels of its classic patterns' channels, where the channel's name is not them.
+LABELS = {'freqs': 'Frequencies', 'freqRatio': 'Frequency Ratio', 'ampRatio': 'Amplitude Ratio', 'type': 'Type'}
+KINDS = {'noise': 'Noise', 'cellular': 'Cellular', 'checker': 'Checker', 'grid': 'Grid', 'dots': 'Dots', 'wood': 'Wood',
+         'weave': 'Weave', 'ripples': 'Ripples', 'val.noise.gabor': 'Gabor Noise', 'val.noise.poisson': 'Poisson Noise'}
+
+
 def words(name):
-    """A channel's name as words (NoiseSeed: Noise Seed, ThreadAAmp: Thread A Amp)."""
+    """A channel's name as Modo labels it (NoiseSeed: Noise Seed, ThreadAAmp: Thread A Amp, freqs: Frequencies)."""
     import re
-    return ' '.join(re.findall(r'[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+', name)) or name
+    if name in LABELS:
+        return LABELS[name]
+    made = ' '.join(re.findall(r'[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+', name)) or name
+    return made[:1].upper() + made[1:]
 
 
 def title(kind):
     """An Enhance: Modo texture's name as Modo heads its settings (val.Organic_Cellular.RJJ: Organic - Cellular)."""
+    if kind in KINDS:
+        return KINDS[kind]
     return kind.replace('val.', '').replace('.RJJ', '').replace('_', ' - ', 1)
 
 
 def state(switch, switch_default):
-    """What the setting waited on must be: Fractalize on, Magnitude other than 0, Octaves above 1."""
+    """What the setting waited on must be: Fractalize on, Magnitude other than 0, Octaves above 1, Type Fractal."""
+    if isinstance(switch_default, str) and switch_default.startswith('='):
+        return '%s %s' % (words(switch), ' or '.join(c.title() for c in switch_default[1:].split('|')))
     if switch in TOGGLES:
         return '%s %s' % (words(switch), 'on' if not switch_default else 'off')
     if switch_default == 0:
@@ -90,9 +120,15 @@ def notice(kind, value, label=None):
     found = {}
     for setting, (switch, default, switch_default) in sorted(NEEDS.get(kind, {}).items()):
         try:
-            if abs(float(value(setting, default)) - default) <= 1e-6:
+            if isinstance(default, str):
+                if str(value(setting, default)) == default:
+                    continue
+            elif abs(float(value(setting, default)) - default) <= 1e-6:
                 continue
-            if abs(float(value(switch, switch_default)) - switch_default) > 1e-6:
+            if isinstance(switch_default, str) and switch_default.startswith('='):
+                if str(value(switch, '')) in switch_default[1:].split('|'):
+                    continue
+            elif abs(float(value(switch, switch_default)) - switch_default) > 1e-6:
                 continue
         except (TypeError, ValueError):
             continue

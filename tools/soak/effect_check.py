@@ -1,16 +1,40 @@
-"""The wiring test's effect check (python tools/soak/effect_check.py [Organic_Cellular ...]): each procedural setting changed in turn, evaluated through modo_patterns.h (the code all three engines
-share). A setting whose change leaves every value the same does nothing; where so, it is tried again with each switch
-(a setting that is 0 or 1) turned over in turn, to find the one it needs."""
-import json, subprocess, sys, types, pathlib
-ROOT = pathlib.Path(r'C:\Users\Raphael Tobar\MoonRayForModo')
+"""The wiring test's effect check: does each procedural setting do anything?
+
+    python tools/soak/effect_check.py [Organic_Cellular ...] > test-results/soak/trace/effect.txt
+
+Every kind the plugin draws through modo_patterns.h (the code all three engines share): the Enhance: Modo textures,
+Modo's own patterns (Noise, Cellular, Checker, Grid, Dots, Wood, Weave, Ripples, Gabor, Poisson), the Waveforms,
+Process and RegionalHSV. Each is read by the kit's own reader (procedurals.enhance, solid, waveform_process,
+modo_process, regional) from a stand-in layer that answers each channel with Modo's default (as Modo's own pictures
+recorded it where they did, else the reader's), so exactly the channels the kit reads are changed. Each is changed in
+turn and the pattern evaluated (a pattern through a cube of points, a process over a cube of colours): one whose change
+leaves every value the same does nothing; where so it is tried again with each other setting that could hold it back
+turned on or raised (a switch turned over; Octaves, Magnitude, Amplitude, Time or Levels set to 4)."""
+import json
+import os
+import subprocess
+import sys
+import types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'kit/MoonRayForModo/python')]
-for m in ('lx','lxu','lxifc','modo','lxu.command','lxu.select','lxu.utils'): sys.modules.setdefault(m, types.ModuleType(m))
-from moonray_modo import procedurals as P
+for _m in ('lx', 'lxu', 'lxifc', 'modo', 'lxu.command', 'lxu.select', 'lxu.utils'):
+    sys.modules.setdefault(_m, types.ModuleType(_m))
+from moonray_modo import procedurals as P  # noqa: E402
+
+REF = ROOT / 'test-results/rjj-reference'
+IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+RAISED = ('Octaves', 'Magnitude', 'Amplitude', 'Time', 'Levels', 'WaveAmplitude', 'WindAmplitude', 'freqs', 'Frequency')
+NOT_SWITCHES = RAISED + ('Seed', 'NoiseSeed', 'RegionSeed', 'bias', 'gain', 'Lower', 'Upper')
+# Read by the kit but laid on when the layer is blended, not in the pattern (colours, alphas, Use Last Layer): the wiring
+# trace follows them to each engine.
+SKIPPED = ('color1', 'color2', 'alpha1', 'alpha2', 'value1', 'value2', 'ForeAlpha', 'BackAlpha', 'ForePrev', 'BackPrev',
+           'ForeGroundColor', 'BackGroundColor', 'ForeValue', 'BackValue')
 
 
 def build():
     """tools/soak/effect_check.cpp built against modo_patterns.h, into test-results/soak/trace."""
-    import os
     out = ROOT / 'test-results/soak/trace/effect_check.exe'
     out.parent.mkdir(parents=True, exist_ok=True)
     gxx = ROOT / 'toolchain/msys64/ucrt64/bin/g++.exe'
@@ -20,73 +44,141 @@ def build():
     return str(out)
 
 
-EXE = build()
-REF = ROOT / 'test-results/rjj-reference'
-
-def defaults(kind):
+def modo_defaults(kind):
+    """Modo's own values of an Enhance texture's channels, as its reference pictures recorded them (by name)."""
+    if kind not in P.ENHANCE:
+        return {}
     base = 'proc_' + kind.replace('val.', '').replace('.RJJ', '')
     for name in (base + '_wall.json', base + '.json'):
-        f = REF / name
-        if f.is_file():
-            d = json.loads(f.read_text(encoding='utf-8'))
-            if not d.get('set'):
-                return d['data']['pattern'], d['data']['type'], [float(v) for v in d['data']['settings']]
-    return None
+        path = REF / name
+        if path.is_file():
+            d = json.loads(path.read_text(encoding='utf-8'))
+            if d.get('set'):
+                continue
+            names = P.ENHANCE[kind][2]
+            found = {n: float(v) for n, v in zip(names, d['data']['settings']) if n}
+            typekey = P.ENHANCE[kind][1]
+            options = P.CHOICES.get(typekey) or ()
+            if typekey and d['data'].get('type') is not None and int(d['data']['type']) < len(options):
+                found[typekey] = options[int(d['data']['type'])]
+            return found
+    return {}
 
-def changed(v):
-    if v in (0.0, 1.0): return [1.0 - v, v + 2.0]
-    if 0 < v <= 1: return [v / 2, v * 2 + 1]
+
+def subjects():
+    """(kind, mode, reader): mode 0 a pattern, 1 a process; reader(channel) the kit's own record of the layer."""
+    color = lambda layer, key, default=(0, 0, 0): default  # noqa: E731
+    out = []
+    for kind in sorted(k for k in P.ENHANCE if isinstance(k, str)):
+        if kind.startswith('val.Waveforms_'):
+            out.append((kind, 1, lambda ch, k=kind: P.waveform_process(types.SimpleNamespace(type=k, name='x'), ch)))
+        else:
+            out.append((kind, 0, lambda ch, k=kind: P.enhance(types.SimpleNamespace(type=k, name='x'), ch, color, True, IDENTITY)))
+    for kind in sorted(P.PATTERNS):
+        if kind in P.ENHANCE:
+            continue
+        out.append((kind, 0, lambda ch, k=kind: P.solid(types.SimpleNamespace(type=k, name='x'), ch, color, True, IDENTITY, 2)))
+    out.append(('process', 1, lambda ch: P.modo_process(types.SimpleNamespace(type='process', name='x'), ch)[0]))
+    out.append(('val.Process_RegionalHSV.RJJ', 1, lambda ch: P.regional(types.SimpleNamespace(type='val.Process_RegionalHSV.RJJ', name='x'), ch, color)))
+    return out
+
+
+def others(kind, key, value):
+    """Values unlike value, as the channel can take them."""
+    if isinstance(value, str):
+        options = P.CHOICES.get((kind, key), P.CHOICES.get(key, ())) or P.TYPES.get(kind, ())
+        return [o for o in options if o != value][-1:] if options else []
+    v = float(value)
+    if v in (0.0, 1.0):
+        return [1.0 - v, v + 2.0]
+    if 0 < v <= 1:
+        return [v / 2, v * 2 + 1]
     return [v * 2 + 1 if v else 0.5, v / 2 if v else 2.0]
 
-def run(lines):
-    out = subprocess.run([EXE], input='\n'.join(lines) + '\n', capture_output=True, text=True, check=True).stdout.split('\n')
-    return [list(map(float, l.split())) for l in out if l.strip()]
 
-def line(pattern, type_, s):
-    return '%d %d %s' % (pattern, type_, ' '.join('%.6g' % v for v in s))
+def main():
+    exe = build()
+    only = sys.argv[1:]
 
-def differs(a, b):
-    return max(abs(x - y) for x, y in zip(a, b))
+    def run(lines):
+        made = subprocess.run([exe], input='\n'.join(lines) + '\n', capture_output=True, text=True, check=True).stdout.split('\n')
+        return [list(map(float, x.split())) for x in made if x.strip()]
 
-only = sys.argv[1:]   # parts of kinds' names to check, all where none given
-for kind, (pattern, typekey, names) in sorted((k, v) for k, v in P.ENHANCE.items() if isinstance(k, str)):
-    if only and not any(o in kind for o in only): continue
-    found = defaults(kind)
-    if not found:
-        print('%s | - | not checked: no Modo defaults captured' % kind); continue
-    pat, typ, s = found
-    s = (s + [0.0] * 24)[:24]
-    named = [(i, n) for i, n in enumerate(names) if n and i < 22 and n not in ('Lower', 'Upper') and not n.startswith('@')]
-    # Enablers: each switch (a setting at 0 or 1) turned over, and the settings that let others count once they are
-    # raised (a single octave has no Frequency or Increment to show; a noise of Magnitude 0 no Seed or Scale): each
-    # set to 4.
-    RAISED = ('Octaves', 'Magnitude', 'Amplitude', 'Time', 'Levels', 'WaveAmplitude', 'WindAmplitude')
-    switches = [(i, n, 1.0 - s[i]) for i, n in named if s[i] in (0.0, 1.0) and n not in RAISED + ('Seed', 'NoiseSeed', 'RegionSeed')]
-    switches += [(i, n, 4.0) for i, n in named if n in RAISED and s[i] != 4.0]
-    # Every picture this kind needs: the default, each setting changed, and each again over each switch turned over.
-    jobs = [s]
-    plan = []
-    for i, n in named:
-        for v in changed(s[i]):
-            t = list(s); t[i] = v
-            plan.append((i, n, None, len(jobs))); jobs.append(t)
-            for k, kn, on in switches:
-                if k == i: continue
-                b = list(s); b[k] = on
-                c = list(b); c[i] = v
-                plan.append((i, n, kn, len(jobs))); jobs += [b, c]
-    vals = run([line(pat, typ, j) for j in jobs])
-    res = {}
-    for i, n, kn, at in plan:
-        r = res.setdefault(n, {'alone': 0.0, 'with': {}, 'default': s[i]})
-        if kn is None:
-            r['alone'] = max(r['alone'], differs(vals[at], vals[0]))
-        else:
-            r['with'][kn] = max(r['with'].get(kn, 0.0), differs(vals[at + 1], vals[at]))
-    for n, r in res.items():
-        if r['alone'] > 1e-4:
-            verdict = 'works'
-        else:
-            need = [kn for kn, d in r['with'].items() if d > 1e-4]
-            verdict = ('works with %s set' % ' or '.join(need)) if need else 'DOES NOTHING'
-        print('%s | %s | %s (Modo default %g)' % (kind, n, verdict, r['default']))
+    for kind, mode, reader in subjects():
+        if only and not any(o in kind for o in only):
+            continue
+        modo = modo_defaults(kind)
+        asked = {}
+
+        def channel_for(override):
+            def channel(layer, key, default=None):
+                asked.setdefault(key, modo.get(key, default))
+                return override.get(key, modo.get(key, default))
+            return channel
+
+        def line(override):
+            try:
+                data = reader(channel_for(override))
+            except Exception as e:  # noqa: BLE001
+                return None, str(e)
+            s = (list(data['settings']) + [0.0] * 24)[:24]
+            rows = [float(v) for row in (data.get('rows') or P.IDENTITY_ROWS) for v in row][:12]
+            return '%d %d %d %s %s' % (mode, data['pattern'], data.get('type', 0), ' '.join('%.6g' % float(v) for v in s),
+                                       ' '.join('%.6g' % v for v in rows)), None
+
+        base, error = line({})
+        if base is None:
+            print('%s | - | not checked: the reader refused its defaults (%s)' % (kind, error))
+            continue
+        keys = [k for k in asked if k not in SKIPPED and not str(k).startswith('@')]
+        switches = []
+        for k in keys:
+            v = asked[k]
+            if k in RAISED and not isinstance(v, str):
+                switches.append((k, 4.0))
+            elif not isinstance(v, str) and v in (0, 1, 0.0, 1.0, True, False) and k not in NOT_SWITCHES:
+                switches.append((k, 1.0 - float(v)))
+            elif isinstance(v, str):
+                # A choice (a Type, a Noise Type): each other one may be what lets a setting count (Noise's Frequencies
+                # with Fractal, not Simple).
+                options = P.CHOICES.get((kind, k), P.CHOICES.get(k, ())) or P.TYPES.get(kind, ())
+                switches += [(k, o) for o in options if o != v]
+        jobs, plan = [base], []
+        for k in keys:
+            for v in others(kind, k, asked[k]):
+                changed, _ = line({k: v})
+                if changed is None:
+                    continue
+                plan.append((k, None, len(jobs)))
+                jobs.append(changed)
+                for s, on in switches:
+                    if s == k:
+                        continue
+                    b, _ = line({s: on})
+                    c, _ = line({s: on, k: v})
+                    if b and c:
+                        plan.append((k, ('%s=%s' % (s, on)) if isinstance(on, str) else s, len(jobs)))
+                        jobs += [b, c]
+        values = run(jobs)
+        result = {}
+        for k, s, at in plan:
+            r = result.setdefault(k, {'alone': 0.0, 'with': {}})
+            if s is None:
+                r['alone'] = max(r['alone'], max(abs(x - y) for x, y in zip(values[at], values[0])))
+            else:
+                r['with'][s] = max(r['with'].get(s, 0.0), max(abs(x - y) for x, y in zip(values[at + 1], values[at])))
+        for k in keys:
+            if k not in result:
+                print('%s | %s | not checked: no other value to try (Modo default %s)' % (kind, k, asked[k]))
+                continue
+            r = result[k]
+            if r['alone'] > 1e-4:
+                verdict = 'works'
+            else:
+                need = [s for s, d in r['with'].items() if d > 1e-4]
+                verdict = ('works with %s set' % ' or '.join(sorted(set(need)))) if need else 'DOES NOTHING'
+            print('%s | %s | %s (Modo default %s)' % (kind, k, verdict, ('%g' % asked[k]) if not isinstance(asked[k], str) else asked[k]))
+
+
+if __name__ == '__main__':
+    main()

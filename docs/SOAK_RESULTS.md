@@ -262,12 +262,25 @@ Judged again in round 10, after round 6's MoonLightIPR build.
 ### Wiring test: what each procedural setting does (2026-12-01)
 
 Reaching an engine's scene is not the same as doing something: every Cellular setting reached all three engines, yet
-Octaves, Frequency and Increment change nothing unless Fractalize is on. The effect check evaluates each Enhance: Modo
-texture through the pattern code all three engines share (`modo_patterns.h`), with each setting changed in turn, and
-again with each switch turned over. Of 1,002 settings: **210 work only once another is set** (most a noise's Seed,
-Octaves, Scale and Detail, which need its Magnitude), now named in the render's notices and listed in
-[Procedural settings that need a switch](PROCEDURAL_SWITCHES.md); **91 do nothing at all** in any state (Skins 22,
-Geometric 16, Tiles 15, Organic 11, Space 11, others 16), to be ported family by family against Modo's own pictures.
+Octaves, Frequency and Increment change nothing unless Fractalize is on. The effect check (`tools/soak/effect_check.py`)
+reads every kind the plugin draws through the pattern code all three engines share (`modo_patterns.h`) with the kit's
+own readers, from Modo's defaults: the Enhance: Modo textures, Modo's own patterns (Noise, Cellular, Checker, Grid,
+Dots, Wood, Weave, Ripples, Gabor, Poisson), the Waveforms, Process and RegionalHSV. Each setting is changed in turn,
+and again with each other setting that could hold it back turned on, raised or chosen otherwise. Of 1,813 settings:
+
+- **1,355 work.**
+- **348 work only once another is set** (most a noise's Seed, Octaves, Scale and Detail, which need its Magnitude;
+  classic Noise's Frequencies, which need Type Fractal or Turbulence): 322 of them, one setting waiting on one other,
+  are named in the render's notices and listed in [Procedural settings that need a switch](PROCEDURAL_SWITCHES.md).
+- **106 do nothing at all** in any state. Some do nothing in Modo either: Modo's own pictures show the Geometric
+  patterns' Region Seed changing nothing, and Reverse leaves the symmetric Waveforms (Gaussian, Scallop, Smooth) as they
+  are. Modo's pictures of the rest (round 42) sort them into those and the ones to port.
+- **4 not checked:** Wood, Weave, Ripples and Gabor's Type have no other choice the kit knows.
+
+Modo's Processing textures (EasyGrad, RegionalHSV, Process, Gradient, Curvature, Occlusion, Tension, Variation, Vertex
+Map, Constant) have a soak suite of their own (`suite_processing.py`): every channel of each, frame 1 at Modo's default
+and frame 2 changed, in a self-lit material so Modo's renderer shows the same numbers, and every engine held to Modo's
+own render of the same frames (`Grid.modo_render`; the judge's cells marked 'modo').
 
 ### Wiring test: MoonShine graph editor connections (2026-12-01)
 
