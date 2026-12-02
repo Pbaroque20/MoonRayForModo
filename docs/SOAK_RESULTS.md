@@ -248,7 +248,12 @@ partly, 86 far: the patterns were written after Modo's look, not measured.
   a ramp draw their curve: curves of the value beneath. Now processes (49e90c8e, pattern 420 on), fitted to Modo's
   curves: within 0.03 on average for 15 of 16, with Invert, Reverse, Repeat and Triangle. Noise is flat white in Modo:
   not matched.
-- **To do, family by family:** Geometric (Linear runs along Y in Modo, its cells turned by Region Seed), Skins, Panels,
+- **Geometric (14), measured, not yet ported** (round 35: Region Seed 0, and an 8 m wall): Modo's are periodic along
+  the texture's own axes with a period of about 1.5 m, not one shape per 1 m cell as the kit draws them. Linear: a soft
+  ramp of about 0.5 m up Y, white for the rest of the 1.5 m, then a step down; Box and Circular laid around the
+  texture's origin with the same period. Neither the period nor the ramp comes from a visible setting (noise Scale 2,
+  Magnitude 0). Next: finer profiles at several Smooth and Region Seed values, then the port.
+- **To do, family by family:** Geometric (above), Skins, Panels,
   Organic, Noise, Space, Water. Built into all three engines (rounds 32-34; XPU2's GPU programs compiled again): the materials suite's
   Waveform cells pass in all three (a checker beneath each). Fish Scales: XPU2 and MoonLightIPR agree, MoonRay 1.5x: open.
 
