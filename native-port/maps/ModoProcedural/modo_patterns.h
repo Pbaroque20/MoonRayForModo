@@ -1495,6 +1495,19 @@ MP_HEAVY float mp_enhance_geometric(int pattern, int type, float px, float py, f
     float x = px + mp_tile_warp(type, px, py, pz, s, 0);
     float y = py + mp_tile_warp(type, px, py, pz, s, 1);
     float z = pz + mp_tile_warp(type, px, py, pz, s, 2);
+    if (pattern == 206) {
+        // Iris as Modo draws it (its pictures on a 4 m wall, 2026-12-02): one disc 1.5 m across the origin's radius,
+        // grey with fine bright and dark streaks out from the middle (noise round the angle), its edge fading over
+        // 0.75 m of Smooth. Region Seed changes nothing in Modo.
+        float r = MP_SQRT(x * x + y * y);
+        if (r >= 1.5f) return mp_range(0.0f, s.v[14], s.v[15]);
+        float a = MP_ATAN2(y, x);
+        float streak = mp_basis(0, 6.0f * MP_COS(a) + 0.15f * r, 6.0f * MP_SIN(a), 0.4f * r, 7) +
+                       0.5f * mp_basis(0, 14.0f * MP_COS(a), 14.0f * MP_SIN(a), 0.8f * r, 9);
+        float k = 0.75f * MP_MAX(0.0f, s.v[2]);
+        float edge = k > 0.0f ? 1.0f - mp_smooth((r - (1.5f - k)) / k) : 1.0f;
+        return mp_range(mp_clamp01((0.54f + 0.6f * streak) * edge), s.v[14], s.v[15]);
+    }
     if (pattern == 209 || pattern == 212) {
         // Radial and Spiral as Modo draws them (its pictures on an 8 m wall, 2026-12-01; within 0.012 and 0.036 of
         // Modo's on average): one disc 1.5 m across the origin's radius, Rays sectors each falling from 1 to 0 round it,
@@ -1905,7 +1918,9 @@ MP_HEAVY float mp_enhance_space(int pattern, int type, float x, float y, float z
         // Planet: latitude. Land and sea, ice towards the poles. Modo's (its pictures, 2026-12-02): white land on
         // black sea in fine fractal noise, and ice about the locator's Y axis, within 1.7 / Latitude^0.7 of the middle
         // and its edge broken by the noise (Latitude 0.5 ices most of a 4 m wall, 4 a small cap).
-        float n = 0.545f * mp_fbm_modo(type, x, y, z, seed, octaves, s.v[2], s.v[3], 0);
+        // Its land is rough to the finest octave: Increment there is the roughness, each octave Frequency^-Increment as
+        // strong (0.87 at its default 0.2), as Modo's pictures show it.
+        float n = 1.0f * mp_fbm(type, x, y, z, seed, octaves, s.v[2], s.v[3], 0);
         float land = mp_clamp01(0.2f + 2.0f * n);
         float extent = MP_MAX(1e-4f, MP_SQRT(x * x + y * y + z * z));
         float reach = 1.7f * MP_POW(MP_MAX(0.05f, s.v[4]), -0.7f);
