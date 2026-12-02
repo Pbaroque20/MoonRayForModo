@@ -1936,9 +1936,10 @@ MP_HEAVY float mp_enhance_space(int pattern, int type, float x, float y, float z
         float push = s.v[5] * mp_fbm(type, x * g, y * g, z * g, seed + 7, octaves, s.v[2], s.v[3], 0);
         t = mp_unit(mp_fbm(type, x + push, y - push, z + push, seed, octaves, s.v[2], s.v[3], 0));
     } else if (pattern == 272) {
-        // Terra: mountainous land, sharp ridges.
-        float n = 1.0f - MP_ABS(mp_fbm(type, x, y, z, seed, octaves, s.v[2], s.v[3], 0));
-        t = n * n;
+        // Terra: mountainous land, sharp ridges. Modo's is dark, greyer away from the noise's middle and black along
+        // it (its picture, 2026-12-02: (1.85 |n|)^1.5 at 0.7 of the noise's size; the kit drew its inverse).
+        float n = MP_ABS(mp_fbm(type, x * 0.7f, y * 0.7f, z * 0.7f, seed, octaves, s.v[2], s.v[3], 0));
+        t = MP_POW(mp_clamp01(1.85f * n), 1.5f);
     } else if (pattern == 273) {
         // Windows: seed, horizontal min and max, vertical min and max, windows on, smooth. A building's windows as
         // Modo draws them (its pictures, 2026-12-02): 10.67 to the unit each way, a frame 0.12 wide and the H Max
