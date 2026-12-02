@@ -160,7 +160,7 @@ def notice(kind, value, label=None):
             grouped[(switch, switch_default)].append(made.words(setting))
         for (switch, switch_default), settings in sorted(grouped.items()):
             page.append('| %s | %s | %s |' % (made.title(kind), ', '.join(settings), made.state(switch, switch_default)))
-    page += ['', "Found by the wiring test's effect check (`tools/soak/effect_check.py`): each setting changed in turn through the",
+    page += ['', "Found by the Exhaustive Matrix / Combinatorial Testing (`tools/soak/effect_check.py`): each setting changed in turn through the",
              'pattern code all three engines share, and again with each other setting that could hold it back turned on or raised.']
     (ROOT / 'docs/PROCEDURAL_SWITCHES.md').write_text('\n'.join(page) + '\n', encoding='utf-8', newline='\n')
     print('%d textures, %d settings' % (len(made.NEEDS), sum(len(v) for v in made.NEEDS.values())))

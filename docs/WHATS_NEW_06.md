@@ -1,12 +1,12 @@
 # What's new in 0.6, the Pre-Production Checks update
 
-0.6 is not released yet. It is about **every setting working in every engine**. Each property the plugin exposes was changed in turn and traced through MoonRay, XPU2 and MoonLightIPR, and suites of test scenes (materials, lights, cameras, render settings, geometry, animation, outputs, Source Overrides) were rendered in all three and judged against each other, and against Modo's own pictures where Modo draws the same thing. What the checks found is fixed below. The full record, with what is still open, is in [Soak test results](SOAK_RESULTS.md).
+0.6 is not released yet. It is about **every setting working in every engine**, checked by Parameter Sweep Testing in three parts. An **End-to-End Property Wiring Audit** changed each property the plugin exposes, each procedural texture channel, each MoonShine graph connection and each compositor node's settings and inputs, and traced it into MoonRay, XPU2 and MoonLightIPR. **Exhaustive Matrix / Combinatorial Testing** changed each procedural setting alone and with each setting it may wait on, against Modo's own pictures across its range. A **Differential Rendering Regression Suite** rendered scenes (materials, lights, cameras, render settings, geometry, animation, outputs, Source Overrides, Processing textures) in all three engines and judged them against each other, and against Modo's own render where Modo draws the same thing. What the checks found is fixed below. The full record, with what is still open, is in [Parameter Sweep Testing results](PARAMETER_SWEEP_RESULTS.md).
 
 ## Modo's textures as Modo draws them
 
 - **Enhance: Modo Tiles** are laid by their own **X Repeats and Y Repeats** (24 by 12 to the unit by default), through the object too, and each tile is whole unless **Regions** is on. Before, every tile was five to ten times too large and a random grey. Against Modo's own pictures, 12 of the 31 Tiles now match closely, where 2 did.
 
-  ![Tiles Checks and Bricks: Modo (left of each pair) and the plugin (right), before (left column) and now (right column)](images/soak/tiles-against-modo.jpg)
+  ![Tiles Checks and Bricks: Modo (left of each pair) and the plugin (right), before (left column) and now (right column)](images/parameter-sweep/tiles-against-modo.jpg)
 
 - **Enhance: Modo Waveforms** bend the value beneath them, as Modo's do: Ramp gives back what is under it, Gamma darkens it, Sine turns it into waves. They were drawn as stripes of their own. Their curves follow Modo's to within 3% on average for 15 of the 16 Waveforms, with **Invert, Reverse, Repeat and Triangle**.
 - **Enhance: Modo Geometric** Box, Linear, Corners, Circular, Polygon, Ring, Dimples, Grid, Radial and Spiral repeat as Modo's do, with Modo's soft bands. They were drawn one shape to a square metre.
@@ -14,7 +14,7 @@
 - **13 Enhance: Modo textures** that rendered black or wrong (Leather, Frog Skin, Scratches, Scruffed, Diamond Deck, Counter, Water Surf, Space...) now look as Modo draws them.
 - **Solid procedural textures on a floor at height 0** are no longer grainy in MoonRay. A surface lying exactly on one of a pattern's whole planes flickered from side to side of it in MoonRay alone; XPU2 and MoonLightIPR drew it clean.
 
-  ![A Plaid procedural on a floor: before (top), MoonRay grainy beside XPU2 and MoonLightIPR; now (bottom), all three alike](images/soak/procedural-grain.jpg)
+  ![A Plaid procedural on a floor: before (top), MoonRay grainy beside XPU2 and MoonLightIPR; now (bottom), all three alike](images/parameter-sweep/procedural-grain.jpg)
 
 ## MoonRay
 

@@ -1,11 +1,19 @@
-# Soak test results: the Pre-Production Checks behind 0.6
+# Parameter Sweep Testing: the Pre-Production Checks behind 0.6
 
-0.6, the **Pre-Production Checks update**, comes from these tests. Every setting the plugin exposes was changed in turn,
-and every connection the MoonShine graph editor allows was made, and each traced through MoonRay, XPU2 and
-MoonLightIPR (the wiring test), and suites of test scenes were rendered in all
-three engines and judged against each other, and against Modo's own pictures where Modo draws the same thing (the soak
-tests). What they found and what was fixed is in [What's new in 0.6](WHATS_NEW_06.md); this page is the full record,
-with what is still open.
+0.6, the **Pre-Production Checks update**, comes from Parameter Sweep Testing, in three parts:
+
+- **End-to-End Property Wiring Audit:** every setting the plugin exposes, every procedural texture channel, every
+  connection the MoonShine graph editor allows and every compositor node's settings and inputs, changed in turn and
+  traced into what MoonRay, XPU2 and MoonLightIPR are given (and, for the compositor, into the composite itself).
+- **Exhaustive Matrix / Combinatorial Testing:** each procedural setting changed in turn through the code all three
+  engines share, and again with each setting it may wait on (a switch, Octaves, Magnitude, a Type); Modo's own pictures
+  of each across its range.
+- **Differential Rendering Regression Suite:** suites of test scenes (materials, lights, cameras, render settings,
+  geometry, animation, outputs, Source Overrides, Processing textures) rendered in all three engines and judged against
+  each other, and against Modo's own render where Modo draws the same thing.
+
+What they found and what was fixed is in [What's new in 0.6](WHATS_NEW_06.md); this page is the full record, with what
+is still open.
 
 **In short:**
 
@@ -14,14 +22,14 @@ with what is still open.
 - **Every exposed setting reaches the engines it is meant for:** 3,101 of Modo's 3,757 procedural texture channels
   reach all three; the MoonRay items' attributes the test could not trace are ones its small scene cannot show.
 - **MoonShine graph editor connections:** each link the editor allows, into every input of every node and from every
-  texture node into a material, traced through the three engines ([below](#wiring-test-moonshine-graph-editor-connections-2026-12-01)).
+  texture node into a material, traced through the three engines ([below](#end-to-end-property-wiring-audit-moonshine-graph-editor-connections-2026-12-01)).
 - **Modo's Enhance textures** are being matched to Modo's own pictures family by family (Tiles and Waveforms done).
 - **Pictures** of each suite in the three engines are [below](#pictures).
 
-How the tests work: the soak tests (`tools/soak/`) build scenes in a test Modo, one cell per setting, and render each
+How the tests work: the Differential Rendering Regression Suite (`tools/soak/`) builds scenes in a test Modo, one cell per setting, and render each
 frame in MoonRay, XPU2 and MoonLightIPR. `tools/soak/judge.py` then checks every cell: does the setting change the
 picture, does it change it as MoonRay does, and is anything black that should not be. Each suite writes
-`test-results/soak/<suite>/judged/index.html` and `report.json`. The wiring test is `tools/soak/trace_properties.py`;
+`test-results/soak/<suite>/judged/index.html` and `report.json`. The End-to-End Property Wiring Audit is `tools/soak/trace_properties.py` and `tools/soak/trace_compositor.py`; the Exhaustive Matrix / Combinatorial Testing is `tools/soak/effect_check.py`;
 Modo's reference pictures come from `tools/probe_cl_rjj_reference.py` and `tools/rjj_compare.py`.
 
 This page records what each run found and what was done about it, newest run first. The fixes are on the
@@ -44,12 +52,12 @@ This page records what each run found and what was done about it, newest run fir
 
 The counts are each suite's latest judging.
 
-| Wiring group | What is traced | Last traced | Notes |
+| Wiring audit group | What is traced | Last traced | Notes |
 |---|---|---|---|
 | render_settings | each Render Settings control (152) | 2026-12-01 | 23 read as dead, mostly routes the tracer does not follow yet |
 | moonray_items | each MoonRay item attribute (966) | 2026-12-01 | 67 read as dead, all from the tracer's small scene |
 | procedurals | each Modo procedural channel | 2026-12-01 | 3,101 of 3,757 reach all three engines |
-| moonshine | each MoonShine graph editor connection (about 1,500) | partial run | [below](#wiring-test-moonshine-graph-editor-connections-2026-12-01) |
+| moonshine | each MoonShine graph editor connection (about 1,500) | partial run | [below](#end-to-end-property-wiring-audit-moonshine-graph-editor-connections-2026-12-01) |
 
 ## Pictures
 
@@ -59,45 +67,45 @@ of every frame are in each suite's `judged/index.html` (test-results, not in the
 
 **Materials, frame 2: Modo procedurals, one in each cell, switched on (frame 1 has them off)**
 
-![Materials, frame 2: Modo procedurals, one in each cell, switched on (frame 1 has them off)](images/soak/materials.jpg)
+![Materials, frame 2: Modo procedurals, one in each cell, switched on (frame 1 has them off)](images/parameter-sweep/materials.jpg)
 
 **Lights, frame 2: Modo and MoonRay lights, light filters, IES profiles**
 
-![Lights, frame 2: Modo and MoonRay lights, light filters, IES profiles](images/soak/lights.jpg)
+![Lights, frame 2: Modo and MoonRay lights, light filters, IES profiles](images/parameter-sweep/lights.jpg)
 
 **Cameras, frame 1: Modo and MoonRay camera types and lenses**
 
-![Cameras, frame 1: Modo and MoonRay camera types and lenses](images/soak/cameras.jpg)
+![Cameras, frame 1: Modo and MoonRay camera types and lenses](images/parameter-sweep/cameras.jpg)
 
 **Render settings, frame 1: the defaults every other frame changes one setting from**
 
-![Render settings, frame 1: the defaults every other frame changes one setting from](images/soak/render_settings.jpg)
+![Render settings, frame 1: the defaults every other frame changes one setting from](images/parameter-sweep/render_settings.jpg)
 
 **Geometry, frame 2: subdivision, smoothing, displacement, instances, curves, volumes**
 
-![Geometry, frame 2: subdivision, smoothing, displacement, instances, curves, volumes](images/soak/geometry.jpg)
+![Geometry, frame 2: subdivision, smoothing, displacement, instances, curves, volumes](images/parameter-sweep/geometry.jpg)
 
 **Animation, frame 10: motion blur on moving items, lights and fur**
 
-![Animation, frame 10: motion blur on moving items, lights and fur](images/soak/animation.jpg)
+![Animation, frame 10: motion blur on moving items, lights and fur](images/parameter-sweep/animation.jpg)
 
 **Interactions, frame 1: features used together**
 
-![Interactions, frame 1: features used together](images/soak/interactions.jpg)
+![Interactions, frame 1: features used together](images/parameter-sweep/interactions.jpg)
 
 **Source Overrides, frame 1: each MoonRay fix switched on**
 
-![Source Overrides, frame 1: each MoonRay fix switched on](images/soak/source_overrides.jpg)
+![Source Overrides, frame 1: each MoonRay fix switched on](images/parameter-sweep/source_overrides.jpg)
 
 **Procedural grain, before and after** (Tiles Plaid on a floor at height 0): before (top), MoonRay grainy beside XPU2 and
 MoonLightIPR; now (bottom), all three alike.
 
-![Plaid before and after](images/soak/procedural-grain.jpg)
+![Plaid before and after](images/parameter-sweep/procedural-grain.jpg)
 
 **Tiles against Modo** (Checks and Bricks on a wall): Modo left of each pair, the plugin right; before (left column),
 now (right column).
 
-![Tiles against Modo](images/soak/tiles-against-modo.jpg)
+![Tiles against Modo](images/parameter-sweep/tiles-against-modo.jpg)
 
 ## Run of 2026-11-30
 
@@ -131,7 +139,7 @@ now (right column).
 | MoonLightIPR: a Specular Amount image layer did nothing on the form path (1% against 22%) | MoonLightIPR | Fixed 2026-12-01 (3cf922a3, built in round 6): the layer goes to the _specShare channel as its share of the lobe (tests/test_moonlightipr_specular_amount.py). Built with round 6; judged with the next materials capture |
 | MoonLightIPR's roughness 0.95 is 1.42x MoonRay's (series, frame 3) | MoonLightIPR | Not yet checked |
 | Lights frames take over 15 minutes in MoonRay | MoonRay | Fast for the first ~40% of the frame, then very slow; being traced |
-| Reflection, subsurface and bump rotation cells show no change | all | Soak cells (2026-12-01): all three engines agree. Reflection Amount alone does nothing under Match Specular (Modo's default; the kit warns when it is off); subsurface at 5 mm and bumps at 0.02 are below the threshold. The cells now use specular 0.6, 5 cm and 0.08 |
+| Reflection, subsurface and bump rotation cells show no change | all | regression suite cells (2026-12-01): all three engines agree. Reflection Amount alone does nothing under Match Specular (Modo's default; the kit warns when it is off); subsurface at 5 mm and bumps at 0.02 are below the threshold. The cells now use specular 0.6, 5 cm and 0.08 |
 | Hair count, curve width, mesh instance show no change; VDB cell fails in the probe | all | Not yet checked |
 | Alembic cell had no file | all | Mesher.abc (fluid, 2.8 to 7.96 s) given: the cell now shows a named file on a frame inside its samples (5 s), fitted to the cell. Runs with the geometry recapture (MOONRAY_SOAK_ABC) |
 | XPU2: one RDLA error and a black subsurface cell (render_settings) | XPU2 | Black subsurface: Subsurface off, as MoonRay (round 5). The RDLA error did not come back in round 5 |
@@ -252,14 +260,14 @@ Judged again in round 10, after round 6's MoonLightIPR build.
 | Finding | Engines | State |
 |---|---|---|
 | Camera Background Color and Image rendered black (frames background_red, _blue, _bright, _image: the gaps between the tiles black, and the dissolve cell 1.6-3.6x darker than XPU2's) | MoonRay | Fixed as a Source Override, uncommitted: "Camera Background seen in MoonRay" (`MOONRAY_MODO_CAMERA_ONLY_LIGHTS`, on by default; tools/port_camera_only_lights.py, tests/test_camera_only_lights.py). The kit's background is an EnvLight seen by the camera and lighting nothing; MoonRay tests what a camera ray sees of a light against the light's other visibility switches (LightUtil.cc isLightActive), so it was never seen. XPU2 and MoonLightIPR were right. Built, checked and judged again in round 9 |
-| MoonLightIPR judged on MoonRay render settings it does not read by decision (shadows off, subsurface off, clamp from bounce, texture blur: 17 failures) | MoonLightIPR | Suite: a case of MoonRay-only settings (the wiring test's "only moonray, xpu2") is judged in MoonRay and XPU2 alone |
+| MoonLightIPR judged on MoonRay render settings it does not read by decision (shadows off, subsurface off, clamp from bounce, texture blur: 17 failures) | MoonLightIPR | Suite: a case of MoonRay-only settings (the End-to-End Property Wiring Audit's "only moonray, xpu2") is judged in MoonRay and XPU2 alone |
 | The subsurface cell black with Subsurface off | MoonRay, XPU2 | Expected: MoonRay returns no light from a subsurface-only material when subsurface is off (PathIntegratorSubsurface.cc); the case may go black now |
 | EXR compression, multipart and evaluated geometry frames 1.0-2.3% off frame 1 | MoonRay, XPU2 | Each frame's own noise (its own seed): a 'same' frame may now differ by 1.5x the engine's median frame-to-frame change |
 | XPU2 shows no change for Mirror / Refraction 8 and Texture Blur 0.2 (MoonRay 2-4%) | XPU2 | Not bugs: XPU2 reads both (cpu_scene.h; the blur reaches the GPU's texture derivatives). Texture Blur changes XPU2's picture 1.9% against MoonRay's 2.3%, just under the judge's 2%. Mirror / Refraction 8 changes only the glass cell, where each engine's mean swings with a few pixels of the sun seen through the ball (values in the thousands): MoonRay 0.60 -> 0.95, XPU2 0.82 -> 0.63, both noise |
 | MoonLightIPR at Total 0 and Mirror / Refraction 0: the glass ball lit (1.42x), and the glass cell dark (0.05x) where MoonRay and XPU2 still show the background through the glass tile | MoonLightIPR | Not yet checked: MoonRay sees the environment through one smooth glass surface even with no mirror bounces left |
 | MoonLightIPR does not show the sun seen through glass (Environment off: a few pixels of 1600-2800 in MoonRay and XPU2, under 1.5 in MoonLightIPR) | MoonLightIPR | Not yet checked; hidden under the environment otherwise |
 
-### Wiring test: what each procedural setting does (2026-12-01)
+### Exhaustive Matrix / Combinatorial Testing: what each procedural setting does (2026-12-01)
 
 Reaching an engine's scene is not the same as doing something: every Cellular setting reached all three engines, yet
 Octaves, Frequency and Increment change nothing unless Fractalize is on. The effect check (`tools/soak/effect_check.py`)
@@ -278,11 +286,11 @@ and again with each other setting that could hold it back turned on, raised or c
 - **4 not checked:** Wood, Weave, Ripples and Gabor's Type have no other choice the kit knows.
 
 Modo's Processing textures (EasyGrad, RegionalHSV, Process, Gradient, Curvature, Occlusion, Tension, Variation, Vertex
-Map, Constant) have a soak suite of their own (`suite_processing.py`): every channel of each, frame 1 at Modo's default
+Map, Constant) have a regression suite of their own (`suite_processing.py`): every channel of each, frame 1 at Modo's default
 and frame 2 changed, in a self-lit material so Modo's renderer shows the same numbers, and every engine held to Modo's
 own render of the same frames (`Grid.modo_render`; the judge's cells marked 'modo').
 
-### Wiring test: MoonShine graph editor connections (2026-12-01)
+### End-to-End Property Wiring Audit: MoonShine graph editor connections (2026-12-01)
 
 `tools/soak/trace_properties.py --groups moonshine` (no Modo needed). Every link the MoonShine graph editor allows, as its
 own check does (`nodes.validate`), is made on a small scene and traced through each engine's scene:
@@ -342,7 +350,7 @@ partly, 86 far: the patterns were written after Modo's look, not measured.
   traces again. Settings the kit does not read (Full3D, Regions, Repeats, Distrib, Triangle, Repeat, Reverse, Invert,
   Upper...) are to be ported from round 24's list.
 
-### Wiring test, round 15 (MoonRay items and procedurals with the fixed tracer, 2026-12-01)
+### End-to-End Property Wiring Audit, round 15 (MoonRay items and procedurals with the fixed tracer, 2026-12-01)
 
 **MoonRay items (966 attributes):** 169 reach all three engines, 450 MoonRay and XPU2, 107 MoonRay alone; 173 are kinds the
 tracer does not change (strings, item links, lists). 67 read as dead (was 434), all from the tracer's small scene:
@@ -377,7 +385,7 @@ same build on the old one; round 13b renders the new frame with each override of
 spread (1.3-1.5x), a link with a light left out (1.28x), Mesh Light and the mirror lobe switch barely change; the
 ellipse and barn door cells still change under 0.5% in every engine.
 
-### Wiring test, round 7 (MoonRay items and procedurals, 2026-12-01)
+### End-to-End Property Wiring Audit, round 7 (MoonRay items and procedurals, 2026-12-01)
 
 The first run of the MoonRay items group read 434 of 966 attributes as dead, and the procedurals group failed on all 155
 channels. Both were the tracer's own faults (tools/soak/trace_properties.py, fixed; traced again in round 15):
@@ -391,7 +399,7 @@ does not draw, decision 1/2 apply per item). Left as dead and not faults: a ligh
 Automatic Presence Shadows decides, presence_shadows.automatic; on in the test Modo), and EnvLight's Replace Modo
 Environment (nothing to replace in the tracer's scene). MeshLight's 24 need a mesh to name (the tracer gives none).
 
-### Wiring test (Render Settings, 2026-12-01)
+### End-to-End Property Wiring Audit (Render Settings, 2026-12-01)
 
 Every Render Settings control is changed as the control changes it (`scene_settings.put`) and traced to MoonRay's scene
 (preview and file), its command line, XPU2's scene, MoonLightIPR's scene and the window (`tools/soak/trace_properties.py`).
@@ -401,12 +409,12 @@ tracer does not follow yet (read from Modo at capture: tessellation, surface, su
 session). To look at: deep output's four settings, the background image, the environment background AOV, the Uniform
 Fill Light reaching XPU2.
 
-### Not bugs (soak harness or expectations)
+### Not bugs (the test harness or expectations)
 
 - More background seen through dissolve in XPU2 than MoonRay: the MoonRay picture compared against was stale.
 - Displaced hard edges "ignores the value": the change is only along the cube's edges, about 1% of the cell. The judge
   now accepts an edge-only change that stands clear of the control cells' noise (3346b5de).
-- The soak grid wrote 256 samples a pixel (Pixel Samples 16, read by MoonRay as the square root): lights, outputs and
+- The regression suite grid wrote 256 samples a pixel (Pixel Samples 16, read by MoonRay as the square root): lights, outputs and
   animation frames took 25 minutes and more (62acfa43, 9cfabe1c).
 - MoonLightIPR's AOVs are its own set, not MoonRay's: no longer compared to MoonRay's outputs (60b81993).
 - Many harness fixes along the way (cell winding, keying by frame, Modo dialogs, judge metrics): 53f297b8, 39be6e02,

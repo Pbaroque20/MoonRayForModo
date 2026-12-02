@@ -103,5 +103,5 @@ The most common:
 | Tiles - Wall | Distrib | Regions on |
 | Poisson Noise | Amplitude Ratio, Frequency Ratio | Frequencies above 1 |
 
-Found by the wiring test's effect check (`tools/soak/effect_check.py`): each setting changed in turn through the
+Found by the Exhaustive Matrix / Combinatorial Testing (`tools/soak/effect_check.py`): each setting changed in turn through the
 pattern code all three engines share, and again with each other setting that could hold it back turned on or raised.
