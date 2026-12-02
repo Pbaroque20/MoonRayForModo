@@ -1,8 +1,8 @@
 # Decisions backlog
 
-Findings from Parameter Sweep Testing (and related work) that need the user's decision before anything is done. Newest
+Findings from Parameter Soak Testing (and related work) that need the user's decision before anything is done. Newest
 first. Each item says what was found, the options, and what is recommended. Nothing here has been changed without a
-decision; work that needed none is in `docs/PARAMETER_SWEEP_RESULTS.md`.
+decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 
 ## Open
 

@@ -1,6 +1,6 @@
-# Parameter Sweep Testing: the Pre-Production Checks behind 0.6
+# Parameter Soak Testing: the Pre-Production Checks behind 0.6
 
-0.6, the **Pre-Production Checks update**, comes from Parameter Sweep Testing, in three parts:
+0.6, the **Pre-Production Checks update**, comes from Parameter Soak Testing, in three parts:
 
 - **End-to-End Property Wiring Audit:** every setting the plugin exposes, every procedural texture channel, every
   connection the MoonShine graph editor allows and every compositor node's settings and inputs, changed in turn and
@@ -67,45 +67,45 @@ of every frame are in each suite's `judged/index.html` (test-results, not in the
 
 **Materials, frame 2: Modo procedurals, one in each cell, switched on (frame 1 has them off)**
 
-![Materials, frame 2: Modo procedurals, one in each cell, switched on (frame 1 has them off)](images/parameter-sweep/materials.jpg)
+![Materials, frame 2: Modo procedurals, one in each cell, switched on (frame 1 has them off)](images/parameter-soak/materials.jpg)
 
 **Lights, frame 2: Modo and MoonRay lights, light filters, IES profiles**
 
-![Lights, frame 2: Modo and MoonRay lights, light filters, IES profiles](images/parameter-sweep/lights.jpg)
+![Lights, frame 2: Modo and MoonRay lights, light filters, IES profiles](images/parameter-soak/lights.jpg)
 
 **Cameras, frame 1: Modo and MoonRay camera types and lenses**
 
-![Cameras, frame 1: Modo and MoonRay camera types and lenses](images/parameter-sweep/cameras.jpg)
+![Cameras, frame 1: Modo and MoonRay camera types and lenses](images/parameter-soak/cameras.jpg)
 
 **Render settings, frame 1: the defaults every other frame changes one setting from**
 
-![Render settings, frame 1: the defaults every other frame changes one setting from](images/parameter-sweep/render_settings.jpg)
+![Render settings, frame 1: the defaults every other frame changes one setting from](images/parameter-soak/render_settings.jpg)
 
 **Geometry, frame 2: subdivision, smoothing, displacement, instances, curves, volumes**
 
-![Geometry, frame 2: subdivision, smoothing, displacement, instances, curves, volumes](images/parameter-sweep/geometry.jpg)
+![Geometry, frame 2: subdivision, smoothing, displacement, instances, curves, volumes](images/parameter-soak/geometry.jpg)
 
 **Animation, frame 10: motion blur on moving items, lights and fur**
 
-![Animation, frame 10: motion blur on moving items, lights and fur](images/parameter-sweep/animation.jpg)
+![Animation, frame 10: motion blur on moving items, lights and fur](images/parameter-soak/animation.jpg)
 
 **Interactions, frame 1: features used together**
 
-![Interactions, frame 1: features used together](images/parameter-sweep/interactions.jpg)
+![Interactions, frame 1: features used together](images/parameter-soak/interactions.jpg)
 
 **Source Overrides, frame 1: each MoonRay fix switched on**
 
-![Source Overrides, frame 1: each MoonRay fix switched on](images/parameter-sweep/source_overrides.jpg)
+![Source Overrides, frame 1: each MoonRay fix switched on](images/parameter-soak/source_overrides.jpg)
 
 **Procedural grain, before and after** (Tiles Plaid on a floor at height 0): before (top), MoonRay grainy beside XPU2 and
 MoonLightIPR; now (bottom), all three alike.
 
-![Plaid before and after](images/parameter-sweep/procedural-grain.jpg)
+![Plaid before and after](images/parameter-soak/procedural-grain.jpg)
 
 **Tiles against Modo** (Checks and Bricks on a wall): Modo left of each pair, the plugin right; before (left column),
 now (right column).
 
-![Tiles against Modo](images/parameter-sweep/tiles-against-modo.jpg)
+![Tiles against Modo](images/parameter-soak/tiles-against-modo.jpg)
 
 ## Run of 2026-11-30
 
