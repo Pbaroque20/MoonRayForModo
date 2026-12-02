@@ -1861,10 +1861,15 @@ MP_HEAVY float mp_enhance_space(int pattern, int type, float x, float y, float z
         }
         t = mp_clamp01(0.335f + 0.38f * (sum / 3.0f - 0.5f));
     } else if (pattern == 267) {
-        // Planet: latitude. Land and sea, ice towards the poles.
-        float land = mp_unit(mp_fbm(type, x, y, z, seed, octaves, s.v[2], s.v[3], 0));
+        // Planet: latitude. Land and sea, ice towards the poles. Modo's (its pictures, 2026-12-02): white land on
+        // black sea in fine fractal noise, and ice about the locator's Y axis, within 1.7 / Latitude^0.7 of the middle
+        // and its edge broken by the noise (Latitude 0.5 ices most of a 4 m wall, 4 a small cap).
+        float n = 0.545f * mp_fbm_modo(type, x, y, z, seed, octaves, s.v[2], s.v[3], 0);
+        float land = mp_clamp01(0.2f + 2.0f * n);
         float extent = MP_MAX(1e-4f, MP_SQRT(x * x + y * y + z * z));
-        t = MP_MAX(land, mp_step(MP_ABS(y) / extent, mp_clamp01(s.v[4]), 0.03f));
+        float reach = 1.7f * MP_POW(MP_MAX(0.05f, s.v[4]), -0.7f);
+        float ice = mp_step(MP_ABS(y) / extent + 0.6f * n, 0.35f, 0.1f) * (1.0f - mp_step(extent + 0.8f * n * reach, reach, 0.15f * reach));
+        t = MP_MAX(land, ice);
     } else if (pattern == 268) {
         // PlanetClouds: global scale, circulation, threshold. Clouds stretched by the planet's turning.
         // As Modo's: fine turbulent clouds a few centimetres across, drawn out sideways by the circulation, in
