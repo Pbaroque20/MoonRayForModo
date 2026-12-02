@@ -1,0 +1,182 @@
+"""MoonRay's combining materials in MoonLightIPR: DwaLayerMaterial, DwaMixMaterial and DwaSwitchMaterial as one surface,
+as MoonRay itself makes them (moonshine dwabase Blending.cc): the materials they combine are blended setting by setting
+(blendParameters, a lerp by the mask or mix, colours in the Blend Color Space), then shaded as one material. A Switch is
+the material it chooses. DwaTwoSidedMaterial is its front material (its back needs the kernel to tell the faces apart).
+
+Only what is set on the nodes is blended: a texture wired into the mask or mix is read at the value the node holds, and
+a texture wired into one of the materials shows on the material that weighs most (the graph is re-rooted there). Each is
+named in MoonLightIPR's notices."""
+import colorsys
+
+COMBINING = ('DwaLayerMaterial', 'DwaMixMaterial', 'DwaSwitchMaterial', 'DwaTwoSidedMaterial')
+COLOURS = ('color', 'raw_color', 'emission', 'raw_emission', 'fuzz_color', 'transmission_color', 'subsurface_color')
+DEPTH = 16
+
+
+def _parameters(graph, identity, source):
+    """A node's settings, with what the form holds for the graph's output (native_parameters) over the node's own."""
+    node = graph['nodes'][identity]
+    params = dict(node.get('parameters') or {})
+    if identity == graph['root']:
+        params.update(source.get('native_parameters') or {})
+    return params
+
+
+def _value(kind, params, key):
+    from . import node_defaults, shader_library
+    if key in params:
+        return params[key]
+    attribute = shader_library.catalog()[kind]['attributes'].get(key)
+    try:
+        return node_defaults.value(attribute) if attribute else None
+    except ValueError:
+        return None
+
+
+def _interpolated(mix, mode, multiplier):
+    """DwaMixMaterial's interpolateMix."""
+    import math
+    mix = mix * multiplier
+    if mode == 1:
+        mix = math.floor(mix)
+    elif mode == 2:
+        mix = math.floor(mix + 0.5)
+    elif mode == 3:
+        two_pi = 2.0 * math.pi
+        mix = (math.sin((mix + 0.5) * two_pi) + (mix + 0.5) * two_pi) / two_pi - 0.5
+    if abs(int(mix + 0.5) - mix) < 1e-4:
+        mix = float(int(mix + 0.5))
+    return mix
+
+
+def leaves(graph, identity, source, note, weight=1.0, depth=0, space=None):
+    """The plain materials a combining one comes to, each with its weight: [(identity, weight)], and the colour space
+    the outermost blend asks for (0 RGB, 1 HSV, 2 HSL)."""
+    node = graph['nodes'].get(identity)
+    if node is None or depth > DEPTH:
+        return [], space
+    kind = node.get('type')
+    if kind not in COMBINING:
+        return [(identity, weight)], space
+    params = _parameters(graph, identity, source)
+    inputs = node.get('inputs') or {}
+    if space is None:
+        space = int(_value(kind, params, 'blend_color_space') or 0)
+    parts = []
+    if kind == 'DwaLayerMaterial':
+        if 'mask' in inputs:
+            note('a texture wired into a Layer material\'s mask, shown at its Mask value')
+        mask = min(1.0, max(0.0, float(_value(kind, params, 'mask') if _value(kind, params, 'mask') is not None else 1.0)))
+        # MoonRay: lerp(B, A, mask), A the foreground.
+        parts = [(inputs.get('material_A'), mask), (inputs.get('material_B'), 1.0 - mask)]
+    elif kind == 'DwaMixMaterial':
+        if 'mix' in inputs:
+            note('a texture wired into a Mix material\'s mix, shown at its Mix value')
+        connected = sorted((int(k[len('material'):]), v) for k, v in inputs.items()
+                           if k.startswith('material') and k[len('material'):].isdigit() and v)
+        materials = [v for _, v in connected]
+        if not materials:
+            return [], space
+        count = len(materials)
+        remap = bool(_value(kind, params, 'remap_mix_to_inputs') if _value(kind, params, 'remap_mix_to_inputs') is not None else True)
+        multiplier, top = (count - 1, 1.0) if remap else (1, float(count - 1))
+        mix = min(top, max(0.0, float(_value(kind, params, 'mix') or 0.0)))
+        mix = _interpolated(mix, int(_value(kind, params, 'mix_interpolation') or 0), multiplier)
+        first = min(count - 1, max(0, int(mix)))
+        share = mix - first
+        parts = [(materials[first], 1.0 - share)]
+        if first + 1 < count and share > 0:
+            parts.append((materials[first + 1], share))
+    elif kind == 'DwaSwitchMaterial':
+        choice = int(_value(kind, params, 'choice') or 0)
+        chosen = inputs.get('material%d' % choice)
+        if not chosen:
+            note('a Switch material choosing an input with nothing wired in')
+            return [], space
+        parts = [(chosen, 1.0)]
+    else:  # DwaTwoSidedMaterial
+        note('a Two-Sided material, shown with its front material on both sides')
+        parts = [(inputs.get('front_material') or inputs.get('back_material'), 1.0)]
+    found = []
+    for child, share in parts:
+        if child and share > 0:
+            more, space = leaves(graph, child, source, note, weight * share, depth + 1, space)
+            found += more
+    return found, space
+
+
+def _blend_colour(a, b, t, space):
+    """colorSpaceLerp: from a to b by t, in RGB, HSV or HSL."""
+    if space == 1:
+        ha, hb = colorsys.rgb_to_hsv(*a), colorsys.rgb_to_hsv(*b)
+        return list(colorsys.hsv_to_rgb(*[x + (y - x) * t for x, y in zip(ha, hb)]))
+    if space == 2:
+        ha, hb = colorsys.rgb_to_hls(*a), colorsys.rgb_to_hls(*b)
+        return list(colorsys.hls_to_rgb(*[x + (y - x) * t for x, y in zip(ha, hb)]))
+    return [x + (y - x) * t for x, y in zip(a, b)]
+
+
+def _number(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _lerp(key, a, b, t, space):
+    """a to b by t where both are a setting MoonRay blends (a number, a colour, a vector); else None."""
+    if key in COLOURS and isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)) and len(a) == len(b) == 3:
+        return _blend_colour([float(x) for x in a], [float(x) for x in b], t, space)
+    if isinstance(a, float) and _number(b) or isinstance(b, float) and _number(a):
+        return float(a) + (float(b) - float(a)) * t
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)) and len(a) == len(b) and all(map(_number, list(a) + list(b))):
+        return [float(x) + (float(y) - float(x)) * t for x, y in zip(a, b)]
+    return None
+
+
+def blend(surfaces, space=0):
+    """Surfaces [(surface, weight)] as one, as MoonRay's blendParameters lerps them: numbers and colours by weight (a
+    chain of MoonRay's two-way blends, each by its share of the weight so far); switches, models and the rest from the
+    one that weighs most."""
+    surfaces = [(s, w) for s, w in surfaces if s is not None and w > 0]
+    if not surfaces:
+        return None
+    result = dict(max(surfaces, key=lambda sw: sw[1])[0])
+    current, held, blended = dict(surfaces[0][0]), surfaces[0][1], set()
+    for surface, weight in surfaces[1:]:
+        t = weight / (held + weight)
+        for key, value in surface.items():
+            made = _lerp(key, current.get(key), value, t, space)
+            if made is not None:
+                current[key] = made
+                blended.add(key)
+        held += weight
+    for key in blended:
+        result[key] = current[key]
+    return result
+
+
+def surface(source, note, native_surface):
+    """A combining material at the root of source's node graph as one surface, and source re-rooted at the material
+    that weighs most (its textures, its native shader). (None, source) where it comes to nothing MoonLightIPR draws."""
+    graph = source.get('node_graph') or {}
+    try:
+        found, space = leaves(graph, graph['root'], source, note)
+    except (KeyError, TypeError, ValueError):
+        return None, source
+    made = []
+    for identity, weight in found:
+        node = graph['nodes'][identity]
+        drawn = native_surface(node.get('type'), _parameters(graph, identity, source), note)
+        if drawn is None:
+            note('%s inside a combining material' % node.get('type'))
+        made.append((drawn, weight, identity))
+    drawn = [(s, w) for s, w, _ in made if s is not None]
+    result = blend(drawn, space or 0)
+    if result is None:
+        return None, source
+    heaviest = max(((w, i) for s, w, i in made if s is not None))[1]
+    others = [i for s, w, i in made if s is not None and i != heaviest and (graph['nodes'][i].get('inputs') or {})]
+    if others:
+        note('textures wired into the lighter materials of a combining material')
+    regraphed = dict(graph, root=heaviest)
+    rerooted = dict(source, node_graph=regraphed, native_shader=graph['nodes'][heaviest].get('type'),
+                    native_parameters=_parameters(graph, heaviest, source))
+    return result, rerooted

@@ -1411,7 +1411,14 @@ class Compiler:
         if native:
             # A native MoonRay material: its own attributes say what it looks like, not the Modo
             # material it rides on.
-            surface = native_surface(native, source.get('native_parameters') or {}, lambda what: self.note(what, name))
+            from . import moonlightipr_layered
+            if native in moonlightipr_layered.COMBINING and source.get('node_graph'):
+                # DwaLayer, DwaMix and DwaSwitch as MoonRay makes them: their materials blended setting by setting;
+                # the graph read on from the material that weighs most (its textures).
+                surface, source = moonlightipr_layered.surface(source, lambda what: self.note(what, name), native_surface)
+                native = source.get('native_shader')
+            else:
+                surface = native_surface(native, source.get('native_parameters') or {}, lambda what: self.note(what, name))
             wired = []
             if surface is None:
                 self.note('%s, shown with the values of the Modo material' % native, name)
