@@ -1768,9 +1768,11 @@ MP_HEAVY float mp_enhance_skins(int pattern, int type, float x, float y, float z
         t = mp_levels(mp_smooth(mp_range(ridge, lo - 0.3f, hi + 0.2f)), s.v[3]);
     } else if (pattern == 247) {
         // Monster: seed, dispersion, clip, small scales. Big scales covered in small ones.
-        float big = mp_smooth(mp_worley(fx, fy, fz, seed, mp_clamp01(s.v[1]), 4) * 3.0f);
-        float little = mp_smooth(mp_worley(fx * 4.0f, fy * 4.0f, fz * 4.0f, seed + 1, mp_clamp01(s.v[1]), 4) * 3.0f);
-        t = mp_clip(big * mp_lerp(1.0f, 0.4f + 0.6f * little, mp_clamp01(s.v[3])), s.v[2]);
+        // Modo's (its pictures, 2026-12-02): small dim scales about 0.3 across (Small Scales 4), lit in patches
+        // where its noise runs high, mostly dark between.
+        float little = mp_smooth(mp_worley(x * 0.6f * MP_MAX(0.5f, s.v[3]), y * 0.6f * MP_MAX(0.5f, s.v[3]), z * 0.6f * MP_MAX(0.5f, s.v[3]), seed + 1, mp_clamp01(s.v[1]), 4) * 3.0f);
+        float patch = mp_clamp01(0.05f + 3.0f * mp_fbm(type, fx * 2.0f, fy * 2.0f, fz * 2.0f, seed, octaves, 2.0f, h, 0));
+        t = mp_clip(0.7f * little * patch, s.v[2] * 0.1f);
     } else if (pattern == 249) {
         // Peened: seed, dispersion, clip, levels. Round dents, as of a hammered surface: Modo's are soft bright spots
         // on black about a metre apart (Scale does not size them), pushed out of round by the noise as Detail rises
