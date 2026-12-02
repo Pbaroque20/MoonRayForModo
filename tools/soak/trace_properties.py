@@ -626,6 +626,26 @@ def moonshine_group():
                 params['metallic'] = 1.0
             if linked == 'shading_tangent' and spec.get('anisotropy', {}).get('type') == 'Float':
                 params['anisotropy'] = 0.8
+            # A ramp's entries count up to its points: each ramp ten points (a toon's diffuse and specular ramps, a hair
+            # toon's highlights), its diffuse the ramp and its specular the toon's; a highlight at no intensity raised.
+            for key, attribute in spec.items():
+                if key.endswith('positions') and attribute.get('type') == 'FloatVector':
+                    params[key] = [i / 9.0 for i in range(10)]
+                    stem = key[:-len('positions')]
+                    if spec.get(stem + 'interpolations', {}).get('type') == 'IntVector':
+                        params[stem + 'interpolations'] = [1] * 10
+                    if spec.get(stem + 'colors', {}).get('type') == 'RgbVector':
+                        params[stem + 'colors'] = [[i / 9.0, 0.5, 1.0 - i / 9.0] for i in range(10)]
+                if key.endswith('_intensity') and key != linked and attribute.get('type') == 'Float':
+                    try:
+                        if float(str(attribute.get('default', '0')).rstrip('f')) == 0.0:
+                            params[key] = 1.0
+                    except ValueError:
+                        pass
+            if (spec.get('diffuse_model', {}).get('enum') or {}).get('ramp') is not None:
+                params['diffuse_model'] = int(spec['diffuse_model']['enum']['ramp'])
+            if (spec.get('specular_model', {}).get('enum') or {}).get('Toon') is not None and linked.startswith('toon_specular'):
+                params['specular_model'] = int(spec['specular_model']['enum']['Toon'])
         return params
 
     # A normal's dial counts only with a normal map wired to that normal.
