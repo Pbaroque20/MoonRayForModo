@@ -155,8 +155,9 @@ def made(g, kind, clip, name, channel=None):
     # The floor in 24 x 24 quads: Occlusion, Curvature and Tension are worked out at the mesh's points (a single quad left
     # them nothing to show). A Constant starts black, as Modo's does.
     # RegionalHSV gives each region a colour at random from Modo's own random numbers, which the plugin cannot draw
-    # the same (its engines share theirs): its cells are held to MoonRay's, not Modo's (Modo's render, 2026-12-02).
-    meta = {'kind': kind, 'channel': channel, 'modo': kind not in RANDOM_KINDS}
+    # the same (its engines share theirs): its pictures are held to MoonRay's, not Modo's; whether a change shows is
+    # still held to Modo's (Modo's render, 2026-12-02).
+    meta = {'kind': kind, 'channel': channel, 'modo': True, 'random': kind in RANDOM_KINDS}
     if kind == 'constant':
         meta['may_go_black'] = True
     c = g.cell(name, frames=(1, 2), check='toggle', group=kind, meta=meta, divisions=24)
