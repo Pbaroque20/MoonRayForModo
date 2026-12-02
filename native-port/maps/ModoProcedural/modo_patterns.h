@@ -375,6 +375,16 @@ MP_HEAVY float mp_fbm_modo(int type, float x, float y, float z, int seed, float 
     return sum;
 }
 
+// The strength of mp_fbm_modo's octaves added up (1 + Increment + Increment^2 ... over Octaves more, a fraction of the
+// last): what a pattern that divides by it (MarbleVein) is divided by.
+MP_FUNC float mp_fbm_modo_weight(float octaves, float increment) {
+    float more = MP_MAX(0.0f, MP_MIN(12.0f, octaves));
+    int whole = (int)MP_FLOOR(more);
+    float part = more - (float)whole, sum = 0.0f, amplitude = 1.0f;
+    for (int k = 0; k <= whole; k++) { sum += amplitude; amplitude *= increment; }
+    return MP_MAX(1e-6f, sum + part * amplitude);
+}
+
 MP_HEAVY float mp_enhance_noise(int pattern, int type, float x, float y, float z, MP_Settings s) {
     int seed = (int)s.v[0];
     float t = 0.0f;
@@ -452,9 +462,15 @@ MP_HEAVY float mp_enhance_noise(int pattern, int type, float x, float y, float z
         float turb = 0.545f * mp_fbm_modo(type, x, y, z, seed, s.v[1], s.v[2], s.v[3], 1);
         float band = 0.5f + 0.5f * MP_COS(MP_PI * (x * 2.0f + 6.0f * turb));
         if (pattern == 110) {
+            // MarbleVein as Modo draws it (its picture on a 4 m wall, 2026-12-02: mean 0.625, spread 0.330): soft white
+            // veins where Modo's fractal noise crosses nothing, fading away from it (mean, spread and fineness within
+            // 0.01, 0.01 and 3% of Modo's). Sharpness sets how fast (0.3 / (1 - Sharpness): 0.6 at Modo's 0.5; other
+            // values not measured).
+            // The noise is divided by its octaves' strength (more Increment: whiter, as Modo's).
+            float n = mp_fbm_modo(type, x, y, z, seed, s.v[1], s.v[2], s.v[3], 0) / mp_fbm_modo_weight(s.v[1], s.v[3]);
             float sharp = MP_MIN(0.98f, MP_MAX(0.0f, s.v[4]));
-            band = MP_POW(1.0f - MP_ABS(2.0f * band - 1.0f), 1.0f / (1.0f - sharp));
-            t = mp_range(band, s.v[5], s.v[6]);
+            float vein = MP_POW(MP_MAX(0.0f, 1.0f - MP_ABS(3.6f * n)), 0.3f / (1.0f - sharp));
+            t = mp_range(vein, s.v[5], s.v[6]);
         } else t = mp_range(band, s.v[4], s.v[5]);
     } else if (pattern == 111) {
         // MultiFractal: seed, octaves, frequency, increment, offset, lower, upper. Musgrave's multiplicative cascade.
