@@ -2248,6 +2248,10 @@ void Renderer::setLights(const Light* lights, size_t count) {
         scaleTo(out.v, rect ? 0.5f * light.height : 1.0f);
         scaleTo(out.normal, 1.0f);
         out.area = rect ? light.width * light.height : 3.14159265358979323846f * light.radius * light.radius;
+        if (light.kind == Light::Rect && light.outerConeDegrees < 89.99f) {
+            // MoonRay's Spread (the kit sends it as 90 degrees times it, in the cone): the tangent of its pyramid.
+            out.focalDistance = std::tan(std::clamp(light.outerConeDegrees, 0.01f, 90.0f) * 3.14159265358979323846f / 180.0f);
+        }
         if (light.kind == Light::Spot) {
             // MoonRay's defaults: the falloff is measured on a focal plane far down the axis.
             const float outer = std::clamp(light.outerConeDegrees, 0.01f, 179.0f);

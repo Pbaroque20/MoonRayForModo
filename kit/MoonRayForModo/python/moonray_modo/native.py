@@ -81,6 +81,8 @@ def environment(directory):
     env['MOONRAY_MODO_COOKIE_UNBLURRED'] = '1' if cookie_unblurred() else '0'
     # The Wireframe output 0 to 1 through Dissolve in vector and XPU modes (wireframe_presence).
     env['MOONRAY_MODO_WIREFRAME_PRESENCE'] = '1' if wireframe_presence() else '0'
+    # An 8-bit texture turned linear by the sRGB curve, as Modo does, not a power of 2.2 (srgb_curve).
+    env['MOONRAY_MODO_SRGB_CURVE'] = '1' if srgb_curve() else '0'
     # PATH entries that are not folders passed over as MoonRay looks for itself (dso_search).
     env['MOONRAY_MODO_DSO_SEARCH'] = '1' if dso_search() else '0'
     # The four overrides of tools/port_source_switches.py, each read by MoonRay as it starts.
@@ -429,6 +431,13 @@ def wireframe_presence():
     return _switch('wireframe_presence', 'MOONRAY_MODO_WIREFRAME_PRESENCE')
 
 
+def srgb_curve():
+    """Whether MoonRay turns an 8-bit texture linear by the sRGB curve, as Modo and MoonLightIPR do
+    (tools/port_srgb_curve.py). MoonRay's Image Map raises it to a power of 2.2: 9% darker at 60/255, and a gradient over
+    the texture (EasyGrad) carries the difference further. XPU2 follows it."""
+    return _switch('srgb_curve', 'MOONRAY_MODO_SRGB_CURVE')
+
+
 def eight_bit_textures():
     """Whether an 8-bit sRGB image is kept 8-bit for MoonRay, linearized as MoonRay reads it (its Image Map's gamma), as
     MoonRay itself takes 8-bit textures (textures.native_gamma), in a quarter of the memory. Off: made 32-bit float and
@@ -558,7 +567,7 @@ def engine_name(mode):
 
 def source_switches():
     """The MoonRay Source Overrides MoonRay reads as it starts: a session started with others is started again."""
-    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence()) + tuple(
+    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve()) + tuple(
         globals()[key]() for key in ('usd_specular', 'opaque_alpha', 'transmission_roughness', 'auto_xpu')) + (xpu2(), xpu2_chain(), __import__('moonray_modo.devices', fromlist=['state']).state(),
         # XPU2 started again with another Rhea radiance cache (Preferences), which it reads as it starts.
         xpu2_rhea_cache())

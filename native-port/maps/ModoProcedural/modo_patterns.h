@@ -1502,8 +1502,9 @@ MP_HEAVY float mp_enhance_geometric(int pattern, int type, float px, float py, f
         float r = MP_SQRT(x * x + y * y);
         if (r >= 1.5f) return mp_range(0.0f, s.v[14], s.v[15]);
         float a = MP_ATAN2(y, x);
-        float streak = mp_basis(0, 6.0f * MP_COS(a) + 0.15f * r, 6.0f * MP_SIN(a), 0.4f * r, 7) +
-                       0.5f * mp_basis(0, 14.0f * MP_COS(a), 14.0f * MP_SIN(a), 0.8f * r, 9);
+        float fine = MP_MAX(1.0f, s.v[1]) / 8.0f;  // Rays: how fine the streaks are, 8 as fitted
+        float streak = mp_basis(0, 6.0f * fine * MP_COS(a) + 0.15f * r, 6.0f * fine * MP_SIN(a), 0.4f * r, 7) +
+                       0.5f * mp_basis(0, 14.0f * fine * MP_COS(a), 14.0f * fine * MP_SIN(a), 0.8f * r, 9);
         float k = 0.75f * MP_MAX(0.0f, s.v[2]);
         float edge = k > 0.0f ? 1.0f - mp_smooth((r - (1.5f - k)) / k) : 1.0f;
         return mp_range(mp_clamp01((0.54f + 0.6f * streak) * edge), s.v[14], s.v[15]);
@@ -1767,7 +1768,8 @@ MP_HEAVY float mp_enhance_skins(int pattern, int type, float x, float y, float z
     } else if (pattern == 242) {
         // DinoSkin: seed, dispersion, clip, levels. Rounded scales: Modo's are dim soft round spots on black, about
         // a metre apart (its picture, 2026-12-02: 0.5 (1 - d / 0.56)); Clip and Levels act from their defaults on.
-        float d = mp_worley(x, y, z, seed, 0.8f * mp_clamp01(s.v[1]), 0);
+        float push = 0.02f * s.v[18] * mp_fbm(type, fx * 8.0f, fy * 8.0f, fz * 8.0f, (int)s.v[16], octaves, 2.0f, h, 0);
+        float d = mp_worley(x + push, y - push, z, seed, 0.8f * mp_clamp01(s.v[1]), 0);
         float spot = 0.5f * MP_MAX(0.0f, 1.0f - d / 0.56f);
         t = mp_levels(mp_clip(spot, s.v[2] - 0.5f), s.v[3]);
     } else if (pattern == 243) {
@@ -1775,7 +1777,8 @@ MP_HEAVY float mp_enhance_skins(int pattern, int type, float x, float y, float z
         // contrast in soft blotches about a metre across, with fine light worm-like marks where the noise allows
         // that come in as Increment passes 0.5 (below it Modo draws the same picture); Frequency barely shows.
         float blotch = mp_basis(type, x * 0.7f, y * 0.7f, z * 0.7f, seed);
-        float worm = mp_clamp01(1.0f - MP_ABS(mp_basis(type, x * 6.0f, y * 6.0f, z * 6.0f, seed + 5)) * 4.0f) *
+        float wf = 6.0f * MP_MAX(0.25f, s.v[2]) / 8.0f;
+        float worm = mp_clamp01(1.0f - MP_ABS(mp_fbm(type, x * wf, y * wf, z * wf, seed + 5, MP_MAX(1.0f, s.v[1]), 2.0f, 1.0f, 0)) * 4.0f) *
                      mp_clamp01(mp_basis(type, x * 0.5f, y * 0.5f, z * 0.5f, seed + 6) * 2.0f + 0.6f);
         t = mp_clamp01(0.49f + 0.35f * blotch + MP_MAX(0.0f, s.v[3] - 0.5f) * 0.3f * worm + 0.05f * worm);
     } else if (pattern == 244) {
@@ -1794,9 +1797,19 @@ MP_HEAVY float mp_enhance_skins(int pattern, int type, float x, float y, float z
         t = mp_clamp01(0.85f * rings + 0.15f + mp_clamp01(s.v[3]) * 0.3f * grain);
     } else if (pattern == 246) {
         // Leather: seed, low, high, levels. Pebbled hide parted by creases.
-        // Modo's: wide soft creases about a metre apart where the noise crosses its middle (ridged), not cells.
-        float n = mp_fbm(type, x * 1.1f, y * 1.1f, z * 1.1f, seed, 1.0f, 2.0f, 0.5f, 0);
-        float ridge = 1.0f - MP_MIN(1.0f, MP_ABS(n) * 2.2f);
+        // Modo's (its pictures, 2026-12-02): soft white lines where several noises cross their middles, laid over one
+        // another in overlapping loops, one noise for each Octave; Magnitude adds a broad noise (0.2 Magnitude of one
+        // at 0.2 a unit), whose level lines the white ones then follow (at 8 thin, long and side by side); Detail
+        // roughens them a little. Fitted to its series: 0.45 a unit, ridge (1 - 1.65 |n|)^4.12.
+        int layers = (int)MP_MIN(6.0f, MP_MAX(1.0f, MP_FLOOR(s.v[17] + 0.5f)));
+        float ridge = 0.0f;
+        for (int k = 0; k < layers; ++k) {
+            float f = 0.45f * (1.0f + 0.15f * (float)k);
+            float n = mp_fbm(type, x * f, y * f, z * f, seed + 7 * k, 1.0f, 2.0f, 0.5f, 0) +
+                      0.2f * s.v[18] * mp_fbm(type, x * 0.2f, y * 0.2f, z * 0.2f, seed + 3 + 7 * k, 1.0f, 2.0f, 0.5f, 0) +
+                      0.15f * mp_clamp01(s.v[20]) * mp_fbm(type, x * 3.0f * f, y * 3.0f * f, z * 3.0f * f, seed + 1 + 7 * k, 1.0f, 2.0f, 0.5f, 0);
+            ridge = MP_MAX(ridge, MP_POW(1.0f - MP_MIN(1.0f, MP_ABS(n) * 1.65f), 4.12f));
+        }
         float lo = s.v[1], hi = s.v[2] > s.v[1] ? s.v[2] : s.v[1] + 0.3f;
         t = mp_levels(mp_smooth(mp_range(ridge, lo - 0.3f, hi + 0.2f)), s.v[3]);
     } else if (pattern == 247) {
@@ -1808,10 +1821,12 @@ MP_HEAVY float mp_enhance_skins(int pattern, int type, float x, float y, float z
         t = mp_clip(0.7f * little * patch, s.v[2] * 0.1f);
     } else if (pattern == 249) {
         // Peened: seed, dispersion, clip, levels. Round dents, as of a hammered surface: Modo's are soft bright spots
-        // on black about a metre apart (Scale does not size them), pushed out of round by the noise as Detail rises
-        // (fitted to Modo's pictures at Detail 0: (1 - d / 0.44)^0.75). Clip and Levels act from their defaults on.
-        float wx = 0.3f * s.v[20] * mp_fbm(type, x * 2.0f, y * 2.0f, z * 2.0f, seed + 3, octaves, 2.0f, 0.5f, 0);
-        float wy = 0.3f * s.v[20] * mp_fbm(type, x * 2.0f, y * 2.0f, z * 2.0f, seed + 4, octaves, 2.0f, 0.5f, 0);
+        // on black about a metre apart (Scale does not size them; fitted to Modo's pictures at Detail 0:
+        // (1 - d / 0.44)^0.75), round whatever the Detail, drawn out into thin ellipses by Magnitude: little at its
+        // default 2, much at 8 (a broad bend, 0.035 Magnitude squared of a noise at 0.4 a unit, fitted to its series).
+        // Clip and Levels act from their defaults on.
+        float wx = 0.035f * s.v[18] * s.v[18] * mp_fbm(type, x * 0.4f, y * 0.4f, z * 0.4f, seed + 3, 1.0f, 2.0f, 0.5f, 0);
+        float wy = 0.035f * s.v[18] * s.v[18] * mp_fbm(type, x * 0.4f, y * 0.4f, z * 0.4f, seed + 4, 1.0f, 2.0f, 0.5f, 0);
         float d = mp_worley(x * 1.05f + wx, y * 1.05f + wy, z * 1.05f, seed, mp_clamp01(s.v[1] / 0.55f), 0);
         float spot = MP_POW(MP_MAX(0.0f, 1.0f - d / 0.44f), 0.75f);
         t = mp_levels(mp_clip(spot, s.v[2] - 0.75f), s.v[3] - 1.0f);
@@ -1942,7 +1957,9 @@ MP_HEAVY float mp_enhance_space(int pattern, int type, float x, float y, float z
         float within = mp_step(r2, s.v[6], 0.005f) * (1.0f - mp_step(r2, s.v[7], 0.005f));
         float ring = MP_MAX(0.01f, s.v[4]) * 1.3f;
         float bands = mp_unit(2.6f * mp_fbm(type, r2 * ring * 1.3f, 0.37f, z * ring, seed, octaves, s.v[2], 0.35f, 0));
-        t = within * mp_clamp01(MP_POW(bands, 10.0f) * s.v[5] * 4.0f);
+        // As bright as Modo's on a 4 m wall (0.42; its 2 m wall happens to fall on dark rings, 0.11), darker as
+        // Increment rises, as Modo's.
+        t = within * mp_smooth((MP_POW(bands, 3.0f) * s.v[5] * 1.25f * (1.0f - 0.2f * (s.v[3] - 0.2f)) - 0.17f) / 0.5f);
     } else if (pattern == 270) {
         // StarField: noise seed, density. As Modo's: dim soft blobs, about a tenth of a unit, close together.
         float blob = mp_unit(2.0f * mp_fbm(type, x * 6.0f, y * 6.0f, z * 6.0f, seed, 2.0f, 2.0f, 0.5f, 0));
@@ -2223,18 +2240,21 @@ MP_HEAVY float mp_enhance_display(int pattern, float x, float y, MP_Settings s) 
             }
         }
     } else if (pattern == 302) {
-        // UVLEDs: seed, gap, width, LEDs on, time, LEDs, shape (round or square). A board of lights, as many as
-        // LEDs a unit, some on, changing four times a second.
-        float n = MP_MAX(1.0f, s.v[5]);
-        float cx = MP_FLOOR(x * n);
-        float cy = MP_FLOOR(y * n);
-        float du = x * n - cx - 0.5f;
-        float dv = y * n - cy - 0.5f;
-        float size = 0.5f * mp_clamp01(1.0f - s.v[1]) * (s.v[2] > 0.0f ? mp_clamp01(s.v[2]) : 1.0f);
-        float d = (int)s.v[6] == 1 ? MP_MAX(MP_ABS(du), MP_ABS(dv)) : MP_SQRT(du * du + dv * dv);
-        int tick = (int)MP_FLOOR(s.v[4] * 4.0f);
-        float on = mp_random((int)cx, (int)cy, tick, (int)s.v[0]) < mp_clamp01(s.v[3]) ? 1.0f : 0.0f;
-        t = on * (1.0f - mp_step(d, size, 0.02f));
+        // UVLEDs: seed, gap, width, LEDs on, time, LEDs, shape (round or square). Modo's (its pictures, 2026-12-02):
+        // a level meter, LEDs bars one above another, three Widths across (1.5 at its default) and as far apart as that
+        // over LEDs, from that far above the locator's centre; the k-th from the bottom k + 1 LEDs-ths bright, and
+        // those up to a level that changes with Time (at random, Modo's own numbers not followed) lit, the rest dark.
+        float n = MP_MAX(1.0f, MP_FLOOR(s.v[5] + 0.5f));
+        float across = 3.0f * MP_MAX(0.01f, s.v[2]);
+        float step = across / n;
+        float row = MP_FLOOR(y / step - 1.0f);
+        float within = y / step - 1.0f - row;
+        float gap = 0.5f * mp_clamp01(s.v[1]);
+        float lit = MP_FLOOR((n + 1.0f) * mp_clamp01(s.v[3]) * mp_random((int)MP_FLOOR(s.v[4] * 4.0f), 0, 0, (int)s.v[0]));
+        if ((int)MP_FLOOR(s.v[4] * 4.0f) == 0) lit = n * mp_clamp01(s.v[3]);
+        int k = (int)row;
+        float inside = MP_ABS(x) <= 0.5f * across && within >= gap && within <= 1.0f - gap && k >= 0 && (float)k < n && (float)k < lit ? 1.0f : 0.0f;
+        t = inside * ((float)k + 1.0f) / n;
     }
     return t;
 }
@@ -2388,9 +2408,11 @@ MP_FUNC MP_Rgb mp_from_hsv(float h, float s, float v) {
 // min and max.
 MP_HEAVY MP_Rgb mp_regional_hsv(float r, float g, float b, MP_Settings s) {
     int seed = (int)s.v[0];
-    int kr = (int)MP_FLOOR(mp_clamp01(r) * 255.0f + 0.5f);
-    int kg = (int)MP_FLOOR(mp_clamp01(g) * 255.0f + 0.5f);
-    int kb = (int)MP_FLOOR(mp_clamp01(b) * 255.0f + 0.5f);
+    // A region is its colour to 16 levels of its square root: the engines read an 8-bit image a little apart (MoonRay
+    // with a 2.2 power, the others by sRGB: a grey 0.586 against 0.577), and to 1/255 they gave one region two colours.
+    int kr = (int)MP_FLOOR(MP_SQRT(mp_clamp01(r)) * 16.0f);
+    int kg = (int)MP_FLOOR(MP_SQRT(mp_clamp01(g)) * 16.0f);
+    int kb = (int)MP_FLOOR(MP_SQRT(mp_clamp01(b)) * 16.0f);
     float low = mp_hue(s.v[1], s.v[2], s.v[3]);
     float high = mp_hue(s.v[4], s.v[5], s.v[6]);
     float h = mp_lerp(low, high, mp_random(kr, kg, kb, seed));

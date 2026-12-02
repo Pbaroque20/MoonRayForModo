@@ -116,11 +116,19 @@ def settable(layer, name):
     return storage in PLAIN
 
 
+# Channels of free text, not of choices: a name Modo reads (a Gradient's input, a Wireframe's edge map), tried as such.
+# Set to 0, 1, 2... they read the numbers back as text, and the cell keyed '' to '63' (round 48).
+TEXT_TRIES = {'param': 'incidenceAngle', 'edgeMap': 'soak_edges'}
+
+
 def other_value(layer, channel):
     """A value unlike the channel's, as the wiring test changes it: a switch turned over, a whole number one more, a
-    share up to 1 halved, any other number doubled (0: 0.5); a choice among words the last other one Modo offers."""
+    share up to 1 halved, any other number doubled (0: 0.5); a choice among words the last other one Modo offers; a
+    channel of free text the name TEXT_TRIES gives it."""
     held = layer.channel(channel)
     before = held.get()
+    if isinstance(before, str) and channel in TEXT_TRIES:
+        return TEXT_TRIES[channel]
     if isinstance(before, bool):
         return not before
     if isinstance(before, int):
@@ -144,6 +152,8 @@ def other_value(layer, channel):
                 held.set(before)
             except Exception:  # noqa: BLE001
                 pass
+        if names and all(n == str(i) for i, n in enumerate(names)):
+            return None   # free text that TEXT_TRIES does not name: no choice to try
         others = [n for n in names if n != before]
         return others[-1] if others else None
     return None
@@ -155,8 +165,9 @@ def made(g, kind, clip, name, channel=None):
     # The floor in 24 x 24 quads: Occlusion, Curvature and Tension are worked out at the mesh's points (a single quad left
     # them nothing to show). A Constant starts black, as Modo's does.
     # RegionalHSV gives each region a colour at random from Modo's own random numbers, which the plugin cannot draw
-    # the same (its engines share theirs): its cells are held to MoonRay's, not Modo's (Modo's render, 2026-12-02).
-    meta = {'kind': kind, 'channel': channel, 'modo': kind not in RANDOM_KINDS}
+    # the same (its engines share theirs): its pictures are held to MoonRay's, not Modo's; whether a change shows is
+    # still held to Modo's (Modo's render, 2026-12-02).
+    meta = {'kind': kind, 'channel': channel, 'modo': True, 'random': kind in RANDOM_KINDS}
     if kind == 'constant':
         meta['may_go_black'] = True
     c = g.cell(name, frames=(1, 2), check='toggle', group=kind, meta=meta, divisions=24)
@@ -176,6 +187,14 @@ def made(g, kind, clip, name, channel=None):
             after = other_value(layer, channel)
             if after is None:
                 c.errors.append('%s: no other value to try (%r)' % (channel, before))
+            elif channel in TEXT_TRIES and isinstance(before, str):
+                # Free text takes no keys: a second layer of the kind with the name tried, shown on frame 2 alone, the
+                # first (Modo's default) on frame 1 alone.
+                c.meta['default'], c.meta['tried'] = before, after
+                second = layer_of(g, c, kind)
+                second.channel(channel).set(after)
+                grid.key_channel(g, layer, 'enable', {1: True, 2: False}, c.errors)
+                grid.key_channel(g, second, 'enable', {1: False, 2: True}, c.errors)
             else:
                 c.meta['default'], c.meta['tried'] = before, after
                 if not grid.key_channel(g, layer, channel, {1: before, 2: after}, c.errors):

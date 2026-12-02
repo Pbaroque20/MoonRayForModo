@@ -707,14 +707,36 @@ def easygrad(layer, channel, color, is_color, effect):
         else:
             value = [float(channel(layer, 'Value%d' % i, position))] * 3
         stops.append((position, _finite(value, 'EasyGrad colour'), min(1.0, max(0.0, float(channel(layer, 'Alpha%d' % i, 1))))))
-    stops.sort(key=lambda stop: stop[0])
-    data = {'input': effect, 'luminance': True, 'positions': [s[0] for s in stops], 'colors': [s[1] for s in stops]}
-    # Points sharing a place are moved apart a hair, which MoonRay's RampMap needs.
-    for i in range(1, len(data['positions'])):
-        data['positions'][i] = max(data['positions'][i], data['positions'][i - 1] + 1e-5)
-    if any(s[2] != 1.0 for s in stops):
-        data['alpha'] = [s[2] for s in stops]
+    positions, colors, alphas = easygrad_ramp(stops)
+    data = {'input': effect, 'luminance': True, 'positions': positions, 'colors': colors}
+    if any(a != 1.0 for a in alphas):
+        data['alpha'] = alphas
     return data
+
+
+def easygrad_at(stops, v):
+    """EasyGrad's colour and alpha at v as Modo works it out (its render, 2026-12-02): its cusps in their own order, not
+    sorted; the first two neighbours whose span holds v blend it, a pair running backwards holding nothing; below the
+    first cusp the first colour, past every span the last."""
+    for (a, ca, aa), (b, cb, ab) in zip(stops, stops[1:]):
+        if a <= v <= b and b > a:
+            t = (v - a) / (b - a)
+            return [x + (y - x) * t for x, y in zip(ca, cb)], aa + (ab - aa) * t
+    return (list(stops[0][1]), stops[0][2]) if v < stops[0][0] else (list(stops[-1][1]), stops[-1][2])
+
+
+def easygrad_ramp(stops):
+    """easygrad_at as a ramp of points in order, as MoonRay's RampMap and MoonLightIPR's ramps take one: each stretch
+    between two places a cusp stands is straight, so its two ends a hair inside it say it all (a jump at a cusp is two
+    points a hair apart)."""
+    places = sorted({min(1.0, max(0.0, s[0])) for s in stops} | {0.0, 1.0})
+    positions, colors, alphas = [], [], []
+    hair = 1e-5
+    for p, q in zip(places, places[1:]):
+        for at in ((p + hair, q - hair) if q - p > 4 * hair else ((p + q) / 2,)):
+            colour, alpha = easygrad_at(stops, at)
+            positions.append(at); colors.append(colour); alphas.append(alpha)
+    return positions, colors, alphas
 
 
 def regional(layer, channel, color):
@@ -924,10 +946,11 @@ def curvature(layer, channel, is_color):
 
 
 def wireframe(layer, channel, color, is_color):
-    """Modo's Wireframe: the first colour along the polygons' edges, width wide, softened over transWidth of it, the
-    second colour (by default not there at all) between them."""
+    """Modo's Wireframe: the first colour along the polygons' edges, reaching width from them, its outer transWidth of
+    that softened (shaped by its Bias and Gain), the second colour (by default not there at all) between them."""
     first = list(color(layer, 'color1', (0, 0, 0))) if is_color else [float(channel(layer, 'value1', 1))] * 3
     second = list(color(layer, 'color2', (0, 0, 0))) if is_color else [float(channel(layer, 'value2', 1))] * 3
     return {'color1': _finite(first, 'Wireframe colour'), 'color2': _finite(second, 'Wireframe colour'),
             'alpha1': float(channel(layer, 'alpha1', 1)), 'alpha2': float(channel(layer, 'alpha2', 0)),
-            'width': max(0.0, float(channel(layer, 'width', .01))), 'soft': min(1.0, max(0.0, float(channel(layer, 'transWidth', .5))))}
+            'width': max(0.0, float(channel(layer, 'width', .01))), 'soft': min(1.0, max(0.0, float(channel(layer, 'transWidth', .5)))),
+            'bias': min(1.0, max(0.0, float(channel(layer, 'bias', .5)))), 'gain': min(1.0, max(0.0, float(channel(layer, 'gain', .5))))}

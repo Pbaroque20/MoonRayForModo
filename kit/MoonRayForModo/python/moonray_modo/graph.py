@@ -3,6 +3,27 @@ from . import textures
 from .layers import BLENDS
 from .coordinates import attribute as coordinate_attribute
 
+
+WIRE_STEPS=4
+
+
+# A WireframeMap reaches 0.75 of its line_width from an edge; Modo's Wireframe reaches its Line Width.
+WIRE_REACH=0.75
+
+
+def wire_share(width,soft,node,number,rgb):
+    """How much of a Wireframe's line is at a point, as Modo and MoonLightIPR draw it: whole out to (1 - soft) of its
+    reach, fading to nothing at its reach (width), soft its Transition Width. The mean of WIRE_STEPS hard WireframeMaps,
+    their reaches stepped evenly across the soft band (Modo's render of the processing suite: at Transition Width 0.25
+    the line darker than at 0.5, its reach the same, 2026-12-02)."""
+    total=None
+    for k in range(WIRE_STEPS):
+        line=width/WIRE_REACH*(1.0-soft+soft*(k+0.5)/WIRE_STEPS)
+        one=node('WireframeMap',{'raster':'false','line_width':number(max(line,0.0)),'line_color':rgb(1),'fill_color':rgb(0)})
+        total=one if total is None else node('OpMap',{'operation':'0','op1':total,'op2':one})
+    return node('OpMap',{'operation':'2','op1':total,'op2':rgb(1.0/WIRE_STEPS)})
+
+
 def bindings(material, index, lines, glass=False, absorption=False, separate_masks=False, mask_state=None, group_mask=None):
     from .rdla import string, number, vector
     count = [0]
@@ -222,10 +243,29 @@ def layer_over(layer,effect,solid,current,node,rgb,material=None,glass=False,abs
     elif kind=='wireframe':
         # Modo's Wireframe: MoonRay's WireframeMap, its lines as wide as Modo's in the scene's units.
         wire=layer['wireframe']
-        lines={'raster':'false','line_width':number(wire['width'])}
-        foreground=node('WireframeMap',dict(lines,line_color=rgb(wire['color1']),fill_color=rgb(wire['color2'])))
-        if wire['alpha1']!=1 or wire['alpha2']!=1:
-            mask=node('WireframeMap',dict(lines,line_color=rgb(wire['alpha1']),fill_color=rgb(wire['alpha2'])))
+        soft=float(wire.get('soft',0))
+        if soft<=0:
+            lines={'raster':'false','line_width':number(wire['width']/WIRE_REACH)}
+            foreground=node('WireframeMap',dict(lines,line_color=rgb(wire['color1']),fill_color=rgb(wire['color2'])))
+            if wire['alpha1']!=1 or wire['alpha2']!=1:
+                mask=node('WireframeMap',dict(lines,line_color=rgb(wire['alpha1']),fill_color=rgb(wire['alpha2'])))
+        else:
+            # Its edge softened over Transition Width, as Modo's and MoonLightIPR's: MoonRay's WireframeMap is hard, so
+            # the share of the line at a point is the mean of WIRE_STEPS of them, their widths stepped across the soft
+            # band, and the two colours mixed by it.
+            share=wire_share(float(wire['width']),soft,node,number,rgb)
+            # Its Bias and Gain shape the soft edge, as Modo's do (Bias 0.25 a lighter line, Gain none on the whole).
+            if wire.get('bias',.5)!=.5:
+                share=node('RemapMap',{'input':share,'midpoint_bias':number(wire['bias'])})
+            if wire.get('gain',.5)!=.5:
+                share=node('ModoTextureMap',{'mode':'8','foreground':share,'distance':number(wire['gain'])})
+            def mixed(one,two):
+                one,two=[float(v) for v in one],[float(v) for v in two]
+                scaled=node('OpMap',{'operation':'2','op1':share,'op2':rgb([a-b for a,b in zip(one,two)])})
+                return node('OpMap',{'operation':'0','op1':scaled,'op2':rgb(two)})
+            foreground=mixed(wire['color1'],wire['color2'])
+            if wire['alpha1']!=1 or wire['alpha2']!=1:
+                mask=mixed([wire['alpha1']]*3,[wire['alpha2']]*3)
     elif kind in ('checker','noise'):
         foreground = node('ModoTextureMap', {'mode':str(2 if kind=='checker' else 3),
             'background':rgb(0), 'foreground':rgb(1),

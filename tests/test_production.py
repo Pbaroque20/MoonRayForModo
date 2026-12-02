@@ -30,6 +30,16 @@ class ProductionTests(unittest.TestCase):
         # And the render says so.
         self.assertTrue(any('missing' in w and 'left out of the link' in w for w in value.get('warnings',[])))
 
+    def test_a_link_to_the_environment_names_a_moonray_env_light(self):
+        # An EnvLight item lights as an environment (one replacing Modo's is the only one there): an object linked to the
+        # environment alone is lit by it, as in MoonLightIPR (the lights soak's link cells, 2026-12-02).
+        value=scene();value['entities']=[{'identity':'moonray.EnvLight1','name':'env','class':'EnvLight','matrix':rdla.IDENTITY,
+                                          'parameters':{'color':[1,.6,.3],'modo_replace_environment':True},'attributes':[]}]
+        value['production']={'objects':{'mesh1':{'link_enabled':True,'lights':['__environment__']}}}
+        text=rdla.scene_text(value)
+        linked=text.split('objectLightSets["mesh1"]')[1].splitlines()[0]
+        self.assertIn('EnvLight("/modo/entity/moonray.EnvLight1")',linked)
+
     def test_crypto_manifest_primvar_and_precision(self):
         value=scene();value['custom_aovs']=[{'name':'ids','kind':'cryptomatte','precision':1}]
         text=rdla.scene_text(value,output_file='beauty.exr')

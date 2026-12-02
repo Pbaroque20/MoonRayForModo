@@ -1167,7 +1167,7 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
                 width *= 0.005
             layer = {'kind': 'wireframe', 'wireframe': {'color1': list(values.get('line_color', [0.0, 0.0, 0.0])),
                                                         'color2': list(values.get('fill_color', [1.0, 1.0, 1.0])),
-                                                        'alpha1': 1.0, 'alpha2': 1.0, 'width': max(0.0, width), 'soft': 0.5}}
+                                                        'alpha1': 1.0, 'alpha2': 1.0, 'width': 0.75 * max(0.0, width), 'soft': 0.0}}
         else:
             layer = graph_image(node, graph)
         if isinstance(layer, str):
@@ -1857,7 +1857,8 @@ class Compiler:
                 flags |= LAYER_WIREFRAME
                 value = wire['color1']
                 extra = dict(color2=wire['color2'], alpha1=float(wire['alpha1']), alpha2=float(wire['alpha2']),
-                             settings=[float(wire['width']), float(wire['soft'])] + [0.0] * 20 + [.5, .5])
+                             settings=[float(wire['width']), float(wire['soft']), float(wire.get('bias', .5)),
+                                       float(wire.get('gain', .5))] + [0.0] * 18 + [.5, .5])
             elif kind == 'gradient':
                 data = layer['gradient']
                 if data.get('input') not in CHANNELS:

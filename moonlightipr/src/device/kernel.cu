@@ -409,6 +409,17 @@ ML_INLINE float sphereVersine(float radiusSquared, float distanceSquared) {
     return sinSquared / (1.0f + sqrtf(fmaxf(0.0f, 1.0f - sinSquared)));
 }
 
+// MoonRay's RectLight Spread: how much of a rectangle's light leaves it toward a point, a tent across a pyramid
+// tan(Spread x 90 degrees) wide about its normal, nothing outside it (RectLight.cc). light.focalDistance holds the
+// tangent for a rect light; 0 for one that shines every way.
+ML_INLINE float rectSpread(const DeviceLight& light, float3 toPoint) {
+    if (light.type != LIGHT_RECT || !(light.focalDistance > 0.0f)) return 1.0f;
+    const float z = dot(toPoint, vec(light.normal)) * light.focalDistance;
+    if (z <= 0.0f) return 0.0f;
+    const float x = fabsf(dot(toPoint, normalize(vec(light.u)))), y = fabsf(dot(toPoint, normalize(vec(light.v))));
+    return fmaxf(1.0f - x / z, 0.0f) * fmaxf(1.0f - y / z, 0.0f);
+}
+
 // Picks a direction from p towards the light; false if the light cannot reach p.
 ML_INLINE bool sampleLightShape(const DeviceLight& light, float3 p, float u1, float u2,
                                 float3& wi, float& distance, float& pdf, float3& radiance) {
@@ -498,6 +509,7 @@ ML_INLINE bool sampleLightShape(const DeviceLight& light, float3 p, float u1, fl
     if (cosine <= 1e-6f) return false;
     pdf = density * distance * distance / (spread * cosine);
     if (light.type == LIGHT_SPOT) radiance = radiance * spotFalloff(light, p, onLight);
+    if (light.type == LIGHT_RECT) radiance = radiance * rectSpread(light, p - onLight);
     if (light.type == LIGHT_PORTAL) {
         // The environment seen through the opening, which nothing beyond it may block.
         radiance = radiance * envRadiance(wi);
@@ -571,6 +583,7 @@ ML_INLINE bool hitLightShape(const DeviceLight& light, float3 p, float3 directio
             * distance * distance / (spread * cosine);
     }
     if (light.type == LIGHT_SPOT) radiance = radiance * spotFalloff(light, p, onLight);
+    if (light.type == LIGHT_RECT) radiance = radiance * rectSpread(light, p - onLight);
     if (light.type == LIGHT_PORTAL) radiance = radiance * envRadiance(direction);
     return true;
 }
@@ -2015,6 +2028,9 @@ ML_INLINE float3 directLight(const Surface& surface, const Lobes& lobes, float3 
         float3 toLight, emitted;
         float lightPdf, reach = 1e16f;
         unsigned lobesHere;
+        // A light no ray off the surface can meet (a Modo Mesh Light's shape, which is no surface: hitLightShape leaves
+        // mesh lights to their objects, and it has none) is found by this sample alone, which then counts whole.
+        bool lightOnly = false;
         if (k < envParts) {
             lobesHere = params.envSplit ? k + 1 : only;
             if (params.envSplit && only && only != lobesHere) continue;
@@ -2039,9 +2055,11 @@ ML_INLINE float3 directLight(const Surface& surface, const Lobes& lobes, float3 
             if (!surface.passes && !surface.smoothToon && dot(ng, toLight) <= 0.0f) continue;
             if (params.lightPick) lightPdf *= lights[i].pick;
             reach = distance * 0.999f;
+            lightOnly = lights[i].type == LIGHT_MESH && (lights[i].pad & LIGHT_ALONE);
         }
         const BsdfEval e = onlyLobes(evalBsdf(surface, lobes, wo, frame.toLocal(toLight)), lobesHere);
-        const float pdf = lobes.specular * e.specularPdf + (1.0f - lobes.specular) * e.diffusePdf;
+        // The surface's own sample's density, which shares the light with this one; none for a light it cannot meet.
+        const float pdf = lightOnly ? 0.0f : lobes.specular * e.specularPdf + (1.0f - lobes.specular) * e.diffusePdf;
         const float3 found = litBy(e, pdf, lightPdf);
         if (maxComponent(found) > 0.0f) {
             const float3 source = k < envParts ? envRadiance(toLight, k ? reflectedEnv() : diffuseEnv())
@@ -2430,9 +2448,11 @@ ML_INLINE float3 fibreLight(const Fibre& fibre, float3 p, float3 ng, float3 weig
         if (!sampleLight(lights[i], p, rnd(seed), rnd(seed), toLamp, distance, lampPdf, emitted)) continue;
         if (params.lightPick) lampPdf *= lights[i].pick;
         const float3 f = fibreEval(fibre, toLamp, pdf);
+        // A light the fibre's own sample cannot meet (a Modo Mesh Light's shape) counts whole (directLight).
+        const float shared = lights[i].type == LIGHT_MESH && (lights[i].pad & LIGHT_ALONE) ? 0.0f : pdf;
         if (maxComponent(f) > 0.0f)
             radiance += clampSample(weight * f * emitted * shadow(offsetOrigin(p, ng, toLamp), toLamp, seed, distance * 0.999f)
-                                    * (powerHeuristic(lampPdf, pdf) / lampPdf), lit);
+                                    * (powerHeuristic(lampPdf, shared) / lampPdf), lit);
     }
     return radiance;
 }
@@ -4386,9 +4406,13 @@ ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMes
             const bool lastInside = primitive + 1 < mesh.triangleCount && triangles[primitive + 1].x == triangle.x && triangles[primitive + 1].y == triangle.z;
             if (!firstInside) edge = fminf(edge, barycentrics.y * twice / fmaxf(length(p1 - p0), 1e-12f));
             if (!lastInside) edge = fminf(edge, barycentrics.x * twice / fmaxf(length(p0 - p2), 1e-12f));
-            const float halfWidth = 0.5f * fmaxf(layer.settings[0], 0.0f);
-            const float soft = fmaxf(halfWidth * clamp(layer.settings[1], 0.0f, 1.0f), 1e-7f);
-            const float t = 1.0f - clamp((edge - (halfWidth - soft)) / (2.0f * soft), 0.0f, 1.0f);
+            // Whole out to (1 - Transition Width) of its reach (Line Width), fading to nothing at its reach, the fade
+            // shaped by its Bias and Gain, as Modo's render has it (processing suite, 2026-12-02: at Transition Width
+            // 0.25 the line darker than at 0.5; Bias 0.25 lighter). A MoonShine WireframeMap comes hard (soft 0).
+            const float reach = fmaxf(layer.settings[0], 0.0f);
+            const float soft = fmaxf(reach * clamp(layer.settings[1], 0.0f, 1.0f), 1e-7f);
+            const float t = gainCurve(biasCurve(1.0f - clamp((edge - (reach - soft)) / soft, 0.0f, 1.0f), layer.settings[2]),
+                                      layer.settings[3]);
             value = lerp(vec(layer.color2), value, t);
             mask *= layer.alpha2 + (layer.alpha1 - layer.alpha2) * t;
         } else if (layer.flags & (LAYER_IMAGE | LAYER_UDIM | LAYER_CHECKER | LAYER_NOISE)) {
@@ -4486,10 +4510,10 @@ ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMes
                 key = sampleKey(layer, surface);
             }
             else if (layer.uvSlot >= CHANNEL_COUNT) continue;
-            // EasyGrad's brightness as Modo weighs it: half red, 0.38 green, 0.12 blue (Modo's own render, 2026-12-02:
-            // linear red 0.72 reads 0.37, blue 0.72 reads 0.11, greys their own value).
+            // EasyGrad's brightness as Modo weighs it: Rec. 601 luma on the linear values (Modo's own render,
+            // 2026-12-02: linear red 0.72 reads 0.23, blue 0.72 reads 0.11, greys their own value).
             else key = layer.uvSlot == layer.channel
-                ? 0.503f * channel[layer.uvSlot].x + 0.381f * channel[layer.uvSlot].y + 0.116f * channel[layer.uvSlot].z
+                ? 0.299f * channel[layer.uvSlot].x + 0.587f * channel[layer.uvSlot].y + 0.114f * channel[layer.uvSlot].z
                 : channel[layer.uvSlot].x;
             const float4 texel = tex2D<float4>(layer.texture, (clamp(key, 0.0f, 1.0f) * 256.0f + 0.5f) / 257.0f, 0.5f);
             value = make_float3(texel.x, texel.y, texel.z);

@@ -277,6 +277,11 @@ try:
     groups = (os.environ.get('MOONRAY_SOAK_GROUPS') or 'materials,procedurals').split(',')
     build(g, groups)
     g.capture('form')
+    # Modo's own render of these frames, for a look at what Modo makes of a cell (not judged against: lit materials
+    # differ between renderers): the scene saved as it is before the conversion, for tools/probe_cl_render_frames.py.
+    modo_frames = [int(f) for f in (os.environ.get('MOONRAY_SOAK_MODO_FRAMES') or '').split(',') if f.strip()]
+    if modo_frames:
+        g.modo_render(frames=modo_frames)
     converted(g)
 except Exception:
     g.report['errors'].append(traceback.format_exc())

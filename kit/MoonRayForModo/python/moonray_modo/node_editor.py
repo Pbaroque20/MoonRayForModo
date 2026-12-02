@@ -135,6 +135,8 @@ def port_rows(kind,ports,authored,folded):
 FILL_SLICE=.008
 # A node soloed in the preview (solo.py), apart from the selection's amber.
 SOLO_COLOR='#2ec4b6'
+# View > Show Support For's marks: not drawn by the chosen engine, or drawn by MoonRay in its place.
+SUPPORT_COLORS={'not shown':'#e07a5f','falls back':'#f2cc8f'}
 
 
 class Node(QtWidgets.QGraphicsRectItem):
@@ -187,6 +189,16 @@ class Node(QtWidgets.QGraphicsRectItem):
             badge=text(self,role,SOLO_COLOR if self.soloed else TEXT,0,6,90,size=-2);badge.setPos(WIDTH-badge.boundingRect().width()-12,6);badge.setOpacity(1 if self.soloed else .8)
         title=text(self,value.get('label',kind),TEXT,10,4,WIDTH-24-(badge.boundingRect().width()+8 if badge else 0))
         if not title.toolTip():title.setToolTip(kind)
+        # What the engine chosen under View > Show Support For does with this node (moonshine_support): a mark on its
+        # corner where it does not draw it, or hands the frame to MoonRay.
+        from . import moonshine_support
+        engine=getattr(editor,'support_engine','')
+        self.support=moonshine_support.node(kind,engine) if engine else ('','')
+        if self.support[0]:
+            mark=QtWidgets.QGraphicsEllipseItem(-7,-7,14,14,self);mark.setPos(0,0)
+            mark.setBrush(QtGui.QColor(SUPPORT_COLORS[self.support[0]]));mark.setPen(QtGui.QPen(QtGui.QColor(NODE_EDGE),1))
+            mark.setToolTip(moonshine_support.words(self.support[0],self.support[1],engine,'node'))
+            sign=text(mark,'✕' if self.support[0]=='not shown' else '↺','#000000',-5,-9,12,size=-2);sign.setToolTip(mark.toolTip())
         self.sockets={None:Socket(editor,identity,None,self)};self.sockets[None].setPos(WIDTH,HEADER/2)
         for index,row in enumerate(rows):
             y=HEADER+4+index*ROW
@@ -197,7 +209,10 @@ class Node(QtWidgets.QGraphicsRectItem):
                 GroupToggle(editor,kind,name,words,self).setPos(8,y+3)
                 continue
             key=row[1]
-            label=text(self,key.replace('_',' '),TEXT if key in authored else TEXT_PORT,12,y+2,WIDTH-22,size=-1);label.setToolTip(key)
+            state,reason=moonshine_support.port(kind,key,engine) if engine and not self.support[0] else ('','')
+            label=text(self,key.replace('_',' ')+(' ✕' if state=='not shown' else ' ↺' if state else ''),
+                       SUPPORT_COLORS[state] if state else TEXT if key in authored else TEXT_PORT,12,y+2,WIDTH-22,size=-1)
+            label.setToolTip(key+('\n'+moonshine_support.words(state,reason,engine,'input') if state else ''))
             socket=Socket(editor,identity,key,self);socket.setPos(0,y+ROW/2);self.sockets[key]=socket
         if foot:
             words=('+ %d more inputs'%self.hidden_ports) if self.hidden_ports else '- fewer inputs'
@@ -510,6 +525,18 @@ class Editor(QtWidgets.QDialog):
         self.show_previews=checkable(view_menu,'Previews on Texture Nodes',True)
         self.show_all.toggled.connect(self.rebuild)
         self.show_previews.toggled.connect(self.rebuild)
+        # View > Show Support For: what the chosen engine does not draw, marked on the nodes and their inputs
+        # (moonshine_support, from the wiring audit). It never changes the graph.
+        from .moonshine_support import ENGINES as SUPPORT_ENGINES
+        support_menu=view_menu.addMenu('Show Support For');support_menu.setToolTipsVisible(True)
+        support_menu.setToolTip('Mark the nodes and inputs an engine does not draw. The graph is the same for every engine.')
+        self.support_group=QtWidgets.QActionGroup(self);self.support_group.setExclusive(True)
+        stored=str(QtCore.QSettings('MoonRayForModo','GraphEditor').value('support_engine','moonlightipr') or '')
+        self.support_engine=stored if stored in dict(SUPPORT_ENGINES) else ''
+        for code,label in [('','Nothing')]+list(SUPPORT_ENGINES):
+            action=QtWidgets.QAction(label,self);action.setCheckable(True);action.setChecked(code==self.support_engine);action.setData(code)
+            self.support_group.addAction(action);support_menu.addAction(action)
+        self.support_group.triggered.connect(self.choose_support)
         from .node_previews import Previews
         self.previews=Previews(self)
         # The MoonRay kept loaded for the previews goes with the editor.
@@ -950,6 +977,11 @@ class Editor(QtWidgets.QDialog):
     def error(self,exc): QtWidgets.QMessageBox.warning(self,'Node graph',str(exc))
     def selected(self): return next((item.identity for item in self.canvas.selectedItems() if isinstance(item,Node)),None)
     def selected_nodes(self): return [item.identity for item in self.canvas.selectedItems() if isinstance(item,Node)]
+    def choose_support(self,action):
+        """View > Show Support For: mark what that engine does not draw; the graph is untouched."""
+        self.support_engine=str(action.data() or '')
+        QtCore.QSettings('MoonRayForModo','GraphEditor').setValue('support_engine',self.support_engine)
+        self.rebuild()
     def rebuild(self,*args):
         selected=self.selected()
         if hasattr(self,'view'):self.view.cancel_wire()

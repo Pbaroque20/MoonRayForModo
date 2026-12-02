@@ -3154,7 +3154,7 @@ inline std::string geometryKey(const rdl::SceneObject& o,const std::vector<std::
  // The kit's MoonRay Source Overrides (their switches can change what a displacement's maps give), as each is read:
  // unset and 1 the same tessellation, and the kit's 1 and 0 keyed as before.
  for(const char* name:{"MOONRAY_MODO_TOON_TERMINATOR","MOONRAY_MODO_TOON_ALBEDO","MOONRAY_MODO_USD_SPECULAR","MOONRAY_MODO_OPAQUE_ALPHA",
-                       "MOONRAY_MODO_TRANSMISSION_ROUGHNESS"})k.add(std::string(name)+"="+(modoSourceOverride(name)?"1":"0"));
+                       "MOONRAY_MODO_TRANSMISSION_ROUGHNESS","MOONRAY_MODO_SRGB_CURVE"})k.add(std::string(name)+"="+(modoSourceOverride(name)?"1":"0"));
  // The textures' files as they are now (a file changed under the same name is another tessellation): each read once while
  // the session holds it (texture::File::stamp), the same bytes as read here for every piece before.
  for(const auto& f:plan.textures){k.add(f->name.string());const auto& s=f->stamp();k.add(&s.size,sizeof s.size);k.add(&s.when,sizeof s.when);}
@@ -3798,7 +3798,8 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   // space for every instance of it, placed by each instance's transform as MoonRay's instances are (its hits through
   // IntersectionInit's transforms), with the instance's attributes its own. Baked into a mesh of its own as before: an
   // instance that moves, bounds a volume, is single-sided, is the bake camera's mesh, or whose triangles XPU2 displaces.
-  const std::string sharedKey=o.getName()+piece.suffix;
+  // Instances share it only with those whose materials want the same polygon corners (polysWanted).
+  const std::string sharedKey=o.getName()+piece.suffix+(polysWanted&&paths?"|polyvertices":"");
   const bool shareInstance=paths&&item.instancer&&!item.moves&&o.getSceneClass().getName()=="RdlMeshGeometry"&&volumeIndex<0&&mat&&
    !meshHasMotion(o)&&&o!=bakeGeometry&&get<rdl::Int>(o,"side_type")!=1&&!(displacementShader&&!subdGeometry&&!polyGeometry)&&sharedInstances();
   const long long lookupBegan=nowNs();

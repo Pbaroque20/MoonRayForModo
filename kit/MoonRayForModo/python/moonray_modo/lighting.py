@@ -148,6 +148,10 @@ def emit(scene,meshes,environment,lines):
     # MoonRay light items may be named in an object's Light Links as Modo's lights are.
     items={}
     emit_lights(scene,lines,items)
+    # A MoonRay EnvLight item lights as an environment (one that replaces Modo's is the only one there), so a link to
+    # the environment names it too, as in MoonLightIPR: an object linked to the environment alone was left unlit in
+    # MoonRay and XPU2 (the lights soak's link cells, 2026-12-02).
+    refs['__environment__']=list(dict.fromkeys(refs['__environment__']+[ref for values in items.values() for ref in values if ref.startswith('EnvLight(')]))
     lines += ['local lightSet = LightSet("/modo/lightSet")(lights)','local objectLightSets = {}','local objectShadowSets = {}','local objectLightFilterSets = {}']
     if any(entry.get('lit_by_environment') is False for entry in scene.get('extra_geometry',[])):
         # Every light but the environments, for what Modo lights by its lights alone (a Sprite's fog: particles).

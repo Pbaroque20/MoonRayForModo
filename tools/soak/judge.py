@@ -139,6 +139,14 @@ def responds(a, b):
     return change(a, b) >= RESPOND or changed_share(a, b) >= RESPOND_SHARE
 
 
+def responds_in_modo(a, b):
+    """Whether Modo's own render changed: as responds, but a cell dark in both frames that moved less than DIM_APART
+    has not (a black Constant's faint edges, measured against nearly nothing, read as a 44% change, 2026-12-02)."""
+    if max(mean(a), mean(b)) < DIM and mean([abs(x - y) for x, y in zip(a, b)]) < DIM_APART:
+        return False
+    return responds(a, b)
+
+
 # -- engines --------------------------------------------------------------------------------------------------------
 def fresh_enough(result, source, args):
     return result.is_file() and not args.fresh and result.stat().st_mtime > source.stat().st_mtime
@@ -408,6 +416,11 @@ def main(argv=None):
             if (meta.get('may_go_black') or (frames.get(f) or {}).get('meta', {}).get('may_go_black')) and all((name, f, path, e) not in per_cell or e in black for e in engines):
                 notes.append({'where': '%s frame %d %s' % (name, f, path), 'black': 'every engine, as it may'})
                 continue
+            # Black where Modo's own render of the cell is black too (a Vertex Map Texture reading a weight map as colour).
+            held = per_cell.get((name, f, 'form', 'modo'))
+            if meta.get('modo') and held and mean(held) < DIM and all((name, f, path, e) not in per_cell or e in black for e in engines):
+                notes.append({'where': '%s frame %d %s' % (name, f, path), 'black': 'every engine, as Modo'})
+                continue
             for engine in black:
                 fail('%s frame %d %s %s' % (name, f, path, engine), 'black')
         for c in cells:
@@ -450,7 +463,7 @@ def main(argv=None):
                             # Where Modo's own render is there (cells marked 'modo'), a change that does nothing in Modo
                             # too is as it should be: Tension with nothing deformed, Variation on one item.
                             modo_off, modo_on = per_cell.get((c['name'], 1, 'form', 'modo')), per_cell.get((c['name'], 2, 'form', 'modo'))
-                            still_in_modo = c['meta'].get('modo') and modo_off and modo_on and not responds(modo_off, modo_on)
+                            still_in_modo = c['meta'].get('modo') and modo_off and modo_on and not responds_in_modo(modo_off, modo_on)
                             if not responds(off, on) and not edges and not still_in_modo:
                                 fail(where, 'ignores the value: %.1f%% change from off to on' % (100 * d))
                             if still_in_modo:
@@ -490,7 +503,8 @@ def main(argv=None):
                                 fail(where + ' frame %d' % f, 'differs from MoonRay: brightness %.2f, %d%% of tiles within %d%%' % (
                                     ratio, 100 * share, 100 * lim[2]))
                     # Against Modo's own render, each frame the cell is on (cells marked 'modo').
-                    if c['meta'].get('modo'):
+                    # (Not a cell drawn from random numbers of Modo's own: its change is still held to Modo's, above.)
+                    if c['meta'].get('modo') and not c['meta'].get('random'):
                         for f in c['frames']:
                             mine, ref = per_cell.get((c['name'], f, path, engine)), per_cell.get((c['name'], f, 'form', 'modo'))
                             if not mine or not ref:
