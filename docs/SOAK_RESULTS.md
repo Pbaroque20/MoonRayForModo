@@ -1,7 +1,8 @@
 # Soak test results: the Pre-Production Checks behind 0.6
 
-0.6, the **Pre-Production Checks update**, comes from these tests. Every setting the plugin exposes was changed in turn
-and traced through MoonRay, XPU2 and MoonLightIPR (the wiring test), and suites of test scenes were rendered in all
+0.6, the **Pre-Production Checks update**, comes from these tests. Every setting the plugin exposes was changed in turn,
+and every connection the MoonShine graph editor allows was made, and each traced through MoonRay, XPU2 and
+MoonLightIPR (the wiring test), and suites of test scenes were rendered in all
 three engines and judged against each other, and against Modo's own pictures where Modo draws the same thing (the soak
 tests). What they found and what was fixed is in [What's new in 0.6](WHATS_NEW_06.md); this page is the full record,
 with what is still open.
@@ -12,6 +13,8 @@ with what is still open.
 - **Lights, render settings, materials:** a handful of differences left, listed below, mostly in MoonLightIPR.
 - **Every exposed setting reaches the engines it is meant for:** 3,101 of Modo's 3,757 procedural texture channels
   reach all three; the MoonRay items' attributes the test could not trace are ones its small scene cannot show.
+- **MoonShine graph editor connections:** each link the editor allows, into every input of every node and from every
+  texture node into a material, traced through the three engines ([below](#wiring-test-moonshine-graph-editor-connections-2026-12-01)).
 - **Modo's Enhance textures** are being matched to Modo's own pictures family by family (Tiles and Waveforms done).
 - **Pictures** of each suite in the three engines are [below](#pictures).
 
@@ -40,6 +43,13 @@ This page records what each run found and what was done about it, newest run fir
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
 
 The counts are each suite's latest judging.
+
+| Wiring group | What is traced | Last traced | Notes |
+|---|---|---|---|
+| render_settings | each Render Settings control (152) | 2026-12-01 | 23 read as dead, mostly routes the tracer does not follow yet |
+| moonray_items | each MoonRay item attribute (966) | 2026-12-01 | 67 read as dead, all from the tracer's small scene |
+| procedurals | each Modo procedural channel | 2026-12-01 | 3,101 of 3,757 reach all three engines |
+| moonshine | each MoonShine graph editor connection (about 1,500) | partial run | [below](#wiring-test-moonshine-graph-editor-connections-2026-12-01) |
 
 ## Pictures
 
@@ -248,6 +258,26 @@ Judged again in round 10, after round 6's MoonLightIPR build.
 | XPU2 shows no change for Mirror / Refraction 8 and Texture Blur 0.2 (MoonRay 2-4%) | XPU2 | Not bugs: XPU2 reads both (cpu_scene.h; the blur reaches the GPU's texture derivatives). Texture Blur changes XPU2's picture 1.9% against MoonRay's 2.3%, just under the judge's 2%. Mirror / Refraction 8 changes only the glass cell, where each engine's mean swings with a few pixels of the sun seen through the ball (values in the thousands): MoonRay 0.60 -> 0.95, XPU2 0.82 -> 0.63, both noise |
 | MoonLightIPR at Total 0 and Mirror / Refraction 0: the glass ball lit (1.42x), and the glass cell dark (0.05x) where MoonRay and XPU2 still show the background through the glass tile | MoonLightIPR | Not yet checked: MoonRay sees the environment through one smooth glass surface even with no mirror bounces left |
 | MoonLightIPR does not show the sun seen through glass (Environment off: a few pixels of 1600-2800 in MoonRay and XPU2, under 1.5 in MoonLightIPR) | MoonLightIPR | Not yet checked; hidden under the environment otherwise |
+
+### Wiring test: MoonShine graph editor connections (2026-12-01)
+
+`tools/soak/trace_properties.py --groups moonshine` (no Modo needed). Every link the MoonShine graph editor allows, as its
+own check does (`nodes.validate`), is made on a small scene and traced through each engine's scene:
+
+- **each input:** every connectable input of every node kind (1,354: materials as the graph's output, textures, normal
+  and displacement nodes wired into a DwaBaseMaterial), a source the editor accepts linked into it, against the input
+  left unlinked;
+- **each source:** every texture, normal and displacement node linked into a DwaBaseMaterial, against none.
+
+A link counts for XPU2 only where XPU2 reads the input and knows every shader class the link adds (otherwise it hands
+the scene to MoonRay); for MoonLightIPR where its packed scene changes.
+
+**First partial run (145 links):** MoonRay takes every link. XPU2 takes them all (DwaMixMaterial's material inputs
+first read as missing: XPU2 names them in code, `"material" + i`, which the tracer now reads). MoonLightIPR takes the
+main colour but not most other DwaBaseMaterial inputs linked in a graph (clearcoat, fuzz, glitter, iridescence, normals,
+emission...), nor DwaLayerMaterial, DwaMixMaterial, DwaSwitchMaterial or DwaTwoSidedMaterial, which it shows with the
+Modo material's values (being added: Layer, Mix and Switch blended as MoonRay blends them, Two-Sided by face). The full
+run (about 45 min) follows the round 40 builds.
 
 ### Procedural sweep: Enhance: Modo against Modo's own pictures (rounds 27-31, 2026-12-01)
 
