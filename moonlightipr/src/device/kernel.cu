@@ -409,6 +409,17 @@ ML_INLINE float sphereVersine(float radiusSquared, float distanceSquared) {
     return sinSquared / (1.0f + sqrtf(fmaxf(0.0f, 1.0f - sinSquared)));
 }
 
+// MoonRay's RectLight Spread: how much of a rectangle's light leaves it toward a point, a tent across a pyramid
+// tan(Spread x 90 degrees) wide about its normal, nothing outside it (RectLight.cc). light.focalDistance holds the
+// tangent for a rect light; 0 for one that shines every way.
+ML_INLINE float rectSpread(const DeviceLight& light, float3 toPoint) {
+    if (light.type != LIGHT_RECT || !(light.focalDistance > 0.0f)) return 1.0f;
+    const float z = dot(toPoint, vec(light.normal)) * light.focalDistance;
+    if (z <= 0.0f) return 0.0f;
+    const float x = fabsf(dot(toPoint, normalize(vec(light.u)))), y = fabsf(dot(toPoint, normalize(vec(light.v))));
+    return fmaxf(1.0f - x / z, 0.0f) * fmaxf(1.0f - y / z, 0.0f);
+}
+
 // Picks a direction from p towards the light; false if the light cannot reach p.
 ML_INLINE bool sampleLightShape(const DeviceLight& light, float3 p, float u1, float u2,
                                 float3& wi, float& distance, float& pdf, float3& radiance) {
@@ -505,17 +516,6 @@ ML_INLINE bool sampleLightShape(const DeviceLight& light, float3 p, float u1, fl
         distance = 1e16f;
     }
     return true;
-}
-
-// MoonRay's RectLight Spread: how much of a rectangle's light leaves it toward a point, a tent across a pyramid
-// tan(Spread x 90 degrees) wide about its normal, nothing outside it (RectLight.cc). light.focalDistance holds the
-// tangent for a rect light; 0 for one that shines every way.
-ML_INLINE float rectSpread(const DeviceLight& light, float3 toPoint) {
-    if (light.type != LIGHT_RECT || !(light.focalDistance > 0.0f)) return 1.0f;
-    const float z = dot(toPoint, vec(light.normal)) * light.focalDistance;
-    if (z <= 0.0f) return 0.0f;
-    const float x = fabsf(dot(toPoint, normalize(vec(light.u)))), y = fabsf(dot(toPoint, normalize(vec(light.v))));
-    return fmaxf(1.0f - x / z, 0.0f) * fmaxf(1.0f - y / z, 0.0f);
 }
 
 // For a scattered ray: does it reach the light before maxDistance, and with what sampling density?
