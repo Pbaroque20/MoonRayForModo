@@ -720,8 +720,11 @@ MP_HEAVY float mp_enhance_organic(int pattern, int type, float x, float y, float
         t = mp_range(mp_clamp01(ring + grain), lower, upper);
     } else if (pattern == 141) {
         // Electric: seed, octaves, frequency, increment, width, lower, upper. Bright forks where the noise crosses 0.
-        float n = mp_fbm(type, x, y, z, seed, MP_MAX(1.0f, s.v[1]), s.v[2], s.v[3], 0);
-        t = mp_range(mp_clamp01(1.0f - MP_ABS(n) / MP_MAX(0.005f, s.v[4] * 0.25f)), s.v[5], s.v[6]);
+        // Modo's: a bright field darkening softly where the noise runs far from 0, exp(-5.9 n^2) at Width 0.2
+        // (fitted to its picture), with Modo's own fractal noise (Octaves 0, its default, one octave).
+        float n = mp_fbm_modo(type, x, y, z, seed, s.v[1], s.v[2], s.v[3], 0);
+        float w = MP_MAX(0.005f, s.v[4]);
+        t = mp_range(MP_EXP(-0.236f * n * n / (w * w)), s.v[5], s.v[6]);
     } else if (pattern == 142 || pattern == 143) {
         // Fire: seed, flame height, magnitude, fragmentation, detail, speed, time, lower, upper. FireWall: seed,
         // octaves, frequency, increment, height, lower, upper. Flames rising up the locator's Y axis, licked by
