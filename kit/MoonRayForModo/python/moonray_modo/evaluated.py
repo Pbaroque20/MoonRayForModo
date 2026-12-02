@@ -1,6 +1,7 @@
 """Translate Modo Render Cache surfaces without modifying the current scene."""
 from array import array
 import ctypes
+import math
 from hashlib import blake2b
 import json
 import tempfile
@@ -430,6 +431,49 @@ def _derived(kind, sources, build):
     value = build()
     _DERIVED_NOW[key] = (sources, value)
     return value
+
+
+def flat_normals(vertices, faces, normals):
+    """Whether a mesh's corner normals (one a corner, in the faces' order) are only its faces' own: every corner of a
+    face along that face's normal, as Modo's render cache hands over a surface its material smooths at render time."""
+    k = 0
+    for face in faces:
+        if len(face) < 3:
+            return False
+        a, b, c = vertices[face[0]], vertices[face[1]], vertices[face[2]]
+        e1 = [b[i] - a[i] for i in range(3)]
+        e2 = [c[i] - a[i] for i in range(3)]
+        n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
+        length = math.sqrt(sum(v * v for v in n))
+        for _ in face:
+            if k >= len(normals):
+                return False
+            m = normals[k]; k += 1
+            if length > 0.0 and abs(sum(x * y for x, y in zip(n, m))) < 0.9999 * length * math.sqrt(sum(v * v for v in m)):
+                return False
+    return k == len(normals)
+
+
+# As many faces as host's own smoothing by angle takes on (host.SMOOTHING_ANGLE_FACES).
+SMOOTHED_FACES = 300000
+
+
+def smoothed_by_material(mesh, material, tag):
+    """An evaluated mesh smoothed as its material says, as Modo smooths it when it renders: Modo's render cache hands its
+    faces' own normals over (the geometry soak's Smoothing Angle cells: 10 and 90 degrees drew alike, flat), so where
+    the normals are only those, they are let go and the material's Smoothing Angle smooths the mesh (geometry.prepare,
+    material_smoothing), as a mesh read in the plain way is. Normals of any other kind (a normal map, Modo's own
+    smoothing) are kept."""
+    said = material.get('smoothing_angle')
+    if said is None:
+        said = material.get('modo_smoothing_angle')
+    faces = mesh.get('faces') or []
+    if said is None or said >= 179.0 or not mesh.get('normals') or len(faces) > SMOOTHED_FACES:
+        return
+    if not _derived('flat-normals', (mesh['normals'], faces), lambda: flat_normals(mesh['vertices'], faces, mesh['normals'])):
+        return
+    mesh['normals'] = []
+    mesh['material_smoothing'] = {tag: float(said)}
 
 
 def _gather(values, faces, indices, face_varying):
@@ -1061,6 +1105,8 @@ def meshes(data, materials, warnings, scene=None):
                 from .rows import joined_normals
                 mesh['normals'] = _derived('displaced-normals', (vertices, segment['faces']),
                                            lambda: joined_normals(vertices, segment['faces'])) or []
+            else:
+                smoothed_by_material(mesh, material, tag)
             # Its points' velocities, where Modo gives them (an Alembic mesh's .velocities): what blurs a mesh whose
             # points and faces change during the shutter, as a fluid mesher's do (motion.py, policy auto).
             if segment.get('velocities') and len(segment['velocities']) == len(vertices):
