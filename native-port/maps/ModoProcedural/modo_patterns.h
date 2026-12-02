@@ -1381,8 +1381,7 @@ MP_HEAVY float mp_enhance_geometric(int pattern, int type, float px, float py, f
     }
     if (pattern == 203) {
         // Cubic as Modo draws it (its picture on an 8 m wall, Region Seed 0, 2026-12-01; within 0.002 of Modo's on
-        // average): a 1.5 m grid whose lines glow softly, brightest (0.36) where they cross, faint between. Low and High
-        // (0 and 0 at Modo's start) are not measured yet and not read.
+        // average): a 1.5 m grid whose lines glow softly, brightest (0.36) where they cross, faint between.
         float fx = (x / 1.5f - MP_FLOOR(x / 1.5f)) * 1.5f;
         float fy = (y / 1.5f - MP_FLOOR(y / 1.5f)) * 1.5f;
         float corners = 0.0f;
@@ -1393,7 +1392,12 @@ MP_HEAVY float mp_enhance_geometric(int pattern, int type, float px, float py, f
                 corners += MP_EXP(-r * MP_SQRT(r));
             }
         float lines = MP_EXP(-MP_MIN(fx, 1.5f - fx) / 0.3f) + MP_EXP(-MP_MIN(fy, 1.5f - fy) / 0.3f);
-        return mp_range(mp_clamp01(0.1071f * corners + 0.1278f * lines), s.v[14], s.v[15]);
+        // Low and High as Modo's pictures show them (each 0 to 1 in quarters, 2026-12-02), in proportion: High lifts the
+        // glow's mean 0.171 and widens its spread 1.42 times at 1, Low lifts it 0.088 and narrows it to 0.79 times.
+        float low = mp_clamp01(s.v[1]), high = mp_clamp01(s.v[2]);
+        float base = 0.1071f * corners + 0.1278f * lines;
+        float glow = (base - 0.123f) * (1.0f + 0.42f * high - 0.21f * low) + 0.123f + 0.171f * high + 0.088f * low;
+        return mp_range(mp_clamp01(glow), s.v[14], s.v[15]);
     }
     if (pattern == 211) {
         // Random Linear as Modo draws it (its picture on an 8 m wall, Region Seed 0, Random Type Perlin, 2026-12-01):
