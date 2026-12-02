@@ -392,6 +392,19 @@ three engines in round 47.
 - **Organic Blister, open:** Modo's wall picture is a dark smooth slope (mean 0.05); the kit's is bright bubbles. Also
   needs wider pictures.
 
+### Lights, round 50: SHIPPABLE (0 failures; was 51 on 2026-11-30)
+
+Captured again and judged with round 49's engines. The last three are fixed:
+
+- **MoonLightIPR's Modo Mesh Light** lit at a few percent: its shape is no surface, so no ray off a surface can meet
+  it, yet its light's sample was weighed against the surface's own as if one could. Its sample now counts whole
+  (7f15c880).
+- **An object linked to the environment** was left unlit in MoonRay and XPU2 where a MoonRay EnvLight replaces Modo's
+  environment; the link now names the EnvLight, as MoonLightIPR did (13f7a6e0).
+- **MoonLightIPR's Rect Light Spread** (round 48b).
+
+![The Mesh Light cell (top) and the two cells linked to the environment alone: MoonRay, XPU2, MoonLightIPR](images/parameter-soak/lights-round50.jpg)
+
 ### Processing, round 46 (judged 2026-12-02 against Modo's own render, 501 failures)
 
 Modo's command-line version rendered the suite's two frames (54 min); the judge holds each cell to it.
