@@ -1,12 +1,28 @@
-# Soak test results
+# Soak test results: the Pre-Production Checks behind 0.6
 
-The soak tests (`tools/soak/`) build scenes in a test Modo, one cell per setting, and render each frame in MoonRay,
-XPU2 and MoonLightIPR. `tools/soak/judge.py` then checks every cell: does the setting change the picture, does it
-change it as MoonRay does, and is anything black that should not be. Each suite writes
-`test-results/soak/<suite>/judged/index.html` and `report.json`.
+0.6, the **Pre-Production Checks update**, comes from these tests. Every setting the plugin exposes was changed in turn
+and traced through MoonRay, XPU2 and MoonLightIPR (the wiring test), and suites of test scenes were rendered in all
+three engines and judged against each other, and against Modo's own pictures where Modo draws the same thing (the soak
+tests). What they found and what was fixed is in [What's new in 0.6](WHATS_NEW_06.md); this page is the full record,
+with what is still open.
 
-This page records what each run found and what was done about it. Newest run first. Fixes are on the `MoonLightIPR`
-branch, committed locally; none are pushed or packaged yet.
+**In short:**
+
+- **Cameras and animation:** pass in all three engines.
+- **Lights, render settings, materials:** a handful of differences left, listed below, mostly in MoonLightIPR.
+- **Every exposed setting reaches the engines it is meant for:** 3,101 of Modo's 3,757 procedural texture channels
+  reach all three; the MoonRay items' attributes the test could not trace are ones its small scene cannot show.
+- **Modo's Enhance textures** are being matched to Modo's own pictures family by family (Tiles and Waveforms done).
+- **Pictures** of each suite in the three engines are [below](#pictures).
+
+How the tests work: the soak tests (`tools/soak/`) build scenes in a test Modo, one cell per setting, and render each
+frame in MoonRay, XPU2 and MoonLightIPR. `tools/soak/judge.py` then checks every cell: does the setting change the
+picture, does it change it as MoonRay does, and is anything black that should not be. Each suite writes
+`test-results/soak/<suite>/judged/index.html` and `report.json`. The wiring test is `tools/soak/trace_properties.py`;
+Modo's reference pictures come from `tools/probe_cl_rjj_reference.py` and `tools/rjj_compare.py`.
+
+This page records what each run found and what was done about it, newest run first. The fixes are on the
+`MoonLightIPR` branch and in 0.6.
 
 ## Suites
 
@@ -16,15 +32,14 @@ branch, committed locally; none are pushed or packaged yet.
 | cameras | 8 | 2026-12-01 | SHIPPABLE (0 failures) | Round 10: MoonLightIPR Inside Out, Zenith Mode, pixel aspect and lobe switches fixed (3cf922a3); was 25 |
 | geometry | many | 2026-12-01 | 16 failures | Frame 2 wrongly called stale (UDIM; judge fixed, round 14); MoonLightIPR fur and ocean open |
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
-| materials | 215 | 2026-12-01 | 53 failures | Round 8: Revert hung on Modo's "Item Channel Value" dialog (fixed f72bd4e0; frames 3-4 not converted, recaptured in round 16); MoonRay grainy on some solid procedurals where XPU2 and MoonLightIPR are clean (round 9b: every MoonRay mode alike, a floor on the pattern's plane y = 0; rows moved 1/4096 off it, 14e18024); converted roughness map brighter; weak cells strengthened |
-| render_settings | 12 | 2026-12-01 | 36 failures | MoonRay Camera Background black (fixed, override); MoonRay-only settings no longer judged in MoonLightIPR; see round 5 below |
+| materials | 215 | 2026-12-01 | 14 failures | Round 34: Tiles and Waveforms as Modo draws them, procedural grain fixed, Revert no longer stops on a dialog; open: converted roughness, MoonLightIPR roughness 0.95, Fish Scales in MoonRay |
+| render_settings | 12 | 2026-12-01 | 8 failures | Round 18: Camera Background in MoonRay (override); open: MoonLightIPR glass tile at depth 0, XPU2 noise at mirror depth 8 and texture blur 0.2 |
 | source_overrides | 23 | 2026-12-01 | 2 failures | Only 8-bit textures (MoonRay's 2.2 power, 1.5%: the cell now allows 3%) |
 | lights | 91 | 2026-12-01 | 8 failures | Round 22: MoonRay NaN gone, MoonLightIPR mirror lobe switch fixed, barn door cell fixed; ellipse judged as an edge; MoonLightIPR Mesh Light, Rect spread, link with a light left out open |
 | outputs | — | 2026-12-01 | 11 failures | Object ID fixed; wireframe (backlog 4); XPU2 indirect noise (judge relaxed) |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
 
-The failure counts are from the first judging, before the fixes below. Each suite is judged again once the fixes are
-staged in personal-kit.
+The counts are each suite's latest judging.
 
 ## Pictures
 
