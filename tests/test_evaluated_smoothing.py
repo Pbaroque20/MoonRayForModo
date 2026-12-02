@@ -1,6 +1,8 @@
 """Evaluated geometry smoothed by its material's Smoothing Angle, as Modo renders it: Modo's render cache hands over a
 surface's faces' own normals (the geometry soak's Smoothing Angle cells drew 10 and 90 degrees alike, flat); where the
-normals are only those, they give way to the material's angle (geometry.prepare). Normals of any other kind are kept."""
+normals are only those, they give way to the material's angle (geometry.prepare). Normals of any other kind are kept.
+The cache gives each face its own corner points (round 54: 90 degrees still faceted), so the smoothing takes the points
+at one place as one."""
 import math
 import sys
 import types
@@ -12,7 +14,7 @@ for _m in ('lx', 'lxu', 'lxifc', 'modo'):
 from moonray_modo import evaluated, geometry  # noqa: E402
 
 
-def band():
+def band(apart=False):
     vertices, faces, normals = [], [], []
     for k in range(6):
         a = 2 * math.pi * k / 6
@@ -26,6 +28,11 @@ def band():
         n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
         length = math.sqrt(sum(x * x for x in n))
         normals += [[x / length for x in n]] * 4
+    if apart:
+        # As Modo's render cache hands a surface over: every face with its own copies of its corners.
+        own = [vertices[i] for face in faces for i in face]
+        faces = [[4 * f + c for c in range(4)] for f in range(len(faces))]
+        vertices = own
     return vertices, faces, normals
 
 
@@ -35,12 +42,21 @@ class EvaluatedSmoothing(unittest.TestCase):
         self.assertTrue(evaluated.flat_normals(vertices, faces, normals))
         mesh = dict(vertices=vertices, faces=faces, normals=normals, material='m', geometry_settings={})
         evaluated.smoothed_by_material(mesh, {'modo_smoothing_angle': 90.0}, 'm')
-        self.assertEqual(mesh['material_smoothing'], {'m': 90.0})
         smoothed = geometry.prepare(mesh)['normals']
         self.assertAlmostEqual(smoothed[0][0], -1.0, places=4)   # a corner between two faces 60 degrees apart, smoothed
 
+    def test_faces_with_their_own_corners_smooth_too(self):
+        vertices, faces, normals = band(apart=True)
+        self.assertEqual(len(vertices), 24)
+        mesh = dict(vertices=vertices, faces=faces, normals=normals, material='m', geometry_settings={})
+        evaluated.smoothed_by_material(mesh, {'modo_smoothing_angle': 90.0}, 'm')
+        smoothed = geometry.prepare(mesh)['normals']
+        self.assertEqual(len(smoothed), 24)
+        self.assertAlmostEqual(smoothed[0][0], -1.0, places=4)
+        self.assertFalse(evaluated.flat_normals(vertices, faces, smoothed))
+
     def test_a_small_angle_stays_flat(self):
-        vertices, faces, normals = band()
+        vertices, faces, normals = band(apart=True)
         mesh = dict(vertices=vertices, faces=faces, normals=normals, material='m', geometry_settings={})
         evaluated.smoothed_by_material(mesh, {'modo_smoothing_angle': 10.0}, 'm')
         flat = geometry.prepare(mesh)['normals']

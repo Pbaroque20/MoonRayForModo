@@ -4575,8 +4575,14 @@ ML_INLINE void absent(const DeviceMaterial& material, const DeviceMesh& mesh, un
                               clamp(0.2126f * tc[0] + 0.7152f * tc[1] + 0.0722f * tc[2], 0.0f, 1.0f) * (1.0f - clamp(material.metallic, 0.0f, 1.0f));
         kept *= 1.0f - through;
     }
-    // The payload differs from ray to ray and the sample index from pass to pass.
-    unsigned state = tea(optixGetPayload_1() ^ (primitive * 0x9e3779b9u) ^ (optixGetInstanceId() * 0x85ebca6bu),
+    // A shadow ray's second payload word is its own stream; a ray looking for what is there carries the address of its
+    // hit record, which is the same in every thread (the stack's place), so the pixel and the ray's direction go in too:
+    // without them a whole triangle stayed or went for every pixel at once, and a dissolved ball left squares on the floor.
+    const uint3 pixel = optixGetLaunchIndex();
+    const float3 dir = optixGetWorldRayDirection();
+    const unsigned ray = (pixel.x * 0x27d4eb2du) ^ (pixel.y * 0x165667b1u) ^ (__float_as_uint(dir.x) * 0x9e3779b1u) ^
+                         (__float_as_uint(dir.y) * 0x85ebca77u) ^ (__float_as_uint(dir.z) * 0xc2b2ae3du);
+    unsigned state = tea(optixGetPayload_1() ^ (primitive * 0x9e3779b9u) ^ (optixGetInstanceId() * 0x85ebca6bu) ^ ray,
                          optixGetPayload_0() ^ params.sample);
     if (rnd(state) < 1.0f - kept) optixIgnoreIntersection();
 }
