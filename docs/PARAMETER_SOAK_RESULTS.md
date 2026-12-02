@@ -450,6 +450,18 @@ against Modo. What was left, and what was done about it (judged in round 49):
   weakest channel (0.020 to 0.007, its strongest unchanged), but the dark grey (0.045) goes to 0.026, not 0.016; Gain
   fits Perlin's on the same two and not on the dark grey either.
 
+**Round 49 (21 failures; was 501 at round 46).** The engines built with the fixes above. EasyGrad, RegionalHSV,
+Wireframe (every setting, XPU2 included), Vertex Map and both free-text cells pass against Modo's own render in all
+three engines. Left:
+
+![EasyGrad over the checker (top) and Wireframe (bottom), frame 2: Modo, MoonRay, XPU2, MoonLightIPR](images/parameter-soak/processing-round49.jpg)
+
+- **EasyGrad with a cusp moved out of order (12):** Modo does not sort the cusps: a value is blended by the first two
+  neighbours whose span holds it, a pair running backwards holds nothing, and below the first cusp is the first colour
+  (Cusp 5 moved to 0.3 gives the light grey (1, 0, 0.614), as Modo). The kit sorted them. Fixed (b01baf54), judged in
+  round 53.
+- **Process Bias and Gain (9):** open, as above.
+
 ### Rounds 18-22 (2026-12-01)
 
 - **Animation: SHIPPABLE** with XPU2 built with fur on a moving skin (round 21). The same build takes images up to
