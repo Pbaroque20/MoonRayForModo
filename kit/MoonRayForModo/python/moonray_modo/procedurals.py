@@ -774,6 +774,11 @@ def vertex_map(layer, channel, color, is_color):
     """Modo's Weight Map Texture as a gradient looked up by the weight at each point (a primitive attribute of the map's
     name, vertex_maps): from its Low to its High, as Bias and Gain bend the way between them. Read at 257 points."""
     name = str(channel(layer, 'vmap', '') or '').strip()
+    if channel(layer, 'color', 0):
+        # Color on: the map read as an RGB map, its colour itself (Modo's render, 2026-12-02: a weight map so read, or
+        # none, draws black).
+        return {'input': '@vmapcolor', 'vmap': name, 'label': 'the colour map ' + (name or '(none chosen)'),
+                'positions': [0.0, 1.0], 'colors': [[0.0] * 3, [1.0] * 3]}
     bias, gain = float(channel(layer, 'bias', .5)), float(channel(layer, 'gain', .5))
     low, high = float(channel(layer, 'value1', 0)), float(channel(layer, 'value2', 1))
     ends = (list(color(layer, 'color1', (0, 0, 0))), list(color(layer, 'color2', (1, 1, 1)))) if is_color else ([low] * 3, [high] * 3)
