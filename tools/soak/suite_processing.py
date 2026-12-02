@@ -94,6 +94,26 @@ def weight_map(cell, layer):
     grid.set_channel(layer, 'vmap', 'Height', cell.errors)
 
 
+# Channels that are not a setting of the look: the viewport's drawing, and what Modo works out as it renders (a
+# Gradient's input value and its texture's own values, raw and as laid on).
+NOT_SETTINGS = ('gldisp', 'ignSclGrp', 'inVal')
+COMPUTED = ('raw', 'texture')
+PLAIN = ('float', 'integer', 'boolean', 'string', 'distance', 'percent', 'angle', 'light', 'fpixel', 'color1', 'uvcoord',
+         'axis', 'time', 'mass', 'speed', 'acceleration', 'force')
+
+
+def settable(layer, name):
+    """Whether a channel is a setting to change: a plain number, switch, choice or colour (a Gradient's curve, an
+    envelope, ended Modo when read or keyed), not one Modo works out itself."""
+    if name in NOT_SETTINGS or name.startswith(COMPUTED):
+        return False
+    try:
+        storage = str(layer.channel(name).storageType or '')
+    except Exception:  # noqa: BLE001
+        return False
+    return storage in PLAIN
+
+
 def other_value(layer, channel):
     """A value unlike the channel's, as the wiring test changes it: a switch turned over, a whole number one more, a
     share up to 1 halved, any other number doubled (0: 0.5); a choice among words the last other one Modo offers."""
@@ -169,7 +189,15 @@ def build(g):
             cell, layer = made(g, kind, clip, '%s_layer' % kind.replace('.', '_'))
             if layer is None:
                 continue
-            own = [n for n in layer.channelNames if n not in COMMON and not n.startswith(('pos', 'rot', 'scl'))]
+            listed = [n for n in layer.channelNames if n not in COMMON and not n.startswith(('pos', 'rot', 'scl'))]
+            own = [n for n in listed if settable(layer, n)]
+
+            def storage(n):
+                try:
+                    return str(layer.channel(n).storageType)
+                except Exception:  # noqa: BLE001
+                    return '?'
+            g.report.setdefault('skipped', {})[kind] = {n: storage(n) for n in listed if n not in own}
             g.report.setdefault('channels', {})[kind] = own
             for name in own:
                 g.report['building'] = '%s %s' % (kind, name)

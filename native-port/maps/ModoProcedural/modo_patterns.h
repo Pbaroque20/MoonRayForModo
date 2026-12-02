@@ -355,6 +355,26 @@ typedef struct {
 
 // Enhance: Modo's Noise patterns, 100 on, in the order of their names. Each reads its settings as listed beside it
 // (procedurals.ENHANCE has the same lists), its Noise Type being type.
+// Modo's own fractal noise, as its pictures of Bozo show it (Octaves 1-3, Frequency 1-8, Increment 0-1, 2026-12-02):
+// the first noise and Octaves more, each Frequency times finer and Increment times as strong as the one before, the
+// same noise scaled (at Frequency 1 they add up exactly), not normalised (Increment 0: the first alone, whatever the
+// rest). A fraction of an octave adds that much of the next.
+MP_HEAVY float mp_fbm_modo(int type, float x, float y, float z, int seed, float octaves, float frequency, float increment, int absolute) {
+    float sum = 0.0f, amplitude = 1.0f, f = 1.0f;
+    float more = MP_MAX(0.0f, MP_MIN(12.0f, octaves));
+    int whole = (int)MP_FLOOR(more);
+    float part = more - (float)whole;
+    for (int k = 0; k <= whole + 1; k++) {
+        float share = k <= whole ? 1.0f : part;
+        if (share <= 0.0f || amplitude == 0.0f) break;
+        float n = mp_basis(type, x * f, y * f, z * f, seed);
+        sum = sum + share * amplitude * (absolute != 0 ? MP_ABS(n) : n);
+        amplitude = amplitude * increment;
+        f = f * frequency;
+    }
+    return sum;
+}
+
 MP_HEAVY float mp_enhance_noise(int pattern, int type, float x, float y, float z, MP_Settings s) {
     int seed = (int)s.v[0];
     float t = 0.0f;
@@ -364,8 +384,9 @@ MP_HEAVY float mp_enhance_noise(int pattern, int type, float x, float y, float z
         t = mp_range(0.5f + 0.5f * MP_COS(2.0f * MP_PI * (z * 1.5f + 3.0f * turb)), s.v[2], s.v[3]);
         if (s.v[1] != 0.0f) t = MP_ABS(2.0f * t - 1.0f);
     } else if (pattern == 101 || pattern == 121) {
-        // Bozo and fBm: seed, octaves, frequency, increment, absolute, lower, upper.
-        float f = mp_fbm(type, x, y, z, seed, s.v[1], s.v[2], s.v[3], s.v[4] != 0.0f ? 1 : 0);
+        // Bozo and fBm: seed, octaves, frequency, increment, absolute, lower, upper. Modo's fractal noise (mp_fbm_modo),
+        // its first noise as strong as Modo's (0.545 of the basis's: Modo's pictures, spread 0.067 about 0.5).
+        float f = 0.545f * mp_fbm_modo(type, x, y, z, seed, s.v[1], s.v[2], s.v[3], s.v[4] != 0.0f ? 1 : 0);
         t = mp_range(s.v[4] != 0.0f ? f : mp_unit(f), s.v[5], s.v[6]);
     } else if (pattern == 102) {
         // Cruddy: seed, frequency, magnitude, lower, upper. Noise moved about by noise.
@@ -427,7 +448,8 @@ MP_HEAVY float mp_enhance_noise(int pattern, int type, float x, float y, float z
     } else if (pattern == 109 || pattern == 110) {
         // MarbleNoise: seed, octaves, frequency, increment, lower, upper. MarbleVein: those and sharpness before
         // lower and upper. Bands across x, bent by turbulence; the veins are where the bands turn.
-        float turb = mp_fbm(type, x, y, z, seed, s.v[1], s.v[2], s.v[3], 1);
+        // Modo's fractal noise (mp_fbm_modo): Frequency and Increment count from the first octave on, as Modo's do.
+        float turb = 0.545f * mp_fbm_modo(type, x, y, z, seed, s.v[1], s.v[2], s.v[3], 1);
         float band = 0.5f + 0.5f * MP_COS(MP_PI * (x * 2.0f + 6.0f * turb));
         if (pattern == 110) {
             float sharp = MP_MIN(0.98f, MP_MAX(0.0f, s.v[4]));
@@ -583,7 +605,7 @@ MP_HEAVY float mp_enhance_organic(int pattern, int type, float x, float y, float
         t = mp_range(1.0f - mp_clamp01(MP_ABS(n) / MP_MAX(0.005f, s.v[1] * 0.25f)), s.v[8], s.v[9]);
     } else if (pattern == 133) {
         // Caustic: seed, octaves, frequency, increment, lower, upper. Bright light gathered into a net.
-        float wx = mp_fbm(type, x, y, z, seed + 1, s.v[1], s.v[2], s.v[3], 0) * 0.4f;
+        float wx = 0.545f * mp_fbm_modo(type, x, y, z, seed + 1, s.v[1], s.v[2], s.v[3], 0) * 0.4f;
         float e = mp_worley(x * 2.0f + wx, y * 2.0f - wx, z * 2.0f + wx, seed, 1.0f, 4);
         t = mp_range(MP_POW(1.0f - mp_clamp01(e * 3.0f), 4.0f), s.v[4], s.v[5]);
     } else if (pattern == 134 || pattern == 135 || pattern == 137) {
@@ -1603,7 +1625,7 @@ MP_HEAVY float mp_enhance_skins(int pattern, int type, float x, float y, float z
         t = mp_levels(mp_clip(mp_smooth(e * 3.0f) * bump, s.v[2]), s.v[3]);
     } else if (pattern == 243) {
         // Disease: seed, octaves, frequency, increment. Blotches where the noise runs high.
-        float n = mp_fbm(type, x, y, z, seed, MP_MAX(1.0f, s.v[1]), s.v[2], s.v[3], 0);
+        float n = 0.545f * mp_fbm_modo(type, x, y, z, seed, s.v[1], s.v[2], s.v[3], 0);
         t = mp_step(n, 0.15f, 0.08f);
     } else if (pattern == 244) {
         // FrogSkin: seed, dispersion, clip, levels, spot size, edge. Spots ringed by a darker edge.
