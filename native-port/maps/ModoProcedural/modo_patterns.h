@@ -1200,7 +1200,8 @@ MP_HEAVY float mp_tiles_first(int pattern, float x, float y, int seed, MP_Settin
         if (0.8660254f * hex.dy - 0.5f * hex.dx >= 0.0f && 0.5f * hex.dx + 0.8660254f * hex.dy >= 0.0f) face = 0;
         else if (-0.8660254f * hex.dy - 0.5f * hex.dx >= 0.0f && hex.dx <= 0.0f) face = 1;
         if (seed != 0) face = mp_mod(face + (int)(mp_hash(hex.a, hex.b, 0, seed) % 3u), 3);
-        t = face == 0 ? 1.0f : (face == 1 ? 0.6f : 0.3f);
+        // Modo's faces are 0.77, 0.5 and 0.23 (its pictures, 2026-12-02: mean 0.5, spread 0.22).
+        t = face == 0 ? 0.77f : (face == 1 ? 0.5f : 0.23f);
     } else if (pattern == 166) {
         // DashLine: seed, pattern, width, smooth. Rows of dashed lines; the pattern sets the dashes' length, each
         // row starting at random.
