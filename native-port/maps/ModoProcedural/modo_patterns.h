@@ -1942,7 +1942,9 @@ MP_HEAVY float mp_enhance_space(int pattern, int type, float x, float y, float z
         float within = mp_step(r2, s.v[6], 0.005f) * (1.0f - mp_step(r2, s.v[7], 0.005f));
         float ring = MP_MAX(0.01f, s.v[4]) * 1.3f;
         float bands = mp_unit(2.6f * mp_fbm(type, r2 * ring * 1.3f, 0.37f, z * ring, seed, octaves, s.v[2], 0.35f, 0));
-        t = within * mp_clamp01(MP_POW(bands, 10.0f) * s.v[5] * 4.0f);
+        // As bright as Modo's on a 4 m wall (0.42; its 2 m wall happens to fall on dark rings, 0.11), darker as
+        // Increment rises, as Modo's.
+        t = within * mp_smooth((MP_POW(bands, 3.0f) * s.v[5] * 1.25f * (1.0f - 0.2f * (s.v[3] - 0.2f)) - 0.17f) / 0.5f);
     } else if (pattern == 270) {
         // StarField: noise seed, density. As Modo's: dim soft blobs, about a tenth of a unit, close together.
         float blob = mp_unit(2.0f * mp_fbm(type, x * 6.0f, y * 6.0f, z * 6.0f, seed, 2.0f, 2.0f, 0.5f, 0));
