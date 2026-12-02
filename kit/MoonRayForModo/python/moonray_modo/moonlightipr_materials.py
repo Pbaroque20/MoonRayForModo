@@ -948,6 +948,83 @@ def graph_expression(graph, identity, effect):
 MATH_NEUTRAL = {'multiply': 1.0, 'add': 0.0, 'subtract': 0.0}
 
 
+_AVERAGES = {}
+
+
+def image_average(path, linearize=False, runtime=None):
+    """An image's average colour [r, g, b] (oiiotool --printstats), linear where linearize (an sRGB image's own
+    numbers); None where it cannot be read. Kept by the file's size and time."""
+    import subprocess
+    from pathlib import Path
+    from . import native
+    try:
+        stat = Path(path).stat()
+    except OSError:
+        return None
+    key = (str(path), stat.st_size, stat.st_mtime_ns, linearize)
+    if key in _AVERAGES:
+        return _AVERAGES[key]
+    found = None
+    try:
+        tool = native.tool('oiiotool.exe', runtime)
+        made = subprocess.run([str(tool), str(path), '--printstats'], env=native.environment(tool.parent), stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        for line in made.stdout.splitlines():
+            if 'Avg:' in line:
+                # "Stats Avg: 0.4996 0.4996 0.4996 0.999 ... (float)": the numbers, the first three its colour.
+                values = []
+                for word in line.split('Avg:', 1)[1].split():
+                    try:
+                        values.append(float(word))
+                    except ValueError:
+                        pass
+                found = (values + values[-1:] * 3)[:3]
+                break
+    except (OSError, ValueError, subprocess.SubprocessError):
+        found = None
+    if found is not None and linearize:
+        found = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in found]
+    _AVERAGES[key] = found
+    return found
+
+
+def graph_averages(source, note, runtime=None, skip=()):
+    """The material's inputs wired in its graph that MoonLightIPR has no per-pixel channel for (a glitter's density, a
+    fuzz's roughness, a toon's ramp...): each the average of what is wired to it, an image as it is or any other node
+    baked as MoonRay draws it (graph_bake), as the value the material is read with. {input: value}; each named in the
+    notices as shown at its average."""
+    from . import nodes, graph_bake
+    try:
+        graph = nodes.expand_ocean(nodes.effective(source['node_graph']))
+        root = graph['nodes'][graph['root']]
+        spec = nodes.specs(root['type'])
+    except (ValueError, KeyError, TypeError):
+        return {}
+    found = {}
+    for key, identity in (root.get('inputs') or {}).items():
+        attribute = spec.get(key) or {}
+        kind = attribute.get('type')
+        if key in GRAPH_INPUTS or key in skip or key == 'metallic_color' or kind not in ('Float', 'Rgb', 'Vec3f', 'Int'):
+            continue
+        node = graph['nodes'].get(identity)
+        if node is None:
+            continue
+        average = None
+        if node.get('type') == 'image' and (node.get('parameters') or {}).get('file'):
+            values = node.get('parameters') or {}
+            average = image_average(values['file'], linearize=bool(values.get('srgb', True)) and kind == 'Rgb', runtime=runtime)
+        elif runtime and graph_bake.reason(graph, identity) is None:
+            try:
+                average = image_average(graph_bake.bake(graph, identity, runtime, graph_bake.single_image(graph, identity)), runtime=runtime)
+            except Exception:  # noqa: BLE001 - a bake that fails leaves the input at its own value
+                average = None
+        if average is None:
+            continue
+        found[key] = list(average) if kind in ('Rgb', 'Vec3f') else (sum(average) / 3.0 if kind == 'Float' else int(round(sum(average) / 3.0)))
+        note('a map wired to %s, shown at its average' % key.replace('_', ' '))
+    return found
+
+
 def graph_layers(source, note, runtime=None, displacement=None, wanted='height', as_effect='displace'):
     """What is wired into a native material's graph, as texture layers over its own values: an
     image node as it is, and any other node that depends on the UVs alone as MoonRay bakes it.
@@ -994,7 +1071,9 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
                     continue        # no metal: its colour shows nowhere, in MoonRay too
                 effect = 'diffCol'
             else:
-                note('a map wired to %s' % key.replace('_', ' '))
+                # A number or colour input with no channel here is shown at its average (graph_averages), which says so.
+                if (nodes.specs(root['type']).get(key) or {}).get('type') not in ('Float', 'Rgb', 'Vec3f', 'Int'):
+                    note('a map wired to %s' % key.replace('_', ' '))
                 continue
         if key in GRAPH_SWITCHES and not switches.get(GRAPH_SWITCHES[key], False):
             continue
@@ -1421,7 +1500,12 @@ class Compiler:
                 surface, source = moonlightipr_layered.surface(source, lambda what: self.note(what, name), native_surface)
                 native = source.get('native_shader')
             else:
-                surface = native_surface(native, source.get('native_parameters') or {}, lambda what: self.note(what, name))
+                parameters = dict(source.get('native_parameters') or {})
+                if source.get('node_graph'):
+                    # Inputs with no per-pixel channel here: at the average of what is wired to them.
+                    from . import native as _native
+                    parameters.update(graph_averages(source, lambda what: self.note(what, name), self.runtime or _native.default_runtime()))
+                surface = native_surface(native, parameters, lambda what: self.note(what, name))
             wired = []
             if surface is None:
                 self.note('%s, shown with the values of the Modo material' % native, name)

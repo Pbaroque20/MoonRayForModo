@@ -538,7 +538,9 @@ def graph_scene(graph, values):
         extra_geometry.attach = attach
     s['meshes'][0]['uvs'] = [[0, 0], [1, 0], [.5, 1]]
     s['materials'][''] = {'color': [.5, .5, .5], 'roughness': .3, 'shader': 'DwaBaseMaterial', 'moonshine_override': True,
-                          'native_shader': graph['nodes'][graph['root']]['type'], 'node_graph': graph}
+                          'native_shader': graph['nodes'][graph['root']]['type'], 'node_graph': graph,
+                          # As material_override.synchronize gives them: the graph output's own settings.
+                          'native_parameters': dict(graph['nodes'][graph['root']].get('parameters') or {})}
     return s
 
 
@@ -589,12 +591,35 @@ def moonshine_group():
     dwa = 'DwaBaseMaterial'
     host_key = {'map': 'albedo', 'normal': next((k for k in nodes.specs(dwa) if socket(dwa, k) == 'normal'), None)}
 
-    def hosted(kind, extra_inputs=None, extra_nodes=None):
+    def enabled(kind, linked=None):
+        """The settings that let an input count, as an artist sets them before wiring it: every show_ switch of a
+        material on (emission, glitter, iridescence and fuzz are off at MoonRay's defaults, and wired then change no
+        picture, MoonRay's included), and a switch or mix pointed at the input linked (a link into material5 of a
+        switch left at 0 changes nothing either)."""
+        params = {}
+        spec = nodes.specs(kind)
+        for key, attribute in spec.items():
+            if key.startswith('show_') and attribute.get('type') == 'Bool':
+                params[key] = True
+        if linked:
+            import re as _re
+            number = _re.match(r'^(?:material|input|normal|displacement)(\d+)$', linked)
+            if number and 'choice' in spec:
+                params['choice'] = int(number.group(1))
+            elif number and 'mix' in spec:
+                params['mix'] = float(number.group(1))
+                if 'remap_mix_to_inputs' in spec:
+                    params['remap_mix_to_inputs'] = False
+        return params
+
+    def hosted(kind, extra_inputs=None, extra_nodes=None, linked=None):
         """A graph with a node of this kind under the material: a material kind is the output itself, a texture or a
-        normal node wired into DwaBaseMaterial, a displacement node the graph's displacement."""
-        own = {'type': kind, 'parameters': {}, 'inputs': dict(extra_inputs or {})}
+        normal node wired into DwaBaseMaterial, a displacement node the graph's displacement. Its settings as enabled
+        gives them for the input linked (the same in the graph with the input left unlinked)."""
+        own = {'type': kind, 'parameters': enabled(kind, linked), 'inputs': dict(extra_inputs or {})}
         if nodes.category(kind) == 'material':
             g = graph(kind, extra_nodes)
+            g['nodes']['out']['parameters'].update(own['parameters'])
             g['nodes']['out']['inputs'].update(own['inputs'])
             return g, 'out'
         category = nodes.category(kind)
@@ -638,7 +663,7 @@ def moonshine_group():
             continue
         for key in keys:
             row = {'key': 'input %s.%s' % (kind, key), 'label': key, 'category': 'moonshine input', 'socket': socket(kind, key)}
-            base, _ = hosted(kind)
+            base, _ = hosted(kind, linked=key)
             if not accepted(base):
                 row['result'] = 'not traced (the editor refuses the node alone)'
                 rows.append(row)
@@ -648,7 +673,7 @@ def moonshine_group():
                 if source == kind:
                     continue
                 extra = source_nodes(source)
-                g, _ = hosted(kind, {key: 'src'}, extra)
+                g, _ = hosted(kind, {key: 'src'}, extra, linked=key)
                 if accepted(g):
                     linked, row['source'] = g, source
                     break

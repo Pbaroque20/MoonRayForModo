@@ -29,6 +29,19 @@ class MoonShineTrace(unittest.TestCase):
         row = trace.judge_routes(first, now, trace.xpu2_names())
         self.assertEqual(row['result'], 'all engines', row)
 
+    @unittest.skipUnless((trace.RUNTIME / 'oiiotool.exe').is_file() and (trace.RUNTIME / 'moonray.exe').is_file(), 'needs the kit runtime')
+    def test_an_input_without_a_channel_is_shown_at_its_average(self):
+        # A checker wired into the fuzz (no per-pixel channel in MoonLightIPR): baked, its average is the fuzz.
+        from moonray_modo import scene_settings
+        values = scene_settings.complete({})
+        values['preview_buffer'] = 'beauty'
+
+        def made(linked):
+            nodes = {'out': {'type': 'DwaBaseMaterial', 'parameters': {'show_fuzz': True}, 'inputs': {'fuzz': 'chk'} if linked else {}},
+                     'chk': {'type': 'checker', 'parameters': {}, 'inputs': {}}}
+            return trace.engines(trace.graph_scene({'version': 1, 'root': 'out', 'nodes': nodes}, values), values)['moonlightipr']
+        self.assertNotEqual(made(False), made(True))
+
     def test_numbered_names_count_as_read(self):
         self.assertIn('material5', trace.xpu2_names())
 
