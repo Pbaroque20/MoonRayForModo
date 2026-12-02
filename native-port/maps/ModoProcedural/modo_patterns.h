@@ -626,8 +626,25 @@ MP_HEAVY float mp_enhance_organic(int pattern, int type, float x, float y, float
     float t = 0.0f;
     if (pattern == 130) {
         // ArtDeco: seed, octaves, frequency, increment, power, lower, upper, regions. Cells in sweeping bands.
-        float f = s.v[7] != 0.0f ? mp_worley(x, y, z, seed, 1.0f, 5) : mp_worley_fractal(x, y, z, seed, 1.0f, 0, MP_MAX(1.0f, s.v[1]), s.v[2], s.v[3]);
-        t = mp_range(MP_POW(mp_clamp01(f), MP_MAX(0.05f, s.v[4])), s.v[5], s.v[6]);
+        // Modo's: square cells (edges straight and at 45 degrees), dark at their edges and bright within, octaves
+        // added as Modo's fractal noise adds them (its picture: (3.2 (d2 - d1))^1.5 at Power 1, cells 1.2 to the unit).
+        float f;
+        if (s.v[7] != 0.0f) f = mp_worley(x, y, z, seed, 1.0f, 5);
+        else {
+            float sum = 0.0f, amplitude = 1.0f, g = 1.2f;
+            float more = MP_MAX(0.0f, MP_MIN(12.0f, s.v[1]));
+            int whole = (int)MP_FLOOR(more);
+            float part = more - (float)whole;
+            for (int k = 0; k <= whole + 1; k++) {
+                float share = k <= whole ? 1.0f : part;
+                if (share <= 0.0f || amplitude == 0.0f) break;
+                sum = sum + share * amplitude * 3.2f * mp_worley_square(x * g, y * g, z * g, seed, 0.5f);
+                amplitude = amplitude * s.v[3];
+                g = g * s.v[2];
+            }
+            f = sum;
+        }
+        t = mp_range(MP_POW(mp_clamp01(f), 1.5f * MP_MAX(0.05f, s.v[4])), s.v[5], s.v[6]);
     } else if (pattern == 131) {
         // Blister: levels, lower, upper. Raised bubbles of several sizes.
         float best = 0.0f, scale = 1.0f;
