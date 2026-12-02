@@ -43,13 +43,13 @@ This page records what each run found and what was done about it, newest run fir
 | cameras | 8 | 2026-12-01 | SHIPPABLE (0 failures) | Round 10: MoonLightIPR Inside Out, Zenith Mode, pixel aspect and lobe switches fixed (3cf922a3); was 25 |
 | geometry | many | 2026-12-01 | 16 failures | Frame 2 wrongly called stale (UDIM; judge fixed, round 14); MoonLightIPR fur and ocean open |
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
-| materials | 215 | 2026-12-01 | 14 failures | Round 38: 10 Geometric patterns as Modo draws them, no new failures. Round 34: Tiles and Waveforms as Modo draws them, procedural grain fixed, Revert no longer stops on a dialog; open: converted roughness, MoonLightIPR roughness 0.95, Fish Scales in MoonRay |
+| materials | 215 | 2026-12-02 | 9 failures | Round 47b: the 12-02 procedural ports built in, Fish Scales fixed; left: converted roughness (6) and MoonLightIPR roughness 0.95 (3). Round 38: 10 Geometric patterns as Modo draws them, no new failures. Round 34: Tiles and Waveforms as Modo draws them, procedural grain fixed, Revert no longer stops on a dialog; open: converted roughness, MoonLightIPR roughness 0.95, Fish Scales in MoonRay |
 | render_settings | 12 | 2026-12-01 | 8 failures | Round 18: Camera Background in MoonRay (override); open: MoonLightIPR glass tile at depth 0, XPU2 noise at mirror depth 8 and texture blur 0.2 |
 | source_overrides | 23 | 2026-12-01 | 2 failures | Only 8-bit textures (MoonRay's 2.2 power, 1.5%: the cell now allows 3%) |
 | lights | 91 | 2026-12-01 | 8 failures | Round 22: MoonRay NaN gone, MoonLightIPR mirror lobe switch fixed, barn door cell fixed; ellipse judged as an edge; MoonLightIPR Mesh Light, Rect spread, link with a light left out open |
 | outputs | — | 2026-12-02 | SHIPPABLE (0 failures; was 11) | Round 41, fresh renders: the Wireframe through Dissolve (Source Override, d7186f49) stays 0 to 1 in MoonRay and XPU2; MoonLightIPR reads the new scene form |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
-| processing | 142 | 2026-12-02 | 501 failures against Modo's own render | Round 46: [below](#processing-round-46-judged-2026-12-02-against-modos-own-render-501-failures). EasyGrad's weights fixed, RegionalHSV held to MoonRay; XPU2 wireframe open. Re-judged in round 47 |
+| processing | 142 | 2026-12-02 | 330 failures against Modo's own render (was 501) | Rounds 46-47b: [below](#processing-round-46-judged-2026-12-02-against-modos-own-render-501-failures). Fixed after 47b, judged in round 48: EasyGrad as Rec. 601, wireframes in XPU2 and MoonLightIPR, RegionalHSV regions, Vertex Map Color |
 
 The counts are each suite's latest judging.
 
@@ -383,7 +383,24 @@ Modo's command-line version rendered the suite's two frames (54 min); the judge 
 - **Process, Vertex Map, Constant (21):** Bias, Gain and Saturation of Process, and a Vertex Map's colour, change
   little or nothing (under 1%): open.
 
-Recaptured and judged with the round 47 builds.
+**Round 47b (330 failures):** the engines rebuilt with the first fixes. What it showed, fixed since and judged in round 48:
+
+- **EasyGrad (188):** the red now lands in the right stretch of the gradient but too far along: the weights are Rec. 601
+  luma (0.299, 0.587, 0.114), not the first reading.
+- **Wireframe (96):** XPU2 still drew triangles: meshes shared among instances (as each cell's are) were shared whether or
+  not their material reads polygon corners; the share and the geometry cache now say so (354b1c40, 1e1938bc).
+  MoonLightIPR's lines were two thirds as wide as MoonRay's and Modo's (0.75 of the width from the edge, as MoonRay's
+  WireframeMap). Transition Width did nothing in MoonRay and XPU2, whose WireframeMap is hard: it is now the mean of
+  four at widths across the soft band (c754941f).
+- **RegionalHSV (28):** MoonLightIPR's regions took other colours than MoonRay's: MoonRay reads an 8-bit image with a
+  2.2 power (a grey 0.586 against 0.577), and regions were told apart to 1/255. Now to 16 levels of each colour's square
+  root (4ebd72a4). Its pictures are held to MoonRay's; whether a change shows is still held to Modo's.
+- **Vertex Map with Color on:** black in every engine, as in Modo: the judge now lets a cell be black where Modo's own
+  render is (5a91450b). The kit now reads the map's colour when Color is on (908b4274).
+- **Constant's Value:** Modo black in both frames; its faint edges read as a 44% change against nearly nothing. A dark
+  cell's small change is no longer Modo changing.
+- **Process Bias and Gain:** open. Modo bends each channel by a curve, but a grey's every channel and a colour's
+  strongest one differently (a grey 0.58 to 0.31 at Bias 0.25, a red's red channel unchanged): more settings needed.
 
 ### Rounds 18-22 (2026-12-01)
 
