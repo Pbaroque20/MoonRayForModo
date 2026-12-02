@@ -594,7 +594,8 @@ def moonshine_group():
         return preferred.get(category, []) + [k for k in by_category.get(category, []) if k not in preferred.get(category, [])]
 
     dwa = 'DwaBaseMaterial'
-    host_key = {'map': 'albedo', 'normal': next((k for k in nodes.specs(dwa) if socket(dwa, k) == 'normal'), None)}
+    # The material's own normal (its first normal input in order is the fuzz's, which shows only under fuzz).
+    host_key = {'map': 'albedo', 'normal': 'input_normal'}
 
     def enabled(kind, linked=None):
         """The settings that let an input count, as an artist sets them before wiring it: every show_ switch of a
@@ -615,13 +616,36 @@ def moonshine_group():
                 params['mix'] = float(number.group(1))
                 if 'remap_mix_to_inputs' in spec:
                     params['remap_mix_to_inputs'] = False
+            # A lobe's settings show only with the lobe there: each shown lobe at full (clearcoat, fuzz, iridescence,
+            # glitter), the metal for the metal's colours, anisotropy for the tangent it turns.
+            for key in list(params):
+                lobe = key[len('show_'):] if key.startswith('show_') else None
+                if lobe and spec.get(lobe, {}).get('type') == 'Float':
+                    params[lobe] = 1.0
+            if linked.startswith('metallic_') and spec.get('metallic', {}).get('type') == 'Float':
+                params['metallic'] = 1.0
+            if linked == 'shading_tangent' and spec.get('anisotropy', {}).get('type') == 'Float':
+                params['anisotropy'] = 0.8
         return params
+
+    # A normal's dial counts only with a normal map wired to that normal.
+    DIALED = {'input_normal_dial': 'input_normal', 'clearcoat_normal_dial': 'independent_clearcoat_normal',
+              'fuzz_normal_dial': 'fuzz_normal', 'moisture_normal_dial': 'independent_moisture_normal'}
+
+    def dialled(kind, linked):
+        target = DIALED.get(linked or '')
+        if not target or target not in nodes.specs(kind):
+            return {}, {}
+        return {target: 'dial_n'}, {'dial_n': {'type': 'normalmap', 'parameters': {}, 'inputs': {'in': 'dial_c'}},
+                                    'dial_c': {'type': 'checker', 'parameters': {}, 'inputs': {}}}
 
     def hosted(kind, extra_inputs=None, extra_nodes=None, linked=None):
         """A graph with a node of this kind under the material: a material kind is the output itself, a texture or a
         normal node wired into DwaBaseMaterial, a displacement node the graph's displacement. Its settings as enabled
         gives them for the input linked (the same in the graph with the input left unlinked)."""
-        own = {'type': kind, 'parameters': enabled(kind, linked), 'inputs': dict(extra_inputs or {})}
+        wired, more = dialled(kind, linked)
+        own = {'type': kind, 'parameters': enabled(kind, linked), 'inputs': dict(wired, **(extra_inputs or {}))}
+        extra_nodes = dict(extra_nodes or {}, **more)
         if nodes.category(kind) == 'material':
             g = graph(kind, extra_nodes)
             g['nodes']['out']['parameters'].update(own['parameters'])

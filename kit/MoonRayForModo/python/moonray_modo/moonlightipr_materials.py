@@ -476,8 +476,12 @@ def native_surface(shader, parameters, note):
             'presence': float(held('opacity', 1.0)), 'emission': emission, 'show_emission': any(float(c) > 0 for c in emission),
             'clearcoat': coat, 'clearcoat_roughness': float(held('clearcoatRoughness', 0.01)), 'show_clearcoat': coat > 0}, note)
     if shader not in ('DwaBaseMaterial', 'DwaMetalMaterial', 'DwaSolidDielectricMaterial', 'DwaRefractiveMaterial', 'DwaEmissiveMaterial', 'DwaSkinMaterial',
-                      'DwaToonMaterial', 'DwaVelvetMaterial_v2'):
+                      'DwaToonMaterial', 'DwaVelvetMaterial_v2', 'DwaFabricMaterial'):
         return None
+    if shader == 'DwaFabricMaterial' and any(k.startswith(('warp_', 'weft_')) for k in parameters):
+        # Its woven sheen (the warp and weft threads' own colours and roughness) is not drawn: its albedo, fuzz,
+        # glitter and the rest, which it shares with DwaBaseMaterial, are.
+        note("a Fabric material's warp and weft threads")
     attributes = shader_library.catalog()[shader]['attributes']
     parameters = node_defaults.started(shader, parameters)
     def get(key, missing):
@@ -1212,6 +1216,14 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
             layer['invert'] = True
         if amplitude is not None:
             layer['bump_amplitude'] = amplitude
+        if effect in ('normal', 'bump') and key == 'input_normal':
+            # The material's normal dial: how far the mapped normal bends the surface, 0 none, 1 all of it, as the
+            # layer's opacity (MoonRay blends the shading normal towards the map's by the dial).
+            dial = (root.get('parameters') or {}).get('input_normal_dial', switches.get('input_normal_dial', 1.0))
+            try:
+                layer['opacity'] = min(1.0, max(0.0, float(dial)))
+            except (TypeError, ValueError):
+                pass
         out.append(layer)
     for out, metal in tints:
         layers += metallic_tint(graph, root, switches, out, metal, note)
