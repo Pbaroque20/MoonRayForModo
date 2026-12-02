@@ -4486,10 +4486,10 @@ ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMes
                 key = sampleKey(layer, surface);
             }
             else if (layer.uvSlot >= CHANNEL_COUNT) continue;
-            // EasyGrad's brightness as Modo weighs it: half red, 0.38 green, 0.12 blue (Modo's own render, 2026-12-02:
-            // linear red 0.72 reads 0.37, blue 0.72 reads 0.11, greys their own value).
+            // EasyGrad's brightness as Modo weighs it: Rec. 601 luma on the linear values (Modo's own render,
+            // 2026-12-02: linear red 0.72 reads 0.23, blue 0.72 reads 0.11, greys their own value).
             else key = layer.uvSlot == layer.channel
-                ? 0.503f * channel[layer.uvSlot].x + 0.381f * channel[layer.uvSlot].y + 0.116f * channel[layer.uvSlot].z
+                ? 0.299f * channel[layer.uvSlot].x + 0.587f * channel[layer.uvSlot].y + 0.114f * channel[layer.uvSlot].z
                 : channel[layer.uvSlot].x;
             const float4 texel = tex2D<float4>(layer.texture, (clamp(key, 0.0f, 1.0f) * 256.0f + 0.5f) / 257.0f, 0.5f);
             value = make_float3(texel.x, texel.y, texel.z);

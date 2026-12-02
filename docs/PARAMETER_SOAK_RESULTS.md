@@ -372,9 +372,10 @@ three engines in round 47.
 
 Modo's command-line version rendered the suite's two frames (54 min); the judge holds each cell to it.
 
-- **EasyGrad (293):** Modo reads what is beneath as half red, 0.38 green, 0.12 blue (a linear red 0.72 lands at 0.37 on
-  its gradient, a blue at 0.11, greys at their own value); the kit used Rec. 709 weights. Fixed in MoonRay's graph
-  (drawn by XPU2 too) and MoonLightIPR's kernel (03db9c8d, tests/test_easygrad_weights.py).
+- **EasyGrad (293):** Modo reads what is beneath as Rec. 601 luma of its linear values (0.299, 0.587, 0.114: a linear
+  red 0.72 lands at 0.23 on its gradient, a blue at 0.11, greys at their own value); the kit used Rec. 709 weights.
+  Fixed in MoonRay's graph (drawn by XPU2 too) and MoonLightIPR's kernel (tests/test_easygrad_weights.py). A first
+  reading of Modo's colours (0.50, 0.38, 0.12) was wrong; round 47b showed it.
 - **RegionalHSV (88):** Modo colours each region at random from its own random numbers; the plugin's engines share
   theirs. Its cells are now held to MoonRay's picture (cd33af83).
 - **Wireframe (99):** XPU2 draws each quad's diagonal and only part of its edges (dotted), where MoonRay and Modo
