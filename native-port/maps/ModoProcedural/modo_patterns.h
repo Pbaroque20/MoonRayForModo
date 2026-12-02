@@ -1719,9 +1719,13 @@ MP_HEAVY float mp_enhance_skins(int pattern, int type, float x, float y, float z
         float bump = 0.7f + 0.3f * mp_unit(s.v[18] * mp_fbm(type, fx * 4.0f, fy * 4.0f, fz * 4.0f, seed + 1, octaves, 2.0f, h, 0));
         t = mp_levels(mp_clip(mp_smooth(e * 3.0f) * bump, s.v[2]), s.v[3]);
     } else if (pattern == 243) {
-        // Disease: seed, octaves, frequency, increment. Blotches where the noise runs high.
-        float n = 0.545f * mp_fbm_modo(type, x, y, z, seed, s.v[1], s.v[2], s.v[3], 0);
-        t = mp_step(n, 0.15f, 0.08f);
+        // Disease: seed, octaves, frequency, increment. Modo's (its pictures, 2026-12-02): a mid grey of low
+        // contrast in soft blotches about a metre across, with fine light worm-like marks where the noise allows
+        // that come in as Increment passes 0.5 (below it Modo draws the same picture); Frequency barely shows.
+        float blotch = mp_basis(type, x * 0.7f, y * 0.7f, z * 0.7f, seed);
+        float worm = mp_clamp01(1.0f - MP_ABS(mp_basis(type, x * 6.0f, y * 6.0f, z * 6.0f, seed + 5)) * 4.0f) *
+                     mp_clamp01(mp_basis(type, x * 0.5f, y * 0.5f, z * 0.5f, seed + 6) * 2.0f + 0.6f);
+        t = mp_clamp01(0.49f + 0.35f * blotch + MP_MAX(0.0f, s.v[3] - 0.5f) * 0.3f * worm + 0.05f * worm);
     } else if (pattern == 244) {
         // FrogSkin: seed, dispersion, clip, levels, spot size, edge. Spots ringed by a darker edge.
         // Modo's: a few big round spots about 1.6 m apart, soft at their rim (Edge), on a dark ground.
