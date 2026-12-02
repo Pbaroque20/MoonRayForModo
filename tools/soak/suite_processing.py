@@ -33,6 +33,8 @@ COMMON = {'enable', 'opacity', 'blend', 'invert', 'effect', 'visible', 'render',
           'style', 'parent', 'layerHidden', 'layerOpacity'}
 # Kinds whose look comes from what is beneath them.
 OVER_CHECKER = {'val.Process_EasyGrad.RJJ', 'val.Process_RegionalHSV.RJJ', 'process'}
+# Kinds drawn from random numbers of Modo's own.
+RANDOM_KINDS = {'val.Process_RegionalHSV.RJJ'}
 
 
 def kinds():
@@ -152,7 +154,9 @@ def made(g, kind, clip, name, channel=None):
     to another value."""
     # The floor in 24 x 24 quads: Occlusion, Curvature and Tension are worked out at the mesh's points (a single quad left
     # them nothing to show). A Constant starts black, as Modo's does.
-    meta = {'kind': kind, 'channel': channel, 'modo': True}
+    # RegionalHSV gives each region a colour at random from Modo's own random numbers, which the plugin cannot draw
+    # the same (its engines share theirs): its cells are held to MoonRay's, not Modo's (Modo's render, 2026-12-02).
+    meta = {'kind': kind, 'channel': channel, 'modo': kind not in RANDOM_KINDS}
     if kind == 'constant':
         meta['may_go_black'] = True
     c = g.cell(name, frames=(1, 2), check='toggle', group=kind, meta=meta, divisions=24)
