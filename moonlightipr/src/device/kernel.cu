@@ -498,12 +498,24 @@ ML_INLINE bool sampleLightShape(const DeviceLight& light, float3 p, float u1, fl
     if (cosine <= 1e-6f) return false;
     pdf = density * distance * distance / (spread * cosine);
     if (light.type == LIGHT_SPOT) radiance = radiance * spotFalloff(light, p, onLight);
+    if (light.type == LIGHT_RECT) radiance = radiance * rectSpread(light, p - onLight);
     if (light.type == LIGHT_PORTAL) {
         // The environment seen through the opening, which nothing beyond it may block.
         radiance = radiance * envRadiance(wi);
         distance = 1e16f;
     }
     return true;
+}
+
+// MoonRay's RectLight Spread: how much of a rectangle's light leaves it toward a point, a tent across a pyramid
+// tan(Spread x 90 degrees) wide about its normal, nothing outside it (RectLight.cc). light.focalDistance holds the
+// tangent for a rect light; 0 for one that shines every way.
+ML_INLINE float rectSpread(const DeviceLight& light, float3 toPoint) {
+    if (light.type != LIGHT_RECT || !(light.focalDistance > 0.0f)) return 1.0f;
+    const float z = dot(toPoint, vec(light.normal)) * light.focalDistance;
+    if (z <= 0.0f) return 0.0f;
+    const float x = fabsf(dot(toPoint, normalize(vec(light.u)))), y = fabsf(dot(toPoint, normalize(vec(light.v))));
+    return fmaxf(1.0f - x / z, 0.0f) * fmaxf(1.0f - y / z, 0.0f);
 }
 
 // For a scattered ray: does it reach the light before maxDistance, and with what sampling density?
@@ -571,6 +583,7 @@ ML_INLINE bool hitLightShape(const DeviceLight& light, float3 p, float3 directio
             * distance * distance / (spread * cosine);
     }
     if (light.type == LIGHT_SPOT) radiance = radiance * spotFalloff(light, p, onLight);
+    if (light.type == LIGHT_RECT) radiance = radiance * rectSpread(light, p - onLight);
     if (light.type == LIGHT_PORTAL) radiance = radiance * envRadiance(direction);
     return true;
 }

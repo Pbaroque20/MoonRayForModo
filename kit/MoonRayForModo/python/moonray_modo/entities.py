@@ -23,7 +23,7 @@ SIZES = {'Rgb': 3, 'Rgba': 4, 'Vec2f': 2, 'Vec3f': 3, 'Vec4f': 4}
 CONSTRUCTORS = {'Rgb': 'Rgb', 'Rgba': 'Rgba', 'Vec2f': 'Vec2', 'Vec3f': 'Vec3', 'Vec4f': 'Vec4'}
 # The lights MoonLightIPR shows, with the snapshot keys their sizes go under.
 PREVIEW_LIGHTS = {'DistantLight': {'angular_extent': 'angle'}, 'SphereLight': {'radius': 'radius'},
-                  'RectLight': {'width': 'width', 'height': 'height'}, 'DiskLight': {'radius': 'radius'},
+                  'RectLight': {'width': 'width', 'height': 'height', 'spread': 'spread'}, 'DiskLight': {'radius': 'radius'},
                   'SpotLight': {'lens_radius': 'radius', 'outer_cone_angle': 'cone'},
                   'CylinderLight': {'radius': 'radius', 'height': 'height'}, 'PortalLight': {'width': 'width', 'height': 'height'}}
 

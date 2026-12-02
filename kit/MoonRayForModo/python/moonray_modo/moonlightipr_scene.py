@@ -539,6 +539,9 @@ def lights(scene, warnings, environment=0.0, compiler=None, closing=None, named=
         area = (4 * math.pi * radius ** 2 if kind == 'SphereLight' else width * height if kind in ('RectLight', 'PortalLight')
                 else 2 * math.pi * radius * height if kind == 'CylinderLight' else math.pi * radius ** 2)
         cone = float(light.get('cone', 45))
+        if kind == 'RectLight':
+            # A rect light's cone is MoonRay's Spread, as 90 degrees times it (90: every way, MoonRay's default 1).
+            cone = 90.0 * min(1.0, max(1e-4, float(light.get('spread', 1.0))))
         if kind == 'PortalLight':
             # MoonRay then lights the scene with the environment only where it shows through a portal.
             lighting = (1 if environment > 0 else 0) + sum(1 for item in scene.get('environments', []) if item.get('indirect', True))
