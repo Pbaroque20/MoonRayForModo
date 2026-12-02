@@ -24,6 +24,10 @@ HALF = float(os.environ.get('MOONRAY_RJJ_HALF', '1'))
 # Channels of the layer set after it is made: 'AxisType=YAxis;Seed=3'. SUFFIX names the case apart.
 SET = [kv.split('=', 1) for kv in os.environ.get('MOONRAY_RJJ_SET', '').split(';') if '=' in kv]
 SUFFIX = os.environ.get('MOONRAY_RJJ_SUFFIX', '' if FACING == 'floor' else '_wall')
+# The texture's projection (MOONRAY_RJJ_PROJECTION: Modo's projType, solid unless given: uv, planar, cubic, spherical,
+# cylindrical, front) and axis (MOONRAY_RJJ_AXIS: 0 X, 1 Y, 2 Z), for the procedurals' projections in native code.
+PROJECTION = os.environ.get('MOONRAY_RJJ_PROJECTION', 'solid')
+AXIS = os.environ.get('MOONRAY_RJJ_AXIS', '')
 # A constant value laid beneath the texture, 0 to 1 (unset: nothing beneath).
 BENEATH = float(os.environ['MOONRAY_RJJ_BENEATH']) if os.environ.get('MOONRAY_RJJ_BENEATH') else None
 BENEATH_KIND = os.environ.get('MOONRAY_RJJ_BENEATH_KIND', '')
@@ -34,7 +38,12 @@ def specs():
     from moonray_modo import procedurals
     found = {}
     for kind in procedurals.ENHANCE:
-        found['proc_' + kind.replace('val.', '').replace('.RJJ', '').replace('.', '_')] = kind
+        if isinstance(kind, str):
+            found['proc_' + kind.replace('val.', '').replace('.RJJ', '').replace('.', '_')] = kind
+    # Modo's own patterns too (proc_noise, proc_checker...): their projections are measured with the Enhance ones.
+    for kind in procedurals.PATTERNS:
+        if kind not in procedurals.ENHANCE:
+            found['proc_' + kind.replace('val.', '').replace('.', '_')] = kind
     return found
 
 
@@ -47,7 +56,11 @@ def case(label, kind):
     with mesh.geometry as geo:
         corners = ((-1, 0, -1), (-1, 0, 1), (1, 0, 1), (1, 0, -1)) if FACING == 'floor' else ((-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0))
         pts = [geo.vertices.new(tuple(c * HALF for c in p)) for p in corners]
-        geo.polygons.new(pts)
+        poly = geo.polygons.new(pts)
+        # A UV map over the plane, 0 to 1 across each way, for the UV projection.
+        uvs = geo.vmaps.addMap(lx.symbol.i_VMAP_TEXTUREUV, 'Texture')
+        for vertex, uv in zip(pts, ((0, 0), (1, 0), (1, 1), (0, 1))):
+            poly.setUV(uv, vertex, uvs)
     lx.eval('select.item {%s} set' % mesh.id)
     lx.eval('select.typeFrom polygon')
     lx.eval('select.all')
@@ -81,7 +94,11 @@ def case(label, kind):
     layer = scene.selected[0]
     lx.eval('texture.parent {%s} %d item:{%s}' % (group.id, len(group.children()), layer.id))
     locator = next(i for i in layer.itemGraph('shadeLoc').forward() if i.type == 'txtrLocator')
-    locator.channel('projType').set('solid')
+    locator.channel('projType').set(PROJECTION)
+    if PROJECTION == 'uv':
+        locator.channel('uvMap').set('Texture')
+    if AXIS != '':
+        locator.channel('projAxis').set(int(AXIS))
     layer.channel('effect').set('lumiColor')
     for name, value in SET:
         try:
@@ -91,7 +108,8 @@ def case(label, kind):
     # The kit's own reading of the layer, as the render writes it.
     from moonray_modo.host import world_matrix
     data = procedurals.solid(layer, channel, color, True, world_matrix(locator), channel(locator, 'projAxis', 2))
-    (out / (label + '.json')).write_text(json.dumps({'kind': kind, 'data': data, 'facing': FACING, 'set': SET, 'half': HALF}, indent=1, default=str))
+    (out / (label + '.json')).write_text(json.dumps({'kind': kind, 'data': data, 'facing': FACING, 'set': SET, 'half': HALF,
+                                                     'projection': PROJECTION, 'axis': AXIS}, indent=1, default=str))
     # Straight down over the plane: 2 m across at the film's 36 mm and a 50 mm lens.
     camera = scene.items('camera')[0]
     if FACING == 'floor':
