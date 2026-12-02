@@ -130,7 +130,9 @@ def toggles(g):
         checker_layer(g, c, c.material)
         glass = slab(g, c, 'glass', 0.15, 0.35, GLASS)
         if glass is not None:
-            keyed(g, c, glass, {'rough': 0.0}, {'rough': 0.35})
+            # Its Refraction Roughness too: Roughness alone blurs the reflections, which over a checker the grid
+            # cannot tell from noise (MoonRay's 2% change was its noise; MoonLightIPR's denoised 1.1%, 2026-12-01).
+            keyed(g, c, glass, {'rough': 0.0, 'tranRough': 0.0}, {'rough': 0.35, 'tranRough': 0.35})
 
     def thick_glass_tint(c):
         glass = slab(g, c, 'glass', 0.05, 0.85, dict(GLASS, **{'tranCol.R': 1.0, 'tranCol.G': 1.0, 'tranCol.B': 1.0}))
