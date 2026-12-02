@@ -25,23 +25,22 @@ def finish():
     QtCore.QTimer.singleShot(1500, lambda: lx.eval('!app.quit'))
 
 
-class Fixture:
-    name = 'Show Support For check'
-
-
 def run():
+    import modo
     from moonray_modo import nodes, properties
     from moonray_modo.node_editor import Editor
+    # A material of the scene's own (the editor reads its name, id and mask), its graph given through properties.read.
+    material = modo.Scene().addMaterial(name='Show Support For check')
     graph = nodes.new()
     graph['nodes']['turn'] = {'type': 'AxisAngleMap', 'parameters': {}, 'inputs': {}, 'position': [-300, 0]}
     graph['nodes']['tri'] = {'type': 'ProjectTriplanarMap', 'parameters': {}, 'inputs': {}, 'position': [-300, 200]}
     graph['nodes']['surface']['inputs']['albedo'] = 'tri'
     before = json.dumps(graph, sort_keys=True)
     old_read = properties.read
-    properties.read = lambda item: {'node_graph': copy.deepcopy(graph)} if isinstance(item, Fixture) else old_read(item)
+    properties.read = lambda item: {'node_graph': copy.deepcopy(graph)} if getattr(item, 'id', None) == material.id else old_read(item)
     editor = None
     try:
-        editor = Editor(Fixture())
+        editor = Editor(material)
         editor.resize(1200, 700)
         editor.show()
         QtWidgets.QApplication.processEvents()
