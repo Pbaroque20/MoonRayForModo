@@ -601,11 +601,11 @@ X2_HD inline Color sampleModoProjection(const MapParams& P, const State& st) {
     if (projection == 5) {
         const float x = row(q.camera0, st.P), y = row(q.camera1, st.P), z = row(q.camera2, st.P);
         if (q.lens[3] > 0.5f) {
-            u = x / q.shift[2] + 0.5f;
-            v = y / (q.shift[2] * q.lens[2] / q.lens[1]) + 0.5f;
+            u = x / q.shift.z + 0.5f;
+            v = y / (q.shift.z * q.lens[2] / q.lens[1]) + 0.5f;
         } else if (z < -1e-6f) {
-            u = (x / -z * q.lens[0] - q.shift[0]) / q.lens[1] + 0.5f;
-            v = (y / -z * q.lens[0] - q.shift[1]) / q.lens[2] + 0.5f;
+            u = (x / -z * q.lens[0] - q.shift.x) / q.lens[1] + 0.5f;
+            v = (y / -z * q.lens[0] - q.shift.y) / q.lens[2] + 0.5f;
         }
     } else {
         const V3 p = objectSpace ? xformPoint(st.worldToObject, st.P) : st.P;
@@ -633,9 +633,9 @@ X2_HD inline Color sampleModoProjection(const MapParams& P, const State& st) {
             }
             // Over on Y: the bake crosses the points as the axis reorders them, and Y's reorder is a swap, which turns a cross product over.
             const float over = axis == 1 ? -1.0f : 1.0f;
-            const V3 n = modoProjectionAxis(V3{over * (q.normal0[0] * ng.x + q.normal0[1] * ng.y + q.normal0[2] * ng.z),
-                                               over * (q.normal1[0] * ng.x + q.normal1[1] * ng.y + q.normal1[2] * ng.z),
-                                               over * (q.normal2[0] * ng.x + q.normal2[1] * ng.y + q.normal2[2] * ng.z)}, axis);
+            const V3 n = modoProjectionAxis(V3{over * (q.normal0.x * ng.x + q.normal0.y * ng.y + q.normal0.z * ng.z),
+                                               over * (q.normal1.x * ng.x + q.normal1.y * ng.y + q.normal1.z * ng.z),
+                                               over * (q.normal2.x * ng.x + q.normal2.y * ng.y + q.normal2.z * ng.z)}, axis);
             int dominant = 0;
             if (fabsf(n.y) > fabsf(n.x)) dominant = 1;
             if (fabsf(n.z) > fabsf(dominant == 0 ? n.x : n.y)) dominant = 2;
@@ -645,7 +645,7 @@ X2_HD inline Color sampleModoProjection(const MapParams& P, const State& st) {
             else { u = sign * at.x + 0.5f; v = at.y + 0.5f; }
         }
     }
-    return Color{q.uv_u[0] * u + q.uv_u[1] * v + q.uv_u[2], q.uv_v[0] * u + q.uv_v[1] * v + q.uv_v[2], 0.0f};
+    return Color{q.uv_u.x * u + q.uv_u.y * v + q.uv_u.z, q.uv_v.x * u + q.uv_v.y * v + q.uv_v.z, 0.0f};
 }
 // ModoTextureMap (native-port/maps/ModoTexture): Modo's texture layers. Repeat=0, Edge=1, Mirror=2, Reset=3.
 X2_HD inline float modoTileCoordinate(float value, int mode) {
