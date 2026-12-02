@@ -640,6 +640,10 @@ def enhance(layer, channel, color, is_color, locator_matrix):
         if layer.type in DISTRIB_DIMS:
             dimmed = max(0.0, min(1.0, settings[names.index('Distrib')]))
         settings[names.index('Distrib')] = 0.0
+    if layer.type == 'val.Panels_Plates.RJJ':
+        # Modo's plates are each whole: they have no Regions, and its pictures show no plate greyer than the next
+        # (2026-12-02; its other Panels do vary).
+        settings[names.index('Distrib')] = 0.0
 
     def side(prefix):
         if is_color:

@@ -1955,8 +1955,10 @@ MP_HEAVY float mp_enhance_space(int pattern, int type, float x, float y, float z
 
 // Enhance: Modo's Panels, 280 on: seed, disturb, distribution and grout, then their own; panels two units by one on
 // the locator's XY plane, each row shifted at random by as much as disturb, with the Tiles' edge noise. 1 is a panel,
-// 0 the seams.
-MP_HEAVY float mp_enhance_panels(int pattern, int type, float px, float py, float pz, MP_Settings s) {
+// 0 the seams. Modo's panels are 0.25 by 0.125 to the locator's unit (its pictures, 2026-12-02): eight panels' units
+// to the locator's.
+MP_HEAVY float mp_enhance_panels(int pattern, int type, float qx, float qy, float qz, MP_Settings s) {
+    float px = qx * 8.0f, py = qy * 8.0f, pz = qz * 8.0f;
     float x = px + mp_tile_warp(type, px, py, pz, s, 0);
     float y = py + mp_tile_warp(type, px, py, pz, s, 1);
     int seed = (int)s.v[0];
@@ -1975,7 +1977,8 @@ MP_HEAVY float mp_enhance_panels(int pattern, int type, float px, float py, floa
         float edge = mp_clamp01(s.v[6]) * 0.6f;
         float bare = 1.0f - mp_step(n, edge, 0.01f);
         float lip = (1.0f - bare) * (1.0f - mp_step(n, edge + MP_MAX(0.001f, s.v[5]) * 0.1f, 0.005f));
-        t = face * (bare != 0.0f ? 0.35f : (lip > 0.5f ? 1.0f : 0.75f));
+        // Modo's is darker as Peel Width falls, in proportion (its pictures: 0.31 at 0.5, 0.15 at 0.25).
+        t = face * (bare != 0.0f ? 0.35f : (lip > 0.5f ? 1.0f : 0.75f)) * mp_clamp01(2.0f * s.v[5]);
     } else if (pattern == 282 || pattern == 283) {
         // RivetRust: rivet seed, rivet radius, rust radius, rust scale, rivet distribution, rivets. Rivets: rivet
         // seed, rivet radius, rivet bevel, slot width, rivet distribution, rivets. Rivets along each panel's top
@@ -1987,21 +1990,23 @@ MP_HEAVY float mp_enhance_panels(int pattern, int type, float px, float py, floa
         float du = u - ru;
         float dv = v - rv;
         float d = MP_SQRT(du * du + dv * dv);
-        float radius = MP_MAX(0.005f, s.v[5]);
+        float radius = MP_MAX(0.005f, s.v[5] * 0.125f);  // Modo's: a rivet a few hundredths of a panel across
         int id = (int)MP_FLOOR(u / spacing) + (v < 0.5f ? 0 : 64);
         float shade = 1.0f - mp_clamp01(s.v[8]) * mp_random((int)col * 128 + id, row, 1, (int)s.v[4]);
         if (pattern == 282) {
-            float rust = (1.0f - mp_smooth(d / MP_MAX(0.001f, s.v[6]))) * mp_unit(mp_fbm(type, x / MP_MAX(0.01f, s.v[7]), y / MP_MAX(0.01f, s.v[7]), pz, (int)s.v[4], 3.0f, 2.0f, 0.5f, 0));
-            t = MP_MAX(face * (1.0f - 0.6f * rust), (1.0f - mp_step(d, radius, 0.01f)) * shade);
+            float rust = (1.0f - mp_smooth(d / MP_MAX(0.001f, s.v[6] * 0.125f))) * mp_unit(mp_fbm(type, x / MP_MAX(0.01f, s.v[7]), y / MP_MAX(0.01f, s.v[7]), pz, (int)s.v[4], 3.0f, 2.0f, 0.5f, 0));
+            // Modo's draws the rivets and their rust alone, on black (its pictures, 2026-12-02).
+            t = MP_MAX(0.3f * rust, (1.0f - mp_step(d, radius, 0.01f)) * shade * 0.5f);
         } else {
             float dome = d < radius ? mp_smooth((radius - d) / MP_MAX(0.001f, s.v[6] * radius)) * shade : 0.0f;
             if (d < radius && MP_ABS(du) < MP_MAX(0.0f, s.v[7]) * 0.5f * radius) dome = dome * 0.3f;
-            t = MP_MAX(face, dome);
+            // Modo's draws the rivets alone, on black (its pictures, 2026-12-02).
+            t = dome;
         }
     } else if (pattern == 284) {
         // Rust: noise seed, intensity, rust scale. Rust over the panels.
         float rust = mp_smooth(mp_unit(mp_fbm(type, x / MP_MAX(0.01f, s.v[6]), y / MP_MAX(0.01f, s.v[6]), pz, (int)s.v[4], 5.0f, 2.0f, 0.6f, 0)) * 1.5f - 0.25f);
-        t = face * (1.0f - mp_clamp01(s.v[5]) * rust);
+        t = face * (1.0f - mp_clamp01(s.v[5]) * rust) * 0.55f;  // Modo's: darker panels (its pictures, 2026-12-02)
     } else if (pattern == 285) {
         // Smear: noise seed, intensity, smear scale, direction (up, down, right, left). Streaks run from the seams.
         int direction = (int)s.v[7];
