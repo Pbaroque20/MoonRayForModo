@@ -1189,11 +1189,12 @@ MP_HEAVY float mp_tiles_first(int pattern, float x, float y, int seed, MP_Settin
     } else if (pattern == 167) {
         // DiamondDeck: seed, distribution, grout, bevel. Tread plate: long diamonds lying one way and the other
         // by turns.
-        // Modo's: white diamonds about 0.12 wide and 0.17 tall, parted by thin grout lines running both slants.
-        float u = x / 0.118f + y / 0.165f, v = x / 0.118f - y / 0.165f;
+        // Modo's: white diamonds about 0.12 wide and 0.17 tall at its default X and Y Repeats (24 and 12), parted by
+        // thin grout lines running both slants; x and y here are in repeats.
+        float u = x / 2.832f + y / 1.98f, v = x / 2.832f - y / 1.98f;
         float du = MP_ABS(u - MP_FLOOR(u + 0.5f)), dv = MP_ABS(v - MP_FLOOR(v + 0.5f));
         float line = MP_MIN(du, dv);
-        float grout = MP_MAX(0.005f, mp_clamp01(s.v[2]) * 0.6f);
+        float grout = MP_MAX(0.005f, mp_clamp01(s.v[2]) * 0.75f);
         float soft = MP_MAX(0.004f, mp_clamp01(s.v[3]) * 0.12f);
         t = mp_step(line, grout, soft);
     } else if (pattern == 168) {
