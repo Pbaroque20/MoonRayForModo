@@ -482,16 +482,22 @@ MP_HEAVY float mp_enhance_noise(int pattern, int type, float x, float y, float z
         }
         t = mp_range(mp_clamp01(value), s.v[5], s.v[6]);
     } else if (pattern == 112) {
-        // Pebbles: seed, min freq, max freq, steps, magnitude, frequency, lower, upper. Stones of sizes between
-        // the two frequencies, rounded and jostled by noise.
-        float jostle = mp_basis(type, x * s.v[5], y * s.v[5], z * s.v[5], seed + 3) * 0.3f * MP_MAX(0.0f, s.v[4]);
-        float low = MP_MAX(0.01f, s.v[1]);
-        float high = MP_MAX(low, s.v[2]), best = 0.0f;
+        // Pebbles: seed, min freq, max freq, steps, magnitude, frequency, lower, upper. Stones as Modo draws them:
+        // a band of stones at each Frequency times Min Freq, then that times Frequency, ... below Max Freq (none when
+        // Max Freq is at most Min Freq times Frequency), each the noise above a threshold as a dome, finer bands a
+        // little fuller; Steps more bands between, Magnitude jostles them (fitted to Modo's pictures over Max Freq).
+        float jostle = mp_basis(type, x * s.v[5], y * s.v[5], z * s.v[5], seed + 3) * 0.3f * MP_MAX(0.0f, s.v[4]) * 0.2f;
+        float low = MP_MAX(0.01f, s.v[1]), high = s.v[2], step = MP_MAX(1.01f, s.v[5]), best = 0.0f;
         int steps = (int)MP_MAX(1.0f, MP_MIN(6.0f, s.v[3]));
-        for (int i = 0; i < steps; i++) {
-            float f = steps > 1 ? low + (high - low) * (float)i / (float)(steps - 1) : low;
-            float edge = 0.5f + 0.5f * mp_bubble_noise((x + jostle) * f, (y - jostle) * f, (z + jostle) * f, seed + 17 * i);
-            best = MP_MAX(best, MP_POW(mp_clamp01(edge), 0.5f));
+        float f = low * step;
+        for (int band = 0; band < 12 && f < high; band++, f *= step) {
+            for (int i = 0; i < steps; i++) {
+                float g = f * MP_POW(step, (float)i / (float)steps);
+                if (g >= high) break;
+                float n = mp_basis(type, (x + jostle) * g, (y - jostle) * g, (z + jostle) * g, seed + 17 * i);
+                float dome = mp_clamp01(1.95f * (n - (0.30f - 0.03f * (float)band)));
+                best = MP_MAX(best, MP_SQRT(dome));
+            }
         }
         t = mp_range(best, s.v[6], s.v[7]);
     } else if (pattern == 114) {
