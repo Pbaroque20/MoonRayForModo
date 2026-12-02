@@ -4442,6 +4442,11 @@ int session(const Args& args, const fs::path& directory) {
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_CONTRAST")) rheaView.objectWarp.op.vectorContrast = std::clamp(std::atof(v), 0.25, 4.0);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_SATURATION")) rheaView.objectWarp.op.vectorSaturation = std::clamp(std::atof(v), 0.0, 3.0);
                     rheaView.objectWarp.op.vectorMaterialAlbedo = envOn("XPU2_SESSION_RHEA_DRAFT_MATERIAL_ALBEDO", true);
+                    // Its textures posterized (object_warp.h Options::poster, rhea/posterized.h): on unless 0; the bake's
+                    // texels a side and its colours.
+                    rheaView.objectWarp.op.poster = envOn("XPU2_SESSION_RHEA_POSTER", true);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_POSTER_SIZE")) rheaView.objectWarp.op.posterSize = std::clamp(std::atoi(v), 8, 512);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_POSTER_LEVELS")) rheaView.objectWarp.op.posterLevels = std::clamp(std::atoi(v), 1, 4);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAFT_LIFT")) rheaView.objectWarp.op.vectorLift = std::clamp(std::atof(v), 0.0, 1.0);
                     // Its shading and highlights softened: a Gaussian's sigma in fine-grid nodes (0: none).
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_VECTOR_BLUR")) rheaView.objectWarp.op.vectorBlur = std::clamp(std::atof(v), 0.0, 32.0);

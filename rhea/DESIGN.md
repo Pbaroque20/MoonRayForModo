@@ -1734,3 +1734,27 @@ Drags are as before. Measuring it found the user's own environment set `XPU2_SES
 `_SPARSE=1`), leftover test switches that ran the older regions' fade (section 29) in his Modo and in every harness started
 from it; the first measurement (car 55.8 s against XPU2 alone 64.8 s, dragon 15.4 against 13.2) was of that path, not
 this one. Not yet measured on this path.
+
+## 48. Textures posterized in the vector look (2026-12-02)
+
+The user: "for rhea, i was thinking the user could see atleast some texture detail instead of a pure vector shape", then "a
+posterized 2d sdf preview during rhea". The vector look took each node's albedo from the CPU's simple material (one colour,
+or a texture bound straight to the diffuse colour), and only at the grid's nodes: a tiled floor or a decal was one flat tone.
+
+- **The bake** (`posterized.h`): a material's diffuse colour sampled over its surface coordinates by XPU2's own shading
+  (`CpuBackend::diffuseAt`: a hit on the material, its (s, t) replaced) at 128 x 128, reduced by k-means to at most 4
+  colours, and one signed distance field kept per colour at 64 x 64 (exact distances, Felzenszwalb's, at the 128 samples,
+  averaged down: edges to about a sixth of a texel). A lookup takes each field bilinearly; the highest is the region, blended
+  with the runner-up over the pixel's own footprint: hard edges magnified, no stair steps minified. Bake 0.1 s, a lookup
+  80 ns (`tools/posterized_test.cc`).
+- **When**: a material is met while shading (a seed hit kept), baked at the start of the next picture (two a picture at
+  most), forgotten when the plan changes. A material with one colour over its coordinates (no texture by them) is kept as
+  none and keeps its albedo as before.
+- **Nodes** take the posterized colour at their hit's (s, t) as their albedo (adaptive interpolated nodes at the corners'
+  interpolated (s, t)); the vector look multiplies it by its shade as before.
+- **Pixels between nodes** (the fine grid's smooth cells, one material): the posterized colour at the interpolated (s, t)
+  less the corners' albedo, times how much of an albedo the vector look shows there (`Node::gain`: the shade, less the
+  highlight's and the distance's lift toward paper, less the settling into the cache's colours), saturated as the vector look
+  is. A cell over a seam of its coordinates (spread over a quarter) keeps the nodes' colours.
+
+Switches: `XPU2_SESSION_RHEA_POSTER` (0: off), `_POSTER_SIZE` (64), `_POSTER_LEVELS` (4). Not yet seen in Modo.

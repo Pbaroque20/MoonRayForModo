@@ -30,6 +30,7 @@
 #include "virtual_surface.h"
 #include "async_cpu.h"
 #include "rhea_store_core.h"
+#include "posterized.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -39,6 +40,8 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -1177,6 +1180,12 @@ public:
         double vectorBlurCrease = 0.82;
         std::string vectorDebug;  // a file: the fine grid's nodes of each view written there (debugging the vector look)
         double vectorFloor = 0.35;  // a gradient's least: this share of its object's mean light (no black patches)
+        // The vector look's textures posterized (posterized.h; the user, 2026-12-02: "a posterized 2d sdf preview during
+        // rhea"): each material's diffuse colour baked once over its surface coordinates into at most posterLevels
+        // colours with crisp edges (posterSize texels a side), taken at every node and, between nodes, at every pixel.
+        // posterPerStep: the materials baked in one picture's making at most (the rest in the next).
+        bool poster = true;
+        int posterSize = 64, posterLevels = 4, posterPerStep = 2;
         bool vectorMaterialAlbedo = true;  // known nodes take the material's diffuse albedo, as fills do (vectorNode's colour)
         double vectorGlass = 0.75;  // glass and metal lifted to this share of a white surface's light (vectorNode)  // the cosine between normals the blur does not cross (lineCrease's)
         int smoothPasses = 3;
@@ -1386,6 +1395,7 @@ public:
                 }
                 looked.fetch_add(1, std::memory_order_relaxed);
             }
+            if (op.vector && op.poster) posterAt(scene, backend, ray, hit, o);
         };
         // Rays through raster places (x, y), each node shaded: four at a time where packets may be used. Adds the rays and
         // those the store had nothing for to the counts (once a row: one atomic each, not one a ray).
@@ -1593,6 +1603,7 @@ public:
             if (sw > 0)
                 for (int ch = 0; ch < 3; ++ch) p.rgb[ch] = float(rgb[ch] / sw);
             p.conf = sw > 0 ? float(conf / sw) : 0.0f;
+            if (op.vector && op.poster && sw > 0) posterPixel(c, wt, g.step, p);
             p.w = best >= 0 && c[best]->kind == 1 ? c[best]->w : -1.0;
             p.depth = best >= 0 && c[best]->kind == 1 ? c[best]->depth : 0.0f;
             if (smoothOut) {
@@ -1620,6 +1631,8 @@ public:
             stageSeconds += since(t);
             return go;
         };
+        // The textures of materials the last picture met, posterized (Options::poster), before any node is shaded.
+        posterBake(scene, threads);
         // The coarse grid over the whole picture: the first picture.
         auto t0 = Clock::now();
         layGrid(coarse, S, w, h);
@@ -1773,6 +1786,15 @@ public:
                             for (int ch = 0; ch < 3; ++ch)
                                 o.raw[ch] = float(raw[ch]), o.dif[ch] = difAll ? float(dif[ch]) : -1.0f, o.n[ch] = float(nn[ch]), o.d[ch] = float(dd[ch]);
                             o.fill = fill;
+                            // The posterized texture at the surface coordinates between the corners (one material).
+                            bool one = c[0]->mat != 0;
+                            for (int q = 1; q < 4 && one; ++q) one = c[q]->mat == c[0]->mat && c[q]->obj == c[0]->obj;
+                            for (int q = 0; q < 4; ++q) o.st[0] += float(wt[q] * c[q]->st[0]), o.st[1] += float(wt[q] * c[q]->st[1]);
+                            if (const Posterized* poster = one ? posterOf(c[0]->mat) : nullptr) {
+                                const auto here = poster->at(o.st[0], o.st[1]);
+                                for (int ch = 0; ch < 3; ++ch) o.a[ch] = here[ch];
+                                o.mat = c[0]->mat;
+                            }
                         }
                         node(i, j) = o;
                         setAt(i, j) = 2;
@@ -2013,6 +2035,9 @@ private:
         float raw[3] = {0, 0, 0};     // its colour as the store gave it (the vector look's fit reads it, the picture not)
         float dif[3] = {-1, -1, -1};  // the store's diffuse light at it (the LPE /rhea_diffuse; -1: none)
         float d[3] = {0, 0, 0};       // its ray's direction (the vector look's mirror direction)
+        float st[2] = {0, 0};         // its hit's surface coordinates (the posterized texture's; Options::poster)
+        std::uint32_t mat = 0;        // its material plus one where its albedo is the posterized texture's (0: none)
+        float gain = 0;               // how much of a change in its albedo its vector look colour shows (vectorNode)
     };
     struct Pixel {
         float rgb[3] = {0, 0, 0};
@@ -2338,10 +2363,114 @@ private:
         }
         for (auto& [key, s] : now) vectorSums_[key] = s;
     }
+    // The posterized textures (Options::poster): each material's, baked from a hit on it (posterSeeds_, met while shading;
+    // baked at the start of the next picture, posterBake) and kept while the scene's plan is the same. A material whose
+    // bake gave one colour (no texture by its surface coordinates) or failed is kept as none (a null).
+    struct PosterSeed {
+        resume::Hit hit;
+        surface::Ray ray;
+    };
+    std::unordered_map<std::uint32_t, std::shared_ptr<const Posterized>> posters_;
+    std::unordered_map<std::uint32_t, PosterSeed> posterSeeds_;
+    std::shared_ptr<std::mutex> posterMutex_ = std::make_shared<std::mutex>();  // (shared: the warp stays copyable)
+    const void* posterPlan_ = nullptr;
+    double posterSeconds = 0;  // the last picture's baking
+    const Posterized* posterOf(std::uint32_t mat) const {
+        if (!mat) return nullptr;
+        const auto it = posters_.find(mat - 1);
+        return it == posters_.end() ? nullptr : it->second.get();
+    }
+    // A surface node's surface coordinates, and its albedo the posterized texture's there where its material has one;
+    // a material not baked yet kept as a seed for the next picture.
+    void posterAt(const async::CpuScene& scene, const async::CpuBackend& backend, const surface::Ray& ray, const resume::Hit& hit, Node& o) {
+        if (!scene.plan || hit.geom >= scene.plan->meshes.size()) return;
+        const std::uint32_t m = scene.plan->meshes[hit.geom].material;
+        const auto it = posters_.find(m);
+        if (it == posters_.end()) {
+            std::lock_guard<std::mutex> lock(*posterMutex_);
+            if (posterSeeds_.size() < 1024) posterSeeds_.emplace(m, PosterSeed{hit, ray});
+            return;
+        }
+        if (!it->second) return;  // no texture by its surface coordinates: its albedo as it was
+        xpu2::interactive::shade::State st{};
+        if (!backend.surfaceState(hit, ray, st)) return;
+        o.st[0] = st.s, o.st[1] = st.t;
+        const auto c = it->second->at(st.s, st.t);
+        for (int ch = 0; ch < 3; ++ch) o.a[ch] = c[ch];
+        o.mat = m + 1;
+    }
+    // The materials met in the last picture baked (posterPerStep at most), their colours sampled by XPU2's own shading
+    // (async::CpuBackend::diffuseAt) at twice posterSize a side, in parallel; all forgotten when the plan changes.
+    void posterBake(const async::CpuScene& scene, unsigned threads) {
+        posterSeconds = 0;
+        if (!op.vector || !op.poster || !scene.plan) return;
+        const void* plan = scene.plan.get();
+        if (plan != posterPlan_) posters_.clear(), posterSeeds_.clear(), posterPlan_ = plan;
+        const auto began = std::chrono::steady_clock::now();
+        for (int left = std::max(1, op.posterPerStep); left > 0 && !posterSeeds_.empty(); --left) {
+            const auto first = posterSeeds_.begin();
+            const std::uint32_t m = first->first;
+            const PosterSeed seed = first->second;
+            posterSeeds_.erase(first);
+            if (posters_.count(m)) continue;
+            const int size = std::clamp(op.posterSize, 8, 512), fine = 2 * size;
+            std::vector<std::array<float, 3>> samples(size_t(fine) * fine);
+            std::atomic<bool> failed{false};
+            parallel(threads, size_t(fine), [&](size_t j) {
+                async::CpuBackend backend{scene};
+                for (int i = 0; i < fine && !failed.load(std::memory_order_relaxed); ++i) {
+                    float rgb[3];
+                    if (!backend.diffuseAt(seed.hit, seed.ray, float((i + 0.5) / fine), float((j + 0.5) / fine), 1.0f / float(fine), rgb)) {
+                        failed = true;
+                        return;
+                    }
+                    samples[j * fine + i] = {rgb[0], rgb[1], rgb[2]};
+                }
+            });
+            if (failed) {
+                posters_[m] = nullptr;
+                continue;
+            }
+            // The bake samples at its fine texels' middles, as these were taken.
+            auto colour = [&](double u, double v) {
+                const int i = std::clamp(int(u * fine), 0, fine - 1), j = std::clamp(int(v * fine), 0, fine - 1);
+                return samples[size_t(j) * fine + i];
+            };
+            Posterized baked = Posterized::bake(colour, size, op.posterLevels);
+            posters_[m] = baked.levels > 1 ? std::make_shared<const Posterized>(std::move(baked)) : nullptr;
+        }
+        posterSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    }
+    // A pixel between grid nodes (sample): the posterized texture's change from the corners' albedo there, as much as
+    // their vector look shows (gain), the cell one surface of one material whose surface coordinates are near together.
+    void posterPixel(const std::array<const Node*, 4>& c, const double wt[4], unsigned step, Pixel& p) const {
+        const std::uint32_t mat = c[0]->mat;
+        if (!mat) return;
+        for (int k = 1; k < 4; ++k)
+            if (c[k]->kind != 1 || c[k]->mat != mat || c[k]->obj != c[0]->obj) return;
+        const Posterized* poster = posterOf(mat);
+        if (!poster) return;
+        double s = 0, t = 0, gain = 0, a[3] = {0, 0, 0};
+        float slo = c[0]->st[0], shi = slo, tlo = c[0]->st[1], thi = tlo;
+        for (int k = 0; k < 4; ++k) {
+            s += wt[k] * c[k]->st[0], t += wt[k] * c[k]->st[1], gain += wt[k] * c[k]->gain;
+            for (int ch = 0; ch < 3; ++ch) a[ch] += wt[k] * c[k]->a[ch];
+            slo = std::min(slo, c[k]->st[0]), shi = std::max(shi, c[k]->st[0]), tlo = std::min(tlo, c[k]->st[1]), thi = std::max(thi, c[k]->st[1]);
+        }
+        // A cell across a seam of its surface coordinates (or the texture repeating many times in it): the nodes' own.
+        const double spread = std::max(shi - slo, thi - tlo);
+        if (!(gain > 0) || spread > 0.25) return;
+        const auto here = poster->at(s, t, spread / std::max(1u, step));
+        double d[3];
+        for (int ch = 0; ch < 3; ++ch) d[ch] = here[ch] - a[ch];
+        const double y = 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2], sat = std::clamp(op.vectorSaturation, 0.0, 3.0);
+        for (int ch = 0; ch < 3; ++ch) p.rgb[ch] = std::max(0.0f, float(p.rgb[ch] + gain * (y + sat * (d[ch] - y))));
+    }
     // A node's colour in the vector look, from its parts (the same each time it is asked: a node copied from the coarse
     // grid to the fine one is made again from them, not from the colour it was given).
     void vectorNode(Node& o) const {
         const float paper = op.paper;
+        o.gain = 0.0f;
         if (o.kind == 2) {
             return;
         }
@@ -2403,6 +2532,7 @@ private:
         }
         if (op.vectorBands > 0) t = std::ceil(t * float(op.vectorBands)) / float(op.vectorBands);
         const float shade = t * ref;
+        float keep = 1.0f;  // the share of the albedo's colour left after the highlight's and the distance's lift toward paper
         // An object seen as it is keeps the colour of what it shows (its gradient's hue); any other its own colour.
         for (int ch = 0; ch < 3; ++ch) o.rgb[ch] = dark ? (y > 1e-6f ? L[ch] / y : 1.0f) * shade : std::max(0.0f, o.a[ch]) * shade;
         const float s = float(std::clamp(op.vectorSaturation, 0.0, 3.0)), yy = lum3(o.rgb);
@@ -2418,17 +2548,22 @@ private:
             const double from = std::clamp(op.highlightFrom, 0.01, 4.0);
             const double u = std::clamp((over / std::max(ref, lum3(o.rgb)) - from) / from, 0.0, 1.0), k = u * u * (3 - 2 * u);
             for (int ch = 0; ch < 3; ++ch) o.rgb[ch] = float(o.rgb[ch] + k * (paper - o.rgb[ch]));
+            keep *= float(1 - k);
         }
         // Farther than the view's median depth, lifted toward paper (as the lines fade there), most at lineFade times it.
         if (op.vectorLift > 0 && vectorNear_ > 0 && o.depth > vectorNear_) {
             const double span = std::max(0.5, op.lineFade - 1.0) * vectorNear_;
             const double u = std::clamp((o.depth - vectorNear_) / span, 0.0, 1.0), k = std::clamp(op.vectorLift, 0.0, 1.0) * u * (2 - u);
             for (int ch = 0; ch < 3; ++ch) o.rgb[ch] = float(o.rgb[ch] + k * (paper - o.rgb[ch]));
+            keep *= float(1 - k);
         }
         // Settling at rest: the vector look giving way to the radiance cache's colours (vectorMix 0 to 1).
         const float mix = std::clamp(op.vectorMix, 0.0f, 1.0f);
         if (mix > 0)
             for (int ch = 0; ch < 3; ++ch) o.rgb[ch] += mix * (cache[ch] - o.rgb[ch]);
+        // A pixel between nodes shows the posterized texture's change by this (posterPixel): the albedo times the shade,
+        // as much as the lifts and the settling left of it. An object seen as it is shows its gradient's hue, not its albedo.
+        o.gain = o.mat && !dark ? shade * keep * (1.0f - mix) : 0.0f;
     }
     // The vector look's shading and highlights softened (Options::vectorBlur): a separable Gaussian over the grid's nodes,
     // each taking only nodes of its object at about its depth (lifted depth within a tenth) and off the lines, on the colour
