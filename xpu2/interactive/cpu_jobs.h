@@ -13,7 +13,7 @@ inline Config config(const cpu::PlanView& p){auto e=p->source->routing->epoch;Co
  if(p->paths){c.paths=1;if(p->sampling&2)c.sampling|=4|8;c.lightCount=U32(p->lights.size());for(const auto& l:p->lights)c.visibleLights+=l.visibleInCamera?1u:0u;c.lightTree=p->lightTree.empty()?0u:1u;c.presenceThreshold=p->presenceThreshold;c.presenceQuality=p->presenceQuality;c.lightTreeThreshold=p->lightSamplingQuality;c.bsdfSamples=p->bsdfSamples;c.lightSamples=p->lightSamples;c.maxDepth=p->maxDepth;c.maxDiffuseDepth=p->maxDiffuseDepth;c.clampDepth=p->clampDepth;c.rrThreshold=p->rrThreshold;c.clampValue=p->clampValue;
   c.maxGlossyDepth=p->maxGlossyDepth;c.maxMirrorDepth=p->maxMirrorDepth;c.maxHairDepth=p->maxHairDepth;c.maxPresenceDepth=p->maxPresenceDepth;
   c.shadowTerminatorFix=p->shadowTerminatorFix;c.roughnessClamping=p->roughnessClamping;c.transparencyThreshold=p->transparencyThreshold;
-  c.bssrdfSamples=p->bssrdfSamples;c.maxSubsurfacePerPath=p->maxSubsurfacePerPath;c.enableSss=p->enableSss;c.mirrorOutsideTotal=p->mirrorOutsideTotal;
+  c.bssrdfSamples=p->bssrdfSamples;c.maxSubsurfacePerPath=p->maxSubsurfacePerPath;c.enableSss=p->enableSss;c.mirrorOutsideTotal=p->mirrorOutsideTotal;c.wireframePresence=p->wireframePresence;
   for(int i=0;i<12;++i)c.worldToRender[i]=p->worldToRender[i];
   c.volumeCount=U32(p->volumes.size());c.maxVolumeDepth=p->maxVolumeDepth;c.volumeIlluminationSamples=p->volumeIlluminationSamples;c.volumeIndirectSamples=p->volumeIndirectSamples;
   c.volumeOverlapMode=p->volumeOverlapMode;c.volumeTransmittanceThreshold=p->volumeTransmittanceThreshold;

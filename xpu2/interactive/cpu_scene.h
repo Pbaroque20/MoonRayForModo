@@ -212,6 +212,7 @@ struct Plan {
     unsigned bssrdfSamples=4,maxSubsurfacePerPath=1,enableSss=1;
     // Mirror and refraction bounces outside max_depth (MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL, tools/port_mirror_outside_total.py).
     unsigned mirrorOutsideTotal=1;
+    unsigned wireframePresence=1;  // MOONRAY_MODO_WIREFRAME_PRESENCE
     // The path tracer's materials (shade_material.h): one record per material, parameters in a pool.
     std::vector<shade::MaterialRecord> materialRecords;std::vector<float> materialPool;
     // World to MoonRay's render space: the camera's space at its first motion step (3x4 rows).
@@ -3313,6 +3314,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   plan->bssrdfSamples=unsigned(std::max(2,bssrdf*bssrdf));plan->maxSubsurfacePerPath=unsigned(maxSss);
   plan->enableSss=get<rdl::Bool>(sv,"enable_subsurface_scattering")?1u:0u;
   plan->mirrorOutsideTotal=modoSourceOverride("MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL")?1u:0u;
+  plan->wireframePresence=modoSourceOverride("MOONRAY_MODO_WIREFRAME_PRESENCE")?1u:0u;
   // The volume settings (RenderContext's integrator parameters): the transmittance threshold from the opacity one, the
   // factors clamped to [0, 1]. Volume quality only steps heterogeneous volumes (none are admitted).
   int maxVolumeDepth=get<rdl::Int>(sv,"max_volume_depth"),illumination=get<rdl::Int>(sv,"volume_illumination_samples"),overlap=get<rdl::Int>(sv,"volume_overlap_mode");

@@ -90,6 +90,8 @@ KEYS = {
     'camera_only_lights': (True, bool),
     # A cookie filter or IES profile with no blur lights as it should, not NaN (native.cookie_unblurred).
     'cookie_unblurred': (True, bool),
+    # MoonRay's Wireframe output 0 to 1 through Dissolve in vector and XPU modes (native.wireframe_presence).
+    'wireframe_presence': (True, bool),
     # MoonRay given an ocean's shorter waves as a normal map (native.ocean_split).
     'ocean_split': (True, bool),
     # VDB fire coloured by its temperature (native.vdb_blackbody).
