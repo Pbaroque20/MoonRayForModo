@@ -5700,10 +5700,18 @@ index 01d5ef8..ee71322 100644
  
      int numDevices = 0;
 diff --git a/lib/rendering/shading/BasicTexture.cc b/lib/rendering/shading/BasicTexture.cc
-index 31c070c..51f20f2 100644
+index 31c070c..916e2c0 100644
 --- a/lib/rendering/shading/BasicTexture.cc
 +++ b/lib/rendering/shading/BasicTexture.cc
-@@ -23,6 +23,20 @@
+@@ -13,6 +13,7 @@
+ #include <moonray/rendering/shading/ThreadLocalObjectState.h>
+ #include <moonray/rendering/mcrt_common/ProfileAccumulatorHandles.h>
+ #include <moonray/rendering/texturing/sampler/TextureSampler.h>
++#include <moonray/rendering/shading/ModoSrgbCurve.h>
+ 
+ #ifdef __ARM_NEON__
+ // This works around OIIO including x86 based headers due to detection of SSE
+@@ -23,6 +24,20 @@
  
  #include <OpenImageIO/texture.h>
  
@@ -5724,7 +5732,7 @@ index 31c070c..51f20f2 100644
  #include <memory>
  #include <mutex>
  
-@@ -185,6 +199,12 @@ public:
+@@ -185,6 +200,12 @@ public:
              mTextureOpt[i].swrap = getOIIOWrap(wrapS);
              mTextureOpt[i].twrap = getOIIOWrap(wrapT);
              mTextureOpt[i].subimagename.clear();
@@ -5737,6 +5745,38 @@ index 31c070c..51f20f2 100644
          }
  
          MNRY_ASSERT(mTextureHandles[0]);
+@@ -258,9 +279,10 @@ public:
+ 
+         if (res) {
+             if (mIspc.mApplyGamma && mIspc.mIs8bit) { // actually INVERSE gamma
+-                tmp[0] = tmp[0] > 0.0f ? powf(tmp[0], 2.2f) : 0.0f;
+-                tmp[1] = tmp[1] > 0.0f ? powf(tmp[1], 2.2f) : 0.0f;
+-                tmp[2] = tmp[2] > 0.0f ? powf(tmp[2], 2.2f) : 0.0f;
++                // Modo: the sRGB curve unless MOONRAY_MODO_SRGB_CURVE=0 (tools/port_srgb_curve.py).
++                tmp[0] = modoEightBitLinear(tmp[0]);
++                tmp[1] = modoEightBitLinear(tmp[1]);
++                tmp[2] = modoEightBitLinear(tmp[2]);
+                 // don't gamma the alpha channel
+             }
+             result[0] = tmp[0];
+@@ -424,9 +446,17 @@ void CPP_oiioTexture(const ispc::BASIC_TEXTURE_Data *tx,
+ 
+     if (res) {
+         if (tx->mApplyGamma && tx->mIs8bit) { // actually INVERSE gamma
++            // Modo: the sRGB curve unless MOONRAY_MODO_SRGB_CURVE=0 (tools/port_srgb_curve.py). Off: MoonRay's power
++            // of 2.2 here, which this path took of a negative value too.
++            if (modoSrgbCurve()) {
++                result[0] = modoEightBitLinear(result[0]);
++                result[1] = modoEightBitLinear(result[1]);
++                result[2] = modoEightBitLinear(result[2]);
++            } else {
+             result[0] = pow(result[0], 2.2f);
+             result[1] = pow(result[1], 2.2f);
+             result[2] = pow(result[2], 2.2f);
++            }
+             // don't gamma the alpha channel
+         }
+     } else {
 diff --git a/lib/rendering/shading/BsdfBuilder.cc b/lib/rendering/shading/BsdfBuilder.cc
 index 0cfbd60..aaf846c 100644
 --- a/lib/rendering/shading/BsdfBuilder.cc
@@ -5917,10 +5957,18 @@ index 26d6e7b..2be3ae0 100644
  
      moonray::util::InclusiveExclusiveAverage<int64> mShaderCallStat;
 diff --git a/lib/rendering/shading/UdimTexture.cc b/lib/rendering/shading/UdimTexture.cc
-index 9af3ab0..5d0118d 100644
+index 9af3ab0..40e08f2 100644
 --- a/lib/rendering/shading/UdimTexture.cc
 +++ b/lib/rendering/shading/UdimTexture.cc
-@@ -22,13 +22,32 @@
+@@ -13,6 +13,7 @@
+ #include <moonray/rendering/shading/ThreadLocalObjectState.h>
+ #include <moonray/rendering/mcrt_common/ProfileAccumulatorHandles.h>
+ #include <moonray/rendering/texturing/sampler/TextureSampler.h>
++#include <moonray/rendering/shading/ModoSrgbCurve.h>
+ 
+ #ifdef __ARM_NEON__
+ // This works around OIIO including x86 based headers due to detection of SSE
+@@ -22,13 +23,32 @@
  #endif
  #include <OpenImageIO/texture.h>
  
@@ -5953,7 +6001,7 @@ index 9af3ab0..5d0118d 100644
  #include <memory>
  #include <vector>
  
-@@ -97,6 +116,20 @@ getUdimFilenames(const std::string& filename,
+@@ -97,6 +117,20 @@ getUdimFilenames(const std::string& filename,
      size_t udimPos = filename.find("<UDIM>");
      const std::string pattern = filename.substr(0, udimPos) + "*";
  
@@ -5974,7 +6022,7 @@ index 9af3ab0..5d0118d 100644
      glob_t glob_result;
      memset(&glob_result, 0, sizeof(glob_result));
  
-@@ -111,6 +144,7 @@ getUdimFilenames(const std::string& filename,
+@@ -111,6 +145,7 @@ getUdimFilenames(const std::string& filename,
      }
  
      globfree(&glob_result);
@@ -5982,7 +6030,7 @@ index 9af3ab0..5d0118d 100644
  
      return true;
  }
-@@ -273,6 +307,11 @@ public:
+@@ -273,6 +308,11 @@ public:
              mTextureOpt[i].swrap = getOIIOWrap(wrapS);
              mTextureOpt[i].twrap = getOIIOWrap(wrapT);
              mTextureOpt[i].subimagename.clear();
@@ -5994,6 +6042,34 @@ index 9af3ab0..5d0118d 100644
          }
          mIspc.mApplyGamma = applyGamma;
          mIspc.mIs8bit = mIs8bit;
+@@ -361,9 +401,10 @@ public:
+         scene_rdl2::math::Color4 result;
+         if (res) {
+             if (mIspc.mApplyGamma && mIspc.mIs8bit) {
+-                tmp[0] = tmp[0] > 0.0f ? powf(tmp[0], 2.2f) : 0.0f;
+-                tmp[1] = tmp[1] > 0.0f ? powf(tmp[1], 2.2f) : 0.0f;
+-                tmp[2] = tmp[2] > 0.0f ? powf(tmp[2], 2.2f) : 0.0f;
++                // Modo: the sRGB curve unless MOONRAY_MODO_SRGB_CURVE=0 (tools/port_srgb_curve.py).
++                tmp[0] = modoEightBitLinear(tmp[0]);
++                tmp[1] = modoEightBitLinear(tmp[1]);
++                tmp[2] = modoEightBitLinear(tmp[2]);
+                 // don't gamma the alpha channel
+             }
+             result[0] = tmp[0];
+@@ -765,9 +806,10 @@ void CPP_oiioUdimTexture(const ispc::UDIM_TEXTURE_Data *tx,
+ 
+     if (res) {
+         if (tx->mApplyGamma && tx->mIs8bit) {
+-            result[0] = result[0] > 0.0f ? powf(result[0], 2.2f) : 0.0f;
+-            result[1] = result[1] > 0.0f ? powf(result[1], 2.2f) : 0.0f;
+-            result[2] = result[2] > 0.0f ? powf(result[2], 2.2f) : 0.0f;
++            // Modo: the sRGB curve unless MOONRAY_MODO_SRGB_CURVE=0 (tools/port_srgb_curve.py).
++            result[0] = modoEightBitLinear(result[0]);
++            result[1] = modoEightBitLinear(result[1]);
++            result[2] = modoEightBitLinear(result[2]);
+             // don't gamma the alpha channel
+         }
+     } else {
 diff --git a/lib/rendering/shading/bsdf/Bsdf.cc b/lib/rendering/shading/bsdf/Bsdf.cc
 index cb843de..b50888b 100644
 --- a/lib/rendering/shading/bsdf/Bsdf.cc
@@ -8036,6 +8112,45 @@ new file mode 100644
 +}
 +
 +} // namespace pbr
++} // namespace moonray
+diff --git a/lib/rendering/shading/ModoSrgbCurve.h b/lib/rendering/shading/ModoSrgbCurve.h
+new file mode 100644
+--- /dev/null
++++ b/lib/rendering/shading/ModoSrgbCurve.h
+@@ -0,0 +1,34 @@
++// Modo: an 8-bit texture turned linear by the sRGB curve, not a power of 2.2 (tools/port_srgb_curve.py).
++#pragma once
++
++#include <cmath>
++#include <cstdlib>
++
++namespace moonray {
++namespace shading {
++
++/// True unless MoonRay was started with MOONRAY_MODO_SRGB_CURVE=0. Read once.
++inline bool modoSrgbCurve()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_SRGB_CURVE");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++/// One filtered 8-bit channel made linear: the sRGB curve (switch on) or MoonRay's power of 2.2; 0 at and below 0.
++/// XPU2's texture_core.h (srgbToLinear) computes the same, step for step.
++inline float modoEightBitLinear(float value)
++{
++    if (!(value > 0.0f)) {
++        return 0.0f;
++    }
++    if (!modoSrgbCurve()) {
++        return powf(value, 2.2f);
++    }
++    return value <= 0.04045f ? value * (1.0f / 12.92f) : powf((value + 0.055f) * (1.0f / 1.055f), 2.4f);
++}
++
++} // namespace shading
 +} // namespace moonray
 diff --git a/lib/rendering/shading/ModoToonTerminator.h b/lib/rendering/shading/ModoToonTerminator.h
 new file mode 100644

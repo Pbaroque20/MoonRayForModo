@@ -39,7 +39,7 @@ from PySide2 import QtGui  # noqa: E402
 RENDER_VARIABLES = ['TOON_TERMINATOR', 'TOON_ALBEDO', 'DENOISE_CLEAN_GUIDES', 'CRYPTO_VOLUMES', 'FOG_ALPHA', 'CRYPTO_ONCE',
                     'CAMERA_LIGHT_LPE', 'MIRRORED_MESHES', 'SCALAR_EMISSION', 'SHADOW_CATCHER', 'GLASS_ALPHA', 'FLAKE_CACHES',
                     'MIRROR_OUTSIDE_TOTAL', 'THIN_GLASS_SHADOWS', 'TILT_SHIFT', 'DISPLACED_HARD_EDGES', 'DSO_SEARCH',
-                    'USD_SPECULAR', 'OPAQUE_ALPHA', 'TRANSMISSION_ROUGHNESS']
+                    'USD_SPECULAR', 'OPAQUE_ALPHA', 'TRANSMISSION_ROUGHNESS', 'SRGB_CURVE']
 KIT_VARIABLES = ['LOW_LATENCY', 'LIGHT_MOTION', 'PREMULTIPLIED_EXR', 'EIGHT_BIT_TEXTURES', 'NGON_EARS', 'BUMP_NODE',
                  'ENVIRONMENT_PROJECTIONS', 'OCEAN', 'OCEAN_SPLIT', 'VDB_BLACKBODY', 'VDB_SEQUENCES', 'ALEMBIC_IMPORT',
                  'BINARY_GEOMETRY', 'DRAIN']
@@ -59,7 +59,7 @@ PREFERENCES = ['low_latency', 'binary_geometry', 'drain_tiles', 'toon_terminator
                'ocean', 'backplate', 'glass_alpha', 'flake_caches', 'mirror_outside_total', 'thin_glass_shadows', 'ocean_split',
                'light_motion', 'crypto_volumes', 'fog_alpha', 'camera_light_lpe', 'premultiplied_exr', 'mirrored_meshes',
                'vdb_blackbody', 'vdb_sequences', 'alembic_import', 'scalar_emission', 'tilt_shift', 'displaced_hard_edges',
-               'eight_bit_textures', 'filter_inputs', 'toon_close_gaps', 'toon_smooth_lines', 'toon_ink_color',
+               'eight_bit_textures', 'srgb_curve', 'filter_inputs', 'toon_close_gaps', 'toon_smooth_lines', 'toon_ink_color',
                'toon_lines_apart', 'crypto_once', 'dso_search']
 
 # Overrides no cell's beauty can judge, and how each is to be checked instead.

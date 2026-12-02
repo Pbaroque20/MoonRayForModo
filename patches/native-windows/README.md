@@ -911,3 +911,28 @@ the same (`async_integrator.h`, `Config::wireframePresence`).
 
 Built with the change above, and the outputs soak frame rendered in vector and XPU modes: the Dissolve cell's Wireframe
 stays within 0 to 1 (`tests/test_wireframe_presence.py` for the port itself).
+
+## `moonray.patch`: 8-bit textures by the sRGB curve (`MOONRAY_MODO_SRGB_CURVE`)
+
+Behind the preference "8-bit textures by the sRGB curve", on by default (`tools/port_srgb_curve.py`).
+
+### What MoonRay does
+
+An Image Map or UDIM texture (`BasicTexture`, `UdimTexture`) with gamma on or auto and an 8-bit file raises each
+filtered red, green and blue to a power of 2.2. Modo, MoonLightIPR and the kit's own conversion to float use the sRGB
+curve. The two differ most in the dark: 60/255 reads 0.0415 by the power and 0.0452 by the curve; 200/255 reads 0.586
+and 0.577. Since the kit keeps 8-bit sRGB images 8-bit for MoonRay (`eight_bit_textures`), every such image goes through
+it. The processing soak's checker beneath an EasyGrad, whose gradient multiplies a step of its input six and a half
+times, put MoonRay's and XPU2's colours 0.07 off Modo's.
+
+### The change
+
+`shading/ModoSrgbCurve.h` (`modoSrgbCurve`, `modoEightBitLinear`): the four places in `BasicTexture.cc` and
+`UdimTexture.cc` turn the channel linear by the sRGB curve (a straight line below 0.04045, a 2.4 power above), 0 at and
+below 0. With `MOONRAY_MODO_SRGB_CURVE=0` they raise it to 2.2 as before. XPU2 does the same step for step
+(`texture_core.h` `eightBitLinear`, a Binding gamma of 2).
+
+### How it was checked
+
+`tests/test_srgb_curve.py` for the port and XPU2's matching code; the processing soak's EasyGrad cells against Modo's
+own render (round 49).

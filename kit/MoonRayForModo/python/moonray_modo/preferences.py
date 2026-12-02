@@ -92,6 +92,8 @@ KEYS = {
     'cookie_unblurred': (True, bool),
     # MoonRay's Wireframe output 0 to 1 through Dissolve in vector and XPU modes (native.wireframe_presence).
     'wireframe_presence': (True, bool),
+    # An 8-bit texture turned linear by the sRGB curve in MoonRay, not a power of 2.2 (native.srgb_curve).
+    'srgb_curve': (True, bool),
     # MoonRay given an ocean's shorter waves as a normal map (native.ocean_split).
     'ocean_split': (True, bool),
     # VDB fire coloured by its temperature (native.vdb_blackbody).
