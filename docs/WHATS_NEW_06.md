@@ -12,13 +12,13 @@
 - **Enhance: Modo Geometric** Box, Linear, Corners, Circular, Polygon, Ring, Dimples, Grid, Radial and Spiral repeat as Modo's do, with Modo's soft bands. They were drawn one shape to a square metre.
 - **A notice for settings that need a switch:** some Enhance: Modo settings do nothing until another is set, and Modo's form does not say so (Cellular's Octaves, Frequency and Increment need Fractalize on; a texture's noise Seed, Octaves, Scale and Detail need its Magnitude). A render that changes one while its switch is off now names it in its notices. All of them are listed in [Procedural settings that need a switch](PROCEDURAL_SWITCHES.md).
 - **Enhance: Modo Rounded Tile** renders: it was black in every engine. Its **Distrib**, and Diamond Deck's, fade the tiles to the Back colour as in Modo.
-- **More Enhance: Modo textures match or come close to Modo's own pictures**: Caustic, Crackle, Wires, ArtDeco, Electric, Pebbles, Marble Vein, Dented, Peened, DinoSkin, Disease, Monster, Planet, Terra, Windows (black before), Rings, Nurnies, Geometric Cubic and Iris, the Panels (eight times too large before) and Tiles Spots (white before), TarTan, Diamond Deck, Bricks, Paving, Basket, Cubes, TriHexes, Lattice, Fish Scales, Shingles and Parquet. Frequency, Increment, Max Freq, Latitude and Peel Width now change them as in Modo, where they did nothing.
+- **More Enhance: Modo textures match or come close to Modo's own pictures**: Caustic, Crackle, Wires, ArtDeco, Electric, Pebbles, Marble Vein, Dented, Peened, DinoSkin, Disease, Monster, Planet, Terra, Windows (black before), Rings, Nurnies, Geometric Cubic and Iris, the Panels (eight times too large before) and Tiles Spots (white before), TarTan, Diamond Deck, Bricks, Paving, Basket, Cubes, TriHexes, Lattice, Fish Scales, Shingles and Parquet. Frequency, Increment, Max Freq, Latitude and Peel Width now change them as in Modo, where they did nothing. **Leather** is Modo's overlapping soft lines, and follows its Magnitude and Octaves.
 
   ![Fifteen Enhance: Modo textures: Modo (left of each pair) beside the plugin (right)](images/parameter-soak/procedurals-against-modo.jpg)
 
 - **EasyGrad** reads what is beneath it as Modo does, so a colour beneath lands on the same part of its gradient. **RegionalHSV** gives a region the same colour in every engine.
 - **The Weight Map Texture with Color on** shows the map's colours, as Modo does.
-- **Wireframe** lines are as wide as Modo's in every engine, soften by their **Transition Width** in MoonRay and XPU2 too, and XPU2 no longer draws a line across each quad.
+- **Wireframe** lines are as wide as Modo's in every engine, soften inward over their **Transition Width** as Modo's do, follow their **Bias** and **Gain**, and XPU2 no longer draws a line across each quad.
 - **13 Enhance: Modo textures** that rendered black or wrong (Leather, Frog Skin, Scratches, Scruffed, Diamond Deck, Counter, Water Surf, Space...) now look as Modo draws them.
 - **Solid procedural textures on a floor at height 0** are no longer grainy in MoonRay. A surface lying exactly on one of a pattern's whole planes flickered from side to side of it in MoonRay alone; XPU2 and MoonLightIPR drew it clean.
 
@@ -30,6 +30,7 @@
 
 ## MoonRay
 
+- **8-bit textures are read by the sRGB curve**, as Modo reads them, in MoonRay and XPU2. MoonRay used a 2.2 power, which made the darkest tones of a JPEG or 8-bit PNG a little darker (9% at 60 of 255) and moved the colours of a gradient laid over one. A Source Override, on by default.
 - **The Camera Background shows in MoonRay** (Render Settings > Camera Background, a colour or an image). MoonRay rendered it black where XPU2 and MoonLightIPR showed it. A Source Override, on by default.
 - **Cookie filters and IES lights** no longer turn the lit area black in MoonRay's vector and XPU modes. A Source Override, on by default.
 - **Thin glass shadows** work on Shader Tree materials too.
@@ -46,6 +47,7 @@
 
 ## MoonLightIPR
 
+- A **Modo Mesh Light** lights at its full strength; it lit at a few percent.
 - A **MoonRay Rect Light's Spread** narrows its light as in MoonRay.
 - Follows a **MoonRay camera's** Inside Out, Zenith Mode, pixel aspect, clipping planes and a DomeMaster3D camera's stereo eye.
 - Follows **each lobe switch of a MoonRay light** (Visible Diffuse, Glossy, Mirror Reflection and Transmission), and a mirror's reflection of a light follows its Visible Mirror Reflection.
@@ -59,6 +61,7 @@
 - The **Normal Map** node has a **Linear** switch, on by default: it reads its image as linear data whatever the image node says (normal maps left sRGB darkened surfaces).
 - **Displacement Tessellation: Follow Modo** takes Modo's own displaced meshes; Uniform and Fixed dicing give MoonRay the plain mesh and its displacement.
 - A light that is disabled or deleted from a **Light Link** renders without it, as in Modo, and is named in the render's notices, in all three engines.
+- An object **linked to the environment** is lit by a MoonRay EnvLight that replaces Modo's environment, in MoonRay and XPU2 as in MoonLightIPR; it was left unlit.
 - **Object ID** output keeps each pixel's closest sample, so its IDs match the Cryptomatte manifest.
 - **Curves and hair from line meshes** render with Surface: Modo evaluated geometry.
 - A material's **Smoothing Angle** change is picked up by the geometry cache.
