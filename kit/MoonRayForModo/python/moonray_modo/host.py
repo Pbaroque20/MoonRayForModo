@@ -255,6 +255,16 @@ def command_running():
         return False
 
 
+def without_cache_fur(found):
+    """The render cache's strands of an item whose fur the kit grows itself, let go: the cache can give an item's fur too
+    (Modo's own fibres cut into straight pieces, each as wide at its tip as at its root), and with both the fur was there
+    twice (the geometry soak's 0.35 m fur, round 54: a solid block in MoonLightIPR, too dark in MoonRay and XPU2). The
+    grown fur is the one that tapers as Modo's does."""
+    grown = {str(entry.get('source_item') or '') for entry in found if '|fur|' in str(entry.get('identity', ''))}
+    return [entry for entry in found if not (entry.get('kind') == 'curves' and '|extra|' in str(entry.get('identity', ''))
+                                             and str(entry.get('source_item') or '') in grown)]
+
+
 def evaluated_extras(found, scene, warnings):
     """Read with Modo's evaluated geometry, the extra geometry its render cache gave (and fur), with the curves and loose
     points of line meshes it does not give: a mesh of LINE or curve polygons with its object overrides' Curves on, hair
@@ -262,6 +272,7 @@ def evaluated_extras(found, scene, warnings):
     2026-12-01: its curve and hair cells rendered empty). Entries of an item the render cache gave are kept as it gave them."""
     from .extra_geometry import collect as collect_extra
     from . import properties
+    found = without_cache_fur(found)
     given = {str(entry.get('source_item') or str(entry.get('identity', '')).split('|')[0]) for entry in found}
     try:
         more = collect_extra(scene, warnings, properties.scene_settings().get('production', {}))
