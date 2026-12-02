@@ -2840,6 +2840,12 @@ extern "C" __global__ void __raygen__moonlightipr() {
     bool bounces = true;
     bool sharp = true;          // the ray left a mirror-like event, which light sampling cannot find
     unsigned mirrorDepth = 0;   // smooth glass crossings so far (params.mirrorOutsideTotal)
+    // A smooth crossing past the bounce limits, followed only to find light: MoonRay still draws its lobes' samples for
+    // direct lighting where it may not bounce on, and lights them by what their shadow rays meet (PathIntegrator, "we
+    // still want to draw samples according to all lobes"). The step ends at whatever surface it meets; the sky or a
+    // light it reaches lights it (the render settings soak at Total or Mirror bounces 0: a glass tile showed the sky in
+    // MoonRay and XPU2, dark here).
+    bool lightOnly = false;
     bool clampFound = false;    // whether light found along the ray is subject to the sample clamp
     // Light that scatters beneath a surface: the next ray only looks for where it comes out,
     // within reach of where it went in, and that point is then shaded as plain diffuse.
@@ -3247,6 +3253,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             }
         }
 
+        if (lightOnly) break;   // the step to find light met a surface: its light is shadowed
         const unsigned cameFrom = fromSet;     // the light set of the surface the ray left (a matte catcher's, below)
         fromSet = reinterpret_cast<const DeviceInstance*>(params.instances)[hit.instance].lightSet;
         if ((hit.flags & MATERIAL_SHADOW_CATCHER) && !emerged) {
@@ -3525,9 +3532,12 @@ extern "C" __global__ void __raygen__moonlightipr() {
         // The light that enters a transmissive surface goes through it rather than scattering.
         seedPhase(seed, QMC_BSDF, 0, 8);
         const bool smoothThrough = surface.thin || surface.transmissionAlpha <= 0.0f;
-        const float through = (smoothThrough ? mirrorBounces : mayBounce) ? transmitted(surface, wo) : 0.0f;
+        // Past the limits a smooth crossing is still followed one step, to find light alone (lightOnly).
+        const bool lookOnly = smoothThrough && !surface.thin && !mirrorBounces && !(camera && params.aovPass == PASS_DIFFUSE);
+        const float through = ((smoothThrough ? mirrorBounces : mayBounce) || lookOnly) ? transmitted(surface, wo) : 0.0f;
         const float u1 = rnd(seed), u2 = rnd(seed);
         if (rnd(seed) < through) {
+            if (lookOnly) lightOnly = true;
             if (camera && params.aovPass == PASS_DIFFUSE) break;
             if (smoothThrough) ++mirrorDepth;
             if (params.roughnessClamp > 0.0f)
