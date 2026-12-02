@@ -1375,7 +1375,8 @@ MP_HEAVY float mp_tiles_second(int pattern, float x, float y, int seed, MP_Setti
         float xs = x + s.v[1] * MP_FLOOR(y);
         float dx = xs - (float)tile.a - 0.5f;
         float dy = y - (float)tile.b - 0.5f;
-        t = mp_tile_face(MP_MAX(0.0f, s.v[4]) - MP_SQRT(dx * dx + dy * dy), 0.0f, s.v[3], mp_random(tile.a, tile.b, 0, seed), s.v[2]);
+        // Radius is a share of the square, across (Modo's pictures, 2026-12-02: 0.9 leaves a little black between).
+        t = mp_tile_face(0.5f * MP_MAX(0.0f, s.v[4]) - MP_SQRT(dx * dx + dy * dy), 0.0f, s.v[3], mp_random(tile.a, tile.b, 0, seed), s.v[2]);
     } else if (pattern == 183) {
         // Stamped: seed, stagger, distribution, grout, bevel, stamps, stamp type. Tiles pressed with a few marks:
         // straight bars, curves or capsules.
