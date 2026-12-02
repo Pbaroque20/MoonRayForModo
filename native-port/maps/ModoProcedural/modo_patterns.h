@@ -1311,6 +1311,8 @@ MP_HEAVY float mp_tiles_second(int pattern, float x, float y, int seed, MP_Setti
         // Paving: seed, jitter, distribution, grout, bevel, paving shape, paving style. Squares, hexagons,
         // octagons, triangles or wedges laid straight; or crazy paving's uneven stones, ornate octagons, or uneven
         // rows.
+        // Modo's pavers are square on the wall: two repeats across to one up at its default 24 by 12 (its pictures).
+        x = x * 0.5f;
         int shape = (int)s.v[5];
         int style = (int)s.v[6];
         MP_Tile tile = mp_rows(x, y, 1.0f, 1.0f, 0.0f, 0.0f);
