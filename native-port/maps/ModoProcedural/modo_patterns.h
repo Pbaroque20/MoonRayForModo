@@ -1737,10 +1737,11 @@ MP_HEAVY float mp_enhance_skins(int pattern, int type, float x, float y, float z
         float n = 1.0f - MP_ABS(mp_fbm(type, fx + push, fy - push, fz, seed, octaves, 2.0f, h, 0));
         t = mp_levels(mp_clip(n * n * (1.0f + 0.3f * s.v[18]), s.v[2]), s.v[3]);
     } else if (pattern == 242) {
-        // DinoSkin: seed, dispersion, clip, levels. Rounded scales.
-        float e = mp_worley(fx, fy, fz, seed, mp_clamp01(s.v[1]), 4);
-        float bump = 0.7f + 0.3f * mp_unit(s.v[18] * mp_fbm(type, fx * 4.0f, fy * 4.0f, fz * 4.0f, seed + 1, octaves, 2.0f, h, 0));
-        t = mp_levels(mp_clip(mp_smooth(e * 3.0f) * bump, s.v[2]), s.v[3]);
+        // DinoSkin: seed, dispersion, clip, levels. Rounded scales: Modo's are dim soft round spots on black, about
+        // a metre apart (its picture, 2026-12-02: 0.5 (1 - d / 0.56)); Clip and Levels act from their defaults on.
+        float d = mp_worley(x, y, z, seed, 0.8f * mp_clamp01(s.v[1]), 0);
+        float spot = 0.5f * MP_MAX(0.0f, 1.0f - d / 0.56f);
+        t = mp_levels(mp_clip(spot, s.v[2] - 0.5f), s.v[3]);
     } else if (pattern == 243) {
         // Disease: seed, octaves, frequency, increment. Modo's (its pictures, 2026-12-02): a mid grey of low
         // contrast in soft blotches about a metre across, with fine light worm-like marks where the noise allows
