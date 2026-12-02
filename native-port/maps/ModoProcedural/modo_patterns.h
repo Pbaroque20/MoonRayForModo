@@ -620,10 +620,21 @@ MP_HEAVY float mp_enhance_organic(int pattern, int type, float x, float y, float
         n = n + s.v[4] * 0.2f * mp_basis(type, x * sc * 4.0f, y * sc * 4.0f, bz * 4.0f, bseed + 9);
         t = mp_range(1.0f - mp_clamp01(MP_ABS(n) / MP_MAX(0.005f, s.v[1] * 0.25f)), s.v[8], s.v[9]);
     } else if (pattern == 133) {
-        // Caustic: seed, octaves, frequency, increment, lower, upper. Bright light gathered into a net.
-        float wx = 0.545f * mp_fbm_modo(type, x, y, z, seed + 1, s.v[1], s.v[2], s.v[3], 0) * 0.4f;
-        float e = mp_worley(x * 2.0f + wx, y * 2.0f - wx, z * 2.0f + wx, seed, 1.0f, 4);
-        t = mp_range(MP_POW(1.0f - mp_clamp01(e * 3.0f), 4.0f), s.v[4], s.v[5]);
+        // Caustic: seed, octaves, frequency, increment, lower, upper. Bright light gathered along where the noise
+        // crosses its middle, each octave's glow added as Modo's fractal noise adds its octaves (fitted to Modo's
+        // pictures: the glow exp(-6.2 |n|), at 0.9 of the noise's size).
+        float sum = 0.0f, amplitude = 1.0f, f = 0.9f;
+        float more = MP_MAX(0.0f, MP_MIN(12.0f, s.v[1]));
+        int whole = (int)MP_FLOOR(more);
+        float part = more - (float)whole;
+        for (int k = 0; k <= whole + 1; k++) {
+            float share = k <= whole ? 1.0f : part;
+            if (share <= 0.0f || amplitude == 0.0f) break;
+            sum = sum + share * amplitude * MP_EXP(-6.2f * MP_ABS(mp_basis(type, x * f, y * f, z * f, seed)));
+            amplitude = amplitude * s.v[3];
+            f = f * s.v[2];
+        }
+        t = mp_range(mp_clamp01(sum), s.v[4], s.v[5]);
     } else if (pattern == 134 || pattern == 135 || pattern == 137) {
         // Cellular: seed, octaves, frequency, increment, fractalize, lower, upper, regions. Cheesy: seed, octaves,
         // frequency, increment, lower, upper, regions. Crackle: as Cellular. type is the Cell Order.
