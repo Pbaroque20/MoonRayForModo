@@ -1893,15 +1893,20 @@ MP_HEAVY float mp_enhance_space(int pattern, int type, float x, float y, float z
         float n = 1.0f - MP_ABS(mp_fbm(type, x, y, z, seed, octaves, s.v[2], s.v[3], 0));
         t = n * n;
     } else if (pattern == 273) {
-        // Windows: seed, horizontal min and max, vertical min and max, windows on, smooth. A building's windows,
-        // a window a unit, some lit.
-        float cx = MP_FLOOR(x);
-        float cy = MP_FLOOR(y);
-        float u = x - cx;
-        float v = y - cy;
+        // Windows: seed, horizontal min and max, vertical min and max, windows on, smooth. A building's windows as
+        // Modo draws them (its pictures, 2026-12-02): 10.67 to the unit each way, a frame 0.12 wide and the H Max
+        // and V Max more (H Min and V Min change nothing in Modo), lit ones white and the rest black; Windows On 0.6
+        // lights 60% of them, 0.3 only 5%.
+        float gx = x * 10.667f, gy = y * 10.667f;
+        float cx = MP_FLOOR(gx);
+        float cy = MP_FLOOR(gy);
+        float u = gx - cx;
+        float v = gy - cy;
         float soft = MP_MAX(0.0f, s.v[6]) * 0.05f;
-        float pane = mp_step(u, s.v[1], soft) * (1.0f - mp_step(u, s.v[2], soft)) * mp_step(v, s.v[3], soft) * (1.0f - mp_step(v, s.v[4], soft));
-        t = pane * (mp_random((int)cx, (int)cy, 0, seed) < mp_clamp01(s.v[5]) ? 1.0f : 0.2f);
+        float pane = mp_step(u, 0.06f, soft) * (1.0f - mp_step(u, 0.94f - MP_MAX(0.0f, s.v[2]), soft)) *
+                     mp_step(v, 0.06f, soft) * (1.0f - mp_step(v, 0.94f - MP_MAX(0.0f, s.v[4]), soft));
+        float lit = mp_clamp01(1.84f * (s.v[5] - 0.274f));
+        t = pane * (mp_random((int)cx, (int)cy, 0, seed) < lit ? 1.0f : 0.0f);
     }
     return mp_range(t, s.v[14], s.v[15]);
 }
