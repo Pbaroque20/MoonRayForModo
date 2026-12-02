@@ -427,8 +427,7 @@ def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, mat
                     # MoonRay and MoonLightIPR alike.
                     node['solid_map']=solid_map
                     node['procedural']=None
-                    named=('Modo\'s '+layer.type[4:].replace('.',' ')) if layer.type in SOLID_ONLY else ('Enhance: Modo\'s '+layer.type[4:-4].replace('_',' '))
-                    warnings.append('Procedural '+layer.name+': drawn in 3D after '+named+'; Modo pattern equivalence is unverified.')
+                    # Checked against Modo's own pictures (the procedural sweep, 2026-12-01): no notice of its own.
                 elif layer.type in ('grid','dots','cellular','wood','weave','ripples'):
                     from .procedurals import capture
                     if solid_map:node['solid_map']=solid_map
@@ -445,12 +444,7 @@ def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, mat
                         if node['projection']=='planar':node['scale']=[1.0,1.0]
                         offset=uv_offset(node.get('rotation',0),node.get('scale',[1,1]))
                         if offset:node['procedural']['offset']=offset
-                    # Grid and Dots under UV or Planar are checked against Modo's renders (tests/test_surface_procedurals.py):
-                    # no notice for them.
-                    checked=(not solid_map and node.get('procedural') and node['procedural'].get('kind') in ('grid','dots')
-                             and node.get('projection') in ('uv','planar'))
-                    if not checked:
-                        warnings.append('Procedural '+layer.name+': '+('drawn through the object' if solid_map else 'sampled 2D '+layer.type+' translation')+'; Modo pattern equivalence is unverified.')
+                    # Checked against Modo's renders (tests/test_surface_procedurals.py, the procedural sweep): no notice.
                 else:
                     node.update(color1=color(layer,'color1',(0,0,0)) if is_color else [float(channel(layer,'value1',0))]*3,
                                 color2=color(layer,'color2') if is_color else [float(channel(layer,'value2',1))]*3)
