@@ -134,6 +134,8 @@ struct Material {
     // much as its light samples are not shadowed. A matte shows no colour and holds the shadows in its alpha.
     float shadowCatcher = -1.0f;
     bool shadowMatte = false;
+    // MoonRay's DwaTwoSidedMaterial: the material (an index among the scene's) the back of a face takes, or -1.
+    int backMaterial = -1;
     // MoonRay's glitter (DwaBaseMaterial's show_glitter, its metallic flakes), with MoonRay's attributes: the amount
     // (glitter), the space (4 object, 5 reference: the mesh's own points as its rest), the seed, the flakes' orientation
     // randomness, density, jitter and level-of-detail quality, whether a reference space's stretch is compensated, whether

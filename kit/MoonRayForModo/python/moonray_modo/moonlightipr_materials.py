@@ -62,6 +62,9 @@ MATERIAL_SHADOW_CATCHER, MATERIAL_CATCHER_MATTE = 1 << 18, 1 << 19
 # MoonRay's glitter (DwaBaseMaterial's metallic flakes, glitter_surface): the material's record is followed by its
 # numbers (form 'c'). The session's kernels for it are iridescence's (FEATURE_IRIDESCENCE, "special paint lobes").
 MATERIAL_GLITTER = 1 << 20
+# MoonRay's DwaTwoSidedMaterial (moonlightipr_layered.two_sided): the back of a face takes another of the scene's
+# materials, whose index follows the record (form 'h').
+MATERIAL_TWO_SIDED = 1 << 21
 TOON_STEPS = 256
 
 
@@ -1894,6 +1897,9 @@ class Compiler:
         flakes = source.get('_glitter') if not source.get('_hair') and not fog and not catcher else None
         if flakes:
             flags |= MATERIAL_GLITTER
+        back = material.get('_back_index') if not source.get('_hair') and not fog else None
+        if back is not None:
+            flags |= MATERIAL_TWO_SIDED
         record = struct.pack('<46f4I', *values, flags | (MATERIAL_HAIR if source.get('_hair') else 0) | (MATERIAL_VOLUME if fog else 0), start, len(self.layers) - start,
                              UV_SLOTS if tangent_slot is None else tangent_slot)
         if toon:
@@ -1957,4 +1963,6 @@ class Compiler:
                 raise ValueError('Material %s has a glitter that cannot be read' % name)
             switches = (1 if flakes['compensate'] else 0) | (2 if flakes['approximate'] else 0) | (4 if flakes['additive'] else 0)
             record += struct.pack('<iII20f', max(0, min(int(flakes['seed']), 2 ** 31 - 1)), int(flakes['space']), switches, *numbers)
+        if back is not None:
+            record += struct.pack('<I', int(back))
         return record

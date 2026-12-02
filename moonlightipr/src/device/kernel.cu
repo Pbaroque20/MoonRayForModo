@@ -4542,11 +4542,25 @@ ML_INLINE void absent(const DeviceMaterial& material, const DeviceMesh& mesh, un
                          optixGetPayload_0() ^ params.sample);
     if (rnd(state) < 1.0f - kept) optixIgnoreIntersection();
 }
+// MoonRay's DwaTwoSidedMaterial (MATERIAL_TWO_SIDED): a ray that meets the back of a triangle (its winding's normal
+// facing away from the ray's origin) takes the material's back material, as MoonRay's two-sided material picks by
+// State::isEntering. One lookup before the material is read: the shading after it is the same code for either side.
+ML_INLINE unsigned sidedMaterial(unsigned index, const DeviceMesh& mesh, unsigned primitive) {
+    const DeviceMaterial& material = reinterpret_cast<const DeviceMaterial*>(params.materials)[index];
+    if (!(material.flags & MATERIAL_TWO_SIDED)) return index;
+    const uint3 triangle = reinterpret_cast<const uint3*>(mesh.indices)[primitive];
+    const float3* positions = reinterpret_cast<const float3*>(mesh.positions);
+    const float3 ng = optixTransformNormalFromObjectToWorldSpace(cross(positions[triangle.y] - positions[triangle.x],
+                                                                       positions[triangle.z] - positions[triangle.x]));
+    return dot(ng, optixGetWorldRayDirection()) > 0.0f ? material.backMaterial : index;
+}
+
 extern "C" __global__ void __anyhit__presence() {
     const DeviceInstance& instance = reinterpret_cast<const DeviceInstance*>(params.instances)[optixGetInstanceId()];
     const DeviceMesh& mesh = reinterpret_cast<const DeviceMesh*>(params.meshes)[instance.mesh];
     const unsigned primitive = optixGetPrimitiveIndex();
-    const unsigned materialIndex = mesh.materialIds ? reinterpret_cast<const unsigned*>(mesh.materialIds)[primitive] : instance.material;
+    const unsigned materialIndex = sidedMaterial(mesh.materialIds ? reinterpret_cast<const unsigned*>(mesh.materialIds)[primitive] : instance.material,
+                                                 mesh, primitive);
     const DeviceMaterial& material = reinterpret_cast<const DeviceMaterial*>(params.materials)[materialIndex];
     if (material.flags & MATERIAL_VOLUME) {
         // A fog with a grid has no edge to meet: every ray works out for itself where it runs through the grid's cube.
@@ -4780,7 +4794,8 @@ extern "C" __global__ void __closesthit__radiance() {
     hit->valid = 1;
     hit->curve = 0;
 
-    const unsigned materialIndex = mesh.materialIds ? reinterpret_cast<const unsigned*>(mesh.materialIds)[primitive] : instance.material;
+    const unsigned materialIndex = sidedMaterial(mesh.materialIds ? reinterpret_cast<const unsigned*>(mesh.materialIds)[primitive] : instance.material,
+                                                 mesh, primitive);
     const DeviceMaterial& material = reinterpret_cast<const DeviceMaterial*>(params.materials)[materialIndex];
     // A toon's way up to the smooth surface: the point moved up to the tangent planes at the triangle's corners,
     // weighted as the point is (Hanika, "Hacking the Shadow Terminator", 2021).

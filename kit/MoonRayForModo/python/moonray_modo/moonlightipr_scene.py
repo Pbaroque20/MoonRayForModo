@@ -1533,7 +1533,8 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     # (moonlightipr_volumes.switches).
     # Form 'g': a MoonRay camera item's clipping planes and a DomeMaster3D camera's eye, and the frame's noise
     # (camera_clip, dome_eye, frame_noise).
-    parts = [b'MLSg',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
+    # Form 'h': a material may have a back material, MoonRay's DwaTwoSidedMaterial (moonlightipr_layered.two_sided).
+    parts = [b'MLSh',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
                                   | (SCENE_WORKING_SPACE if working else 0) | (SCENE_MOTION if motion else 0)
                                   # See-through surfaces cast whole shadows unless the scene asks for lighter ones, as in MoonRay.
                                   | (SCENE_PRESENCE_SHADOWS if settings.get('enable_presence_shadows') else 0)
@@ -1621,7 +1622,12 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     for _, tag, fog in fogs:
         materials[tag] = fog
     materials = solid_regions(scene.get('meshes', []), materials)
+    # MoonRay's DwaTwoSidedMaterial: its back material a material of its own, which the kernel gives the back of a face.
+    from .moonlightipr_layered import two_sided
+    backs = two_sided(materials)
     material_index = {tag: index for index, tag in enumerate(sorted(materials))}
+    for tag, back in backs.items():
+        materials[tag] = dict(materials[tag], _back_index=material_index[back])
     # A Render's images at their full size, realtime's no larger than MAX_TEXTURE_SIDE (moonlightipr_materials).
     from .moonlightipr_materials import MAX_TEXTURE_SIDE
     # The Texture Manager's sizes (moonlightipr_textures): an image's own, or the scene's default, past the cap.

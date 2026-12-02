@@ -89,11 +89,45 @@ class Switch(unittest.TestCase):
         self.assertEqual([round(c, 5) for c in surface['color']], [round(c, 5) for c in plain(BLUE)['color']])
         self.assertEqual(source['node_graph']['root'], 'b')
 
-    def test_two_sided_front_for_now(self):
+    def test_two_sided_front_is_the_material(self):
         g = graph('DwaTwoSidedMaterial', {}, {'front_material': 'r', 'back_material': 'b'}, {'r': RED, 'b': BLUE})
         surface, _, notes = made(g)
         self.assertEqual([round(c, 5) for c in surface['color']], [round(c, 5) for c in plain(RED)['color']])
-        self.assertTrue(any('Two-Sided' in n for n in notes))
+        self.assertFalse(any('Two-Sided' in n for n in notes), notes)
+
+    def test_two_sided_one_side_wired_is_named(self):
+        g = graph('DwaTwoSidedMaterial', {}, {'front_material': 'r'}, {'r': RED})
+        _, _, notes = made(g)
+        self.assertTrue(any('Two-Sided' in n for n in notes), notes)
+
+
+class TwoSided(unittest.TestCase):
+    def test_its_back_is_a_material_of_its_own(self):
+        g = graph('DwaTwoSidedMaterial', {}, {'front_material': 'r', 'back_material': 'b'}, {'r': RED, 'b': BLUE})
+        materials = {'': {'color': [.5] * 3}, 'two': {'shader': 'DwaBaseMaterial', 'native_shader': 'DwaTwoSidedMaterial', 'node_graph': g}}
+        backs = layered.two_sided(materials)
+        self.assertEqual(backs, {'two': 'two' + layered.BACK})
+        back = materials['two' + layered.BACK]
+        self.assertEqual(back['node_graph']['root'], 'b')
+        self.assertEqual(back['native_shader'], 'DwaBaseMaterial')
+
+    def test_the_record_says_so(self):
+        import struct
+        g = graph('DwaTwoSidedMaterial', {}, {'front_material': 'r', 'back_material': 'b'}, {'r': RED, 'b': BLUE})
+        compiler = mm.Compiler()
+        material = {'color': [.5] * 3, 'shader': 'DwaBaseMaterial', 'native_shader': 'DwaTwoSidedMaterial', 'node_graph': g, '_back_index': 3}
+        record = compiler.material(material, 'two')
+        flags = struct.unpack_from('<I', record, 46 * 4)[0]
+        self.assertTrue(flags & mm.MATERIAL_TWO_SIDED)
+        self.assertEqual(struct.unpack_from('<I', record, len(record) - 4)[0], 3)
+
+    def test_the_kernel_picks_the_back(self):
+        kernel = (ROOT / 'moonlightipr/src/device/kernel.cu').read_text(encoding='utf-8')
+        self.assertIn('ML_INLINE unsigned sidedMaterial(', kernel)
+        self.assertEqual(kernel.count('sidedMaterial(mesh.materialIds'), 2)
+        loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
+        self.assertIn('material.backMaterial = int(in.value<uint32_t>());', loader)
+        self.assertIn('if (mark != 0x68534c4d)', loader)
 
 
 class Scene(unittest.TestCase):

@@ -72,6 +72,8 @@ const unsigned MATERIAL_THIN = 1, MATERIAL_COAT_DIMS = 2, MATERIAL_HAS_PRESENCE 
                // alone, unlit; seen by the camera, (1 - strength) of its emission and the rest as much as its light samples
                // are not shadowed (DeviceMaterial::catcher the strength). As a matte, no colour, and the shadows in alpha.
                MATERIAL_SHADOW_CATCHER = 1u << 18, MATERIAL_CATCHER_MATTE = 1u << 19,
+               // MoonRay's DwaTwoSidedMaterial: the back of a face is DeviceMaterial::backMaterial (form 'h').
+               MATERIAL_TWO_SIDED = 1u << 21,
                MATERIAL_MATTE = 1u << 30;
 // What MoonRay's glitter adds is known to FEATURE_IRIDESCENCE's kernels alone (and to the host): a constant here is a
 // global of every kernel's, and the others are left as they were.
@@ -187,6 +189,7 @@ struct DeviceMaterial {
     unsigned iridescence;       // with MATERIAL_IRIDESCENT, this material's entry in LaunchParams::iridescences (the low
                                 // 16 bits); with MATERIAL_GLITTER, the slot there of its DeviceGlitter (the high 16 bits)
     float catcher;              // with MATERIAL_SHADOW_CATCHER, its strength, 0 to 1
+    unsigned backMaterial;      // with MATERIAL_TWO_SIDED, the material the back of a face takes
 };
 
 // A fog: how much light it stops in a unit of distance, how much of what it stops is scattered on rather than

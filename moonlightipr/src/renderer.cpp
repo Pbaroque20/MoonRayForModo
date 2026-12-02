@@ -264,6 +264,11 @@ DeviceMaterial toDevice(const Material& m) {
         d.flags |= MATERIAL_SHADOW_CATCHER | (m.shadowMatte ? MATERIAL_CATCHER_MATTE : 0u);
         d.catcher = std::clamp(m.shadowCatcher, 0.0f, 1.0f);
     }
+    // MoonRay's DwaTwoSidedMaterial (MATERIAL_TWO_SIDED); a fog and a hair have no back.
+    if (m.backMaterial >= 0 && !m.volume && !m.hair) {
+        d.flags |= MATERIAL_TWO_SIDED;
+        d.backMaterial = unsigned(m.backMaterial);
+    }
     d.layerStart = m.layerStart;
     d.layerCount = m.layerCount;
     return d;

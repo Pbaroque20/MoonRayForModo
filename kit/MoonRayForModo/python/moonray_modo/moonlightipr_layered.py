@@ -1,7 +1,7 @@
 """MoonRay's combining materials in MoonLightIPR: DwaLayerMaterial, DwaMixMaterial and DwaSwitchMaterial as one surface,
 as MoonRay itself makes them (moonshine dwabase Blending.cc): the materials they combine are blended setting by setting
 (blendParameters, a lerp by the mask or mix, colours in the Blend Color Space), then shaded as one material. A Switch is
-the material it chooses. DwaTwoSidedMaterial is its front material (its back needs the kernel to tell the faces apart).
+the material it chooses. DwaTwoSidedMaterial is its front material here, its back a material of its own (two_sided) that the kernel gives the back of each face (MATERIAL_TWO_SIDED).
 
 Only what is set on the nodes is blended: a texture wired into the mask or mix is read at the value the node holds, and
 a texture wired into one of the materials shows on the material that weighs most (the graph is re-rooted there). Each is
@@ -94,8 +94,9 @@ def leaves(graph, identity, source, note, weight=1.0, depth=0, space=None):
             note('a Switch material choosing an input with nothing wired in')
             return [], space
         parts = [(chosen, 1.0)]
-    else:  # DwaTwoSidedMaterial
-        note('a Two-Sided material, shown with its front material on both sides')
+    else:  # DwaTwoSidedMaterial: its front here; its back a material of its own (two_sided), read by the kernel.
+        if not inputs.get('front_material') or not inputs.get('back_material'):
+            note('a Two-Sided material with one side wired, shown with it on both sides')
         parts = [(inputs.get('front_material') or inputs.get('back_material'), 1.0)]
     found = []
     for child, share in parts:
@@ -151,6 +152,35 @@ def blend(surfaces, space=0):
     for key in blended:
         result[key] = current[key]
     return result
+
+
+BACK = 'back'
+
+
+def two_sided(materials):
+    """Each material that is a DwaTwoSidedMaterial with both sides wired: a material of its own added for its back (its
+    tag and BACK), the graph re-rooted at the back material. Returns {front tag: back tag}; materials is changed."""
+    found = {}
+    for tag, material in list(materials.items()):
+        stack = material.get('material_stack')
+        source = stack[-1] if stack else material
+        graph = source.get('node_graph') or {}
+        try:
+            root = graph['nodes'][graph['root']]
+        except (KeyError, TypeError):
+            continue
+        inputs = root.get('inputs') or {}
+        if root.get('type') != 'DwaTwoSidedMaterial' or not inputs.get('front_material') or not inputs.get('back_material'):
+            continue
+        back = inputs['back_material']
+        if back not in graph['nodes']:
+            continue
+        rerooted = dict(source, node_graph=dict(graph, root=back), native_shader=graph['nodes'][back].get('type'),
+                        native_parameters=dict(graph['nodes'][back].get('parameters') or {}))
+        rerooted.pop('material_stack', None)
+        materials[tag + BACK] = rerooted
+        found[tag] = tag + BACK
+    return found
 
 
 def surface(source, note, native_surface):
