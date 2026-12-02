@@ -579,6 +579,27 @@ MP_HEAVY float mp_worley(float x, float y, float z, int seed, float jitter, int 
     return mp_random(nx, ny, nz, seed + 5);
 }
 
+// Cells measured square (the largest of the three distances): their edges run straight and at 45 degrees, as Modo's
+// Wires draw them. The nearest point's distance taken from the second's.
+MP_HEAVY float mp_worley_square(float x, float y, float z, int seed, float jitter) {
+    float cx = MP_FLOOR(x), cy = MP_FLOOR(y), cz = MP_FLOOR(z);
+    float d1 = 9.0f, d2 = 9.0f;
+    for (int k = -1; k <= 1; k++) {
+        for (int j = -1; j <= 1; j++) {
+            for (int i = -1; i <= 1; i++) {
+                int a = (int)cx + i, b = (int)cy + j, c = (int)cz + k;
+                float px = (float)a + 0.5f + jitter * (mp_random(a, b, c, seed) - 0.5f);
+                float py = (float)b + 0.5f + jitter * (mp_random(a, b, c, seed + 1) - 0.5f);
+                float pz = (float)c + 0.5f + jitter * (mp_random(a, b, c, seed + 2) - 0.5f);
+                float d = MP_MAX(MP_ABS(x - px), MP_MAX(MP_ABS(y - py), MP_ABS(z - pz)));
+                if (d < d1) { d2 = d1; d1 = d; }
+                else if (d < d2) d2 = d;
+            }
+        }
+    }
+    return d2 - d1;
+}
+
 // Cells over several frequencies, each lacunarity times finer and lacunarity to the -h weaker.
 MP_HEAVY float mp_worley_fractal(float x, float y, float z, int seed, float jitter, int what, float octaves, float lacunarity, float h) {
     float sum = 0.0f, weight = 0.0f, frequency = 1.0f;
@@ -720,7 +741,25 @@ MP_HEAVY float mp_enhance_organic(int pattern, int type, float x, float y, float
         float grout = MP_MAX(0.0f, s.v[5]) * 0.5f;
         float v = mp_smooth((e - grout) / MP_MAX(0.001f, s.v[6] * 0.5f));
         if (e < grout) v = 0.0f;
-        if (pattern == 150) v = 1.0f - v;
+        if (pattern == 150) {
+            // Wires as Modo draws them: square cells' edges, Grout wide and Bevel soft, octaves added as Modo's
+            // fractal noise adds them (fitted to Modo's pictures).
+            float sum = 0.0f, amplitude = 1.0f, f = 0.6f;
+            float width = 0.44f * MP_MAX(0.0f, s.v[5]), soft = MP_MAX(0.0001f, 0.16f * MP_MAX(0.0f, s.v[6]));
+            float jitter = mp_clamp01(1.2f * s.v[4]);
+            float more = MP_MAX(0.0f, MP_MIN(12.0f, s.v[1]));
+            int whole = (int)MP_FLOOR(more);
+            float part = more - (float)whole;
+            for (int k = 0; k <= whole + 1; k++) {
+                float share = k <= whole ? 1.0f : part;
+                if (share <= 0.0f || amplitude == 0.0f) break;
+                float d = mp_worley_square(x * f, y * f, z * f, seed, jitter);
+                sum = sum + share * amplitude * mp_clamp01((width + soft - d) / (2.0f * soft));
+                amplitude = amplitude * s.v[3];
+                f = f * s.v[2];
+            }
+            v = mp_clamp01(sum);
+        }
         t = mp_range(v, s.v[7], s.v[8]);
     } else if (pattern == 146) {
         // Minky: seed, octaves, frequency, increment, power, lower, upper, regions. A soft pile, cell by cell.
