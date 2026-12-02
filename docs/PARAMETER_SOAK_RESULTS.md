@@ -402,6 +402,30 @@ Modo's command-line version rendered the suite's two frames (54 min); the judge 
 - **Process Bias and Gain:** open. Modo bends each channel by a curve, but a grey's every channel and a colour's
   strongest one differently (a grey 0.58 to 0.31 at Bias 0.25, a red's red channel unchanged): more settings needed.
 
+**Rounds 48 and 48b (414, then 270 failures).** Round 48's MoonLightIPR build was refused by its compiler (fixed:
+133c0d81), so 48b built it again and judged its pictures. MoonLightIPR now passes EasyGrad, RegionalHSV and Wireframe
+against Modo. What was left, and what was done about it (judged in round 49):
+
+- **EasyGrad in MoonRay and XPU2 (186):** the weights were right; the checker beneath was not. MoonRay turns an 8-bit
+  image linear with a power of 2.2, where Modo and MoonLightIPR use the sRGB curve: the checker's 200 and 60 read 0.586
+  and 0.041 against Modo's 0.577 and 0.045, and EasyGrad's gradient, which multiplies a step of its input six and a half
+  times, carried that to 0.07 of colour. Since 0.5.7 keeps 8-bit images 8-bit for MoonRay, every such texture was a
+  little dark in its darkest tones. **New Source Override "8-bit textures by the sRGB curve"**, on by default, in MoonRay
+  and XPU2 (20172887).
+- **Wireframe in XPU2 (63):** the GPU was never given the polygons' corners, so every tile it rendered drew each quad's
+  diagonal, and the CPU's tiles did not: the clean patches moved from frame to frame (99a85402).
+
+  ![The Wireframe cell in frame 2: Modo, MoonRay, XPU2 (diagonals in the GPU's tiles), MoonLightIPR](images/parameter-soak/wireframe-xpu2-diagonals.jpg)
+
+- **Wireframe Transition Width and Bias (4):** Modo's line reaches its Line Width and fades over the outer Transition
+  Width of that (at 0.25 the line is darker than at 0.5); Bias shapes the fade (0.25 lighter), Gain leaves the whole
+  as it was. The engines centred the fade and read neither Bias nor Gain (dc221f27).
+- **A Gradient's input and a Wireframe's Edge Map (2):** free-text channels the suite set to the numbers 0 to 63. Now
+  tried by name, on a second layer shown on frame 2 (36e359fa).
+- **Process Bias and Gain (10):** open. Bias 0.25 fits Schlick's curve on the light grey (0.577 to 0.312) and on a red's
+  weakest channel (0.020 to 0.007, its strongest unchanged), but the dark grey (0.045) goes to 0.026, not 0.016; Gain
+  fits Perlin's on the same two and not on the dark grey either.
+
 ### Rounds 18-22 (2026-12-01)
 
 - **Animation: SHIPPABLE** with XPU2 built with fur on a moving skin (round 21). The same build takes images up to
@@ -442,6 +466,12 @@ side; solid patterns are now laid 1/4096 of a unit off their planes in every eng
 - **Converted roughness 1.3x to 2.5x the form** (roughness 0.6 and 0.95, and the roughness map), MoonRay and XPU2 alike,
   though every attribute of the two materials evaluates the same (roughness 0.9, specular 0.616). Round 19 renders the
   form with one binding at a time made constant to find which MoonRay reads otherwise.
+  **Found (2026-12-02):** the form binds Transmission (to 0 through its layers), and MoonRay decides from a bound
+  input's default (1) to set its transmission up; its coupled reflection and refraction then uses the transmission's
+  refractive index (1.0) beside the reflection's (398, Modo's strong specular), and the highlight dims. Written as a
+  plain 0 the form's cell reads 0.457 where it read 0.253; the converted cell's 0.63 is that and the brighter cells
+  around it in its mirror. Specular, roughness, metallic, the normal map and the subsurface mix change nothing.
+  Which of the two is Modo's look waits on Modo's own render of the frame (round 51) before either path is changed.
 - **MoonLightIPR roughness 0.95** 1.42x MoonRay: open.
 - **Coat roughness 0.4 -> 0.8** 1.8% in every engine: the series now goes to 1.0.
 

@@ -2028,6 +2028,9 @@ ML_INLINE float3 directLight(const Surface& surface, const Lobes& lobes, float3 
         float3 toLight, emitted;
         float lightPdf, reach = 1e16f;
         unsigned lobesHere;
+        // A light no ray off the surface can meet (a Modo Mesh Light's shape, which is no surface: hitLightShape leaves
+        // mesh lights to their objects, and it has none) is found by this sample alone, which then counts whole.
+        bool lightOnly = false;
         if (k < envParts) {
             lobesHere = params.envSplit ? k + 1 : only;
             if (params.envSplit && only && only != lobesHere) continue;
@@ -2052,9 +2055,11 @@ ML_INLINE float3 directLight(const Surface& surface, const Lobes& lobes, float3 
             if (!surface.passes && !surface.smoothToon && dot(ng, toLight) <= 0.0f) continue;
             if (params.lightPick) lightPdf *= lights[i].pick;
             reach = distance * 0.999f;
+            lightOnly = lights[i].type == LIGHT_MESH && (lights[i].pad & LIGHT_ALONE);
         }
         const BsdfEval e = onlyLobes(evalBsdf(surface, lobes, wo, frame.toLocal(toLight)), lobesHere);
-        const float pdf = lobes.specular * e.specularPdf + (1.0f - lobes.specular) * e.diffusePdf;
+        // The surface's own sample's density, which shares the light with this one; none for a light it cannot meet.
+        const float pdf = lightOnly ? 0.0f : lobes.specular * e.specularPdf + (1.0f - lobes.specular) * e.diffusePdf;
         const float3 found = litBy(e, pdf, lightPdf);
         if (maxComponent(found) > 0.0f) {
             const float3 source = k < envParts ? envRadiance(toLight, k ? reflectedEnv() : diffuseEnv())
@@ -2443,9 +2448,11 @@ ML_INLINE float3 fibreLight(const Fibre& fibre, float3 p, float3 ng, float3 weig
         if (!sampleLight(lights[i], p, rnd(seed), rnd(seed), toLamp, distance, lampPdf, emitted)) continue;
         if (params.lightPick) lampPdf *= lights[i].pick;
         const float3 f = fibreEval(fibre, toLamp, pdf);
+        // A light the fibre's own sample cannot meet (a Modo Mesh Light's shape) counts whole (directLight).
+        const float shared = lights[i].type == LIGHT_MESH && (lights[i].pad & LIGHT_ALONE) ? 0.0f : pdf;
         if (maxComponent(f) > 0.0f)
             radiance += clampSample(weight * f * emitted * shadow(offsetOrigin(p, ng, toLamp), toLamp, seed, distance * 0.999f)
-                                    * (powerHeuristic(lampPdf, pdf) / lampPdf), lit);
+                                    * (powerHeuristic(lampPdf, shared) / lampPdf), lit);
     }
     return radiance;
 }
