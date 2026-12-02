@@ -472,8 +472,26 @@ def smoothed_by_material(mesh, material, tag):
         return
     if not _derived('flat-normals', (mesh['normals'], faces), lambda: flat_normals(mesh['vertices'], faces, mesh['normals'])):
         return
-    mesh['normals'] = []
-    mesh['material_smoothing'] = {tag: float(said)}
+    # The render cache gives each face its own corner points, so no two faces share one and smoothing by shared points
+    # found nothing to smooth across (10 and 90 degrees still alike, round 54). The points at one place are taken as one
+    # for the smoothing alone; the mesh keeps its own points, UVs and order, and gets a normal for each corner.
+    smoothed = _derived('angle-normals:%r' % float(said), (mesh['vertices'], faces),
+                        lambda: angle_normals(mesh['vertices'], faces, float(said)))
+    if smoothed is None:
+        return
+    mesh['normals'] = smoothed
+
+
+def angle_normals(vertices, faces, degrees):
+    """A normal for each corner, smoothed across the faces that meet at a place within degrees of each other, as
+    geometry.prepare smooths a mesh by its material's angle, with the points that lie at one place taken as one."""
+    from . import geometry
+    places, joined = {}, []
+    for face in faces:
+        joined.append([places.setdefault(tuple(vertices[i][:3]), len(places)) for i in face])
+    points = [list(place) for place in places]
+    made = geometry.prepare({'vertices': points, 'faces': joined, 'material': 'm', 'material_smoothing': {'m': degrees}})
+    return made.get('normals') or None
 
 
 def _gather(values, faces, indices, face_varying):

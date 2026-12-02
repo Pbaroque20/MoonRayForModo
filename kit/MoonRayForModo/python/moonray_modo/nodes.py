@@ -889,6 +889,10 @@ def emit(material,name,index,lines,library,output="root",validated=True):
                 uv=refs.get('texcoord')
                 if uv is None and authored_texcoord(params):uv=definition('ConstantColorMap',path+'/authored_uv',{'color_value':vector(params['texcoord'],'Rgb')})
                 if uv is None and identity in bumped:uv=definition('ModoTextureMap',path+'/uv',{'mode':'12','uv_name':string(coordinates.attribute(descriptor['coordinate_key']))})
+                if uv is None:
+                    # A Texture Locator projection worked out at each point (native.surface_projections); else baked.
+                    projected=coordinates.per_point_attributes(descriptor)
+                    if projected:uv=definition('ModoProjectionMap',path+'/uv',projected)
                 if uv is None:uv=definition('AttributeMap',path+'/uv',{'primitive_attribute_name':string(coordinates.attribute(descriptor['coordinate_key'])),'primitive_attribute_type':'1','warn_when_unavailable':'true'})
                 address={'periodic':0,'clamp':1,'mirror':2,'constant':3}
                 u,v=params.get('uaddressmode','periodic'),params.get('vaddressmode','periodic')

@@ -154,7 +154,11 @@ def material(value, tile):
     graph['nodes']['rough'] = {'type': 'mix', 'position': [0, 120], 'inputs': {'mix': 'foam'},
                                'parameters': {'bg': [rough] * 3, 'fg': [foam_rough] * 3, 'mix': 0.0}}
     graph['nodes']['surface']['inputs'].update(albedo='colour', roughness='rough')
-    return {'native_shader': 'DwaBaseMaterial', 'native_parameters': {}, 'node_graph': graph, 'node_override': True,
+    # The surface's own settings beside its graph, as every other graph material holds them: MoonLightIPR reads a native
+    # material's settings from there, and with none read the water at its default index of refraction, 1.5 (a sky
+    # reflected twice as bright as in MoonRay: the calm sea 1.24 times as bright, the geometry soak, round 54).
+    return {'native_shader': 'DwaBaseMaterial', 'native_parameters': dict(graph['nodes']['surface']['parameters']),
+            'node_graph': graph, 'node_override': True,
             'color': water, 'roughness': rough}
 
 

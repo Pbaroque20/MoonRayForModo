@@ -314,6 +314,71 @@ def affine(layer):
     return matrix,offset
 
 
+# ModoProjectionMap's numbers for each projection it works out at each point (native-port/maps/ModoProjection).
+PER_POINT = {'planar': 1, 'cylindrical': 2, 'spherical': 3, 'cubic': 4, 'front': 5}
+
+
+def per_point(layer):
+    """The settings of a ModoProjectionMap that works the layer's coordinates out at each point MoonRay shades, as
+    face() and mesh_corners() bake them at the corners: {attribute: value}, numbers and lists. None for a layer laid on
+    by a UV map, or by a projection the map does not work out."""
+    projection = layer.get('projection', 'uv')
+    if projection not in PER_POINT:
+        return None
+    matrix, offset = affine(layer)
+    values = {'projection': PER_POINT[projection], 'axis': {'x': 0, 'y': 1, 'z': 2}.get(str(layer.get('axis', 'z')).lower(), layer.get('axis', 2)),
+              'object_space': bool(layer.get('object_space')),
+              'uv_u': [matrix[0], matrix[1], offset[0]], 'uv_v': [matrix[2], matrix[3], offset[1]],
+              'baked_name': attribute(layer['coordinate_key']) if layer.get('coordinate_key') else ''}
+    values['axis'] = int(values['axis'])
+    if projection == 'front':
+        projector = front_projector()
+        view = projector.view
+        for i in range(3):
+            values['camera%d' % i] = [view[i], view[4 + i], view[8 + i], view[12 + i]]
+        values['lens'] = [projector.focal, projector.film, projector.film_height, 1.0 if projector.ortho else 0.0]
+        values['shift'] = [projector.offset[0], projector.offset[1], projector.ortho_width]
+        return values
+    inv = inverse(layer['locator_matrix'])
+    # transform(p, inv) as rows: each of the locator's coordinates from (x, y, z, 1).
+    rows = [[inv[0 * 4 + i], inv[1 * 4 + i], inv[2 * 4 + i], inv[12 + i]] for i in range(3)]
+    for i, row in enumerate(rows):
+        values['row%d' % i] = row
+    # A normal into the locator's space as the bake's polygon normal turns (its points moved, then crossed): the
+    # linear part's cofactors.
+    a, b, c = [row[:3] for row in rows]
+    cross = lambda x, y: [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]]  # noqa: E731
+    for i, normal in enumerate((cross(b, c), cross(c, a), cross(a, b))):
+        values['normal%d' % i] = normal
+    return values
+
+
+def per_point_attributes(layer):
+    """per_point(layer) as the scene's text writes a ModoProjectionMap's attributes, or None where the coordinates stay
+    baked at the corners: a UV map, a projection the map does not work out, the MoonRay Source Override "Texture Locator
+    projections at each point" off, or a runtime without the map (native.surface_projections)."""
+    from . import native
+    if layer.get('projection', 'uv') not in PER_POINT or not native.surface_projections():
+        return None
+    values = per_point(layer)
+    if values is None:
+        return None
+    from .rdla import number, string, vector
+    written = {}
+    for key, value in values.items():
+        if isinstance(value, bool):
+            written[key] = 'true' if value else 'false'
+        elif isinstance(value, int):
+            written[key] = str(value)
+        elif isinstance(value, str):
+            written[key] = string(value)
+        elif isinstance(value, (list, tuple)):
+            written[key] = vector(value, 'Vec4' if len(value) == 4 else 'Vec3')
+        else:
+            written[key] = number(value)
+    return written
+
+
 def fallback_uvs(faces):
     """A nondegenerate local surface basis for locator-projected meshes without UVs."""
     result=[]

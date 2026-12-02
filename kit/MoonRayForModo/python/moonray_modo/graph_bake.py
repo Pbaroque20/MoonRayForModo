@@ -238,7 +238,7 @@ def folder():
     return root
 
 
-def scene(graph, identity, tile=None, region=None):
+def scene(graph, identity, tile=None, region=None, frame=None):
     """A scene that is nothing but the node, shown on a square that fills an orthographic view.
 
     The square is one unit across with a corner at the origin, so a point's position is also
@@ -246,6 +246,9 @@ def scene(graph, identity, tile=None, region=None):
     turned to run along the square's first axis, which is where its projection puts it. With region, the box the
     material's meshes fill in their own space, maps laid out in the object's space (solid) are baked over it instead:
     the square laid across it (solid_frame), and those maps read in the world, which is the square's object space there.
+    With frame, {'extent': metres, 'depth': metres} (the graph editor's previews, node_previews.frame), the square is
+    extent across and stands depth above the origin, its UVs still one unit: a Modo procedural, which is worked out at
+    each point of space, is seen over a few of its features, off the plane z = 0 where some patterns are flat.
     """
     baked = {'version': 1, 'root': 'bake', 'overrides': [],
              'nodes': {key: {k: copy.deepcopy(v) for k, v in node.items() if k != 'position'} for key, node in feeding(graph, identity).items()}}
@@ -276,6 +279,11 @@ def scene(graph, identity, tile=None, region=None):
     if laid:
         mesh['matrix'], camera['matrix'], camera['ortho_width'], _ = solid_frame(region)
         size = SOLID_RESOLUTION
+    elif frame:
+        extent, depth = float(frame.get('extent', 1.0)), float(frame.get('depth', 0.0))
+        mesh['vertices'] = [[u * extent, v * extent, depth] for u, v in square]
+        camera['matrix'] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, extent / 2, extent / 2, depth + 5 * extent, 1]
+        camera['ortho_width'] = extent
     return {'camera': camera,
             'materials': {'': {'color': [0, 0, 0], 'roughness': 1.0}, 'bake': material},
             'meshes': [mesh], 'lights': [], 'environments': [], 'width': size, 'height': size, 'warnings': []}
@@ -290,30 +298,31 @@ def bake(graph, identity, runtime, tile=None, region=None):
     return target
 
 
-def written(graph, identity, tile=None, size=None, region=None):
+def written(graph, identity, tile=None, size=None, region=None, frame=None):
     """(the EXR's path, the scene's text that makes it), the text None where the EXR is made already: what prepared
     renders in a MoonRay of its own, and what the graph editor's node previews hand to one kept loaded (node_previews).
     size, where given, is the picture's side in pixels."""
     from . import rdla
-    made = scene(graph, identity, tile, region)
+    made = scene(graph, identity, tile, region, frame)
     if size is not None:
         made['width'] = made['height'] = int(size)
     size = made['width']
     # v3 (2026-10-30): previews kept before then made again once, among them flat ones that were kept as made.
+    # A preview's frame goes into its key alone: every other bake keeps the key it had.
     signature = hashlib.sha256(json.dumps(['graph-bake-v3', size, made['materials']['bake']['node_graph'], made['camera'],
-                                           files(graph, identity)], sort_keys=True, default=str).encode()).hexdigest()
+                                           files(graph, identity)] + ([frame] if frame else []), sort_keys=True, default=str).encode()).hexdigest()
     target = folder() / (signature + '.exr')
     if target.is_file() and target.stat().st_size:
         return target, None
     return target, rdla.scene_text(made, size, size, 2, 0.0, str(target))
 
 
-def prepared(graph, identity, runtime, tile=None, size=None, region=None):
+def prepared(graph, identity, runtime, tile=None, size=None, region=None, frame=None):
     """(the EXR's path, None) where the bake is already made; else (the path it will have, a call that makes it). The
     scene is written here, where Modo may be asked about textures; the call only runs MoonRay, and may be made on
     another thread (the graph editor's node previews). size, where given, is the picture's side in pixels."""
     from . import native
-    target, text = written(graph, identity, tile, size, region)
+    target, text = written(graph, identity, tile, size, region, frame)
     if text is None:
         return target, None
     runtime = native.find_runtime(runtime)

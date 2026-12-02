@@ -652,6 +652,8 @@ struct MapProgramBuilder {
             const int space = get<rdl::Int>(m, "space");
             need(space == 0 || space == 2, m.getName() + ": a procedural in object space is not shaded yet");
         }
+        // Its baked corners' name is for engines that read those; XPU2 works the projection out itself.
+        if (c->kind == shade::MapModoProjection) listed.insert("baked_name");
         if (primvarReader) listed = {"varname", "warn_when_unavailable", "fallback"};
         if (c->kind == shade::MapUsdUVTexture) {
             for (const char* n : {"file", "wrapS", "wrapT", "sourceColorSpace"}) listed.insert(n);

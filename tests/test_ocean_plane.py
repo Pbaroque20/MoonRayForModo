@@ -84,6 +84,15 @@ class OceanPlane(unittest.TestCase):
         self.assertFalse(sea['parameters']['fit_to_mesh'])
         self.assertEqual(result['materials'][mesh['material']]['node_graph']['displacement'], 'waves')
 
+    def test_the_waters_settings_are_held_beside_its_graph(self):
+        # MoonLightIPR reads a native material's settings from native_parameters: with none, the sea took the default
+        # index of refraction 1.5 and reflected the sky twice as bright as MoonRay (geometry soak, round 54).
+        with mock.patch.dict(os.environ, {'MOONRAY_MODO_OCEAN': '1'}):
+            result = ocean_plane.apply(scene(plane()), [])
+        material = result['materials'][result['meshes'][0]['material']]
+        self.assertEqual(material['native_parameters']['refractive_index'], 1.33)
+        self.assertEqual(material['native_parameters'], material['node_graph']['nodes']['surface']['parameters'])
+
     def test_a_tag_with_a_material_is_worn_instead(self):
         own = {'native_shader': 'DwaBaseMaterial', 'native_parameters': {}, 'color': [1, 0, 0]}
         with mock.patch.dict(os.environ, {'MOONRAY_MODO_OCEAN': '1'}):

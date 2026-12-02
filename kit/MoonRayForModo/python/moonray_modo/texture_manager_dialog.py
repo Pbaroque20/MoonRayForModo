@@ -69,6 +69,10 @@ class TextureManager(QtWidgets.QDialog):
         self.table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
+        # The image entries in black, the one under the pointer in yellow (the user, 2026-12-02): Modo's theme drew them
+        # pale grey on the pale table, hard to read.
+        self.table.setMouseTracking(True)
+        self.table.setStyleSheet('QTableWidget::item { color: black; } QTableWidget::item:hover { color: #ffd400; }')
         self.table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
         for column in range(1, len(self.COLUMNS)):
             self.table.horizontalHeader().setSectionResizeMode(column, QtWidgets.QHeaderView.ResizeToContents)

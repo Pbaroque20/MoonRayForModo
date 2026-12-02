@@ -493,9 +493,12 @@ def main(argv=None):
                                 continue
                             if mean(mine) <= 1e-4 and mean(ref) <= 1e-4:
                                 continue  # both black: they agree (the black check above judges the black itself)
-                            if max(mean(mine), mean(ref)) <= DIM and abs(mean(mine) - mean(ref)) <= DIM_APART:
+                            shown, shown_ref = mean([min(x, 1.0) for x in mine]), mean([min(y, 1.0) for y in ref])
+                            if max(shown, shown_ref) <= DIM and abs(shown - shown_ref) <= DIM_APART:
                                 # Both nearly black (a fisheye's rim across a cell, 0.009 against 0.008): a ratio of
-                                # such means is noise; they agree as closely as a display can tell.
+                                # such means is noise; they agree as closely as a display can tell. As a display shows
+                                # them: a glass ball lit by the sun alone, black but for a few caustic sparks of tens,
+                                # read 0.30 against 0.47 unclipped, 0.0059 against 0.0057 shown (render_settings, 2026-12-02).
                                 continue
                             lim = LIMITS[engine]
                             # Each tile as a display shows it (above 1 is white): a glint of the sun on a glass ball, a

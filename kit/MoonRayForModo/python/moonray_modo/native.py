@@ -431,6 +431,20 @@ def wireframe_presence():
     return _switch('wireframe_presence', 'MOONRAY_MODO_WIREFRAME_PRESENCE')
 
 
+def surface_projections():
+    """Whether a Shader Tree or graph image laid on by a Texture Locator projection (Planar, Cubic, Cylindrical, Spherical,
+    Front) is read at coordinates MoonRay works out at each point it shades (the kit's ModoProjectionMap), as Modo lays
+    it: no seam to mend on a spherical or cylindrical one, and a curved projection true on a coarse mesh. Off, or with a
+    runtime that has no ModoProjectionMap, the coordinates are baked at the polygons' corners, as before. XPU2 works
+    them out at each point too."""
+    if not _switch('surface_projections', 'MOONRAY_MODO_SURFACE_PROJECTIONS'):
+        return False
+    try:
+        return (Path(default_runtime()) / 'ModoProjectionMap.so').is_file()
+    except Exception:
+        return False
+
+
 def srgb_curve():
     """Whether MoonRay turns an 8-bit texture linear by the sRGB curve, as Modo and MoonLightIPR do
     (tools/port_srgb_curve.py). MoonRay's Image Map raises it to a power of 2.2: 9% darker at 60/255, and a gradient over
