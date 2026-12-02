@@ -330,6 +330,11 @@ def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, mat
                     solid_map = solid(layer,channel,color,is_color,world_matrix(locator),channel(locator,'projAxis',2))
                     projection='cubic'
                     if not solid_map:warnings.append('Layer %s: Solid projection laid on as Cubic.'%layer.name)
+                    # A setting changed while the switch it needs is still off (procedural_switches: Octaves without
+                    # Fractalize, a noise's Seed while its Magnitude is 0...): said, as nothing in Modo's form says it.
+                    from .procedural_switches import notice as switch_notice
+                    said = switch_notice(layer.type,lambda key,default:channel(layer,key,default),layer.name)
+                    if said and said not in warnings:warnings.append(said)
                 if (layer.type in ENHANCE or layer.type in SOLID_ONLY) and not solid_map:
                     raise ValueError(('Gabor and Poisson noise are' if layer.type in SOLID_ONLY else 'Enhance: Modo textures are')+' drawn with a Solid projection')
                 if projection not in ('uv','planar','spherical','cylindrical','cubic','front'):

@@ -259,6 +259,16 @@ Judged again in round 10, after round 6's MoonLightIPR build.
 | MoonLightIPR at Total 0 and Mirror / Refraction 0: the glass ball lit (1.42x), and the glass cell dark (0.05x) where MoonRay and XPU2 still show the background through the glass tile | MoonLightIPR | Not yet checked: MoonRay sees the environment through one smooth glass surface even with no mirror bounces left |
 | MoonLightIPR does not show the sun seen through glass (Environment off: a few pixels of 1600-2800 in MoonRay and XPU2, under 1.5 in MoonLightIPR) | MoonLightIPR | Not yet checked; hidden under the environment otherwise |
 
+### Wiring test: what each procedural setting does (2026-12-01)
+
+Reaching an engine's scene is not the same as doing something: every Cellular setting reached all three engines, yet
+Octaves, Frequency and Increment change nothing unless Fractalize is on. The effect check evaluates each Enhance: Modo
+texture through the pattern code all three engines share (`modo_patterns.h`), with each setting changed in turn, and
+again with each switch turned over. Of 1,002 settings: **210 work only once another is set** (most a noise's Seed,
+Octaves, Scale and Detail, which need its Magnitude), now named in the render's notices and listed in
+[Procedural settings that need a switch](PROCEDURAL_SWITCHES.md); **91 do nothing at all** in any state (Skins 22,
+Geometric 16, Tiles 15, Organic 11, Space 11, others 16), to be ported family by family against Modo's own pictures.
+
 ### Wiring test: MoonShine graph editor connections (2026-12-01)
 
 `tools/soak/trace_properties.py --groups moonshine` (no Modo needed). Every link the MoonShine graph editor allows, as its
