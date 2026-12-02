@@ -82,7 +82,7 @@ class Commands(unittest.TestCase):
 
     def test_the_export_script_takes_the_words(self):
         script = (KIT / 'scripts/export_moonray.py').read_text(encoding='utf-8')
-        for word in ("named.get('format'", "'frames' in", "named.get('outputs', '1') != '0'", "named.get('collect', '0') == '1'",
+        for word in ("named.get('format'", "'frames' in", "named.get('outputs', '1') != '0'", "named.get('collect', '1') != '0'",
                      "named.get('report')", "lx.eval('!scene.open {%s}' % args[0])"):
             self.assertIn(word, script)
         # A report's path keeps its own case.

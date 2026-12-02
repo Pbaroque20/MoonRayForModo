@@ -71,7 +71,7 @@ def targets(scenes, kind, folder=None):
     return placed
 
 
-def command_text(scene, target, kind, frames=False, outputs=True, collect=False, report=None):
+def command_text(scene, target, kind, frames=False, outputs=True, collect=True, report=None):
     """What modo_cl is given: the export, then quit. Quotes around the paths, not braces (modo_cl misreads a brace
     around a path that holds a space); the script by its full path in braces. report: the file the script says what it
     wrote in (modo_cl does not pass on what a script says)."""
@@ -101,7 +101,7 @@ class Batch(QtCore.QObject):
     changed = QtCore.Signal(int)
     finished = QtCore.Signal()
 
-    def __init__(self, scenes, kind='rdla', folder=None, frames=False, outputs=True, collect=False, at_once=1, parent=None):
+    def __init__(self, scenes, kind='rdla', folder=None, frames=False, outputs=True, collect=True, at_once=1, parent=None):
         super().__init__(parent)
         self.engine = modo_cl()
         self.options = dict(kind=kind, frames=frames, outputs=outputs, collect=collect)
