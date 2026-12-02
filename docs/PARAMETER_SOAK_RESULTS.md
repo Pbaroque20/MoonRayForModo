@@ -521,6 +521,10 @@ side; solid patterns are now laid 1/4096 of a unit off their planes in every eng
   plain 0 the form's cell reads 0.457 where it read 0.253; the converted cell's 0.63 is that and the brighter cells
   around it in its mirror. Specular, roughness, metallic, the normal map and the subsurface mix change nothing.
   Which of the two is Modo's look waits on Modo's own render of the frame (round 51) before either path is changed.
+  **Modo's render (round 51):** the form path is the nearer. Cell means at roughness 0.05, 0.3, 0.6 and 0.95: Modo
+  0.267, 0.403, 0.560, 0.411; MoonRay's form 0.275, 0.403, 0.494, 0.317; converted 0.275, 0.405, 0.645, 0.788. So
+  it is the conversion to MoonShine that brightens a rough, strongly specular material (MoonLightIPR, 0.36 on both
+  paths, is nearest of all). Next: the converted material is to set MoonRay's transmission up as the form's does.
 - **MoonLightIPR roughness 0.95** 1.42x MoonRay: open.
 - **Coat roughness 0.4 -> 0.8** 1.8% in every engine: the series now goes to 1.0.
 
