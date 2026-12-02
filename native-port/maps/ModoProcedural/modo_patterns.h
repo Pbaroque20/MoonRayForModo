@@ -407,7 +407,11 @@ MP_HEAVY float mp_enhance_noise(int pattern, int type, float x, float y, float z
         // Dented and Etched: seed, octaves, dentedness or corrosion, lower, upper. Pits of the sizes of the octaves.
         float d = mp_fbm(type, x, y, z, seed, s.v[1], 2.0f, 1.0f, 1);
         float power = MP_MAX(0.1f, s.v[2]) * (pattern == 104 ? 1.5f : 1.0f);
-        t = mp_range(1.0f - MP_POW(mp_clamp01(d * 1.6f), power), s.v[3], s.v[4]);
+        if (pattern == 103) {
+            // Dented as Modo draws it: dark, lit faintly where the octaves pile up, (1.3 d)^(1.5 dentedness) (its
+            // picture, 2026-12-02; the kit drew its inverse).
+            t = mp_range(MP_POW(mp_clamp01(d * 1.3f), 1.5f * MP_MAX(0.1f, s.v[2])), s.v[3], s.v[4]);
+        } else t = mp_range(1.0f - MP_POW(mp_clamp01(d * 1.6f), power), s.v[3], s.v[4]);
     } else if (pattern == 105) {
         // FlowBozo (type is its Flow Type): seed, octaves, advection, time, absolute, lower, upper. Each octave
         // carried along by the coarser ones as time goes on.
