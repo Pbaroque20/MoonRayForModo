@@ -657,6 +657,13 @@ def graph_image(node, graph=None):
         elif graph is not None and graph['nodes'].get(node['inputs']['texcoord'], {}).get('type') == 'modo_projection':
             # A Modo Projection: its coordinates are on the meshes as a Shader Tree layer's (nodes.projection_descriptor).
             layer['coordinate_key'] = nodes.projection_descriptor(graph['nodes'][node['inputs']['texcoord']])['coordinate_key']
+        elif graph is not None and graph['nodes'].get(node['inputs']['texcoord'], {}).get('type') == 'ProjectPlanarMap':
+            # MoonRay's planar projection: on the meshes as the kit's planar projection about its projector
+            # (nodes.project_descriptor); one placed by a projector item is not followed.
+            placed = nodes.project_descriptor(graph['nodes'][node['inputs']['texcoord']])
+            if placed is None:
+                return 'a planar projection placed by a projector item'
+            layer['coordinate_key'] = placed['coordinate_key']
         else:
             # UVs that other nodes move, turn or scale are on the meshes too; anything else they do is not followed.
             placed = nodes.wired_descriptor(graph, node) if graph is not None else None
@@ -1150,7 +1157,19 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
             node = graph['nodes'].get(normal_source)
             if node is None:
                 continue
-        layer = graph_image(node, graph)
+        if node.get('type') == 'WireframeMap':
+            # MoonRay's Wireframe map as the kit's Wireframe layer: its line colour along the polygons' edges, its fill
+            # between. A width in pixels (raster, MoonRay's default) is drawn at half a centimetre a pixel.
+            values = node.get('parameters') or {}
+            width = float(values.get('line_width', 1.0))
+            if values.get('raster', True):
+                note("a Wireframe map's line width in pixels, drawn at a fixed width")
+                width *= 0.005
+            layer = {'kind': 'wireframe', 'wireframe': {'color1': list(values.get('line_color', [0.0, 0.0, 0.0])),
+                                                        'color2': list(values.get('fill_color', [1.0, 1.0, 1.0])),
+                                                        'alpha1': 1.0, 'alpha2': 1.0, 'width': max(0.0, width), 'soft': 0.5}}
+        else:
+            layer = graph_image(node, graph)
         if isinstance(layer, str):
             # Arithmetic between images is shown as layers, at the images' own sharpness.
             stack = graph_expression(graph, identity if effect != 'normal' else root.get('inputs', {}).get(key) and next(
