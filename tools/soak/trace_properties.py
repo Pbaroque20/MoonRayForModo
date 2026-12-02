@@ -26,8 +26,9 @@ try:
     import lx  # noqa: F401  in Modo (tools/probe_cl_trace_properties.py): the kit as Modo has loaded it
 except ImportError:
     sys.path[:0] = [str(ROOT / 'kit/MoonRayForModo/python')]
-    for _m in ('lx', 'lxu', 'lxifc', 'modo', 'lxu.command', 'lxu.select'):
+    for _m in ('lx', 'lxu', 'lxifc', 'modo', 'lxu.command', 'lxu.select', 'lxu.utils'):
         sys.modules.setdefault(_m, types.ModuleType(_m))
+    sys.modules['lxu'].__path__ = []  # a package, as host.py's import lxu.utils asks
 
 ATTRIBUTE = re.compile(r'^\s*\["(\w+)"\] = ')
 
@@ -92,6 +93,9 @@ def xpu2_names():
             names.update(re.findall(r'"(\w+)"', text))
             # Map nodes' attributes declared through field macros (shade_mapnodes.h: F(Rgb, color2)).
             names.update(re.findall(r'\bF\(\s*\w+\s*,\s*(\w+)\s*\)', text))
+            # Numbered names made in code ("material" + std::to_string(i): DwaMixMaterial's material0 to material63).
+            for stem in re.findall(r'"(\w+)"\s*\+\s*std::to_string', text):
+                names.update('%s%d' % (stem, i) for i in range(64))
     return names
 
 
@@ -515,7 +519,207 @@ def procedurals_group():
     return rows
 
 
-GROUPS = {'render_settings': render_settings, 'moonray_items': moonray_items, 'procedurals': procedurals_group}
+SHADER_CLASS = re.compile(r'^\s*(?:\S+\s*=\s*)?(\w+)\("/')
+
+
+def graph_scene(graph, values):
+    """The small scene with its one material a MoonShine graph, as the graph editor leaves it on a material
+    (materials.load_materialx: DwaBaseMaterial overridden by the graph, its root's shader the native one)."""
+    from moonray_modo import scene_setup
+    from moonray_modo import extra_geometry
+    s = small_scene()
+    s['warnings'] = []
+    attach = extra_geometry.attach
+    if not hasattr(sys.modules['lx'], 'service'):
+        extra_geometry.attach = lambda scene, settings: None  # outside Modo: no file geometry, and no Modo to ask
+    try:
+        scene_setup.configure(s, values)
+    finally:
+        extra_geometry.attach = attach
+    s['meshes'][0]['uvs'] = [[0, 0], [1, 0], [.5, 1]]
+    s['materials'][''] = {'color': [.5, .5, .5], 'roughness': .3, 'shader': 'DwaBaseMaterial', 'moonshine_override': True,
+                          'native_shader': graph['nodes'][graph['root']]['type'], 'node_graph': graph,
+                          # As material_override.synchronize gives them: the graph output's own settings.
+                          'native_parameters': dict(graph['nodes'][graph['root']].get('parameters') or {})}
+    return s
+
+
+def moonshine_group():
+    """MoonShine graph editor connections (needs no Modo): every link the editor allows (nodes.validate, as its
+    can_connect asks), each traced through every engine's scene on a small scene.
+      - each input: every connectable input of every node kind (materials as the graph's output, the others wired into
+        a DwaBaseMaterial), a source the editor accepts linked into it against the input left unlinked;
+      - each source: every texture, normal and displacement node linked into a DwaBaseMaterial against none.
+    XPU2 counts only when it reads the input's name and knows every shader class the link adds (else it hands the
+    scene to MoonRay)."""
+    from moonray_modo import nodes, scene_settings
+    names = xpu2_names()
+    values = scene_settings.complete({})
+    values['preview_buffer'] = 'beauty'
+    kinds = nodes.kinds()
+    materials = [k for k in kinds if nodes.category(k) == 'material']
+    rows = []
+
+    def graph(root_kind, extra=None, displacement=None):
+        g = {'version': 1, 'root': 'out', 'nodes': {'out': {'type': root_kind, 'parameters': {}, 'inputs': {}}}}
+        g['nodes'].update(copy.deepcopy(extra or {}))
+        if displacement:
+            g['displacement'] = displacement
+        return g
+
+    def socket(kind, key):
+        spec = nodes.specs(kind)[key]
+        if spec['type'] != 'SceneObject*':
+            return 'map'
+        return {'INTERFACE_NORMALMAP': 'normal', 'INTERFACE_MAP': 'map', 'INTERFACE_DISPLACEMENT': 'displacement'}.get(
+            spec.get('interface'), 'material')
+
+    # Sources by the category they give, in the order tried: the kit's Checker first (a map every engine draws).
+    def source_nodes(kind):
+        if kind == 'normalmap':
+            return {'src': {'type': 'normalmap', 'parameters': {}, 'inputs': {'in': 'chk'}},
+                    'chk': {'type': 'checker', 'parameters': {}, 'inputs': {}}}
+        return {'src': {'type': kind, 'parameters': {}, 'inputs': {}}}
+    preferred = {'map': ['checker'], 'normal': ['normalmap']}
+    by_category = {}
+    for k in kinds:
+        by_category.setdefault(nodes.category(k), []).append(k)
+
+    def candidates(category):
+        return preferred.get(category, []) + [k for k in by_category.get(category, []) if k not in preferred.get(category, [])]
+
+    dwa = 'DwaBaseMaterial'
+    host_key = {'map': 'albedo', 'normal': next((k for k in nodes.specs(dwa) if socket(dwa, k) == 'normal'), None)}
+
+    def enabled(kind, linked=None):
+        """The settings that let an input count, as an artist sets them before wiring it: every show_ switch of a
+        material on (emission, glitter, iridescence and fuzz are off at MoonRay's defaults, and wired then change no
+        picture, MoonRay's included), and a switch or mix pointed at the input linked (a link into material5 of a
+        switch left at 0 changes nothing either)."""
+        params = {}
+        spec = nodes.specs(kind)
+        for key, attribute in spec.items():
+            if key.startswith(('show_', 'use_')) and attribute.get('type') == 'Bool':
+                params[key] = True
+        if linked:
+            import re as _re
+            number = _re.match(r'^(?:material|input|normal|displacement)(\d+)$', linked)
+            if number and 'choice' in spec:
+                params['choice'] = int(number.group(1))
+            elif number and 'mix' in spec:
+                params['mix'] = float(number.group(1))
+                if 'remap_mix_to_inputs' in spec:
+                    params['remap_mix_to_inputs'] = False
+        return params
+
+    def hosted(kind, extra_inputs=None, extra_nodes=None, linked=None):
+        """A graph with a node of this kind under the material: a material kind is the output itself, a texture or a
+        normal node wired into DwaBaseMaterial, a displacement node the graph's displacement. Its settings as enabled
+        gives them for the input linked (the same in the graph with the input left unlinked)."""
+        own = {'type': kind, 'parameters': enabled(kind, linked), 'inputs': dict(extra_inputs or {})}
+        if nodes.category(kind) == 'material':
+            g = graph(kind, extra_nodes)
+            g['nodes']['out']['parameters'].update(own['parameters'])
+            g['nodes']['out']['inputs'].update(own['inputs'])
+            return g, 'out'
+        category = nodes.category(kind)
+        extra = dict(extra_nodes or {}, node=own)
+        if category == 'displacement':
+            return graph(dwa, extra, displacement='node'), 'node'
+        g = graph(dwa, extra)
+        if host_key.get(category):
+            g['nodes']['out']['inputs'][host_key[category]] = 'node'
+        return g, 'node'
+
+    def accepted(g):
+        try:
+            nodes.validate(g)
+            return True
+        except (ValueError, KeyError, TypeError):
+            return False
+
+    def traced(first_graph, now_graph):
+        first, now = engines(graph_scene(first_graph, values), values), engines(graph_scene(now_graph, values), values)
+        row = judge_routes(first, now, names)
+        a, b = first.get('xpu2 preview'), now.get('xpu2 preview')
+        if isinstance(a, str) and isinstance(b, str) and not b.startswith('error:'):
+            old = {m.group(1) for m in map(SHADER_CLASS.match, a.splitlines()) if m}
+            new = {m.group(1) for m in map(SHADER_CLASS.match, b.splitlines()) if m} - old
+            unknown = sorted(c for c in new if c not in names)
+            if unknown:
+                row['xpu2_unknown_classes'] = unknown
+                if row['reached'].get('xpu2'):
+                    row['reached']['xpu2'] = False
+                    ok = [e for e, v in row['reached'].items() if v]
+                    row['result'] = ('only ' + ', '.join(ok) if ok else 'DEAD') + ' (XPU2 lacks %s)' % ', '.join(unknown)
+        return row
+
+    # Each input.
+    for kind in kinds:
+        try:
+            keys = [k for k in nodes.specs(kind) if nodes.connectable(kind, k)]
+        except Exception as e:
+            rows.append({'key': 'input ' + kind, 'result': 'error: %s' % e})
+            continue
+        for key in keys:
+            row = {'key': 'input %s.%s' % (kind, key), 'label': key, 'category': 'moonshine input', 'socket': socket(kind, key)}
+            base, _ = hosted(kind, linked=key)
+            if not accepted(base):
+                row['result'] = 'not traced (the editor refuses the node alone)'
+                rows.append(row)
+                continue
+            linked = None
+            for source in candidates(socket(kind, key)):
+                if source == kind:
+                    continue
+                extra = source_nodes(source)
+                g, _ = hosted(kind, {key: 'src'}, extra, linked=key)
+                if accepted(g):
+                    linked, row['source'] = g, source
+                    break
+                if socket(kind, key) in ('material', 'displacement') and len(row.setdefault('refused', [])) < 3:
+                    row['refused'].append(source)
+            if linked is None:
+                row['result'] = 'not traced (no source the editor accepts)'
+                rows.append(row)
+                continue
+            base_with = copy.deepcopy(linked)
+            target = base_with['nodes']['out' if nodes.category(kind) == 'material' else 'node']
+            target['inputs'].pop(key, None)
+            try:
+                row.update(traced(base_with, linked))
+            except Exception as e:
+                row['result'] = 'error: %s' % e
+            rows.append(row)
+        if PROGRESS:
+            PROGRESS.write_text('moonshine inputs %s: %d rows, seconds by route %s' % (kind, len(rows), {k: round(v) for k, v in TIMES.items()}))
+    # Each source.
+    alone = graph(dwa)
+    for kind in kinds:
+        category = nodes.category(kind)
+        if category == 'material':
+            continue
+        row = {'key': 'source ' + kind, 'label': kind, 'category': 'moonshine source', 'socket': category}
+        g, _ = hosted(kind, None, {'chk': {'type': 'checker', 'parameters': {}, 'inputs': {}}} if kind == 'normalmap' else None)
+        if kind == 'normalmap':
+            g['nodes']['node']['inputs']['in'] = 'chk'
+        if category in ('map', 'normal') and not host_key.get(category):
+            row['result'] = 'not traced (DwaBaseMaterial has no %s input)' % category
+        elif not accepted(g):
+            row['result'] = 'not traced (the editor refuses it on DwaBaseMaterial)'
+        else:
+            try:
+                row.update(traced(alone, g))
+            except Exception as e:
+                row['result'] = 'error: %s' % e
+        rows.append(row)
+        if PROGRESS:
+            PROGRESS.write_text('moonshine sources %s: %d rows' % (kind, len(rows)))
+    return rows
+
+
+GROUPS = {'render_settings': render_settings, 'moonray_items': moonray_items, 'procedurals': procedurals_group,
+          'moonshine': moonshine_group}
 
 
 def main(argv=None):

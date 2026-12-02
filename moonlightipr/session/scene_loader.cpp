@@ -390,13 +390,13 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     // "MLS" and a letter for the form of the scene, which changes whenever what is written in it does: "C" since
     // the scene's sample clamp is written in it, "D" since a toon material's ramps are, "E" since a hair toon's highlights are,
     // "F" since the lights' poses at the shutter's close are, "G" since the volume scattering factors are, "H" since the
-    // camera's film offset is, "I" since a material's fuzz is, "J" since the light sets are, "K" since a mesh may be displaced, "L" since by a program of displacement nodes, "M" since a material's clearcoat bump strength is, "N" since whether the camera sees each light is, "O" since the subsurface scatterings a path may have are, "P" since each instance's own number is, "Q" since the roughness clamp is, "R" since what reflections and refractions see of the environment is, "S" since the kinds of rays each light is hidden from are, "T" since a displaced mesh may be split by its distance from the camera, "U" since where each moving instance stands at the frame is, "W" since how each light's picture is repeated, turned and moved across it is, "X" since a material's iridescence is, "Y" since a tilted lens's plane of focus is, "Z" since a material's shadow catcher is, "a" since a mesh's slot map is 32 long, "b" since it is 64 long, "c" since a material's glitter is, "d" since how a fog is lit is, "e" since a displaced mesh's corners' normals as given may be, "f" since the Mirror / Refraction bounces are, "g" since a MoonRay camera's clipping planes and DomeMaster3D eye, and the frame's noise, are. A plugin and a session of different versions say so plainly, in
+    // camera's film offset is, "I" since a material's fuzz is, "J" since the light sets are, "K" since a mesh may be displaced, "L" since by a program of displacement nodes, "M" since a material's clearcoat bump strength is, "N" since whether the camera sees each light is, "O" since the subsurface scatterings a path may have are, "P" since each instance's own number is, "Q" since the roughness clamp is, "R" since what reflections and refractions see of the environment is, "S" since the kinds of rays each light is hidden from are, "T" since a displaced mesh may be split by its distance from the camera, "U" since where each moving instance stands at the frame is, "W" since how each light's picture is repeated, turned and moved across it is, "X" since a material's iridescence is, "Y" since a tilted lens's plane of focus is, "Z" since a material's shadow catcher is, "a" since a mesh's slot map is 32 long, "b" since it is 64 long, "c" since a material's glitter is, "d" since how a fog is lit is, "e" since a displaced mesh's corners' normals as given may be, "f" since the Mirror / Refraction bounces are, "g" since a MoonRay camera's clipping planes and DomeMaster3D eye, and the frame's noise, are, "h" since a material's back material is. A plugin and a session of different versions say so plainly, in
     // place of reading each other's scenes wrongly.
     const uint32_t mark = in.value<uint32_t>();
     if ((mark & 0x00ffffff) != 0x00534c4d) throw std::runtime_error("Not a MoonLightIPR scene: " + path);
-    if (mark != 0x67534c4d)
+    if (mark != 0x68534c4d)
         throw std::runtime_error("This MoonLightIPR and the plugin are of different versions (the scene is form '" + std::string(1, char(mark >> 24))
-                                 + "', this MoonLightIPR reads 'g'). Install the kit and its runtime from the same release.");
+                                 + "', this MoonLightIPR reads 'h'). Install the kit and its runtime from the same release.");
     ++generation;
     SceneSettings settings;
     settings.width = in.value<uint32_t>();
@@ -766,6 +766,10 @@ SceneSettings SceneLoader::apply(const std::string& path) {
             const float numbers[] = {material.glitterMask, material.glitterRandomness, material.glitterDensity, material.glitterJitter};
             for (float v : numbers)
                 if (!std::isfinite(v)) throw std::runtime_error("MoonLightIPR scene material has a glitter that cannot be read");
+        }
+        if (materialFlags & (1u << 21)) {
+            // MoonRay's DwaTwoSidedMaterial (form 'h'): the material the back of a face takes.
+            material.backMaterial = int(in.value<uint32_t>());
         }
     }
     std::vector<Layer> layers(in.value<uint32_t>());
@@ -1203,6 +1207,9 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         if ((instance.visibility >> 8) >= setCount) throw std::runtime_error("MoonLightIPR scene instance refers to a missing light set");
     if (!in.finished()) throw std::runtime_error("MoonLightIPR scene has trailing data");
 
+    // A back material that is not among the scene's is none.
+    for (auto& m : materials)
+        if (m.backMaterial >= int(materials.size())) m.backMaterial = -1;
     renderer.setMaterials(materials.data(), materials.size(), layers.data(), layers.size(), tiles.data(), tiles.size());
     renderer.setWorkingSpace(sceneFlags & SCENE_WORKING_SPACE ? workingSpace : nullptr);
     for (auto entry = grids.begin(); entry != grids.end();) {

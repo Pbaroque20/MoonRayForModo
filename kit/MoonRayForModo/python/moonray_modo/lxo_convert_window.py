@@ -70,7 +70,9 @@ class Window(QtWidgets.QWidget):
         self.outputs = QtWidgets.QCheckBox('Render outputs: AOVs, Cryptomatte and deep beside the beauty')
         self.outputs.setChecked(str(self.settings.value('outputs', 'true')).lower() == 'true')
         self.collect = QtWidgets.QCheckBox('Collect textures into a folder beside each MoonRay scene')
-        self.collect.setChecked(str(self.settings.value('collect', 'false')).lower() == 'true')
+        # On unless turned off (the user, 2026-12-01: an exported scene stands on its own; a cleared texture cache left
+        # exported scenes' textures missing). Kept as collect_textures: earlier windows saved collect off by default.
+        self.collect.setChecked(str(self.settings.value('collect_textures', 'true')).lower() == 'true')
         self.frames = QtWidgets.QCheckBox("Every frame of each scene's frame range, one MoonRay scene each")
         self.frames.setChecked(str(self.settings.value('frames', 'false')).lower() == 'true')
         for box in (self.outputs, self.collect, self.frames):
@@ -196,7 +198,7 @@ class Window(QtWidgets.QWidget):
             return
         for key, value in (('where', self.beside.currentData()), ('folder', self.folder.text().strip()), ('format', self.format.currentData()),
                            ('at_once', self.at_once.value()), ('outputs', 'true' if self.outputs.isChecked() else 'false'),
-                           ('collect', 'true' if self.collect.isChecked() else 'false'), ('frames', 'true' if self.frames.isChecked() else 'false')):
+                           ('collect_textures', 'true' if self.collect.isChecked() else 'false'), ('frames', 'true' if self.frames.isChecked() else 'false')):
             self.settings.setValue(key, value)
         self.batch = lxo_convert.Batch(scenes, self.format.currentData(), folder, self.frames.isChecked(), self.outputs.isChecked(),
                                        self.collect.isChecked(), self.at_once.value(), self)

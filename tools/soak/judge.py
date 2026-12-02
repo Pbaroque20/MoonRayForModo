@@ -41,6 +41,9 @@ DIM, DIM_APART = 0.02, 0.004
 TIME = 0.10
 ONE_WAY = 0.10
 LIMITS = {'xpu2': (0.10, 0.80, 0.15), 'moonlightipr': (0.20, 0.60, 0.25)}  # brightness, tile share, tile tolerance
+# Each engine against Modo's own render in cells marked 'modo' (Grid.modo_render: a self-lit texture, the same numbers in
+# either renderer): Modo's sampling and filtering are its own, so a little looser than XPU2 against MoonRay.
+MODO_LIMITS = (0.10, 0.70, 0.20)
 
 
 # -- images ---------------------------------------------------------------------------------------------------------
@@ -372,6 +375,18 @@ def main(argv=None):
                         fail('frame %d %s %s' % (f, path, engine), 'did not render: %s' % str(e)[-300:])
                     print('frame %-3d %-10s %-13s %s' % (f, path, engine, '%.1f s' % times[(f, path, engine)]
                                                           if (f, path, engine) in times else 'FAILED'), flush=True)
+        # Modo's own render of each frame (Grid.modo_render), where the suite asked for it: the reference of cells
+        # marked 'modo'.
+        for f in sorted(frames):
+            exr = a.capture / ('frame_%d__modo.exr' % f)
+            if exr.is_file():
+                pfm = out / ('frame_%d__modo.pfm' % f)
+                try:
+                    if a.fresh or not pfm.is_file() or pfm.stat().st_mtime < exr.stat().st_mtime:
+                        to_pfm(a.moonray, exr, pfm)
+                    images[(f, 'form', 'modo')] = read_pfm(pfm)
+                except Exception as e:  # noqa: BLE001
+                    fail('frame %d modo' % f, "Modo's render could not be read: %s" % str(e)[-200:])
         per_cell = {}
         blacks = {}
         for c in cells:
@@ -385,7 +400,7 @@ def main(argv=None):
                 per_cell[(c['name'], f, path, engine)] = t
                 if not all(math.isfinite(x) for x in t):
                     fail('%s frame %d %s %s' % (c['name'], f, path, engine), 'not finite')
-                elif mean(t) <= 1e-4:
+                elif mean(t) <= 1e-4 and engine != 'modo':
                     blacks.setdefault((c['name'], f, path), []).append(engine)
         # Black: a failure unless the cell may go black (a mirror with nothing to reflect) and every engine agrees.
         for (name, f, path), black in blacks.items():
@@ -468,6 +483,21 @@ def main(argv=None):
                             if abs(ratio - 1) > lim[0] or share < lim[1]:
                                 fail(where + ' frame %d' % f, 'differs from MoonRay: brightness %.2f, %d%% of tiles within %d%%' % (
                                     ratio, 100 * share, 100 * lim[2]))
+                    # Against Modo's own render, each frame the cell is on (cells marked 'modo').
+                    if c['meta'].get('modo'):
+                        for f in c['frames']:
+                            mine, ref = per_cell.get((c['name'], f, path, engine)), per_cell.get((c['name'], f, 'form', 'modo'))
+                            if not mine or not ref:
+                                continue
+                            if max(mean(mine), mean(ref)) <= DIM and abs(mean(mine) - mean(ref)) <= DIM_APART:
+                                continue
+                            ratio = mean([min(x, 1.0) for x in mine]) / max(1e-6, mean([min(y, 1.0) for y in ref]))
+                            lit = [(x, y) for x, y in zip(mine, ref) if y > 1e-3]
+                            share = sum(1 for x, y in lit if abs(x / y - 1) <= MODO_LIMITS[2]) / max(1, len(lit))
+                            notes.append({'where': where + ' frame %d' % f, 'against_modo': round(ratio, 3), 'share': round(share, 3)})
+                            if abs(ratio - 1) > MODO_LIMITS[0] or share < MODO_LIMITS[1]:
+                                fail(where + ' frame %d' % f, 'differs from Modo: brightness %.2f, %d%% of tiles within %d%%' % (
+                                    ratio, 100 * share, 100 * MODO_LIMITS[2]))
                     if path != 'form':
                         for f in c['frames']:
                             mine, form = per_cell.get((c['name'], f, path, engine)), per_cell.get((c['name'], f, 'form', engine))

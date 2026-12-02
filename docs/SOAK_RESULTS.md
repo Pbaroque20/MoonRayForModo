@@ -1,7 +1,8 @@
 # Soak test results: the Pre-Production Checks behind 0.6
 
-0.6, the **Pre-Production Checks update**, comes from these tests. Every setting the plugin exposes was changed in turn
-and traced through MoonRay, XPU2 and MoonLightIPR (the wiring test), and suites of test scenes were rendered in all
+0.6, the **Pre-Production Checks update**, comes from these tests. Every setting the plugin exposes was changed in turn,
+and every connection the MoonShine graph editor allows was made, and each traced through MoonRay, XPU2 and
+MoonLightIPR (the wiring test), and suites of test scenes were rendered in all
 three engines and judged against each other, and against Modo's own pictures where Modo draws the same thing (the soak
 tests). What they found and what was fixed is in [What's new in 0.6](WHATS_NEW_06.md); this page is the full record,
 with what is still open.
@@ -12,6 +13,8 @@ with what is still open.
 - **Lights, render settings, materials:** a handful of differences left, listed below, mostly in MoonLightIPR.
 - **Every exposed setting reaches the engines it is meant for:** 3,101 of Modo's 3,757 procedural texture channels
   reach all three; the MoonRay items' attributes the test could not trace are ones its small scene cannot show.
+- **MoonShine graph editor connections:** each link the editor allows, into every input of every node and from every
+  texture node into a material, traced through the three engines ([below](#wiring-test-moonshine-graph-editor-connections-2026-12-01)).
 - **Modo's Enhance textures** are being matched to Modo's own pictures family by family (Tiles and Waveforms done).
 - **Pictures** of each suite in the three engines are [below](#pictures).
 
@@ -32,7 +35,7 @@ This page records what each run found and what was done about it, newest run fir
 | cameras | 8 | 2026-12-01 | SHIPPABLE (0 failures) | Round 10: MoonLightIPR Inside Out, Zenith Mode, pixel aspect and lobe switches fixed (3cf922a3); was 25 |
 | geometry | many | 2026-12-01 | 16 failures | Frame 2 wrongly called stale (UDIM; judge fixed, round 14); MoonLightIPR fur and ocean open |
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
-| materials | 215 | 2026-12-01 | 14 failures | Round 34: Tiles and Waveforms as Modo draws them, procedural grain fixed, Revert no longer stops on a dialog; open: converted roughness, MoonLightIPR roughness 0.95, Fish Scales in MoonRay |
+| materials | 215 | 2026-12-01 | 14 failures | Round 38: 10 Geometric patterns as Modo draws them, no new failures. Round 34: Tiles and Waveforms as Modo draws them, procedural grain fixed, Revert no longer stops on a dialog; open: converted roughness, MoonLightIPR roughness 0.95, Fish Scales in MoonRay |
 | render_settings | 12 | 2026-12-01 | 8 failures | Round 18: Camera Background in MoonRay (override); open: MoonLightIPR glass tile at depth 0, XPU2 noise at mirror depth 8 and texture blur 0.2 |
 | source_overrides | 23 | 2026-12-01 | 2 failures | Only 8-bit textures (MoonRay's 2.2 power, 1.5%: the cell now allows 3%) |
 | lights | 91 | 2026-12-01 | 8 failures | Round 22: MoonRay NaN gone, MoonLightIPR mirror lobe switch fixed, barn door cell fixed; ellipse judged as an edge; MoonLightIPR Mesh Light, Rect spread, link with a light left out open |
@@ -40,6 +43,13 @@ This page records what each run found and what was done about it, newest run fir
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
 
 The counts are each suite's latest judging.
+
+| Wiring group | What is traced | Last traced | Notes |
+|---|---|---|---|
+| render_settings | each Render Settings control (152) | 2026-12-01 | 23 read as dead, mostly routes the tracer does not follow yet |
+| moonray_items | each MoonRay item attribute (966) | 2026-12-01 | 67 read as dead, all from the tracer's small scene |
+| procedurals | each Modo procedural channel | 2026-12-01 | 3,101 of 3,757 reach all three engines |
+| moonshine | each MoonShine graph editor connection (about 1,500) | partial run | [below](#wiring-test-moonshine-graph-editor-connections-2026-12-01) |
 
 ## Pictures
 
@@ -249,6 +259,49 @@ Judged again in round 10, after round 6's MoonLightIPR build.
 | MoonLightIPR at Total 0 and Mirror / Refraction 0: the glass ball lit (1.42x), and the glass cell dark (0.05x) where MoonRay and XPU2 still show the background through the glass tile | MoonLightIPR | Not yet checked: MoonRay sees the environment through one smooth glass surface even with no mirror bounces left |
 | MoonLightIPR does not show the sun seen through glass (Environment off: a few pixels of 1600-2800 in MoonRay and XPU2, under 1.5 in MoonLightIPR) | MoonLightIPR | Not yet checked; hidden under the environment otherwise |
 
+### Wiring test: what each procedural setting does (2026-12-01)
+
+Reaching an engine's scene is not the same as doing something: every Cellular setting reached all three engines, yet
+Octaves, Frequency and Increment change nothing unless Fractalize is on. The effect check (`tools/soak/effect_check.py`)
+reads every kind the plugin draws through the pattern code all three engines share (`modo_patterns.h`) with the kit's
+own readers, from Modo's defaults: the Enhance: Modo textures, Modo's own patterns (Noise, Cellular, Checker, Grid,
+Dots, Wood, Weave, Ripples, Gabor, Poisson), the Waveforms, Process and RegionalHSV. Each setting is changed in turn,
+and again with each other setting that could hold it back turned on, raised or chosen otherwise. Of 1,813 settings:
+
+- **1,355 work.**
+- **348 work only once another is set** (most a noise's Seed, Octaves, Scale and Detail, which need its Magnitude;
+  classic Noise's Frequencies, which need Type Fractal or Turbulence): 322 of them, one setting waiting on one other,
+  are named in the render's notices and listed in [Procedural settings that need a switch](PROCEDURAL_SWITCHES.md).
+- **106 do nothing at all** in any state. Some do nothing in Modo either: Modo's own pictures show the Geometric
+  patterns' Region Seed changing nothing, and Reverse leaves the symmetric Waveforms (Gaussian, Scallop, Smooth) as they
+  are. Modo's pictures of the rest (round 42) sort them into those and the ones to port.
+- **4 not checked:** Wood, Weave, Ripples and Gabor's Type have no other choice the kit knows.
+
+Modo's Processing textures (EasyGrad, RegionalHSV, Process, Gradient, Curvature, Occlusion, Tension, Variation, Vertex
+Map, Constant) have a soak suite of their own (`suite_processing.py`): every channel of each, frame 1 at Modo's default
+and frame 2 changed, in a self-lit material so Modo's renderer shows the same numbers, and every engine held to Modo's
+own render of the same frames (`Grid.modo_render`; the judge's cells marked 'modo').
+
+### Wiring test: MoonShine graph editor connections (2026-12-01)
+
+`tools/soak/trace_properties.py --groups moonshine` (no Modo needed). Every link the MoonShine graph editor allows, as its
+own check does (`nodes.validate`), is made on a small scene and traced through each engine's scene:
+
+- **each input:** every connectable input of every node kind (1,354: materials as the graph's output, textures, normal
+  and displacement nodes wired into a DwaBaseMaterial), a source the editor accepts linked into it, against the input
+  left unlinked;
+- **each source:** every texture, normal and displacement node linked into a DwaBaseMaterial, against none.
+
+A link counts for XPU2 only where XPU2 reads the input and knows every shader class the link adds (otherwise it hands
+the scene to MoonRay); for MoonLightIPR where its packed scene changes.
+
+**First partial run (145 links):** MoonRay takes every link. XPU2 takes them all (DwaMixMaterial's material inputs
+first read as missing: XPU2 names them in code, `"material" + i`, which the tracer now reads). MoonLightIPR takes the
+main colour but not most other DwaBaseMaterial inputs linked in a graph (clearcoat, fuzz, glitter, iridescence, normals,
+emission...), nor DwaLayerMaterial, DwaMixMaterial, DwaSwitchMaterial or DwaTwoSidedMaterial, which it shows with the
+Modo material's values (being added: Layer, Mix and Switch blended as MoonRay blends them, Two-Sided by face). The full
+run (about 45 min) follows the round 40 builds.
+
 ### Procedural sweep: Enhance: Modo against Modo's own pictures (rounds 27-31, 2026-12-01)
 
 Modo renders each Enhance: Modo texture alone on a 2 m plane, lit by its own glow (tools/probe_cl_rjj_reference.py);
@@ -263,12 +316,12 @@ partly, 86 far: the patterns were written after Modo's look, not measured.
   a ramp draw their curve: curves of the value beneath. Now processes (49e90c8e, pattern 420 on), fitted to Modo's
   curves: within 0.03 on average for 15 of 16, with Invert, Reverse, Repeat and Triangle. Noise is flat white in Modo:
   not matched.
-- **Geometric (14), measured, not yet ported** (round 35: Region Seed 0, and an 8 m wall): Modo's are periodic along
-  the texture's own axes with a period of about 1.5 m, not one shape per 1 m cell as the kit draws them. Linear: a soft
-  ramp of about 0.5 m up Y, white for the rest of the 1.5 m, then a step down; Box and Circular laid around the
-  texture's origin with the same period. Neither the period nor the ramp comes from a visible setting (noise Scale 2,
-  Magnitude 0). Next: finer profiles at several Smooth and Region Seed values, then the port.
-- **To do, family by family:** Geometric (above), Skins, Panels,
+- **Geometric (14): 10 ported** (a02c2312, 90fe8f56; rounds 35-37 on an 8 m wall, Region Seed 0). Modo's are periodic
+  along the texture's own axes with a 1.5 m period, not one shape per 1 m cell. Box, Linear, Corners, Circular, Polygon,
+  Ring, Dimples, Grid, Radial and Spiral now have Modo's bands, each within 0.003 of Modo's mean. Built into all three
+  engines in round 38: the materials suite has the same 14 known failures, none new. Not ported: Star (best fit 0.15
+  off; needs pictures at several Radius and Length values), Iris, Cubic, Random Linear.
+- **To do, family by family:** Geometric's last four (above), Skins, Panels,
   Organic, Noise, Space, Water. Built into all three engines (rounds 32-34; XPU2's GPU programs compiled again): the materials suite's
   Waveform cells pass in all three (a checker beneath each). Fish Scales: XPU2 and MoonLightIPR agree, MoonRay 1.5x: open.
 

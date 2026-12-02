@@ -887,3 +887,27 @@ ISPC (through `CPP_modoCookieUnblurred`). With `MOONRAY_MODO_COOKIE_UNBLURRED=0`
 
 Built with the change above, and the lights soak frame rendered in scalar, vector and XPU modes, counting pixels that are
 not finite (`tests/test_cookie_unblurred.py` for the port itself).
+
+## `moonray.patch`: the Wireframe output through Dissolve (`MOONRAY_MODO_WIREFRAME_PRESENCE`)
+
+Behind the preference "Wireframe through Dissolve", on by default (`tools/port_wireframe_presence.py`).
+
+### What MoonRay does
+
+A camera ray that meets a partly present surface (Dissolve, presence below 1) goes on through it. Scalar mode
+(`PathIntegrator`) writes the surface's state outputs at its presence share of the pixel and what is behind at the rest.
+Vector and XPU modes (`ShadeBundleHandler`) write them before the surface's presence is known, at its whole share, and
+what is behind adds its own: the Wireframe output, 0 to 1 elsewhere, read up to 1.6 through Dissolve 60% in the soak's
+outputs frame.
+
+### The change
+
+`core/ModoWireframePresence.h` and `aovScaleWireframe` (`core/Aov.cc`): in the vector path the Wireframe entry of a hit's
+state outputs is multiplied by the surface's presence before it is queued, as scalar mode weights it. The other state
+outputs are left as MoonRay has them. With `MOONRAY_MODO_WIREFRAME_PRESENCE=0` MoonRay writes it as before. XPU2 does
+the same (`async_integrator.h`, `Config::wireframePresence`).
+
+### How it was checked
+
+Built with the change above, and the outputs soak frame rendered in vector and XPU modes: the Dissolve cell's Wireframe
+stays within 0 to 1 (`tests/test_wireframe_presence.py` for the port itself).

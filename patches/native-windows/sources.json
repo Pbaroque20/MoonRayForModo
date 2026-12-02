@@ -19,7 +19,7 @@
       "commit": "eef67ae992b5037943a7716cca96ed443c36dcec",
       "origin": "https://github.com/OpenMoonRay/moonray",
       "patch": "patches/native-windows/moonray.patch",
-      "patch_sha256": "6561ec228167f93c72648a725ec7383e36ca96ac64d2a6a306a385e8222ac505"
+      "patch_sha256": "5b18d42f849aa797074ba370c4eab40201f657ad82fdb1dccbe9d07b419bdb5d"
     },
     "mcrt_denoise": {
       "path": "upstream/openmoonray/moonray/mcrt_denoise",

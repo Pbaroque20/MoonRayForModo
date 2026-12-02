@@ -15,6 +15,8 @@ struct Config {path::Epoch epoch;surface::Camera camera;surface::V3 sky;U32 widt
     U32 bssrdfSamples=4,maxSubsurfacePerPath=1,enableSss=1;
     // MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL (tools/port_mirror_outside_total.py): max_depth counts nonMirrorDepth, not depth.
     U32 mirrorOutsideTotal=0;
+    // MOONRAY_MODO_WIREFRAME_PRESENCE (tools/port_wireframe_presence.py): the Wireframe output at a hit times its presence.
+    U32 wireframePresence=0;
     // World to MoonRay's render space (the camera's), 3x4 rows: the maps' render space.
     float worldToRender[12]={1,0,0,0,0,1,0,0,0,0,1,0};
     // Volumes (volume_core.h; PathIntegrator::update's volume settings): how many, and MoonRay's volume scene variables.

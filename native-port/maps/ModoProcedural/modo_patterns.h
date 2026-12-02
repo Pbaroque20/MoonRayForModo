@@ -1357,6 +1357,56 @@ MP_HEAVY float mp_enhance_geometric(int pattern, int type, float px, float py, f
         float edge = k > 0.0f ? 1.0f - mp_smooth((r - (1.5f - k)) / k) : 1.0f;
         return mp_range(t * edge, s.v[14], s.v[15]);
     }
+    if (pattern == 203) {
+        // Cubic as Modo draws it (its picture on an 8 m wall, Region Seed 0, 2026-12-01; within 0.002 of Modo's on
+        // average): a 1.5 m grid whose lines glow softly, brightest (0.36) where they cross, faint between. Low and High
+        // (0 and 0 at Modo's start) are not measured yet and not read.
+        float fx = (x / 1.5f - MP_FLOOR(x / 1.5f)) * 1.5f;
+        float fy = (y / 1.5f - MP_FLOOR(y / 1.5f)) * 1.5f;
+        float corners = 0.0f;
+        for (int i = 0; i < 2; ++i)
+            for (int j = 0; j < 2; ++j) {
+                float dx = fx - 1.5f * i, dy = fy - 1.5f * j;
+                float r = MP_SQRT(dx * dx + dy * dy) / 0.32f;
+                corners += MP_EXP(-r * MP_SQRT(r));
+            }
+        float lines = MP_EXP(-MP_MIN(fx, 1.5f - fx) / 0.3f) + MP_EXP(-MP_MIN(fy, 1.5f - fy) / 0.3f);
+        return mp_range(mp_clamp01(0.1071f * corners + 0.1278f * lines), s.v[14], s.v[15]);
+    }
+    if (pattern == 211) {
+        // Random Linear as Modo draws it (its picture on an 8 m wall, Region Seed 0, Random Type Perlin, 2026-12-01):
+        // one smooth noise up Y, the same across X, 0.5 on every line 1.5 m apart and swinging up to about 0.2 either
+        // way between them. Modo's own random slopes can't be matched, so this one has its own of the same size.
+        float q = y / 1.5f;
+        float f = MP_FLOOR(q);
+        float t = q - f;
+        int seed = (int)s.v[0] + 211;
+        float g0 = 1.2f * mp_random((int)f, 0, 0, seed) - 0.6f;
+        float g1 = 1.2f * mp_random((int)f + 1, 0, 0, seed) - 0.6f;
+        float e = mp_fade(t);
+        float n = g0 * t * (1.0f - e) + g1 * (t - 1.0f) * e;
+        return mp_range(mp_clamp01(0.5f + n), s.v[14], s.v[15]);
+    }
+    if (pattern == 213) {
+        // Star as Modo draws it (its pictures on an 8 m wall at several Radius, Points, Length and Smooth, Region Seed 0,
+        // 2026-12-01; within 0.02 to 0.09 of Modo's on average, its mean within 0.02): nested stars round the origin, a
+        // tip pointing down, each rising inward over Smooth. The stars come Pi apart toward an inner corner and Pt apart
+        // toward a tip, Pi growing with Radius and Pt - Pi with Length, as fitted to Modo's.
+        float R = MP_MAX(0.01f, s.v[1]);
+        float n = MP_MAX(2.0f, MP_FLOOR(s.v[2]));
+        float L = MP_MAX(0.0f, s.v[3]);
+        float inner = 1.77f * MP_POW(R, 0.9f) * MP_POW(5.0f / n, 0.65f) * MP_POW(MP_MAX(0.05f, L) / 2.0f, 0.08f);
+        float tip = inner + 1.35f * L * MP_POW(n / 5.0f, 0.3f);
+        float sector = 2.0f * MP_PI / n;
+        float a = MP_ATAN2(y, x) + 0.5f * MP_PI;
+        float m = a - sector * MP_FLOOR(a / sector);
+        m = MP_MIN(m, sector - m);  // 0 toward a tip, half a sector toward an inner corner
+        float dx = inner * MP_COS(0.5f * sector) - tip;
+        float dy = inner * MP_SIN(0.5f * sector);
+        float d = MP_SQRT(x * x + y * y) * (MP_COS(m) * dy - MP_SIN(m) * dx) / (tip * dy);
+        float band = mp_fract(-d);
+        return mp_range(s.v[4] > 0.0f ? mp_smooth(band / s.v[4]) : 1.0f, s.v[14], s.v[15]);
+    }
     if (pattern == 204 || pattern == 205) {
         // Dimples and Grid as Modo draws them (its pictures on an 8 m wall, 2026-12-01): a 1.5 m grid from the origin,
         // u and v 1 on its lines and 0 midway. Grid: the lesser of the two. Dimples: a round bump at each crossing.

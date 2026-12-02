@@ -262,6 +262,33 @@ class Grid:
             self.paths.append(path)
         self.save()
 
+    def modo_render(self, frames=None):
+        """Every frame (or those given) rendered by Modo itself, as frame_<n>__modo.exr beside the engines' pictures: the
+        reference the judge holds the engines to in cells marked 'modo' (a self-lit texture shows the same numbers in
+        Modo's renderer as in the plugin's engines)."""
+        if not hasattr(self, 'view'):
+            self.hide_outside_frames()
+            self.frame_camera()
+        for f in sorted(frames or self.frames):
+            stem = self.out / ('frame_%d__modo_raw' % f)
+            try:
+                for old in self.out.glob(stem.name + '*.exr'):
+                    old.unlink()
+                for name, value in (('first', f), ('last', f)):
+                    self.render.channel(name).set(value)
+                lx.eval('!render.animation {%s} openexr' % stem)
+                made = sorted(self.out.glob(stem.name + '*Final Color*.exr')) or sorted(self.out.glob(stem.name + '*.exr'))
+                if not made:
+                    raise RuntimeError('Modo wrote no picture for frame %d' % f)
+                target = self.out / ('frame_%d__modo.exr' % f)
+                if target.exists():
+                    target.unlink()
+                made[0].rename(target)
+                self.report.setdefault('modo', []).append(f)
+            except Exception:
+                self.report['errors'].append('modo render frame %d: %s' % (f, traceback.format_exc(limit=3)))
+        self.save()
+
     def save(self):
         layout = {'suite': self.suite, 'resolution': getattr(self, 'resolution', None), 'paths': self.paths,
                   'frames': {str(k): v for k, v in self.frames.items()}, 'cells': [c.record() for c in self.cells]}

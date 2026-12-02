@@ -2439,7 +2439,11 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                 const float w = e.filter == aov::FilterAvg ? pv.pixelWeight : 1.0f;
                 float v[3] = {0, 0, 0};
                 if (e.type == aov::TypeState) {
-                    aov::stateValue(e.state, st, sc, w, v);
+                    // MOONRAY_MODO_WIREFRAME_PRESENCE: a dissolved surface's wireframe at its presence share, what is
+                    // seen through it adding the rest, as MoonRay's scalar mode (tools/port_wireframe_presence.py).
+                    const float share = e.state == aov::StateWireframe && c.wireframePresence && e.filter == aov::FilterAvg
+                                            ? fmaxf(presence, 0.0f) : 1.0f;
+                    aov::stateValue(e.state, st, sc, w * share, v);
                 } else if (e.type == aov::TypePrim) {
                     aov::primValueAt(st, at.primKeys[e.prim], v);
                     const float miss = e.filter == aov::FilterMin ? aov::infinity() : e.filter == aov::FilterMax ? -aov::infinity() : 0.0f;

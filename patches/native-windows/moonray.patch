@@ -1756,7 +1756,7 @@ index a2921a2..f98fdc8 100644
  
  
 diff --git a/lib/rendering/pbr/core/Aov.cc b/lib/rendering/pbr/core/Aov.cc
-index 77fd882..e66fdab 100644
+index 77fd882..4c1a2e9 100644
 --- a/lib/rendering/pbr/core/Aov.cc
 +++ b/lib/rendering/pbr/core/Aov.cc
 @@ -15,6 +15,8 @@
@@ -1768,7 +1768,27 @@ index 77fd882..e66fdab 100644
  #include <moonray/rendering/shading/bssrdf/Bssrdf.h>
  #include <moonray/rendering/shading/bsdf/Bsdfv.h>
  #include <moonray/rendering/shading/bssrdf/VolumeSubsurface.h>
-@@ -1205,6 +1207,11 @@ trim(const std::string &in)
+@@ -983,6 +985,19 @@ aovSetStateVars(pbr::TLState *pbrTls,
+     }
+ }
+ 
++// Modo: the Wireframe entries times scale (tools/port_wireframe_presence.py).
++void
++aovScaleWireframe(const AovSchema &aovSchema, float scale, float *dest)
++{
++    for (const auto &entry: aovSchema) {
++        if (entry.type() == AOV_TYPE_STATE_VAR && entry.id() == AOV_SCHEMA_ID_WIREFRAME &&
++            entry.filter() == AOV_FILTER_AVG) {
++            *dest *= scale;
++        }
++        dest += entry.numChannels();
++    }
++}
++
+ void
+ aovSetStateVarsVolumeOnly(pbr::TLState *pbrTls,
+                           const AovSchema &aovSchema,
+@@ -1205,6 +1220,11 @@ trim(const std::string &in)
  
  // returns albedo sum for all matching selections
  
@@ -1780,7 +1800,7 @@ index 77fd882..e66fdab 100644
  static void
  computeAlbedo(const MaterialAovs::ComputeParams &p, float *dest)
  {
-@@ -1234,6 +1241,11 @@ computeAlbedo(const MaterialAovs::ComputeParams &p, float *dest)
+@@ -1234,6 +1254,11 @@ computeAlbedo(const MaterialAovs::ComputeParams &p, float *dest)
                      if (lobe->matchesFlags(flags) &&
                          labelMatch(shading::aovDecodeLabel(lobe->getLabel()), p.mEntry.mLabelIndices)) {
                          ++numContributions;
@@ -1792,6 +1812,20 @@ index 77fd882..e66fdab 100644
                          for (int i = 0; i < ni; ++i) {
                              const BsdfSample &bsmp = p.mBsmps[s + i];
                              if (bsmp.isValid()) {
+diff --git a/lib/rendering/pbr/core/Aov.h b/lib/rendering/pbr/core/Aov.h
+index 926c475..d4af72e 100644
+--- a/lib/rendering/pbr/core/Aov.h
++++ b/lib/rendering/pbr/core/Aov.h
+@@ -328,6 +328,9 @@ void aovSetStateVars(pbr::TLState *pbrTls,
+                      float *dest,
+                      float tHit);
+ 
++// Modo: the Wireframe entries of dest (as aovSetStateVars filled it) times scale (tools/port_wireframe_presence.py).
++void aovScaleWireframe(const AovSchema &aovSchema, float scale, float *dest);
++
+ // Same as above but called when we have volume position/depth AOVs
+ //  but no hard-surface isect.
+ void aovSetStateVarsVolumeOnly(pbr::TLState *pbrTls,
 diff --git a/lib/rendering/pbr/core/Aov.ispc b/lib/rendering/pbr/core/Aov.ispc
 index d4658cd..8ff02ff 100644
 --- a/lib/rendering/pbr/core/Aov.ispc
@@ -2226,10 +2260,18 @@ index a031d6d..5449ad0 100644
                      if (lpeStateId >= 0) {
                          // accumulate results. As this has to do with directly hitting a light, we don't have
 diff --git a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
-index 0b0687c..a9ed134 100644
+index 0b0687c..abd7308 100644
 --- a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
 +++ b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
-@@ -253,6 +253,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+@@ -4,6 +4,7 @@
+ #include "ShadeBundleHandler.h"
+ 
+ #include <moonray/rendering/pbr/core/Aov.h>
++#include <moonray/rendering/pbr/core/ModoWireframePresence.h>
+ #include <moonray/rendering/pbr/core/Constants.h>
+ 
+ #include <moonray/rendering/shading/AttributeKey.h>
+@@ -253,6 +254,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
                          isect->getAttribute(shading::StandardAttributes::sP0));
                  }
  
@@ -2237,7 +2279,22 @@ index 0b0687c..a9ed134 100644
                  // Retrieve the first deep id (if present) for this intersection from the primitive attrs.
                  // At the request of production, cryptomatte currently only supports one deep id associated
                  // with each layer, rather than a generalized vector of ids. So here we are only interested
-@@ -560,6 +561,11 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+@@ -315,6 +317,14 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                                  *isect,
+                                  pv.pathPixelWeight,
+                                  aovs);
++                // Modo: the Wireframe at this surface's presence share, as scalar mode writes it; what is seen
++                // through it adds the rest (tools/port_wireframe_presence.py).
++                if (modoWireframePresence()) {
++                    const float presence = shading::presence(&material, shadingTls, shading::State(isect));
++                    if (presence < 1.f) {
++                        aovScaleWireframe(*fs.mAovSchema, presence > 0.f ? presence : 0.f, aovs);
++                    }
++                }
+                 aovAddToBundledQueue(pbrTls,
+                                      *fs.mAovSchema,
+                                      *isect,
+@@ -560,6 +570,11 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
                          presenceRay->mPathVertex.pathThroughput *= (1.f - presences[i]);
                          presenceRay->mPathVertex.presenceDepth++;
                          presenceRay->mPathVertex.totalPresence = totalPresence;
@@ -2249,7 +2306,7 @@ index 0b0687c..a9ed134 100644
                          presenceRay->mRay.geomID = -1;
                          presenceRay->mRay.primID = -1;
                          presenceRay->mRay.instID = -1;
-@@ -592,7 +598,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+@@ -592,7 +607,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
                              if (cryptomatteData->mCryptomatteBuffer != nullptr && rs->mPathVertex.pathPixelWeight > 0.01f) {
                                  scene_rdl2::math::Color4 beauty(0.f, 0.f, 0.f, presences[i]);
                                  cryptomatteData->mCryptomatteBuffer->addSampleVector(px, py, cryptomatteData->mId, 
@@ -2258,7 +2315,7 @@ index 0b0687c..a9ed134 100644
                                                                                      cryptomatteData->mPosition,
                                                                                      cryptomatteData->mNormal, 
                                                                                      beauty,
-@@ -600,7 +606,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+@@ -600,7 +615,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
                                                                                      rs->mCryptoP0,
                                                                                      rs->mCryptoRefN,
                                                                                      rs->mCryptoUV,
@@ -2267,7 +2324,7 @@ index 0b0687c..a9ed134 100644
                              }
                              // update cryptomatte info for current presence ray
                              cryptomatteData->mPrevPresence = 1;
-@@ -612,6 +618,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+@@ -612,6 +627,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
                              cryptomatteDataNext->mPrevPresence = 1;
                              cryptomatteDataNext->mPathPixelWeight = rs->mPathVertex.pathPixelWeight;
                              cryptomatteDataNext->mCryptomatteBuffer = cryptomatteData->mCryptomatteBuffer;
@@ -2275,7 +2332,7 @@ index 0b0687c..a9ed134 100644
                          }
  
                          // LPE
-@@ -638,7 +645,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+@@ -638,7 +654,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
                          if (cryptomatteData->mCryptomatteBuffer != nullptr && rs->mPathVertex.pathPixelWeight > 0.01f) {
                              scene_rdl2::math::Color4 beauty(0.f, 0.f, 0.f, presences[i]);
                              cryptomatteData->mCryptomatteBuffer->addSampleVector(px, py, cryptomatteData->mId, 
@@ -2284,7 +2341,7 @@ index 0b0687c..a9ed134 100644
                                                                                  cryptomatteData->mPosition,
                                                                                  cryptomatteData->mNormal, 
                                                                                  beauty, 
-@@ -646,7 +653,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+@@ -646,7 +662,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
                                                                                  rs->mCryptoP0,
                                                                                  rs->mCryptoRefN,
                                                                                  rs->mCryptoUV,
@@ -7820,6 +7877,31 @@ new file mode 100644
 +{
 +    thread_local ModoCatcherTally tally;
 +    return tally;
++}
++
++} // namespace pbr
++} // namespace moonray
+diff --git a/lib/rendering/pbr/core/ModoWireframePresence.h b/lib/rendering/pbr/core/ModoWireframePresence.h
+new file mode 100644
+--- /dev/null
++++ b/lib/rendering/pbr/core/ModoWireframePresence.h
+@@ -0,0 +1,20 @@
++// Modo: the Wireframe output weighted by presence in vector mode (tools/port_wireframe_presence.py).
++#pragma once
++
++#include <cstdlib>
++
++namespace moonray {
++namespace pbr {
++
++/// True unless MoonRay was started with MOONRAY_MODO_WIREFRAME_PRESENCE=0. Read once.
++inline bool modoWireframePresence()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_WIREFRAME_PRESENCE");
++        return !value || value[0] != '0';
++    }();
++    return on;
 +}
 +
 +} // namespace pbr

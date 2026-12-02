@@ -62,6 +62,9 @@ MATERIAL_SHADOW_CATCHER, MATERIAL_CATCHER_MATTE = 1 << 18, 1 << 19
 # MoonRay's glitter (DwaBaseMaterial's metallic flakes, glitter_surface): the material's record is followed by its
 # numbers (form 'c'). The session's kernels for it are iridescence's (FEATURE_IRIDESCENCE, "special paint lobes").
 MATERIAL_GLITTER = 1 << 20
+# MoonRay's DwaTwoSidedMaterial (moonlightipr_layered.two_sided): the back of a face takes another of the scene's
+# materials, whose index follows the record (form 'h').
+MATERIAL_TWO_SIDED = 1 << 21
 TOON_STEPS = 256
 
 
@@ -450,6 +453,28 @@ def native_surface(shader, parameters, note):
     from . import native, node_defaults, shader_library
     if shader in ('HairMaterial_v3', 'HairDiffuseMaterial', 'HairToonMaterial'):
         return hair_surface(shader, parameters, note)
+    if shader == 'UsdPreviewSurface':
+        # USD's preview material as the DwaBaseMaterial settings that say the same (its diffuse colour the albedo, its
+        # emissive colour the emission, its opacity the presence); a specular workflow's colour is not followed.
+        usd = node_defaults.started(shader, parameters)
+        attributes = shader_library.catalog()[shader]['attributes']
+
+        def held(key, missing):
+            if key in usd:
+                return usd[key]
+            try:
+                return node_defaults.value(attributes[key]) if key in attributes else missing
+            except ValueError:
+                return missing
+        if int(held('useSpecularWorkflow', 0)):
+            note('a USD Preview Surface\'s specular workflow')
+        emission = held('emissiveColor', [0.0, 0.0, 0.0])
+        coat = float(held('clearcoat', 0.0))
+        return native_surface('DwaBaseMaterial', {
+            'albedo': held('diffuseColor', [0.18, 0.18, 0.18]), 'roughness': float(held('roughness', 0.5)),
+            'metallic': float(held('metallic', 0.0)), 'refractive_index': float(held('ior', 1.5)),
+            'presence': float(held('opacity', 1.0)), 'emission': emission, 'show_emission': any(float(c) > 0 for c in emission),
+            'clearcoat': coat, 'clearcoat_roughness': float(held('clearcoatRoughness', 0.01)), 'show_clearcoat': coat > 0}, note)
     if shader not in ('DwaBaseMaterial', 'DwaMetalMaterial', 'DwaSolidDielectricMaterial', 'DwaRefractiveMaterial', 'DwaEmissiveMaterial', 'DwaSkinMaterial',
                       'DwaToonMaterial', 'DwaVelvetMaterial_v2'):
         return None
@@ -597,8 +622,12 @@ GRAPH_INPUTS = {'albedo': 'diffCol', 'hair_color': 'diffCol', 'roughness': 'roug
                 'clearcoat_roughness': 'coatRough', 'anisotropy': 'aniso', 'scattering_color': 'subsCol',
                 'input_normal': 'normal', 'presence': 'dissolve',
                 # Its amount is the map's brightness (wired_layers), as MoonRay multiplies the two.
-                'diffuse_transmission_color': '_backCol'}
-GRAPH_SWITCHES = {'emission': 'show_emission', 'clearcoat': 'show_clearcoat', 'clearcoat_roughness': 'show_clearcoat'}
+                'diffuse_transmission_color': '_backCol',
+                # Rough glass's own roughness, and USD Preview Surface's names for the same channels.
+                'independent_transmission_roughness': 'tranRough',
+                'diffuseColor': 'diffCol', 'emissiveColor': 'lumiCol', 'opacity': 'dissolve', 'clearcoatRoughness': 'coatRough'}
+GRAPH_SWITCHES = {'emission': 'show_emission', 'clearcoat': 'show_clearcoat', 'clearcoat_roughness': 'show_clearcoat',
+                  'independent_transmission_roughness': 'use_independent_transmission_roughness'}
 GRAPH_WRAP = {'periodic': 'repeat', 'repeat': 'repeat', 'clamp': 'edge', 'mirror': 'mirror', 'black': 'reset'}
 
 
@@ -945,6 +974,83 @@ def graph_expression(graph, identity, effect):
 MATH_NEUTRAL = {'multiply': 1.0, 'add': 0.0, 'subtract': 0.0}
 
 
+_AVERAGES = {}
+
+
+def image_average(path, linearize=False, runtime=None):
+    """An image's average colour [r, g, b] (oiiotool --printstats), linear where linearize (an sRGB image's own
+    numbers); None where it cannot be read. Kept by the file's size and time."""
+    import subprocess
+    from pathlib import Path
+    from . import native
+    try:
+        stat = Path(path).stat()
+    except OSError:
+        return None
+    key = (str(path), stat.st_size, stat.st_mtime_ns, linearize)
+    if key in _AVERAGES:
+        return _AVERAGES[key]
+    found = None
+    try:
+        tool = native.tool('oiiotool.exe', runtime)
+        made = subprocess.run([str(tool), str(path), '--printstats'], env=native.environment(tool.parent), stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        for line in made.stdout.splitlines():
+            if 'Avg:' in line:
+                # "Stats Avg: 0.4996 0.4996 0.4996 0.999 ... (float)": the numbers, the first three its colour.
+                values = []
+                for word in line.split('Avg:', 1)[1].split():
+                    try:
+                        values.append(float(word))
+                    except ValueError:
+                        pass
+                found = (values + values[-1:] * 3)[:3]
+                break
+    except (OSError, ValueError, subprocess.SubprocessError):
+        found = None
+    if found is not None and linearize:
+        found = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in found]
+    _AVERAGES[key] = found
+    return found
+
+
+def graph_averages(source, note, runtime=None, skip=()):
+    """The material's inputs wired in its graph that MoonLightIPR has no per-pixel channel for (a glitter's density, a
+    fuzz's roughness, a toon's ramp...): each the average of what is wired to it, an image as it is or any other node
+    baked as MoonRay draws it (graph_bake), as the value the material is read with. {input: value}; each named in the
+    notices as shown at its average."""
+    from . import nodes, graph_bake
+    try:
+        graph = nodes.expand_ocean(nodes.effective(source['node_graph']))
+        root = graph['nodes'][graph['root']]
+        spec = nodes.specs(root['type'])
+    except (ValueError, KeyError, TypeError):
+        return {}
+    found = {}
+    for key, identity in (root.get('inputs') or {}).items():
+        attribute = spec.get(key) or {}
+        kind = attribute.get('type')
+        if key in GRAPH_INPUTS or key in skip or key == 'metallic_color' or kind not in ('Float', 'Rgb', 'Vec3f', 'Int'):
+            continue
+        node = graph['nodes'].get(identity)
+        if node is None:
+            continue
+        average = None
+        if node.get('type') == 'image' and (node.get('parameters') or {}).get('file'):
+            values = node.get('parameters') or {}
+            average = image_average(values['file'], linearize=bool(values.get('srgb', True)) and kind == 'Rgb', runtime=runtime)
+        elif runtime and graph_bake.reason(graph, identity) is None:
+            try:
+                average = image_average(graph_bake.bake(graph, identity, runtime, graph_bake.single_image(graph, identity)), runtime=runtime)
+            except Exception:  # noqa: BLE001 - a bake that fails leaves the input at its own value
+                average = None
+        if average is None:
+            continue
+        found[key] = list(average) if kind in ('Rgb', 'Vec3f') else (sum(average) / 3.0 if kind == 'Float' else int(round(sum(average) / 3.0)))
+        note('a map wired to %s, shown at its average' % key.replace('_', ' '))
+    return found
+
+
 def graph_layers(source, note, runtime=None, displacement=None, wanted='height', as_effect='displace'):
     """What is wired into a native material's graph, as texture layers over its own values: an
     image node as it is, and any other node that depends on the UVs alone as MoonRay bakes it.
@@ -991,9 +1097,11 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
                     continue        # no metal: its colour shows nowhere, in MoonRay too
                 effect = 'diffCol'
             else:
-                note('a map wired to %s' % key.replace('_', ' '))
+                # A number or colour input with no channel here is shown at its average (graph_averages), which says so.
+                if (nodes.specs(root['type']).get(key) or {}).get('type') not in ('Float', 'Rgb', 'Vec3f', 'Int'):
+                    note('a map wired to %s' % key.replace('_', ' '))
                 continue
-        if key in GRAPH_SWITCHES and not switches.get(GRAPH_SWITCHES[key], False):
+        if key in GRAPH_SWITCHES and root.get('type') != 'UsdPreviewSurface' and not switches.get(GRAPH_SWITCHES[key], False):
             continue
         # The layers of this input go here; a metal colour's are laid on after the rest (metallic_tint).
         out = layers
@@ -1411,7 +1519,19 @@ class Compiler:
         if native:
             # A native MoonRay material: its own attributes say what it looks like, not the Modo
             # material it rides on.
-            surface = native_surface(native, source.get('native_parameters') or {}, lambda what: self.note(what, name))
+            from . import moonlightipr_layered
+            if native in moonlightipr_layered.COMBINING and source.get('node_graph'):
+                # DwaLayer, DwaMix and DwaSwitch as MoonRay makes them: their materials blended setting by setting;
+                # the graph read on from the material that weighs most (its textures).
+                surface, source = moonlightipr_layered.surface(source, lambda what: self.note(what, name), native_surface)
+                native = source.get('native_shader')
+            else:
+                parameters = dict(source.get('native_parameters') or {})
+                if source.get('node_graph'):
+                    # Inputs with no per-pixel channel here: at the average of what is wired to them.
+                    from . import native as _native
+                    parameters.update(graph_averages(source, lambda what: self.note(what, name), self.runtime or _native.default_runtime()))
+                surface = native_surface(native, parameters, lambda what: self.note(what, name))
             wired = []
             if surface is None:
                 self.note('%s, shown with the values of the Modo material' % native, name)
@@ -1887,6 +2007,9 @@ class Compiler:
         flakes = source.get('_glitter') if not source.get('_hair') and not fog and not catcher else None
         if flakes:
             flags |= MATERIAL_GLITTER
+        back = material.get('_back_index') if not source.get('_hair') and not fog else None
+        if back is not None:
+            flags |= MATERIAL_TWO_SIDED
         record = struct.pack('<46f4I', *values, flags | (MATERIAL_HAIR if source.get('_hair') else 0) | (MATERIAL_VOLUME if fog else 0), start, len(self.layers) - start,
                              UV_SLOTS if tangent_slot is None else tangent_slot)
         if toon:
@@ -1950,4 +2073,6 @@ class Compiler:
                 raise ValueError('Material %s has a glitter that cannot be read' % name)
             switches = (1 if flakes['compensate'] else 0) | (2 if flakes['approximate'] else 0) | (4 if flakes['additive'] else 0)
             record += struct.pack('<iII20f', max(0, min(int(flakes['seed']), 2 ** 31 - 1)), int(flakes['space']), switches, *numbers)
+        if back is not None:
+            record += struct.pack('<I', int(back))
         return record

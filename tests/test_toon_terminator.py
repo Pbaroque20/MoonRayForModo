@@ -115,8 +115,8 @@ class ToonTerminator(unittest.TestCase):
         # from single-value grids (scalar_emission), the tilt-shift camera (tilt_shift), shadow catchers (backplate), glass in alpha (glass_alpha),
         # dense glitter's flake caches (flake_caches), displaced hard edges (displaced_hard_edges), Rhea's radiance cache
         # (xpu2_rhea_cache), the Camera Background in MoonRay (camera_only_lights) and cookie filters without blur
-        # (cookie_unblurred).
-        self.assertEqual(len(native.source_switches()), 26)
+        # (cookie_unblurred), and the Wireframe through Dissolve (wireframe_presence).
+        self.assertEqual(len(native.source_switches()), 27)
 
     def test_on_the_preferences_page(self):
         page = (KIT / 'preferences.cfg').read_text(encoding='utf-8')

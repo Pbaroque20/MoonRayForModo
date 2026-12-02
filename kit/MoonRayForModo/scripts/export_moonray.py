@@ -3,7 +3,7 @@
     @{kit_MoonRayForModo:scripts/export_moonray.py} "scene.lxo" "out.rdla" [frames] [format=rdla|rdlb|split] [outputs=0|1] [collect=0|1] ["report=file.txt"]
 out.rdla writes RDLA, out.rdlb writes RDLB, unless format= says (split: settings as RDLA, geometry as RDLB, MoonRay's
 split scene); "frames" writes one scene for each frame of the frame range; outputs=0 leaves the AOVs, Cryptomatte and
-deep out; collect=1 copies the pictures the scene reads into a folder beside it. The scene is written with its render
+deep out; collect=1 (the default; collect=0 leaves them in the kit's texture cache) copies the pictures the scene reads into a folder beside it. The scene is written with its render
 outputs, as Export as MoonRay Scene writes it, by the scene's own MoonRay render settings.
 
 report= names a text file the script writes what came of it in, a line each, its kind and a tab before it: "wrote" and a
@@ -32,7 +32,7 @@ try:
     opened = time.perf_counter()
     warnings = []
     written = scene_export.export({'path': args[1], 'format': kind, 'frames': 'frames' in [w.lower() for w in words],
-                                   'outputs': named.get('outputs', '1') != '0', 'collect': named.get('collect', '0') == '1'}, warnings)
+                                   'outputs': named.get('outputs', '1') != '0', 'collect': named.get('collect', '1') != '0'}, warnings)
     said = [('wrote', str(p)) for p in written] + [('notice', w) for w in warnings]
     said.append(('timing', 'opened in %.1f s, written in %.1f s' % (opened - began, time.perf_counter() - opened)))
 except Exception as exc:
