@@ -3798,7 +3798,8 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   // space for every instance of it, placed by each instance's transform as MoonRay's instances are (its hits through
   // IntersectionInit's transforms), with the instance's attributes its own. Baked into a mesh of its own as before: an
   // instance that moves, bounds a volume, is single-sided, is the bake camera's mesh, or whose triangles XPU2 displaces.
-  const std::string sharedKey=o.getName()+piece.suffix;
+  // Instances share it only with those whose materials want the same polygon corners (polysWanted).
+  const std::string sharedKey=o.getName()+piece.suffix+(polysWanted&&paths?"|polyvertices":"");
   const bool shareInstance=paths&&item.instancer&&!item.moves&&o.getSceneClass().getName()=="RdlMeshGeometry"&&volumeIndex<0&&mat&&
    !meshHasMotion(o)&&&o!=bakeGeometry&&get<rdl::Int>(o,"side_type")!=1&&!(displacementShader&&!subdGeometry&&!polyGeometry)&&sharedInstances();
   const long long lookupBegan=nowNs();

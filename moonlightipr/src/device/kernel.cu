@@ -4386,7 +4386,9 @@ ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMes
             const bool lastInside = primitive + 1 < mesh.triangleCount && triangles[primitive + 1].x == triangle.x && triangles[primitive + 1].y == triangle.z;
             if (!firstInside) edge = fminf(edge, barycentrics.y * twice / fmaxf(length(p1 - p0), 1e-12f));
             if (!lastInside) edge = fminf(edge, barycentrics.x * twice / fmaxf(length(p0 - p2), 1e-12f));
-            const float halfWidth = 0.5f * fmaxf(layer.settings[0], 0.0f);
+            // As far from the edge as MoonRay's WireframeMap reaches (its half width and half again: 0.75 of the
+            // width), which Modo's render matches (processing suite, 2026-12-02; MoonLightIPR's were two thirds as wide).
+            const float halfWidth = 0.75f * fmaxf(layer.settings[0], 0.0f);
             const float soft = fmaxf(halfWidth * clamp(layer.settings[1], 0.0f, 1.0f), 1e-7f);
             const float t = 1.0f - clamp((edge - (halfWidth - soft)) / (2.0f * soft), 0.0f, 1.0f);
             value = lerp(vec(layer.color2), value, t);
