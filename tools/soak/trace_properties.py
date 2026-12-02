@@ -624,6 +624,10 @@ def moonshine_group():
                     params[lobe] = 1.0
             if linked.startswith('metallic_') and spec.get('metallic', {}).get('type') == 'Float':
                 params['metallic'] = 1.0
+            # Lobes with no show_ switch, at 0 by default: their own settings count once they are there.
+            for lobe in ('iridescence', 'clearcoat', 'fuzz', 'glitter', 'diffuse_transmission'):
+                if linked.startswith(lobe + '_') and spec.get(lobe, {}).get('type') == 'Float':
+                    params[lobe] = 1.0
             if linked == 'shading_tangent' and spec.get('anisotropy', {}).get('type') == 'Float':
                 params['anisotropy'] = 0.8
             # A ramp's entries count up to its points: each ramp ten points (a toon's diffuse and specular ramps, a hair

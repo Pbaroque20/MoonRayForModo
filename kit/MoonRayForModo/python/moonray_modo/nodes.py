@@ -116,6 +116,8 @@ from .math_nodes import SCHEMAS as MATH_SCHEMAS
 MAPS.update(MATH_SCHEMAS)
 
 def specs(kind):
+    from . import procedural_nodes
+    if procedural_nodes.is_kind(kind): return procedural_nodes.specs(kind)
     if kind in shader_library.catalog(): return shader_library.catalog()[kind]['attributes']
     if kind in map_library.catalog():return map_library.catalog()[kind]['attributes']
     if kind not in MAPS: raise ValueError('Unsupported node type: '+str(kind))
@@ -139,7 +141,13 @@ def specs(kind):
         result['mask']['comment']="Where the layer is laid on: its image's alpha, a Layer Mask. Times the opacity."
     if kind=='modo_procedural':
         from . import procedurals
-        result['pattern']['enum']=dict(procedurals.PATTERNS)
+        # Modo's own patterns, every Enhance: Modo texture, the Waveforms (as processes, 420 on), Process (401) and
+        # RegionalHSV (400): each by its name, its number as modo_patterns.h has it.
+        found=dict(procedurals.PATTERNS)
+        found.update({kind:number for kind,(number,_,_) in procedurals.ENHANCE.items() if isinstance(kind,str)})
+        found.update({'val.Waveforms_%s.RJJ (process)'%name:420+i for i,name in enumerate(procedurals.WAVEFORMS)})
+        found.update({'process':401,'val.Process_RegionalHSV.RJJ':400})
+        result['pattern']['enum']=found
         result['output']['enum']={'Colour':0,'Alpha':1}
         result['settings']['comment']="The pattern's own settings, as the kit reads them from a Shader Tree layer (procedurals.MAP_SETTINGS); the last two are its bias and gain."
         result['rows']['comment']="The texture's place: three rows that take a point of the world into the texture's space (its Texture Locator's)."
@@ -185,6 +193,12 @@ def effective(graph):
     if not isinstance(graph,dict) or graph.get('version')!=1: raise ValueError('Unsupported node graph version')
     result=copy.deepcopy(graph)
     if not isinstance(result.get('nodes'),dict) or len(result['nodes'])>1000: raise ValueError('Node graph requires at most 1000 nodes')
+    # Modo's procedural textures as graph nodes (procedural_nodes): each the Modo Procedural node its Shader Tree reader
+    # makes, which every engine draws.
+    from . import procedural_nodes
+    for identity,node in list(result['nodes'].items()):
+        if isinstance(node,dict) and procedural_nodes.is_kind(node.get('type')):
+            result['nodes'][identity]=procedural_nodes.expand(node)
     for node in result['nodes'].values():
         # An Ocean node's Size, which it no longer has (ocean.FITTED_SIZE): left out of graphs saved with it.
         if node.get('type') in OCEAN_NODES and isinstance(node.get('parameters'),dict):node['parameters'].pop('size',None)
@@ -518,7 +532,8 @@ def validate(graph):
 
 
 def kinds():
-    return list(MAPS)+sorted(map_library.catalog())+sorted(shader_library.catalog())
+    from . import procedural_nodes
+    return list(MAPS)+sorted(map_library.catalog())+sorted(shader_library.catalog())+sorted(procedural_nodes.kinds())
 
 
 def projection_descriptor(node):
