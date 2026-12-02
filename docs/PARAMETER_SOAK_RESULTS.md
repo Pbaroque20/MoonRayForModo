@@ -49,7 +49,7 @@ This page records what each run found and what was done about it, newest run fir
 | lights | 91 | 2026-12-01 | 8 failures | Round 22: MoonRay NaN gone, MoonLightIPR mirror lobe switch fixed, barn door cell fixed; ellipse judged as an edge; MoonLightIPR Mesh Light, Rect spread, link with a light left out open |
 | outputs | — | 2026-12-02 | SHIPPABLE (0 failures; was 11) | Round 41, fresh renders: the Wireframe through Dissolve (Source Override, d7186f49) stays 0 to 1 in MoonRay and XPU2; MoonLightIPR reads the new scene form |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
-| processing | 272 | 2026-12-02 | 304 failures (first judging) | Every channel of each Processing texture. Most failures were the test's own: Occlusion and Curvature on a one-quad floor (now 24 x 24), Tension and Variation constant as in Modo, Constant black at Modo's default; judged next against Modo's own render (round 46) |
+| processing | 142 | 2026-12-02 | 501 failures against Modo's own render | Round 46: [below](#processing-round-46-judged-2026-12-02-against-modos-own-render-501-failures). EasyGrad's weights fixed, RegionalHSV held to MoonRay; XPU2 wireframe open. Re-judged in round 47 |
 
 The counts are each suite's latest judging.
 
@@ -339,6 +339,44 @@ partly, 86 far: the patterns were written after Modo's look, not measured.
 - **To do, family by family:** Geometric's last four (above), Skins, Panels,
   Organic, Noise, Space, Water. Built into all three engines (rounds 32-34; XPU2's GPU programs compiled again): the materials suite's
   Waveform cells pass in all three (a checker beneath each). Fish Scales: XPU2 and MoonLightIPR agree, MoonRay 1.5x: open.
+
+### Procedural sweep, 2026-12-02: the next families against Modo's series
+
+Each port is fitted to Modo's pictures over a setting's range (round 43's series), checked with tools/rjj_compare.py;
+the difference is mean plus spread against Modo's, worst picture of the texture.
+
+| Texture | Was | Now | What Modo does |
+| --- | --- | --- | --- |
+| Tiles Rounded Tile | black | 0.02 | Its pattern was sent to the wrong half of the tiles code (bug) |
+| Tiles Spots | all white | 0.06 | Radius is a share of the square across |
+| Space Windows | black | 0.03 | 10.67 windows to the unit, frame widened by H/V Max; H/V Min do nothing in Modo |
+| Noise Dented, Space Terra | 0.92, 0.76 | 0.01 | The kit drew their inverse |
+| Skins Peened, DinoSkin | 0.82, 0.81 | 0.05, 0.01 | Soft bright spots on black about a metre apart |
+| Organic Electric, Caustic, Crackle, Wires, ArtDeco | 0.68 to 0.43 | 0.01 to 0.04 | Octaves added as Modo's fractal noise adds them; Wires and ArtDeco on square cells |
+| Noise Pebbles, MarbleVein; Geometric Cubic | 0.49, 0.14 | 0.02 | Max Freq bands; Cubic's Low and High |
+| Space Planet, Nurnies; Skins Disease, Monster | 0.46 to 0.37 | 0.08 to 0.01 | Latitude ice caps; grey panels; blotches with fine marks; small dim scales |
+| Panels (all six) | 8x too large | 0.02 (Peel, Rivets, Rust) | 0.25 by 0.125 panels; Rivets alone on black; Peel Width darkens |
+| Tiles TarTan, Diamond Deck, Bricks, Paving, Basket, Cubes, TriHexes, Lattice1-2, Fish Scales, Shingles, Parquet | 0.2 to 0.6 | 0.01 to 0.1 | Sizes at Modo's default repeats, thin seams, Distrib fading Diamond Deck and Rounded Tile |
+
+Still far: Display UVLEDs (a meter drawn in UV space), Tiles DashLine (one dashed line), Skins FrogSkin (spot sizes
+from noise), Organic Blister, Space Rings (brightness by radius), Skins Leather and Peened's Detail. Built into all
+three engines in round 47.
+
+### Processing, round 46 (judged 2026-12-02 against Modo's own render, 501 failures)
+
+Modo's command-line version rendered the suite's two frames (54 min); the judge holds each cell to it.
+
+- **EasyGrad (293):** Modo reads what is beneath as half red, 0.38 green, 0.12 blue (a linear red 0.72 lands at 0.37 on
+  its gradient, a blue at 0.11, greys at their own value); the kit used Rec. 709 weights. Fixed in MoonRay's graph
+  (drawn by XPU2 too) and MoonLightIPR's kernel (03db9c8d, tests/test_easygrad_weights.py).
+- **RegionalHSV (88):** Modo colours each region at random from its own random numbers; the plugin's engines share
+  theirs. Its cells are now held to MoonRay's picture (cd33af83).
+- **Wireframe (99):** XPU2 draws each quad's diagonal and only part of its edges (dotted), where MoonRay and Modo
+  draw the faces' edges: open. Transition Width and Bias change little in MoonRay and MoonLightIPR.
+- **Process, Vertex Map, Constant (21):** Bias, Gain and Saturation of Process, and a Vertex Map's colour, change
+  little or nothing (under 1%): open.
+
+Recaptured and judged with the round 47 builds.
 
 ### Rounds 18-22 (2026-12-01)
 
