@@ -1252,15 +1252,17 @@ MP_HEAVY float mp_tiles_first(int pattern, float x, float y, int seed, MP_Settin
         float u = x;
         float v = y;
         if (pattern == 171) { u = (x + y) * 0.70710678f; v = (y - x) * 0.70710678f; }
-        float hw = pattern == 170 ? MP_MAX(0.01f, mp_clamp01(s.v[0]) * 0.5f) : 0.15f;
+        // Modo's (its pictures at its default repeats, 2026-12-02): Lattice1's bars thin (Thickness 0.25 an eighth
+        // of a cell), Lattice2's wide, small dark holes between.
+        float hw = pattern == 170 ? MP_MAX(0.01f, mp_clamp01(s.v[0]) * 0.24f) : 0.45f;
         int i = (int)MP_FLOOR(u + 0.5f);
         int j = (int)MP_FLOOR(v + 0.5f);
         float du = MP_ABS(u - (float)i);
         float dv = MP_ABS(v - (float)j);
         float shadeU = MP_SQRT(mp_clamp01(1.0f - (du / hw) * (du / hw)));
         float shadeV = MP_SQRT(mp_clamp01(1.0f - (dv / hw) * (dv / hw)));
-        float barU = pattern == 171 ? 0.6f + 0.4f * mp_random(i, 0, 1, seed) : 1.0f;
-        float barV = pattern == 171 ? 0.6f + 0.4f * mp_random(j, 0, 2, seed) : 1.0f;
+        float barU = pattern == 171 ? 0.85f + 0.15f * mp_random(i, 0, 1, seed) : 1.0f;
+        float barV = pattern == 171 ? 0.85f + 0.15f * mp_random(j, 0, 2, seed) : 1.0f;
         int over = mp_mod(i + j, 2);
         if (du < hw && (over != 0 || dv >= hw)) t = barU * shadeU;
         else if (dv < hw) t = barV * shadeV;
