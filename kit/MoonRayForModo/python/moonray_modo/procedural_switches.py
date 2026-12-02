@@ -16,6 +16,9 @@ NEEDS = {
         'freqRatio': ('type', 2.0, '=fractal|turbulence'),
         'freqs': ('type', 4.0, '=fractal|turbulence'),
     },
+    'val.Display_UVLEDs.RJJ': {
+        'Seed': ('Time', 500.0, 0.0),
+    },
     'val.Geometric_Box.RJJ': {
         'Detail': ('Magnitude', 1.0, 0.0),
         'NoiseType': ('Magnitude', 'Perlin', 0.0),
