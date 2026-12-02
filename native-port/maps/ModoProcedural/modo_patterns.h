@@ -1380,14 +1380,16 @@ MP_HEAVY float mp_tiles_second(int pattern, float x, float y, int seed, MP_Setti
         t = mp_tile_face(e, s.v[2], s.v[3], mp_random(tile.a, tile.b, 0, seed), s.v[1]);
     } else if (pattern == 185) {
         // TarTan: width, height, thick, thread. Bands across and along, the width and height apart and thick
-        // wide, with a fine twill of threads over them.
-        float w = MP_MAX(0.01f, s.v[0]);
-        float h = MP_MAX(0.01f, s.v[1]);
+        // wide, with a fine twill of threads over them. Modo repeats it every Width / 20 repeats across and Height / 20
+        // up (1.5 at its default 30: its pictures, 2026-12-02).
+        float w = MP_MAX(0.01f, s.v[0]) / 20.0f;
+        float h = MP_MAX(0.01f, s.v[1]) / 20.0f;
         float hw = mp_clamp01(s.v[2]) * 0.5f;
         float bx = 1.0f - mp_step(MP_ABS(mp_fract(x / w) - 0.5f), hw, 0.01f);
         float by = 1.0f - mp_step(MP_ABS(mp_fract(y / h) - 0.5f), hw, 0.01f);
-        float twill = mp_mod((int)MP_FLOOR(x * 40.0f) + (int)MP_FLOOR(y * 40.0f), 4) < 2 ? 1.0f : 0.0f;
-        t = mp_clamp01(0.45f * (bx + by) + 0.1f + mp_clamp01(s.v[3]) * 0.1f * (twill - 0.5f));
+        float twill = mp_mod((int)MP_FLOOR(x / w * 8.0f) + (int)MP_FLOOR(y / h * 8.0f), 4) < 2 ? 1.0f : 0.0f;
+        // Modo's is darker (a mean of a third at its defaults) and darker still with more Thread.
+        t = mp_clamp01((0.33f * (bx + by) + 0.08f * (twill - 0.5f)) * MP_POW(3.0f / MP_MAX(0.5f, s.v[3]), 0.8f));
     } else if (pattern == 186) {
         // Tiler: seed, distribution, grout, bevel, round, tile type. Tiles laid in one of 26 layouts.
         MP_Tile tile = mp_tiler((int)s.v[5], x, y, mp_clamp01(s.v[4]) * 0.5f, seed);
