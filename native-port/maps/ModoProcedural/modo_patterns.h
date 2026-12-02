@@ -2388,9 +2388,11 @@ MP_FUNC MP_Rgb mp_from_hsv(float h, float s, float v) {
 // min and max.
 MP_HEAVY MP_Rgb mp_regional_hsv(float r, float g, float b, MP_Settings s) {
     int seed = (int)s.v[0];
-    int kr = (int)MP_FLOOR(mp_clamp01(r) * 255.0f + 0.5f);
-    int kg = (int)MP_FLOOR(mp_clamp01(g) * 255.0f + 0.5f);
-    int kb = (int)MP_FLOOR(mp_clamp01(b) * 255.0f + 0.5f);
+    // A region is its colour to 16 levels of its square root: the engines read an 8-bit image a little apart (MoonRay
+    // with a 2.2 power, the others by sRGB: a grey 0.586 against 0.577), and to 1/255 they gave one region two colours.
+    int kr = (int)MP_FLOOR(MP_SQRT(mp_clamp01(r)) * 16.0f);
+    int kg = (int)MP_FLOOR(MP_SQRT(mp_clamp01(g)) * 16.0f);
+    int kb = (int)MP_FLOOR(MP_SQRT(mp_clamp01(b)) * 16.0f);
     float low = mp_hue(s.v[1], s.v[2], s.v[3]);
     float high = mp_hue(s.v[4], s.v[5], s.v[6]);
     float h = mp_lerp(low, high, mp_random(kr, kg, kb, seed));
