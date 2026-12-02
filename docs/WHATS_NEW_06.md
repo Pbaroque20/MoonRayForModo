@@ -21,6 +21,10 @@
 - **Thin glass shadows** work on Shader Tree materials too.
 - **Motion blur renders with fur**, and each frame of an animation has its own noise.
 
+## XPU2 Rhea
+
+- **Rhea is quicker to hand over to XPU2's final picture.** While you drag, Rhea keeps its smooth vector view; when you let go, XPU2's picture fades in over it with Rhea filling the gaps, and the final picture now arrives as quickly as XPU2 RT gives it without Rhea. Rhea learns from XPU2 once at the end of each frame instead of all through it, stops reshaping its picture once XPU2's covers the view, and draws its own picture only while it is on screen. On the car test scene the final picture comes in 55.8 s, where it took 59.7 s before (XPU2 RT without Rhea: 64.8 s). Drags are unchanged.
+
 ## XPU2
 
 - **Pictures larger than 8 megapixels** (a 3000 × 3000 render) are rendered by XPU2 itself, up to Modo's 16384 a side. They went to MoonRay XPU.
