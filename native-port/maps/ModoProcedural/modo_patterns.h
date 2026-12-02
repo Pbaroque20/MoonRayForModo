@@ -1162,8 +1162,10 @@ MP_HEAVY float mp_tiles_first(int pattern, float x, float y, int seed, MP_Settin
         float shadeB = MP_SQRT(mp_clamp01(1.0f - (fb / wb) * (fb / wb)));
         int inA = MP_ABS(fa) < wa ? 1 : 0;
         int inB = MP_ABS(fb) < wb ? 1 : 0;
-        float colourA = mp_mod(j, 2) != 0 ? s.v[4] : s.v[2];
-        float colourB = mp_mod(i, 2) != 0 ? s.v[5] : s.v[3];
+        // Modo's (its pictures, 2026-12-02): a bright even weave at its defaults, Thread and Weave 0.5 drawn white
+        // and the second colours, 0 by default, not used until set.
+        float colourA = mp_clamp01(2.0f * (mp_mod(j, 2) != 0 && s.v[4] > 0.0f ? s.v[4] : s.v[2]));
+        float colourB = mp_clamp01(2.0f * (mp_mod(i, 2) != 0 && s.v[5] > 0.0f ? s.v[5] : s.v[3]));
         int over = mp_weave_over((int)s.v[12], i, j, seed);
         if (inA != 0 && (over != 0 || inB == 0)) t = colourA * shadeA;
         else if (inB != 0) t = colourB * shadeB;
