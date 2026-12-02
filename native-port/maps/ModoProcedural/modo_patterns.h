@@ -1794,9 +1794,19 @@ MP_HEAVY float mp_enhance_skins(int pattern, int type, float x, float y, float z
         t = mp_clamp01(0.85f * rings + 0.15f + mp_clamp01(s.v[3]) * 0.3f * grain);
     } else if (pattern == 246) {
         // Leather: seed, low, high, levels. Pebbled hide parted by creases.
-        // Modo's: wide soft creases about a metre apart where the noise crosses its middle (ridged), not cells.
-        float n = mp_fbm(type, x * 1.1f, y * 1.1f, z * 1.1f, seed, 1.0f, 2.0f, 0.5f, 0);
-        float ridge = 1.0f - MP_MIN(1.0f, MP_ABS(n) * 2.2f);
+        // Modo's (its pictures, 2026-12-02): soft white lines where several noises cross their middles, laid over one
+        // another in overlapping loops, one noise for each Octave; Magnitude adds a broad noise (0.2 Magnitude of one
+        // at 0.2 a unit), whose level lines the white ones then follow (at 8 thin, long and side by side); Detail
+        // roughens them a little. Fitted to its series: 0.45 a unit, ridge (1 - 1.65 |n|)^4.12.
+        int layers = (int)MP_MIN(6.0f, MP_MAX(1.0f, MP_FLOOR(s.v[17] + 0.5f)));
+        float ridge = 0.0f;
+        for (int k = 0; k < layers; ++k) {
+            float f = 0.45f * (1.0f + 0.15f * (float)k);
+            float n = mp_fbm(type, x * f, y * f, z * f, seed + 7 * k, 1.0f, 2.0f, 0.5f, 0) +
+                      0.2f * s.v[18] * mp_fbm(type, x * 0.2f, y * 0.2f, z * 0.2f, seed + 3 + 7 * k, 1.0f, 2.0f, 0.5f, 0) +
+                      0.15f * mp_clamp01(s.v[20]) * mp_fbm(type, x * 3.0f * f, y * 3.0f * f, z * 3.0f * f, seed + 1 + 7 * k, 1.0f, 2.0f, 0.5f, 0);
+            ridge = MP_MAX(ridge, MP_POW(1.0f - MP_MIN(1.0f, MP_ABS(n) * 1.65f), 4.12f));
+        }
         float lo = s.v[1], hi = s.v[2] > s.v[1] ? s.v[2] : s.v[1] + 0.3f;
         t = mp_levels(mp_smooth(mp_range(ridge, lo - 0.3f, hi + 0.2f)), s.v[3]);
     } else if (pattern == 247) {
