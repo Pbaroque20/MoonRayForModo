@@ -924,10 +924,11 @@ def curvature(layer, channel, is_color):
 
 
 def wireframe(layer, channel, color, is_color):
-    """Modo's Wireframe: the first colour along the polygons' edges, width wide, softened over transWidth of it, the
-    second colour (by default not there at all) between them."""
+    """Modo's Wireframe: the first colour along the polygons' edges, reaching width from them, its outer transWidth of
+    that softened (shaped by its Bias and Gain), the second colour (by default not there at all) between them."""
     first = list(color(layer, 'color1', (0, 0, 0))) if is_color else [float(channel(layer, 'value1', 1))] * 3
     second = list(color(layer, 'color2', (0, 0, 0))) if is_color else [float(channel(layer, 'value2', 1))] * 3
     return {'color1': _finite(first, 'Wireframe colour'), 'color2': _finite(second, 'Wireframe colour'),
             'alpha1': float(channel(layer, 'alpha1', 1)), 'alpha2': float(channel(layer, 'alpha2', 0)),
-            'width': max(0.0, float(channel(layer, 'width', .01))), 'soft': min(1.0, max(0.0, float(channel(layer, 'transWidth', .5))))}
+            'width': max(0.0, float(channel(layer, 'width', .01))), 'soft': min(1.0, max(0.0, float(channel(layer, 'transWidth', .5)))),
+            'bias': min(1.0, max(0.0, float(channel(layer, 'bias', .5)))), 'gain': min(1.0, max(0.0, float(channel(layer, 'gain', .5))))}
