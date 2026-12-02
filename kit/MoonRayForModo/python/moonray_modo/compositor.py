@@ -959,6 +959,10 @@ def jobs(graph, files, kinds, folder, channels=None, composite=None):
                 # Set to do nothing: the picture passes as it is.
                 made[identity] = taken['image']
                 continue
+        else:
+            # A node the image tool has no step for (a Cryptomatte node not yet made its matte picture by lowered):
+            # said plainly, where it ran on with no arguments and failed on a name it never set.
+            raise ValueError('The compositor has no image-tool step for a %s node; its picture must be made first' % kind)
         steps.append((args + ['-d', 'float', '-o', str(target)], target))
         made[identity] = target
         if kind in COLOUR and taken.get('mask') is not None and taken.get('image') is not None:
