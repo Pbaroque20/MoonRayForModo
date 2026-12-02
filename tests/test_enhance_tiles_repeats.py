@@ -32,6 +32,14 @@ class TilesRepeats(unittest.TestCase):
         self.assertEqual(read({'Distrib': 0.7, 'Regions': 0})['settings'][at], 0.0)
         self.assertAlmostEqual(read({'Distrib': 0.7, 'Regions': 1})['settings'][at], 0.7)
 
+    def test_distrib_fades_diamond_deck_and_rounded_tile(self):
+        # Modo draws them black at Distrib 0 (2026-12-02): their Fore colour fades to the Back one.
+        for kind in ('val.Tiles_DiamondDeck.RJJ', 'val.Tiles_RoundedTile.RJJ'):
+            self.assertEqual(read({'Distrib': 0.0, 'Regions': 0}, kind)['color1'], [0.0, 0.0, 0.0])
+            self.assertEqual(read({'Distrib': 0.25, 'Regions': 0}, kind)['color1'], [0.25, 0.25, 0.25])
+            self.assertEqual(list(read({'Distrib': 1.0, 'Regions': 0}, kind)['color1']), [1.0, 1.0, 1.0])
+        self.assertEqual(list(read({'Distrib': 0.0, 'Regions': 0})['color1']), [1.0, 1.0, 1.0])
+
     def test_other_families_are_not_scaled(self):
         rows = read({'XRepeats': 24.0}, 'val.Geometric_Linear.RJJ')['rows']
         self.assertAlmostEqual(rows[0][0], 1.0)

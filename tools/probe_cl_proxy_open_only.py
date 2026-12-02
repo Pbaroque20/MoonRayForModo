@@ -4,7 +4,7 @@ at shutdown with Scene Proxies loaded. STEP=capture also runs the kit's render c
 MR_foreign_layers with no item references."""
 import ctypes, os
 import lx
-lx.eval('!scene.open {C:\Users\Raphael Tobar\MoonRayForModo\test-results\references\proxy2-test.lxo} normal')
+lx.eval(r'!scene.open {C:\Users\Raphael Tobar\MoonRayForModo\test-results\references\proxy2-test.lxo} normal')
 step = os.environ.get('STEP', '')
 if step:
     import modo

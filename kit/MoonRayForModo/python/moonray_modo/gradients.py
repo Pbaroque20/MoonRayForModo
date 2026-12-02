@@ -32,6 +32,8 @@ HEIGHTS={'bumpHeight':'bump','displaceHeight':'displace'}
 # Inputs Modo's renders read as one number on every visible surface (tools/probe_gui_gradient_clip.py): Clip Distance 0,
 # with the camera's clipping on or off. The gradient is held at that number.
 HELD={'clipDist':0.0}
+# Enhance: Modo's EasyGrad weighs what is beneath it so (Modo's own render, 2026-12-02).
+EASYGRAD_WEIGHTS=[0.503,0.381,0.116]
 
 
 def in_graph(value):
@@ -220,6 +222,11 @@ def emit(data,current,node,rgb):
     # RampMap refuses more points than this and the layer would render blank.
     data=reduced(data)
     source=data['input']
+    if source=='@vmapcolor':
+        # Modo's Vertex Map Texture with Color on: the RGB map's colour itself (black where the mesh has none, as in
+        # Modo's render, 2026-12-02).
+        return node('AttributeMap',{'primitive_attribute_name':string(data.get('vmap','')),'primitive_attribute_type':'3',
+                                    'default_value':'Rgb(0,0,0)'})
     if source=='@curvature':
         # Modo's Curvature: MoonRay's CurvatureMap, 0.5 flat, turned so that a bulge reads towards 1.
         measured=node('CurvatureMap',{'mode':'2','scale':number(data.get('scale',1)),'power':'1'})
@@ -233,8 +240,9 @@ def emit(data,current,node,rgb):
         signal=sample_signal(data,node,rgb)
     elif source not in current:raise ValueError('Missing gradient source '+source)
     elif data.get('luminance'):
-        # Enhance: Modo's EasyGrad: looked up by the brightness of its own channel beneath it.
-        signal=node('OpMap',{'operation':'8','op1':current[source],'op2':rgb([0.2126,0.7152,0.0722])})
+        # Enhance: Modo's EasyGrad: looked up by the brightness of its own channel beneath it, as Modo weighs it (half
+        # red, 0.38 green, 0.12 blue: its own render, 2026-12-02).
+        signal=node('OpMap',{'operation':'8','op1':current[source],'op2':rgb(EASYGRAD_WEIGHTS)})
     else:signal=node('ModoTextureMap',{'mode':'7','component':'0','foreground':current[source]})
     return node('RampMap',{'ramp_type':'8','wrap_type':'1','color_space':'0',
         'input':signal,

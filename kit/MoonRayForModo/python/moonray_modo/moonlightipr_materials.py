@@ -1313,6 +1313,27 @@ def metallic_tint(graph, root, switches, made, metal, note):
     return rows + [mask, layer]
 
 
+def colour_map_rows(layers):
+    """A Vertex Map Texture with Color on (gradient input '@vmapcolor') as three rows, one a colour channel read as a
+    weight (moonlightipr_scene.with_weights reads name@rgb0..2 from the RGB map), added, as an RGB Vertex Map node is
+    (shader_tree_masks.ipr_rows); the rest as they are."""
+    from .shader_tree_masks import RGB_SUFFIX
+    out = []
+    for layer in layers:
+        data = layer.get('gradient') if layer.get('kind') == 'gradient' else None
+        if not isinstance(data, dict) or data.get('input') != '@vmapcolor':
+            out.append(layer)
+            continue
+        for index in range(3):
+            top = [0.0, 0.0, 0.0]
+            top[index] = 1.0
+            row = dict(layer, gradient={'input': '@vmap', 'vmap': data.get('vmap', '') + RGB_SUFFIX + str(index),
+                                        'label': data.get('label', ''), 'positions': [0.0, 1.0], 'colors': [[0.0] * 3, top]})
+            if index:
+                row['blend'] = 'add'
+            out.append(row)
+    return out
+
 class Compiler:
     """Collects the materials of one scene; textures and coordinate slots are shared between them."""
 
@@ -1687,6 +1708,7 @@ class Compiler:
                     self.note('groups nested more than %d deep' % GROUP_DEPTH, name)
                 path.append(group)
 
+        layers = colour_map_rows(layers)
         for layer in layers:
             layer = dict(layer)
             effect = textures.EFFECT_ALIASES.get(layer['effect'], layer['effect'])

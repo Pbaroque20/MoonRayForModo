@@ -33,6 +33,8 @@ COMMON = {'enable', 'opacity', 'blend', 'invert', 'effect', 'visible', 'render',
           'style', 'parent', 'layerHidden', 'layerOpacity'}
 # Kinds whose look comes from what is beneath them.
 OVER_CHECKER = {'val.Process_EasyGrad.RJJ', 'val.Process_RegionalHSV.RJJ', 'process'}
+# Kinds drawn from random numbers of Modo's own.
+RANDOM_KINDS = {'val.Process_RegionalHSV.RJJ'}
 
 
 def kinds():
@@ -94,6 +96,26 @@ def weight_map(cell, layer):
     grid.set_channel(layer, 'vmap', 'Height', cell.errors)
 
 
+# Channels that are not a setting of the look: the viewport's drawing, and what Modo works out as it renders (a
+# Gradient's input value and its texture's own values, raw and as laid on).
+NOT_SETTINGS = ('gldisp', 'ignSclGrp', 'inVal')
+COMPUTED = ('raw', 'texture')
+PLAIN = ('float', 'integer', 'boolean', 'string', 'distance', 'percent', 'angle', 'light', 'fpixel', 'color1', 'uvcoord',
+         'axis', 'time', 'mass', 'speed', 'acceleration', 'force')
+
+
+def settable(layer, name):
+    """Whether a channel is a setting to change: a plain number, switch, choice or colour (a Gradient's curve, an
+    envelope, ended Modo when read or keyed), not one Modo works out itself."""
+    if name in NOT_SETTINGS or name.startswith(COMPUTED):
+        return False
+    try:
+        storage = str(layer.channel(name).storageType or '')
+    except Exception:  # noqa: BLE001
+        return False
+    return storage in PLAIN
+
+
 def other_value(layer, channel):
     """A value unlike the channel's, as the wiring test changes it: a switch turned over, a whole number one more, a
     share up to 1 halved, any other number doubled (0: 0.5); a choice among words the last other one Modo offers."""
@@ -130,7 +152,14 @@ def other_value(layer, channel):
 def made(g, kind, clip, name, channel=None):
     """A cell for this kind: the layer keyed off and on (channel None), or one of its channels keyed from Modo's default
     to another value."""
-    c = g.cell(name, frames=(1, 2), check='toggle', group=kind, meta={'kind': kind, 'channel': channel, 'modo': True})
+    # The floor in 24 x 24 quads: Occlusion, Curvature and Tension are worked out at the mesh's points (a single quad left
+    # them nothing to show). A Constant starts black, as Modo's does.
+    # RegionalHSV gives each region a colour at random from Modo's own random numbers, which the plugin cannot draw
+    # the same (its engines share theirs): its cells are held to MoonRay's, not Modo's (Modo's render, 2026-12-02).
+    meta = {'kind': kind, 'channel': channel, 'modo': kind not in RANDOM_KINDS}
+    if kind == 'constant':
+        meta['may_go_black'] = True
+    c = g.cell(name, frames=(1, 2), check='toggle', group=kind, meta=meta, divisions=24)
     if c.material is None:
         return None, None
     glow(c)
@@ -169,7 +198,15 @@ def build(g):
             cell, layer = made(g, kind, clip, '%s_layer' % kind.replace('.', '_'))
             if layer is None:
                 continue
-            own = [n for n in layer.channelNames if n not in COMMON and not n.startswith(('pos', 'rot', 'scl'))]
+            listed = [n for n in layer.channelNames if n not in COMMON and not n.startswith(('pos', 'rot', 'scl'))]
+            own = [n for n in listed if settable(layer, n)]
+
+            def storage(n):
+                try:
+                    return str(layer.channel(n).storageType)
+                except Exception:  # noqa: BLE001
+                    return '?'
+            g.report.setdefault('skipped', {})[kind] = {n: storage(n) for n in listed if n not in own}
             g.report.setdefault('channels', {})[kind] = own
             for name in own:
                 g.report['building'] = '%s %s' % (kind, name)
