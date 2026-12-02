@@ -32,7 +32,7 @@ This page records what each run found and what was done about it, newest run fir
 | cameras | 8 | 2026-12-01 | SHIPPABLE (0 failures) | Round 10: MoonLightIPR Inside Out, Zenith Mode, pixel aspect and lobe switches fixed (3cf922a3); was 25 |
 | geometry | many | 2026-12-01 | 16 failures | Frame 2 wrongly called stale (UDIM; judge fixed, round 14); MoonLightIPR fur and ocean open |
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
-| materials | 215 | 2026-12-01 | 14 failures | Round 34: Tiles and Waveforms as Modo draws them, procedural grain fixed, Revert no longer stops on a dialog; open: converted roughness, MoonLightIPR roughness 0.95, Fish Scales in MoonRay |
+| materials | 215 | 2026-12-01 | 14 failures | Round 38: 10 Geometric patterns as Modo draws them, no new failures. Round 34: Tiles and Waveforms as Modo draws them, procedural grain fixed, Revert no longer stops on a dialog; open: converted roughness, MoonLightIPR roughness 0.95, Fish Scales in MoonRay |
 | render_settings | 12 | 2026-12-01 | 8 failures | Round 18: Camera Background in MoonRay (override); open: MoonLightIPR glass tile at depth 0, XPU2 noise at mirror depth 8 and texture blur 0.2 |
 | source_overrides | 23 | 2026-12-01 | 2 failures | Only 8-bit textures (MoonRay's 2.2 power, 1.5%: the cell now allows 3%) |
 | lights | 91 | 2026-12-01 | 8 failures | Round 22: MoonRay NaN gone, MoonLightIPR mirror lobe switch fixed, barn door cell fixed; ellipse judged as an edge; MoonLightIPR Mesh Light, Rect spread, link with a light left out open |
@@ -263,12 +263,12 @@ partly, 86 far: the patterns were written after Modo's look, not measured.
   a ramp draw their curve: curves of the value beneath. Now processes (49e90c8e, pattern 420 on), fitted to Modo's
   curves: within 0.03 on average for 15 of 16, with Invert, Reverse, Repeat and Triangle. Noise is flat white in Modo:
   not matched.
-- **Geometric (14), measured, not yet ported** (round 35: Region Seed 0, and an 8 m wall): Modo's are periodic along
-  the texture's own axes with a period of about 1.5 m, not one shape per 1 m cell as the kit draws them. Linear: a soft
-  ramp of about 0.5 m up Y, white for the rest of the 1.5 m, then a step down; Box and Circular laid around the
-  texture's origin with the same period. Neither the period nor the ramp comes from a visible setting (noise Scale 2,
-  Magnitude 0). Next: finer profiles at several Smooth and Region Seed values, then the port.
-- **To do, family by family:** Geometric (above), Skins, Panels,
+- **Geometric (14): 10 ported** (a02c2312, 90fe8f56; rounds 35-37 on an 8 m wall, Region Seed 0). Modo's are periodic
+  along the texture's own axes with a 1.5 m period, not one shape per 1 m cell. Box, Linear, Corners, Circular, Polygon,
+  Ring, Dimples, Grid, Radial and Spiral now have Modo's bands, each within 0.003 of Modo's mean. Built into all three
+  engines in round 38: the materials suite has the same 14 known failures, none new. Not ported: Star (best fit 0.15
+  off; needs pictures at several Radius and Length values), Iris, Cubic, Random Linear.
+- **To do, family by family:** Geometric's last four (above), Skins, Panels,
   Organic, Noise, Space, Water. Built into all three engines (rounds 32-34; XPU2's GPU programs compiled again): the materials suite's
   Waveform cells pass in all three (a checker beneath each). Fish Scales: XPU2 and MoonLightIPR agree, MoonRay 1.5x: open.
 
