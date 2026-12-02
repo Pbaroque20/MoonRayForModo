@@ -114,10 +114,6 @@ NEEDS = {
         'Scale': ('Magnitude', 2.0, 0.0),
         'Seed': ('Magnitude', 500.0, 0.0),
     },
-    'val.Noise_MarbleVein.RJJ': {
-        'Frequency': ('Octaves', 2.0, 1.0),
-        'Increment': ('Octaves', 0.5, 1.0),
-    },
     'val.Noise_VectorBozo.RJJ': {
         'Frequency': ('Fractalize', 1.0, 0.0),
         'Octaves': ('Fractalize', 4.0, 0.0),
@@ -126,18 +122,10 @@ NEEDS = {
         'Frequency': ('Octaves', 2.0, 0.0),
         'Increment': ('Octaves', 0.5, 0.0),
     },
-    'val.Organic_Caustic.RJJ': {
-        'Frequency': ('Octaves', 2.0, 1.0),
-        'Increment': ('Octaves', 0.5, 1.0),
-    },
     'val.Organic_Cellular.RJJ': {
         'Frequency': ('Fractalize', 2.0, 0.0),
         'Increment': ('Fractalize', 0.5, 0.0),
         'Octaves': ('Fractalize', 3.0, 0.0),
-    },
-    'val.Organic_Crackle.RJJ': {
-        'Fractalize': ('Octaves', 0.0, 1.0),
-        'Octaves': ('Fractalize', 1.0, 0.0),
     },
     'val.Organic_Electric.RJJ': {
         'Frequency': ('Octaves', 2.0, 0.0),
@@ -146,16 +134,11 @@ NEEDS = {
     'val.Organic_Fire.RJJ': {
         'Speed': ('Time', 1.0, 0.0),
     },
-    'val.Organic_Wires.RJJ': {
-        'Frequency': ('Octaves', 2.0, 1.0),
-        'Increment': ('Octaves', 0.5, 1.0),
-    },
     'val.Panels_Peel.RJJ': {
         'Detail': ('Magnitude', 1.0, 0.0),
         'NoiseSeed': ('Magnitude', 500.0, 0.0),
         'NoiseType': ('Magnitude', 'Perlin', 0.0),
         'Octaves': ('Magnitude', 3.0, 0.0),
-        'PeelWidth': ('NoiseType', 0.5, '=Lattice|Value'),
         'Scale': ('Magnitude', 2.0, 0.0),
     },
     'val.Panels_Plates.RJJ': {
@@ -196,16 +179,8 @@ NEEDS = {
     'val.Skins_Crumpled.RJJ': {
         'Gain': ('Levels', 0.5, 3.0),
     },
-    'val.Skins_Disease.RJJ': {
-        'Frequency': ('Octaves', 8.0, 1.0),
-        'Increment': ('Octaves', 0.9, 1.0),
-    },
     'val.Skins_Pastella.RJJ': {
         'Gain': ('Levels', 0.5, 3.0),
-    },
-    'val.Space_Nurnies.RJJ': {
-        'Frequency': ('Octaves', 2.0, 0.0),
-        'Increment': ('Octaves', 0.5, 0.0),
     },
     'val.Tiles_Basket.RJJ': {
         'Detail': ('Magnitude', 1.0, 0.0),
@@ -372,6 +347,16 @@ NEEDS = {
         'Scale': ('Magnitude', 2.0, 0.0),
         'Seed': ('Regions', 500.0, 0.0),
     },
+    'val.Tiles_RoundedTile.RJJ': {
+        'Detail': ('Magnitude', 1.0, 0.0),
+        'Distrib': ('Regions', 1.0, 0.0),
+        'NoiseSeed': ('Magnitude', 500.0, 0.0),
+        'NoiseType': ('Magnitude', 'Perlin', 0.0),
+        'Octaves': ('Magnitude', 3.0, 0.0),
+        'Scale': ('Magnitude', 2.0, 0.0),
+        'Seed': ('Regions', 500.0, 0.0),
+        'Stagger': ('Regions', 0.0, 0.0),
+    },
     'val.Tiles_Shingles.RJJ': {
         'Detail': ('Magnitude', 1.0, 0.0),
         'Distrib': ('Regions', 1.0, 0.0),
@@ -382,14 +367,13 @@ NEEDS = {
         'Seed': ('Regions', 500.0, 0.0),
     },
     'val.Tiles_Spots.RJJ': {
-        'Bias': ('Regions', 0.5, 0.0),
+        'Detail': ('Magnitude', 1.0, 0.0),
         'Distrib': ('Regions', 1.0, 0.0),
-        'Gain': ('Regions', 0.5, 0.0),
-        'Magnitude': ('Regions', 0.0, 0.0),
+        'NoiseSeed': ('Magnitude', 500.0, 0.0),
+        'NoiseType': ('Magnitude', 'Perlin', 0.0),
+        'Octaves': ('Magnitude', 3.0, 0.0),
+        'Scale': ('Magnitude', 2.0, 0.0),
         'Seed': ('Regions', 500.0, 0.0),
-        'Stagger': ('Regions', 0.5, 0.0),
-        'XRepeats': ('Regions', 1.0, 0.0),
-        'YRepeats': ('Regions', 1.0, 0.0),
     },
     'val.Tiles_Stamped.RJJ': {
         'Detail': ('Magnitude', 1.0, 0.0),
