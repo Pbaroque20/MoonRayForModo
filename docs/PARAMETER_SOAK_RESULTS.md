@@ -368,6 +368,23 @@ Still far: Display UVLEDs (a meter drawn in UV space), Tiles DashLine (one dashe
 from noise), Organic Blister, Space Rings (brightness by radius), Skins Leather and Peened's Detail. Built into all
 three engines in round 47.
 
+**Later the same day (built in round 49):**
+
+- **Skins Leather:** Modo's is soft white lines where several noises cross their middles, one noise for each Octave,
+  laid over one another in loops; Magnitude adds a broad noise whose level lines they follow (at 8 thin and side by
+  side). The kit drew wide blobs and read neither Magnitude nor Octaves nor Detail; now within 0.03 of Modo's mean on
+  the wall and at Magnitude 8 (ead9def7).
+
+  ![Leather, Modo (left of each pair) and the plugin: the wall, then 4 m wide at Detail 0, Magnitude 4 and 8](images/parameter-soak/leather-against-modo.jpg)
+
+- **Skins FrogSkin, open:** Modo's is a few soft spots that Detail 0 takes away entirely (black), with no steady trend
+  over Magnitude or Scale (Magnitude 1 0.55 of the plane, 0.5 and 4 0.31 and 0.32): each setting seems to move the
+  spots rather than size them. A 4 m picture holds too few spots to fit to.
+- **Tiles DashLine, open:** Modo's wall picture is one dashed line 0.06 m wide at x = 0.74, dashes every 0.125 m, half
+  on. Where the next line is needs a wider picture of Modo's.
+- **Organic Blister, open:** Modo's wall picture is a dark smooth slope (mean 0.05); the kit's is bright bubbles. Also
+  needs wider pictures.
+
 ### Processing, round 46 (judged 2026-12-02 against Modo's own render, 501 failures)
 
 Modo's command-line version rendered the suite's two frames (54 min); the judge holds each cell to it.
