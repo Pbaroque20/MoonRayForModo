@@ -269,7 +269,8 @@ class Grid:
     def modo_render(self, frames=None):
         """Every frame (or those given) rendered by Modo itself, as frame_<n>__modo.exr beside the engines' pictures: the
         reference the judge holds the engines to in cells marked 'modo' (a self-lit texture shows the same numbers in
-        Modo's renderer as in the plugin's engines)."""
+        Modo's renderer as in the plugin's engines).
+
         Rendered in the GUI, Modo's own render hung (the processing suite, 2026-12-02): the scene is saved here as
         modo_reference.lxo with the frames to render, and tools/probe_cl_render_frames.py renders them in Modo's
         command-line version, with no window, as Modo's other reference pictures are made."""
