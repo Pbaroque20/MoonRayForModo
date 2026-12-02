@@ -17,8 +17,8 @@ is still open.
 
 **In short:**
 
-- **Cameras and animation:** pass in all three engines.
-- **Lights, render settings, materials:** a handful of differences left, listed below, mostly in MoonLightIPR.
+- **Cameras, animation, lights and outputs:** pass in all three engines.
+- **Render settings, materials:** a handful of differences left, listed below, mostly in MoonLightIPR.
 - **Every exposed setting reaches the engines it is meant for:** 3,101 of Modo's 3,757 procedural texture channels
   reach all three; the MoonRay items' attributes the test could not trace are ones its small scene cannot show.
 - **MoonShine graph editor connections:** each link the editor allows, into every input of every node and from every
@@ -43,13 +43,13 @@ This page records what each run found and what was done about it, newest run fir
 | cameras | 8 | 2026-12-01 | SHIPPABLE (0 failures) | Round 10: MoonLightIPR Inside Out, Zenith Mode, pixel aspect and lobe switches fixed (3cf922a3); was 25 |
 | geometry | many | 2026-12-01 | 16 failures | Frame 2 wrongly called stale (UDIM; judge fixed, round 14); MoonLightIPR fur and ocean open |
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
-| materials | 215 | 2026-12-02 | 9 failures | Round 47b: the 12-02 procedural ports built in, Fish Scales fixed; left: converted roughness (6) and MoonLightIPR roughness 0.95 (3). Round 38: 10 Geometric patterns as Modo draws them, no new failures. Round 34: Tiles and Waveforms as Modo draws them, procedural grain fixed, Revert no longer stops on a dialog; open: converted roughness, MoonLightIPR roughness 0.95, Fish Scales in MoonRay |
+| materials | 215 | 2026-12-02 | 9 failures | Round 49: Modo's own render of the roughness series sides with the Shader Tree path; the converted path is fixed (d4748fb0), judged in round 53. Round 47b: the 12-02 procedural ports built in, Fish Scales fixed; left: converted roughness (6) and MoonLightIPR roughness 0.95 (3). Round 38: 10 Geometric patterns as Modo draws them, no new failures. Round 34: Tiles and Waveforms as Modo draws them, procedural grain fixed, Revert no longer stops on a dialog; open: converted roughness, MoonLightIPR roughness 0.95, Fish Scales in MoonRay |
 | render_settings | 12 | 2026-12-01 | 8 failures | Round 18: Camera Background in MoonRay (override); open: MoonLightIPR glass tile at depth 0, XPU2 noise at mirror depth 8 and texture blur 0.2 |
 | source_overrides | 23 | 2026-12-01 | 2 failures | Only 8-bit textures (MoonRay's 2.2 power, 1.5%: the cell now allows 3%) |
-| lights | 91 | 2026-12-01 | 8 failures | Round 22: MoonRay NaN gone, MoonLightIPR mirror lobe switch fixed, barn door cell fixed; ellipse judged as an edge; MoonLightIPR Mesh Light, Rect spread, link with a light left out open |
+| lights | 91 | 2026-12-02 | SHIPPABLE (0 failures; was 51 on 11-30) | [Round 50](#lights-round-50-shippable-0-failures-was-51-on-2026-11-30): MoonLightIPR's Modo Mesh Light at full strength, a link to the environment names a MoonRay EnvLight, Rect Spread in MoonLightIPR |
 | outputs | — | 2026-12-02 | SHIPPABLE (0 failures; was 11) | Round 41, fresh renders: the Wireframe through Dissolve (Source Override, d7186f49) stays 0 to 1 in MoonRay and XPU2; MoonLightIPR reads the new scene form |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
-| processing | 142 | 2026-12-02 | 330 failures against Modo's own render (was 501) | Rounds 46-47b: [below](#processing-round-46-judged-2026-12-02-against-modos-own-render-501-failures). Fixed after 47b, judged in round 48: EasyGrad as Rec. 601, wireframes in XPU2 and MoonLightIPR, RegionalHSV regions, Vertex Map Color |
+| processing | 142 | 2026-12-02 | 21 failures against Modo's own render (was 501) | Round 49: EasyGrad, RegionalHSV, Wireframe and Vertex Map pass in every engine; left: EasyGrad cusps out of order (fixed, b01baf54) and Process Bias/Gain (open). [Details](#processing-round-46-judged-2026-12-02-against-modos-own-render-501-failures) |
 
 The counts are each suite's latest judging.
 

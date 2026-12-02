@@ -815,6 +815,14 @@ def emit_map(graph,name,lines,library=None):
     return emit({'node_graph':graph},name,[2000000000],lines,library or {},validated=False)
 
 
+def converted_transmission(material,root,kind,refs):
+    """Whether a graph's output material is a Shader Tree material converted to MoonShine (its graph keeps the
+    conversion's record) whose Transmission nothing drives: emit then writes it through a map, as the Shader Tree's
+    material is written."""
+    graph=material.get('node_graph') or {}
+    return root and kind=='DwaBaseMaterial' and 'transmission' not in refs and bool(graph.get('shader_tree_transfer'))
+
+
 def emit(material,name,index,lines,library,output="root",validated=True):
     from .rdla import string,number,vector
     from .textures import prepare,missing,note_missing,native_gamma
@@ -858,6 +866,15 @@ def emit(material,name,index,lines,library,output="root",validated=True):
         refs={key:node(source) for key,source in inputs.items()}
         if kind in shader_library.catalog():
             overrides={key:ref if schema[key]['type']=='SceneObject*' else binding(ref,schema[key]['type']) for key,ref in refs.items()}
+            if converted_transmission(material,identity==g['root'],kind,refs):
+                # A Shader Tree material converted to MoonShine (shader_tree_transfer) is drawn as the Shader Tree's:
+                # its Transmission through a map, as the Shader Tree's layers give it. MoonRay sets a material's
+                # transmission up from a bound input's default (1), and then lights a rough, strongly specular surface
+                # as Modo does; a plain 0 left the converted material up to 2.5 times brighter (Modo's own render of
+                # the materials soak's roughness series, 2026-12-02: 0.41 at roughness 0.95; the Shader Tree's 0.32,
+                # the converted 0.79).
+                held=definition('OpMap',path+'/transmission',{'operation':'0','op1':vector([float(params.get('transmission',0.0))]*3,'Rgb'),'op2':'Rgb(0, 0, 0)'})
+                overrides['transmission']=binding(held,'Float')
             settings=dict(material if identity==g['root'] else {'color':[.5]*3},native_shader=kind,native_parameters=params)
             ref=shader_library.emit(settings,path,index,lines,library,authored_bindings=overrides)
         elif kind in map_library.catalog():
