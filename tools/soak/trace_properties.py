@@ -599,7 +599,7 @@ def moonshine_group():
         params = {}
         spec = nodes.specs(kind)
         for key, attribute in spec.items():
-            if key.startswith('show_') and attribute.get('type') == 'Bool':
+            if key.startswith(('show_', 'use_')) and attribute.get('type') == 'Bool':
                 params[key] = True
         if linked:
             import re as _re

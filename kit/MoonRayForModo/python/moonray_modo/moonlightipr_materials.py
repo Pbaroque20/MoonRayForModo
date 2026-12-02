@@ -453,6 +453,28 @@ def native_surface(shader, parameters, note):
     from . import native, node_defaults, shader_library
     if shader in ('HairMaterial_v3', 'HairDiffuseMaterial', 'HairToonMaterial'):
         return hair_surface(shader, parameters, note)
+    if shader == 'UsdPreviewSurface':
+        # USD's preview material as the DwaBaseMaterial settings that say the same (its diffuse colour the albedo, its
+        # emissive colour the emission, its opacity the presence); a specular workflow's colour is not followed.
+        usd = node_defaults.started(shader, parameters)
+        attributes = shader_library.catalog()[shader]['attributes']
+
+        def held(key, missing):
+            if key in usd:
+                return usd[key]
+            try:
+                return node_defaults.value(attributes[key]) if key in attributes else missing
+            except ValueError:
+                return missing
+        if int(held('useSpecularWorkflow', 0)):
+            note('a USD Preview Surface\'s specular workflow')
+        emission = held('emissiveColor', [0.0, 0.0, 0.0])
+        coat = float(held('clearcoat', 0.0))
+        return native_surface('DwaBaseMaterial', {
+            'albedo': held('diffuseColor', [0.18, 0.18, 0.18]), 'roughness': float(held('roughness', 0.5)),
+            'metallic': float(held('metallic', 0.0)), 'refractive_index': float(held('ior', 1.5)),
+            'presence': float(held('opacity', 1.0)), 'emission': emission, 'show_emission': any(float(c) > 0 for c in emission),
+            'clearcoat': coat, 'clearcoat_roughness': float(held('clearcoatRoughness', 0.01)), 'show_clearcoat': coat > 0}, note)
     if shader not in ('DwaBaseMaterial', 'DwaMetalMaterial', 'DwaSolidDielectricMaterial', 'DwaRefractiveMaterial', 'DwaEmissiveMaterial', 'DwaSkinMaterial',
                       'DwaToonMaterial', 'DwaVelvetMaterial_v2'):
         return None
@@ -600,8 +622,12 @@ GRAPH_INPUTS = {'albedo': 'diffCol', 'hair_color': 'diffCol', 'roughness': 'roug
                 'clearcoat_roughness': 'coatRough', 'anisotropy': 'aniso', 'scattering_color': 'subsCol',
                 'input_normal': 'normal', 'presence': 'dissolve',
                 # Its amount is the map's brightness (wired_layers), as MoonRay multiplies the two.
-                'diffuse_transmission_color': '_backCol'}
-GRAPH_SWITCHES = {'emission': 'show_emission', 'clearcoat': 'show_clearcoat', 'clearcoat_roughness': 'show_clearcoat'}
+                'diffuse_transmission_color': '_backCol',
+                # Rough glass's own roughness, and USD Preview Surface's names for the same channels.
+                'independent_transmission_roughness': 'tranRough',
+                'diffuseColor': 'diffCol', 'emissiveColor': 'lumiCol', 'opacity': 'dissolve', 'clearcoatRoughness': 'coatRough'}
+GRAPH_SWITCHES = {'emission': 'show_emission', 'clearcoat': 'show_clearcoat', 'clearcoat_roughness': 'show_clearcoat',
+                  'independent_transmission_roughness': 'use_independent_transmission_roughness'}
 GRAPH_WRAP = {'periodic': 'repeat', 'repeat': 'repeat', 'clamp': 'edge', 'mirror': 'mirror', 'black': 'reset'}
 
 
@@ -1075,7 +1101,7 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
                 if (nodes.specs(root['type']).get(key) or {}).get('type') not in ('Float', 'Rgb', 'Vec3f', 'Int'):
                     note('a map wired to %s' % key.replace('_', ' '))
                 continue
-        if key in GRAPH_SWITCHES and not switches.get(GRAPH_SWITCHES[key], False):
+        if key in GRAPH_SWITCHES and root.get('type') != 'UsdPreviewSurface' and not switches.get(GRAPH_SWITCHES[key], False):
             continue
         # The layers of this input go here; a metal colour's are laid on after the rest (metallic_tint).
         out = layers

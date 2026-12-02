@@ -8,7 +8,13 @@ a texture wired into one of the materials shows on the material that weighs most
 named in MoonLightIPR's notices."""
 import colorsys
 
-COMBINING = ('DwaLayerMaterial', 'DwaMixMaterial', 'DwaSwitchMaterial', 'DwaTwoSidedMaterial')
+COMBINING = ('DwaLayerMaterial', 'DwaMixMaterial', 'DwaSwitchMaterial', 'DwaTwoSidedMaterial', 'SwitchMaterial', 'RaySwitchMaterial',
+             'DwaAdjustMaterial', 'DwaColorCorrectMaterial', 'HairColorCorrectMaterial')
+# The colours MoonRay's colour corrections change in the material beneath (DWABASE_applyColorCorrectParameters): its
+# settings of these names, as the material reads them.
+CORRECTED = ('fuzz_albedo', 'metallic_color', 'metallic_edge_color', 'warp_color', 'weft_color', 'transmission_color', 'albedo',
+             'diffuse_transmission', 'hair_color', 'hair_diffuse_front_color', 'hair_diffuse_back_color', 'toon_specular_tint',
+             'scattering_color', 'scattering_radius', 'iridescence_primary_color', 'iridescence_secondary_color')
 COLOURS = ('color', 'raw_color', 'emission', 'raw_emission', 'fuzz_color', 'transmission_color', 'subsurface_color')
 DEPTH = 16
 
@@ -49,21 +55,56 @@ def _interpolated(mix, mode, multiplier):
     return mix
 
 
-def leaves(graph, identity, source, note, weight=1.0, depth=0, space=None):
-    """The plain materials a combining one comes to, each with its weight: [(identity, weight)], and the colour space
-    the outermost blend asks for (0 RGB, 1 HSV, 2 HSL)."""
+def leaves(graph, identity, source, note, weight=1.0, depth=0, space=None, changes=()):
+    """The plain materials a combining one comes to, each with its weight and the changes the materials over it make to
+    it (a colour correction, an adjustment), outermost first: [(identity, weight, changes)], and the colour space the
+    outermost blend asks for (0 RGB, 1 HSV, 2 HSL)."""
     node = graph['nodes'].get(identity)
     if node is None or depth > DEPTH:
         return [], space
     kind = node.get('type')
     if kind not in COMBINING:
-        return [(identity, weight)], space
+        return [(identity, weight, tuple(changes))], space
     params = _parameters(graph, identity, source)
     inputs = node.get('inputs') or {}
-    if space is None:
+    if space is None and kind in ('DwaLayerMaterial', 'DwaMixMaterial'):
         space = int(_value(kind, params, 'blend_color_space') or 0)
     parts = []
-    if kind == 'DwaLayerMaterial':
+    if kind in ('DwaColorCorrectMaterial', 'HairColorCorrectMaterial'):
+        # Its input with its colours corrected (applyColorCorrections), as much as its mix.
+        on = bool(_value(kind, params, 'on') if _value(kind, params, 'on') is not None else True)
+        wired = [k for k in ('mix', 'hue_shift', 'saturation', 'gain', 'TMI') if k in inputs]
+        if wired:
+            note('a texture wired into a Color Correct material\'s %s, shown at its value' % ', '.join(wired))
+        change = ('correct', on, float(_value(kind, params, 'mix') or 0.0), float(_value(kind, params, 'hue_shift') or 0.0),
+                  float(_value(kind, params, 'saturation') if _value(kind, params, 'saturation') is not None else 1.0),
+                  float(_value(kind, params, 'gain') if _value(kind, params, 'gain') is not None else 1.0),
+                  bool(_value(kind, params, 'TMI_enabled')), list(_value(kind, params, 'TMI') or [0.0, 0.0, 0.0]))
+        child = inputs.get('input_material') or inputs.get('input_hair_material')
+        return (leaves(graph, child, source, note, weight, depth + 1, space, tuple(changes) + (change,)) if child else ([], space))
+    if kind == 'DwaAdjustMaterial':
+        # Its input with its diffuse, specular or clearcoat turned off where asked.
+        on = bool(_value(kind, params, 'on') if _value(kind, params, 'on') is not None else True)
+        change = ('adjust', on, bool(_value(kind, params, 'disable_diffuse')), bool(_value(kind, params, 'disable_specular')),
+                  bool(_value(kind, params, 'disable_clearcoat')))
+        if 'emission' in inputs:
+            note('an Adjust material\'s added emission')
+        child = inputs.get('input_material')
+        return (leaves(graph, child, source, note, weight, depth + 1, space, tuple(changes) + (change,)) if child else ([], space))
+    if kind == 'RaySwitchMaterial':
+        # What camera rays see: its camera material, else its default one. Bounces see the same here.
+        chosen = inputs.get('camera_ray_material') or inputs.get('default_material')
+        if any(inputs.get(k) for k in ('indirect_diffuse_ray_material', 'indirect_glossy_ray_material', 'indirect_mirror_ray_material')):
+            note('a Ray Switch material\'s materials for bounces, shown as its camera material')
+        parts = [(chosen, 1.0)] if chosen else []
+    elif kind == 'SwitchMaterial':
+        choice = int(_value(kind, params, 'choice') or 0)
+        chosen = inputs.get('material%d' % choice)
+        if not chosen:
+            note('a Switch material choosing an input with nothing wired in')
+            return [], space
+        parts = [(chosen, 1.0)]
+    elif kind == 'DwaLayerMaterial':
         if 'mask' in inputs:
             note('a texture wired into a Layer material\'s mask, shown at its Mask value')
         mask = min(1.0, max(0.0, float(_value(kind, params, 'mask') if _value(kind, params, 'mask') is not None else 1.0)))
@@ -101,9 +142,58 @@ def leaves(graph, identity, source, note, weight=1.0, depth=0, space=None):
     found = []
     for child, share in parts:
         if child and share > 0:
-            more, space = leaves(graph, child, source, note, weight * share, depth + 1, space)
+            more, space = leaves(graph, child, source, note, weight * share, depth + 1, space, changes)
             found += more
     return found, space
+
+
+def _corrected(colour, hue, saturation, gain, tmi_on, tmi, mix):
+    """MoonRay's applyColorCorrections on one colour, then the mix and the clamp to 0..1."""
+    original = [float(c) for c in colour]
+    c = list(original)
+    if abs(hue) > 1e-9:
+        h, s, v = colorsys.rgb_to_hsv(*c)
+        c = list(colorsys.hsv_to_rgb((h + hue) % 1.0, s, v))
+    if abs(saturation - 1.0) > 1e-9:
+        y = c[0] * 0.212671 + c[1] * 0.715160 + c[2] * 0.072169
+        c = [y + (x - y) * saturation for x in c]
+    c = [x * gain for x in c]
+    if tmi_on:
+        t, m, i = (float(x) for x in tmi)
+        scale = 2.0 ** i
+        r = (6.0 * scale + 2.0 * m - 3.0 * t) / 6.0
+        g = (3.0 * scale - 2.0 * m) / 3.0
+        c = [c[0] * r, c[1] * g, c[2] * (r + t)]
+    c = [o + (x - o) * mix for o, x in zip(original, c)]
+    return [min(1.0, max(0.0, x)) for x in c]
+
+
+def changed(kind, params, changes):
+    """A plain material's settings with the changes the materials over it make, innermost first, as MoonRay applies them."""
+    params = dict(params)
+    for change in reversed(changes):
+        if change[0] == 'correct':
+            _, on, mix, hue, saturation, gain, tmi_on, tmi = change
+            if not on or mix <= 0:
+                continue
+            for key in CORRECTED:
+                value = _value(kind, params, key)
+                if isinstance(value, (list, tuple)) and len(value) == 3:
+                    params[key] = _corrected(value, hue, saturation, gain, tmi_on, tmi, min(1.0, mix))
+        elif change[0] == 'adjust':
+            _, on, no_diffuse, no_specular, no_coat = change
+            if not on:
+                continue
+            if no_diffuse:
+                params['albedo'] = [0.0, 0.0, 0.0]
+                held = _value(kind, params, 'diffuse_transmission')
+                if held is not None:
+                    params['diffuse_transmission'] = [0.0, 0.0, 0.0] if isinstance(held, (list, tuple)) else 0.0
+            if no_specular:
+                params['specular'] = 0.0
+            if no_coat:
+                params['clearcoat'] = 0.0
+    return params
 
 
 def _blend_colour(a, b, t, space):
@@ -192,9 +282,9 @@ def surface(source, note, native_surface):
     except (KeyError, TypeError, ValueError):
         return None, source
     made = []
-    for identity, weight in found:
+    for identity, weight, changes in found:
         node = graph['nodes'][identity]
-        drawn = native_surface(node.get('type'), _parameters(graph, identity, source), note)
+        drawn = native_surface(node.get('type'), changed(node.get('type'), _parameters(graph, identity, source), changes), note)
         if drawn is None:
             note('%s inside a combining material' % node.get('type'))
         made.append((drawn, weight, identity))

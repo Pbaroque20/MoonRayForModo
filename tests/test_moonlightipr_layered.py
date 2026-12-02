@@ -101,6 +101,44 @@ class Switch(unittest.TestCase):
         self.assertTrue(any('Two-Sided' in n for n in notes), notes)
 
 
+class Wrappers(unittest.TestCase):
+    def wrapped(self, kind, params, key='input_material'):
+        nodes = {'out': {'type': kind, 'parameters': params, 'inputs': {key: 'r'}},
+                 'r': {'type': 'DwaBaseMaterial', 'parameters': dict(RED), 'inputs': {}}}
+        surface, _, _ = made({'version': 1, 'root': 'out', 'nodes': nodes})
+        return surface
+
+    def test_color_correct_gain_and_saturation(self):
+        surface = self.wrapped('DwaColorCorrectMaterial', {'gain': 0.5})
+        for got, want in zip(surface['color'], plain(dict(RED, albedo=[0.4, 0.05, 0.05]))['color']):
+            self.assertAlmostEqual(got, want, places=5)
+        grey = self.wrapped('DwaColorCorrectMaterial', {'saturation': 0.0})['color']
+        self.assertAlmostEqual(grey[0], grey[1], places=5)
+        self.assertAlmostEqual(grey[1], grey[2], places=5)
+
+    def test_color_correct_mix_and_off(self):
+        half = self.wrapped('DwaColorCorrectMaterial', {'gain': 0.0, 'mix': 0.5})['color']
+        self.assertAlmostEqual(half[0], plain(dict(RED, albedo=[0.4, 0.05, 0.05]))['color'][0], places=5)
+        off = self.wrapped('DwaColorCorrectMaterial', {'gain': 0.0, 'on': False})['color']
+        self.assertEqual([round(c, 5) for c in off], [round(c, 5) for c in plain(RED)['color']])
+
+    def test_adjust_turns_the_diffuse_off(self):
+        surface = self.wrapped('DwaAdjustMaterial', {'disable_diffuse': True})
+        self.assertEqual([round(c, 5) for c in surface['color']], [0.0, 0.0, 0.0])
+
+    def test_ray_switch_is_its_camera_material(self):
+        nodes = {'out': {'type': 'RaySwitchMaterial', 'parameters': {}, 'inputs': {'default_material': 'r', 'camera_ray_material': 'b'}},
+                 'r': {'type': 'DwaBaseMaterial', 'parameters': dict(RED), 'inputs': {}},
+                 'b': {'type': 'DwaBaseMaterial', 'parameters': dict(BLUE), 'inputs': {}}}
+        surface, _, _ = made({'version': 1, 'root': 'out', 'nodes': nodes})
+        self.assertEqual([round(c, 5) for c in surface['color']], [round(c, 5) for c in plain(BLUE)['color']])
+
+    def test_plain_switch(self):
+        g = graph('SwitchMaterial', {'choice': 1}, {'material0': 'r', 'material1': 'b'}, {'r': RED, 'b': BLUE})
+        surface, _, _ = made(g)
+        self.assertEqual([round(c, 5) for c in surface['color']], [round(c, 5) for c in plain(BLUE)['color']])
+
+
 class TwoSided(unittest.TestCase):
     def test_its_back_is_a_material_of_its_own(self):
         g = graph('DwaTwoSidedMaterial', {}, {'front_material': 'r', 'back_material': 'b'}, {'r': RED, 'b': BLUE})
