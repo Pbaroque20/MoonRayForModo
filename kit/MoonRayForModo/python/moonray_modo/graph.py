@@ -207,7 +207,12 @@ def layer_over(layer,effect,solid,current,node,rgb,material=None,glass=False,abs
     mask = None
     coordinates = None
     if layer.get('coordinate_key') and effect not in ('normal','normalCoat','bump','coatBump'):
-        coordinates = node('AttributeMap', {'primitive_attribute_name':string(coordinate_attribute(layer['coordinate_key'])),
+        # A Texture Locator projection worked out at each point MoonRay shades (native.surface_projections); else the
+        # coordinates baked at the corners.
+        from .coordinates import per_point_attributes
+        projected = per_point_attributes(layer)
+        coordinates = node('ModoProjectionMap', projected) if projected else node('AttributeMap', {
+            'primitive_attribute_name':string(coordinate_attribute(layer['coordinate_key'])),
             'primitive_attribute_type':'1', 'warn_when_unavailable':'true', 'default_value':'Rgb(0,0,0)'})
     normal_basis=None
     named_basis=layer.get('coordinate_key') if effect in ('normal','normalCoat','bump','coatBump') else None

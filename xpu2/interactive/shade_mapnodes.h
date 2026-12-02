@@ -90,6 +90,11 @@ enum MapAttrType : U32 { MapAttrBool, MapAttrInt, MapAttrFloat, MapAttrRgb, MapA
 #define X2_MAP_MODO_PROCEDURAL(F) \
     F(Int, pattern) F(Int, type) F(Rgb, color1) F(Rgb, color2) F(Float, alpha1) F(Float, alpha2) F(Int, output) F(Int, space) \
     F(Vec4f, row0) F(Vec4f, row1) F(Vec4f, row2) F(Rgb, input)
+// ModoProjectionMap (native-port/maps/ModoProjection): Modo's Texture Locator projections at each point.
+#define X2_MAP_MODO_PROJECTION(F) \
+    F(Int, projection) F(Int, axis) F(Bool, object_space) F(Vec4f, row0) F(Vec4f, row1) F(Vec4f, row2) \
+    F(Vec3f, normal0) F(Vec3f, normal1) F(Vec3f, normal2) F(Vec3f, uv_u) F(Vec3f, uv_v) \
+    F(Vec4f, camera0) F(Vec4f, camera1) F(Vec4f, camera2) F(Vec4f, lens) F(Vec3f, shift)
 
 #define X2_MAP_OP(F) \
     F(Int, operation) F(Rgb, op1) F(Rgb, op2) F(Float, op1_factor) F(Float, op2_factor) F(Bool, clamp) F(Float, tolerance)
@@ -203,6 +208,7 @@ enum MapAttrType : U32 { MapAttrBool, MapAttrInt, MapAttrFloat, MapAttrRgb, MapA
     X(MapModoTexture, "ModoTextureMap", X2_MAP_MODO_TEXTURE) \
     X(MapModoNormal, "ModoNormalMap", X2_MAP_MODO_NORMAL) \
     X(MapModoProcedural, "ModoProceduralMap", X2_MAP_MODO_PROCEDURAL) \
+    X(MapModoProjection, "ModoProjectionMap", X2_MAP_MODO_PROJECTION) \
     X(MapOp, "OpMap", X2_MAP_OP) \
     X(MapGradient, "GradientMap", X2_MAP_GRADIENT) \
     X(MapRamp, "RampMap", X2_MAP_RAMP) \
@@ -578,6 +584,68 @@ X2_HD inline Color sampleModoProcedural(const MapParams& P, const State& st) {
     }
     const Color one = P.c(X2_OFF(Q, color1)), two = P.c(X2_OFF(Q, color2));
     return one * t + two * (1.0f - t);
+}
+// ModoProjectionMap (native-port/maps/ModoProjection): Modo's Texture Locator projections worked out at each point, as
+// ModoProjectionMap.cc: (u, v, 0) by Planar 1, Cylindrical 2, Spherical 3, Cubic 4 or Front 5, then the layer's own UV
+// transform. XPU2 shades in world space; object space by the hit's worldToObject, a normal by its inverse transpose.
+X2_HD inline V3 modoProjectionAxis(V3 p, int axis) {
+    return axis == 0 ? V3{p.y, p.z, p.x} : axis == 1 ? V3{p.x, p.z, p.y} : p;
+}
+X2_HD inline Color sampleModoProjection(const MapParams& P, const State& st) {
+    using Q = MapModoProjectionParams;
+    const Q& q = *reinterpret_cast<const Q*>(P.p);
+    const int projection = int(q.projection);
+    const bool objectSpace = bool(q.object_space) && st.worldToObject;
+    float u = 0.0f, v = 0.0f;
+    auto row = [](const float* r, V3 p) { return r[0] * p.x + r[1] * p.y + r[2] * p.z + r[3]; };
+    if (projection == 5) {
+        const float x = row(q.camera0, st.P), y = row(q.camera1, st.P), z = row(q.camera2, st.P);
+        if (q.lens[3] > 0.5f) {
+            u = x / q.shift[2] + 0.5f;
+            v = y / (q.shift[2] * q.lens[2] / q.lens[1]) + 0.5f;
+        } else if (z < -1e-6f) {
+            u = (x / -z * q.lens[0] - q.shift[0]) / q.lens[1] + 0.5f;
+            v = (y / -z * q.lens[0] - q.shift[1]) / q.lens[2] + 0.5f;
+        }
+    } else {
+        const V3 p = objectSpace ? xformPoint(st.worldToObject, st.P) : st.P;
+        const int axis = int(q.axis);
+        const V3 at = modoProjectionAxis(V3{row(q.row0, p), row(q.row1, p), row(q.row2, p)}, axis);
+        if (projection == 1) {
+            u = at.x + 0.5f; v = at.y + 0.5f;
+        } else if (projection == 2) {
+            u = 0.5f + atan2f(at.x, at.z) / (2.0f * 3.14159265358979f); v = at.y + 0.5f;
+        } else if (projection == 3) {
+            const float length = fmaxf(1e-12f, sqrtf(at.x * at.x + at.y * at.y + at.z * at.z));
+            u = 0.5f + atan2f(at.x, at.z) / (2.0f * 3.14159265358979f);
+            v = 0.5f + asinf(fmaxf(-1.0f, fminf(1.0f, at.y / length))) / 3.14159265358979f;
+        } else if (projection == 4) {
+            // The polygon's own facing (Ng is turned toward the viewer), in the locator's space.
+            V3 ng = st.entering ? st.Ng : V3{-st.Ng.x, -st.Ng.y, -st.Ng.z};
+            if (objectSpace) {
+                const float* m = st.worldToObject;
+                const V3 a{m[0], m[1], m[2]}, b{m[4], m[5], m[6]}, c{m[8], m[9], m[10]};
+                auto crossOf = [](V3 x, V3 y) { return V3{x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x}; };
+                const V3 bc = crossOf(b, c), ca = crossOf(c, a), ab = crossOf(a, b);
+                const float det = a.x * bc.x + a.y * bc.y + a.z * bc.z, sign = det < 0.0f ? -1.0f : 1.0f;
+                ng = V3{sign * (bc.x * ng.x + bc.y * ng.y + bc.z * ng.z), sign * (ca.x * ng.x + ca.y * ng.y + ca.z * ng.z),
+                        sign * (ab.x * ng.x + ab.y * ng.y + ab.z * ng.z)};
+            }
+            // Over on Y: the bake crosses the points as the axis reorders them, and Y's reorder is a swap, which turns a cross product over.
+            const float over = axis == 1 ? -1.0f : 1.0f;
+            const V3 n = modoProjectionAxis(V3{over * (q.normal0[0] * ng.x + q.normal0[1] * ng.y + q.normal0[2] * ng.z),
+                                               over * (q.normal1[0] * ng.x + q.normal1[1] * ng.y + q.normal1[2] * ng.z),
+                                               over * (q.normal2[0] * ng.x + q.normal2[1] * ng.y + q.normal2[2] * ng.z)}, axis);
+            int dominant = 0;
+            if (fabsf(n.y) > fabsf(n.x)) dominant = 1;
+            if (fabsf(n.z) > fabsf(dominant == 0 ? n.x : n.y)) dominant = 2;
+            const float sign = (dominant == 0 ? n.x : dominant == 1 ? n.y : n.z) >= 0.0f ? 1.0f : -1.0f;
+            if (dominant == 0) { u = -sign * at.z + 0.5f; v = at.y + 0.5f; }
+            else if (dominant == 1) { u = at.x + 0.5f; v = -sign * at.z + 0.5f; }
+            else { u = sign * at.x + 0.5f; v = at.y + 0.5f; }
+        }
+    }
+    return Color{q.uv_u[0] * u + q.uv_u[1] * v + q.uv_u[2], q.uv_v[0] * u + q.uv_v[1] * v + q.uv_v[2], 0.0f};
 }
 // ModoTextureMap (native-port/maps/ModoTexture): Modo's texture layers. Repeat=0, Edge=1, Mirror=2, Reset=3.
 X2_HD inline float modoTileCoordinate(float value, int mode) {
@@ -2390,6 +2458,7 @@ X2_CALL U32 sampleMap(const MapNodeHeader& h, const MapParams& P, const State& s
     case MapImageNormal: return sampleMapCaseImageNormal(h, P, st, tex, out);
     case MapModoTexture: return sampleMapCaseModoTexture(h, P, st, tex, out);
     case MapModoProcedural: (void)h; (void)tex; out = sampleModoProcedural(P, st); return tex::Ready;
+    case MapModoProjection: (void)h; (void)tex; out = sampleModoProjection(P, st); return tex::Ready;
     case MapOp: return sampleMapCaseOp(h, P, st, tex, out);
     case MapGradient: return sampleMapCaseGradient(h, P, st, tex, out);
     case MapRamp: return sampleMapCaseRamp(h, P, st, tex, out);

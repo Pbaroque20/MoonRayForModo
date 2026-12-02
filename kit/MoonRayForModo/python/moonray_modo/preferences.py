@@ -76,6 +76,8 @@ KEYS = {
     'environment_projections': (True, bool),
     # The MoonShine graph's Ocean nodes make waves (native.ocean).
     'ocean': (True, bool),
+    # Texture Locator projections worked out at each point MoonRay shades (native.surface_projections).
+    'surface_projections': (True, bool),
     # The Backplate item: an HDRI and a backplate photo in one, the ground a shadow catcher (native.backplate).
     'backplate': (True, bool),
     # Glass in alpha: the sky seen through glass alone is see-through in the alpha (native.glass_alpha).

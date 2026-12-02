@@ -42,7 +42,7 @@ RENDER_VARIABLES = ['TOON_TERMINATOR', 'TOON_ALBEDO', 'DENOISE_CLEAN_GUIDES', 'C
                     'USD_SPECULAR', 'OPAQUE_ALPHA', 'TRANSMISSION_ROUGHNESS', 'SRGB_CURVE']
 KIT_VARIABLES = ['LOW_LATENCY', 'LIGHT_MOTION', 'PREMULTIPLIED_EXR', 'EIGHT_BIT_TEXTURES', 'NGON_EARS', 'BUMP_NODE',
                  'ENVIRONMENT_PROJECTIONS', 'OCEAN', 'OCEAN_SPLIT', 'VDB_BLACKBODY', 'VDB_SEQUENCES', 'ALEMBIC_IMPORT',
-                 'BINARY_GEOMETRY', 'DRAIN']
+                 'BINARY_GEOMETRY', 'DRAIN', 'SURFACE_PROJECTIONS']
 HELD = {'MOONRAY_MODO_AUTO_XPU': '1'}
 
 
@@ -56,7 +56,7 @@ def env(value):
 # is held on, as its variable is.
 PREFERENCES = ['low_latency', 'binary_geometry', 'drain_tiles', 'toon_terminator', 'toon_albedo', 'denoise_clean_guides',
                'usd_specular', 'opaque_alpha', 'transmission_roughness', 'ngon_ears', 'bump_node', 'environment_projections',
-               'ocean', 'backplate', 'glass_alpha', 'flake_caches', 'mirror_outside_total', 'thin_glass_shadows', 'ocean_split',
+               'ocean', 'surface_projections', 'backplate', 'glass_alpha', 'flake_caches', 'mirror_outside_total', 'thin_glass_shadows', 'ocean_split',
                'light_motion', 'crypto_volumes', 'fog_alpha', 'camera_light_lpe', 'premultiplied_exr', 'mirrored_meshes',
                'vdb_blackbody', 'vdb_sequences', 'alembic_import', 'scalar_emission', 'tilt_shift', 'displaced_hard_edges',
                'eight_bit_textures', 'srgb_curve', 'filter_inputs', 'toon_close_gaps', 'toon_smooth_lines', 'toon_ink_color',
@@ -425,6 +425,26 @@ def build(g, clips):
     channels(c.material, {}, c.errors)
     try:
         add_layer(g, c, c.material, {'image': 'checker', 'effect': 'diffColor'}, clips)
+    except Exception:
+        c.errors.append(traceback.format_exc(limit=3))
+    cells.append(c)
+
+    # Texture Locator projections at each point: a coarse ball (6 rings, 8 around) wearing a checker laid on by a
+    # Spherical projection. Off (frame 1) its coordinates are baked at the corners and spread flat across each face, the
+    # checker's squares bent at every edge; on (frame 2) they are worked out where each point is (ModoProjectionMap).
+    # MoonLightIPR bakes them always.
+    c = cell(g, 'surface_projections', 'MOONRAY_MODO_SURFACE_PROJECTIONS', ball=False, engines=('moonray', 'xpu2'))
+    channels(c.material, {}, c.errors)
+    cx, cz = c.centre
+    part(g, c, 'ball', sphere(cx, 0.62, cz, 0.62, rings=6, around=8), {'diffCol.R': 0.7, 'diffCol.G': 0.7, 'diffCol.B': 0.7})
+    try:
+        layer = add_layer(g, c, c.material, {'image': 'checker', 'effect': 'diffColor'}, clips)
+        locator = next(i for i in layer.itemGraph('shadeLoc').forward() if i.type == 'txtrLocator')
+        locator.channel('projType').set('spherical')
+        grid.set_channel(locator, 'projAxis', 1, c.errors)
+        locator.position.set((cx, 0.62, cz))
+        grid.set_channel(locator, 'wrapU', 4.0, c.errors)
+        grid.set_channel(locator, 'wrapV', 2.0, c.errors)
     except Exception:
         c.errors.append(traceback.format_exc(limit=3))
     cells.append(c)

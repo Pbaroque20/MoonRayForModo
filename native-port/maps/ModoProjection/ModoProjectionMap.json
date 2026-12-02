@@ -1,0 +1,53 @@
+{
+  "name": "ModoProjectionMap",
+  "type": "Map",
+  "attributes": {
+    "attrProjection": {
+      "name": "projection",
+      "type": "Int",
+      "default": "1",
+      "comment": "Modo's Texture Locator projection, worked out at each point: 1 planar, 2 cylindrical, 3 spherical, 4 cubic, 5 front"
+    },
+    "attrAxis": {
+      "name": "axis",
+      "type": "Int",
+      "default": "2",
+      "comment": "The locator's Projection Axis: 0 X, 1 Y, 2 Z"
+    },
+    "attrObjectSpace": {
+      "name": "object_space",
+      "type": "Bool",
+      "default": "false",
+      "comment": "Laid out in each object's own space, not the world's"
+    },
+    "attrRow0": { "name": "row0", "type": "Vec4f", "default": "Vec4f(1.0f, 0.0f, 0.0f, 0.0f)", "comment": "A point into the locator's space: x" },
+    "attrRow1": { "name": "row1", "type": "Vec4f", "default": "Vec4f(0.0f, 1.0f, 0.0f, 0.0f)", "comment": "y" },
+    "attrRow2": { "name": "row2", "type": "Vec4f", "default": "Vec4f(0.0f, 0.0f, 1.0f, 0.0f)", "comment": "z" },
+    "attrNormal0": { "name": "normal0", "type": "Vec3f", "default": "Vec3f(1.0f, 0.0f, 0.0f)", "comment": "A normal into the locator's space (Cubic): x" },
+    "attrNormal1": { "name": "normal1", "type": "Vec3f", "default": "Vec3f(0.0f, 1.0f, 0.0f)", "comment": "y" },
+    "attrNormal2": { "name": "normal2", "type": "Vec3f", "default": "Vec3f(0.0f, 0.0f, 1.0f)", "comment": "z" },
+    "attrUvU": { "name": "uv_u", "type": "Vec3f", "default": "Vec3f(1.0f, 0.0f, 0.0f)", "comment": "The layer's UV transform (its matrix, rotation and wraps): u from (u, v, 1)" },
+    "attrUvV": { "name": "uv_v", "type": "Vec3f", "default": "Vec3f(0.0f, 1.0f, 0.0f)", "comment": "v from (u, v, 1)" },
+    "attrCamera0": { "name": "camera0", "type": "Vec4f", "default": "Vec4f(1.0f, 0.0f, 0.0f, 0.0f)", "comment": "Front: a point of the world into the render camera's space: x" },
+    "attrCamera1": { "name": "camera1", "type": "Vec4f", "default": "Vec4f(0.0f, 1.0f, 0.0f, 0.0f)", "comment": "y" },
+    "attrCamera2": { "name": "camera2", "type": "Vec4f", "default": "Vec4f(0.0f, 0.0f, 1.0f, 0.0f)", "comment": "z" },
+    "attrLens": {
+      "name": "lens",
+      "type": "Vec4f",
+      "default": "Vec4f(50.0f, 36.0f, 20.25f, 0.0f)",
+      "comment": "Front: focal length, film width and height in millimetres, and 1 for an orthographic camera"
+    },
+    "attrShift": {
+      "name": "shift",
+      "type": "Vec3f",
+      "default": "Vec3f(0.0f, 0.0f, 1.0f)",
+      "comment": "Front: the film offsets in millimetres, and the orthographic width"
+    },
+    "attrBakedName": {
+      "name": "baked_name",
+      "type": "String",
+      "default": "\"\"",
+      "comment": "The primitive attribute holding the same coordinates baked at the corners, for an engine that reads those"
+    }
+  }
+}
