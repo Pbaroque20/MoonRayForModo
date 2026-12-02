@@ -33,6 +33,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'kit/MoonRayForModo/python'), str(ROOT / 'xpu2/interactive')]
 TILE = 8
+# What a series marked subtle must change by, each value against the one before it.
+SUBTLE = 0.002
 RESPOND = 0.02
 RESPOND_SHARE = 0.03
 SAME = 0.01
@@ -538,7 +540,9 @@ def main(argv=None):
                         if x and y:
                             d = change(x, y)
                             notes.append({'where': '%s %s %s' % (after['name'], path, engine), 'change': round(d, 4)})
-                            if not responds(x, y):
+                            # A series marked subtle changes by nature a little (a subdivision level: the same limit
+                            # surface, finer; 0.3-0.4% in every engine, 2026-12-01): it need only change at all.
+                            if not (d >= SUBTLE if after['meta'].get('subtle') else responds(x, y)):
                                 fail('%s %s %s' % (after['name'], path, engine), 'redundant: %.1f%% change from %s' % (100 * d, before['meta'].get('value')))
         # Whole-picture frames against the frame they name. A 'same' frame may differ by the engine's own frame-to-frame
         # noise (each frame its own seed): the median change of its 'differs' frames, most of which change little.

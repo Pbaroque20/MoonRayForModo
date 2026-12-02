@@ -311,7 +311,7 @@ def surfaces(g):
     guarded(c, subdivision)
 
     for c, v in series(g, 'subdivision_level', [1, 2, 3], frame=7, group='surfaces',
-                       meta={'object': 'level', 'tessellation': 'Uniform'}):
+                       meta={'object': 'level', 'tessellation': 'Uniform', 'subtle': True}):
         def level(c=c, v=v):
             mesh, _ = thing(g, c, box(1.2, 1.0, 1.2))
             to_subdivision(mesh)
