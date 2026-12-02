@@ -1172,8 +1172,9 @@ MP_HEAVY float mp_tiles_first(int pattern, float x, float y, int seed, MP_Settin
     } else if (pattern == 161 || pattern == 162 || pattern == 180) {
         // BathTile: seed, stagger, distribution, grout, bevel. Bricks: the same, then height and width.
         // RoundedTile: the same, then round. Rows of tiles, each row shifted along by stagger.
-        float w = pattern == 162 ? s.v[6] : 1.0f;
-        float h = pattern == 162 ? s.v[5] : 1.0f;
+        // Modo's bricks are 1.5 times their Width and Height in repeats (its pictures, 2026-12-02: 1.5 by 0.75).
+        float w = pattern == 162 ? 1.5f * s.v[6] : 1.0f;
+        float h = pattern == 162 ? 1.5f * s.v[5] : 1.0f;
         float radius = pattern == 180 ? mp_clamp01(s.v[5]) * 0.5f * MP_MIN(w, h) : 0.0f;
         MP_Tile tile = mp_rows(x, y, w, h, s.v[1], radius);
         t = mp_tile_face(tile.e, s.v[3], s.v[4], mp_random(tile.a, tile.b, 0, seed), s.v[2]);
