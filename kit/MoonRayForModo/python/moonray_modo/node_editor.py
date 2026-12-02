@@ -668,6 +668,15 @@ class Editor(QtWidgets.QDialog):
         groups={}
         for kind in nodes.kinds():
             category=nodes.category(kind);name=kind.casefold()
+            from . import procedural_nodes
+            if procedural_nodes.is_kind(kind):
+                # Modo's procedural textures, by Modo's families (procedural_nodes), under Modo's own names.
+                group='Modo procedurals: '+procedural_nodes.family(kind)
+                if group not in groups:
+                    groups[group]=QtWidgets.QTreeWidgetItem(self.node_tree,[group])
+                row=QtWidgets.QTreeWidgetItem(groups[group],[procedural_nodes.label(kind)]);row.setData(0,QtCore.Qt.UserRole,kind)
+                row.setToolTip(0,"Modo's %s procedural, as the Shader Tree draws it: in MoonRay, XPU2 and MoonLightIPR."%procedural_nodes.label(kind))
+                continue
             if kind in nodes.MODO_NODES:group='Modo Shader Tree'
             elif category=='material':group='Hair materials' if 'hair' in name else 'Materials'
             elif category=='normal':group='Normals and bump'

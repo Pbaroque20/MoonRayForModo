@@ -579,8 +579,13 @@ def moonshine_group():
         if kind == 'normalmap':
             return {'src': {'type': 'normalmap', 'parameters': {}, 'inputs': {'in': 'chk'}},
                     'chk': {'type': 'checker', 'parameters': {}, 'inputs': {}}}
+        if kind == 'NormalDisplacement' and 'height' in nodes.specs(kind):
+            return {'src': {'type': kind, 'parameters': {}, 'inputs': {'height': 'chk'}},
+                    'chk': {'type': 'checker', 'parameters': {}, 'inputs': {}}}
         return {'src': {'type': kind, 'parameters': {}, 'inputs': {}}}
-    preferred = {'map': ['checker'], 'normal': ['normalmap']}
+    # Sources that show something when linked: a material of its own (an Adjust or a Switch with nothing in it is
+    # empty in every engine), a displacement that moves the surface.
+    preferred = {'map': ['checker'], 'normal': ['normalmap'], 'material': ['DwaBaseMaterial'], 'displacement': ['NormalDisplacement']}
     by_category = {}
     for k in kinds:
         by_category.setdefault(nodes.category(k), []).append(k)
@@ -589,7 +594,8 @@ def moonshine_group():
         return preferred.get(category, []) + [k for k in by_category.get(category, []) if k not in preferred.get(category, [])]
 
     dwa = 'DwaBaseMaterial'
-    host_key = {'map': 'albedo', 'normal': next((k for k in nodes.specs(dwa) if socket(dwa, k) == 'normal'), None)}
+    # The material's own normal (its first normal input in order is the fuzz's, which shows only under fuzz).
+    host_key = {'map': 'albedo', 'normal': 'input_normal'}
 
     def enabled(kind, linked=None):
         """The settings that let an input count, as an artist sets them before wiring it: every show_ switch of a
@@ -610,13 +616,60 @@ def moonshine_group():
                 params['mix'] = float(number.group(1))
                 if 'remap_mix_to_inputs' in spec:
                     params['remap_mix_to_inputs'] = False
+            # A lobe's settings show only with the lobe there: each shown lobe at full (clearcoat, fuzz, iridescence,
+            # glitter), the metal for the metal's colours, anisotropy for the tangent it turns.
+            for key in list(params):
+                lobe = key[len('show_'):] if key.startswith('show_') else None
+                if lobe and spec.get(lobe, {}).get('type') == 'Float':
+                    params[lobe] = 1.0
+            if linked.startswith('metallic_') and spec.get('metallic', {}).get('type') == 'Float':
+                params['metallic'] = 1.0
+            # Lobes with no show_ switch, at 0 by default: their own settings count once they are there.
+            for lobe in ('iridescence', 'clearcoat', 'fuzz', 'glitter', 'diffuse_transmission'):
+                if linked.startswith(lobe + '_') and spec.get(lobe, {}).get('type') == 'Float':
+                    params[lobe] = 1.0
+            if linked == 'shading_tangent' and spec.get('anisotropy', {}).get('type') == 'Float':
+                params['anisotropy'] = 0.8
+            # A ramp's entries count up to its points: each ramp ten points (a toon's diffuse and specular ramps, a hair
+            # toon's highlights), its diffuse the ramp and its specular the toon's; a highlight at no intensity raised.
+            for key, attribute in spec.items():
+                if key.endswith('positions') and attribute.get('type') == 'FloatVector':
+                    params[key] = [i / 9.0 for i in range(10)]
+                    stem = key[:-len('positions')]
+                    if spec.get(stem + 'interpolations', {}).get('type') == 'IntVector':
+                        params[stem + 'interpolations'] = [1] * 10
+                    if spec.get(stem + 'colors', {}).get('type') == 'RgbVector':
+                        params[stem + 'colors'] = [[i / 9.0, 0.5, 1.0 - i / 9.0] for i in range(10)]
+                if key.endswith('_intensity') and key != linked and attribute.get('type') == 'Float':
+                    try:
+                        if float(str(attribute.get('default', '0')).rstrip('f')) == 0.0:
+                            params[key] = 1.0
+                    except ValueError:
+                        pass
+            if (spec.get('diffuse_model', {}).get('enum') or {}).get('ramp') is not None:
+                params['diffuse_model'] = int(spec['diffuse_model']['enum']['ramp'])
+            if (spec.get('specular_model', {}).get('enum') or {}).get('Toon') is not None and linked.startswith('toon_specular'):
+                params['specular_model'] = int(spec['specular_model']['enum']['Toon'])
         return params
+
+    # A normal's dial counts only with a normal map wired to that normal.
+    DIALED = {'input_normal_dial': 'input_normal', 'clearcoat_normal_dial': 'independent_clearcoat_normal',
+              'fuzz_normal_dial': 'fuzz_normal', 'moisture_normal_dial': 'independent_moisture_normal'}
+
+    def dialled(kind, linked):
+        target = DIALED.get(linked or '')
+        if not target or target not in nodes.specs(kind):
+            return {}, {}
+        return {target: 'dial_n'}, {'dial_n': {'type': 'normalmap', 'parameters': {}, 'inputs': {'in': 'dial_c'}},
+                                    'dial_c': {'type': 'checker', 'parameters': {}, 'inputs': {}}}
 
     def hosted(kind, extra_inputs=None, extra_nodes=None, linked=None):
         """A graph with a node of this kind under the material: a material kind is the output itself, a texture or a
         normal node wired into DwaBaseMaterial, a displacement node the graph's displacement. Its settings as enabled
         gives them for the input linked (the same in the graph with the input left unlinked)."""
-        own = {'type': kind, 'parameters': enabled(kind, linked), 'inputs': dict(extra_inputs or {})}
+        wired, more = dialled(kind, linked)
+        own = {'type': kind, 'parameters': enabled(kind, linked), 'inputs': dict(wired, **(extra_inputs or {}))}
+        extra_nodes = dict(extra_nodes or {}, **more)
         if nodes.category(kind) == 'material':
             g = graph(kind, extra_nodes)
             g['nodes']['out']['parameters'].update(own['parameters'])

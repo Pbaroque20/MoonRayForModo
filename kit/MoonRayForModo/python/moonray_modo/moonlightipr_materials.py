@@ -476,8 +476,12 @@ def native_surface(shader, parameters, note):
             'presence': float(held('opacity', 1.0)), 'emission': emission, 'show_emission': any(float(c) > 0 for c in emission),
             'clearcoat': coat, 'clearcoat_roughness': float(held('clearcoatRoughness', 0.01)), 'show_clearcoat': coat > 0}, note)
     if shader not in ('DwaBaseMaterial', 'DwaMetalMaterial', 'DwaSolidDielectricMaterial', 'DwaRefractiveMaterial', 'DwaEmissiveMaterial', 'DwaSkinMaterial',
-                      'DwaToonMaterial', 'DwaVelvetMaterial_v2'):
+                      'DwaToonMaterial', 'DwaVelvetMaterial_v2', 'DwaFabricMaterial'):
         return None
+    if shader == 'DwaFabricMaterial' and any(k.startswith(('warp_', 'weft_')) for k in parameters):
+        # Its woven sheen (the warp and weft threads' own colours and roughness) is not drawn: its albedo, fuzz,
+        # glitter and the rest, which it shares with DwaBaseMaterial, are.
+        note("a Fabric material's warp and weft threads")
     attributes = shader_library.catalog()[shader]['attributes']
     parameters = node_defaults.started(shader, parameters)
     def get(key, missing):
@@ -653,6 +657,13 @@ def graph_image(node, graph=None):
         elif graph is not None and graph['nodes'].get(node['inputs']['texcoord'], {}).get('type') == 'modo_projection':
             # A Modo Projection: its coordinates are on the meshes as a Shader Tree layer's (nodes.projection_descriptor).
             layer['coordinate_key'] = nodes.projection_descriptor(graph['nodes'][node['inputs']['texcoord']])['coordinate_key']
+        elif graph is not None and graph['nodes'].get(node['inputs']['texcoord'], {}).get('type') == 'ProjectPlanarMap':
+            # MoonRay's planar projection: on the meshes as the kit's planar projection about its projector
+            # (nodes.project_descriptor); one placed by a projector item is not followed.
+            placed = nodes.project_descriptor(graph['nodes'][node['inputs']['texcoord']])
+            if placed is None:
+                return 'a planar projection placed by a projector item'
+            layer['coordinate_key'] = placed['coordinate_key']
         else:
             # UVs that other nodes move, turn or scale are on the meshes too; anything else they do is not followed.
             placed = nodes.wired_descriptor(graph, node) if graph is not None else None
@@ -1068,6 +1079,15 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
     tints = []
     for key, identity in root.get('inputs', {}).items():
         node = graph['nodes'].get(identity)
+        # A Switch Normal Map: the input it chooses, as MoonRay takes it (a choice a map makes: at its own value).
+        hops = 0
+        while node is not None and node.get('type') == 'SwitchNormalMap' and hops < 16:
+            if 'choice' in (node.get('inputs') or {}):
+                note('a normal map switch whose choice a map makes, at its own value')
+            choice = int((node.get('parameters') or {}).get('choice', 0))
+            identity = (node.get('inputs') or {}).get('input%d' % choice)
+            node = graph['nodes'].get(identity) if identity else None
+            hops += 1
         if node is None:
             continue
         if node.get('type') == 'RampMap' and int((node.get('parameters') or {}).get('ramp_type', 0)) == 8 and 'input' in node.get('inputs', {}) \
@@ -1130,12 +1150,26 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
             effect = 'bump'
             if node is None or not math.isfinite(amplitude):
                 continue
+        normal_source = None
         if effect == 'normal' and node['type'] == 'normalmap':
             # The normal map node stands between the material and its image.
-            node = graph['nodes'].get(node.get('inputs', {}).get('in'))
+            normal_source = node.get('inputs', {}).get('in')
+            node = graph['nodes'].get(normal_source)
             if node is None:
                 continue
-        layer = graph_image(node, graph)
+        if node.get('type') == 'WireframeMap':
+            # MoonRay's Wireframe map as the kit's Wireframe layer: its line colour along the polygons' edges, its fill
+            # between. A width in pixels (raster, MoonRay's default) is drawn at half a centimetre a pixel.
+            values = node.get('parameters') or {}
+            width = float(values.get('line_width', 1.0))
+            if values.get('raster', True):
+                note("a Wireframe map's line width in pixels, drawn at a fixed width")
+                width *= 0.005
+            layer = {'kind': 'wireframe', 'wireframe': {'color1': list(values.get('line_color', [0.0, 0.0, 0.0])),
+                                                        'color2': list(values.get('fill_color', [1.0, 1.0, 1.0])),
+                                                        'alpha1': 1.0, 'alpha2': 1.0, 'width': max(0.0, width), 'soft': 0.5}}
+        else:
+            layer = graph_image(node, graph)
         if isinstance(layer, str):
             # Arithmetic between images is shown as layers, at the images' own sharpness.
             stack = graph_expression(graph, identity if effect != 'normal' else root.get('inputs', {}).get(key) and next(
@@ -1151,7 +1185,12 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
             # Not an image: have MoonRay make one of it.
             from . import graph_bake
             target = graph['nodes'].get(identity) if effect != 'normal' else node
-            why = 'a normal map that is not an image' if effect == 'normal' else graph_bake.reason(graph, identity)
+            if effect == 'normal' and normal_source and graph_bake.reason(graph, normal_source) is None:
+                # What a Normal Map node reads, not an image (a checker, a ramp): baked, as MoonRay draws it, and read as
+                # the normal map's image.
+                identity, why = normal_source, None
+            else:
+                why = 'a normal map that is not an image' if effect == 'normal' else graph_bake.reason(graph, identity)
             if why is None and not runtime:
                 why = '%s nodes' % target['type']
             if why is not None:
@@ -1196,6 +1235,14 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
             layer['invert'] = True
         if amplitude is not None:
             layer['bump_amplitude'] = amplitude
+        if effect in ('normal', 'bump') and key == 'input_normal':
+            # The material's normal dial: how far the mapped normal bends the surface, 0 none, 1 all of it, as the
+            # layer's opacity (MoonRay blends the shading normal towards the map's by the dial).
+            dial = (root.get('parameters') or {}).get('input_normal_dial', switches.get('input_normal_dial', 1.0))
+            try:
+                layer['opacity'] = min(1.0, max(0.0, float(dial)))
+            except (TypeError, ValueError):
+                pass
         out.append(layer)
     for out, metal in tints:
         layers += metallic_tint(graph, root, switches, out, metal, note)

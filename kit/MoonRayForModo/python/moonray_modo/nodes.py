@@ -116,6 +116,8 @@ from .math_nodes import SCHEMAS as MATH_SCHEMAS
 MAPS.update(MATH_SCHEMAS)
 
 def specs(kind):
+    from . import procedural_nodes
+    if procedural_nodes.is_kind(kind): return procedural_nodes.specs(kind)
     if kind in shader_library.catalog(): return shader_library.catalog()[kind]['attributes']
     if kind in map_library.catalog():return map_library.catalog()[kind]['attributes']
     if kind not in MAPS: raise ValueError('Unsupported node type: '+str(kind))
@@ -139,7 +141,13 @@ def specs(kind):
         result['mask']['comment']="Where the layer is laid on: its image's alpha, a Layer Mask. Times the opacity."
     if kind=='modo_procedural':
         from . import procedurals
-        result['pattern']['enum']=dict(procedurals.PATTERNS)
+        # Modo's own patterns, every Enhance: Modo texture, the Waveforms (as processes, 420 on), Process (401) and
+        # RegionalHSV (400): each by its name, its number as modo_patterns.h has it.
+        found=dict(procedurals.PATTERNS)
+        found.update({kind:number for kind,(number,_,_) in procedurals.ENHANCE.items() if isinstance(kind,str)})
+        found.update({'val.Waveforms_%s.RJJ (process)'%name:420+i for i,name in enumerate(procedurals.WAVEFORMS)})
+        found.update({'process':401,'val.Process_RegionalHSV.RJJ':400})
+        result['pattern']['enum']=found
         result['output']['enum']={'Colour':0,'Alpha':1}
         result['settings']['comment']="The pattern's own settings, as the kit reads them from a Shader Tree layer (procedurals.MAP_SETTINGS); the last two are its bias and gain."
         result['rows']['comment']="The texture's place: three rows that take a point of the world into the texture's space (its Texture Locator's)."
@@ -185,6 +193,12 @@ def effective(graph):
     if not isinstance(graph,dict) or graph.get('version')!=1: raise ValueError('Unsupported node graph version')
     result=copy.deepcopy(graph)
     if not isinstance(result.get('nodes'),dict) or len(result['nodes'])>1000: raise ValueError('Node graph requires at most 1000 nodes')
+    # Modo's procedural textures as graph nodes (procedural_nodes): each the Modo Procedural node its Shader Tree reader
+    # makes, which every engine draws.
+    from . import procedural_nodes
+    for identity,node in list(result['nodes'].items()):
+        if isinstance(node,dict) and procedural_nodes.is_kind(node.get('type')):
+            result['nodes'][identity]=procedural_nodes.expand(node)
     for node in result['nodes'].values():
         # An Ocean node's Size, which it no longer has (ocean.FITTED_SIZE): left out of graphs saved with it.
         if node.get('type') in OCEAN_NODES and isinstance(node.get('parameters'),dict):node['parameters'].pop('size',None)
@@ -518,7 +532,8 @@ def validate(graph):
 
 
 def kinds():
-    return list(MAPS)+sorted(map_library.catalog())+sorted(shader_library.catalog())
+    from . import procedural_nodes
+    return list(MAPS)+sorted(map_library.catalog())+sorted(shader_library.catalog())+sorted(procedural_nodes.kinds())
 
 
 def projection_descriptor(node):
@@ -685,11 +700,43 @@ def descriptors(graph):
     return copy.deepcopy(held)
 
 
+def project_matrix(values):
+    """The projector's place (local to world, column-major as a locator's) of a MoonRay ProjectPlanarMap: its
+    projection_matrix (mode 1), or its translate, rotate (degrees, X then Y then Z) and scale (mode 2, scaled, then
+    turned, then moved). None for a projector item (mode 0) or another order, which MoonLightIPR does not follow."""
+    mode=int(values.get('projection_mode',0))
+    if mode==1:
+        m=[float(v) for v in (values.get('projection_matrix') or [])]
+        return m if len(m)==16 else None
+    if mode!=2 or int(values.get('TRS_order',0))!=0 or int(values.get('rotation_order',0))!=0:return None
+    t=[float(v) for v in values.get('translate',[0,0,0])];r=[math.radians(float(v)) for v in values.get('rotate',[0,0,0])]
+    s=[float(v) for v in values.get('scale',[1,1,1])]
+    cx,sx,cy,sy,cz,sz=math.cos(r[0]),math.sin(r[0]),math.cos(r[1]),math.sin(r[1]),math.cos(r[2]),math.sin(r[2])
+    # X, then Y, then Z, as row vectors (MoonRay's Xform3d: rot *= rotate(x) then y then z).
+    rx=[[1,0,0],[0,cx,sx],[0,-sx,cx]];ry=[[cy,0,-sy],[0,1,0],[sy,0,cy]];rz=[[cz,sz,0],[-sz,cz,0],[0,0,1]]
+    mul=lambda a,b:[[sum(a[i][k]*b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+    rot=mul(mul(rx,ry),rz)
+    rows=[[rot[i][j]*s[i] for j in range(3)] for i in range(3)]
+    return rows[0]+[0]+rows[1]+[0]+rows[2]+[0]+t+[1]
+
+
+def project_descriptor(node):
+    """Where a MoonRay ProjectPlanarMap puts each point of a surface: its projector's x + .5 and y + .5 (ProjectPlanarMap
+    o2uv), the kit's planar projection about that projector; None where MoonLightIPR does not follow it."""
+    if node.get('type')!='ProjectPlanarMap':return None
+    matrix=project_matrix(node.get('parameters',{}))
+    if matrix is None:return None
+    layer={'projection':'planar','axis':'z','locator_matrix':matrix,'uv_map':'','scale':[1,1]}
+    layer['coordinate_key']=coordinates.key(layer)
+    return layer
+
+
 def _descriptors(graph):
     g=validate(graph)
     result=[image_descriptor(node) for node in g['nodes'].values() if node['type'] in ('image','texcoord') and 'texcoord' not in node.get('inputs',{})]
     result+=[layer for layer in (space_descriptor(node) for node in g['nodes'].values()) if layer]
     result+=[projection_descriptor(node) for node in g['nodes'].values() if node['type']=='modo_projection']
+    result+=[layer for layer in (project_descriptor(node) for node in g['nodes'].values()) if layer]
     result+=[layer for layer in (_texture.descriptor(node.get('parameters')) for node in g['nodes'].values() if node['type']==_texture.KIND) if layer]
     # Images whose UVs are moved, turned or scaled by other nodes: MoonLightIPR reads them from the meshes.
     result+=[layer for layer in (wired_descriptor(g,node) for node in g['nodes'].values() if node['type']=='image' and 'texcoord' in node.get('inputs',{})) if layer]
