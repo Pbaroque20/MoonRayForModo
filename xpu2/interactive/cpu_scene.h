@@ -3694,6 +3694,9 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   // A volume shader: the mesh bounds a volume (with or without a surface of its own).
   const rdl::SceneObject* volumeShader=paths?layer.lookupVolumeShader(id):nullptr;
   need((mat&&materialIds.count(mat->getName()))||(volumeShader&&!mat),o.getName()+": missing diffuse material");need(lights,"Missing light set");
+  // Whether its triangles keep their polygons' corners (the wireframe AOV or a polygon map such as WireframeMap reads
+  // them): part of what a kept or cached mesh must match, or a wireframe drew every triangle's diagonal (soak, 2026-12-02).
+  const bool polysWanted=(plan->aovs&&plan->aovs->wireframe)||(mat&&(plan->materialRecords.at(materialIds.at(mat->getName())).flags&shade::MatPolyVertices));
   const auto& ls=lights->getLights();
   if(paths){
    // Its light set as a bitset over the lights, shared with any mesh whose set is the same.
@@ -3831,7 +3834,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   // a car's four tyres were made again for any edit of anything (3.3 s), and every instance's geometry after them.
   if(!data&&previous&&previous->domain==domain&&(!item.instancer||shareInstance)&&o.getSceneClass().getName()!="ModoFurGeometry"&&(!objectDisplaced||!displacementKey.empty())&&&o!=bakeGeometry&&
    !(adaptiveMesh&&!dicingCamera))for(auto& old:previous->meshes)if(old.data->name==meshName&&old.data->signature==sig&&(!shareInstance||old.data->instanced)&&old.data->displacementKey==displacementKey&&
-   (!old.data->coarse||coarseTessellation())&&old.data->polyVertices.empty()==!(plan->aovs&&plan->aovs->wireframe)&&((o.getSceneClass().getName()!="RdlMeshGeometry"&&o.getSceneClass().getName()!="RdlCurveGeometry"&&!isPoints(o.getSceneClass().getName()))||!meshHasMotion(o)||previous->motion==plan->motion)){data=old.data;++plan->reusedMeshes;reusedData=true;break;}
+   (!old.data->coarse||coarseTessellation())&&old.data->polyVertices.empty()==!(polysWanted&&paths)&&((o.getSceneClass().getName()!="RdlMeshGeometry"&&o.getSceneClass().getName()!="RdlCurveGeometry"&&!isPoints(o.getSceneClass().getName()))||!meshHasMotion(o)||previous->motion==plan->motion)){data=old.data;++plan->reusedMeshes;reusedData=true;break;}
   // A plain mesh whose node_xform alone changed since it was made (MeshData::shape): its data taken over, placed anew as
   // an instance from where it was made to where it is (below, once its plan entry is made). A car turned whole, then a
   // mesh edited, made every mesh again (2.2 s).
@@ -3840,7 +3843,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
      o.getSceneClass().getName()=="RdlMeshGeometry"&&!get<rdl::Bool>(o,"is_subd")&&!meshHasMotion(o)){
    const auto shape=shapeSignature(o,frame);
    for(auto& old:previous->meshes)if(old.data->placeable&&old.data->name==meshName&&old.data->shape==shape&&old.data->steps.empty()&&(!old.data->coarse||coarseTessellation())&&
-    old.data->displacementKey==displacementKey&&old.data->polyVertices.empty()==!(plan->aovs&&plan->aovs->wireframe)){
+    old.data->displacementKey==displacementKey&&old.data->polyVertices.empty()==!(polysWanted&&paths)){
     data=old.data;++plan->reusedMeshes;reusedData=true;placedAnew=true;
     for(int i=0;i<4;++i)for(int j=0;j<4;++j)placedFrom[i][j]=old.data->placedBy[4*i+j];break;}}
   prepLaps().add("meshes' signatures and lookups",double(nowNs()-lookupBegan)*1e-9);
@@ -3883,7 +3886,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
      // (geometryKey). Modo's preview names one wherever the scene's displacement tessellation is fixed, and no
      // subdivision surface or displaced mesh of such a scene had been kept (9Spheres, 2026-11-21).
      true){
-   cacheKey=geometryKey(o,sig,subdivisionOnly?"subdivision|"+piece.suffix:displacementKey,*plan,shareInstance,sv);
+   cacheKey=geometryKey(o,sig,subdivisionOnly?"subdivision|"+piece.suffix+(polysWanted?"|polyvertices":""):displacementKey,*plan,shareInstance,sv);
    if(auto m=loadGeometry(cacheKey)){m->name=meshName;m->signature=sig;m->displacementKey=displacementKey;if(shareInstance)m->instanced=true;
     data=std::move(m);cacheHit=true;++plan->preparedMeshes;
     // A coarse plan's mesh the cache holds at full detail: read as the full plan reads it, sooner than a coarse one is made.
@@ -3897,7 +3900,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   else if(!data&&paths&&spatial&&geometryCacheOn()&&(!coarseTessellation()||coarseCacheGate())&&!objectDisplaced&&!subdGeometry&&!polyGeometry&&
           o.getSceneClass().getName()=="RdlMeshGeometry"&&!get<rdl::Bool>(o,"is_subd")&&(!item.instancer||shareInstance)&&!item.moves&&
           !meshHasMotion(o)&&&o!=bakeGeometry&&volumeIndex<0&&!volumeShader){
-   cacheKey=geometryKey(o,sig,"plain|"+piece.suffix,*plan,shareInstance,sv);
+   cacheKey=geometryKey(o,sig,"plain|"+piece.suffix+(polysWanted?"|polyvertices":""),*plan,shareInstance,sv);
    if(auto m=loadGeometry(cacheKey)){m->name=meshName;m->signature=sig;m->displacementKey.clear();
     if(shareInstance)m->instanced=true;
     else{const auto transform=affine(o);m->placeable=true;m->shape=shapeSignature(o,frame);
