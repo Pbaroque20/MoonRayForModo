@@ -1344,6 +1344,78 @@ MP_HEAVY float mp_enhance_geometric(int pattern, int type, float px, float py, f
     float x = px + mp_tile_warp(type, px, py, pz, s, 0);
     float y = py + mp_tile_warp(type, px, py, pz, s, 1);
     float z = pz + mp_tile_warp(type, px, py, pz, s, 2);
+    if (pattern == 209 || pattern == 212) {
+        // Radial and Spiral as Modo draws them (its pictures on an 8 m wall, 2026-12-01; within 0.012 and 0.036 of
+        // Modo's on average): one disc 1.5 m across the origin's radius, Rays sectors each falling from 1 to 0 round it,
+        // the edge fading over 0.75 m of Smooth; Spiral's sectors turned 0.5 radians more for each metre out.
+        float r = MP_SQRT(x * x + y * y);
+        if (r >= 1.5f) return mp_range(0.0f, s.v[14], s.v[15]);
+        float n = MP_MAX(1.0f, MP_FLOOR(s.v[1]));
+        float a = MP_ATAN2(y, x) - (pattern == 212 ? 0.5f * r : 0.0f);
+        float t = 1.0f - mp_fract(a * n / (2.0f * MP_PI));
+        float k = 0.75f * MP_MAX(0.0f, s.v[2]);
+        float edge = k > 0.0f ? 1.0f - mp_smooth((r - (1.5f - k)) / k) : 1.0f;
+        return mp_range(t * edge, s.v[14], s.v[15]);
+    }
+    if (pattern == 204 || pattern == 205) {
+        // Dimples and Grid as Modo draws them (its pictures on an 8 m wall, 2026-12-01): a 1.5 m grid from the origin,
+        // u and v 1 on its lines and 0 midway. Grid: the lesser of the two. Dimples: a round bump at each crossing.
+        float u = MP_ABS(2.0f * mp_fract(x / 1.5f) - 1.0f);
+        float v = MP_ABS(2.0f * mp_fract(y / 1.5f) - 1.0f);
+        float t = pattern == 205 ? MP_MIN(u, v) : mp_clamp01(1.0f - MP_SQRT((1.0f - u) * (1.0f - u) + (1.0f - v) * (1.0f - v)));
+        return mp_range(t, s.v[14], s.v[15]);
+    }
+    if (pattern == 201 || pattern == 208 || pattern == 210) {
+        // Circular, Polygon and Ring as Modo draws them (its pictures on an 8 m wall, Region Seed 0, 2026-12-01; fitted
+        // within 0.004 to 0.04 of Modo's on average). Circular: rings in the square of the distance, 2.25 apart, each
+        // rising inward over Smooth. Polygon: polygons of Sides round the origin, a corner on +X, 1.5 m apart, each
+        // rising inward over Smooth. Ring: circles 1.5 m apart, a dark band Width wide in each, its edges soft.
+        float r2 = x * x + y * y;
+        if (pattern == 201) {
+            float band = mp_fract(-r2 / 2.25f);
+            return mp_range(s.v[1] > 0.0f ? mp_smooth(band / s.v[1]) : 1.0f, s.v[14], s.v[15]);
+        }
+        if (pattern == 208) {
+            float n = MP_MAX(3.0f, MP_FLOOR(s.v[1]));
+            float sector = 2.0f * MP_PI / n;
+            float a = MP_ATAN2(y, x);
+            float m = a - sector * MP_FLOOR(a / sector) - 0.5f * sector;
+            float d = MP_SQRT(r2) * MP_COS(m);
+            float band = mp_fract(-d / 1.5f);
+            return mp_range(s.v[2] > 0.0f ? mp_smooth(band / s.v[2]) : 1.0f, s.v[14], s.v[15]);
+        }
+        float q = mp_fract((MP_SQRT(r2) - 1.55f + MP_MAX(0.0f, s.v[1])) / 1.5f) * 1.5f;  // past the band's inner edge
+        float w = MP_MAX(0.0f, s.v[1]);
+        float soft = 0.06f;
+        float inside = mp_smooth((q + soft) / soft) * (1.0f - mp_smooth((q - w) / soft));
+        return mp_range(1.0f - (w > 0.0f ? inside : 0.0f), s.v[14], s.v[15]);
+    }
+    if (pattern == 202) {
+        // Corners as Modo draws it (its pictures on an 8 m wall, 2026-12-01): diamonds round the origin (|x| + |y|)
+        // 3 m apart, each a smoothstep up outward over Smooth of the band.
+        float band = mp_fract((MP_ABS(x) + MP_ABS(y)) / 3.0f);
+        return mp_range(s.v[1] > 0.0f ? mp_smooth(band / s.v[1]) : 1.0f, s.v[14], s.v[15]);
+    }
+    if (pattern == 200 || pattern == 207) {
+        // Box and Linear as Modo draws them (its pictures on an 8 m wall, 2026-12-01): bands 1.5 m apart, a smoothstep
+        // up from each band's edge over Smooth of the band (Smooth 0: white). Linear: bands up Y. Box: squares round the
+        // origin (max(|x|, |y|)), each rising inward.
+        float qx = x / 1.5f, qy = y / 1.5f;
+        float gx = MP_FLOOR(qx), gy = MP_FLOOR(qy);
+        float cu = qx - gx, cv = qy - gy;
+        int seed = (int)s.v[0];
+        if (seed != 0) {
+            int turn = (int)(mp_hash((int)gx, (int)gy, 0, seed) & 3u);
+            float ou = cu;
+            if (turn == 1) { cu = 1.0f - cv; cv = ou; }
+            else if (turn == 2) { cu = 1.0f - cu; cv = 1.0f - cv; }
+            else if (turn == 3) { cu = cv; cv = 1.0f - ou; }
+        }
+        float k = s.v[1];
+        float band = pattern == 207 ? cv : mp_fract(-MP_MAX(MP_ABS(x), MP_ABS(y)) / 1.5f);
+        (void)cu;
+        return mp_range(k > 0.0f ? mp_smooth(band / k) : 1.0f, s.v[14], s.v[15]);
+    }
     float cx = MP_FLOOR(x);
     float cy = MP_FLOOR(y);
     float cz = MP_FLOOR(z);
