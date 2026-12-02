@@ -1344,6 +1344,27 @@ MP_HEAVY float mp_enhance_geometric(int pattern, int type, float px, float py, f
     float x = px + mp_tile_warp(type, px, py, pz, s, 0);
     float y = py + mp_tile_warp(type, px, py, pz, s, 1);
     float z = pz + mp_tile_warp(type, px, py, pz, s, 2);
+    if (pattern == 209 || pattern == 212) {
+        // Radial and Spiral as Modo draws them (its pictures on an 8 m wall, 2026-12-01; within 0.012 and 0.036 of
+        // Modo's on average): one disc 1.5 m across the origin's radius, Rays sectors each falling from 1 to 0 round it,
+        // the edge fading over 0.75 m of Smooth; Spiral's sectors turned 0.5 radians more for each metre out.
+        float r = MP_SQRT(x * x + y * y);
+        if (r >= 1.5f) return mp_range(0.0f, s.v[14], s.v[15]);
+        float n = MP_MAX(1.0f, MP_FLOOR(s.v[1]));
+        float a = MP_ATAN2(y, x) - (pattern == 212 ? 0.5f * r : 0.0f);
+        float t = 1.0f - mp_fract(a * n / (2.0f * MP_PI));
+        float k = 0.75f * MP_MAX(0.0f, s.v[2]);
+        float edge = k > 0.0f ? 1.0f - mp_smooth((r - (1.5f - k)) / k) : 1.0f;
+        return mp_range(t * edge, s.v[14], s.v[15]);
+    }
+    if (pattern == 204 || pattern == 205) {
+        // Dimples and Grid as Modo draws them (its pictures on an 8 m wall, 2026-12-01): a 1.5 m grid from the origin,
+        // u and v 1 on its lines and 0 midway. Grid: the lesser of the two. Dimples: a round bump at each crossing.
+        float u = MP_ABS(2.0f * mp_fract(x / 1.5f) - 1.0f);
+        float v = MP_ABS(2.0f * mp_fract(y / 1.5f) - 1.0f);
+        float t = pattern == 205 ? MP_MIN(u, v) : mp_clamp01(1.0f - MP_SQRT((1.0f - u) * (1.0f - u) + (1.0f - v) * (1.0f - v)));
+        return mp_range(t, s.v[14], s.v[15]);
+    }
     if (pattern == 201 || pattern == 208 || pattern == 210) {
         // Circular, Polygon and Ring as Modo draws them (its pictures on an 8 m wall, Region Seed 0, 2026-12-01; fitted
         // within 0.004 to 0.04 of Modo's on average). Circular: rings in the square of the distance, 2.25 apart, each
