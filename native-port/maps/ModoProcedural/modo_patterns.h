@@ -1430,10 +1430,13 @@ MP_HEAVY float mp_tiles_second(int pattern, float x, float y, int seed, MP_Setti
         t = 0.5f + (v - 0.5f) * blend;
     } else if (pattern == 188) {
         // TriHexes: hexagons meeting at their corners, triangles between them.
-        MP_Hex hex = mp_hex(x, y);
+        // Modo's (its pictures, 2026-12-02): black hexagons, white and grey triangles between, a third each, the
+        // hexagons 3.84 repeats apart across.
+        MP_Hex hex = mp_hex(x / 4.4f, y / 4.4f);
         float m = MP_MAX(MP_ABS(hex.dy), MP_MAX(MP_ABS(0.8660254f * hex.dx + 0.5f * hex.dy), MP_ABS(0.8660254f * hex.dx - 0.5f * hex.dy)));
-        float e = 0.4330127f - m;
-        t = e > 0.0f ? 1.0f - 0.3f * (1.0f - mp_smooth(e / 0.03f)) : 0.4f;
+        float e = 0.29f - m;
+        int up = 0.8660254f * hex.dy * (hex.dx >= 0.0f ? 1.0f : -1.0f) - 0.5f * MP_ABS(hex.dx) >= 0.0f ? 1 : 0;
+        t = e > 0.0f ? 0.0f : (up != 0 ? 1.0f : 0.5f);
     } else if (pattern == 189) {
         // TriTile: seed, distribution, grout, bevel. Triangular tiles.
         MP_Tile tile = mp_triangle(x, y);
