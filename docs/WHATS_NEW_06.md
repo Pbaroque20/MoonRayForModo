@@ -12,11 +12,21 @@
 - **Enhance: Modo Geometric** Box, Linear, Corners, Circular, Polygon, Ring, Dimples, Grid, Radial and Spiral repeat as Modo's do, with Modo's soft bands. They were drawn one shape to a square metre.
 - **A notice for settings that need a switch:** some Enhance: Modo settings do nothing until another is set, and Modo's form does not say so (Cellular's Octaves, Frequency and Increment need Fractalize on; a texture's noise Seed, Octaves, Scale and Detail need its Magnitude). A render that changes one while its switch is off now names it in its notices. All of them are listed in [Procedural settings that need a switch](PROCEDURAL_SWITCHES.md).
 - **Enhance: Modo Rounded Tile** renders: it was black in every engine. Its **Distrib**, and Diamond Deck's, fade the tiles to the Back colour as in Modo.
-- **Enhance: Modo Caustic, Crackle, Wires, Pebbles, Marble Vein and Geometric Cubic** match Modo's pictures across their settings; Frequency, Increment and Max Freq change them as in Modo, where they did nothing.
+- **More Enhance: Modo textures match Modo's own pictures**: Caustic, Crackle, Wires, ArtDeco, Electric, Pebbles, Marble Vein, Dented, Peened, DinoSkin, Disease, Monster, Planet, Terra, Windows (black before), Rings, Nurnies, Geometric Cubic and Iris, the Panels (eight times too large before) and Tiles Spots (white before), TarTan, Diamond Deck, Bricks, Paving, Basket, Cubes, TriHexes, Lattice, Fish Scales, Shingles and Parquet. Frequency, Increment, Max Freq, Latitude and Peel Width now change them as in Modo, where they did nothing.
+
+  ![Fifteen Enhance: Modo textures: Modo (left of each pair) beside the plugin (right)](images/parameter-soak/procedurals-against-modo.jpg)
+
+- **EasyGrad** reads what is beneath it as Modo does, so a colour beneath lands on the same part of its gradient. **RegionalHSV** gives a region the same colour in every engine.
+- **The Weight Map Texture with Color on** shows the map's colours, as Modo does.
+- **Wireframe** lines are as wide as Modo's in every engine, soften by their **Transition Width** in MoonRay and XPU2 too, and XPU2 no longer draws a line across each quad.
 - **13 Enhance: Modo textures** that rendered black or wrong (Leather, Frog Skin, Scratches, Scruffed, Diamond Deck, Counter, Water Surf, Space...) now look as Modo draws them.
 - **Solid procedural textures on a floor at height 0** are no longer grainy in MoonRay. A surface lying exactly on one of a pattern's whole planes flickered from side to side of it in MoonRay alone; XPU2 and MoonLightIPR drew it clean.
 
   ![A Plaid procedural on a floor: before (top), MoonRay grainy beside XPU2 and MoonLightIPR; now (bottom), all three alike](images/parameter-soak/procedural-grain.jpg)
+
+## MoonShine graph editor
+
+- **View > Show Support For** marks the nodes and inputs an engine does not draw (MoonLightIPR at first, or MoonRay or XPU2), with what it does instead under the pointer. The graph is the same for every engine.
 
 ## MoonRay
 
@@ -36,6 +46,7 @@
 
 ## MoonLightIPR
 
+- A **MoonRay Rect Light's Spread** narrows its light as in MoonRay.
 - Follows a **MoonRay camera's** Inside Out, Zenith Mode, pixel aspect, clipping planes and a DomeMaster3D camera's stereo eye.
 - Follows **each lobe switch of a MoonRay light** (Visible Diffuse, Glossy, Mirror Reflection and Transmission), and a mirror's reflection of a light follows its Visible Mirror Reflection.
 - **Glass at Total bounces 0** is dark, as in MoonRay and XPU2.
