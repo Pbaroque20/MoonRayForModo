@@ -150,7 +150,12 @@ def other_value(layer, channel):
 def made(g, kind, clip, name, channel=None):
     """A cell for this kind: the layer keyed off and on (channel None), or one of its channels keyed from Modo's default
     to another value."""
-    c = g.cell(name, frames=(1, 2), check='toggle', group=kind, meta={'kind': kind, 'channel': channel, 'modo': True})
+    # The floor in 24 x 24 quads: Occlusion, Curvature and Tension are worked out at the mesh's points (a single quad left
+    # them nothing to show). A Constant starts black, as Modo's does.
+    meta = {'kind': kind, 'channel': channel, 'modo': True}
+    if kind == 'constant':
+        meta['may_go_black'] = True
+    c = g.cell(name, frames=(1, 2), check='toggle', group=kind, meta=meta, divisions=24)
     if c.material is None:
         return None, None
     glow(c)

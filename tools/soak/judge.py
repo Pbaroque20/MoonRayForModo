@@ -447,8 +447,14 @@ def main(argv=None):
                                          and (k[0], 2, path, engine) in per_cell] or [0.0])
                             # Likewise a cell marked 'faint' (a sparse pattern at Modo's defaults: a few drops).
                             edges = (c['meta'].get('edges_only') or c['meta'].get('faint')) and d >= max(0.001, 2 * noise)
-                            if not responds(off, on) and not edges:
+                            # Where Modo's own render is there (cells marked 'modo'), a change that does nothing in Modo
+                            # too is as it should be: Tension with nothing deformed, Variation on one item.
+                            modo_off, modo_on = per_cell.get((c['name'], 1, 'form', 'modo')), per_cell.get((c['name'], 2, 'form', 'modo'))
+                            still_in_modo = c['meta'].get('modo') and modo_off and modo_on and not responds(modo_off, modo_on)
+                            if not responds(off, on) and not edges and not still_in_modo:
                                 fail(where, 'ignores the value: %.1f%% change from off to on' % (100 * d))
+                            if still_in_modo:
+                                notes.append({'where': where, 'still_in_modo': True})
                     if c['check'] == 'against':
                         # A cell against another in the same frame (meta 'against'): a graph that is not keyable.
                         other = c['meta'].get('against')

@@ -49,6 +49,7 @@ This page records what each run found and what was done about it, newest run fir
 | lights | 91 | 2026-12-01 | 8 failures | Round 22: MoonRay NaN gone, MoonLightIPR mirror lobe switch fixed, barn door cell fixed; ellipse judged as an edge; MoonLightIPR Mesh Light, Rect spread, link with a light left out open |
 | outputs | — | 2026-12-01 | 11 failures | Object ID fixed; wireframe (backlog 4); XPU2 indirect noise (judge relaxed) |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
+| processing | 272 | 2026-12-02 | 304 failures (first judging) | Every channel of each Processing texture. Most failures were the test's own: Occlusion and Curvature on a one-quad floor (now 24 x 24), Tension and Variation constant as in Modo, Constant black at Modo's default; judged next against Modo's own render (round 46) |
 
 The counts are each suite's latest judging.
 
@@ -96,6 +97,12 @@ of every frame are in each suite's `judged/index.html` (test-results, not in the
 **Source Overrides, frame 1: each MoonRay fix switched on**
 
 ![Source Overrides, frame 1: each MoonRay fix switched on](images/parameter-soak/source_overrides.jpg)
+
+**Processing textures, frame 2: EasyGrad, RegionalHSV, Curvature, Wireframe, Vertex Map, Process, Occlusion, Variation,
+Tension, Gradient and Constant, each channel changed** (self-lit, over a checker where a texture works on what is
+beneath it; first judging, before Modo's own render was added as the reference)
+
+![Processing textures, frame 2: each channel of each Processing texture changed](images/parameter-soak/processing.jpg)
 
 **Procedural grain, before and after** (Tiles Plaid on a floor at height 0): before (top), MoonRay grainy beside XPU2 and
 MoonLightIPR; now (bottom), all three alike.

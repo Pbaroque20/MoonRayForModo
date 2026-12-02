@@ -99,9 +99,13 @@ class Grid:
         return item
 
     @staticmethod
-    def tile(cx, cz, half):
+    def tile(cx, cz, half, divisions=1):
+        """A floor tile of divisions x divisions quads (one by default; finer where a texture is worked out at the
+        mesh's points, as Occlusion and Curvature are)."""
         p = lambda u, v: ((cx + (u - 0.5) * 2 * half, 0.0, cz + (v - 0.5) * 2 * half), (u, v))
-        return [[p(0, 0), p(0, 1), p(1, 1), p(1, 0)]]
+        n = max(1, int(divisions))
+        return [[p(i / n, j / n), p(i / n, (j + 1) / n), p((i + 1) / n, (j + 1) / n), p((i + 1) / n, j / n)]
+                for i in range(n) for j in range(n)]
 
     @staticmethod
     def ball(cx, cz, r=0.62, rings=20, around=40):
@@ -131,13 +135,13 @@ class Grid:
         found = [m for m in self.scene.items('advancedMaterial') if m.parent is not None and tag in (m.parent.name or '')]
         return found[-1] if found else None
 
-    def cell(self, name, frames=(1, 2), check='toggle', group='', meta=None, ball=True, floor=True):
+    def cell(self, name, frames=(1, 2), check='toggle', group='', meta=None, ball=True, floor=True, divisions=1):
         """A cell: a tile and a ball on it (either can be left out), their own material, shown on the frames given."""
         c = Cell(self, name, len(self.cells), frames, check, group, meta)
         cx, cz = self.position(c.index)
         c.centre = (cx, cz)
         try:
-            quads = (self.tile(cx, cz, self.spacing * 0.45) if floor else []) + (self.ball(cx, cz) if ball else [])
+            quads = (self.tile(cx, cz, self.spacing * 0.45, divisions) if floor else []) + (self.ball(cx, cz) if ball else [])
             if quads:
                 item = self.mesh('soak_' + name, quads)
                 c.items.append(item)
