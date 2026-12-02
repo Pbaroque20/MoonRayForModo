@@ -644,7 +644,22 @@ MP_HEAVY float mp_enhance_organic(int pattern, int type, float x, float y, float
         float lower = pattern == 135 ? s.v[4] : s.v[5], upper = pattern == 135 ? s.v[5] : s.v[6];
         float v;
         if (s.v[last] != 0.0f) v = mp_worley(x, y, z, seed, 1.0f, 5);
-        else if (pattern == 137) v = mp_clamp01(mp_worley_fractal(x, y, z, seed, 1.0f, 4, octaves, s.v[2], s.v[3]) * 2.0f);
+        else if (pattern == 137) {
+            // Crackle as Modo draws it: each cell's distance to its edge, octaves added as Modo's fractal noise adds
+            // them, Fractalize or not (fitted to Modo's pictures: 0.70 (d2 - d1)^1.5 an octave).
+            float sum = 0.0f, amplitude = 1.0f, f = 1.0f;
+            float more = MP_MAX(0.0f, MP_MIN(12.0f, s.v[1]));
+            int whole = (int)MP_FLOOR(more);
+            float part = more - (float)whole;
+            for (int k = 0; k <= whole + 1; k++) {
+                float share = k <= whole ? 1.0f : part;
+                if (share <= 0.0f || amplitude == 0.0f) break;
+                sum = sum + share * amplitude * 0.7f * MP_POW(mp_worley(x * f, y * f, z * f, seed, 1.0f, 4), 1.5f);
+                amplitude = amplitude * s.v[3];
+                f = f * s.v[2];
+            }
+            v = mp_clamp01(sum);
+        }
         else if (pattern == 135) v = mp_step(mp_worley_fractal(x, y, z, seed, 1.0f, type, octaves, s.v[2], s.v[3]), 0.35f, 0.04f);
         else v = mp_clamp01(mp_worley_fractal(x, y, z, seed, 1.0f, type, octaves, s.v[2], s.v[3]));
         t = mp_range(v, lower, upper);
