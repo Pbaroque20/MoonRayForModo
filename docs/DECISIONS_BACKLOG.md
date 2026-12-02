@@ -6,6 +6,16 @@ decision; work that needed none is in `docs/SOAK_RESULTS.md`.
 
 ## Open
 
+### 5. Rhea's learning on a background thread? (2026-12-01)
+You asked the 0.6 notes to say Rhea's learning was sent to a background thread. In the code on MoonLightIPR, Rhea's
+learning was taken off XPU2's render path (9f71020d): after a release it learns once, when the frame ends or is
+stopped, instead of between XPU2's passes. It still runs on the session's own thread; no separate background thread
+does it. The 0.6 notes say what the code does.
+- **If a background-thread version exists** (another session or build), tell me where and I will bring it in and
+  document it.
+- **If not:** I can move the end-of-frame learning onto a low-priority worker (Rhea already has one, used by its
+  benchmark), so the next frame starts without waiting for it.
+
 ### 1. Leftover Rhea test switches in your Windows user environment (2026-12-01)
 `XPU2_SESSION_RHEA_PROGRESSIVE=0` and `XPU2_SESSION_RHEA_SPARSE=1` are set for your Windows account. The first makes Rhea
 use its older region-by-region fade after a release (slower to show XPU2's whole picture than today's default); the
@@ -34,7 +44,7 @@ lost their textures overnight.
 - **Option B:** keep as is, and have Export say that its textures live in the cache.
 - The soak judge now reports such a capture as stale instead of judging magenta pictures, either way.
 
-### 2. When the 0.6 work goes to main (2026-12-01)
+### 2. When the 0.6 work goes to main (2026-12-01): settled, merged on your word (main eda44c7d, 130654b9)
 Everything is on MoonLightIPR (pushed). `codex/native-avx-modo` (main) holds released work only, and you said 0.6 is to be
 tested before publishing. Options: merge into main at the 0.6 release (as before), or earlier.
 - **Recommended:** at the 0.6 release, after your testing of the 0.6 test kit.
