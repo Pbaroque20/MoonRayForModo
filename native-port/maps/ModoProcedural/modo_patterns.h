@@ -1426,7 +1426,7 @@ MP_HEAVY float mp_tiles_second(int pattern, float x, float y, int seed, MP_Setti
 MP_HEAVY float mp_enhance_tiles(int pattern, int type, float px, float py, float pz, MP_Settings s) {
     float x = px + mp_tile_warp(type, px, py, pz, s, 0);
     float y = py + mp_tile_warp(type, px, py, pz, s, 1);
-    if (pattern < 176) return mp_tiles_first(pattern, x, y, (int)s.v[0], s);
+    if (pattern < 176 || pattern == 180) return mp_tiles_first(pattern, x, y, (int)s.v[0], s);
     return mp_tiles_second(pattern, x, y, (int)s.v[0], s);
 }
 

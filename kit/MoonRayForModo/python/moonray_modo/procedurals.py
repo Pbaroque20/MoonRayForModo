@@ -616,6 +616,10 @@ def _setting(layer, channel, name):
     return float(value)
 
 
+# Tiles whose Distrib, with Regions off, fades their tiles to the Back colour (Modo's pictures: at 0 all Back).
+DISTRIB_DIMS = ('val.Tiles_DiamondDeck.RJJ', 'val.Tiles_RoundedTile.RJJ')
+
+
 def enhance(layer, channel, color, is_color, locator_matrix):
     """An Enhance: Modo texture as ModoProceduralMap draws it: its pattern, its Noise Type (or other Type), its
     settings, its Fore and Back colours as the pattern's two (a side set to show the layer beneath it having no
@@ -628,9 +632,13 @@ def enhance(layer, channel, color, is_color, locator_matrix):
     if len(settings) > 22:
         raise ValueError('Too many settings for the procedural map')
     tiles = layer.type.startswith('val.Tiles_')
+    dimmed = 1.0
     if tiles and 'Distrib' in names and not channel(layer, 'Regions', 0):
         # Modo varies each tile's value (Distrib) only with Regions on; off, as it is by default, every tile is whole
-        # (Modo's own pictures on a wall, 2026-12-01: plain white bricks, a black and white Checks).
+        # (Modo's own pictures on a wall, 2026-12-01: plain white bricks, a black and white Checks). Diamond Deck's and
+        # Rounded Tile's tiles fade to the Back colour with it instead: at 0 Modo draws them black (2026-12-02).
+        if layer.type in DISTRIB_DIMS:
+            dimmed = max(0.0, min(1.0, settings[names.index('Distrib')]))
         settings[names.index('Distrib')] = 0.0
 
     def side(prefix):
@@ -642,6 +650,8 @@ def enhance(layer, channel, color, is_color, locator_matrix):
         return value, alpha
     fore, fore_alpha = side('Fore')
     back, back_alpha = side('Back')
+    if dimmed < 1.0:
+        fore = [b + dimmed * (f - b) for f, b in zip(fore, back)]
     inv = inverse(locator_matrix)
     rows = [[inv[0], inv[4], inv[8], inv[12]], [inv[1], inv[5], inv[9], inv[13]], [inv[2], inv[6], inv[10], inv[14]]]
     if tiles:
