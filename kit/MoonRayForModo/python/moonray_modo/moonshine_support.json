@@ -1,0 +1,2923 @@
+{
+ "inputs": {
+  "AttributeMap": {
+   "color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "default_value": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "AxisAngleMap": {
+   "angle": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_vector": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "rotation_axis": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "CombineDisplacement": {
+   "scale_1": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "scale_2": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "CombineNormalMap": {
+   "input_1": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_2": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "normal_map_1_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "normal_map_2_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DebugMap": {
+   "input_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DeformationMap": {
+   "warning_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DirectionalMap": {
+   "bias": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "color_a": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "color_b": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "custom_direction": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "smoothstep_end": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "smoothstep_start": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DistortNormalMap": {
+   "input_U": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_V": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_normals": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_texture_coordinates": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DwaAdjustMaterial": {
+   "emission": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "mix": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DwaBaseMaterial": {
+   "clearcoat_attenuation_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "clearcoat_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "clearcoat_thickness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "crease_attenuation": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "diffuse_roughness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "diffuse_transmission": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "independent_clearcoat_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_at_0_incidence": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_at_90_incidence": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_exponent": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_primary_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_secondary_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_thickness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "metallic_edge_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "shading_tangent": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DwaColorCorrectMaterial": {
+   "TMI": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "gain": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "hue_shift": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "mix": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "saturation": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DwaFabricMaterial": {
+   "diffuse_roughness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "diffuse_transmission": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fabric_diffuse_scattering": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "warp_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "warp_roughness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "warp_thread_direction": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "warp_thread_elevation": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "weft_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "weft_roughness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DwaLayerMaterial": {
+   "fallback_glitter_style_B_frequency": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "mask": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "material_B": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DwaMetalMaterial": {
+   "clearcoat_attenuation_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "clearcoat_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "clearcoat_thickness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "independent_clearcoat_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_at_0_incidence": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_at_90_incidence": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_exponent": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_primary_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_secondary_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_thickness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "metallic_edge_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "shading_tangent": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DwaMixMaterial": {
+   "fallback_glitter_style_B_frequency": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "mix": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DwaRefractiveMaterial": {
+   "clearcoat_attenuation_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "clearcoat_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "clearcoat_thickness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "independent_clearcoat_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_at_0_incidence": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_at_90_incidence": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_exponent": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_primary_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_secondary_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_thickness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "shading_tangent": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DwaSkinMaterial": {
+   "crease_attenuation": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "diffuse_roughness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "diffuse_transmission": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "independent_moisture_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_at_0_incidence": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_at_90_incidence": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_exponent": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_primary_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_secondary_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_thickness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "moisture_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "shading_tangent": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DwaSolidDielectricMaterial": {
+   "clearcoat_attenuation_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "clearcoat_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "clearcoat_thickness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "crease_attenuation": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "diffuse_roughness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "diffuse_transmission": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "independent_clearcoat_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_at_0_incidence": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_at_90_incidence": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_exponent": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_primary_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_secondary_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_thickness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "shading_tangent": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DwaToonMaterial": {
+   "clearcoat_attenuation_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "clearcoat_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "clearcoat_thickness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "crease_attenuation": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "diffuse_flatness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "diffuse_flatness_falloff": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "diffuse_roughness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "diffuse_transmission": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "glitter": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "glitter_color_A": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "glitter_color_B": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "glitter_color_hue_variation": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "glitter_color_saturation_variation": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "glitter_color_value_variation": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "glitter_density": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "glitter_jitter": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "glitter_size_A": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "glitter_size_B": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "glitter_style_A_frequency": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "glitter_style_B_frequency": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "independent_clearcoat_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_at_0_incidence": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_at_90_incidence": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_exponent": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_primary_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_secondary_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "iridescence_thickness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "metallic_edge_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "shading_tangent": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "terminator_shift": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_indirect_reflections_intensity": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_indirect_reflections_roughness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_input_U": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_input_V": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_input_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_input_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_mult3": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_mult4": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_mult5": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_mult6": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_mult7": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_mult8": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_mult9": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_offset4": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_offset5": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_offset6": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_offset7": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_offset8": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_offset9": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_stretch_u": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "toon_specular_stretch_v": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "DwaVelvetMaterial_v2": {
+   "diffuse_roughness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "diffuse_transmission": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fuzz_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "ExtraAovMap": {
+   "color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "GradientMap": {
+   "color_A": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "color_B": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "HairColorCorrectMaterial": {
+   "gain": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "hue_shift": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "mix": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "saturation": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "HairDiffuseMaterial": {
+   "back_hair_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "front_hair_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "scattering_radius": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "subsurface_blend": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "HairLayerMaterial": {
+   "mask": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "HairMap": {
+   "base_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "bias": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "column_uv_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "gain": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "tip_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "HairToonMaterial": {
+   "back_hair_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "front_hair_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "scattering_radius": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_indirect_reflections_intensity": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_input_U": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_input_V": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_input_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_input_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_mult3": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_mult4": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_mult5": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_mult6": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_mult7": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_mult8": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_mult9": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_offset4": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_offset5": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_offset6": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_offset7": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_offset8": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_offset9": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_stretch_u": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_1_stretch_v": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_fresnel_blend": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_indirect_reflections_intensity": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_indirect_reflections_roughness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_input_U": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_input_V": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_input_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_input_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_intensity": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_mult0": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_mult1": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_mult2": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_mult3": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_mult4": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_mult5": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_mult6": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_mult7": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_mult8": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_mult9": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_offset0": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_offset1": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_offset2": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_offset3": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_offset4": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_offset5": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_offset6": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_offset7": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_offset8": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_offset9": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_ramp_input_scale": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_roughness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_stretch_u": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_stretch_v": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_2_tint": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_fresnel_blend": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_indirect_reflections_intensity": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_indirect_reflections_roughness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_input_U": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_input_V": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_input_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_input_normal_dial": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_intensity": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_mult0": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_mult1": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_mult2": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_mult3": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_mult4": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_mult5": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_mult6": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_mult7": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_mult8": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_mult9": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_offset0": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_offset1": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_offset2": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_offset3": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_offset4": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_offset5": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_offset6": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_offset7": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_offset8": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_offset9": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_ramp_input_scale": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_roughness": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_stretch_u": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_stretch_v": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specular_3_tint": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "subsurface_blend": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "ImageNormalMap": {
+   "input_texture_coordinates": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "offset": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "scale": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "LODMap": {
+   "far_value": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "near_value": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "NormalDisplacement": {
+   "height_multiplier": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "NormalToRgbMap": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "OpenVdbMap": {
+   "input_texture_coordinates": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "ProjectTriplanarMap_v2": {
+   "input_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_position": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "ProjectTriplanarNormalMap_v2": {
+   "input_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_position": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "RampMap": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "input_texture_coordinates": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "RandomMap": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "RandomNormalMap": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "RaySwitchMaterial": {
+   "indirect_diffuse_ray_material": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "indirect_glossy_ray_material": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "indirect_mirror_ray_material": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "RgbToNormalMap": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "SwitchDisplacement": {
+   "choice": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement16": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement17": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement18": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement19": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement20": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement21": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement22": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement23": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement24": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement25": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement26": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement27": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement28": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement29": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement30": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement31": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement32": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement33": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement34": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement35": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement36": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement37": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement38": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement39": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement40": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement41": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement42": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement43": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement44": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement45": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement46": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement47": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement48": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement49": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement50": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement51": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement52": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement53": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement54": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement55": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement56": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement57": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement58": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement59": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement60": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement61": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement62": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "displacement63": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "SwitchNormalMap": {
+   "choice": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "TestInputsMaterial": {
+   "inBool": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "inColor": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "inFloat": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "inInt": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "inMat3f": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "inMat4f": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "inRgba": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "inSceneObject": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ],
+    "xpu2": [
+     "not shown",
+     ""
+    ]
+   },
+   "inVec2f": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "inVec3f": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "inVec4f": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "inVec4fVector": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "select": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "ToonMap": {
+   "crease_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "crease_scale": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "crease_threshold": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "fill_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "outline_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "outline_scale": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "outline_threshold": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "TransformNormalMap": {
+   "input_normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "TransformSpaceMap": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "TwoSidedMap": {
+   "back_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "front_color": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "UsdPreviewSurface": {
+   "displacement": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "occlusion": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "opacityThreshold": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   },
+   "specularColor": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "UsdPrimvarReader_float": {
+   "fallback": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "UsdPrimvarReader_float2": {
+   "fallback": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "UsdPrimvarReader_float3": {
+   "fallback": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "UsdPrimvarReader_int": {
+   "fallback": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "UsdPrimvarReader_normal": {
+   "fallback": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "UsdPrimvarReader_point": {
+   "fallback": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "UsdPrimvarReader_vector": {
+   "fallback": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "bump": {
+   "normal": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_texture": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  }
+ },
+ "nodes": {
+  "AttributeMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "AxisAngleMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "CombineDisplacement": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "CombineNormalMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "CurvatureMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "DebugMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "DeformationMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "DirectionalMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "DistortNormalMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "ExtraAovMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "GradientMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "HairColorPresetsMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "HairColumnMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "HairMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "ImageNormalMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "LODMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "NormalToRgbMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "OpenVdbMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ],
+   "xpu2": [
+    "falls back",
+    "XPU2 has no OpenVdbMap: the frame is drawn by MoonRay"
+   ]
+  },
+  "ProjectCameraMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ],
+   "xpu2": [
+    "falls back",
+    "XPU2 has no ProjectCameraMap: the frame is drawn by MoonRay"
+   ]
+  },
+  "ProjectCameraMap_v2": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "ProjectCameraNormalMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "ProjectCylindricalMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "ProjectPlanarMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "ProjectPlanarNormalMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "ProjectSphericalMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "ProjectTriplanarMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ],
+   "xpu2": [
+    "falls back",
+    "XPU2 has no ProjectTriplanarMap: the frame is drawn by MoonRay"
+   ]
+  },
+  "ProjectTriplanarMap_v2": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "ProjectTriplanarNormalMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ],
+   "xpu2": [
+    "falls back",
+    "XPU2 has no ProjectTriplanarNormalMap: the frame is drawn by MoonRay"
+   ]
+  },
+  "ProjectTriplanarNormalMap_v2": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "ProjectTriplanarUdimMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "RampMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "RandomMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "RandomNormalMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "RgbToNormalMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "SwitchDisplacement": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "SwitchNormalMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "ToonMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "TransformNormalMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "TransformSpaceMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "TwoSidedMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "UsdPrimvarReader_float": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ],
+   "xpu2": [
+    "falls back",
+    "XPU2 has no UsdPrimvarReader_float: the frame is drawn by MoonRay"
+   ]
+  },
+  "UsdPrimvarReader_float2": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ],
+   "xpu2": [
+    "falls back",
+    "XPU2 has no UsdPrimvarReader_float2: the frame is drawn by MoonRay"
+   ]
+  },
+  "UsdPrimvarReader_float3": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ],
+   "xpu2": [
+    "falls back",
+    "XPU2 has no UsdPrimvarReader_float3: the frame is drawn by MoonRay"
+   ]
+  },
+  "UsdPrimvarReader_int": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ],
+   "xpu2": [
+    "falls back",
+    "XPU2 has no UsdPrimvarReader_int: the frame is drawn by MoonRay"
+   ]
+  },
+  "UsdPrimvarReader_normal": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ],
+   "xpu2": [
+    "falls back",
+    "XPU2 has no UsdPrimvarReader_normal: the frame is drawn by MoonRay"
+   ]
+  },
+  "UsdPrimvarReader_point": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ],
+   "xpu2": [
+    "falls back",
+    "XPU2 has no UsdPrimvarReader_point: the frame is drawn by MoonRay"
+   ]
+  },
+  "UsdPrimvarReader_vector": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ],
+   "xpu2": [
+    "falls back",
+    "XPU2 has no UsdPrimvarReader_vector: the frame is drawn by MoonRay"
+   ]
+  },
+  "WireframeMap": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "bump": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "divide": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "modo_blend": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "modo_texture": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  },
+  "multiply": {
+   "moonlightipr": [
+    "not shown",
+    ""
+   ]
+  }
+ },
+ "traced": 1487
+}
