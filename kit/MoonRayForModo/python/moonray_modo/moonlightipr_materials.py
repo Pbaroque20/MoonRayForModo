@@ -443,6 +443,28 @@ def displacement(material):
     return [(OP_NORMAL, 0.0, distance, 0)] if distance and math.isfinite(distance) else None
 
 
+def usd_specular_workflow(specular_colour):
+    """A UsdPreviewSurface's specular workflow as DwaBaseMaterial's (metallic, metallic colour or None, IOR, specular shown).
+
+    MoonRay, with the MoonRay Source Override "USD specular workflow" (native.usd_specular), reflects the specular colour
+    by Schlick's Fresnel over the diffuse, which shows what the reflection leaves; off, as MoonRay's source, there is no
+    highlight at all. Said as DwaBase says it: a reflectance at or under a dielectric's 4% is a dielectric of that
+    reflectance (its IOR); above it, a metal of the share that brings the reflectance at normal incidence to the colour,
+    over the 4% dielectric. A white specular colour is all metal, white, with no diffuse, as MoonRay's is."""
+    from . import native
+    if not native.usd_specular():
+        return 0.0, None, 1.5, False
+    s = [min(1.0, max(0.0, float(c))) for c in list(specular_colour)[:3]]
+    # The metal's share from the strongest channel, so that no channel of its colour need be over one.
+    strongest, dielectric = max(s), 0.04
+    if strongest <= dielectric:
+        root = math.sqrt(sum(s) / 3.0)
+        return 0.0, None, (1.0 + root) / max(1e-6, 1.0 - root), strongest > 0.0
+    metal = (strongest - dielectric) / (1.0 - dielectric)
+    colour = [min(1.0, max(0.0, (c - (1.0 - metal) * dielectric) / metal)) for c in s]
+    return metal, colour, 1.5, True
+
+
 def native_surface(shader, parameters, note):
     """A native MoonRay material as the values the uber-shader starts from, or None for a shader
     it has no reading of.
@@ -455,7 +477,7 @@ def native_surface(shader, parameters, note):
         return hair_surface(shader, parameters, note)
     if shader == 'UsdPreviewSurface':
         # USD's preview material as the DwaBaseMaterial settings that say the same (its diffuse colour the albedo, its
-        # emissive colour the emission, its opacity the presence); a specular workflow's colour is not followed.
+        # emissive colour the emission, its opacity the presence; a specular workflow by usd_specular_workflow).
         usd = node_defaults.started(shader, parameters)
         attributes = shader_library.catalog()[shader]['attributes']
 
@@ -466,15 +488,18 @@ def native_surface(shader, parameters, note):
                 return node_defaults.value(attributes[key]) if key in attributes else missing
             except ValueError:
                 return missing
+        settings = {'metallic': float(held('metallic', 0.0)), 'refractive_index': float(held('ior', 1.5))}
         if int(held('useSpecularWorkflow', 0)):
-            note('a USD Preview Surface\'s specular workflow')
+            metal, metal_colour, ior, shown = usd_specular_workflow(held('specularColor', [0.0, 0.0, 0.0]))
+            settings = {'metallic': metal, 'refractive_index': ior, 'show_specular': shown}
+            if metal_colour is not None:
+                settings['metallic_color'] = metal_colour
         emission = held('emissiveColor', [0.0, 0.0, 0.0])
         coat = float(held('clearcoat', 0.0))
-        return native_surface('DwaBaseMaterial', {
+        return native_surface('DwaBaseMaterial', dict(settings, **{
             'albedo': held('diffuseColor', [0.18, 0.18, 0.18]), 'roughness': float(held('roughness', 0.5)),
-            'metallic': float(held('metallic', 0.0)), 'refractive_index': float(held('ior', 1.5)),
             'presence': float(held('opacity', 1.0)), 'emission': emission, 'show_emission': any(float(c) > 0 for c in emission),
-            'clearcoat': coat, 'clearcoat_roughness': float(held('clearcoatRoughness', 0.01)), 'show_clearcoat': coat > 0}, note)
+            'clearcoat': coat, 'clearcoat_roughness': float(held('clearcoatRoughness', 0.01)), 'show_clearcoat': coat > 0}), note)
     if shader not in ('DwaBaseMaterial', 'DwaMetalMaterial', 'DwaSolidDielectricMaterial', 'DwaRefractiveMaterial', 'DwaEmissiveMaterial', 'DwaSkinMaterial',
                       'DwaToonMaterial', 'DwaVelvetMaterial_v2', 'DwaFabricMaterial'):
         return None
