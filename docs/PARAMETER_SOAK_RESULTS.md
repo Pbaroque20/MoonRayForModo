@@ -47,7 +47,7 @@ This page records what each run found and what was done about it, newest run fir
 | render_settings | 12 | 2026-12-01 | 8 failures | Round 18: Camera Background in MoonRay (override); open: MoonLightIPR glass tile at depth 0, XPU2 noise at mirror depth 8 and texture blur 0.2 |
 | source_overrides | 23 | 2026-12-01 | 2 failures | Only 8-bit textures (MoonRay's 2.2 power, 1.5%: the cell now allows 3%) |
 | lights | 91 | 2026-12-01 | 8 failures | Round 22: MoonRay NaN gone, MoonLightIPR mirror lobe switch fixed, barn door cell fixed; ellipse judged as an edge; MoonLightIPR Mesh Light, Rect spread, link with a light left out open |
-| outputs | — | 2026-12-01 | 11 failures | Object ID fixed; wireframe (backlog 4); XPU2 indirect noise (judge relaxed) |
+| outputs | — | 2026-12-02 | SHIPPABLE (0 failures; was 11) | Round 41, fresh renders: the Wireframe through Dissolve (Source Override, d7186f49) stays 0 to 1 in MoonRay and XPU2; MoonLightIPR reads the new scene form |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
 | processing | 272 | 2026-12-02 | 304 failures (first judging) | Every channel of each Processing texture. Most failures were the test's own: Occlusion and Curvature on a one-quad floor (now 24 x 24), Tension and Variation constant as in Modo, Constant black at Modo's default; judged next against Modo's own render (round 46) |
 
