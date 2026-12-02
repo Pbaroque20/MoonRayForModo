@@ -43,7 +43,7 @@ This page records what each run found and what was done about it, newest run fir
 | cameras | 8 | 2026-12-01 | SHIPPABLE (0 failures) | Round 10: MoonLightIPR Inside Out, Zenith Mode, pixel aspect and lobe switches fixed (3cf922a3); was 25 |
 | geometry | many | 2026-12-01 | 16 failures | Frame 2 wrongly called stale (UDIM; judge fixed, round 14); MoonLightIPR fur and ocean open |
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
-| materials | 215 | 2026-12-02 | 9 failures | Round 49: Modo's own render of the roughness series sides with the Shader Tree path; the converted path is fixed (d4748fb0), judged in round 53. Round 47b: the 12-02 procedural ports built in, Fish Scales fixed; left: converted roughness (6) and MoonLightIPR roughness 0.95 (3). Round 38: 10 Geometric patterns as Modo draws them, no new failures. Round 34: Tiles and Waveforms as Modo draws them, procedural grain fixed, Revert no longer stops on a dialog; open: converted roughness, MoonLightIPR roughness 0.95, Fish Scales in MoonRay |
+| materials | 215 | 2026-12-02 | 4 failures (was 9) | Round 53: converted materials match the Shader Tree's in MoonRay and XPU2 (d4748fb0, after Modo's own render of the roughness series sided with the Shader Tree's); left: MoonLightIPR rough specular 1.42x MoonRay (nearer Modo) and its converted roughness map |
 | render_settings | 12 | 2026-12-01 | 8 failures | Round 18: Camera Background in MoonRay (override); open: MoonLightIPR glass tile at depth 0, XPU2 noise at mirror depth 8 and texture blur 0.2 |
 | source_overrides | 23 | 2026-12-01 | 2 failures | Only 8-bit textures (MoonRay's 2.2 power, 1.5%: the cell now allows 3%) |
 | lights | 91 | 2026-12-02 | SHIPPABLE (0 failures; was 51 on 11-30) | [Round 50](#lights-round-50-shippable-0-failures-was-51-on-2026-11-30): MoonLightIPR's Modo Mesh Light at full strength, a link to the environment names a MoonRay EnvLight, Rect Spread in MoonLightIPR |
@@ -524,7 +524,10 @@ side; solid patterns are now laid 1/4096 of a unit off their planes in every eng
   **Modo's render (round 51):** the form path is the nearer. Cell means at roughness 0.05, 0.3, 0.6 and 0.95: Modo
   0.267, 0.403, 0.560, 0.411; MoonRay's form 0.275, 0.403, 0.494, 0.317; converted 0.275, 0.405, 0.645, 0.788. So
   it is the conversion to MoonShine that brightens a rough, strongly specular material (MoonLightIPR, 0.36 on both
-  paths, is nearest of all). Next: the converted material is to set MoonRay's transmission up as the form's does.
+  paths, is nearest of all). Fixed: a converted material writes its Transmission through a map, so MoonRay sets it up
+  as the form's (d4748fb0). **Round 53: 4 failures (was 9);** the converted cells match the form in MoonRay and XPU2.
+  Left in MoonLightIPR: roughness 0.95 1.42x MoonRay on both paths (Modo's own lies between them), and the converted
+  roughness map 1.28x its form.
 - **MoonLightIPR roughness 0.95** 1.42x MoonRay: open.
 - **Coat roughness 0.4 -> 0.8** 1.8% in every engine: the series now goes to 1.0.
 

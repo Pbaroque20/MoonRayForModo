@@ -13,7 +13,7 @@ from PySide2 import QtCore, QtWidgets
 
 out = pathlib.Path(os.environ.get('MOONRAY_PROBE_OUT') or r'C:\Users\Raphael Tobar\MoonRayForModo\test-results\graph-support')
 out.mkdir(parents=True, exist_ok=True)
-result = {'errors': [], 'engines': {}}
+result = {'errors': [], 'engines': {}, 'steps': []}
 
 
 def save():
@@ -25,12 +25,20 @@ def finish():
     QtCore.QTimer.singleShot(1500, lambda: lx.eval('!app.quit'))
 
 
+def step(name):
+    """Where the probe has got to, saved as it goes: a Modo that stops partway leaves the step it stopped on."""
+    result['steps'].append(name)
+    save()
+
+
 def run():
+    step('started')
     import modo
     from moonray_modo import nodes, properties
     from moonray_modo.node_editor import Editor
     # A material of the scene's own (the editor reads its name, id and mask), its graph given through properties.read.
     material = modo.Scene().addMaterial(name='Show Support For check')
+    step('material made')
     graph = nodes.new()
     graph['nodes']['turn'] = {'type': 'AxisAngleMap', 'parameters': {}, 'inputs': {}, 'position': [-300, 0]}
     graph['nodes']['tri'] = {'type': 'ProjectTriplanarMap', 'parameters': {}, 'inputs': {}, 'position': [-300, 200]}
@@ -41,12 +49,14 @@ def run():
     editor = None
     try:
         editor = Editor(material)
+        step('editor made')
         editor.resize(1200, 700)
         editor.show()
         QtWidgets.QApplication.processEvents()
         start = json.dumps(editor.graph, sort_keys=True)
         for action in editor.support_group.actions():
             action.trigger()
+            step('engine %s' % (action.data() or 'nothing'))
             QtWidgets.QApplication.processEvents()
             engine = str(action.data() or '')
             marks = {}
@@ -73,4 +83,13 @@ def run():
     finish()
 
 
-QtCore.QTimer.singleShot(4000, lambda: (run() if True else None))
+def guarded():
+    """run, any error before its own try (the material, the imports) saved and Modo left: else it stayed open."""
+    try:
+        run()
+    except Exception:
+        result['errors'].append(traceback.format_exc())
+        finish()
+
+
+QtCore.QTimer.singleShot(4000, guarded)

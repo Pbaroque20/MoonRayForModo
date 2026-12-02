@@ -14,6 +14,7 @@ The most common:
 |---|---|---|
 | Cellular | Amplitude Ratio, Frequency Ratio | Frequencies above 1 |
 | Noise | Amplitude Ratio, Frequency Ratio, Frequencies | Type Fractal or Turbulence |
+| Display - UVLEDs | Seed | Time other than 0 |
 | Geometric - Box | Detail, Noise Type, Octaves, Scale, Seed | Magnitude other than 0 |
 | Geometric - Circular | Detail, Noise Type, Octaves, Scale, Seed | Magnitude other than 0 |
 | Geometric - Corners | Detail, Noise Type, Octaves, Scale, Seed | Magnitude other than 0 |
