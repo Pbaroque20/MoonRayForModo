@@ -1846,7 +1846,16 @@ MP_HEAVY float mp_enhance_space(int pattern, int type, float x, float y, float z
     } else if (pattern == 266) {
         // Nurnies (type: the cell order): noise seed, octaves, frequency, increment. Stepped cells, as of
         // machinery.
-        t = MP_FLOOR(mp_clamp01(mp_worley_fractal(x, y, z, seed, 1.0f, type, octaves, s.v[2], s.v[3])) * 3.999f) / 3.0f;
+        // Modo's: a grey (about 0.34) of low contrast, laid in overlapping rectangles from a few centimetres to a
+        // metre or so, as of panels on machinery (its pictures, 2026-12-02): three layers of rectangles, each a grey
+        // of its own, averaged.
+        float sum = 0.0f;
+        const float sx[3] = {0.6f, 1.1f, 2.2f}, sy[3] = {0.35f, 1.6f, 1.3f};
+        for (int k = 0; k < 3; k++) {
+            float ox = mp_random(k, 0, 0, seed + 31) * 7.0f, oy = mp_random(k, 1, 0, seed + 31) * 7.0f;
+            sum = sum + mp_random((int)MP_FLOOR(x * sx[k] + ox), (int)MP_FLOOR(y * sy[k] + oy), (int)MP_FLOOR(z * sx[k]), seed + 7 * k + (int)type);
+        }
+        t = mp_clamp01(0.335f + 0.38f * (sum / 3.0f - 0.5f));
     } else if (pattern == 267) {
         // Planet: latitude. Land and sea, ice towards the poles.
         float land = mp_unit(mp_fbm(type, x, y, z, seed, octaves, s.v[2], s.v[3], 0));
