@@ -1237,7 +1237,8 @@ MP_HEAVY float mp_tiles_first(int pattern, float x, float y, int seed, MP_Settin
             float d = MP_SQRT((x - cx) * (x - cx) + (y - cy) * (y - cy));
             if (found == 0 && d < 0.5f && y <= cy + 0.0001f) { found = 1; e = 0.5f - d; fa = (int)col; fb = r; }
         }
-        if (found != 0) t = mp_tile_face(e, 0.02f, s.v[2], mp_random(fa, fb, 0, seed), s.v[1]);
+        // Modo's bevel is a tenth as wide (its pictures at its default repeats, 2026-12-02: white scales, thin seams).
+        t = found != 0 ? mp_tile_face(e, 0.02f, 0.1f * s.v[2], mp_random(fa, fb, 0, seed), s.v[1]) : 1.0f;
     } else if (pattern == 169) {
         // HexTile: seed, distribution, grout, bevel.
         MP_Hex hex = mp_hex(x, y);
@@ -1292,7 +1293,8 @@ MP_HEAVY float mp_tiles_first(int pattern, float x, float y, int seed, MP_Settin
         float n = MP_MAX(1.0f, MP_FLOOR(s.v[4]));
         float k = MP_FLOOR(v * n);
         float e = MP_MIN(MP_MIN(u, 1.0f - u), MP_MIN(v - k / n, (k + 1.0f) / n - v));
-        t = mp_tile_face(e, s.v[2], s.v[3], mp_random(tile.a, tile.b, (int)k, seed), s.v[1]);
+        // Modo's seams are 0.45 as wide (its pictures at its default repeats, 2026-12-02).
+        t = mp_tile_face(e * 2.2f, s.v[2], s.v[3], mp_random(tile.a, tile.b, (int)k, seed), s.v[1]);
     }
     return t;
 }
@@ -1365,7 +1367,8 @@ MP_HEAVY float mp_tiles_second(int pattern, float x, float y, int seed, MP_Setti
         float v = y - (float)tile.b;
         float foot = 0.5f - MP_SQRT((u - 0.5f) * (u - 0.5f) + MP_MAX(0.0f, 0.5f - v) * MP_MAX(0.0f, 0.5f - v));
         float e = MP_MIN(MP_MIN(u, 1.0f - u), foot);
-        t = mp_tile_face(e, 0.02f, s.v[2], mp_random(tile.a, tile.b, 0, seed), s.v[1]) * (0.5f + 0.5f * v);
+        // Modo's bevel is a tenth as wide and its shadow light (its pictures, 2026-12-02).
+        t = mp_tile_face(e, 0.02f, 0.1f * s.v[2], mp_random(tile.a, tile.b, 0, seed), s.v[1]) * (0.95f + 0.05f * v);
     } else if (pattern == 182) {
         // Spots: seed, stagger, distribution, bevel, radius. A round spot in each square.
         MP_Tile tile = mp_rows(x, y, 1.0f, 1.0f, s.v[1], 0.0f);
