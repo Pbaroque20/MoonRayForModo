@@ -368,7 +368,7 @@ Still far: Display UVLEDs (a meter drawn in UV space), Tiles DashLine (one dashe
 from noise), Organic Blister, Space Rings (brightness by radius), Skins Leather and Peened's Detail. Built into all
 three engines in round 47.
 
-**Later the same day (built in round 49):**
+**Later the same day:**
 
 - **Skins Leather:** Modo's is soft white lines where several noises cross their middles, one noise for each Octave,
   laid over one another in loops; Magnitude adds a broad noise whose level lines they follow (at 8 thin and side by
@@ -377,6 +377,13 @@ three engines in round 47.
 
   ![Leather, Modo (left of each pair) and the plugin: the wall, then 4 m wide at Detail 0, Magnitude 4 and 8](images/parameter-soak/leather-against-modo.jpg)
 
+- **Skins Peened:** Modo's spots stay round as Detail rises (the kit roughened their edges with it) and are drawn out
+  into thin ellipses by Magnitude, little at its default 2 and much at 8 (a broad bend of 0.035 Magnitude squared).
+- **Display UVLEDs:** Modo's is a level meter, not a board of dots: eight bars 1.5 m across, one above another, the
+  k-th k + 1 eighths bright, lit up to a level that changes with Time. Matches Modo's wall at Time 0 (0.078 against
+  0.081); the level at other Times is drawn at random, as Modo's own random numbers cannot be followed.
+- **Space Rings:** within 0.02 of Modo's on the wall over Increment 0 to 1; seen edge-on from a floor it is still
+  brighter than Modo's (0.31 against 0.11).
 - **Skins FrogSkin, open:** Modo's is a few soft spots that Detail 0 takes away entirely (black), with no steady trend
   over Magnitude or Scale (Magnitude 1 0.55 of the plane, 0.5 and 4 0.31 and 0.32): each setting seems to move the
   spots rather than size them. A 4 m picture holds too few spots to fit to.
