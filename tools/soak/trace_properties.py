@@ -579,8 +579,13 @@ def moonshine_group():
         if kind == 'normalmap':
             return {'src': {'type': 'normalmap', 'parameters': {}, 'inputs': {'in': 'chk'}},
                     'chk': {'type': 'checker', 'parameters': {}, 'inputs': {}}}
+        if kind == 'NormalDisplacement' and 'height' in nodes.specs(kind):
+            return {'src': {'type': kind, 'parameters': {}, 'inputs': {'height': 'chk'}},
+                    'chk': {'type': 'checker', 'parameters': {}, 'inputs': {}}}
         return {'src': {'type': kind, 'parameters': {}, 'inputs': {}}}
-    preferred = {'map': ['checker'], 'normal': ['normalmap']}
+    # Sources that show something when linked: a material of its own (an Adjust or a Switch with nothing in it is
+    # empty in every engine), a displacement that moves the surface.
+    preferred = {'map': ['checker'], 'normal': ['normalmap'], 'material': ['DwaBaseMaterial'], 'displacement': ['NormalDisplacement']}
     by_category = {}
     for k in kinds:
         by_category.setdefault(nodes.category(k), []).append(k)

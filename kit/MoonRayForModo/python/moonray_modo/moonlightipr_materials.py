@@ -1068,6 +1068,15 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
     tints = []
     for key, identity in root.get('inputs', {}).items():
         node = graph['nodes'].get(identity)
+        # A Switch Normal Map: the input it chooses, as MoonRay takes it (a choice a map makes: at its own value).
+        hops = 0
+        while node is not None and node.get('type') == 'SwitchNormalMap' and hops < 16:
+            if 'choice' in (node.get('inputs') or {}):
+                note('a normal map switch whose choice a map makes, at its own value')
+            choice = int((node.get('parameters') or {}).get('choice', 0))
+            identity = (node.get('inputs') or {}).get('input%d' % choice)
+            node = graph['nodes'].get(identity) if identity else None
+            hops += 1
         if node is None:
             continue
         if node.get('type') == 'RampMap' and int((node.get('parameters') or {}).get('ramp_type', 0)) == 8 and 'input' in node.get('inputs', {}) \
@@ -1130,9 +1139,11 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
             effect = 'bump'
             if node is None or not math.isfinite(amplitude):
                 continue
+        normal_source = None
         if effect == 'normal' and node['type'] == 'normalmap':
             # The normal map node stands between the material and its image.
-            node = graph['nodes'].get(node.get('inputs', {}).get('in'))
+            normal_source = node.get('inputs', {}).get('in')
+            node = graph['nodes'].get(normal_source)
             if node is None:
                 continue
         layer = graph_image(node, graph)
@@ -1151,7 +1162,12 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
             # Not an image: have MoonRay make one of it.
             from . import graph_bake
             target = graph['nodes'].get(identity) if effect != 'normal' else node
-            why = 'a normal map that is not an image' if effect == 'normal' else graph_bake.reason(graph, identity)
+            if effect == 'normal' and normal_source and graph_bake.reason(graph, normal_source) is None:
+                # What a Normal Map node reads, not an image (a checker, a ramp): baked, as MoonRay draws it, and read as
+                # the normal map's image.
+                identity, why = normal_source, None
+            else:
+                why = 'a normal map that is not an image' if effect == 'normal' else graph_bake.reason(graph, identity)
             if why is None and not runtime:
                 why = '%s nodes' % target['type']
             if why is not None:

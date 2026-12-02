@@ -42,6 +42,21 @@ class MoonShineTrace(unittest.TestCase):
             return trace.engines(trace.graph_scene({'version': 1, 'root': 'out', 'nodes': nodes}, values), values)['moonlightipr']
         self.assertNotEqual(made(False), made(True))
 
+    @unittest.skipUnless((trace.RUNTIME / 'moonray.exe').is_file(), 'needs the kit runtime')
+    def test_a_normal_map_switch_and_a_baked_normal_map(self):
+        # A Switch Normal Map followed to its choice, and a Normal Map node reading a checker (baked as MoonRay draws it).
+        from moonray_modo import scene_settings
+        values = scene_settings.complete({})
+        values['preview_buffer'] = 'beauty'
+
+        def made(linked):
+            nodes = {'out': {'type': 'DwaBaseMaterial', 'parameters': {}, 'inputs': {'input_normal': 'sw'}},
+                     'sw': {'type': 'SwitchNormalMap', 'parameters': {'choice': 2}, 'inputs': {'input2': 'nm'} if linked else {}},
+                     'nm': {'type': 'normalmap', 'parameters': {}, 'inputs': {'in': 'chk'}},
+                     'chk': {'type': 'checker', 'parameters': {}, 'inputs': {}}}
+            return trace.engines(trace.graph_scene({'version': 1, 'root': 'out', 'nodes': nodes}, values), values)['moonlightipr']
+        self.assertNotEqual(made(False), made(True))
+
     def test_numbered_names_count_as_read(self):
         self.assertIn('material5', trace.xpu2_names())
 
