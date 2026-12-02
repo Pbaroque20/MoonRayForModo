@@ -17,8 +17,8 @@ is still open.
 
 **In short:**
 
-- **Cameras and animation:** pass in all three engines.
-- **Lights:** shippable. **Render settings, materials:** a handful of differences left, listed below, mostly in MoonLightIPR.
+- **Cameras, animation, lights and outputs:** pass in all three engines.
+- **Render settings, materials:** a handful of differences left, listed below, mostly in MoonLightIPR.
 - **Every exposed setting reaches the engines it is meant for:** 3,101 of Modo's 3,757 procedural texture channels
   reach all three; the MoonRay items' attributes the test could not trace are ones its small scene cannot show.
 - **MoonShine graph editor connections:** each link the editor allows, into every input of every node and from every
