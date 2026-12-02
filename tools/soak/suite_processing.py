@@ -162,6 +162,9 @@ def build(g):
     lx.eval('clip.addStill {%s}' % checker(g.out))
     clip = g.scene.items('videoStill')[-1]
     for kind in kinds():
+        # Where it has got to, saved as it goes: a Modo that stops partway leaves the kind it stopped on.
+        g.report['building'] = kind
+        g.save()
         try:
             cell, layer = made(g, kind, clip, '%s_layer' % kind.replace('.', '_'))
             if layer is None:
@@ -169,6 +172,8 @@ def build(g):
             own = [n for n in layer.channelNames if n not in COMMON and not n.startswith(('pos', 'rot', 'scl'))]
             g.report.setdefault('channels', {})[kind] = own
             for name in own:
+                g.report['building'] = '%s %s' % (kind, name)
+                g.save()
                 made(g, kind, clip, '%s__%s' % (kind.replace('.', '_'), name), name)
         except Exception:
             g.report['errors'].append('%s: %s' % (kind, traceback.format_exc(limit=3)))
