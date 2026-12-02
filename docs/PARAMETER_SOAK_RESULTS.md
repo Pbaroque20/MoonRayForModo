@@ -358,6 +358,12 @@ the difference is mean plus spread against Modo's, worst picture of the texture.
 | Panels (all six) | 8x too large | 0.02 (Peel, Rivets, Rust) | 0.25 by 0.125 panels; Rivets alone on black; Peel Width darkens |
 | Tiles TarTan, Diamond Deck, Bricks, Paving, Basket, Cubes, TriHexes, Lattice1-2, Fish Scales, Shingles, Parquet | 0.2 to 0.6 | 0.01 to 0.1 | Sizes at Modo's default repeats, thin seams, Distrib fading Diamond Deck and Rounded Tile |
 
+**Modo (left of each pair) and the plugin now (right).** Rows, left to right: Caustic, Crackle, Wires; Pebbles,
+Peened, Windows; Electric, Terra, DinoSkin; Planet, ArtDeco, Disease; Monster, TriHexes, Iris. Modo's own random numbers
+cannot be followed, so the same look is laid out otherwise; Planet's land is still smoother than Modo's.
+
+![Fifteen Enhance: Modo textures, Modo beside the plugin](images/parameter-soak/procedurals-against-modo.jpg)
+
 Still far: Display UVLEDs (a meter drawn in UV space), Tiles DashLine (one dashed line), Skins FrogSkin (spot sizes
 from noise), Organic Blister, Space Rings (brightness by radius), Skins Leather and Peened's Detail. Built into all
 three engines in round 47.
