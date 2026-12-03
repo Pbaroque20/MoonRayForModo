@@ -246,9 +246,32 @@ class Node(QtWidgets.QGraphicsRectItem):
             if not pixmap.isNull():
                 self.preview=QtWidgets.QGraphicsPixmapItem(pixmap.scaled(SIZE,SIZE,QtCore.Qt.IgnoreAspectRatio,QtCore.Qt.SmoothTransformation),self)
                 self.preview.setPos(left,self.preview_top)
-                self.preview.setToolTip('A UDIM set: %s. Shown is its first tile.'%said if said else 'What this node makes, over one unit of UV')
+                tip='A UDIM set: %s. Shown is its first tile.'%said if said else 'What this node makes, over one unit of UV'
+                if self.image_key():tip+='\nDouble-click to choose its picture.'
+                self.preview.setToolTip(tip)
                 return
         self.preview=text(self,'Rendering...' if waiting else 'No preview',TEXT_DIM,int(left)+8,int(self.preview_top+SIZE/2-8),SIZE-8,size=-1)
+    def image_key(self):
+        """The parameter holding an image node's file (node_previews.IMAGE_NODES); None for any other node."""
+        from .node_previews import IMAGE_NODES
+        node=self.editor.graph.get('nodes',{}).get(self.identity) or {}
+        return IMAGE_NODES.get(node.get('type'))
+    def on_preview(self,point):
+        """Whether a point (the node's coordinates) is in its preview square, whatever is drawn there."""
+        if not self.previewed:return False
+        from .node_previews import SIZE
+        return QtCore.QRectF((WIDTH-SIZE)/2,self.preview_top,SIZE,SIZE).contains(point)
+    def mouseDoubleClickEvent(self,event):
+        # An image node's preview double-clicked: its picture chosen, as its file field's Browse does (the user,
+        # 2026-12-03: "double-clicking on an image preview in a node opens the file explorer to select a picture").
+        key=self.image_key()
+        if key and event.button()==QtCore.Qt.LeftButton and self.on_preview(event.pos()):
+            event.accept()
+            # After the click is done with: choosing rebuilds the canvas, this node with it.
+            editor,identity=self.editor,self.identity
+            QtCore.QTimer.singleShot(0,lambda:editor.choose_node_file(identity,key))
+            return
+        super().mouseDoubleClickEvent(event)
     def itemChange(self,change,value):
         # Not while the canvas is made again (rebuild places every node): the properties' filling (busy) does not
         # stop a node's wires following it, or a wire stayed where the node was until the graph was rebuilt.

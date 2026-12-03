@@ -88,6 +88,7 @@ Parameter Soak Testing checks every setting in all three engines:
 #### MoonShine graph editor
 - Every Modo procedural is a **node** of its own, with Modo's settings under Modo's names: switches as switches, seeds and counts as whole numbers, choices as menus.
 - Each **node shows a picture** of what it makes.
+- **Double-click an image node's picture** to choose its image file.
 - **View > Show Support For** marks what an engine does not draw.
 
 #### Materials
