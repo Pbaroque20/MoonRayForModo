@@ -199,6 +199,25 @@ def drawn(graph,shown,identity):
     return held if isinstance(held,dict) and procedural_nodes.is_kind(held.get('type')) else shown
 
 
+def drawn_nodes(graph):
+    """Every node as the graph editor draws and lists it (drawn): its settings panel lists a Modo procedural's own
+    settings, as Modo's form has them, not the Modo Procedural node it becomes (pattern, a list of settings, rows...)."""
+    return {identity:drawn(graph,node,identity) for identity,node in effective(graph)['nodes'].items()}
+
+
+def title(kind):
+    """A node kind's name on its node and in its settings: a Modo procedural by Modo's name (Organic - Cellular)."""
+    from . import procedural_nodes
+    return procedural_nodes.label(kind) if procedural_nodes.is_kind(kind) else kind
+
+
+def setting_label(kind,key):
+    """An input's or setting's name as the editor shows it: the label its spec gives (a procedural's, as Modo's form)."""
+    try:label=specs(kind).get(key,{}).get('label')
+    except Exception:label=None
+    return label or key.replace('_',' ')
+
+
 def effective(graph):
     if not isinstance(graph,dict) or graph.get('version')!=1: raise ValueError('Unsupported node graph version')
     result=copy.deepcopy(graph)

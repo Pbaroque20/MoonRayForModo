@@ -771,8 +771,68 @@ def moonshine_group():
     return rows
 
 
+def graph_value(value, name, source):
+    """A setting of a procedural graph node changed as procedural_value changes a Modo channel; a list (colour, centre,
+    size, rotation) by its first number."""
+    if isinstance(value, list) and value and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value):
+        first = procedural_value(float(value[0]), name, source)
+        return [first] + list(value[1:]) if first is not None else None
+    return procedural_value(value, name, source)
+
+
+def moonshine_procedurals_group():
+    """Modo's procedurals as MoonShine graph nodes (procedural_nodes; needs no Modo, but a runtime with
+    ModoProceduralMap): each node kind wired into a DwaBaseMaterial's Albedo, each of its settings changed from its
+    default in turn and carried through each engine's scene on a small scene, as the procedurals group traces the
+    Shader Tree's layers. The user, 2026-12-02: "the wiring test should be applied to these new nodes in graph editor"."""
+    from moonray_modo import nodes, node_defaults, procedural_nodes, procedurals, scene_settings
+    if not procedurals.map_available():
+        return [{'key': 'moonshine procedurals', 'result': 'error: the runtime (%s) has no ModoProceduralMap: set MOONRAY_MODO_RUNTIME'
+                 % os.environ.get('MOONRAY_MODO_RUNTIME', 'default')}]
+    names = xpu2_names()
+    values = scene_settings.complete({})
+    values['preview_buffer'] = 'beauty'
+    rows = []
+
+    def graph(kind, parameters):
+        return {'version': 1, 'root': 'out', 'nodes': {
+            'out': {'type': 'DwaBaseMaterial', 'parameters': {}, 'inputs': {'albedo': 'node'}},
+            'node': {'type': kind, 'parameters': parameters, 'inputs': {}}}}
+
+    for kind in sorted(procedural_nodes.kinds()):
+        source = procedural_nodes.source_of(kind)
+        try:
+            defaults = node_defaults.parameters(kind)
+            nodes.validate(graph(kind, defaults))
+            base = engines(graph_scene(graph(kind, defaults), values), values)
+        except Exception as e:
+            rows.append({'key': 'graph ' + kind, 'result': 'error: the node alone: %s' % e})
+            continue
+        for name, spec in nodes.specs(kind).items():
+            if nodes.connectable(kind, name):
+                continue    # its links: the moonshine group's inputs
+            row = {'key': 'graph %s.%s' % (kind, name), 'label': name, 'category': 'moonshine procedural'}
+            before = defaults.get(name, node_defaults.value(spec))
+            value = graph_value(before, name, source)
+            if value is None or value == before:
+                row['result'] = 'not traced (%s): render sweep' % type(before).__name__
+                rows.append(row)
+                continue
+            row.update(default=before, tried=value)
+            try:
+                changed = graph(kind, dict(defaults, **{name: value}))
+                nodes.validate(changed)
+                row.update(judge_routes(base, engines(graph_scene(changed, values), values), names))
+            except Exception as e:
+                row['result'] = 'error: %s' % e
+            rows.append(row)
+        if PROGRESS:
+            PROGRESS.write_text('moonshine procedurals %s: %d rows' % (kind, len(rows)))
+    return rows
+
+
 GROUPS = {'render_settings': render_settings, 'moonray_items': moonray_items, 'procedurals': procedurals_group,
-          'moonshine': moonshine_group}
+          'moonshine': moonshine_group, 'moonshine_procedurals': moonshine_procedurals_group}
 
 
 def main(argv=None):
