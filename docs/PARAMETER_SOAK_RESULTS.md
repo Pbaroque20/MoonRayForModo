@@ -42,9 +42,9 @@ This page records what each run found and what was done about it, newest run fir
 | animation | 16 | 2026-12-01 | SHIPPABLE (0 failures) | Round 21: XPU2 fur on a moving skin under motion blur |
 | cameras | 8 | 2026-12-01 | SHIPPABLE (0 failures) | Round 10: MoonLightIPR Inside Out, Zenith Mode, pixel aspect and lobe switches fixed (3cf922a3); was 25 |
 | geometry | many | 2026-12-01 | 16 failures | Frame 2 wrongly called stale (UDIM; judge fixed, round 14); MoonLightIPR fur and ocean open |
-| interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
-| materials | 215 | 2026-12-02 | 4 failures (was 9) | Round 53: converted materials match the Shader Tree's in MoonRay and XPU2 (d4748fb0, after Modo's own render of the roughness series sided with the Shader Tree's); left: MoonLightIPR rough specular 1.42x MoonRay (nearer Modo) and its converted roughness map |
-| render_settings | 12 | 2026-12-01 | 8 failures | Round 18: Camera Background in MoonRay (override); open: MoonLightIPR glass tile at depth 0, XPU2 noise at mirror depth 8 and texture blur 0.2 |
+| interactions | 19 | 2026-12-03 | 1 failure (was 13) | Round 64: the plugin's checker read a hair past each edge in every engine (a floor lying on an edge came out as diagonal hatching in MoonRay, 10 failures); MoonLightIPR's rough refraction drawn as MoonRay's Beckmann lobe. Left: MoonLightIPR's rough glass over the checker (frame 2, 0.83) |
+| materials | 215 | 2026-12-03 | 2 failures (was 4) | Round 64: a converted material's roughness curve and strength worked out at each hit in MoonLightIPR as its form's (the converted roughness map was 1.45x MoonRay); left: roughness 0.95, MoonLightIPR 1.42x MoonRay with Modo between them, [Decisions backlog](DECISIONS_BACKLOG.md) item 7 |
+| render_settings | 12 | 2026-12-03 | SHIPPABLE (0 failures; was 8) | Round 63, today's builds of every engine |
 | source_overrides | 23 | 2026-12-03 | SHIPPABLE (0 failures) | Round 62: 8-bit textures follow the sRGB curve (Source Override, 20172887) |
 | lights | 91 | 2026-12-02 | SHIPPABLE (0 failures; was 51 on 11-30) | [Round 50](#lights-round-50-shippable-0-failures-was-51-on-2026-11-30): MoonLightIPR's Modo Mesh Light at full strength, a link to the environment names a MoonRay EnvLight, Rect Spread in MoonLightIPR |
 | outputs | — | 2026-12-02 | SHIPPABLE (0 failures; was 11) | Round 41, fresh renders: the Wireframe through Dissolve (Source Override, d7186f49) stays 0 to 1 in MoonRay and XPU2; MoonLightIPR reads the new scene form |

@@ -6,6 +6,27 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 
 ## Open
 
+### 7. Very rough, strong highlights: MoonLightIPR brighter than MoonRay, Modo between (2026-12-03)
+The materials sweep's roughness series (Specular 100%) is the last materials difference: MoonLightIPR's cells read
+brighter than MoonRay's as roughness rises. Cell means against Modo's own render of the frame (round 51):
+
+| Roughness | Modo | MoonRay, XPU2 | MoonLightIPR |
+|---|---|---|---|
+| 0.6 | 0.560 | 0.494 | 0.581 |
+| 0.95 | 0.411 | 0.317 | 0.451 |
+
+MoonRay is darker because its rough highlight gets no energy compensation here: DwaBase takes that compensation from
+the refraction's index, and a Modo material's (opaque) refraction index is 1.0, which compensates nothing. I tried a
+Source Override that uses the reflection's index instead where no light goes through: MoonRay then read 0.645 and 0.788,
+far brighter than Modo, so it was taken back out. MoonLightIPR's compensation (from the reflection's own index, as
+MoonRay's lobe would have it without the transmission) lands nearest Modo of the three.
+- **Option A (recommended):** accept it: MoonLightIPR stays nearest Modo; the judge notes the two roughness 0.95 cells
+  (form and converted) as a known MoonRay difference rather than a MoonLightIPR fault.
+- **Option B:** MoonLightIPR follows MoonRay (no compensation where the refraction index is 1): the engines agree, and
+  both sit about a quarter under Modo at roughness 0.95.
+- **Option C:** fit a compensation to Modo's own renders of the series in all three engines (a Source Override in
+  MoonRay and XPU2): closest to Modo, the most work.
+
 ### 6. MoonRay's tiny sun shows through glass far brighter than it should (2026-12-02): decided, Option A (the render settings sweep's sun 0.5 degrees; noted as MoonRay's artifact)
 In the render settings sweep's glass cell (environment off), MoonRay and XPU2 show a bright spot near the middle of the
 glass ball; MoonLightIPR does not. It is the Directional Light (0.01 degrees across) seen along a path that bounces

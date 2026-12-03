@@ -1035,11 +1035,20 @@ def image_average(path, linearize=False, runtime=None):
                               stderr=subprocess.STDOUT, text=True, timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         for line in made.stdout.splitlines():
             if 'Avg:' in line:
-                # "Stats Avg: 0.4996 0.4996 0.4996 0.999 ... (float)": the numbers, the first three its colour.
-                values = []
-                for word in line.split('Avg:', 1)[1].split():
+                # "Stats Avg: 0.4996 0.4996 0.4996 0.999 ... (float)": the numbers, the first three its colour. An
+                # integer image gives its own steps, "130.35 120.27 129.65 (of 255)": made 0 to 1 by that range (an
+                # 8-bit image averaged 130 before).
+                values, text = [], line.split('Avg:', 1)[1]
+                scale = 1.0
+                if '(of ' in text:
+                    text, _, rest = text.partition('(of ')
                     try:
-                        values.append(float(word))
+                        scale = 1.0 / float(rest.split(')')[0])
+                    except ValueError:
+                        scale = 1.0
+                for word in text.split():
+                    try:
+                        values.append(float(word) * scale)
                     except ValueError:
                         pass
                 found = (values + values[-1:] * 3)[:3]
@@ -1050,6 +1059,102 @@ def image_average(path, linearize=False, runtime=None):
         found = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in found]
     _AVERAGES[key] = found
     return found
+
+
+def ramp_at(parameters, x):
+    """A RampMap's value at x (its positions and colours, every key linear, as the Shader Tree's curves are written):
+    [r, g, b], or None for a ramp that is not piecewise linear."""
+    positions, colours = list(parameters.get('positions') or []), list(parameters.get('colors') or [])
+    if not positions or len(positions) != len(colours) or any(int(k) != 1 for k in parameters.get('interpolations') or [1]):
+        return None
+    pairs = sorted(zip((float(p) for p in positions), (triple(c) for c in colours)), key=lambda pair: pair[0])
+    if x <= pairs[0][0]:
+        return list(pairs[0][1])
+    for (a, ca), (b, cb) in zip(pairs, pairs[1:]):
+        if x <= b:
+            t = (x - a) / (b - a) if b > a else 1.0
+            return [u + (v - u) * t for u, v in zip(ca, cb)]
+    return list(pairs[-1][1])
+
+
+def expression_average(graph, identity, runtime=None, depth=0):
+    """The average of a small expression the baker refuses: the Shader Tree's curves after a converted material's layers
+    (an input-driven RampMap over an image layer) and a Modo Blend of them (its strength curve dividing its specular,
+    shader_tree_transfer). [r, g, b] or None. The ramp is read at its input's average, as the input varies little."""
+    from . import nodes, modo_texture
+    node = graph['nodes'].get(identity)
+    if node is None or depth > 8:
+        return None
+    kind, values, inputs = node.get('type'), node.get('parameters') or {}, node.get('inputs') or {}
+
+    def operand(key, default):
+        if key in inputs:
+            return expression_average(graph, inputs[key], runtime, depth + 1)
+        value = values.get(key, default)
+        return triple(value) if isinstance(value, (list, tuple)) else [float(value)] * 3
+
+    if kind in ('image', modo_texture.KIND) and values.get('file') and not inputs:
+        raw = kind == modo_texture.KIND and values.get('color_space') == 'raw'
+        if kind == modo_texture.KIND and any(abs(float(values.get(k, d)) - d) > 1e-6 for k, d in
+                                             (('brightness', 1.0), ('contrast', 1.0), ('opacity', 1.0), ('gamma', 1.0))):
+            return None
+        average = image_average(values['file'], linearize=not raw and bool(values.get('srgb', True)), runtime=runtime)
+        return list(average) if average is not None else None
+    if kind == 'RampMap' and int(values.get('ramp_type', 0)) == 8 and 'input' in inputs:
+        x = expression_average(graph, inputs['input'], runtime, depth + 1)
+        return ramp_at(values, sum(x) / 3.0) if x is not None else None
+    if kind == 'modo_blend' and 'mask' not in inputs:
+        mode = nodes.MODO_BLENDS[int(values.get('blend', 0))]
+        bg, fg = operand('bg', [0.0] * 3), operand('fg', [1.0] * 3)
+        share = operand('opacity', 1.0)
+        if bg is None or fg is None or share is None:
+            return None
+        mixed = {'Normal': lambda a, b: b, 'Multiply': lambda a, b: a * b, 'Add': lambda a, b: a + b,
+                 'Subtract': lambda a, b: a - b, 'Divide': lambda a, b: a / max(1e-6, b)}.get(mode)
+        if mixed is None:
+            return None
+        return [a + (mixed(a, b) - a) * s for a, b, s in zip(bg, fg, share)]
+    return None
+
+
+def transferred_curves(source):
+    """A converted Shader Tree material's highlight curves (shader_tree_transfer): its graph's roughness an input-driven
+    RampMap that is the material's shading model's roughness curve (shading_models.MEASURED), and its specular, where
+    wired, a Modo Blend dividing the amount by a strength RampMap of the same input. The specular amount (the blend's
+    beneath, or the material's own where it is not wired), or None for any other graph."""
+    from . import nodes
+    from .shading_models import MEASURED
+    model = source.get('shading_model')
+    if model not in MEASURED or source.get('raw_roughness') is None:
+        return None
+    try:
+        graph = nodes.effective(source['node_graph'])
+        root = graph['nodes'][graph['root']]
+    except (KeyError, TypeError, ValueError):
+        return None
+    inputs = root.get('inputs') or {}
+    ramp = graph['nodes'].get(inputs.get('roughness'))
+    if not ramp or ramp.get('type') != 'RampMap' or int((ramp.get('parameters') or {}).get('ramp_type', 0)) != 8:
+        return None
+    for at, to, _ in MEASURED[model]:
+        found = ramp_at(ramp.get('parameters') or {}, at)
+        if found is None or abs(found[0] - to) > 1e-3:
+            return None
+    wired = inputs.get('specular')
+    if wired is None:
+        return float((root.get('parameters') or {}).get('specular', 1.0))
+    blend = graph['nodes'].get(wired) or {}
+    values, through = blend.get('parameters') or {}, blend.get('inputs') or {}
+    strength = graph['nodes'].get(through.get('fg')) or {}
+    if (blend.get('type') != 'modo_blend' or nodes.MODO_BLENDS[int(values.get('blend', 0))] != 'Divide' or 'bg' in through
+            or 'mask' in through or strength.get('type') != 'RampMap'
+            or (strength.get('inputs') or {}).get('input') != (ramp.get('inputs') or {}).get('input')):
+        return None
+    # The GPU's strength is 1 where the curve starts; the graph's divides by the curve's own start (0.99).
+    start = ramp_at(strength.get('parameters') or {}, 0.0)
+    if start is None or not start[0] > 0:
+        return None
+    return sum(triple(values.get('bg', [0.0, 0.0, 0.0]))) / 3.0 / start[0]
 
 
 def graph_averages(source, note, runtime=None, skip=()):
@@ -1077,6 +1182,10 @@ def graph_averages(source, note, runtime=None, skip=()):
         if node.get('type') == 'image' and (node.get('parameters') or {}).get('file'):
             values = node.get('parameters') or {}
             average = image_average(values['file'], linearize=bool(values.get('srgb', True)) and kind == 'Rgb', runtime=runtime)
+        elif node.get('type') in ('RampMap', 'modo_blend') and expression_average(graph, identity, runtime) is not None:
+            # A converted material's curves, which the baker refuses (input-driven ramps): worked out here. Its
+            # specular came out 1 where the Shader Tree's form had 0.8 over the strength curve (materials soak).
+            average = expression_average(graph, identity, runtime)
         elif runtime and graph_bake.reason(graph, identity) is None:
             try:
                 average = image_average(graph_bake.bake(graph, identity, runtime, graph_bake.single_image(graph, identity)), runtime=runtime)
@@ -1642,9 +1751,16 @@ class Compiler:
                 # The Modo material it rides on says nothing of its highlight: Modo's roughness (the Material Ref tab's,
                 # which graph.defaults_for took over the material's own), its shading model's roughness curve and its
                 # specular strength are left out (a dw Metal or Base material's roughness did nothing in the preview).
+                kept = transferred_curves(source)
                 for key in ('raw_roughness', 'shading_model'):
-                    source.pop(key, None)
+                    if kept is None:
+                        source.pop(key, None)
                 source['_specular_strength'] = 1.0
+                if kept is not None:
+                    # A converted Shader Tree material (shader_tree_transfer): its graph is the model's roughness curve
+                    # and strength over its layers, which the GPU works out at each hit as for the Shader Tree's form;
+                    # its specular the amount beneath the strength. The converted roughness map was 1.26x MoonRay.
+                    source['_specular_weight'] = kept
         defaults = graph.defaults_for(source)
         layers = source.get('layers')
         if layers is None:
