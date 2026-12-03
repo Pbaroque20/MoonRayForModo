@@ -74,8 +74,37 @@ def _enhance_like(source):
     return source in procedurals.ENHANCE
 
 
+import re
+
+# The names Modo's forms give the channels the kit's names do not spell out (a texture layer's colours and alphas, its
+# Texture Locator's placement, the plugin's own Output).
+SETTING_LABELS = dict(LABELS, **{
+    'ForeGroundColor': 'Foreground Color', 'BackGroundColor': 'Background Color',
+    'ForeAlpha': 'Foreground Alpha', 'BackAlpha': 'Background Alpha',
+    'color1': 'Color 1', 'color2': 'Color 2', 'alpha1': 'Alpha 1', 'alpha2': 'Alpha 2',
+    'center': 'Position', 'size': 'Size', 'rotation': 'Rotation', 'output': 'Output', 'input': 'Input', 'type': 'Type',
+    'freqs': 'Frequencies', 'bias': 'Bias', 'gain': 'Gain', 'transWidth': 'Transition Width'})
+
+
+def setting_label(name):
+    """A setting as Modo's form names it: its own name, or the channel's words spaced and capitalised (freqRatio:
+    Frequency Ratio, lowColor: Low Color, Full3D: Full 3D)."""
+    if name in SETTING_LABELS:
+        return SETTING_LABELS[name]
+    words = re.sub(r'(?<=[a-z])(?=[A-Z0-9])|(?<=[0-9])(?=[A-Za-z])|_', ' ', name).split()
+    return ' '.join(w[:1].upper() + w[1:] for w in words) or name
+
+
 def specs(kind):
-    """Its settings as the graph editor shows them: {name: spec}, nodes.specs' form."""
+    """Its settings as the graph editor shows them: {name: spec}, nodes.specs' form, each with the label Modo's form
+    gives it."""
+    out = _specs(kind)
+    for name, spec in out.items():
+        spec['label'] = setting_label(name)
+    return out
+
+
+def _specs(kind):
     from . import procedural_defaults
     source = source_of(kind)
     out = {}
@@ -96,18 +125,28 @@ def specs(kind):
                 add(channel, 'Int', options.index(default) if default in options else 0, options)
             continue
         add(channel, 'Float', float(default), comment=LABELS.get(channel, ''))
+    # A Waveform or Process reshapes what is wired into it: it has no colours, alphas or place of its own (the wiring
+    # test, 2026-12-02: all of them changed nothing in any engine), and its form does not list them.
+    reshapes = source.startswith('val.Waveforms_') or source in PROCESSES
     enhance = _enhance_like(source)
-    fore = 'ForeGroundColor' if enhance else 'color2'
-    back = 'BackGroundColor' if enhance else 'color1'
-    add(fore, 'Rgb', [1.0, 1.0, 1.0], comment='The pattern where it is high.')
-    add(back, 'Rgb', [0.0, 0.0, 0.0], comment='The pattern where it is low.')
-    add('ForeAlpha' if enhance else 'alpha2', 'Float', 1.0)
-    add('BackAlpha' if enhance else 'alpha1', 'Float', 1.0)
+    if not reshapes:
+        # Each colour beside its alpha, as Modo's form pairs them.
+        if enhance:
+            add('ForeGroundColor', 'Rgb', [1.0, 1.0, 1.0], comment='The pattern where it is high.')
+            add('ForeAlpha', 'Float', 1.0)
+            add('BackGroundColor', 'Rgb', [0.0, 0.0, 0.0], comment='The pattern where it is low.')
+            add('BackAlpha', 'Float', 1.0)
+        else:
+            add('color1', 'Rgb', [0.0, 0.0, 0.0], comment='The pattern where it is low.')
+            add('alpha1', 'Float', 1.0)
+            add('color2', 'Rgb', [1.0, 1.0, 1.0], comment='The pattern where it is high.')
+            add('alpha2', 'Float', 1.0)
     add('output', 'Int', 0, ('Colour', 'Alpha'))
-    for name, value in (('center', [0.0, 0.0, 0.0]), ('size', [1.0, 1.0, 1.0]), ('rotation', [0.0, 0.0, 0.0])):
-        out[name] = {'name': name, 'type': 'Vec3f', 'default_value': value, 'flags': '', 'group': 'Placement',
-                     'comment': {'center': 'Where its locator is, in the world.', 'size': "Its locator's size.",
-                                 'rotation': "Its locator's rotation, in degrees about X, then Y, then Z."}[name]}
+    if not reshapes:
+        for name, value in (('center', [0.0, 0.0, 0.0]), ('size', [1.0, 1.0, 1.0]), ('rotation', [0.0, 0.0, 0.0])):
+            out[name] = {'name': name, 'type': 'Vec3f', 'default_value': value, 'flags': '', 'group': 'Placement',
+                         'comment': {'center': 'Where its locator is, in the world.', 'size': "Its locator's size.",
+                                     'rotation': "Its locator's rotation, in degrees about X, then Y, then Z."}[name]}
     if source.startswith('val.Waveforms_') or source in PROCESSES:
         out['input'] = {'name': 'input', 'type': 'Rgb', 'default_value': [0.0, 0.0, 0.0], 'flags': 'FLAGS_BINDABLE',
                         'group': 'Settings', 'comment': 'The value beneath, which it reshapes.'}

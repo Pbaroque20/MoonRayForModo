@@ -187,7 +187,7 @@ class Node(QtWidgets.QGraphicsRectItem):
         badge=None
         if role:
             badge=text(self,role,SOLO_COLOR if self.soloed else TEXT,0,6,90,size=-2);badge.setPos(WIDTH-badge.boundingRect().width()-12,6);badge.setOpacity(1 if self.soloed else .8)
-        title=text(self,value.get('label',kind),TEXT,10,4,WIDTH-24-(badge.boundingRect().width()+8 if badge else 0))
+        title=text(self,value.get('label',nodes.title(kind)),TEXT,10,4,WIDTH-24-(badge.boundingRect().width()+8 if badge else 0))
         if not title.toolTip():title.setToolTip(kind)
         # What the engine chosen under View > Show Support For does with this node (moonshine_support): a mark on its
         # corner where it does not draw it, or hands the frame to MoonRay.
@@ -210,7 +210,7 @@ class Node(QtWidgets.QGraphicsRectItem):
                 continue
             key=row[1]
             state,reason=moonshine_support.port(kind,key,engine) if engine and not self.support[0] else ('','')
-            label=text(self,key.replace('_',' ')+(' ✕' if state=='not shown' else ' ↺' if state else ''),
+            label=text(self,nodes.setting_label(kind,key)+(' ✕' if state=='not shown' else ' ↺' if state else ''),
                        SUPPORT_COLORS[state] if state else TEXT if key in authored else TEXT_PORT,12,y+2,WIDTH-22,size=-1)
             label.setToolTip(key+('\n'+moonshine_support.words(state,reason,engine,'input') if state else ''))
             socket=Socket(editor,identity,key,self);socket.setPos(0,y+ROW/2);self.sockets[key]=socket
@@ -739,7 +739,7 @@ class Editor(QtWidgets.QDialog):
         self.kinds.setCurrentText(kind);self.add()
     def choose_node_color(self,identity,key):
         self.commit_inputs()
-        node=nodes.effective(self.graph)['nodes'][identity];spec=nodes.specs(node['type'])[key]
+        node=nodes.drawn_nodes(self.graph)[identity];spec=nodes.specs(node['type'])[key]
         current=node.get('parameters',{}).get(key,node_defaults.value(spec))
         from . import parameter_state
         from .colour_popup import pick
@@ -762,7 +762,7 @@ class Editor(QtWidgets.QDialog):
         self.rebuild()
     def choose_node_file(self,identity,key):
         self.commit_inputs()
-        node=nodes.effective(self.graph)['nodes'][identity];spec=nodes.specs(node['type'])[key]
+        node=nodes.drawn_nodes(self.graph)[identity];spec=nodes.specs(node['type'])[key]
         current=node.get('parameters',{}).get(key,node_defaults.value(spec)) or ''
         multiple=spec['type']=='StringVector'
         start=current[0] if multiple and current else current if isinstance(current,str) else ''
@@ -1424,7 +1424,7 @@ class Editor(QtWidgets.QDialog):
         group=ramp_groups(schema).get(key)
         if group is None:return
         title,keys=group[0],group[1:]
-        node=nodes.effective(self.graph)['nodes'][identity]
+        node=nodes.drawn_nodes(self.graph)[identity]
         held=[node.get('parameters',{}).get(k,node_defaults.value(schema[k])) or [] for k in keys]
         if len({len(v) for v in held})!=1:held=[[],[],[]]
         dialog=RampDialog(kind+': '+title,held[0],held[1],held[2],schema[keys[1]]['type']=='RgbVector',self)
@@ -1594,7 +1594,7 @@ class Editor(QtWidgets.QDialog):
     def disconnect(self):
         identity=self.selected()
         if not identity: return
-        keys=list(nodes.effective(self.graph)['nodes'][identity].get('inputs',{}))
+        keys=list(nodes.drawn_nodes(self.graph)[identity].get('inputs',{}))
         if not keys: return
         key,ok=QtWidgets.QInputDialog.getItem(self,'Disconnect','Input',keys,0,False)
         if ok:self.unlink(identity,key)
@@ -1650,7 +1650,7 @@ class Editor(QtWidgets.QDialog):
         self.busy=True;self.numeric_fields=[];self.table.setRowCount(0);identity=self.selected()
         # With no node chosen, the material's own controls: what its MaterialX file named for adjusting.
         controls=[] if identity else [c for c in self.graph.get('controls',[]) if c.get('node') in self.graph['nodes'] and c.get('key') in nodes.specs(self.graph['nodes'][c['node']]['type'])]
-        self.property_title.setText(self.graph['nodes'][identity].get('label',self.graph['nodes'][identity]['type']) if identity else 'Material Controls' if controls else 'Properties')
+        self.property_title.setText(self.graph['nodes'][identity].get('label',nodes.title(self.graph['nodes'][identity]['type'])) if identity else 'Material Controls' if controls else 'Properties')
         listed=bool(identity or controls)
         for widget,shown in ((self.table,listed),(self.property_search,listed),(self.property_help,listed),(self.property_hint,not listed)):widget.setVisible(shown)
         self.property_help.setText('')
@@ -1663,7 +1663,7 @@ class Editor(QtWidgets.QDialog):
         # The text each such row is searched by, so that a search builds only the rows it reaches (filter_properties).
         self.lazy_groups=set();self.lazy_rows={}
         if listed:
-            effective=nodes.effective(self.graph)['nodes']
+            effective=nodes.drawn_nodes(self.graph)
             rows=grouped(effective[identity]['type']) if identity else [(c['node'],c['key'],c.get('label'),c.get('kind')=='number') for c in controls]
             if identity:rows=[(identity,key,group,False) for key,group in rows]
             shown_group=None
@@ -1677,10 +1677,10 @@ class Editor(QtWidgets.QDialog):
                     self.row_groups[self.table.rowCount()]=group
                 node=effective[identity];spec=nodes.specs(node['type'])[key]
                 group_now=self.row_groups.get(self.table.rowCount())
-                searched=(key.replace('_',' ')+' '+key).casefold()
+                searched=(nodes.setting_label(node['type'],key)+' '+key.replace('_',' ')+' '+key).casefold()
                 if group_now in lazy and not (query and query in searched) and not (spec['type']=='SceneObject*' and spec.get('interface') not in ('INTERFACE_CAMERA','INTERFACE_NODE')):
                     row=self.table.rowCount();self.table.insertRow(row)
-                    label=QtWidgets.QTableWidgetItem(key.replace('_',' '));label.setData(QtCore.Qt.UserRole,key);label.setFlags(label.flags() & ~QtCore.Qt.ItemIsEditable)
+                    label=QtWidgets.QTableWidgetItem(nodes.setting_label(node['type'],key));label.setData(QtCore.Qt.UserRole,key);label.setFlags(label.flags() & ~QtCore.Qt.ItemIsEditable)
                     value=node.get('parameters',{}).get(key) if spec['type']=='SceneObject*' else node.get('parameters',{}).get(key,node_defaults.start(node['type'],key,spec))
                     self.table.setItem(row,0,label);self.table.setItem(row,1,QtWidgets.QTableWidgetItem('' if value is None else json.dumps(value)))
                     self.lazy_groups.add(group_now);self.lazy_rows[row]=searched
@@ -1692,7 +1692,7 @@ class Editor(QtWidgets.QDialog):
                     if spec.get('interface') in ('INTERFACE_CAMERA','INTERFACE_NODE'):
                         import modo
                         row=self.table.rowCount();self.table.insertRow(row)
-                        label=QtWidgets.QTableWidgetItem(key.replace('_',' '));label.setData(QtCore.Qt.UserRole,key);label.setFlags(label.flags() & ~QtCore.Qt.ItemIsEditable)
+                        label=QtWidgets.QTableWidgetItem(nodes.setting_label(node['type'],key));label.setData(QtCore.Qt.UserRole,key);label.setFlags(label.flags() & ~QtCore.Qt.ItemIsEditable)
                         label.setForeground(QtGui.QBrush(QtGui.QColor('#000000')));self.table.setItem(row,0,label)
                         pick=QtWidgets.QComboBox();pick.addItem('None',None)
                         for item in sorted(modo.Scene().items('camera' if spec.get('interface')=='INTERFACE_CAMERA' else 'locator'),key=lambda i:i.name.casefold()):pick.addItem(item.name,item.id)
@@ -1701,7 +1701,7 @@ class Editor(QtWidgets.QDialog):
                         pick.currentIndexChanged.connect(lambda _index,n=identity,k=key,w=pick:self.scene_reference(n,k,w.currentData()))
                     continue
                 row=self.table.rowCount();self.table.insertRow(row)
-                label=QtWidgets.QTableWidgetItem(key.replace('_',' '));label.setData(QtCore.Qt.UserRole,key);label.setFlags(label.flags() & ~QtCore.Qt.ItemIsEditable)
+                label=QtWidgets.QTableWidgetItem(nodes.setting_label(node['type'],key));label.setData(QtCore.Qt.UserRole,key);label.setFlags(label.flags() & ~QtCore.Qt.ItemIsEditable)
                 label.setForeground(QtGui.QBrush(QtGui.QColor('#000000')))
                 if title:label.setText(title)
                 inherited=key not in node.get('parameters',{})
@@ -1816,13 +1816,13 @@ class Editor(QtWidgets.QDialog):
                 blocker=QtCore.QSignalBlocker(self.table)
                 spec=nodes.specs(self.graph['nodes'][identity]['type'])[key]
                 self.table.itemDelegateForColumn(1).decorate(cell,spec,
-                    nodes.effective(self.graph)['nodes'][identity].get('parameters',{}).get(key,node_defaults.value(spec)))
+                    nodes.drawn_nodes(self.graph)[identity].get('parameters',{}).get(key,node_defaults.value(spec)))
                 del blocker
                 return
             self.validate_draft();self.remember(old)
             blocker=QtCore.QSignalBlocker(self.table)
             self.table.itemDelegateForColumn(1).decorate(cell,nodes.specs(self.graph['nodes'][identity]['type'])[key],
-                nodes.effective(self.graph)['nodes'][identity].get('parameters',{}).get(key,node_defaults.value(nodes.specs(self.graph['nodes'][identity]['type'])[key])))
+                nodes.drawn_nodes(self.graph)[identity].get('parameters',{}).get(key,node_defaults.value(nodes.specs(self.graph['nodes'][identity]['type'])[key])))
             del blocker
             # Scalar edits do not change the node layout. Keep the active Qt
             # cell editor alive until its delegate has finished committing.
