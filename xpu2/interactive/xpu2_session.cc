@@ -2937,7 +2937,11 @@ int session(const Args& args, const fs::path& directory) {
     // and a region's left, top, right and bottom as fractions where one is drawn, or "off"); its line colour, samples a
     // pixel, crease; whether XPU2's picture fades in.
     bool rheaDraftEnv = false, rheaDraftXpu2 = true, rheaDraftOn = false;
-    double rheaDraftSettle = 3.0;  // the settle into the radiance cache: 3 s (the user, 2026-11-29; it was 1)
+    // The settle into the radiance cache: none (the user, 2026-12-03, of the Hyundai after a drag: the picture between the
+    // vector look and the unbiased frame "is awful"; the store's colours, learned from another view of a glossy car,
+    // came in as blotches and its cell sizes as arcs on the backdrop). The vector look stays until XPU2's picture fades
+    // in over it. XPU2_SESSION_RHEA_DRAFT_SETTLE=3: the 3 s settle of 2026-11-29.
+    double rheaDraftSettle = 0.0;
     float rheaDraftLine[3] = {0, 0, 0};
     int rheaDraftSamples = 2;  // 2 x 2: thin lines (one pixel) drawn smooth, not stepped
     double rheaDraftCrease = 0.82;
