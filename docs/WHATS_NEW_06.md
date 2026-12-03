@@ -42,7 +42,6 @@
 ## XPU2 Rhea
 
 - **Rhea's learning is off XPU2's render path.** While you drag, Rhea keeps its smooth vector view; when you let go, XPU2's picture fades in over it. Rhea used to learn from XPU2 between XPU2's passes, holding XPU2 up; it now learns once, when the frame ends or is stopped. It also stops reshaping its picture once XPU2's covers the view, and draws its own picture only while it is on screen. Drags are unchanged.
-- **Textures in Rhea's vector view** are drawn as flat, posterized colour areas with crisp edges between them.
 
 ## XPU2
 

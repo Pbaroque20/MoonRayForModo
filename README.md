@@ -104,7 +104,6 @@ Parameter Soak Testing checks every setting in all three engines:
 
 #### XPU2 and Rhea
 - **Rhea's learning is off XPU2's render path**: it learns once when a frame ends instead of between XPU2's passes.
-- **Textures in Rhea's vector view** are drawn as flat, posterized colour areas.
 - XPU2 renders **pictures larger than 8 megapixels** itself (a 3000 × 3000 render went to MoonRay XPU), and **fur on a moving skin** with motion blur.
 
 #### MoonLightIPR
