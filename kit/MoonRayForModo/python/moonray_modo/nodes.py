@@ -189,6 +189,16 @@ def connectable(kind,key):
     return (spec['type']=='SceneObject*' and spec.get('interface','') in ('INTERFACE_MAP','INTERFACE_NORMALMAP','INTERFACE_MATERIAL','INTERFACE_DWABASELAYERABLE','INTERFACE_HAIRLAYERABLE','INTERFACE_DISPLACEMENT')) or 'FLAGS_BINDABLE' in spec.get('flags','')
 
 
+def drawn(graph,shown,identity):
+    """The node the graph editor draws for identity, given the node as effective() made it (shown): a Modo procedural as
+    its own kind, with its own settings and inputs, as the graph holds it. Drawn as the Modo Procedural node effective()
+    turns it into, it had that node's Input socket, which its own kind has not: the socket's colour was looked up there,
+    and the node "could not be drawn" (the user, 2026-12-02: listed, but no node made)."""
+    held=(graph.get('nodes') or {}).get(identity)
+    from . import procedural_nodes
+    return held if isinstance(held,dict) and procedural_nodes.is_kind(held.get('type')) else shown
+
+
 def effective(graph):
     if not isinstance(graph,dict) or graph.get('version')!=1: raise ValueError('Unsupported node graph version')
     result=copy.deepcopy(graph)
