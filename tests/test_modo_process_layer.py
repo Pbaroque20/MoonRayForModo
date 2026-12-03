@@ -30,9 +30,11 @@ class ModoProcess(unittest.TestCase):
         self.assertEqual(record['settings'][:4], [.25, -.5, .5, .25])
         self.assertFalse(moved)
 
-    def test_bias_and_gain_named(self):
-        self.assertTrue(procedurals.modo_process(None, channel_of({'bias': .3}))[1])
-        self.assertTrue(procedurals.modo_process(None, channel_of({'gain': .7}))[1])
+    def test_bias_and_gain_followed(self):
+        # Followed since 2026-12-02 (tests/test_process_bias_gain.py): given to the map, nothing left to name.
+        record, unfollowed = procedurals.modo_process(None, channel_of({'bias': .3, 'gain': .7}))
+        self.assertEqual(record['settings'][22:24], [.3, .7])
+        self.assertFalse(unfollowed)
 
     def test_the_formula_matches_modos_renders(self):
         # From probe_gui_process_layer.py (test-results/process-layer/measured.json).
