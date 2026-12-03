@@ -585,6 +585,8 @@ Fill Light reaching XPU2.
 ### Not bugs (the test harness or expectations)
 
 - More background seen through dissolve in XPU2 than MoonRay: the MoonRay picture compared against was stale.
+- A spark of a very small sun (under about 0.1 degrees) seen through glass in MoonRay and XPU2: MoonRay's artifact, its
+  disc test rounding to 1. The render settings sweep's sun is now 0.5 degrees (decisions backlog item 6, Option A).
 - Displaced hard edges "ignores the value": the change is only along the cube's edges, about 1% of the cell. The judge
   now accepts an edge-only change that stands clear of the control cells' noise (3346b5de).
 - The regression suite grid wrote 256 samples a pixel (Pixel Samples 16, read by MoonRay as the square root): lights, outputs and

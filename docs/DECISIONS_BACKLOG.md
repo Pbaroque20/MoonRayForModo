@@ -6,7 +6,7 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 
 ## Open
 
-### 6. MoonRay's tiny sun shows through glass far brighter than it should (2026-12-02)
+### 6. MoonRay's tiny sun shows through glass far brighter than it should (2026-12-02): decided, Option A (the render settings sweep's sun 0.5 degrees; noted as MoonRay's artifact)
 In the render settings sweep's glass cell (environment off), MoonRay and XPU2 show a bright spot near the middle of the
 glass ball; MoonLightIPR does not. It is the Directional Light (0.01 degrees across) seen along a path that bounces
 inside the ball (it goes when Mirror / Refraction is 3, and with the light off). MoonRay tests whether a ray meets the
