@@ -1792,7 +1792,7 @@ public:
                             for (int q = 0; q < 4; ++q) o.st[0] += float(wt[q] * c[q]->st[0]), o.st[1] += float(wt[q] * c[q]->st[1]);
                             if (const Posterized* poster = one ? posterOf(c[0]->mat) : nullptr) {
                                 const auto here = poster->at(o.st[0], o.st[1]);
-                                for (int ch = 0; ch < 3; ++ch) o.a[ch] = here[ch];
+                                for (int ch = 0; ch < 3; ++ch) o.pa[ch] = here[ch];
                                 o.mat = c[0]->mat;
                             }
                         }
@@ -2038,6 +2038,11 @@ private:
         float st[2] = {0, 0};         // its hit's surface coordinates (the posterized texture's; Options::poster)
         std::uint32_t mat = 0;        // its material plus one where its albedo is the posterized texture's (0: none)
         float gain = 0;               // how much of a change in its albedo its vector look colour shows (vectorNode)
+        // The posterized texture's colour there (Options::poster, where mat): the vector view's colour alone. Its albedo
+        // (a), by which Rhea's light is taken apart and put back together, stays the surface's own: written over it, the
+        // posterized colours went into Rhea's own picture after the vector view, in dark blocks where the texture's
+        // bake missed (the user, 2026-12-03, a Hyundai scene: "applied on the radiance cache itself").
+        float pa[3] = {0, 0, 0};
     };
     struct Pixel {
         float rgb[3] = {0, 0, 0};
@@ -2396,7 +2401,7 @@ private:
         if (!backend.surfaceState(hit, ray, st)) return;
         o.st[0] = st.s, o.st[1] = st.t;
         const auto c = it->second->at(st.s, st.t);
-        for (int ch = 0; ch < 3; ++ch) o.a[ch] = c[ch];
+        for (int ch = 0; ch < 3; ++ch) o.pa[ch] = c[ch];
         o.mat = m + 1;
     }
     // The materials met in the last picture baked (posterPerStep at most), their colours sampled by XPU2's own shading
@@ -2454,7 +2459,7 @@ private:
         float slo = c[0]->st[0], shi = slo, tlo = c[0]->st[1], thi = tlo;
         for (int k = 0; k < 4; ++k) {
             s += wt[k] * c[k]->st[0], t += wt[k] * c[k]->st[1], gain += wt[k] * c[k]->gain;
-            for (int ch = 0; ch < 3; ++ch) a[ch] += wt[k] * c[k]->a[ch];
+            for (int ch = 0; ch < 3; ++ch) a[ch] += wt[k] * c[k]->pa[ch];
             slo = std::min(slo, c[k]->st[0]), shi = std::max(shi, c[k]->st[0]), tlo = std::min(tlo, c[k]->st[1]), thi = std::max(thi, c[k]->st[1]);
         }
         // A cell across a seam of its surface coordinates (or the texture repeating many times in it): the nodes' own.
@@ -2534,7 +2539,7 @@ private:
         const float shade = t * ref;
         float keep = 1.0f;  // the share of the albedo's colour left after the highlight's and the distance's lift toward paper
         // An object seen as it is keeps the colour of what it shows (its gradient's hue); any other its own colour.
-        for (int ch = 0; ch < 3; ++ch) o.rgb[ch] = dark ? (y > 1e-6f ? L[ch] / y : 1.0f) * shade : std::max(0.0f, o.a[ch]) * shade;
+        for (int ch = 0; ch < 3; ++ch) o.rgb[ch] = dark ? (y > 1e-6f ? L[ch] / y : 1.0f) * shade : std::max(0.0f, o.mat ? o.pa[ch] : o.a[ch]) * shade;
         const float s = float(std::clamp(op.vectorSaturation, 0.0, 3.0)), yy = lum3(o.rgb);
         for (int ch = 0; ch < 3; ++ch) o.rgb[ch] = std::max(0.0f, yy + s * (o.rgb[ch] - yy));
         // The highlight: where the store's colour (the facing it was seen from, highlights and reflections in it) rises
