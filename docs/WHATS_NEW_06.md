@@ -18,6 +18,7 @@
 
 - **EasyGrad** reads what is beneath it as Modo does, so a colour beneath lands on the same part of its gradient, and its cusps are read in their own order as Modo's are (a cusp moved past another no longer reorders the colours). **RegionalHSV** gives a region the same colour in every engine.
 - **The Weight Map Texture with Color on** shows the map's colours, as Modo does.
+- **The Process texture's Bias and Gain** are followed in every engine, as Modo works them out: a grey made lighter or darker as a whole, a colour's weaker channels more than its strongest.
 - **Wireframe** lines are as wide as Modo's in every engine, soften inward over their **Transition Width** as Modo's do, follow their **Bias** and **Gain**, and XPU2 no longer draws a line across each quad.
 - **13 Enhance: Modo textures** that rendered black or wrong (Leather, Frog Skin, Scratches, Scruffed, Diamond Deck, Counter, Water Surf, Space...) now look as Modo draws them.
 - **Solid procedural textures on a floor at height 0** are no longer grainy in MoonRay. A surface lying exactly on one of a pattern's whole planes flickered from side to side of it in MoonRay alone; XPU2 and MoonLightIPR drew it clean.
@@ -27,6 +28,7 @@
 ## MoonShine graph editor
 
 - **View > Show Support For** marks the nodes and inputs an engine does not draw (MoonLightIPR at first, or MoonRay or XPU2), with what it does instead under the pointer. The graph is the same for every engine.
+- **Modo's procedurals as nodes**: each is created from the node list, shows a picture of what it makes, and lists Modo's own settings under Modo's names: switches as switches, seeds, octaves and counts as whole numbers, choices as menus.
 
 ## MoonRay
 
@@ -61,6 +63,7 @@
 ## Materials, lights and the rest
 
 - **Shader Tree to MoonShine** and **MoonShine to Shader Tree** no longer darken a material, and no longer stop on Modo's "Item Channel Value" dialog.
+- **Assign MoonRay Material (M)** lists the scene's materials. A new one's group is named after its kind (DwaBaseMaterial, then DwaBaseMaterial (2)), its material dwa_material. A name already in use asks: Replace that material, on its polygons and meshes too, or Create the next number, or Cancel.
 - The **Normal Map** node has a **Linear** switch, on by default: it reads its image as linear data whatever the image node says (normal maps left sRGB darkened surfaces).
 - **Displacement Tessellation: Follow Modo** takes Modo's own displaced meshes; Uniform and Fixed dicing give MoonRay the plain mesh and its displacement.
 - A light that is disabled or deleted from a **Light Link** renders without it, as in Modo, and is named in the render's notices, in all three engines.
