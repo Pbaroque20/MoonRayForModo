@@ -31,6 +31,13 @@
 #include "async_cpu.h"
 #include "rhea_store_core.h"
 #include "posterized.h"
+
+// The vector look's posterized textures (Options::poster), compiled out: nothing of them runs, no bake, no lookups
+// (the user, 2026-12-03: nothing posterized showed in the vector view; "comment out the posterized code ... so that
+// there isn't any unwanted computation"). Build with RHEA_POSTER=1 to have them again.
+#ifndef RHEA_POSTER
+#define RHEA_POSTER 0
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -1395,7 +1402,9 @@ public:
                 }
                 looked.fetch_add(1, std::memory_order_relaxed);
             }
+#if RHEA_POSTER
             if (op.vector && op.poster) posterAt(scene, backend, ray, hit, o);
+#endif
         };
         // Rays through raster places (x, y), each node shaded: four at a time where packets may be used. Adds the rays and
         // those the store had nothing for to the counts (once a row: one atomic each, not one a ray).
@@ -1603,7 +1612,9 @@ public:
             if (sw > 0)
                 for (int ch = 0; ch < 3; ++ch) p.rgb[ch] = float(rgb[ch] / sw);
             p.conf = sw > 0 ? float(conf / sw) : 0.0f;
+#if RHEA_POSTER
             if (op.vector && op.poster && sw > 0) posterPixel(c, wt, g.step, p);
+#endif
             p.w = best >= 0 && c[best]->kind == 1 ? c[best]->w : -1.0;
             p.depth = best >= 0 && c[best]->kind == 1 ? c[best]->depth : 0.0f;
             if (smoothOut) {
@@ -1632,7 +1643,9 @@ public:
             return go;
         };
         // The textures of materials the last picture met, posterized (Options::poster), before any node is shaded.
+#if RHEA_POSTER
         posterBake(scene, threads);
+#endif
         // The coarse grid over the whole picture: the first picture.
         auto t0 = Clock::now();
         layGrid(coarse, S, w, h);
@@ -1786,6 +1799,7 @@ public:
                             for (int ch = 0; ch < 3; ++ch)
                                 o.raw[ch] = float(raw[ch]), o.dif[ch] = difAll ? float(dif[ch]) : -1.0f, o.n[ch] = float(nn[ch]), o.d[ch] = float(dd[ch]);
                             o.fill = fill;
+#if RHEA_POSTER
                             // The posterized texture at the surface coordinates between the corners (one material).
                             bool one = c[0]->mat != 0;
                             for (int q = 1; q < 4 && one; ++q) one = c[q]->mat == c[0]->mat && c[q]->obj == c[0]->obj;
@@ -1795,6 +1809,7 @@ public:
                                 for (int ch = 0; ch < 3; ++ch) o.pa[ch] = here[ch];
                                 o.mat = c[0]->mat;
                             }
+#endif
                         }
                         node(i, j) = o;
                         setAt(i, j) = 2;
