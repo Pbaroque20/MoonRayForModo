@@ -432,6 +432,37 @@ def procedural_value(value, name, kind):
     return None
 
 
+VALUE_CHANNELS = ('ForeValue', 'BackValue', 'value1', 'value2')
+
+
+def value_layer_trace(layer, name, value, before, read, scenes, names):
+    """A value channel of a procedural traced with the layer's effect a value one (Roughness): what the kit reads of the
+    layer as a value before and after, and each engine's scene with that value map. The layer's effect and the channel
+    are put back."""
+    import lx
+    effect = layer.channel('effect').get()
+    try:
+        lx.eval('item.channel effect {rough} item:{%s}' % layer.id)
+        first = read(layer)[False]
+        lx.eval('item.channel {%s} {%s} item:{%s}' % (name, value, layer.id))
+        now = read(layer)[False]
+        if layer.channel(name).get() == before:
+            return {'result': 'not traced (Modo kept %r on a value layer)' % (before,)}
+        if now == first:
+            return {'result': 'NOT READ by the kit (a value layer)'}
+        if not first or not now:
+            return {'result': 'error: no solid map as a value'}
+        return judge_routes(scenes(layer, first), scenes(layer, now), names)
+    except Exception as e:
+        return {'result': 'error: %s' % e}
+    finally:
+        for channel, held in ((name, before), ('effect', effect)):
+            try:
+                lx.eval('item.channel {%s} {%s} item:{%s}' % (channel, held, layer.id))
+            except Exception:
+                pass
+
+
 def procedurals_group():
     """Modo's procedural textures, each made in Modo (needs Modo: tools/probe_cl_trace_properties.py): each of its own
     channels changed in turn, read as the kit reads the layer (procedurals.solid, as a colour and as a value), and the
@@ -495,6 +526,12 @@ def procedurals_group():
                 rows.append(row)
                 continue
             row.update(default=before, tried=value)
+            if name in VALUE_CHANNELS:
+                # Fore and Back Value: Modo disables them on a colour layer ("Command disabled"); traced on the layer
+                # made a value layer (Roughness), the scene each engine is given then carrying the value map.
+                row.update(value_layer_trace(layer, name, value, before, read, scenes, names))
+                rows.append(row)
+                continue
             try:
                 lx.eval('item.channel {%s} {%s} item:{%s}' % (name, value, layer.id))
                 now = read(layer)
