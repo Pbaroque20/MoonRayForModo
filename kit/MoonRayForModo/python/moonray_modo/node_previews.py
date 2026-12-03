@@ -20,6 +20,84 @@ from shiboken2 import isValid
 from . import graph_bake, nodes
 
 SIZE = 96
+LIBRARY = 'modo_procedural_preview.dll'
+_LIBRARY = {}
+
+
+def library(path=None):
+    """modo_procedural_preview.dll (tools/build_procedural_preview.py), loaded into this Python: the kit's own, in its bin
+    folder, or the one at path. None where it is not there or does not load."""
+    path = Path(path) if path else Path(__file__).resolve().parents[2] / 'bin' / LIBRARY
+    if str(path) not in _LIBRARY:
+        held = None
+        if path.is_file():
+            try:
+                import ctypes
+                held = ctypes.CDLL(str(path))
+                floats = ctypes.POINTER(ctypes.c_float)
+                held.mp_preview_rgb.argtypes = [ctypes.c_int, ctypes.c_int, floats, floats, floats, ctypes.c_float, ctypes.c_float,
+                                                ctypes.c_int, floats, ctypes.c_float, ctypes.c_float, ctypes.c_int, ctypes.c_char_p]
+                held.mp_preview_rgb.restype = ctypes.c_int
+            except (OSError, AttributeError):
+                held = None
+        _LIBRARY[str(path)] = held
+    return _LIBRARY[str(path)]
+
+
+def live_record(graph, identity, framed):
+    """What the live picture of a node is drawn from, or None where it cannot be drawn so (it is then MoonRay's alone): a
+    Modo procedural (the Modo Procedural node it becomes, nodes.effective) with nothing wired into it but the previews'
+    ramp, its own colours, and the preview square's frame."""
+    shown = preview_graph(graph, identity)
+    node = shown['nodes'].get(identity)
+    if not node or node.get('type') != 'modo_procedural':
+        return None
+    inputs = {key: source for key, source in (node.get('inputs') or {}).items() if source}
+    if any(source != PREVIEW_RAMP for source in inputs.values()):
+        return None
+    values = node.get('parameters') or {}
+    try:
+        given = [float(v) for v in values['settings']]
+        # As ModoProceduralMap fills them: those not given 0, bias and gain (22, 23) 0.5.
+        settings = [given[i] if i < len(given) else (0.5 if i >= 22 else 0.0) for i in range(24)]
+        rows = [float(v) for v in values['rows']][:12]
+        return {'pattern': int(values['pattern']), 'type': int(values.get('type', 0)), 'settings': settings,
+                'color1': [float(v) for v in values.get('color1', [0, 0, 0])][:3], 'color2': [float(v) for v in values.get('color2', [1, 1, 1])][:3],
+                'alpha1': float(values.get('alpha1', 1.0)), 'alpha2': float(values.get('alpha2', 1.0)), 'output': int(values.get('output', 0)),
+                'rows': rows if len(rows) == 12 else [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+                'extent': float((framed or {}).get('extent', 1.0)), 'depth': float((framed or {}).get('depth', 0.0))}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def live_picture(record, size=SIZE):
+    """The node's picture made at once from record (live_record), as size by size sRGB bytes, top row first; None without
+    the library."""
+    held = library()
+    if held is None or record is None:
+        return None
+    import ctypes
+    array = lambda values: (ctypes.c_float * len(values))(*values)  # noqa: E731
+    out = ctypes.create_string_buffer(size * size * 3)
+    if not held.mp_preview_rgb(record['pattern'], record['type'], array(record['settings']), array(record['color1']), array(record['color2']),
+                               record['alpha1'], record['alpha2'], record['output'], array(record['rows']), record['extent'],
+                               record['depth'], size, out):
+        return None
+    return out.raw
+
+
+def live(graph, identity, framed, png):
+    """A Modo procedural node's picture drawn at once, while a value is dragged (the user, 2026-12-03: "graph editor
+    procedurals to update in realtime on drag"), saved at png; False where it cannot be (MoonRay's render shows it)."""
+    pixels = live_picture(live_record(graph, identity, framed))
+    if pixels is None:
+        return False
+    image = QtGui.QImage(pixels, SIZE, SIZE, SIZE * 3, QtGui.QImage.Format_RGB888)
+    staged = Path(png).with_name(Path(png).stem + '.tmp.png')
+    if not image.save(str(staged), 'PNG'):
+        return False
+    staged.replace(png)
+    return True
 
 
 class Signals(QtCore.QObject):
@@ -349,7 +427,37 @@ class Previews(QtCore.QObject):
 
     def schedule(self):
         if self.enabled():
+            self.live_now()
             self.timer.start()
+
+    def live_now(self):
+        """Each Modo procedural node's picture drawn at once from its values (live), so it follows a value as it is
+        dragged; MoonRay's render of it comes once the edits pause (refresh), as for every other node."""
+        if not isValid(self.editor) or not self.enabled() or library() is None:
+            return
+        try:
+            graph = nodes.effective(self.editor.graph)
+        except Exception:
+            return
+        self.live_count = getattr(self, 'live_count', 0) + 1
+        for identity, item in list(self.editor.items.items()):
+            if not getattr(item, 'previewed', False):
+                continue
+            try:
+                framed = frame(self.editor.graph, graph, identity)
+                # A new file each time: Qt keeps a picture by its file's name and time, which a drag outpaces.
+                named = ''.join(c for c in identity if c.isalnum() or c == '_')
+                png = graph_bake.folder() / ('live_%s_%d.png' % (named, self.live_count))
+                if live(graph, identity, framed, png):
+                    item.show_preview(str(png))
+                    for old in graph_bake.folder().glob('live_%s_*.png' % named):
+                        if old != png:
+                            try:
+                                old.unlink()
+                            except OSError:
+                                pass
+            except Exception:
+                continue
 
     def refresh(self):
         if not isValid(self.editor) or not self.enabled():

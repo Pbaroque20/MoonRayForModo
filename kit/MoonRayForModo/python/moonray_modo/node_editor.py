@@ -916,6 +916,9 @@ class Editor(QtWidgets.QDialog):
                         break
                 del blocker
             self.edges()
+            # The nodes' pictures follow the value: a Modo procedural's at once, as it is dragged (node_previews.live),
+            # MoonRay's render of each once the edits pause.
+            self.previews.schedule()
         except (ValueError,TypeError,KeyError,IndexError) as exc:
             self.graph=before;self.info.setText(str(exc))
 
