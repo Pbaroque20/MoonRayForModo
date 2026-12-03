@@ -45,7 +45,7 @@ This page records what each run found and what was done about it, newest run fir
 | interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
 | materials | 215 | 2026-12-02 | 4 failures (was 9) | Round 53: converted materials match the Shader Tree's in MoonRay and XPU2 (d4748fb0, after Modo's own render of the roughness series sided with the Shader Tree's); left: MoonLightIPR rough specular 1.42x MoonRay (nearer Modo) and its converted roughness map |
 | render_settings | 12 | 2026-12-01 | 8 failures | Round 18: Camera Background in MoonRay (override); open: MoonLightIPR glass tile at depth 0, XPU2 noise at mirror depth 8 and texture blur 0.2 |
-| source_overrides | 23 | 2026-12-01 | 2 failures | Only 8-bit textures (MoonRay's 2.2 power, 1.5%: the cell now allows 3%) |
+| source_overrides | 23 | 2026-12-03 | SHIPPABLE (0 failures) | Round 62: 8-bit textures follow the sRGB curve (Source Override, 20172887) |
 | lights | 91 | 2026-12-02 | SHIPPABLE (0 failures; was 51 on 11-30) | [Round 50](#lights-round-50-shippable-0-failures-was-51-on-2026-11-30): MoonLightIPR's Modo Mesh Light at full strength, a link to the environment names a MoonRay EnvLight, Rect Spread in MoonLightIPR |
 | outputs | — | 2026-12-02 | SHIPPABLE (0 failures; was 11) | Round 41, fresh renders: the Wireframe through Dissolve (Source Override, d7186f49) stays 0 to 1 in MoonRay and XPU2; MoonLightIPR reads the new scene form |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
