@@ -780,6 +780,33 @@ def graph_value(value, name, source):
     return procedural_value(value, name, source)
 
 
+# Settings Modo's form has that Modo itself does not follow, as the kit draws them (procedurals.enhance, modo_process).
+GRAPH_EXPECTED = {('val.Panels_Plates.RJJ', 'Distrib'): "Modo draws each plate whole: its pictures show no plate greyer",
+                  ('process', 'bias'): 'open: Modo\'s Process Bias is not followed yet (procedurals.modo_process)',
+                  ('process', 'gain'): 'open: Modo\'s Process Gain is not followed yet (procedurals.modo_process)'}
+
+
+def switch_on(kind, source, name, defaults):
+    """The settings that let a procedural node's setting count (procedural_switches.NEEDS): {switch: value}, or {}."""
+    from moonray_modo import procedural_switches, nodes
+    need = procedural_switches.NEEDS.get(source, {}).get(name)
+    if not need:
+        return {}
+    switch, _, switch_default = need
+    spec = nodes.specs(kind).get(switch)
+    if spec is None:
+        return {}
+    if switch in procedural_switches.TOGGLES:
+        return {switch: 1.0 if spec['type'] == 'Float' else 1}
+    if isinstance(switch_default, str) and switch_default.startswith('='):
+        wanted = switch_default[1:].split('|')[0]
+        enum = spec.get('enum') or {}
+        return {switch: enum[wanted]} if wanted in enum else {}
+    # Counted once other than Modo's default (Magnitude above 0, Octaves above 1): one more than it.
+    above = (float(switch_default) if isinstance(switch_default, (int, float)) else 0.0) + 1.0
+    return {switch: above if spec['type'] == 'Float' else int(above)}
+
+
 def moonshine_procedurals_group():
     """Modo's procedurals as MoonShine graph nodes (procedural_nodes; needs no Modo, but a runtime with
     ModoProceduralMap): each node kind wired into a DwaBaseMaterial's Albedo, each of its settings changed from its
@@ -819,10 +846,21 @@ def moonshine_procedurals_group():
                 rows.append(row)
                 continue
             row.update(default=before, tried=value)
+            if (source, name) in GRAPH_EXPECTED:
+                row['result'] = 'not traced (%s)' % GRAPH_EXPECTED[(source, name)]
+                rows.append(row)
+                continue
             try:
-                changed = graph(kind, dict(defaults, **{name: value}))
+                # A setting Modo follows only once another is set (procedural_switches: Distrib with Regions on, Octaves
+                # with Fractalize...) is traced with that one set, against the node with it set alone.
+                switched = switch_on(kind, source, name, defaults)
+                start = base
+                if switched:
+                    row['with'] = switched
+                    start = engines(graph_scene(graph(kind, dict(defaults, **switched)), values), values)
+                changed = graph(kind, dict(defaults, **switched, **{name: value}))
                 nodes.validate(changed)
-                row.update(judge_routes(base, engines(graph_scene(changed, values), values), names))
+                row.update(judge_routes(start, engines(graph_scene(changed, values), values), names))
             except Exception as e:
                 row['result'] = 'error: %s' % e
             rows.append(row)
