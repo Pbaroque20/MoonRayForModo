@@ -359,7 +359,8 @@ class AssignMaterial(lxu.command.BasicCommand):
         from moonray_modo.material_editor import choose
         chosen=choose(target(),names_in_use())
         if chosen is not False:
-            assign(chosen['shader'],name=chosen['name'],color=chosen['color'],smoothing=chosen['smoothing'],angle=chosen['angle'])
+            assign(chosen['shader'],name=chosen['name'],color=chosen['color'],smoothing=chosen['smoothing'],angle=chosen['angle'],
+                   replace=chosen.get('replace',False))
 
 
 def material_option(key):
