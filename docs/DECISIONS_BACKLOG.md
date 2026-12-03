@@ -6,6 +6,20 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 
 ## Open
 
+### 6. MoonRay's tiny sun shows through glass far brighter than it should (2026-12-02)
+In the render settings sweep's glass cell (environment off), MoonRay and XPU2 show a bright spot near the middle of the
+glass ball; MoonLightIPR does not. It is the Directional Light (0.01 degrees across) seen along a path that bounces
+inside the ball (it goes when Mirror / Refraction is 3, and with the light off). MoonRay tests whether a ray meets the
+sun's disc by comparing a cosine against the cosine of the disc's half-angle, which for 0.01 degrees is exactly 1 in
+floating point (MoonRay's own comment in DistantLight.cc admits the accuracy loss): the disc is treated as several times
+wider than it is, at the brightness of the true disc, so the spot carries some 20 times the light it should. XPU2 copies
+MoonRay. MoonLightIPR finds no light on that path even with a 2 degree sun (an exact disc test changed nothing, and was
+taken back out). The three remaining render settings failures (glass frames 74 and 75, Mirror depth 8) are this spot.
+- **Option A (recommended):** accept it: a judge note that a sun under about 0.1 degrees seen through glass is MoonRay's
+  artifact, and the sweep's sun made 0.5 degrees so the glass cell tests glass.
+- **Option B:** a Source Override that tests the disc exactly in MoonRay and XPU2 (the spot then nearly vanishes there too).
+- **Option C:** follow MoonRay's widened disc in MoonLightIPR (still leaves the multi-bounce path to find).
+
 ### 5. Rhea's learning on a background thread? (2026-12-01)
 You asked the 0.6 notes to say Rhea's learning was sent to a background thread. In the code on MoonLightIPR, Rhea's
 learning was taken off XPU2's render path (9f71020d): after a release it learns once, when the frame ends or is
