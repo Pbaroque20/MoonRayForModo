@@ -98,7 +98,12 @@ const unsigned LAYER_IMAGE = 1, LAYER_INVERT = 2, LAYER_FLIP_RED = 4, LAYER_FLIP
                LAYER_SOLID = 1 << 23,
                // An image whose coordinates are turned before they are scaled (MoonRay's ImageMap rotation_angle):
                // settings[0] and [1] the angle's cosine and sine.
-               LAYER_ROTATED = 1 << 24;
+               LAYER_ROTATED = 1 << 24,
+               // An image laid on by Modo's Triplanar (ModoProjectionMap projection 6): the point and its shading normal
+               // into the locator's space by the row's rows, three planar lookups, X (z, y), Y (x, z), Z (x, y), weighted
+               // by max(|n_i| - 0.5, 0) ^ (1 + 25 x settings[3], its Blending Hardness); settings[4..9] the layer's
+               // UV transform, u from (u, v, 1) then v.
+               LAYER_TRIPLANAR = 1 << 25;
 // A LAYER_RAMP row's uvSlot for a gradient looked up by the surface's curvature (Modo's Curvature texture), settings[0]
 // the scale: 0.5 flat, more where the surface bulges, less where it hollows.
 const unsigned RAMP_CURVATURE = 255;

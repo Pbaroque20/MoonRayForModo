@@ -192,12 +192,40 @@ def prepared_layer(layer):
     return layer,solid
 
 
+def triplanar_over(layer,effect,solid,current,node,rgb,material,glass,absorption):
+    """A layer laid on by Triplanar (Modo's, measured on its renders: tools/fit_surface_triplanar.py): the layer drawn
+    three times, once on each plane (ModoProjectionMap projection 6, its plane's coordinates), and the three added up,
+    each times its plane's weight by the surface's facing there (the same map, output 1). Its mask likewise."""
+    from .coordinates import per_point_attributes
+    planes=[dict(layer,triplanar_plane=i) for i in range(3)]
+    weights=[]
+    for plane in planes:
+        projected=per_point_attributes(dict(plane,triplanar_output=1))
+        if not projected:
+            raise ValueError('Triplanar needs the MoonRay Source Override "Texture Locator projections at each point" '
+                             'and a runtime with the kit\'s ModoProjectionMap')
+        weights.append(node('ModoProjectionMap',projected))
+    drawn=[layer_over(plane,effect,solid,current,node,rgb,material,glass,absorption) for plane in planes]
+    if any(d is None for d in drawn):
+        return None
+    def added(values):
+        total=None
+        for value,weight in zip(values,weights):
+            term=node('OpMap',{'operation':'2','op1':value,'op2':weight})
+            total=term if total is None else node('OpMap',{'operation':'0','op1':total,'op2':term})
+        return total
+    masks=[d[1] for d in drawn]
+    return (added([d[0] for d in drawn]),added(masks) if all(m is not None for m in masks) else None)+tuple(drawn[0][2:])
+
+
 def layer_over(layer,effect,solid,current,node,rgb,material=None,glass=False,absorption=False):
     """A Shader Tree layer drawn as graph.bindings draws it, before it is laid over what is beneath it: (its
     foreground, its mask or None, its blend mode), or None for a layer left out. current: each channel's value
     beneath it (bindings' own, or what a Modo Texture node is wired to); node, rgb: bindings' writers."""
     from .rdla import string, number, vector
     material=material or {}
+    if layer.get('projection')=='triplanar' and 'triplanar_plane' not in layer and solid is None:
+        return triplanar_over(layer,effect,solid,current,node,rgb,material,glass,absorption)
     if absorption and effect=='tranCol' and layer.get('absorption_distance',material.get('absorption_distance',0))<=0:return None
     if effect not in textures.EFFECTS:
         raise ValueError('Unsupported image effect: '+effect)

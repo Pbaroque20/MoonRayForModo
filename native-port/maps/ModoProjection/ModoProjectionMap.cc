@@ -1,7 +1,7 @@
 // Modo's Texture Locator projections worked out at each point of the surface (moonray_modo/coordinates.py has the same
 // arithmetic for the corners it bakes): an image laid on by Planar, Cubic, Cylindrical, Spherical or Front is read at
 // the coordinates of the very point MoonRay shades, so a curved projection no longer needs a finely cut mesh and a
-// spherical or cylindrical one has no seam to mend. Its output is (u, v, 0), for an Image Map's input texture
+// spherical or cylindrical one has no seam to mend; Triplanar gives one of its three planes, or that plane's weight. Its output is (u, v, 0), for an Image Map's input texture
 // coordinates or whatever else the kit reads a layer's coordinates with. The same in the ISPC code.
 #include "attributes.cc"
 #include "ModoProjectionMap_ispc_stubs.h"
@@ -54,10 +54,40 @@ public:
             const Vec3f p = me->mXform->transformPoint(ispc::SHADING_SPACE_RENDER, space, state, state.getP());
             const Vec4f r0 = me->get(attrRow0), r1 = me->get(attrRow1), r2 = me->get(attrRow2);
             const int axis = me->get(attrAxis);
-            const Vec3f q = byAxis(Vec3f(r0.x * p.x + r0.y * p.y + r0.z * p.z + r0.w,
-                                         r1.x * p.x + r1.y * p.y + r1.z * p.z + r1.w,
-                                         r2.x * p.x + r2.y * p.y + r2.z * p.z + r2.w), axis);
-            if (projection == 1) {
+            const Vec3f q0(r0.x * p.x + r0.y * p.y + r0.z * p.z + r0.w,
+                           r1.x * p.x + r1.y * p.y + r1.z * p.z + r1.w,
+                           r2.x * p.x + r2.y * p.y + r2.z * p.z + r2.w);
+            const Vec3f q = byAxis(q0, axis);
+            if (projection == 6) {
+                // Triplanar (Modo's, measured on its renders, tools/fit_surface_triplanar.py): three planar images,
+                // X (z, y), Y (x, z), Z (x, y), in the locator's space whatever its axis, each weighted by
+                // max(|n_i| - 0.5, 0) ^ (1 + 25 x Blending Hardness) of the shading normal there, the weights made to
+                // add to one (none over 0.5: the side it faces most). This map gives one plane's coordinates (output 0)
+                // or its weight (output 1, as a grey); the kit adds the three images up by them.
+                const int plane = me->get(attrPlane);
+                if (me->get(attrOutput) == 1) {
+                    const Vec3f ns = me->mXform->transformNormal(ispc::SHADING_SPACE_RENDER, space, state, state.getN());
+                    const Vec3f m0 = me->get(attrNormal0), m1 = me->get(attrNormal1), m2 = me->get(attrNormal2);
+                    Vec3f n(dot(m0, ns), dot(m1, ns), dot(m2, ns));
+                    const float length = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+                    if (length > 0.0f) n = n / length;
+                    const float power = 1.0f + 25.0f * std::max(0.0f, me->get(attrHardness));
+                    const float a[3] = {std::fabs(n.x), std::fabs(n.y), std::fabs(n.z)};
+                    float w[3], total = 0.0f;
+                    for (int i = 0; i < 3; ++i) total += (w[i] = std::pow(std::max(a[i] - 0.5f, 0.0f), power));
+                    if (!(total > 0.0f)) {
+                        const int dominant = a[1] > a[0] ? (a[2] > a[1] ? 2 : 1) : (a[2] > a[0] ? 2 : 0);
+                        for (int i = 0; i < 3; ++i) w[i] = i == dominant ? 1.0f : 0.0f;
+                        total = 1.0f;
+                    }
+                    const float share = plane >= 0 && plane < 3 ? w[plane] / total : 0.0f;
+                    *out = Color(share, share, share);
+                    return;
+                }
+                if (plane == 0) { u = q0.z + 0.5f; v = q0.y + 0.5f; }
+                else if (plane == 1) { u = q0.x + 0.5f; v = q0.z + 0.5f; }
+                else { u = q0.x + 0.5f; v = q0.y + 0.5f; }
+            } else if (projection == 1) {
                 u = q.x + 0.5f; v = q.y + 0.5f;
             } else if (projection == 2) {
                 u = 0.5f + std::atan2(q.x, q.z) / (2.0f * sPi); v = q.y + 0.5f;

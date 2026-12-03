@@ -6,7 +6,7 @@
       "name": "projection",
       "type": "Int",
       "default": "1",
-      "comment": "Modo's Texture Locator projection, worked out at each point: 1 planar, 2 cylindrical, 3 spherical, 4 cubic, 5 front"
+      "comment": "Modo's Texture Locator projection, worked out at each point: 1 planar, 2 cylindrical, 3 spherical, 4 cubic, 5 front, 6 triplanar (one plane, or its weight)"
     },
     "attrAxis": {
       "name": "axis",
@@ -43,6 +43,9 @@
       "default": "Vec3f(0.0f, 0.0f, 1.0f)",
       "comment": "Front: the film offsets in millimetres, and the orthographic width"
     },
+    "attrPlane": { "name": "plane", "type": "Int", "default": "2", "comment": "Triplanar: which plane, 0 X (z, y), 1 Y (x, z), 2 Z (x, y)" },
+    "attrOutput": { "name": "output", "type": "Int", "default": "0", "comment": "Triplanar: 0 the plane's coordinates, 1 its weight (a grey)" },
+    "attrHardness": { "name": "hardness", "type": "Float", "default": "0.0f", "comment": "Triplanar: Blending Hardness (the weights' power, 1 + 25 x it)" },
     "attrBakedName": {
       "name": "baked_name",
       "type": "String",

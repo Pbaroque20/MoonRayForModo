@@ -335,9 +335,13 @@ def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, mat
                     if said and said not in warnings:warnings.append(said)
                 if (layer.type in ENHANCE or layer.type in SOLID_ONLY) and not solid_map:
                     raise ValueError(('Gabor and Poisson noise are' if layer.type in SOLID_ONLY else 'Enhance: Modo textures are')+' drawn with a Solid projection')
-                if projection not in ('uv','planar','spherical','cylindrical','cubic','front'):
+                if projection not in ('uv','planar','spherical','cylindrical','cubic','front','triplanar'):
                     raise ValueError('unsupported projection '+projection)
                 node['projection'] = projection
+                if projection=='triplanar':
+                    # Three planar images blended by the surface's facing (ModoProjectionMap projection 6), as Modo's
+                    # renders have it; its Blending Hardness sharpens the blend.
+                    node['triplanar_hardness'] = float(channel(locator,'triplanarBlending',0) or 0)
                 node['uv_map'] = channel(locator,'uvMap','') if projection=='uv' else ''
                 if projection=='uv' and not node['uv_map']:
                     raise ValueError('choose a named UV map')
