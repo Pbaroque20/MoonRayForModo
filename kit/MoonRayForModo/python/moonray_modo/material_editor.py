@@ -29,8 +29,8 @@ def choose(target='',taken=()):
     dialog=QtWidgets.QDialog();dialog.setWindowTitle('Assign MoonRay Material')
     form=QtWidgets.QFormLayout(dialog)
     from .materials import serial_name
-    # A material's default name is its kind, numbered: DwaBaseMaterial (1), (2)...; a name typed that is taken goes on
-    # as Brick (2), Brick (3)...
+    # A material's group is named after its kind (DwaBaseMaterial), numbered only once that is taken: DwaBaseMaterial (2),
+    # Brick (2)... (the user, 2026-12-03).
     def unused(wanted,numbered=False):
         return serial_name(wanted,taken,numbered)
     # What the dialog starts with is set on the MoonRay page of Modo's Preferences.
@@ -42,7 +42,7 @@ def choose(target='',taken=()):
     names_list=QtWidgets.QComboBox();names_list.setEditable(True);names_list.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
     names_list.addItems(sorted((n for n in taken if n),key=str.casefold))
     names_list.setToolTip('A new name, or one the scene already has: you are asked before a material of that name is overridden.')
-    name=names_list.lineEdit();name.setText(unused(first,True));name.selectAll()
+    name=names_list.lineEdit();name.setText(unused(first));name.selectAll()
     # The name follows the kind until the user types or picks one of their own.
     own=[False]
     name.textEdited.connect(lambda text:own.__setitem__(0,True))
@@ -56,7 +56,7 @@ def choose(target='',taken=()):
         if colour.isValid():picked[0]=colour;show()
     swatch.clicked.connect(pick);show()
     def kind_changed(text):
-        if not own[0]:name.setText(unused(text,True))
+        if not own[0]:name.setText(unused(text))
         has=colour_attribute(text) is not None
         swatch.setEnabled(has);swatch.setToolTip('' if has else 'This kind of material has no single colour to set here.')
     kind.currentTextChanged.connect(kind_changed)
@@ -79,7 +79,7 @@ def choose(target='',taken=()):
         # A name already in use: the user chooses. Replace puts this material in place of that one, on its polygons and
         # meshes and on these; or it takes the next free name of that series (Brick, Brick (2), Brick (3)...); or Cancel
         # goes back to the dialog.
-        wanted=name.text().strip() or unused(kind.currentText(),True)
+        wanted=name.text().strip() or unused(kind.currentText())
         replace=False
         if wanted in taken:
             free=unused(wanted)
@@ -103,7 +103,7 @@ def choose(target='',taken=()):
     name.setFocus()
     if dialog.exec_()!=QtWidgets.QDialog.Accepted:return False
     shader=kind.currentText()
-    return {'shader':shader,'name':chosen[0] or unused(shader,True),'replace':chosen[1],
+    return {'shader':shader,'name':chosen[0] or unused(shader),'replace':chosen[1],
             'color':[linear(picked[0].redF()),linear(picked[0].greenF()),linear(picked[0].blueF())] if colour_attribute(shader) else None,
             'smoothing':(smoothing.isChecked() if follow.isChecked() else None),'angle':angle.value()}
 

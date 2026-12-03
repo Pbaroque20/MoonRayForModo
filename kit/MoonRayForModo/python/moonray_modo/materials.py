@@ -166,8 +166,9 @@ def assign(shader=None, kind='advancedMaterial', name=None, color=None, smoothin
         if missed:
             with mesh.geometry as geometry:
                 for index in missed:geometry.polygons[index].materialTag=tag
-    # Named for what it is; the mask above it already says MoonShine.
-    material.name=shader
+    # Named for what it is; the mask above it already says MoonShine. One made by name (M: Assign MoonRay Material) is
+    # dwa_material in its group, whatever its kind (the user, 2026-12-03); the group carries the name.
+    material.name='dwa_material' if name else shader
     if name and existing is None:mask.name=tag
     scene.select(material)
     return material

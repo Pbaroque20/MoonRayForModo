@@ -2431,7 +2431,20 @@ MP_HEAVY MP_Rgb mp_modo_process(float r, float g, float b, MP_Settings s) {
     if (high <= 0.0f) return mp_rgb(r, g, b);
     float sat = (high - low) / high;
     float h = mp_hue(r, g, b) * (1.0f + s.v[0]) + s.v[3] * 0.15915494f;
-    return mp_from_hsv(mp_fract(h), mp_clamp01(sat * (1.0f + s.v[1])), MP_MAX(0.0f, high * (1.0f + s.v[2])));
+    MP_Rgb out = mp_from_hsv(mp_fract(h), mp_clamp01(sat * (1.0f + s.v[1])), MP_MAX(0.0f, high * (1.0f + s.v[2])));
+    // Its Bias (v[22]) and Gain (v[23]), as Modo works them out (its renders of a Process over greys and colours,
+    // 2026-12-02, tools/probe_cl_rjj_reference.py proc_process: within 0.002): the colour taken as a direction, each
+    // channel over the colour's length put through Schlick's bias and then gain, and the length put back. A grey is
+    // scaled as a whole (by bias(1/sqrt 3)), a colour's weaker channels more than its strongest.
+    if (s.v[22] != 0.5f || s.v[23] != 0.5f) {
+        float length = MP_SQRT(out.r * out.r + out.g * out.g + out.b * out.b);
+        if (length > 0.0f) {
+            out.r = length * mp_gain(mp_bias(out.r / length, s.v[22]), s.v[23]);
+            out.g = length * mp_gain(mp_bias(out.g / length, s.v[22]), s.v[23]);
+            out.b = length * mp_gain(mp_bias(out.b / length, s.v[22]), s.v[23]);
+        }
+    }
+    return out;
 }
 
 // A process: a colour made from the colour beneath it: Enhance: Modo's RegionalHSV (400), Modo's Process (401).

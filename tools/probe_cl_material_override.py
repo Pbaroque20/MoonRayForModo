@@ -36,14 +36,15 @@ try:
     layer = scene.selected[0]
     lx.eval('texture.parent {%s} %d item:{%s}' % (group.id, len(group.children()), layer.id))
     report['before'] = {'groups': [g.name for g in scene.items('mask')], 'children': [c.type for c in group.children()],
-                        'shader': properties.read(made).get('native_shader')}
+                        'shader': properties.read(made).get('native_shader'), 'item name': made.name}
     scene.select(second)
     again = materials.assign('DwaMetalMaterial', name='Brick', replace=True)
     tags = {mesh.name: sorted({p.materialTag for p in mesh.geometry.polygons}) for mesh in (first, second)}
     report['after'] = {'groups': [g.name for g in scene.items('mask')], 'same group': again.parent.id == group.id,
                        'children': [c.type for c in again.parent.children()],
                        'shader': properties.read(again).get('native_shader'), 'tags': tags,
-                       'materials in group': sum(1 for c in again.parent.children() if c.type == 'advancedMaterial')}
+                       'materials in group': sum(1 for c in again.parent.children() if c.type == 'advancedMaterial'),
+                       'item name': again.name, 'group name': again.parent.name}
 except Exception:
     report['error'] = traceback.format_exc()
 out.write_text(json.dumps(report, indent=1, default=str))

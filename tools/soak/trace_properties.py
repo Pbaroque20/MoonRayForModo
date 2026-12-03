@@ -781,9 +781,7 @@ def graph_value(value, name, source):
 
 
 # Settings Modo's form has that Modo itself does not follow, as the kit draws them (procedurals.enhance, modo_process).
-GRAPH_EXPECTED = {('val.Panels_Plates.RJJ', 'Distrib'): "Modo draws each plate whole: its pictures show no plate greyer",
-                  ('process', 'bias'): 'open: Modo\'s Process Bias is not followed yet (procedurals.modo_process)',
-                  ('process', 'gain'): 'open: Modo\'s Process Gain is not followed yet (procedurals.modo_process)'}
+GRAPH_EXPECTED = {('val.Panels_Plates.RJJ', 'Distrib'): "Modo draws each plate whole: its pictures show no plate greyer"}
 
 
 def switch_on(kind, source, name, defaults):
