@@ -49,7 +49,7 @@ This page records what each run found and what was done about it, newest run fir
 | lights | 91 | 2026-12-02 | SHIPPABLE (0 failures; was 51 on 11-30) | [Round 50](#lights-round-50-shippable-0-failures-was-51-on-2026-11-30): MoonLightIPR's Modo Mesh Light at full strength, a link to the environment names a MoonRay EnvLight, Rect Spread in MoonLightIPR |
 | outputs | — | 2026-12-02 | SHIPPABLE (0 failures; was 11) | Round 41, fresh renders: the Wireframe through Dissolve (Source Override, d7186f49) stays 0 to 1 in MoonRay and XPU2; MoonLightIPR reads the new scene form |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
-| processing | 142 | 2026-12-02 | 21 failures against Modo's own render (was 501) | Round 49: EasyGrad, RegionalHSV, Wireframe and Vertex Map pass in every engine; left: EasyGrad cusps out of order (fixed, b01baf54) and Process Bias/Gain (open). [Details](#processing-round-46-judged-2026-12-02-against-modos-own-render-501-failures) |
+| processing | 142 | 2026-12-03 | SHIPPABLE (0 failures against Modo's own render; was 501) | Round 61: EasyGrad gives the first colour under Cusp 1 before any span, as Modo; Process Bias and Gain followed (round 60). [Details](#processing-round-46-judged-2026-12-02-against-modos-own-render-501-failures) |
 
 The counts are each suite's latest judging.
 

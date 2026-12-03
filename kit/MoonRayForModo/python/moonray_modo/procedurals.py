@@ -716,8 +716,11 @@ def easygrad(layer, channel, color, is_color, effect):
 
 def easygrad_at(stops, v):
     """EasyGrad's colour and alpha at v as Modo works it out (its render, 2026-12-02): its cusps in their own order, not
-    sorted; the first two neighbours whose span holds v blend it, a pair running backwards holding nothing; below the
-    first cusp the first colour, past every span the last."""
+    sorted; below the first cusp the first colour, whatever spans of later cusps lie there (Cusp 1 moved to 0.5: Modo
+    drew black under 0.5 where the spans of Cusps 2 to 4 would have given cyan, its render of 2026-12-02); else the first
+    two neighbours whose span holds v blend it, a pair running backwards holding nothing; past every span the last."""
+    if v < stops[0][0]:
+        return list(stops[0][1]), stops[0][2]
     for (a, ca, aa), (b, cb, ab) in zip(stops, stops[1:]):
         if a <= v <= b and b > a:
             t = (v - a) / (b - a)

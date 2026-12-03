@@ -42,6 +42,8 @@ class Cusps(unittest.TestCase):
         moved = list(DEFAULT); moved[0] = 0.5   # Cusp1 (black) to 0.5: Modo gave the dark grey black, the light as before
         self.close(P.easygrad_at(stops(moved), 0.045)[0], [0, 0, 0])
         self.close(P.easygrad_at(stops(moved), 0.577)[0], [0.847, 0.153, 0.153])
+        # Under Cusp1, where later cusps' spans lie (Cusps 3-4 at 0.3-0.45): still the first colour, as Modo drew it.
+        self.close(P.easygrad_at(stops(moved), 0.4)[0], [0, 0, 0])
 
     def test_the_ramp_draws_the_same(self):
         moved = list(DEFAULT); moved[4] = 0.3
