@@ -34,11 +34,13 @@
 - **The Camera Background shows in MoonRay** (Render Settings > Camera Background, a colour or an image). MoonRay rendered it black where XPU2 and MoonLightIPR showed it. A Source Override, on by default.
 - **Cookie filters and IES lights** no longer turn the lit area black in MoonRay's vector and XPU modes. A Source Override, on by default.
 - **Thin glass shadows** work on Shader Tree materials too.
+- **Texture Locator projections** (Planar, Cubic, Cylindrical, Spherical and Front) are worked out at each point in MoonRay and XPU2: no seam on a spherical or cylindrical one, and a curved projection is true on a coarse mesh. A Source Override, on by default.
 - **Motion blur renders with fur**, and each frame of an animation has its own noise.
 
 ## XPU2 Rhea
 
 - **Rhea's learning is off XPU2's render path.** While you drag, Rhea keeps its smooth vector view; when you let go, XPU2's picture fades in over it. Rhea used to learn from XPU2 between XPU2's passes, holding XPU2 up; it now learns once, when the frame ends or is stopped. It also stops reshaping its picture once XPU2's covers the view, and draws its own picture only while it is on screen. Drags are unchanged.
+- **Textures in Rhea's vector view** are drawn as flat, posterized colour areas with crisp edges between them.
 
 ## XPU2
 
@@ -54,6 +56,7 @@
 - **Glass at Total bounces 0** is dark, as in MoonRay and XPU2.
 - **Texture Manager**: each texture's realtime size (Default, Fit to preview, 2048, 4096, Full) past the scene's 1024 cap, and **On demand** sizes.
 - **Specular Amount layers** are followed.
+- A **USD Preview Surface in the specular workflow** reflects its Specular Color, as in MoonRay: white is a full mirror-like reflection, 4% the usual glossy look, colours in between tint the reflection.
 
 ## Materials, lights and the rest
 

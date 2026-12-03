@@ -392,6 +392,24 @@ three engines in round 47.
 - **Organic Blister, open:** Modo's wall picture is a dark smooth slope (mean 0.05); the kit's is bright bubbles. Also
   needs wider pictures.
 
+### Render settings, judged again 2026-12-02 evening (3 failures; was 9)
+
+- **The depth settings in MoonLightIPR and Blackman-Harris in XPU2** were called redundant because MoonRay "answered"
+  them where these engines did not. MoonRay's answer was mostly its own frame-to-frame noise (a new seed each frame;
+  Total bounces 2 changed no cell in any engine), while MoonLightIPR's cells moved as MoonRay's did. The judge now
+  takes each engine's change net of its noise (2b37d3be).
+- **The three left are one finding:** the glass ball with the environment off. MoonRay and XPU2 show a bright spot
+  in it; MoonLightIPR does not. It is the 0.01 degree Directional Light seen along a path that bounces inside the
+  ball. MoonRay's test of a ray against so small a disc rounds to exactly 1, so the disc counts as several times wider
+  at the brightness of the true one, about 20 times the light it should carry. Decision needed: docs/DECISIONS_BACKLOG.md
+  item 6.
+
+![The glass cell, environment on (top) and off (bottom): MoonRay, XPU2, MoonLightIPR](images/parameter-soak/render-settings-sun-glass.jpg)
+
+Still open: **rough glass over a checker** (interactions) in MoonLightIPR. At Total bounces 2 the checker under a rough
+slab is 0.13 where MoonRay's is 0.23. The smooth slab matches. MoonRay's value does not change with Total, so its light
+there is not a further bounce; how it reaches that shadowed checker is being traced.
+
 ### Lights, round 50: SHIPPABLE (0 failures; was 51 on 2026-11-30)
 
 Captured again and judged with round 49's engines. The last three are fixed:
