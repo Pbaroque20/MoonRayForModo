@@ -68,11 +68,29 @@ def choose(target='',taken=()):
     form.addRow('Name',name);form.addRow('Type',kind);form.addRow('Color',swatch)
     form.addRow(follow);form.addRow(smoothing);form.addRow('Smoothing angle',angle)
     buttons=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel)
-    buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);form.addRow(buttons)
+    chosen=[None]
+    def accept():
+        # A name already in use is never overwritten: the user is told, and the material takes the next free name of
+        # that series (Brick, Brick 2, Brick 3...). Cancel goes back to the dialog to choose another.
+        wanted=name.text().strip() or unused(kind.currentText())
+        if wanted in taken:
+            free=unused(wanted)
+            ask=QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning,'Material name in use',
+                                      'A material named "%s" already exists, and it will not be overwritten.\n\n'
+                                      'The new material will be named "%s".'%(wanted,free),parent=dialog)
+            create=ask.addButton('Create "%s"'%free,QtWidgets.QMessageBox.AcceptRole)
+            ask.addButton(QtWidgets.QMessageBox.Cancel)
+            ask.setDefaultButton(create)
+            ask.exec_()
+            if ask.clickedButton() is not create:
+                name.setFocus();name.selectAll();return
+            wanted=free
+        chosen[0]=wanted;dialog.accept()
+    buttons.accepted.connect(accept);buttons.rejected.connect(dialog.reject);form.addRow(buttons)
     name.setFocus()
     if dialog.exec_()!=QtWidgets.QDialog.Accepted:return False
     shader=kind.currentText()
-    return {'shader':shader,'name':name.text().strip() or unused(shader),
+    return {'shader':shader,'name':chosen[0] or unused(shader),
             'color':[linear(picked[0].redF()),linear(picked[0].greenF()),linear(picked[0].blueF())] if colour_attribute(shader) else None,
             'smoothing':(smoothing.isChecked() if follow.isChecked() else None),'angle':angle.value()}
 
