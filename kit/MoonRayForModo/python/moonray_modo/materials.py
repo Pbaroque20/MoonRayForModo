@@ -59,6 +59,20 @@ def names_in_use():
     return held
 
 
+def serial_name(wanted,taken,numbered=False):
+    """A material name not in taken, numbered in brackets: the wanted name itself where it is free (unless numbered, as a
+    default name is: DwaBaseMaterial (1)), else the next of its series (Brick (2), Brick (3)...). A name already numbered
+    so continues its own series."""
+    import re
+    wanted=str(wanted).strip()
+    found=re.match(r'^(.*\S) \((\d+)\)$',wanted)
+    base=found.group(1) if found else wanted
+    if not numbered and wanted not in taken:return wanted
+    count=1 if numbered else 2
+    while '%s (%d)'%(base,count) in taken:count+=1
+    return '%s (%d)'%(base,count)
+
+
 def material_mask(scene,name):
     """The Shader Tree group a material name belongs to: the material group tagging polygons with it, else the group so
     named; None where there is none."""
@@ -97,7 +111,7 @@ def assign(shader=None, kind='advancedMaterial', name=None, color=None, smoothin
     tag='MoonShine_'+uuid.uuid4().hex[:12]
     existing=material_mask(scene,name) if name and replace else None
     if existing is not None:
-        # Override (the user chose it, material_editor.choose): this material takes the place of the one of that name, in
+        # Replace (the user chose it, material_editor.choose): this material takes the place of the one of that name, in
         # its group and under its polygon tag, so the polygons and meshes that have it have this one; the group's other
         # layers (textures...) stay. Modo's undo brings the old one back.
         mask=existing
@@ -108,9 +122,7 @@ def assign(shader=None, kind='advancedMaterial', name=None, color=None, smoothin
     else:
         if name:
             # Called by its name, as Modo's own materials are, where no other material has taken it.
-            held=names_in_use();tag,count=name,1
-            while tag in held:
-                count+=1;tag='%s %d'%(name,count)
+            tag=serial_name(name,names_in_use())
         mask=scene.addItem('mask',name=tag if name else 'MoonShine - '+meshes[0].name+(' (%d polygons)'%sum(len(v) for v in picked.values()) if picked else ''))
         mask.setParent(scene.renderItem,above_base(scene,mask))
         mask.channel('ptyp').set('Material'); mask.channel('ptag').set(tag)
