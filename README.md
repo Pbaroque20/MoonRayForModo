@@ -67,82 +67,312 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 
 ## New in 0.5.7.1
 
-**XPU2 Rhea's vector look**: while the camera moves, each object is drawn as one smooth gradient in its own colours, highlights going toward white and far surfaces fading lighter, with or without outlines; once the camera rests it settles into Rhea's own colours over 3 seconds, and XPU2's picture comes in all at once, as soon as it covers the whole view. **Rhea learns while you drag**: the parts of the view it does not know yet are rendered briefly between drag steps, so places you drag past come back already learned. **Rhea outlines** are black at half strength and fade out with distance, and ticking them on or off shows at once. **Draft** draws its outlines finely from the first picture, with no blocky first pass. **8-bit textures** stay 8-bit, as MoonRay itself keeps them (a quarter of the memory of the float textures before; a Source Override, on by default). **XPU2 on older processors**: on a processor without FMA (Intel before 2013's Haswell, AMD before 2012's Piledriver), XPU2's processor share renders about **2.3× faster**, and its picture matches the graphics card's far more closely: one maths step it took from Windows was slow there and slightly wrong. **XPU2 Rhea** no longer flashes a coarse picture for a moment where it already knows the view. Its vector look no longer draws **white bands and steps on glossy floors** (a coffee maker's floor, a sea), which also comes out closer to XPU2's colours. **Glass renders through** where Total bounces ran out: thick or layered glass (a glass teapot, a watch crystal over its dial) is no longer black inside, with little more render time, and **thin glass lets light through to its shadow** (both Source Overrides, on by default, in all three engines). **XPU2 Rhea follows items you move** as it follows the camera. **Fewer crashes with realtime on** when converting a light, switching a Shader Tree layer's effect or changing the render camera. A **MoonRay camera's lens** channels and the Modo camera's now follow each other, and a drag looking through a MoonRay camera moves the picture as it goes, as through a Modo camera. **Lights and MoonRay items dragged** are followed as quickly as meshes, and under XPU2 RT a light dragged is seen moving, not only once it is let go. **MoonLightIPR** lights surfaces through glass as MoonRay does (a watch's dial under its crystal was up to three times darker), its **dark metals** (black anodized, gunmetal) reflect as MoonRay's, where they were up to a third darker, its **denoised picture no longer lets noise back in** where glass, caustics or small lights are still noisy, and its **Render Animation and Playblast frames save about 2.5× faster**. Realtime with motion blur no longer refuses to start after a Render Animation ("Motion blur cannot change visibility"), and a preview no longer stops with "Render unavailable: _settled() missing 1 required positional argument" (from the crash fix above). For engineers studying XPU2: **XPU2 Bench**, an app that checks XPU2 against MoonRay XPU and times them on about 200 test scenes it makes itself (`xpu2/interactive`). Install the new kit and runtime together (MoonLightIPR's scene changed), and **Compile XPU2 Shaders once more**. More in [What's new in 0.5](docs/WHATS_NEW_05.md#new-in-0571).
+Rhea's vector look while you drag, glass that renders through, and a faster XPU2 on older processors.
+
+#### XPU2 and Rhea
+- **Rhea's vector look**: while the camera moves, each object is drawn as one smooth gradient in its own colours, highlights going toward white and far surfaces fading lighter, with or without outlines. Once the camera rests it settles into Rhea's own colours over 3 seconds, and XPU2's picture comes in all at once, as soon as it covers the whole view.
+- **Rhea learns while you drag**: the parts of the view it does not know yet are rendered briefly between drag steps, so places you drag past come back already learned.
+- **Rhea outlines** are black at half strength and fade out with distance, and ticking them on or off shows at once.
+- **Rhea follows items you move** as it follows the camera, no longer flashes a coarse picture where it already knows the view, and its vector look no longer draws **white bands and steps on glossy floors** (a coffee maker's floor, a sea), which also comes out closer to XPU2's colours.
+- **Draft** draws its outlines finely from the first picture, with no blocky first pass.
+- **XPU2 on older processors**: on a processor without FMA (Intel before 2013's Haswell, AMD before 2012's Piledriver), XPU2's processor share renders about **2.3× faster**, and its picture matches the graphics card's far more closely: one maths step it took from Windows was slow there and slightly wrong.
+- For engineers studying XPU2: **XPU2 Bench**, an app that checks XPU2 against MoonRay XPU and times them on about 200 test scenes it makes itself (`xpu2/interactive`).
+
+#### Glass, textures and lights (all three engines)
+- **Glass renders through** where Total bounces ran out: thick or layered glass (a glass teapot, a watch crystal over its dial) is no longer black inside, with little more render time.
+- **Thin glass lets light through to its shadow**.
+- **8-bit textures** stay 8-bit, as MoonRay itself keeps them: a quarter of the memory of the float textures before.
+- All three are Source Overrides, on by default.
+
+#### MoonLightIPR
+- Lights surfaces through glass as MoonRay does (a watch's dial under its crystal was up to three times darker).
+- Its **dark metals** (black anodized, gunmetal) reflect as MoonRay's, where they were up to a third darker.
+- Its **denoised picture no longer lets noise back in** where glass, caustics or small lights are still noisy.
+- Its **Render Animation and Playblast frames save about 2.5× faster**.
+
+#### Cameras, lights and dragging
+- A **MoonRay camera's lens** channels and the Modo camera's now follow each other, and a drag looking through a MoonRay camera moves the picture as it goes, as through a Modo camera.
+- **Lights and MoonRay items dragged** are followed as quickly as meshes, and under XPU2 RT a light dragged is seen moving, not only once it is let go.
+
+#### Fixes
+- **Fewer crashes with realtime on** when converting a light, switching a Shader Tree layer's effect or changing the render camera.
+- Realtime with motion blur no longer refuses to start after a Render Animation ("Motion blur cannot change visibility").
+- A preview no longer stops with "Render unavailable: _settled() missing 1 required positional argument" (from the crash fix above).
+
+**Install** the new kit and runtime together (MoonLightIPR's scene changed), and **Compile XPU2 Shaders once more**. More in [What's new in 0.5](docs/WHATS_NEW_05.md#new-in-0571).
 
 ## New in 0.5.7
 
-**Shader Tree to MoonShine** now moves every texture layer into the graph, as a **Modo Texture** node with the layer's own settings, and makes plain Modo materials MoonShine materials too, so the graph editor opens on all of them; **MoonShine to Shader Tree** (MoonRay menu) puts it all back, carrying changes made in the graph onto the layers. **Photometric (IES) lights** shine with their profiles, and a light's own image colours its light. **XPU2 Rhea** keeps its light sparsely and smoothly, and is faster; XPU2's light fades in over it area by area; and **Rhea outlines** (on by default) draw black outlines over its picture. **Open MoonShine Graph Editor** opens the graph editor in a window of its own. MoonLightIPR follows Metallic Color maps; UDIM sets show as sets; a mesh with polygons of no area no longer sends XPU2 to MoonRay XPU. Install the new kit and runtime, and **Compile XPU2 Shaders once more**. More in [What's new in 0.5](docs/WHATS_NEW_05.md#new-in-057).
+Shader Tree to MoonShine and back, IES lights, and a sparser, faster Rhea.
+
+#### Materials
+- **Shader Tree to MoonShine** now moves every texture layer into the graph, as a **Modo Texture** node with the layer's own settings, and makes plain Modo materials MoonShine materials too, so the graph editor opens on all of them.
+- **MoonShine to Shader Tree** (MoonRay menu) puts it all back, carrying changes made in the graph onto the layers.
+- **Open MoonShine Graph Editor** opens the graph editor in a window of its own.
+
+#### Lights
+- **Photometric (IES) lights** shine with their profiles, and a light's own image colours its light.
+
+#### XPU2 and Rhea
+- **Rhea** keeps its light sparsely and smoothly, and is faster; XPU2's light fades in over it area by area.
+- **Rhea outlines** (on by default) draw black outlines over its picture.
+
+#### Fixes
+- MoonLightIPR follows Metallic Color maps.
+- UDIM sets show as sets.
+- A mesh with polygons of no area no longer sends XPU2 to MoonRay XPU.
+
+**Install** the new kit and runtime, and **Compile XPU2 Shaders once more**. More in [What's new in 0.5](docs/WHATS_NEW_05.md#new-in-057).
 
 ## New in 0.5.6.3
 
-**Shader Tree to MoonShine** (MoonRay menu) moves a scene's Shader Tree images into its materials' MoonShine graphs, which keep only their file paths, so Modo no longer holds the images; or opens a scene that way, so its textures never load into Modo. New graph nodes come with it: Modo Blend, Modo Procedural, projections, Vertex Map, Modo Mask, Drivers, Occlusion, Curvature and more. An HDRI faces the way Modo shows it (check HDRI Rotation in older scenes), environment images work in any projection, and spherical cameras are no longer mirrored. Displacement adapts to the camera, follows Smooth Positions and keeps hard edges sharp. Modo's Blobs and Sprites render. XPU2's shaders compile in half the memory and half the time, and its GPU renders are up to about 15% faster; Compile XPU2 Shaders.cmd compiles them with Modo closed. Install the new kit and runtime, and **Compile XPU2 Shaders once more**. More in [What's new in 0.5](docs/WHATS_NEW_05.md#new-in-0563).
+Textures out of Modo's memory, new graph nodes, and XPU2 shaders that compile in half the time.
+
+#### Materials and textures
+- **Shader Tree to MoonShine** (MoonRay menu) moves a scene's Shader Tree images into its materials' MoonShine graphs, which keep only their file paths, so Modo no longer holds the images; or opens a scene that way, so its textures never load into Modo.
+- New graph nodes come with it: Modo Blend, Modo Procedural, projections, Vertex Map, Modo Mask, Drivers, Occlusion, Curvature and more.
+
+#### Environments and cameras
+- An HDRI faces the way Modo shows it (check HDRI Rotation in older scenes).
+- Environment images work in any projection.
+- Spherical cameras are no longer mirrored.
 
 | Before | Now |
 |---|---|
 | ![A Spherical camera before: Modo's render (top) and MoonRay's (bottom), MoonRay's the mirror image](docs/images/spherical-camera-before.png) | ![A Spherical camera now: Modo's render (top) and MoonRay's (bottom), the same](docs/images/spherical-camera-after.png) |
 
+#### Geometry
+- Displacement adapts to the camera, follows Smooth Positions and keeps hard edges sharp.
+- Modo's Blobs and Sprites render.
+
+#### XPU2
+- XPU2's shaders compile in half the memory and half the time, and its GPU renders are up to about 15% faster.
+- Compile XPU2 Shaders.cmd compiles them with Modo closed.
+
+**Install** the new kit and runtime, and **Compile XPU2 Shaders once more**. More in [What's new in 0.5](docs/WHATS_NEW_05.md#new-in-0563).
+
 ## New in 0.5.6.2
 
-**Glitter in MoonLightIPR**: MoonRay's metallic flakes in the GPU preview, each flake where MoonRay puts it, staying put on meshes that bend, and kept sparkling by Keep Metallic Flakes. Fine or dense glitter no longer crashes MoonRay's Vector and XPU renders; XPU2 keeps scenes with Limit Geometry Resolution on; a shadow catcher stays one when its material is edited in realtime. Install the new kit and runtime; coming from 0.5.6.1 there is no need to compile XPU2 Shaders again. More, with pictures, in [What's new in 0.5](docs/WHATS_NEW_05.md#new-in-0562).
+Glitter in MoonLightIPR, and glitter crashes fixed.
+
+#### MoonLightIPR
+- **Glitter**: MoonRay's metallic flakes in the GPU preview, each flake where MoonRay puts it, staying put on meshes that bend, and kept sparkling by Keep Metallic Flakes.
 
   ![Glitter paint on two balls and a gold cube: MoonRay (left) and MoonLightIPR (right), the same flakes in the same places](docs/images/moonlightipr-glitter.jpg)
 
+#### Fixes
+- Fine or dense glitter no longer crashes MoonRay's Vector and XPU renders.
+- XPU2 keeps scenes with Limit Geometry Resolution on.
+- A shadow catcher stays one when its material is edited in realtime.
+
+**Install** the new kit and runtime; coming from 0.5.6.1 there is no need to compile XPU2 Shaders again. More, with pictures, in [What's new in 0.5](docs/WHATS_NEW_05.md#new-in-0562).
+
 ## New in 0.5.6.1
 
-The **Backplate**: an HDRI and the photo shot with it, in one item, the photo seen behind the scene, in reflections and through glass, on a ground that catches the scene's shadows, and in Modo's viewport. **Shadow catchers** on any mesh, in every engine, seen through glass and in reflections too; glass and cut-outs see-through in the alpha. **Keep Metallic Flakes** keeps fine metallic paint sparkling through the denoiser. The Render Settings are channels of the Render item, found and keyed in the Channels viewport. Cryptomatte ticks for XPU and XPU2, Rhea remembering what it has learned, spherical cameras, a Shader's visibility, stacked environments and front projection. MoonLightIPR's first preview after an install waits about half a minute, not one to two minutes. Install the new runtime with it, and **Compile XPU2 Shaders once more**. More, with pictures, in [What's new in 0.5](docs/WHATS_NEW_05.md#new-in-0561).
+The Backplate, shadow catchers on any mesh, and sparkling metallic paint.
+
+#### Compositing
+- The **Backplate**: an HDRI and the photo shot with it, in one item, the photo seen behind the scene, in reflections and through glass, on a ground that catches the scene's shadows, and in Modo's viewport.
+- **Shadow catchers** on any mesh, in every engine, seen through glass and in reflections too.
+- Glass and cut-outs are see-through in the alpha.
+
+#### Materials
+- **Keep Metallic Flakes** keeps fine metallic paint sparkling through the denoiser.
 
 | | |
 |---|---|
 | ![A ball over a plain ground (left, lit as any surface), the ground as a shadow catcher (middle: its colour exactly, darkened only by the shadow) and as a matte (right: the shadow alone in the alpha, laid over a checkerboard)](docs/images/shadow-catcher.png) | ![Paint, glass, thin glass, frosted glass, a half-present ball and a half-transmitting one, each laid over a checkerboard by its alpha: before (top), the glass as opaque as paint; now (bottom), see-through](docs/images/glass-alpha.png) |
 | ![Blue and gold metallic paint at 4 samples: noisy, as denoised before (smooth, like plastic), with Keep Metallic Flakes, and a 144-sample reference](docs/images/keep-metallic-flakes.jpg) | ![The Channels viewport searching "clamp": the Render item lists MoonLightIPR's and MoonRay's Sample Clamp, Clamp From Bounce and Roughness Clamp](docs/images/render-settings-channels.png) |
 
+#### Render Settings
+- The Render Settings are channels of the Render item, found and keyed in the Channels viewport.
+
+#### Also
+- Cryptomatte ticks for XPU and XPU2, Rhea remembering what it has learned, spherical cameras, a Shader's visibility, stacked environments and front projection.
+- MoonLightIPR's first preview after an install waits about half a minute, not one to two minutes.
+
+**Install** the new runtime with it, and **Compile XPU2 Shaders once more**. More, with pictures, in [What's new in 0.5](docs/WHATS_NEW_05.md#new-in-0561).
+
 ## New in 0.5.6
 
-**XPU2 Rhea**, the realtime part of MoonRay XPU2, keeps XPU2 smooth in any dense scene: a camera move starts at once from a biased render, made from the light XPU2 has already rendered on the surfaces, and becomes XPU2's unbiased render as its samples come in, without avoiding MoonRay's expensive shaders; with XPU2 RT follows drags, every step of a drag shows a picture too. XPU2 previews start sooner. Renders saved as OpenEXR with alpha have clean edges in After Effects and Nuke. MoonLightIPR shows iridescence, bends clear coats as MoonRay does, and lights its Render as realtime under a large HDRI. New: a tilt-shift camera; Links, for meshes kept in .lxo files of their own, with stand-ins from the Asset Library; and an Ocean Plane's waves, and your own sea planes', shown in the viewport. Rigged meshes no longer slow MoonRay down, Modo's own UDIM sets render, and Modo's evaluated geometry is displaced once. Install the new runtime with it, and **Compile XPU2 Shaders once more**.
+XPU2 Rhea for dense scenes, clean EXR edges, and a tilt-shift camera.
+
+#### XPU2 and Rhea
+- **XPU2 Rhea**, the realtime part of MoonRay XPU2, keeps XPU2 smooth in any dense scene: a camera move starts at once from a biased render, made from the light XPU2 has already rendered on the surfaces, and becomes XPU2's unbiased render as its samples come in, without avoiding MoonRay's expensive shaders.
+- With XPU2 RT follows drags, every step of a drag shows a picture too.
+- XPU2 previews start sooner.
+
+#### Output
+- Renders saved as OpenEXR with alpha have clean edges in After Effects and Nuke.
+
+#### MoonLightIPR
+- Shows iridescence, bends clear coats as MoonRay does, and lights its Render as realtime under a large HDRI.
+
+#### New
+- A tilt-shift camera.
+- **Links**, for meshes kept in .lxo files of their own, with stand-ins from the Asset Library.
+- An Ocean Plane's waves, and your own sea planes', shown in the viewport.
+
+#### Fixes
+- Rigged meshes no longer slow MoonRay down.
+- Modo's own UDIM sets render.
+- Modo's evaluated geometry is displaced once.
+
+**Install** the new runtime with it, and **Compile XPU2 Shaders once more**.
 
 ## New in 0.5.5.1.2
 
-Draft View draws at once and follows drags: an edit or a camera move shows in a fraction of a second, and moving an item or the camera is drawn while the mouse button is still held. Oceans no longer slow Draft down. Only the kit changed: coming from 0.5.5.1 or 0.5.5.1.1, there is no need to compile XPU2 Shaders again.
+Draft View at interactive speed.
+
+- Draft View draws at once and follows drags: an edit or a camera move shows in a fraction of a second, and moving an item or the camera is drawn while the mouse button is still held.
+- Oceans no longer slow Draft down.
+
+**Install**: only the kit changed. Coming from 0.5.5.1 or 0.5.5.1.1, there is no need to compile XPU2 Shaders again.
 
 ## New in 0.5.5.1.1
 
-Two crashes fixed: clicking a camera during a MoonLightIPR realtime preview, and quitting Modo after the asset library was opened. A soft Group Mask blends a material group into the one underneath without a white border, as in Modo, and a surface with materials stacked in the Shader Tree is no longer rendered rounded. Show Handoff Tiles shows over renders only, not over realtime. Only the kit changed: coming from 0.5.5.1, there is no need to compile XPU2 Shaders again.
+Two crashes fixed, and Shader Tree masks as in Modo.
+
+#### Fixes
+- Two crashes fixed: clicking a camera during a MoonLightIPR realtime preview, and quitting Modo after the asset library was opened.
+- A soft Group Mask blends a material group into the one underneath without a white border, as in Modo.
+- A surface with materials stacked in the Shader Tree is no longer rendered rounded.
+- Show Handoff Tiles shows over renders only, not over realtime.
+
+**Install**: only the kit changed. Coming from 0.5.5.1, there is no need to compile XPU2 Shaders again.
 
 ## New in 0.5.5.1
 
-Convert LXO to RDL turns the scene open now, or whole folders of scenes, into MoonRay scenes in the background, and Render Animation chooses its engine. Render Settings decide which buffers render, for XPU and XPU2 and for MoonLightIPR, with Alpha alone ticked in a new scene. MoonLightIPR follows drags if you like, keeps its alpha in animation frames and through depth of field, lays a MoonRay light's picture as MoonRay does, and lets a material cover the bumps below it. Procedural bumps, Shader Tree groups masked to a Group, and orthographic cameras now render as in Modo. XPU2 renders scenes with many large textures to the end, previews of any size show as they render, and Show Handoff Tiles shows where XPU2 hands work over. Install both ZIPs (or the .lpk), then Compile XPU2 Shaders again.
+Batch scene conversion, buffer choices, and more of Modo rendered as Modo does.
+
+#### Rendering and output
+- **Convert LXO to RDL** turns the scene open now, or whole folders of scenes, into MoonRay scenes in the background.
+- Render Animation chooses its engine.
+- Render Settings decide which buffers render, for XPU and XPU2 and for MoonLightIPR, with Alpha alone ticked in a new scene.
+
+#### MoonLightIPR
+- Follows drags if you like, keeps its alpha in animation frames and through depth of field, lays a MoonRay light's picture as MoonRay does, and lets a material cover the bumps below it.
+
+#### As in Modo
+- Procedural bumps, Shader Tree groups masked to a Group, and orthographic cameras now render as in Modo.
+
+#### XPU2
+- Renders scenes with many large textures to the end.
+- Previews of any size show as they render.
+- Show Handoff Tiles shows where XPU2 hands work over.
+
+**Install** both ZIPs (or the .lpk), then Compile XPU2 Shaders again.
 
 ## New in 0.5.5
 
-Heavy scenes start again in seconds, even after Modo restarts: the kit and XPU2 keep what they read in the Cache folder, and Stop keeps the renderer loaded for the next Start. A stopped XPU2 preview keeps its picture, and XPU2 renders more scenes itself: instanced seas, displaced instances that change shape, missing textures and deep EXRs, with Safe Denoising's Pause and Continue. Motion blur follows the camera you render through, in every engine. The Ocean Plane puts a sea to the horizon in one step, with cascades, a swell, glowing crests and no more black patches in MoonRay and XPU2. Procedural textures and layered skies are made far faster, MoonLightIPR shows fast-turning parts where they stand at the frame, and replicators blur along their particles. Install both ZIPs (or the .lpk), then Compile XPU2 Shaders again.
+Heavy scenes start in seconds, and the Ocean Plane.
+
+#### Speed
+- Heavy scenes start again in seconds, even after Modo restarts: the kit and XPU2 keep what they read in the Cache folder, and Stop keeps the renderer loaded for the next Start.
+- Procedural textures and layered skies are made far faster.
+
+#### XPU2
+- A stopped XPU2 preview keeps its picture.
+- XPU2 renders more scenes itself: instanced seas, displaced instances that change shape, missing textures and deep EXRs, with Safe Denoising's Pause and Continue.
+
+#### Motion blur
+- Motion blur follows the camera you render through, in every engine.
+- MoonLightIPR shows fast-turning parts where they stand at the frame.
+- Replicators blur along their particles.
+
+#### Oceans
+- The **Ocean Plane** puts a sea to the horizon in one step, with cascades, a swell, glowing crests and no more black patches in MoonRay and XPU2.
+
+**Install** both ZIPs (or the .lpk), then Compile XPU2 Shaders again.
 
 ## New in 0.5.4.3.1
 
-Rhizome exports heavy scenes in seconds rather than minutes, and its nodes render on the processor when their graphics card cannot; the installation guide sets Rhizome up with the kit on every machine or with headless nodes. Ocean's small waves look the same in MoonRay and XPU2 as in MoonLightIPR, oceans work in realtime and in instanced seas again, and the graph editor has its own colour picker and keeps a connected input's connection when its number is edited. Install both ZIPs (or the .lpk); the XPU2 shaders need no new compile.
+Faster Rhizome exports, oceans that match, and a colour picker in the graph editor.
 
-![The graph editor's colour picker](docs/images/colour-picker.webp)
+#### Rhizome
+- Exports heavy scenes in seconds rather than minutes, and its nodes render on the processor when their graphics card cannot.
+- The installation guide sets Rhizome up with the kit on every machine or with headless nodes.
 
+#### Oceans
+- Ocean's small waves look the same in MoonRay and XPU2 as in MoonLightIPR.
+- Oceans work in realtime and in instanced seas again.
+
+#### Graph editor
+- Has its own colour picker, and keeps a connected input's connection when its number is edited.
+
+  ![The graph editor's colour picker](docs/images/colour-picker.webp)
+
+**Install** both ZIPs (or the .lpk); the XPU2 shaders need no new compile.
 
 ## New in 0.5.4.3
 
-Ocean and Ocean Foam nodes in the MoonShine graph (Tessendorf's FFT waves, the same sea in MoonRay, XPU2 and MoonLightIPR, with an "Ocean at sunset" demo in the asset library); the graph editor docked in a Modo viewport; Solo in the preview; Cryptomatte kept exact beside a lossy EXR; denoised fur keeps a share of its detail. XPU2's light path AOVs match on either device, and cards older than an RTX 20 series are left to the processor, Rhizome nodes too. Install both ZIPs (or the .lpk) and run Compile XPU2 Shaders again.
+Oceans in the MoonShine graph, and the graph editor in a viewport.
 
-![An ocean in the MoonShine graph, rendered by XPU2](docs/images/ocean-graph.webp)
+#### Oceans
+- **Ocean and Ocean Foam** nodes in the MoonShine graph: Tessendorf's FFT waves, the same sea in MoonRay, XPU2 and MoonLightIPR, with an "Ocean at sunset" demo in the asset library.
 
+  ![An ocean in the MoonShine graph, rendered by XPU2](docs/images/ocean-graph.webp)
+
+#### Workflow
+- The graph editor docked in a Modo viewport.
+- Solo in the preview.
+
+#### Output
+- Cryptomatte kept exact beside a lossy EXR.
+- Denoised fur keeps a share of its detail.
+
+#### XPU2
+- XPU2's light path AOVs match on either device.
+- Cards older than an RTX 20 series are left to the processor, Rhizome nodes too.
+
+**Install** both ZIPs (or the .lpk) and run Compile XPU2 Shaders again.
 
 ## New in 0.5.4.2
 
-A hotfix for Render Settings > Camera Background with MoonRay's EnvLight: Black, Solid color and Image now hide an EnvLight from the camera too, which still lights the scene, and stay behind an EnvLight that replaces Modo's environments, where the background came out black. Kit only: 0.5.4.1 users can unpack just the kit ZIP.
+A hotfix for Render Settings > Camera Background with MoonRay's EnvLight.
+
+- Black, Solid color and Image now hide an EnvLight from the camera too, which still lights the scene.
+- They stay behind an EnvLight that replaces Modo's environments, where the background came out black.
+
+**Install**: kit only. 0.5.4.1 users can unpack just the kit ZIP.
 
 ## New in 0.5.4.1
 
-A hotfix for MoonLightIPR and realtime. MoonLightIPR follows an environment's visibility switches (Visible to Camera, Indirect, Reflection and Refraction Rays) and a MoonRay light's diffuse, glossy and mirror visibility, and renders solid colour backgrounds, whose scene failed to load. Realtime shows the buffer you look at, not only the beauty, and closing a scene switches RT off. It uses 0.5.4's runtime with MoonLightIPR's engine updated: install both ZIPs (or the .lpk); the XPU2 shaders need no new compile.
+A hotfix for MoonLightIPR and realtime.
+
+#### MoonLightIPR
+- Follows an environment's visibility switches (Visible to Camera, Indirect, Reflection and Refraction Rays) and a MoonRay light's diffuse, glossy and mirror visibility.
+- Renders solid colour backgrounds, whose scene failed to load.
+
+#### Realtime
+- Shows the buffer you look at, not only the beauty.
+- Closing a scene switches RT off.
+
+**Install**: it uses 0.5.4's runtime with MoonLightIPR's engine updated. Install both ZIPs (or the .lpk); the XPU2 shaders need no new compile.
 
 ## New in 0.5.4
 
-Rendering across machines, and Modo's Processing textures. **Rhizome** renders a frame or a range with XPU2 on every machine running a Rhizome node, with no render server (MoonRay > Rhizome: Decentralized Rendering; Windows only). Modo's **Processing textures** render in MoonRay, XPU2 and MoonLightIPR: the Gradient's inputs, Occlusion, Variation, Tension and Process. **MoonLightIPR** gathers AOVs for motion graphics (light passes, a shadow matte, motion vectors) and exports them, has its own firefly clamps and Roughness Clamp, and renders with the Render button. Scenes render **headless**, with MoonRay or XPU2, from the command line. 16K textures stay on XPU2, Render missing frames continues a sequence, and Convert to MoonRay Rect Light turns an area light into MoonRay's own. It comes with a new runtime: install it, and **Compile XPU2 Shaders once more**. The full list is in [What's new in 0.5](docs/WHATS_NEW_05.md).
+Rendering across machines, and Modo's Processing textures.
 
-![The Rhizome window in Modo: two frames rendered on the swarm by two nodes, the master's log showing the audit and each node's share](docs/images/rhizome-window.png)
+#### Rhizome
+- **Rhizome** renders a frame or a range with XPU2 on every machine running a Rhizome node, with no render server (MoonRay > Rhizome: Decentralized Rendering; Windows only).
+
+  ![The Rhizome window in Modo: two frames rendered on the swarm by two nodes, the master's log showing the audit and each node's share](docs/images/rhizome-window.png)
+
+#### Textures
+- Modo's **Processing textures** render in MoonRay, XPU2 and MoonLightIPR: the Gradient's inputs, Occlusion, Variation, Tension and Process.
+- 16K textures stay on XPU2.
+
+#### MoonLightIPR
+- Gathers AOVs for motion graphics (light passes, a shadow matte, motion vectors) and exports them.
+- Has its own firefly clamps and Roughness Clamp, and renders with the Render button.
+
+#### Rendering
+- Scenes render **headless**, with MoonRay or XPU2, from the command line.
+- Render missing frames continues a sequence.
+- Convert to MoonRay Rect Light turns an area light into MoonRay's own.
+
+**Install**: it comes with a new runtime. Install it, and **Compile XPU2 Shaders once more**. The full list is in [What's new in 0.5](docs/WHATS_NEW_05.md).
 
 ## New in 0.5.3.2
 

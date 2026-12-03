@@ -21,26 +21,32 @@ def linear(value):
 
 def choose(target='',taken=()):
     """Ask what material to assign, as Modo's own Polygon Set Material does: a name, the kind of MoonRay material, a
-    colour, and how its polygons are smoothed. Returns {'shader','name','color','smoothing','angle'}, or False if
-    the user backs out. target says in words what the material is going on; taken are names already in use."""
+    colour, and how its polygons are smoothed. Returns {'shader','name','replace','color','smoothing','angle'}, or False
+    if the user backs out; replace: the user chose to replace the material of that name. target says in words what the
+    material is going on; taken are names already in use, offered in the name's list."""
     from PySide2 import QtGui
     names=sorted(shader_library.catalog())
     dialog=QtWidgets.QDialog();dialog.setWindowTitle('Assign MoonRay Material')
     form=QtWidgets.QFormLayout(dialog)
-    def unused(wanted):
-        chosen,count=wanted,1
-        while chosen in taken:
-            count+=1;chosen='%s %d'%(wanted,count)
-        return chosen
+    from .materials import serial_name
+    # A material's default name is its kind, numbered: DwaBaseMaterial (1), (2)...; a name typed that is taken goes on
+    # as Brick (2), Brick (3)...
+    def unused(wanted,numbered=False):
+        return serial_name(wanted,taken,numbered)
     # What the dialog starts with is set on the MoonRay page of Modo's Preferences.
     from .preferences import Preferences
     usual=Preferences()
     first=usual.get('assign/shader') if usual.get('assign/shader') in names else 'DwaBaseMaterial'
     kind=QtWidgets.QComboBox();kind.addItems(names);kind.setCurrentText(first)
-    name=QtWidgets.QLineEdit(unused(first));name.selectAll()
-    # The name follows the kind until the user types one of their own.
+    # The name: typed, or picked from the materials the scene already has (Modo's own M lists them too).
+    names_list=QtWidgets.QComboBox();names_list.setEditable(True);names_list.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
+    names_list.addItems(sorted((n for n in taken if n),key=str.casefold))
+    names_list.setToolTip('A new name, or one the scene already has: you are asked before a material of that name is overridden.')
+    name=names_list.lineEdit();name.setText(unused(first,True));name.selectAll()
+    # The name follows the kind until the user types or picks one of their own.
     own=[False]
     name.textEdited.connect(lambda text:own.__setitem__(0,True))
+    names_list.activated.connect(lambda index:own.__setitem__(0,True))
     picked=[QtGui.QColor(204,204,204)]
     swatch=QtWidgets.QPushButton();swatch.setFixedHeight(22)
     def show():
@@ -50,7 +56,7 @@ def choose(target='',taken=()):
         if colour.isValid():picked[0]=colour;show()
     swatch.clicked.connect(pick);show()
     def kind_changed(text):
-        if not own[0]:name.setText(unused(text))
+        if not own[0]:name.setText(unused(text,True))
         has=colour_attribute(text) is not None
         swatch.setEnabled(has);swatch.setToolTip('' if has else 'This kind of material has no single colour to set here.')
     kind.currentTextChanged.connect(kind_changed)
@@ -65,32 +71,39 @@ def choose(target='',taken=()):
     follow.toggled.connect(follow_changed);smoothing.toggled.connect(lambda on:angle.setEnabled(on and follow.isChecked()))
     if target:
         note=QtWidgets.QLabel('Goes on '+target+'.');note.setWordWrap(True);form.addRow(note)
-    form.addRow('Name',name);form.addRow('Type',kind);form.addRow('Color',swatch)
+    form.addRow('Name',names_list);form.addRow('Type',kind);form.addRow('Color',swatch)
     form.addRow(follow);form.addRow(smoothing);form.addRow('Smoothing angle',angle)
     buttons=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel)
-    chosen=[None]
+    chosen=[None,False]
     def accept():
-        # A name already in use is never overwritten: the user is told, and the material takes the next free name of
-        # that series (Brick, Brick 2, Brick 3...). Cancel goes back to the dialog to choose another.
-        wanted=name.text().strip() or unused(kind.currentText())
+        # A name already in use: the user chooses. Replace puts this material in place of that one, on its polygons and
+        # meshes and on these; or it takes the next free name of that series (Brick, Brick (2), Brick (3)...); or Cancel
+        # goes back to the dialog.
+        wanted=name.text().strip() or unused(kind.currentText(),True)
+        replace=False
         if wanted in taken:
             free=unused(wanted)
             ask=QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning,'Material name in use',
-                                      'A material named "%s" already exists, and it will not be overwritten.\n\n'
-                                      'The new material will be named "%s".'%(wanted,free),parent=dialog)
+                                      'A material named "%s" already exists.\n\n'
+                                      'Replace: this material takes its place, on the polygons and meshes that have it '
+                                      'and on these.\nOr make a new material named "%s".'%(wanted,free),parent=dialog)
+            replacing=ask.addButton('Replace "%s"'%wanted,QtWidgets.QMessageBox.DestructiveRole)
             create=ask.addButton('Create "%s"'%free,QtWidgets.QMessageBox.AcceptRole)
             ask.addButton(QtWidgets.QMessageBox.Cancel)
             ask.setDefaultButton(create)
             ask.exec_()
-            if ask.clickedButton() is not create:
+            if ask.clickedButton() is replacing:
+                replace=True
+            elif ask.clickedButton() is create:
+                wanted=free
+            else:
                 name.setFocus();name.selectAll();return
-            wanted=free
-        chosen[0]=wanted;dialog.accept()
+        chosen[0],chosen[1]=wanted,replace;dialog.accept()
     buttons.accepted.connect(accept);buttons.rejected.connect(dialog.reject);form.addRow(buttons)
     name.setFocus()
     if dialog.exec_()!=QtWidgets.QDialog.Accepted:return False
     shader=kind.currentText()
-    return {'shader':shader,'name':chosen[0] or unused(shader),
+    return {'shader':shader,'name':chosen[0] or unused(shader,True),'replace':chosen[1],
             'color':[linear(picked[0].redF()),linear(picked[0].greenF()),linear(picked[0].blueF())] if colour_attribute(shader) else None,
             'smoothing':(smoothing.isChecked() if follow.isChecked() else None),'angle':angle.value()}
 

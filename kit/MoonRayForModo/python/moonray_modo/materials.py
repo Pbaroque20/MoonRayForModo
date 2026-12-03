@@ -59,7 +59,32 @@ def names_in_use():
     return held
 
 
-def assign(shader=None, kind='advancedMaterial', name=None, color=None, smoothing=None, angle=40.0):
+def serial_name(wanted,taken,numbered=False):
+    """A material name not in taken, numbered in brackets: the wanted name itself where it is free (unless numbered, as a
+    default name is: DwaBaseMaterial (1)), else the next of its series (Brick (2), Brick (3)...). A name already numbered
+    so continues its own series."""
+    import re
+    wanted=str(wanted).strip()
+    found=re.match(r'^(.*\S) \((\d+)\)$',wanted)
+    base=found.group(1) if found else wanted
+    if not numbered and wanted not in taken:return wanted
+    count=1 if numbered else 2
+    while '%s (%d)'%(base,count) in taken:count+=1
+    return '%s (%d)'%(base,count)
+
+
+def material_mask(scene,name):
+    """The Shader Tree group a material name belongs to: the material group tagging polygons with it, else the group so
+    named; None where there is none."""
+    groups=list(scene.items('mask'))
+    for group in groups:
+        try:
+            if group.channel('ptyp').get()=='Material' and group.channel('ptag').get()==name:return group
+        except (LookupError,RuntimeError,AttributeError):pass
+    return next((group for group in groups if group.name==name),None)
+
+
+def assign(shader=None, kind='advancedMaterial', name=None, color=None, smoothing=None, angle=40.0, replace=False):
     """Give the selected meshes a MoonRay material of their own. With polygons selected, in polygon mode, only those
     polygons take it and the rest of each mesh keeps what it had; otherwise every polygon of each selected mesh does.
     Its polygons are tagged, as Modo's Polygon Set Material tags them, a whole mesh too: an item mask has every reading
@@ -84,14 +109,23 @@ def assign(shader=None, kind='advancedMaterial', name=None, color=None, smoothin
         # Only the meshes that have polygons picked out are touched.
         meshes=[mesh for mesh in meshes if mesh.id in picked]
     tag='MoonShine_'+uuid.uuid4().hex[:12]
-    if name:
-        # Called by its name, as Modo's own materials are, where no other material has taken it.
-        held=names_in_use();tag,count=name,1
-        while tag in held:
-            count+=1;tag='%s %d'%(name,count)
-    mask=scene.addItem('mask',name=tag if name else 'MoonShine - '+meshes[0].name+(' (%d polygons)'%sum(len(v) for v in picked.values()) if picked else ''))
-    mask.setParent(scene.renderItem,above_base(scene,mask))
-    mask.channel('ptyp').set('Material'); mask.channel('ptag').set(tag)
+    existing=material_mask(scene,name) if name and replace else None
+    if existing is not None:
+        # Replace (the user chose it, material_editor.choose): this material takes the place of the one of that name, in
+        # its group and under its polygon tag, so the polygons and meshes that have it have this one; the group's other
+        # layers (textures...) stay. Modo's undo brings the old one back.
+        mask=existing
+        tag=mask.channel('ptag').get() or name
+        for child in list(mask.children()):
+            if child.type=='advancedMaterial':
+                scene.removeItems(child)
+    else:
+        if name:
+            # Called by its name, as Modo's own materials are, where no other material has taken it.
+            tag=serial_name(name,names_in_use())
+        mask=scene.addItem('mask',name=tag if name else 'MoonShine - '+meshes[0].name+(' (%d polygons)'%sum(len(v) for v in picked.values()) if picked else ''))
+        mask.setParent(scene.renderItem,above_base(scene,mask))
+        mask.channel('ptyp').set('Material'); mask.channel('ptag').set(tag)
     material=scene.addItem(kind,name='MoonShine Material')
     material.setParent(mask,0)
     held={'shader':'DwaBaseMaterial','thin_geometry':False,'moonshine_override':True,'native_shader':shader,'native_parameters':{}}
@@ -134,7 +168,7 @@ def assign(shader=None, kind='advancedMaterial', name=None, color=None, smoothin
                 for index in missed:geometry.polygons[index].materialTag=tag
     # Named for what it is; the mask above it already says MoonShine.
     material.name=shader
-    if name:mask.name=tag
+    if name and existing is None:mask.name=tag
     scene.select(material)
     return material
 

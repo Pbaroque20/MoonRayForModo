@@ -86,6 +86,23 @@ SETTING_LABELS = dict(LABELS, **{
     'freqs': 'Frequencies', 'bias': 'Bias', 'gain': 'Gain', 'transWidth': 'Transition Width'})
 
 
+# Settings edited as Modo keeps them (Modo's storage of each channel, tools/probe_cl_procedural_channel_types.py,
+# test-results/procedural-channel-types.json, 2026-12-02): its switches as boxes, its whole numbers in steps of one. The
+# user: "seed shouldnt be in float".
+SWITCHES = frozenset(('Absolute', 'Fold', 'Fractalize', 'Full3D', 'Heterogeneous', 'Invert', 'Regions', 'Repeat', 'Reverse',
+                      'Triangle'))
+WHOLE = frozenset(('Blocks', 'Branches', 'Characters', 'DecimalPoint', 'LEDs', 'LeadingZeros', 'Levels', 'NDrops', 'Pattern',
+                   'Points', 'Rays', 'Ribs', 'Rivets', 'Sides', 'Stamps', 'Thread', 'ThreadA', 'ThreadB', 'Waves', 'freqs',
+                   'level', 'offset', 'sources',
+                   # Modo keeps these as floats, but uses only their whole part: its seeds, octaves, counts and repeats.
+                   'Count', 'Steps', 'XRepeats', 'YRepeats'))
+
+
+def _whole_name(name):
+    """A seed or an octave count by its name (Seed, NoiseSeed, RegionSeed, WindNoiseSeed, Octaves, WaveOctaves...)."""
+    return name.endswith('Seed') or name.endswith('Octaves')
+
+
 def setting_label(name):
     """A setting as Modo's form names it: its own name, or the channel's words spaced and capitalised (freqRatio:
     Frequency Ratio, lowColor: Low Color, Full3D: Full 3D)."""
@@ -129,7 +146,12 @@ def _specs(kind):
             # menu, as Modo's form shows it. It was a number field, where 0.5 was read as the first choice still.
             add(channel, 'Int', max(0, min(len(options) - 1, int(default))), options)
             continue
-        add(channel, 'Float', float(default), comment=LABELS.get(channel, ''))
+        if channel in SWITCHES:
+            add(channel, 'Bool', bool(default))
+        elif channel in WHOLE or _whole_name(channel):
+            add(channel, 'Int', int(round(float(default))), comment=LABELS.get(channel, ''))
+        else:
+            add(channel, 'Float', float(default), comment=LABELS.get(channel, ''))
     # A Waveform or Process reshapes what is wired into it: it has no colours, alphas or place of its own (the wiring
     # test, 2026-12-02: all of them changed nothing in any engine), and its form does not list them.
     reshapes = source.startswith('val.Waveforms_') or source in PROCESSES
