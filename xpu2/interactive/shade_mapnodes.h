@@ -94,7 +94,8 @@ enum MapAttrType : U32 { MapAttrBool, MapAttrInt, MapAttrFloat, MapAttrRgb, MapA
 #define X2_MAP_MODO_PROJECTION(F) \
     F(Int, projection) F(Int, axis) F(Bool, object_space) F(Vec4f, row0) F(Vec4f, row1) F(Vec4f, row2) \
     F(Vec3f, normal0) F(Vec3f, normal1) F(Vec3f, normal2) F(Vec3f, uv_u) F(Vec3f, uv_v) \
-    F(Vec4f, camera0) F(Vec4f, camera1) F(Vec4f, camera2) F(Vec4f, lens) F(Vec3f, shift)
+    F(Vec4f, camera0) F(Vec4f, camera1) F(Vec4f, camera2) F(Vec4f, lens) F(Vec3f, shift) \
+    F(Int, plane) F(Int, output) F(Float, hardness)
 
 #define X2_MAP_OP(F) \
     F(Int, operation) F(Rgb, op1) F(Rgb, op2) F(Float, op1_factor) F(Float, op2_factor) F(Bool, clamp) F(Float, tolerance)
@@ -586,7 +587,7 @@ X2_HD inline Color sampleModoProcedural(const MapParams& P, const State& st) {
     return one * t + two * (1.0f - t);
 }
 // ModoProjectionMap (native-port/maps/ModoProjection): Modo's Texture Locator projections worked out at each point, as
-// ModoProjectionMap.cc: (u, v, 0) by Planar 1, Cylindrical 2, Spherical 3, Cubic 4 or Front 5, then the layer's own UV
+// ModoProjectionMap.cc: (u, v, 0) by Planar 1, Cylindrical 2, Spherical 3, Cubic 4, Front 5 or a Triplanar plane 6, then the layer's own UV
 // transform. XPU2 shades in world space; object space by the hit's worldToObject, a normal by its inverse transpose.
 X2_HD inline V3 modoProjectionAxis(V3 p, int axis) {
     return axis == 0 ? V3{p.y, p.z, p.x} : axis == 1 ? V3{p.x, p.z, p.y} : p;
@@ -610,8 +611,42 @@ X2_HD inline Color sampleModoProjection(const MapParams& P, const State& st) {
     } else {
         const V3 p = objectSpace ? xformPoint(st.worldToObject, st.P) : st.P;
         const int axis = int(q.axis);
-        const V3 at = modoProjectionAxis(V3{row(q.row0, p), row(q.row1, p), row(q.row2, p)}, axis);
-        if (projection == 1) {
+        const V3 at0{row(q.row0, p), row(q.row1, p), row(q.row2, p)};
+        const V3 at = modoProjectionAxis(at0, axis);
+        if (projection == 6) {
+            // Triplanar (ModoProjectionMap.cc): one plane's coordinates, X (z, y), Y (x, z), Z (x, y), in the locator's
+            // space whatever its axis, or (output 1) that plane's weight by the shading normal, as a grey.
+            const int plane = int(q.plane);
+            if (int(q.output) == 1) {
+                V3 ns = st.N;
+                if (objectSpace) {
+                    const float* m = st.worldToObject;
+                    const V3 a{m[0], m[1], m[2]}, b{m[4], m[5], m[6]}, c{m[8], m[9], m[10]};
+                    auto crossOf = [](V3 x, V3 y) { return V3{x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x}; };
+                    const V3 bc = crossOf(b, c), ca = crossOf(c, a), ab = crossOf(a, b);
+                    ns = V3{bc.x * ns.x + bc.y * ns.y + bc.z * ns.z, ca.x * ns.x + ca.y * ns.y + ca.z * ns.z, ab.x * ns.x + ab.y * ns.y + ab.z * ns.z};
+                }
+                V3 n{q.normal0.x * ns.x + q.normal0.y * ns.y + q.normal0.z * ns.z,
+                     q.normal1.x * ns.x + q.normal1.y * ns.y + q.normal1.z * ns.z,
+                     q.normal2.x * ns.x + q.normal2.y * ns.y + q.normal2.z * ns.z};
+                const float length = sqrtf(n.x * n.x + n.y * n.y + n.z * n.z);
+                if (length > 0.0f) n = V3{n.x / length, n.y / length, n.z / length};
+                const float power = 1.0f + 25.0f * fmaxf(0.0f, q.hardness);
+                const float ax = fabsf(n.x), ay = fabsf(n.y), az = fabsf(n.z);
+                float wx = powf(fmaxf(ax - 0.5f, 0.0f), power), wy = powf(fmaxf(ay - 0.5f, 0.0f), power), wz = powf(fmaxf(az - 0.5f, 0.0f), power);
+                float total = wx + wy + wz;
+                if (!(total > 0.0f)) {
+                    const int dominant = ay > ax ? (az > ay ? 2 : 1) : (az > ax ? 2 : 0);
+                    wx = dominant == 0 ? 1.0f : 0.0f; wy = dominant == 1 ? 1.0f : 0.0f; wz = dominant == 2 ? 1.0f : 0.0f;
+                    total = 1.0f;
+                }
+                const float share = plane == 0 ? wx / total : plane == 1 ? wy / total : plane == 2 ? wz / total : 0.0f;
+                return Color{share, share, share};
+            }
+            if (plane == 0) { u = at0.z + 0.5f; v = at0.y + 0.5f; }
+            else if (plane == 1) { u = at0.x + 0.5f; v = at0.z + 0.5f; }
+            else { u = at0.x + 0.5f; v = at0.y + 0.5f; }
+        } else if (projection == 1) {
             u = at.x + 0.5f; v = at.y + 0.5f;
         } else if (projection == 2) {
             u = 0.5f + atan2f(at.x, at.z) / (2.0f * 3.14159265358979f); v = at.y + 0.5f;

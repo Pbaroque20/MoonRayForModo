@@ -92,6 +92,7 @@ Parameter Soak Testing checks every setting in all three engines:
 - **View > Show Support For** marks what an engine does not draw.
 
 #### Materials
+- **Triplanar projection** works on surfaces in every engine, blended as Modo blends it.
 - **Assign MoonRay Material (M)** lists the scene's materials and starts from the material's kind, numbered (DwaBaseMaterial (1)). A name already in use asks: Replace it, on its polygons and meshes too, or take the next number.
 - **Shader Tree to MoonShine** and back no longer darken a material or stop on a Modo dialog.
 - **Thin glass shadows** work on Shader Tree materials.

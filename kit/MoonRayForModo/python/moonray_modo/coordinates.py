@@ -129,7 +129,16 @@ def inverse(matrix):
     return [v for row in rows for v in row[4:]]
 
 
+def corner_layer(layer):
+    """The layer as its coordinates are baked at the corners: Triplanar, three planes blended at each point, as its Z
+    plane (x, y), the one an engine that reads the corners alone shows."""
+    if layer.get('projection') == 'triplanar':
+        return dict(layer, projection='planar', axis='z')
+    return layer
+
+
 def face(layer, positions, uv, world_matrix):
+    layer = corner_layer(layer)
     projection = layer.get('projection', 'uv')
     if projection == 'uv':
         if len(uv) != len(positions):
@@ -207,6 +216,7 @@ def mesh_corners(layer, vertices, faces, uv, world_matrix):
         return transform_uv(layer, uv)
     # As face() for each polygon, with the locator's inverse found once and each point put into the locator's space
     # once, not at every corner: the same numbers, in a small part of the time (a 324,706-face mesh took 53 s).
+    layer = corner_layer(layer)
     projection = layer['projection']
     if projection == 'front':
         # From the render camera, as Modo's Front projection: each corner where it falls in the frame.
@@ -315,7 +325,7 @@ def affine(layer):
 
 
 # ModoProjectionMap's numbers for each projection it works out at each point (native-port/maps/ModoProjection).
-PER_POINT = {'planar': 1, 'cylindrical': 2, 'spherical': 3, 'cubic': 4, 'front': 5}
+PER_POINT = {'planar': 1, 'cylindrical': 2, 'spherical': 3, 'cubic': 4, 'front': 5, 'triplanar': 6}
 
 
 def per_point(layer):
@@ -331,6 +341,12 @@ def per_point(layer):
               'uv_u': [matrix[0], matrix[1], offset[0]], 'uv_v': [matrix[2], matrix[3], offset[1]],
               'baked_name': attribute(layer['coordinate_key']) if layer.get('coordinate_key') else ''}
     values['axis'] = int(values['axis'])
+    if projection == 'triplanar':
+        # One of its planes (triplanar_plane 0 X, 1 Y, 2 Z; the Z plane where none is named), its coordinates or its
+        # weight (triplanar_output 1).
+        values['plane'] = int(layer.get('triplanar_plane', 2))
+        values['output'] = int(layer.get('triplanar_output', 0))
+        values['hardness'] = float(layer.get('triplanar_hardness', 0.0))
     if projection == 'front':
         projector = front_projector()
         view = projector.view

@@ -35,10 +35,34 @@ static Color sample(const uniform Map* uniform map, uniform ShadingTLState* unif
         const Vec3f p = transformPoint(me->mXform, SHADING_SPACE_RENDER, space, state, getP(state));
         const uniform Vec4f r0 = getAttrRow0(map), r1 = getAttrRow1(map), r2 = getAttrRow2(map);
         const uniform int axis = getAttrAxis(map);
-        const Vec3f q = byAxis(Vec3f_ctor(r0.x * p.x + r0.y * p.y + r0.z * p.z + r0.w,
-                                          r1.x * p.x + r1.y * p.y + r1.z * p.z + r1.w,
-                                          r2.x * p.x + r2.y * p.y + r2.z * p.z + r2.w), axis);
-        if (projection == 1) {
+        const Vec3f q0 = Vec3f_ctor(r0.x * p.x + r0.y * p.y + r0.z * p.z + r0.w,
+                                    r1.x * p.x + r1.y * p.y + r1.z * p.z + r1.w,
+                                    r2.x * p.x + r2.y * p.y + r2.z * p.z + r2.w);
+        const Vec3f q = byAxis(q0, axis);
+        if (projection == 6) {
+            const uniform int plane = getAttrPlane(map);
+            if (getAttrOutput(map) == 1) {
+                const Vec3f ns = transformNormal(me->mXform, SHADING_SPACE_RENDER, space, state, getN(state));
+                const uniform Vec3f m0 = getAttrNormal0(map), m1 = getAttrNormal1(map), m2 = getAttrNormal2(map);
+                Vec3f n = Vec3f_ctor(dot(m0, ns), dot(m1, ns), dot(m2, ns));
+                const float len = sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+                if (len > 0.0f) n = n / len;
+                const uniform float power = 1.0f + 25.0f * max(0.0f, getAttrHardness(map));
+                const float ax = abs(n.x), ay = abs(n.y), az = abs(n.z);
+                float wx = pow(max(ax - 0.5f, 0.0f), power), wy = pow(max(ay - 0.5f, 0.0f), power), wz = pow(max(az - 0.5f, 0.0f), power);
+                float total = wx + wy + wz;
+                if (!(total > 0.0f)) {
+                    const int dominant = ay > ax ? (az > ay ? 2 : 1) : (az > ax ? 2 : 0);
+                    wx = dominant == 0 ? 1.0f : 0.0f; wy = dominant == 1 ? 1.0f : 0.0f; wz = dominant == 2 ? 1.0f : 0.0f;
+                    total = 1.0f;
+                }
+                const float share = plane == 0 ? wx / total : plane == 1 ? wy / total : plane == 2 ? wz / total : 0.0f;
+                return Color_ctor(share, share, share);
+            }
+            if (plane == 0) { u = q0.z + 0.5f; v = q0.y + 0.5f; }
+            else if (plane == 1) { u = q0.x + 0.5f; v = q0.z + 0.5f; }
+            else { u = q0.x + 0.5f; v = q0.y + 0.5f; }
+        } else if (projection == 1) {
             u = q.x + 0.5f; v = q.y + 0.5f;
         } else if (projection == 2) {
             u = 0.5f + atan2(q.x, q.z) / (2.0f * sPi); v = q.y + 0.5f;

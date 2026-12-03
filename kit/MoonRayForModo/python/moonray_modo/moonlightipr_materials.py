@@ -186,6 +186,8 @@ LAYER_RAMP, LAYER_CHECKER, LAYER_NOISE, LAYER_UDIM = 1 << 16, 1 << 17, 1 << 18, 
 LAYER_PROCEDURAL = 1 << 21     # Modo's pattern through the object (modo_patterns.h, procedurals.solid)
 LAYER_WIREFRAME = 1 << 22      # Modo's Wireframe: the first colour along the polygons' edges
 LAYER_ROTATED = 1 << 24        # an image whose coordinates are turned before scaling: settings[0:2] the cosine and sine
+LAYER_TRIPLANAR = 1 << 25      # an image laid on by Modo's Triplanar at each point: rows the locator's, settings[3] its
+                               # Blending Hardness, settings[4:10] the layer's UV transform (kernel.cu, shared.h)
 LAYER_SOLID = 1 << 23          # an image read where the point is in the object's own space, through its rows (a bake of
                                # a map laid out in object space over the box its meshes fill: graph_bake.solid)
 RAMP_CURVATURE = 255           # a gradient row's slot when the surface's curvature looks it up (Modo's Curvature)
@@ -1946,6 +1948,16 @@ class Compiler:
                         turn = math.radians(float(layer['rotation']))
                         flags |= LAYER_ROTATED
                         extra['settings'] = [math.cos(turn), math.sin(turn)] + [0.0] * 20 + [.5, .5]
+                if layer.get('projection') == 'triplanar' and layer.get('locator_matrix') and effect not in ('normal', 'bump'):
+                    # Modo's Triplanar, at each point (kernel LAYER_TRIPLANAR): the locator's rows, its Blending
+                    # Hardness, and the layer's UV transform (coordinates.affine) the kernel lays each plane out by.
+                    from .coordinates import affine, per_point
+                    projected = per_point(dict(layer, triplanar_plane=2))
+                    matrix, offset = affine(layer)
+                    flags |= LAYER_TRIPLANAR
+                    extra = dict(rows=[list(projected['row0']), list(projected['row1']), list(projected['row2'])],
+                                 settings=[0.0, 0.0, 0.0, float(layer.get('triplanar_hardness', 0.0)),
+                                           matrix[0], matrix[1], offset[0], matrix[2], matrix[3], offset[1]] + [0.0] * 12 + [.5, .5])
                 if layer.get('object_projection'):
                     # Read by the point's place in the object, not by its UVs.
                     flags |= LAYER_SOLID

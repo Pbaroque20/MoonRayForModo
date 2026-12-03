@@ -4425,6 +4425,45 @@ ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMes
                                       layer.settings[3]);
             value = lerp(vec(layer.color2), value, t);
             mask *= layer.alpha2 + (layer.alpha1 - layer.alpha2) * t;
+        } else if ((layer.flags & LAYER_TRIPLANAR) && (layer.flags & LAYER_IMAGE) && surface) {
+            // Modo's Triplanar (measured on its renders, tools/fit_surface_triplanar.py; MoonRay's ModoProjectionMap 6):
+            // three planar lookups of the image in the locator's space, weighted by the shading normal's facing.
+            const float qx = layer.rows[0] * position.x + layer.rows[1] * position.y + layer.rows[2] * position.z + layer.rows[3];
+            const float qy = layer.rows[4] * position.x + layer.rows[5] * position.y + layer.rows[6] * position.z + layer.rows[7];
+            const float qz = layer.rows[8] * position.x + layer.rows[9] * position.y + layer.rows[10] * position.z + layer.rows[11];
+            const float3 ns = surface->ns;
+            float3 n = make_float3(layer.rows[0] * ns.x + layer.rows[1] * ns.y + layer.rows[2] * ns.z,
+                                   layer.rows[4] * ns.x + layer.rows[5] * ns.y + layer.rows[6] * ns.z,
+                                   layer.rows[8] * ns.x + layer.rows[9] * ns.y + layer.rows[10] * ns.z);
+            const float nl = length(n);
+            if (nl > 0.0f) n = n * (1.0f / nl);
+            const float power = 1.0f + 25.0f * fmaxf(0.0f, layer.settings[3]);
+            const float a[3] = {fabsf(n.x), fabsf(n.y), fabsf(n.z)};
+            float w[3], total = 0.0f;
+            for (int k = 0; k < 3; ++k) total += (w[k] = powf(fmaxf(a[k] - 0.5f, 0.0f), power));
+            if (!(total > 0.0f)) {
+                const int dominant = a[1] > a[0] ? (a[2] > a[1] ? 2 : 1) : (a[2] > a[0] ? 2 : 0);
+                for (int k = 0; k < 3; ++k) w[k] = k == dominant ? 1.0f : 0.0f;
+                total = 1.0f;
+            }
+            // The image's density here: the ray's width in the locator's units, through the layer's UV transform.
+            const float rowLength = length(make_float3(layer.rows[0], layer.rows[1], layer.rows[2]));
+            const float across = footprint > 0.0f ? footprint * rowLength * sqrtf(fabsf(layer.settings[4] * layer.settings[8] - layer.settings[5] * layer.settings[7])) : 0.0f;
+            float3 summed = vec(0.0f);
+            float alpha = 0.0f;
+            for (int k = 0; k < 3; ++k) {
+                if (w[k] <= 0.0f) continue;
+                const float pu = (k == 0 ? qz : qx) + 0.5f, pv = (k == 1 ? qz : qy) + 0.5f;
+                const float u = layer.settings[4] * pu + layer.settings[5] * pv + layer.settings[6];
+                const float v = layer.settings[7] * pu + layer.settings[8] * pv + layer.settings[9];
+                const float4 texel = sampleImage(layer.texture, u, 1.0f - v, across);
+                const float share = w[k] / total;
+                summed = summed + share * ((layer.flags & LAYER_ALPHA_ONLY) ? vec(texel.w) : make_float3(texel.x, texel.y, texel.z));
+                alpha += share * texel.w;
+            }
+            value = summed;
+            if (layer.flags & LAYER_ALPHA_MASK) mask *= alpha;
+            if (layer.channel == CHANNEL_BUMP) slots.solidBump = true;
         } else if (layer.flags & (LAYER_IMAGE | LAYER_UDIM | LAYER_CHECKER | LAYER_NOISE)) {
             Corners uv;
             if (layer.flags & LAYER_SOLID) {
