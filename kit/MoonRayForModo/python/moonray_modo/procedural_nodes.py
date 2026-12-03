@@ -124,6 +124,11 @@ def _specs(kind):
             if options:
                 add(channel, 'Int', options.index(default) if default in options else 0, options)
             continue
+        if options:
+            # A choice Modo keeps as its place in the list (Counter's Base Type, Paving's Shape, Tacos' Layout...): a
+            # menu, as Modo's form shows it. It was a number field, where 0.5 was read as the first choice still.
+            add(channel, 'Int', max(0, min(len(options) - 1, int(default))), options)
+            continue
         add(channel, 'Float', float(default), comment=LABELS.get(channel, ''))
     # A Waveform or Process reshapes what is wired into it: it has no colours, alphas or place of its own (the wiring
     # test, 2026-12-02: all of them changed nothing in any engine), and its form does not list them.
