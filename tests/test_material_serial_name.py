@@ -1,5 +1,6 @@
-"""Assign MoonRay Material (M) names (the user, 2026-12-03): the default name is the material's kind numbered in brackets
-(DwaBaseMaterial (1), (2)...), and a name typed that is taken goes on as Brick (2), Brick (3)... (materials.serial_name).
+"""Assign MoonRay Material (M) names (the user, 2026-12-03): the group's default name is the material's kind
+(DwaBaseMaterial), numbered in brackets only once that is taken (DwaBaseMaterial (2)); a name typed that is taken goes on
+as Brick (2), Brick (3)... (materials.serial_name). The material item in the group is dwa_material.
 Run outside Modo."""
 import sys
 import types
@@ -14,9 +15,13 @@ from moonray_modo.materials import serial_name  # noqa: E402
 
 
 class SerialName(unittest.TestCase):
-    def test_a_default_name_is_numbered_from_one(self):
-        self.assertEqual(serial_name('DwaBaseMaterial', set(), True), 'DwaBaseMaterial (1)')
-        self.assertEqual(serial_name('DwaBaseMaterial', {'DwaBaseMaterial (1)'}, True), 'DwaBaseMaterial (2)')
+    def test_a_default_name_is_the_kind_numbered_once_taken(self):
+        self.assertEqual(serial_name('DwaBaseMaterial', set()), 'DwaBaseMaterial')
+        self.assertEqual(serial_name('DwaBaseMaterial', {'DwaBaseMaterial'}), 'DwaBaseMaterial (2)')
+
+    def test_the_material_item_made_by_m_is_dwa_material(self):
+        text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/materials.py').read_text(encoding='utf-8')
+        self.assertIn("material.name='dwa_material' if name else shader", text)
 
     def test_a_free_name_typed_is_kept(self):
         self.assertEqual(serial_name('Brick', {'Stone'}), 'Brick')
