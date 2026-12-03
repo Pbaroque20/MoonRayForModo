@@ -41,10 +41,10 @@ This page records what each run found and what was done about it, newest run fir
 |---|---|---|---|---|
 | animation | 16 | 2026-12-01 | SHIPPABLE (0 failures) | Round 21: XPU2 fur on a moving skin under motion blur |
 | cameras | 8 | 2026-12-01 | SHIPPABLE (0 failures) | Round 10: MoonLightIPR Inside Out, Zenith Mode, pixel aspect and lobe switches fixed (3cf922a3); was 25 |
-| geometry | many | 2026-12-01 | 16 failures | Frame 2 wrongly called stale (UDIM; judge fixed, round 14); MoonLightIPR fur and ocean open |
-| interactions | — | 2026-11-30 | 3 failures | MoonLightIPR glass |
-| materials | 215 | 2026-12-02 | 4 failures (was 9) | Round 53: converted materials match the Shader Tree's in MoonRay and XPU2 (d4748fb0, after Modo's own render of the roughness series sided with the Shader Tree's); left: MoonLightIPR rough specular 1.42x MoonRay (nearer Modo) and its converted roughness map |
-| render_settings | 12 | 2026-12-01 | 8 failures | Round 18: Camera Background in MoonRay (override); open: MoonLightIPR glass tile at depth 0, XPU2 noise at mirror depth 8 and texture blur 0.2 |
+| geometry | many | 2026-12-03 | 2 failures (was 16) | Round 63, today's builds. Left in MoonLightIPR: fur length 0.15 (its fibres' shadows pattern the tiles, 0.89), and the Ocean Plane's sun glint in one corner, where MoonRay has the short waves as a normal map ([Decisions backlog](DECISIONS_BACKLOG.md) item 8) |
+| interactions | 19 | 2026-12-03 | 1 failure (was 13) | Round 64: the plugin's checker read a hair past each edge in every engine (a floor lying on an edge came out as diagonal hatching in MoonRay, 10 failures); MoonLightIPR's rough refraction drawn as MoonRay's Beckmann lobe. Left: MoonLightIPR's rough glass over the checker (frame 2, 0.83) |
+| materials | 215 | 2026-12-03 | 2 failures (was 4) | Round 64: a converted material's roughness curve and strength worked out at each hit in MoonLightIPR as its form's (the converted roughness map was 1.45x MoonRay); left: roughness 0.95, MoonLightIPR 1.42x MoonRay with Modo between them, [Decisions backlog](DECISIONS_BACKLOG.md) item 7 |
+| render_settings | 12 | 2026-12-03 | SHIPPABLE (0 failures; was 8) | Round 63, today's builds of every engine |
 | source_overrides | 23 | 2026-12-03 | SHIPPABLE (0 failures) | Round 62: 8-bit textures follow the sRGB curve (Source Override, 20172887) |
 | lights | 91 | 2026-12-02 | SHIPPABLE (0 failures; was 51 on 11-30) | [Round 50](#lights-round-50-shippable-0-failures-was-51-on-2026-11-30): MoonLightIPR's Modo Mesh Light at full strength, a link to the environment names a MoonRay EnvLight, Rect Spread in MoonLightIPR |
 | outputs | — | 2026-12-02 | SHIPPABLE (0 failures; was 11) | Round 41, fresh renders: the Wireframe through Dissolve (Source Override, d7186f49) stays 0 to 1 in MoonRay and XPU2; MoonLightIPR reads the new scene form |
@@ -55,10 +55,12 @@ The counts are each suite's latest judging.
 
 | Wiring audit group | What is traced | Last traced | Notes |
 |---|---|---|---|
-| render_settings | each Render Settings control (152) | 2026-12-01 | 23 read as dead, mostly routes the tracer does not follow yet |
-| moonray_items | each MoonRay item attribute (966) | 2026-12-01 | 67 read as dead, all from the tracer's small scene |
-| procedurals | each Modo procedural channel | 2026-12-01 | 3,101 of 3,757 reach all three engines |
-| moonshine | each MoonShine graph editor connection (about 1,500) | partial run | [below](#end-to-end-property-wiring-audit-moonshine-graph-editor-connections-2026-12-01) |
+| render_settings | each Render Settings control (153) | 2026-12-03 | 20 reach all three engines, 72 MoonRay and XPU2 (MoonRay settings not wired to MoonLightIPR by design), 16 the window's own; 27 read as dead: routes the tracer does not follow (MoonLightIPR's AOVs go with its session, Deep EXR and buckets with a final render, displacement settings need displaced meshes) |
+| moonray_items | each MoonRay item attribute (966) | 2026-12-03 | 169 reach all three engines, 450 MoonRay and XPU2; 67 read as dead, all from the tracer's small scene (as on 12-01) |
+| procedurals | each Modo procedural channel (3,757), in Modo | 2026-12-03 | 3,475 reach all three engines (was 3,101): Fore and Back Value and Value 1 and 2 now traced on a value layer, where Modo enables them. 245 the kit does not read (Full 3D, Regions and the like it has no use for); 31 read but changing no engine's scene (three Waveforms' Invert, Reverse, Repeat and Triangle; Skins' Full 3D, Regions and Mix; Windows', Rust's and Smear's X and Y Repeats); 5 Modo refuses on this layer |
+| moonshine | each MoonShine graph editor connection (1,662) | 2026-12-03 | 1,211 reach all three engines, 434 MoonRay and XPU2 (inputs MoonLightIPR has no channel for: toon and hair materials, displacement switches), 11 MoonRay alone (MoonRay maps XPU2 hands back to MoonRay); 5 Environment nodes are read in Modo as an environment's layers, not traced here |
+| moonshine_procedurals | each setting of each Modo procedural node in the graph editor (2,939) | 2026-12-03 | 2,938 reach all three engines (Tiles' X and Y Repeats were stepped as switches before); the node's live picture, the one that follows a drag, follows 2,456 of them; the rest it cannot show in its square (colour output ignores the alphas, as the render does; Waveforms' Repeat beyond the ramp; seeds of regions that are off) |
+| compositor | each compositor node's settings and inputs, on the graphics card and by the image tool (196) | 2026-12-03 | 190 change the composite; Grade, Levels and Math at their defaults change nothing, as they should |
 
 ## Pictures
 

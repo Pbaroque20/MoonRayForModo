@@ -678,7 +678,7 @@ def apply(scene, result, warnings):
     result['extra_geometry'] = [entry for entry in extra if not (entry.get('kind') == 'points' and entry.get('source_item') in fed
                                                                     and not (explicit.get(entry.get('source_item')) or {}).get('points'))]
     import lx
-    seconds = float(result.get('time', lx.service.Selection().GetTime()))
+    seconds = float(result['time'] if 'time' in result else lx.service.Selection().GetTime())
     fps = float(result.get('fps') or 24.0)
     for kind, item in found:
         if not render_visible(item):

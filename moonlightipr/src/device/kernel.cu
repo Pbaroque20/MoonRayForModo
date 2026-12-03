@@ -1922,6 +1922,13 @@ ML_INLINE float spectralIor(float ior, float abbe, float u, float3& tint) {
     return fmaxf(blue, 1.0001f);
 }
 ML_INLINE float3 reflectAbout(float3 wo, float3 h) { return h * (2.0f * dot(wo, h)) - wo; }
+// A facet for rough refraction, as MoonRay's TransmissionCookTorranceBsdfLobe draws it whatever the material's specular
+// model: Beckmann's distribution of its width (GGX's sharper peak left a checker plain through rough glass that MoonRay
+// blurs away, interactions soak 2026-12-03). One that faces away from wo, rare at these widths, passes straight on.
+ML_INLINE float3 sampleThroughFacet(float alpha, float3 wo, float u1, float u2) {
+    const float3 h = sampleBeckmann(alpha, alpha, u1, u2);
+    return dot(wo, h) > 0.0f ? h : make_float3(0.0f, 0.0f, 1.0f);
+}
 
 // Bends wo through a facet from index etaI into etaT; false when the light is reflected back.
 ML_INLINE bool refractThrough(float3 wo, float3 h, float etaI, float etaT, float3& wi) {
@@ -3464,7 +3471,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             PASS_NOW(PASS_GLOSSY);
             float3 tint;
             const float ior = spectralIor(surface.transmissionIor, hit.abbe, rnd(seed), tint);
-            const float3 h = surface.transmissionAlpha > 0.0f ? sampleFacet(surface.transmissionAlpha, wo, rnd(seed), rnd(seed))
+            const float3 h = surface.transmissionAlpha > 0.0f ? sampleThroughFacet(surface.transmissionAlpha, wo, rnd(seed), rnd(seed))
                                                               : make_float3(0.0f, 0.0f, 1.0f);
             float3 wi;
             const bool mirrored = rnd(seed) < fresnel(dot(wo, h), surface.transmissionIor, 1.0f);
@@ -3547,7 +3554,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             float3 tint = vec(1.0f);
             if (!surface.thin) {
                 const float ior = spectralIor(surface.transmissionIor, hit.abbe, rnd(seed), tint);
-                const float3 h = surface.transmissionAlpha > 0.0f ? sampleFacet(surface.transmissionAlpha, wo, u1, u2)
+                const float3 h = surface.transmissionAlpha > 0.0f ? sampleThroughFacet(surface.transmissionAlpha, wo, u1, u2)
                                                                   : make_float3(0.0f, 0.0f, 1.0f);
                 if (!refractThrough(wo, h, 1.0f, ior, wi)) {
                     wi = reflectAbout(wo, h);
@@ -4167,7 +4174,7 @@ ML_INLINE float valueNoise(float x, float y) {
          + v * ((1.0f - u) * latticeValue(ix, iy + 1) + u * latticeValue(ix + 1, iy + 1));
 }
 ML_INLINE float pattern(const DeviceLayer& layer, float u, float v) {
-    if (layer.flags & LAYER_CHECKER) return float((int(floorf(u * 2.0f)) + int(floorf(v * 2.0f))) & 1);
+    if (layer.flags & LAYER_CHECKER) return float((int(floorf(u * 2.0f + 1e-4f)) + int(floorf(v * 2.0f + 1e-4f))) & 1);  // past an edge a surface lies on, as ModoTextureMap
     const int octaves = min(12, max(1, int(layer.octaves)));
     const float lacunarity = fmaxf(0.01f, layer.lacunarity), persistence = clamp(layer.persistence, 0.0f, 1.0f);
     float value = 0.0f, amplitude = 1.0f, total = 0.0f;

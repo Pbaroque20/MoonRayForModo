@@ -758,7 +758,9 @@ def attach(scene,settings):
     # Controls refer to stable item IDs. File geometry can be attached to a locator.
     from .host import world_matrix
     import modo,lx
-    frame=scene.get('frame',round(lx.service.Selection().GetTime()*float(modo.Scene().fps)))
+    # Modo's time only where the scene names no frame: a default given to get() is worked out whatever the scene holds,
+    # and outside Modo (the wiring test, a command-line export) there is no Modo to ask.
+    frame=scene['frame'] if 'frame' in scene else round(lx.service.Selection().GetTime()*float(modo.Scene().fps))
     if '_external_motion_settings' in scene:
         if scene['_external_motion_settings']!=settings:raise ValueError('Geometry asset settings changed after shutter capture; capture the frame again')
         return
@@ -774,7 +776,7 @@ def attach(scene,settings):
         transform=scene.get('asset_owners',{}).get(identity,{'matrix':world_matrix(item)})
         if path.suffix.lower()=='.abc':
             # Its meshes at the frame's time, the kit's own (Modo's loader does not play one whose faces change).
-            fps=float(scene.get('fps',modo.Scene().fps))
+            fps=float((scene['fps'] if 'fps' in scene else modo.Scene().fps))
             meshes.extend(alembic_scene_meshes(path,float(frame)/fps,transform['matrix'],identity,item.name,entry.get('material','')))
             continue
         if path.suffix.lower()=='.vdb':
@@ -789,7 +791,7 @@ def attach(scene,settings):
             align(value,value)
         values.append(value)
     scene['extra_geometry']=values
-    scene['meshes']=imported_alembic(meshes,frame,float(scene.get('fps',modo.Scene().fps)),scene.setdefault('warnings',[]))
+    scene['meshes']=imported_alembic(meshes,frame,float((scene['fps'] if 'fps' in scene else modo.Scene().fps)),scene.setdefault('warnings',[]))
 
 
 def alembic_path(text):
@@ -834,6 +836,8 @@ def imported_alembic(meshes,frame,fps,warnings=None):
     if not native.alembic_import():return meshes
     import modo
     from .host import world_matrix
+    # Outside Modo (the wiring test, a scene made from a saved capture) there is no import to read: the meshes as given.
+    if not hasattr(modo,'Scene'):return meshes
     document=modo.Scene()
     notices=warnings if warnings is not None else []
     def notice(text):

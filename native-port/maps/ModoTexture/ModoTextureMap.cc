@@ -165,7 +165,9 @@ public:
             const Color st=evalColor(me,attrCoordinates,tls,state);
             Vec2f uv=(me->get(attrUseCoordinates)?Vec2f(st.r,st.g):state.getSt())*me->get(attrScale);
             float value=0;
-            if(mode==2) value=float((int(floor(uv.x*2))+int(floor(uv.y*2)))&1);
+            // A hair past each edge (1e-4 of a square): a surface lying on an edge (a floor at a whole square under a planar
+            // projection across it) reads one square everywhere, not the hit points' rounding either side of it.
+            if(mode==2) value=float((int(floor(uv.x*2+1e-4f))+int(floor(uv.y*2+1e-4f)))&1);
             else {
                 float amplitude=1,total=0;
                 for(int i=0;i<min(12,max(1,me->get(attrOctaves)));++i) {

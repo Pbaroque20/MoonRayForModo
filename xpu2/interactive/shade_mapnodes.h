@@ -860,7 +860,7 @@ X2_HD inline Color sampleModoTexture(const MapParams& P, const State& st, const 
         const Color c = P.c(X2_OFF(Q, coordinates));
         float x = (q.use_coordinates != 0 ? c.x : st.s) * q.scale[0], y = (q.use_coordinates != 0 ? c.y : st.t) * q.scale[1], value = 0;
         if (mode == 2) {
-            value = float((int(floorf(x * 2)) + int(floorf(y * 2))) & 1);
+            value = float((int(floorf(x * 2 + 1e-4f)) + int(floorf(y * 2 + 1e-4f))) & 1);  // past an edge a surface lies on, as ModoTextureMap
         } else {
             float amplitude = 1, total = 0;
             const int octaves = int(q.octaves) < 1 ? 1 : (int(q.octaves) > 12 ? 12 : int(q.octaves));
