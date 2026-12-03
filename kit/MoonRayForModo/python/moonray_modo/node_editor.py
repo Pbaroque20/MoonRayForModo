@@ -992,7 +992,7 @@ class Editor(QtWidgets.QDialog):
             graph=nodes.effective(self.graph)
             self.output_label.setText('Output: '+graph['nodes'][graph['root']]['type'])
             for identity,value in graph['nodes'].items():
-                try:item=Node(self,identity,value)
+                try:item=Node(self,identity,nodes.drawn(self.graph,value,identity))
                 except Exception as exc:
                     from .preview_diagnostics import record
                     record('Graph editor node %s could not be drawn: %r'%(identity,exc));self.info.setText('A node could not be drawn: %s'%exc);continue
