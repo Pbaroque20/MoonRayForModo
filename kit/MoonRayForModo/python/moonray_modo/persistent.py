@@ -364,6 +364,8 @@ class Session(QtCore.QObject):
             told=_Rediff(self.applied,request,self,report=True)
             told.finished.connect(lambda told=told:None if self.closed else self.output.emit(
                 'MoonRay session: the whole scene is loaded again: %s\n'%(told.why[0] if told.why else 'its text is the one loaded')))
+            # Every one kept until it ends (an earlier one may still run when the next reload comes): close() sees them all.
+            telling=self.__dict__.setdefault('_telling',[]);telling[:]=[t for t in telling if t.isRunning()];telling.append(told)
             self._told=told;told.start()
         # (An absolute edit: no whole scene written; XPU2's session reads it only for a 'full' command.)
         full='none' if absolute else self._write_scene(request,'full',request['text'],(prepared or {}).get('full_bytes'))
@@ -523,7 +525,12 @@ class Session(QtCore.QObject):
         QtCore.QTimer.singleShot(grace,lambda:process.kill() if process.state()!=QtCore.QProcess.NotRunning else None)
 
     def close(self):
-        self.closed=True;self.release(3000)
+        self.closed=True
+        # Its helper threads (a scene written again, a delta made again, why the whole scene went) are not deleted with
+        # it while they run: Qt would end Modo (threads.outlive).
+        from .threads import outlive
+        for thread in [getattr(self,'_rewrite',None),getattr(self,'_rediff',None)]+list(getattr(self,'_telling',[])):outlive(thread,1000)
+        self.release(3000)
         if self.running():self.process.waitForFinished(3000)
         if self.running():self.process.kill();self.process.waitForFinished(2000)
         if not self.running():self._release_mappings();self.workspace.cleanup()
