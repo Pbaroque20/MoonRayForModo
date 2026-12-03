@@ -125,16 +125,21 @@ def scene_text(capture, frame, path):
     return re.sub(r'frame_\d+__', 'frame__', source.read_text(encoding='utf-8', errors='replace'))
 
 
-def redundant_bug(capture, frame, against, path, engine, images, own=0.0):
+def redundant_bug(capture, frame, against, path, engine, images, own=0.0, floor=None):
     """Why a setting that changed neither picture nor time is a bug, or None: MoonRay's scene the same as the other
     frame's (the setting not written), or MoonRay's picture answering it where this engine's does not (own, this
-    engine's change, under half MoonRay's: XPU2's 1.6% at Mirror depth 8 beside MoonRay's 2.1% answers it, 2026-12-01)."""
+    engine's change, under half MoonRay's: XPU2's 1.6% at Mirror depth 8 beside MoonRay's 2.1% answers it, 2026-12-01).
+    Each change is taken net of its engine's frame-to-frame noise (floor): MoonRay's own noise, a new seed each frame,
+    was read as an answer that MoonLightIPR, the same seed every frame, lacked (Total bounces 2 changed no cell in
+    either engine, and the depth frames moved MoonLightIPR's cells as MoonRay's, 2026-12-02)."""
     if engine == 'moonray':
         x, y = scene_text(capture, frame, path), scene_text(capture, against, path)
         return 'the setting is not in the scene' if x is not None and x == y else None
     m, n = images.get((frame, path, 'moonray')), images.get((against, path, 'moonray'))
     if m and n:
-        theirs = change(crop_tiles(m, None), crop_tiles(n, None))
+        floor = floor or {}
+        theirs = max(0.0, change(crop_tiles(m, None), crop_tiles(n, None)) - floor.get('moonray', 0.0))
+        own = max(0.0, own - floor.get(engine, 0.0))
         if theirs >= RESPOND and own < 0.5 * theirs:
             return 'MoonRay answers it, this engine does not'
     return None
@@ -582,7 +587,7 @@ def main(argv=None):
                         # away from the lit edge, a depth past what the cells need): a failure only where it says a bug.
                         # MoonRay: the setting never reached its scene (the scene text as the other frame's). Another
                         # engine: MoonRay's picture answers the setting and its own does not.
-                        why = redundant_bug(a.capture, f, int(against), path, engine, images, d)
+                        why = redundant_bug(a.capture, f, int(against), path, engine, images, d, floor)
                         if why:
                             fail(where, 'redundant: %.1f%% picture change and %+.0f%% time against frame %s: %s' % (100 * d, 100 * dt, against, why))
                         else:

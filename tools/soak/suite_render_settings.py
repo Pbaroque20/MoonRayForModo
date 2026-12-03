@@ -408,6 +408,12 @@ def capture(g, frames=None, static=None, path='form'):
 
 
 g = grid.Grid('render_settings', columns=6)
+# The sun half a degree across, not Modo's 0.01: so small a disc MoonRay meets through glass at about 20 times its light
+# (its disc test rounds the cosine to 1, DistantLight.cc), a spark in the glass cell that tested MoonRay's artifact, not
+# glass (docs/DECISIONS_BACKLOG.md item 6, Option A, 2026-12-02).
+if g.sun is not None:
+    import math
+    grid.set_channel(g.sun, 'spread', math.radians(0.5), g.report['errors'])
 try:
     from moonray_modo import properties
     if not properties.has_render_channels(g.render):

@@ -342,10 +342,11 @@ def surfaces(g):
         grid.set_channel(material, 'smooth', 1.0, c.errors)
         grid.key_channel(g, material, 'smAngle', {1: math.radians(10), 2: math.radians(90)}, c.errors)
     guarded(c, smoothing)
-    # Latitude faces 20 degrees apart, longitude 60: each value smooths more edges than the one before.
-    for c, v in series(g, 'smoothing_angle', [10, 30, 90], group='surfaces', meta={'channel': 'smAngle'}):
+    # Latitude faces 36 degrees apart, longitude 60: 10 smooths nothing, 45 the latitude edges, 90 all of them. (Bands 20
+    # degrees apart, as before, left 30 only 1.2% from 10: too soft a step for the sweep to tell.)
+    for c, v in series(g, 'smoothing_angle', [10, 45, 90], group='surfaces', meta={'channel': 'smAngle'}):
         def angle(c=c, v=v):
-            _, material = thing(g, c, sphere(0.65, 9, 6, 0.65), inside=(0.0, 0.65, 0.0))
+            _, material = thing(g, c, sphere(0.65, 5, 6, 0.65), inside=(0.0, 0.65, 0.0))
             grid.set_channel(material, 'smooth', 1.0, c.errors)
             grid.set_channel(material, 'smAngle', math.radians(v), c.errors)
         guarded(c, angle)
