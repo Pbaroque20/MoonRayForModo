@@ -82,7 +82,6 @@ Parameter Soak Testing checks every setting in all three engines:
 - The **Waveforms** bend the value beneath them, as in Modo, where they were drawn as stripes.
 - 13 textures that rendered black or wrong look as Modo draws them.
 - **Solid procedural textures** on a floor at height 0 are no longer grainy in MoonRay.
-- The **Process** texture follows its **Bias and Gain**, as Modo works them out.
 - **Texture Locator projections** (Planar, Cubic, Cylindrical, Spherical, Front) are worked out at each point in MoonRay and XPU2: no seam on a spherical or cylindrical one, and true on a coarse mesh (a Source Override, on by default).
 
 #### MoonShine graph editor
