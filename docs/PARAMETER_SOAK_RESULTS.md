@@ -41,7 +41,7 @@ This page records what each run found and what was done about it, newest run fir
 |---|---|---|---|---|
 | animation | 16 | 2026-12-01 | SHIPPABLE (0 failures) | Round 21: XPU2 fur on a moving skin under motion blur |
 | cameras | 8 | 2026-12-01 | SHIPPABLE (0 failures) | Round 10: MoonLightIPR Inside Out, Zenith Mode, pixel aspect and lobe switches fixed (3cf922a3); was 25 |
-| geometry | many | 2026-12-01 | 16 failures | Frame 2 wrongly called stale (UDIM; judge fixed, round 14); MoonLightIPR fur and ocean open |
+| geometry | many | 2026-12-03 | 2 failures (was 16) | Round 63, today's builds. Left in MoonLightIPR: fur length 0.15 (its fibres' shadows pattern the tiles, 0.89), and the Ocean Plane's sun glint in one corner, where MoonRay has the short waves as a normal map ([Decisions backlog](DECISIONS_BACKLOG.md) item 8) |
 | interactions | 19 | 2026-12-03 | 1 failure (was 13) | Round 64: the plugin's checker read a hair past each edge in every engine (a floor lying on an edge came out as diagonal hatching in MoonRay, 10 failures); MoonLightIPR's rough refraction drawn as MoonRay's Beckmann lobe. Left: MoonLightIPR's rough glass over the checker (frame 2, 0.83) |
 | materials | 215 | 2026-12-03 | 2 failures (was 4) | Round 64: a converted material's roughness curve and strength worked out at each hit in MoonLightIPR as its form's (the converted roughness map was 1.45x MoonRay); left: roughness 0.95, MoonLightIPR 1.42x MoonRay with Modo between them, [Decisions backlog](DECISIONS_BACKLOG.md) item 7 |
 | render_settings | 12 | 2026-12-03 | SHIPPABLE (0 failures; was 8) | Round 63, today's builds of every engine |

@@ -6,6 +6,15 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 
 ## Open
 
+### 8. An Ocean Plane's sun glint: MoonLightIPR shows one MoonRay does not (2026-12-03)
+The geometry sweep's Ocean Plane with waves (frame 9) matches in 91% of its tiles; MoonLightIPR alone shows a bright,
+striped sun glint in one corner, which lifts the cell's mean to 1.24x MoonRay's. MoonRay is given the ocean's shorter
+waves as a normal map (the Source Override "Ocean split", on by default), which its texture filtering smooths at a
+distance; MoonLightIPR displaces every wave as geometry, so the sun catches the small facets there.
+- **Option A (recommended):** accept it as the two ways of drawing a sea (a judge note on that cell).
+- **Option B:** give MoonLightIPR the same split (long waves displaced, short ones as a normal map): the engines agree,
+  at the cost of a normal-map path for seas in MoonLightIPR.
+
 ### 7. Very rough, strong highlights: MoonLightIPR brighter than MoonRay, Modo between (2026-12-03)
 The materials sweep's roughness series (Specular 100%) is the last materials difference: MoonLightIPR's cells read
 brighter than MoonRay's as roughness rises. Cell means against Modo's own render of the frame (round 51):

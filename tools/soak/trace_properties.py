@@ -417,6 +417,11 @@ def procedural_value(value, name, kind):
     # A switch held as 0 or 1 is turned over, and a share up to 1 halved: 1 + 1 and 1.0 * 2 were held at 1 by Modo, and
     # read as settings the kit does not read (round 20: ForeAlpha, BackAlpha, Full3D...).
     if isinstance(value, int):
+        from moonray_modo import procedural_nodes
+        # A count (X and Y Repeats, Count, Levels...) one more: as a switch, 1 became 0, which the kit reads as unset
+        # (1), and Tiles' repeats read as dead.
+        if name in procedural_nodes.WHOLE and name not in procedural_nodes.SWITCHES:
+            return value + 1
         return 1 - value if value in (0, 1) else value + 1
     if isinstance(value, float):
         return value / 2 if 0 < value <= 1 else (value * 2 if value else 0.5)
@@ -768,6 +773,13 @@ def moonshine_group():
         rows.append(row)
         if PROGRESS:
             PROGRESS.write_text('moonshine sources %s: %d rows' % (kind, len(rows)))
+    # An Environment graph's nodes draw an environment, not a surface: the kit refuses them in a material's graph (every
+    # route's error says so) and reads an environment's graph in Modo, as its layers (environments.collect,
+    # shader_tree_environment). Not traced here, rather than dead.
+    for row in rows:
+        routes = [v for v in (row.get('routes') or {}).values() if isinstance(v, str) and v.startswith('error')]
+        if row.get('result', '').startswith('DEAD') and routes and all('an Environment graph node' in v for v in routes):
+            row['result'] = 'not traced (an Environment graph node: read in Modo, as its environment\'s layers)'
     return rows
 
 
@@ -803,6 +815,41 @@ def switch_on(kind, source, name, defaults):
     # Counted once other than Modo's default (Magnitude above 0, Octaves above 1): one more than it.
     above = (float(switch_default) if isinstance(switch_default, (int, float)) else 0.0) + 1.0
     return {switch: above if spec['type'] == 'Float' else int(above)}
+
+
+def live_picture_of(source_graph, identity='node'):
+    """The graph editor's live picture of a Modo procedural node (node_previews.live, the one that follows a drag), as
+    bytes, or None where the node has none (fed by another node, or the library is not built). Qt is not needed for it:
+    where PySide2 is missing, stand-ins are there only while the picture is made (left in place, the kit's own
+    QSettings lookups failed and every engine's scene with them)."""
+    added = []
+    try:
+        import PySide2  # noqa: F401
+    except ImportError:
+        qt, core, gui = types.ModuleType('PySide2'), types.ModuleType('PySide2.QtCore'), types.ModuleType('PySide2.QtGui')
+
+        class _QObject:
+            pass
+        core.QObject = core.QRunnable = _QObject
+        core.Signal = lambda *a, **k: None
+        core.Slot = lambda *a, **k: (lambda f: f)
+        qt.QtCore, qt.QtGui = core, gui
+        shiboken = types.ModuleType('shiboken2')
+        shiboken.isValid = lambda o: True
+        for name, module in (('PySide2', qt), ('PySide2.QtCore', core), ('PySide2.QtGui', gui), ('shiboken2', shiboken)):
+            if name not in sys.modules:
+                sys.modules[name] = module
+                added.append(name)
+    try:
+        from moonray_modo import node_previews, nodes
+        if node_previews.library() is None:
+            return None
+        graph = nodes.effective(source_graph)
+        record = node_previews.live_record(graph, identity, node_previews.frame(source_graph, graph, identity))
+        return None if record is None else bytes(node_previews.live_picture(record))
+    finally:
+        for name in added:
+            sys.modules.pop(name, None)
 
 
 def moonshine_procedurals_group():
@@ -859,6 +906,11 @@ def moonshine_procedurals_group():
                 changed = graph(kind, dict(defaults, **switched, **{name: value}))
                 nodes.validate(changed)
                 row.update(judge_routes(start, engines(graph_scene(changed, values), values), names))
+                # The graph editor's live picture of the node (what follows a drag): does it follow this setting too?
+                before_live = live_picture_of(graph(kind, dict(defaults, **switched)))
+                after_live = live_picture_of(changed)
+                row['live'] = 'none' if before_live is None or after_live is None else (
+                    'follows' if before_live != after_live else 'unchanged')
             except Exception as e:
                 row['result'] = 'error: %s' % e
             rows.append(row)
