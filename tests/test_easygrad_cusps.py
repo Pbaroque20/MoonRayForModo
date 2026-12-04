@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """EasyGrad's cusps in their own order, as Modo reads them (its render of the processing suite, 2026-12-02): the first two
 neighbours whose span holds the value blend it, a pair running backwards holds nothing, below the first cusp is the first
 colour. The kit sorted them, which put a moved cusp's colour between the others. No Modo."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Undo an .lpk that unpacked into the Kits folder itself, whose cleanup (stale_files) then took Kits for the kit's own folder
 and moved every other kit's files into Kits/_replaced/<time>/.
 

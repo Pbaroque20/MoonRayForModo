@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Qualify immediate CPU fallback with unprofiled controls and retained-flight recovery."""
 import argparse,json,statistics,subprocess,sys,time
 from pathlib import Path

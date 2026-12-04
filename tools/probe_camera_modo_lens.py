@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a dw camera that uses the Modo camera's lens. A new dwPerspectiveCamera is given a lens in Modo's
 own channels; the evaluated Modo channels and what the render reads are written down, then the same with the switch
 off (the MoonRay lens drives Modo's again). Writes test-results/camera-modo-lens/report.json and a picture of its form."""

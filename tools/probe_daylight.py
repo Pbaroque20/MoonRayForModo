@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a box on the ground under Modo's physically based daylight and physical sun, rendered by Modo and exported for MoonRay.
 
 tools/check_daylight.py renders the exported scenes and sets the two side by side."""

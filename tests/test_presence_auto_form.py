@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Automatic Presence Shadows greys Presence Shadows at once, in the render settings and on lights, and a light's own value is
 then not written; and XPU2 RT Sample % (RT Sample % in the render settings) in the preview's preferences as in the render settings."""
 import pathlib

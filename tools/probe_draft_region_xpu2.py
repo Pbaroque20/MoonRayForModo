@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Draft with a region, rendered by MoonRay XPU and then by XPU2, to compare the two.
 
 For each renderer (Preferences > MoonRay > XPU2: MoonRay XPU, then XPU2) with the scene in XPU mode: Draft on, a region

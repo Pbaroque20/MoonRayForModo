@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: an environment image under each of Modo's Texture Locator projections, as Modo renders it and as
 the plugin writes it for MoonRay. The image is tools/make_uv_code_image.py's (its colour is where in it a pixel is), so
 Modo's render, through a spherical camera at the origin (the whole sphere, latitude-longitude), reads as the image

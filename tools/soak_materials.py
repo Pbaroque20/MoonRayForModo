@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A soak of every native MoonRay material the plugin offers, without Modo: each is written by the plugin's own scene
 writer (rdla.scene_text, the path a material assigned in Modo takes) onto the two boxes of a captured scene, and rendered
 by MoonRay from the command line three times: with its defaults (vector mode), with every attribute that can be set

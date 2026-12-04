@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The MoonRay Terminal's record: commands as typed, what programs print split into lines, how they end, and programs the
 plugin starts with Python's subprocess seen by the audit hook; and its entry in the MoonRay menu."""
 import pathlib

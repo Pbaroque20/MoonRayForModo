@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A mesh's normals as the geometry adapter hands them over (mesh_reader.Mesh): a face with a normal of no length, or one
 that is not a number (a degenerate polygon's, until Modo's Mesh Cleanup), has none, and is smoothed as a face without a
 map is. Handed on, XPU2 left the scene to MoonRay XPU ("invalid normal"; a tester's car interior, intPictoMeter_geo)."""

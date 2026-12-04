@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: which value type Modo's Python makes an object reference from (for handing a scene from native code)."""
 import json
 import pathlib

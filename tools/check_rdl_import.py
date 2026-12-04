@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What the RDL importer makes of a scene, and how the result renders against the original.
 
 Usage: check_rdl_import.py <moonray-runtime> <scene.rdla> [...]

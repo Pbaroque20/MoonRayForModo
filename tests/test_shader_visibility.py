@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Shader item's visibility switches (evaluated.shader_switches): a Shader put above a surface's base Shader with
 Visible to Camera off hides the surface from the camera and keeps it in reflections, as Modo renders it. Modo's own
 surface flags, which the geometry adapter hands over, do not carry them (a tester's report)."""

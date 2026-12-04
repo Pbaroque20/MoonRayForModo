@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Motion blur by the camera rendered through: the one keyed for the frame in the Camera Sequence, else the MoonRay camera
 chosen to render through, else Modo's render camera (host.rendered_camera), as the reading takes it. Its Motion Blur is
 what every engine blurs by, realtime too: the preview has no motion blur switch of its own any more (MoonLightIPR's

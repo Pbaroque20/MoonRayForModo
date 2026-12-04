@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: pictures of the Fur material's guides and maps for the README, Modo's renderer beside MoonRay.
 
 The scene of tools/probe_cl_fur_guides.py and tools/probe_cl_fur_maps.py in one: a 1 x 1 patch of quads ('Skin') wears a

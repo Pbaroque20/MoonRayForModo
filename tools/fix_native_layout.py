@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Apply narrow Windows layout/allocation fixes to the pinned upstream sources."""
 from pathlib import Path
 import re

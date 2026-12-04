@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A mesh's UVs are written once for MoonRay and XPU2 where a layer lays its image on with the mesh's own UV map as it
 is (coordinates.aliased_keys): its named set held the very numbers of the mesh's uv_list and of modo_primary_uv, a
 third copy. The layer reads modo_primary_uv instead: the same numbers under another name. A tester's dragon carried

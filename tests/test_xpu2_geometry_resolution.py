@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """XPU2 takes a scene with Limit Geometry Resolution on (enable_max_geometry_resolution): a tester's car scene went to
 MoonRay XPU with "__SceneVariables__ / enable_max_geometry_resolution: nondefault setting unsupported". MoonRay's own
 geometry reads neither setting; the kit applies the cap to the meshes' resolutions it writes, so XPU2 is handed the same

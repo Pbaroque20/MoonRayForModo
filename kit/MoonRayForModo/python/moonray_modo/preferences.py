@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What the preview window remembers on this machine, apart from any scene."""
 from PySide2 import QtCore, QtWidgets
 from . import native
@@ -134,14 +136,11 @@ KEYS = {
     # XPU2 RT follows a camera drag in the viewport step by step (opt-in, as MoonLightIPR's Follow drags); off, a drag of
     # the viewport's camera is rendered once the mouse is let go.
     'xpu2/follow_drags': (False, bool),
-    # Rhea's own outlines (rhea/DESIGN.md 42): black lines over its smooth light on the pictures Rhea draws, fading out with
-    # them as XPU2's picture comes in; on by default (the user, 2026-11-28). Not Draft, which is MoonLightIPR's as before.
-    'xpu2/rhea_outlines': (True, bool),
     # Rhea's look (the user, 2026-12-03): its vector gradient (the default, outlines at full strength) or the radiance
     # cache as it is (its outlines greying with distance).
     'xpu2/rhea_style': ('vector', str),
 }
-RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance cache', 'vanilla')]
+RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance projection', 'vanilla')]
 # Realtime with MoonRay XPU: off, on the processor (MoonRay's vector mode), or on the graphics card (XPU).
 XPU_REALTIME_MODES = ('off', 'vector', 'xpu')
 XPU_REALTIME_CHOICES = (('off', 'Off'), ('vector', 'On the processor (vector)'), ('xpu', 'On the graphics card (XPU)'))
@@ -288,7 +287,7 @@ class Dialog(QtWidgets.QDialog):
         cache_row.addWidget(self.cache, 1)
         cache_row.addWidget(browse_cache)
         cache_row.addWidget(clear_cache)
-        form.addRow('Cache folder', cache_row)
+        form.addRow('Scene cache folder', cache_row)
         form.addRow(check('scene_cache', 'Scene cache',
                           "Keeps a scene's prepared meshes in the cache folder (simplified and packed for the realtime previews, "
                           'tessellated), so that a scene opened again, or the same meshes in another, is ready sooner. At most '
@@ -332,18 +331,13 @@ class Dialog(QtWidgets.QDialog):
         at = form.getWidgetPosition(self.realtime_share)[0] + 1
         form.insertRow(at, 'XPU2 RT engine', rt_engine)
         form.insertRow(at + 1, rt_drags)
-        rhea_outlines = check('xpu2/rhea_outlines', 'Rhea outlines',
-                              'MoonRay XPU2 RT (Rhea) only. Rhea draws black outlines (silhouettes, edges between objects, creases) over '
-                              "its smooth colours, fading out with its picture as XPU2's comes in. Off, Rhea's picture has no lines. "
-                              'Draft is not affected')
-        form.insertRow(at + 2, rhea_outlines)
+        # Rhea's outlines are part of its style, always drawn (the user, 2026-12-03: no separate switch for them).
         rhea_style = combo('xpu2/rhea_style', RHEA_STYLE_CHOICES,
-                           "MoonRay XPU2 RT (Rhea) only. How Rhea draws what it has learned while XPU2's picture comes in. Vector "
-                           'gradient: each object as a clean gradient of its own colours, its outlines black at every distance. '
-                           'Radiance cache: the light Rhea has learned, as it is, its outlines greying with distance. Shows at the '
-                           'next picture')
-        form.insertRow(at + 3, 'Rhea style', rhea_style)
-        at += 1
+                           "MoonRay XPU2 RT (Rhea) only. How Rhea draws what it has learned while XPU2's picture comes in, with its "
+                           'outlines (silhouettes, edges between objects, creases). Vector gradient: each object as a clean gradient '
+                           'of its own colours, its outlines black at every distance. Radiance projection: the light Rhea has learned, as '
+                           'it is, its outlines greying with distance. Shows at the next picture')
+        form.insertRow(at + 2, 'Rhea style', rhea_style)
         # Rhea's radiance cache (rhea/rhea_cache.h): in memory or on disk, and its button beside it, Flush (in memory) or
         # Clear (on disk) Radiance Cache.
         rhea_cache = combo('xpu2/rhea_cache', RHEA_CACHE_CHOICES,

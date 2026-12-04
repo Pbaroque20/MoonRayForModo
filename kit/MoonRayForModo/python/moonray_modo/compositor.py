@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A scene's compositor: a graph of nodes over the buffers of a finished render, and what it makes of them.
 
 The graph is kept with the scene's settings. Its nodes take the render's buffers (the beauty, the denoised beauty, any

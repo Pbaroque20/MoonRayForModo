@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: a scene packaged as Package Render Scene packages it (assets.package), to see what is not local and what
 other renderers' items leave in it: the scene's item types of other renderers (Octane and the like), the packaged
 scene.rdla's file names outside the package folder, and its objects named after those items. The scene from

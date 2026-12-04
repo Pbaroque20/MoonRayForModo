@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Launch an isolated, hidden Modo command-line instance for API checks."""
 import pathlib
 import subprocess

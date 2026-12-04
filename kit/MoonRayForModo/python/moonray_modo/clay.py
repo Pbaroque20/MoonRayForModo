@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Preview-only surface overrides; authored materials and displacement stay intact."""
 CHOICES=(('Materials','materials'),('Clay — Terracotta','terracotta'),('Clay — Gray','gray'))
 COLORS={'terracotta':[0.48,0.16,0.075],'gray':[0.35,0.35,0.35]}

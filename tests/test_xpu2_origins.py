@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 import copy
 import unittest
 from xpu2.origins import plane_hit,summarize,blocker,POLICIES,validate_fixture,blocker_activity,validate_source_hits

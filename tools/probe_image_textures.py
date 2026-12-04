@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Create a UV image-layer fixture in an isolated Modo process."""
 import json
 from pathlib import Path

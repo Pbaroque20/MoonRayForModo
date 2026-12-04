@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Select a single interior medium for a surface material assignment."""
 import json
 from .textures import EFFECT_ALIASES

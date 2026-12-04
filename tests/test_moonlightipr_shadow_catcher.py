@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The kit's shadow catcher in MoonLightIPR (backplate.py; MoonRay's tools/port_shadow_catcher.py): the material record
 carries MATERIAL_SHADOW_CATCHER, MATERIAL_CATCHER_MATTE and its strength (scene form 'Z'), which the session reads."""
 import pathlib

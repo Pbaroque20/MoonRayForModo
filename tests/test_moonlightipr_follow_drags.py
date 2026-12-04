@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's Follow drags in the preview's preferences: off unless chosen (a drag is rendered once the mouse is let
 go), the panel's live tick asking it, and the session holding a render at the press and taking it up at the release."""
 import sys

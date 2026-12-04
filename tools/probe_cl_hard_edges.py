@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: tools/probe_cl_smooth_render.py with the MoonRay Source Override "Displaced hard edges stay sharp"
 (native.displaced_hard_edges) as PROBE_HARD_EDGES says (1 on, 0 off), whatever the test profile's preference: what the
 kit hands MoonRay, XPU2 and MoonLightIPR either way, for test-results/hard-edges/render.py."""

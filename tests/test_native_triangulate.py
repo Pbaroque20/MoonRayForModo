@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Polygons cut by the geometry adapter (native-modo/triangulate.cpp, polygons.triangulate) against polygons.py's own
 cutting, a face at a time: the same triangles under MoonRay's rules and under the override's, n-gons convex, concave,
 non-planar, degenerate and tiny, quads and triangles kept whole for MoonRay (cut_mesh) and all cut for MoonLightIPR."""

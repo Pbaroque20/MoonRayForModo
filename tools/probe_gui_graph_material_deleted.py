@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a DWA material made, its MoonShine graph editor open (window, then docked), and the material
 deleted while it is open, as a tester did; then the same with the material's group (mask) deleted. Modo crashed so;
 now the editor closes and Modo goes on. After each step the editors standing are listed with Python's errors.

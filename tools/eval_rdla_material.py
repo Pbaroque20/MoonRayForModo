@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Evaluate a material's inputs in an exported .rdla by hand: its ModoTextureMap graph with every image replaced by a
 value given on the command line, so what a mask does to the albedo can be read without rendering.
 Usage: eval_rdla_material.py <scene.rdla> <material name> <texture-substring=value> ... [--attr albedo]

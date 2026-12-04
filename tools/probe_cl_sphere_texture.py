@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: the artist's steps of 2026-10-30, a sphere, a Dwa material, an image wired into its albedo in
 the graph editor; the scene as the plugin hands it to the renderers written out for rendering outside Modo with
 MoonRay and XPU2. Writes test-results/sphere-texture/snapshot.pickle and report.json."""

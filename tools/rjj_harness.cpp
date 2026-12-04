@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // The kit's Enhance: Modo (RJJ) patterns (native-port/maps/ModoProcedural/modo_patterns.h, as MoonRay, XPU2 and
 // MoonLightIPR compile them) over the plane tools/probe_cl_rjj_reference.py renders in Modo: a 2 x 2 plane at the
 // origin seen from straight above, image x along world X, image rows down along world +Z. Each pixel is

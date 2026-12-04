@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Runs a soak suite (tools/soak/suite_<name>.py) in the test Modo: tools/launch_gui_probe.py takes probes only from
 tools/ itself (probe.resolve().parent == tools), so this stands in for whichever suite MOONRAY_SOAK_SUITE names.
 

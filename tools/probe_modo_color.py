@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the preview follows Modo's own colour management unless told otherwise.
 
 A ball under Modo's light, rendered with MoonRay. What was read of Modo's colour management and what the display then

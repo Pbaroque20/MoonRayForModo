@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's denoised beauty after a Render (RT off), from the session alone: check_moonlightipr_session.py's scene
 packed as a Render packs it (every sample, flat out, not denoised as it goes), then (a) rendered to its end and (b)
 paused partway, as Stop pauses it; each time the denoised view asked for ('view 0 denoised'). The picture that comes

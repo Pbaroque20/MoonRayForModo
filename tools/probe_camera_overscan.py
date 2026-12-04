@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: overscan follows the camera rendered through.
 
 Modo's render camera is given an overscan of 1.2. Noted, for the scene as it is read and as it is written for a render

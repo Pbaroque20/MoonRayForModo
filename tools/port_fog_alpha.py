@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Fog in a camera ray's alpha past a see-through (presence) surface.
 
 MoonRay's alpha forgets the fog in front of a partly see-through surface. In scalar mode, computeRadiancePresence sets

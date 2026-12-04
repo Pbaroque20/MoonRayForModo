@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Obtain a native call stack from this project's renderer test process only."""
 from pathlib import Path
 import os

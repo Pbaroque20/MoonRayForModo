@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: an image layer's Low Value and High Value are followed.
 
 A ball wearing a white image as its diffuse colour, under Modo's directional light, in a black environment. It is

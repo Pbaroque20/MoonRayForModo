@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // host.subdivision_creases for the plugin's Python, in one call: Modo's subdivision weights on the edges and points of
 // a subdivided mesh's faces. Python asked Modo for each edge by its two points, an edge and a point at a time (every
 // edge of a heavy subdivided mesh, Modo's thread held). The same edges in the same order (each once, as the faces first

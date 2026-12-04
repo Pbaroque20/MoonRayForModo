@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: motion blur while MoonLightIPR follows the scene.
 
 A MoonRay sphere is keyed to cross the view in one frame, and the time set between its keys. The preview follows the

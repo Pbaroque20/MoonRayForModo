@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonShine -> Shader Tree (shader_tree_revert): which nodes of a converted graph the conversion made, a MoonRay
 material's graph with them taken out, effect names written back in Modo's spelling, and the report. The Modo side (layers
 put back, images loaded, a new layer from an added node, undo) is tools/probe_cl_shader_tree_revert.py's: on the round-3

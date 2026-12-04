@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What a MaterialX file names for adjusting becomes the imported material's own controls."""
 import sys
 import tempfile

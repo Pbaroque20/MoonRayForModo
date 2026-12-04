@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's Specular Amount layers (soak, materials 2026-12-01: a specular map on the form path changed the picture
 1% in MoonLightIPR, 22% in MoonRay and XPU2). The layer goes to the _specShare channel as its share of the lobe, which is
 then the most any amount can be, and each material row's amount its share too."""

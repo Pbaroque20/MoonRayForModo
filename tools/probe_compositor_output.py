@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a render to a file writes the compositor's picture beside it.
 
 Two balls, a denoiser on, and a compositor graph stored with the scene (the denoised beauty, a stop up, multiplied by

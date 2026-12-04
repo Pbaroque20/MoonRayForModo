@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Cryptomatte names and IDs given in the Cryptomatte tab, and picking from the Cryptomatte buffer.
 
 Two balls are given the Cryptomatte name "pair" and a box the ID 77, through the tab's commands. The object

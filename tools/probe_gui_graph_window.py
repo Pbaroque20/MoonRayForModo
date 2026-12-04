@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: MoonRay > Open MoonShine Graph Editor (moonray.graph.open) with nothing selected: the window opens
 with no graph, the line and the list of the scene's materials with a graph; a material chosen in the list is edited
 there; the window closed, Modo quits (the exit code says whether it crashed: 1 is clean). report.json in

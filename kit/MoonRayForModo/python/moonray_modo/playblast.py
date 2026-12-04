@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR Playblast: an animation rendered on the graphics card, a PNG a frame, to look at how it moves.
 
 Each frame is read from the scene inside a Modo command, as an animation's frames are, rendered by MoonLightIPR into

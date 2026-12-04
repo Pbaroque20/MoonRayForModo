@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the tread's material stack as the plugin reads it (host's material_stack) in the tyre scene with its
 Group Mask at Normal (test-results/tyre-as-saved-normal/tyre_group_mask.lxo): each row bottom first, its colour,
 diffuse amount and layers, and what Modo's Shader Tree holds below the tread's group. Written to

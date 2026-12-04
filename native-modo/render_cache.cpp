@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Read-only evaluated geometry export. All host calls run on Modo's main thread.
 #include <lx_item.hpp>
 #include <lx_value.hpp>

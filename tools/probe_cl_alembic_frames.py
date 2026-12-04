@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test for README pictures: an Alembic fluid (MOONRAY_PROBE_SCENE, the tester's Mesher.abc) read by the kit at a few
 frames (MOONRAY_PROBE_FRAMES, e.g. 90,120,150,180) with motion blur, as a render reads it, under one camera that sees the
 fluid at all of them, its material a glossy blue and the backdrop darkened so the splash shows. Each frame's scene is

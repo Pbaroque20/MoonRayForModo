@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Scenes closing, told to whoever holds an item of one (the graph editor, docked or not). An item of a closed scene
 still answers as if it were there (its id, its name; ids are the same from one scene to the next), and a value written
 to it crashed Modo; so the editor lets go of its material when its scene is destroyed.

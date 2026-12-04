@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Retain compact, reproducible overhead and shared-record measurements."""
 import json, statistics, sys
 from pathlib import Path

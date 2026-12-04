@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate native GPU record-table reuse, version checks and fallback against original XPU."""
 import argparse, datetime, json, os, statistics, subprocess, sys, time
 from pathlib import Path

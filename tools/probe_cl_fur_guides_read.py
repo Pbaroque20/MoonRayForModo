@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the kit reading a Fur material's guides out of a scene (extra_geometry.fur_guides), as the preview
 and renders do. Opens MOONRAY_PROBE_SCENE (test-results/fur-guides/guides.lxo: guides on the base surface), reads its
 fur with each guide mode, then with the guides in a mesh of their own, and writes how many guides were found, the

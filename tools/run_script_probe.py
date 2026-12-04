@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run a project-owned Modo fixture with a bounded process lifetime."""
 import pathlib
 import subprocess

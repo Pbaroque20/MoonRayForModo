@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene with an Ocean Plane (PROBE_SCENE) read as MoonLightIPR's playblast reads it, frame after frame
 (PROBE_FIRST to PROBE_LAST): animation.capture_frame under host.by_engine('moonlightipr'), then packed for MoonLightIPR
 (moonlightipr_scene.pack, full-size textures). For each frame, how long the reading and the packing take, the plane's

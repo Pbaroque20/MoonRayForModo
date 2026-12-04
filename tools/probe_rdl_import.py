@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: import MoonRay scenes into Modo and write each back out as the plugin would render it.
 
 PROBE_RDL names a folder of documents made by tools/check_rdl_import.py --documents (the scenes as MoonRay's reader

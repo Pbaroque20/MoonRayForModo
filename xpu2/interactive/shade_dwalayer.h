@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Private XPU2 shading library, shared CPU/CUDA: the DwaBase combinators
 // (DwaLayer, DwaMix, DwaTwoSided, DwaSwitch, DwaColorCorrect, DwaAdjust) as a
 // tree of nodes the devices walk without recursion (OptiX has none), and

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene read as Surfaces: Modo evaluated geometry reads it (Modo's render cache, displaced by Modo for
 MoonRay and XPU2, host.by_engine), beside its meshes as stored. PROBE_SCENE the .lxo; PROBE_ENGINE the engine read for
 (moonray: displaced by Modo; moonlightipr: not). For each mesh read: its points, triangles and bounds; how long the

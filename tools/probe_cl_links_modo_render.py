@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: Modo's own render of a red box at x = -1.2 and a blue one at x = 1.2, embedded, then the red one made a
 proxy by proxy.convert; and what Modo's render cache gives the kit for it then (evaluated.capture). Whether Modo itself
 places a converted proxy where its mesh stood. Written to test-results/links/modo-render."""

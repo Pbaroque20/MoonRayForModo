@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: Convert to MoonRay Rect Light (moonray.light.convert). An area light 2 x 0.5, coloured, radiance 3,
 turned and moved under a locator, with Visible to Camera on, over a plane. The scene's MoonRay text is written before
 and after the conversion, and the light's lines in each kept: what MoonRay is given must be the same light. Also: the

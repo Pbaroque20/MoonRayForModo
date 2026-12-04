@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A matte shadow catcher (a MoonRay Object's Make as Shadow Catcher) shows what the camera would see past it, darkened
 by the shadows on it, rather than black: MoonRay (tools/port_shadow_catcher.py), XPU2 and MoonLightIPR alike."""
 import pathlib

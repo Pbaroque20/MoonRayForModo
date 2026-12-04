@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run host work only from Modo's safe main-loop idle callback."""
 from collections import OrderedDict
 import traceback

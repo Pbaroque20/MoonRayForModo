@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: seas on Modo's own meshes in the viewport (ocean_meshes.py). A new scene: a 40 m plane of 4 x 4 quads at 2 m, its
 UVs Modo's planar projection, wearing a MoonShine material whose graph displaces it by an Ocean node (four tiles
 across), written as the graph editor writes it (properties.write, which gives the plane the kit's package); and an

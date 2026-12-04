@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo command UI invalidation for scene-owned MoonRay settings."""
 import lx
 import lxifc

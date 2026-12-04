@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Measure independent CPU work overlapping real GPU batches; not a render benchmark."""
 import argparse
 import json

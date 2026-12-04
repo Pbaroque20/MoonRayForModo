@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolate one GPU algebra change. Numerical differences remain failures, not new tolerances."""
 import argparse
 import datetime

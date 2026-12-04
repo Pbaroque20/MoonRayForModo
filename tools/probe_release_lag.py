@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test (tools/launch_gui_probe.py, a test profile): what MoonLightIPR does between an edit let go and its
 picture changing. The scene in MOONRAY_PROBE_SCENE is followed by MoonLightIPR in realtime (the RT switch where the kit
 has one); an item is moved five times by command, as a drag ends; each time the reading of the scene (panel._capture),

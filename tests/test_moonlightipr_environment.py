@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's environment image as MoonRay is given it: a plain HDRI turned half a turn about the vertical in its
 own space (environments.emit), a baked stack not; and textures larger than the limit fitted with their shape kept."""
 import pathlib

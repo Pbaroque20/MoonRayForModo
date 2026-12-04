@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene for the MoonShine graph's Ocean nodes. An 800 m sea of 200 x 200 quads with a UV map from 0 to 1,
 its MoonShine material's graph displaced by an Ocean node (80 m tiles, ten across, 512 points, 12 m/s wind, a 1.5 m
 swell), the crests' glow mixed into its colour by Ocean Crest, white foam over it and into its roughness by Ocean Foam,

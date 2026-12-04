@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the kit reading a Fur material's vector map and width map out of a scene (extra_geometry), as the
 preview and renders do. Opens MOONRAY_PROBE_SCENE (test-results/fur-maps/maps.lxo: FurVector, FurWidth on the patch),
 reads its fur with no map, the vector map, and the width map, with the kit's own runtime's grower or Python's, and

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Portable animation collection, bounded to a single captured frame at a time."""
 import json,math
 from pathlib import Path

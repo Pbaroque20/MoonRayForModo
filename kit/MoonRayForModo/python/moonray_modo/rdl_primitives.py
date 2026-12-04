@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Editable approximations of MoonShine analytic geometry; never execute RDLA."""
 import math
 

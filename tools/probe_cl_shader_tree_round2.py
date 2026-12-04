@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the second test scene for Shader Tree -> MoonShine (shader_tree_scene), what the first
 (probe_cl_shader_tree_scene.py) left in the Shader Tree: a grid of cubes, one material each, by polygon tag:
   row 1  an image laid on by a Planar, Cubic, Spherical, Cylindrical and Front projection;

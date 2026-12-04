@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred exporter and MaterialX integration cases. Not run by installation."""
 import json,sys,tempfile,unittest
 from pathlib import Path

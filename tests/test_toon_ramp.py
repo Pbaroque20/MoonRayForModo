@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A toon material starts with its diffuse ramp brightest facing the light (issue 127); a MoonRay scene keeps its own."""
 import pathlib
 import sys

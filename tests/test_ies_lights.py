@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Photometric lights by their IES profiles (ies_lights): reading an IES file, the profile toward a direction as
 Modo's renderer reads it (nadir along the light's -Z, C0 toward its +Y, the C planes folded about C0-C180), the cube of
 cookie projectors MoonRay is given, and MoonLightIPR's records of them. No Modo or renderer launch."""

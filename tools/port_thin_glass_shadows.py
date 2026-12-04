@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Thin glass lets light through to the shadows it casts.
 
 MoonRay's shadow rays stop at any surface but one less than wholly present (presence shadows, accumulateRayPresence):

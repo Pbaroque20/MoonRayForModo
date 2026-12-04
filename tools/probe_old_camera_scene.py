@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a scene saved with MoonRay camera items, loaded again.
 
 MOONRAY_PROBE_STEP=save makes a perspective and an orthographic MoonRay camera (focal length 45, film width 7) and

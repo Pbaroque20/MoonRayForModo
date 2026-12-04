@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the light path expressions editor adds a preset as a row, and marks an expression written wrong.
 
 Every preset is chosen from the menu, the first one twice, so its second name has to differ. Then one expression is

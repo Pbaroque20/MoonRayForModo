@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native strands, points and file-backed VDB volumes; no proxy polygon shells."""
 import json,math,re
 from pathlib import Path

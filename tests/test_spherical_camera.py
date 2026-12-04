@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Modo camera of Spherical Map or Spherical VR projection renders through MoonRay's spherical camera
 (host.spherical_camera): it stopped the scene with "Unsupported camera projection" before."""
 import math

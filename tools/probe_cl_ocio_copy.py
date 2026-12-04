@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a copy of MOONRAY_PROBE_SCENE whose OCIO configuration is one Modo ships (MOONRAY_PROBE_OCIO, aces by
 default), for a test Modo that has not the scene's own: opened in the window, Modo asked about the missing one and
 the scene never finished loading. Saved beside the scene's images' folder as PROBE_COPY; report in

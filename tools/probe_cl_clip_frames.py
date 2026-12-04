@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: how Modo reads an image sequence clip, and what its clip and Image Map choices are. Writes
 MOONRAY_PROBE_OUT/clip_frames.json (default test-results/clip-frames):
   hints     the choices of the clip's alphaMode, endBehavior, holdType and the Image Map's pixBlend, as Modo lists them;

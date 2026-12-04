@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Values an item carries for its materials to read: MoonRay's primitive attributes.
 
 A material's AttributeMap reads a named value from the shape it is on: a colour, a number, a direction. Here each

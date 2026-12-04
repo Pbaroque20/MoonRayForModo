@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Shared mesh prototypes with individual affine instance shutter transforms."""
 from .rdla import IDENTITY,matrix,node_matrix,string,array
 from . import cryptomatte,lighting

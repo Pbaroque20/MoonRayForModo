@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Variation Texture by Particle: each replica (each instance of a mesh) carries a number of its own, the same each
 time, for MoonRay as an attribute of each instance and for MoonLightIPR in each instance's record; a mesh standing alone
 carries one on its points. And the Gradient's Bump and Displacement Height (read as the Bump and Displacement channels

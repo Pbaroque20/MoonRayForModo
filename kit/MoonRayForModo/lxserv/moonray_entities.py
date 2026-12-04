@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's own scene objects as Modo items: one item type per class, and their commands.
 
 Each class in entity_catalog.json becomes a locator-based item type, moonray.<Class>, whose

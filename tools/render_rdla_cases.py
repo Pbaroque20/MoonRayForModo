@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render RDLA scenes with a runtime's moonray.exe (scalar), each to the output its scene names, unless the picture is
 newer than the scene; then print each picture's mean and largest red, green and blue, and, given a Modo picture named
 modo_<case>.Final Color Output.0001.exr beside it, the ratio of the means.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Surfaces: Modo evaluated geometry, for MoonRay and XPU2, takes meshes Modo has displaced (host.by_engine), and Modo's
 render cache gives them the normals of the surface before it was displaced: a bumped sphere carried its round sphere's
 normals, so its bumps were lit flat and showed only in its outline. A surface whose material's Displacement layers

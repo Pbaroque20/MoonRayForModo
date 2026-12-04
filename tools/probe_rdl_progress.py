@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: opening a large MoonRay scene says how far it has come.
 
 The import dialog is given a scene (PROBE_RDL, a large one) and what it says under its report is written down every

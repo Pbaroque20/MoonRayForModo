@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Render Animation's files and their alpha, for looking at. A new scene with a box moving under motion blur, whose soft
 edges have partial alpha, in front of a still box and Modo's environment. One frame as denoised EXR, PNG, TIFF, Targa and JPEG with Alpha on
 on XPU2 and MoonRay XPU, and a PNG with Alpha off. Writes test-results/alpha-examples/."""

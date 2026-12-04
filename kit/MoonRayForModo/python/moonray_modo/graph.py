@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Serialize an ordered texture graph into native MoonRay maps."""
 from . import textures
 from .layers import BLENDS

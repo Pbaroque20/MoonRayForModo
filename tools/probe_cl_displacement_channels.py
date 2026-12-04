@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: the channels of Modo's material, image layer and render item that have to do with displacement
 or stencils, with their values in a new scene."""
 import json

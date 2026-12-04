@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene's displacement as each engine is given it. PROBE_SCENE the .lxo. For each material: its graph's
 displacement node and what feeds it, its Shader Tree displacement layers, and MoonLightIPR's program for it
 (moonlightipr_materials.displacement_tree, with what it leaves out); for each mesh, its triangles and the material

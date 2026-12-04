@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a MoonRay DiskLight, or another round light (MOONRAY_LIGHT_CLASS), under a parent with an uneven scale
 (MOONRAY_LIGHT_SCALE uneven), against the same parent unscaled (even), and with no light (none), on XPU2, MoonRay XPU and MoonLightIPR.
 XPU2 used to refuse the uneven one and MoonRay to switch it off. Writes test-results/light-scale/<class>-<scale>.json."""

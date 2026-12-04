@@ -45,7 +45,7 @@ the NVIDIA driver compiles it for the installed GPU. Windows driver capability
 checks replace Linux /sys lookups. Statistics use a deterministic locale fallback.
 
 Runtime staging includes cudart, the PTX program and applicable NVIDIA notices.
-The NVIDIA components retain their own licenses; the plugin's MIT license does
+The NVIDIA components retain their own licenses; the plugin's Apache 2.0 license does
 not relicense them. The upstream renderer remains Apache 2.0. Releases ship this runtime
 as a ZIP beside the kit, and as a Modo package (.lpk).
 

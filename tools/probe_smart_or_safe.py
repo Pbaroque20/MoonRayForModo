@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Safe Denoising and Smart Render are one or the other, and a render Smart Render stopped goes on.
 
 Two balls, MoonRay chosen.

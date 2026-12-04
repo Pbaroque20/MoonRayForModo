@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The draft picture: the scene as plain outlines from the render camera, to draw a region on.
 
 MoonLightIPR draws the outlines itself, on the graphics card, and sends them white on black. Here they are put in

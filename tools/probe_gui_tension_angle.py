@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Tension texture, Type Angle, on folded squares (probe_gui_tension_layer.py's scene with folds of 15 to 179
 degrees and meshes of 2, 4 and 8 polygons across), to fit its measure: eight separate squares (each 1 x 1, a 4 x 4 grid
 of polygons) facing the camera, each stretched by one morph deformer by a known amount (X only by 0.5, 1, 2 and 3; both

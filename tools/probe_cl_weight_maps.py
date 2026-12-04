@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: a mesh carrying many weight maps that nothing reads, as a rig's bone weights are (a tester's model
 had dozens, and MoonRay slowed to a crawl). Reads its maps all (as before), by one name, and by none
 (vertex_maps.read); then the scene as the preview reads it (host.snapshot: only the maps the scene reads,

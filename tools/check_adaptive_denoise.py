@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Small adaptive XPU render and both denoisers; preserves the raw image."""
 import argparse, hashlib, json, re, subprocess, sys, time
 from pathlib import Path

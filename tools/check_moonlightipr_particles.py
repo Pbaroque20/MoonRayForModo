@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Blobs and Sprites in MoonLightIPR, outside Modo: snapshots pickled by tools/probe_cl_moonlightipr_snapshot.py (a scene
 read as MoonLightIPR reads it) rendered by a runtime's MoonLightIPR session, each saved as <pickle>.moonlightipr.png
 with the warnings the packing gave.

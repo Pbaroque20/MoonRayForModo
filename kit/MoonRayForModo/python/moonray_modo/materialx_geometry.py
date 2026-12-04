@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Lower common MaterialX geometric/color nodes to native MoonRay graph nodes."""
 import copy
 import xml.etree.ElementTree as ET

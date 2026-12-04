@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build the MoonLightIPR GPU preview module and, with --probe, run its standalone check."""
 import os
 import pathlib

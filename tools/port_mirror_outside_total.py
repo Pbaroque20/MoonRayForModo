@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Mirror and refraction bounces past Total bounces (max_depth): one direction followed.
 
 MoonRay ends a path's indirect lighting once its ray depth reaches max_depth (PathIntegrator.cc computeRadianceRecurse,

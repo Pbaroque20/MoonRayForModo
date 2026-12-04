@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What an older version of the kit left behind, moved aside after a newer one is installed from its package (.lpk).
 
 Modo installs a package by adding and overwriting files: a module or runtime file an older version had and the new one

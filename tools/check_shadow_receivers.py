@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render a small scene with MoonRay to check that an object can be told not to cast its shadow onto another.
 
 Usage: check_shadow_receivers.py <runtime folder>

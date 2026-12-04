@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Smoothed normals by the geometry adapter (native-modo/smooth_normals.cpp, rows.smooth_normals) against
 geometry.prepare's own Python: the same normal at every corner, by material and by object smoothing angle. A car's 6
 million corners took a minute of Python on one core; the adapter does it on all of them (2026-11-05)."""

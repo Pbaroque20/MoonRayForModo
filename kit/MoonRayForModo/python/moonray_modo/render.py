@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Asynchronous native renderer lifecycle; no Modo API calls here."""
 from pathlib import Path
 import shutil

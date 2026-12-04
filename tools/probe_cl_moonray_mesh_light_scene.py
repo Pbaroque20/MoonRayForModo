@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene with the kit's MoonRay MeshLight items (moonray.MeshLight), for rendering in every engine with
 tools/probe_mesh_light_all_engines.py (PROBE_SCENE). A grey floor and ball; above them two meshes facing down, a
 square (two quads) and an octagon beside a quad and a triangle, each named by a MeshLight item (intensity 3, Visible

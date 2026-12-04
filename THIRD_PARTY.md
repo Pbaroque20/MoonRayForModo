@@ -1,6 +1,6 @@
 # Third-party components
 
-The plugin's original project code is licensed under MIT (see `LICENSE`). It uses
+The plugin's original project code is licensed under the Apache License 2.0 (see `LICENSE` and `NOTICE`; up to release 0.5.7.1 it was MIT). It uses
 Modo's installed `lx`, `lxifc`, `lxu`, `modo`, and PySide2 APIs. No Modo SDK or
 Foundry binaries are included in the plugin ZIP.
 
@@ -42,7 +42,7 @@ XPU development uses official NVIDIA CUDA 12.8 components and OptiX 7.6 headers.
 Pinned archive checksums and the OptiX Git commit are in
 `patches/native-windows/xpu-sources.json`. NVIDIA licenses remain in their local
 component directories and staged XPU runtime `licenses` folder. They are not
-relicensed under MIT or Apache 2.0. No NVIDIA binaries are committed to this repo.
+relicensed under the plugin's license. No NVIDIA binaries are committed to this repo.
 
 ## Development release 0.3.40
 
@@ -55,7 +55,7 @@ The runtime ZIP retains CUDA/OptiX notices and includes collected upstream and
 MSYS2 dependency license files under `runtime/licenses`. Dependency package
 metadata and source locations are recorded under `runtime/provenance`; native
 port source pins are also in `patches/native-windows/sources.json` in this repo.
-Third-party components retain their own licenses; the plugin MIT license does
+Third-party components retain their own licenses; the plugin's Apache 2.0 license does
 not relicense them. Bundled example assets retain their accompanying notices.
 
 Release checksums identify the packaged files. They do not certify production
@@ -64,12 +64,11 @@ readiness or compatibility with a clean Windows installation.
 ## MoonLightIPR
 
 MoonLightIPR, the GPU preview engine, is not third-party software: it was created by Raphael Tobar and is
-released under this project's MIT License. It is not a DreamWorks Animation product and is not affiliated
+released under this project's Apache License 2.0. It is not a DreamWorks Animation product and is not affiliated
 with or endorsed by DreamWorks Animation. It runs on NVIDIA OptiX and CUDA, whose notices are above.
 
 MoonLightIPR's velvet lobe reads two tables taken unchanged from OpenMoonRay (`moonlightipr/src/device/velvet_tables.h`),
-Copyright 2023-2024 DreamWorks Animation LLC, under the Apache License 2.0; they keep that notice and are not
-relicensed under MIT. See `moonlightipr/NOTICE.md`.
+Copyright 2023-2024 DreamWorks Animation LLC, under the Apache License 2.0; they keep that notice . See `moonlightipr/NOTICE.md`.
 
 MoonLightIPR's kernel draws its samples from OpenQMC (https://github.com/AcademySoftwareFoundation/openqmc), an
 Academy Software Foundation project, version 0.7.1: the headers of its Owen-scrambled Sobol sampler are kept
@@ -106,7 +105,7 @@ The MoonShine graph's Ocean and Ocean Foam nodes are based on Jerry Tessendorf's
 Water" (SIGGRAPH course notes, 2001, revised 2004): a Phillips spectrum of waves driven by the wind, summed by FFT into a
 tile that repeats seamlessly, the crests made choppy by a sideways push, and the foam from where that push folds the
 surface over (its Jacobian). The kit's implementation (`moonray_modo/ocean.py`, and `native-port/modo_ocean.cpp`,
-shipped as `bin/modo_ocean.dll`) was written for this project from the paper and is under this project's MIT License;
+shipped as `bin/modo_ocean.dll`) was written for this project from the paper and is under this project's Apache License 2.0;
 it includes no code from the paper or from elsewhere. Credit and thanks to Jerry Tessendorf for the paper.
 
 The cascades, the swell and the crest glow (the Ocean Crest node) are this project's own extensions, not part of the

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolate Modo GUI shutdown from actual PView rendering."""
 from pathlib import Path
 import json

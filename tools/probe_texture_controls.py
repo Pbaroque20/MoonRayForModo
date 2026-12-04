@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Discover real layer/locator channel values in an isolated Modo scene."""
 import json
 from pathlib import Path

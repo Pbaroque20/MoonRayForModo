@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: the choices Modo's Tension Texture offers for its Type. Writes test-results/tension/types.json."""
 import json
 import pathlib

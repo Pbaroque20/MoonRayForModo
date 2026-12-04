@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene's turning parts as MoonLightIPR reads them, at the frame and with the shutter's ends, for
 renders outside Modo (tools/check_moonlightipr_wheels.py). PROBE_SCENE the .lxo (the Lamborghini unless named). Each
 mesh that turns during the shutter (its matrix at the closing turned from the opening's) and each instanced mesh is

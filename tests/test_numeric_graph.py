@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Host checks for typed persistent graph numeric controls."""
 import json,sys,unittest,gc
 from pathlib import Path

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A map wired to a Dwa material's metallic colour in MoonLightIPR (moonlightipr_materials.graph_layers, metallic_tint).
 
 A tester's red metal stayed red under a texture on its Metallic Color in MoonLightIPR, while MoonRay showed the

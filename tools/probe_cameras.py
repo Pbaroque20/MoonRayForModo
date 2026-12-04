@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: choose a MoonRay fisheye camera in the preview window and render through it."""
 import json
 import pathlib

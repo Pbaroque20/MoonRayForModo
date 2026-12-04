@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Exercise owned scene leases while the real diagnostic CUDA queue is delayed.
 Scene resources in this probe are synthetic owned data, not native MoonRay scenes.
 """

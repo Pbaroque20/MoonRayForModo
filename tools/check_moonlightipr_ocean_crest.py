@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Ocean Crest node in MoonLightIPR: the swell check's sea (a 2.5 m swell 150 m long over the cascades), seen from
 3 m up, with its water colour as it is, and turning to the Ocean Plane's Crest Colour by an Ocean Crest mask where the
 waves stand highest. The glow must brighten the picture, and no graph be baked. Writes

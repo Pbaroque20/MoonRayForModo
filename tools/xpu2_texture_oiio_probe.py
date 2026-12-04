@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate native OIIO mip loading/cache bytes against the runtime TextureSystem.
 
 Synthetic on-disk fixtures, real OIIO decoding and optional CUDA copies. No kit,

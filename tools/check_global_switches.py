@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's global switches, each turned from its default, and what it does to the picture.
 
 Renders comparison scenes (tools/compare_moonlightipr.py) in MoonRay with each switch at its default and turned, and

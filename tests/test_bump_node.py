@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The node graph's Bump node: a height image turned into a shading normal as a Shader Tree Bump layer is (MoonRay's
 ModoTextureMap mode 1, then ModoNormalMap), the image read at UVs that follow the surface's (mode 12) so the bump can
 read it to either side; and in MoonLightIPR the image as a bump layer at the node's amplitude. No Modo or renderer

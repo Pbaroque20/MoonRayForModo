@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Non-destructive per-object normals and bounded subdivision density estimate."""
 import math
 from . import options

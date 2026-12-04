@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The graph editor's Modo procedural nodes show their picture at once while a value is dragged (the user, 2026-12-03:
 "graph editor procedurals to update in realtime on drag"): node_previews.live draws it from the node's values with
 modo_procedural_preview.dll (the patterns every engine draws, modo_patterns.h); MoonRay's render follows once the edits

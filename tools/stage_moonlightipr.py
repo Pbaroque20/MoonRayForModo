@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Copy the built MoonLightIPR session, its device program and the CUDA runtime into one folder."""
 import argparse
 import pathlib

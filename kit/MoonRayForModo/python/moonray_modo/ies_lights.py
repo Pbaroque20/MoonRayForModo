@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Photometric lights, drawn with their IES profiles in MoonRay, XPU2 and MoonLightIPR alike.
 
 How Modo's own renderer draws one (read from its renders, tools/probe_cl_ies_lights.py with tools/make_test_ies.py's

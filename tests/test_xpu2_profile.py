@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Reject invalid performance evidence; no GPU needed for these checks."""
 import importlib.util
 import unittest

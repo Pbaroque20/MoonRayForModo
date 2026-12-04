@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene's textures' own UVs read for whole meshes at once (host.WHOLE_MESH_SETS) against a polygon at a
 time, for every mesh: the same numbers, and how long each reading took. MOONRAY_PROBE_SCENE; writes
 test-results/whole-sets.json."""

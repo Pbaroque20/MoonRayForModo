@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build modo_vdb_grid.exe, which turns a VDB grid into the plain block of numbers MoonLightIPR reads.
 
 Usage: build_vdb_grid.py [runtime folder to copy it into ...]

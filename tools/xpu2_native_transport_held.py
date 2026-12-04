@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Hold the built transport queue's CUDA streams and cancel all live contracts."""
 import argparse,gzip,json,subprocess,sys
 from pathlib import Path

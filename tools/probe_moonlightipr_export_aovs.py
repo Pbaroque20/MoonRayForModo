@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: Export AOVs with MoonLightIPR (panel_tools._moonlightipr_fetch). A Render of 64 samples a pixel, realtime off,
 then the preview's right-click menu checked for its Export AOVs entry (enabled), and Export AOVs run with every output
 ticked: once as EXRs, once as PNGs, once as one multilayer EXR. The dialog is the real one, answered by the probe. For

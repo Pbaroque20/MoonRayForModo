@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // geometry.prepare's smoothing, for the plugin's Python (moonray_modo/rows.py smooth_normals): each polygon corner's
 // normal, the polygons about its point joined across the edges where they bend less than their smoothing limit. The
 // same steps as geometry.py's (Newell's normal for each polygon, an edge joining exactly two polygons, the sharper of

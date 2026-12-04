@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The last transforms of a followed MoonLightIPR drag (incremental.out_of_place, panel._drag_settled): what the scene sent
 last has of each mesh, instance and the camera, against where Modo has its item. No Modo: items stood in for."""
 import sys

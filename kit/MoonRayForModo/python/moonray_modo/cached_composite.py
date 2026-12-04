@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Make the Composite buffer of a finished render from the buffers it has kept, without touching the renderer."""
 from pathlib import Path
 import shutil

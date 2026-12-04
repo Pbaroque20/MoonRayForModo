@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay looking along PATH for itself as it starts, past entries that are files.
 
 DsoFinder::guessDsoPath (scene_rdl2) looks through each PATH entry for moonray.exe to find a folder of scene classes

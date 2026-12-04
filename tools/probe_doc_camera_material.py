@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Scenes for the docs, saved as the plugin reads them for a render (host.snapshot), to be rendered in MoonRay after.
 
 A box is made, given an orange MoonRay material whole, and then a second box is made in the same mesh, as new

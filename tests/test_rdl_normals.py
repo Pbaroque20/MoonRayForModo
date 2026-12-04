@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Authored RDL normal data is preserved in import plans; malformed data is reported."""
 import unittest
 from test_rdl_sets import scene

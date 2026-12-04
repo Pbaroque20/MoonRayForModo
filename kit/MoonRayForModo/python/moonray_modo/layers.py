@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Ordered Modo texture-layer sampling; no changes to the scene."""
 from pathlib import Path
 from . import textures

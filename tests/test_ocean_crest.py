@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Ocean Crest node: a mask of where an ocean's waves stand highest (0 below Crest Start's share of the sea's
 height, rising to 1 at it), for the light that shines through the crests. Made per tile from each tile's displacement,
 measured against the whole sea's height, and screened over the cascades as the foam is, so that MoonLightIPR draws a Mix

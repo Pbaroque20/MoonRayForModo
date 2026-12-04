@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // A VDB grid as a plain block of numbers, for the MoonLightIPR preview, which has no VDB reader of its own.
 //
 //   modo_vdb_grid <file.vdb> <grid name> <most cells along an edge> <output>

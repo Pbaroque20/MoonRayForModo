@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Standard Surface controls with explicit limits where MoonRay differs."""
 import copy,math
 

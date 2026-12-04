@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Package MoonRay's example scenes as the content that goes with a release.
 
 Usage: package_content.py <version> [<moonray-runtime>]

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the preview's notices open only as tall as their text and two lines more.
 
 The preview window is opened and its notices shown with: none, one short notice, three, and forty. For each the

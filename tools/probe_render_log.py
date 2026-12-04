@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: render a cube with MoonRay from the runtime named in MOONRAY_PROBE_RUNTIME and write down what
 the window says and everything MoonRay printed. For finding out why a runtime will not render."""
 import json

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A tester's report, 2026-11-11: Convert to MoonRay Rect Light reaches an installed kit's menus (moonray_menu, as
 install_moonlightipr.py edits the installed layout.cfg), and a frame's .postprocess folder (its denoiser's guides) goes
 once its denoised copy is made (postprocess.release). Render missing frames is in test_production.py. No Modo."""

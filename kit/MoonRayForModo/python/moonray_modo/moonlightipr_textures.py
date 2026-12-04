@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's Texture Manager: how large each image is given to MoonLightIPR's realtime preview.
 
 Realtime gives every image at most 1024 pixels on its longer side (moonlightipr_materials.MAX_TEXTURE_SIDE), which keeps the

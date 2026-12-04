@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A conversion's path comes back before its file exists, inside a scene being written: what reads it waits for it."""
 import tempfile
 import threading

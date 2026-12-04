@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Exercise the plugin's MoonLightIPR session class under Qt, outside Modo.
 
 Run with a Python that has PySide2, such as Modo's bundled interpreter, after

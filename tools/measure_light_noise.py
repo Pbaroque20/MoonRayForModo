@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """How noisy MoonLightIPR's picture is under each kind of light, with a picture on the light and without.
 
 For each of the comparison's textured-light scenes, and the same scene with the light's picture taken off, MoonLightIPR

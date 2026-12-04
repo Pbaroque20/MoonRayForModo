@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: Preview Preferences' Realtime preview resolution. In the test Modo, a width once chosen in pixels (960) is
 stored and the window opened: what the row shows; 1/4 chosen and the window accepted: what is stored; then the
 preview's size for a tall scene (1180 x 2000) and a wide one (1920 x 1080) with realtime on, and for a render. Writes

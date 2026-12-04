@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """An 8-bit texture turned linear by the sRGB curve in MoonRay, as Modo, MoonLightIPR and the kit's own conversion do.
 
 MoonRay's Image Map and UDIM textures (BasicTexture, UdimTexture), with gamma on or auto and an 8-bit file, raise each

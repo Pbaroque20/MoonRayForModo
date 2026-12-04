@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: MoonLightIPR's Denoised Beauty after a Render (RT off), as a user meets it. The dragon scene (PROBE_SCENE), the
 engine MoonLightIPR, the buffer Beauty. (a) Render to the end, then Denoised Beauty chosen; (b) Render stopped partway
 with the Render/Stop button, then Denoised Beauty chosen. Each time: whether a new picture came after the choice, how

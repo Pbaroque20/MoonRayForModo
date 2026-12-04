@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Gradient on its Sample and Surface Parameters in MoonRay and MoonLightIPR against Modo's own render: each sphere
 scene of probe_gui_gradient_inputs.py rendered by each, and the value along the picture's middle row and column (away
 from the sphere's edge) beside Modo's. check_gradient_inputs.py <runtime folder> [moonray|moonlightipr]... [-- input...]"""

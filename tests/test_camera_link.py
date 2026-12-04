@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The two-way link of a MoonRay camera's lens channels and its Modo camera's own (camera_link)."""
 import math
 import os

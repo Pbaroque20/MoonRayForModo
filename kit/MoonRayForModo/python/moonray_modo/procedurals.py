@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deterministic 2D procedural textures (Grid, Dots, Cellular, Wood, Weave, Ripples), sampled into an image that
 repeats without a seam and rendered as an image map. Each is after Modo's pattern and its settings, in two
 dimensions: it is not Modo's own evaluation, and a pattern Modo works out through a solid is laid on by UV here."""

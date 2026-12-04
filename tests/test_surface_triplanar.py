@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Triplanar projection on surfaces (the user, 2026-12-03: "we also need to make sure triplanar projection works as
 well"), as measured on Modo's renders (tools/probe_cl_surface_triplanar.py, tools/fit_surface_triplanar.py): three
 planar images, X (z, y), Y (x, z), Z (x, y), in the locator's space, weighted by max(|n_i| - 0.5, 0) to the power

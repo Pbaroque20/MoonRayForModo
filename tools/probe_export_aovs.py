@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the outputs of a finished MoonRay preview are exported as images, and not under MoonLightIPR.
 
 A cube is previewed with MoonRay with a few outputs ticked. When the preview has finished, what it holds is listed and

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's procedural textures as MoonShine graph nodes (procedural_nodes): one node kind for each procedural the plugin
 draws, its settings by Modo's names and defaults, read by the same reader as a Shader Tree layer of that kind and drawn
 as its Modo Procedural node in every engine."""

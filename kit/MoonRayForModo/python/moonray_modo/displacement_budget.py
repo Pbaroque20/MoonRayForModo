@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """How much geometry displacement is allowed to make, and how finely it is cut within that.
 
 Modo cuts a displaced surface until its edges are its Displacement Rate in pixels (that times the Displacement Ratio

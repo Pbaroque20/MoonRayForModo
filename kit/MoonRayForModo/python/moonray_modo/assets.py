@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Input color policy, asset inventory and self-contained RDLA packages."""
 import copy,hashlib,json,os,re,shutil,tempfile
 from pathlib import Path

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Cryptomatte names and IDs given to objects and materials: a shared name is one matte, a number is the matte's ID,
 and the manifest lists each ID as the bits of the float the matte is written with."""
 import struct

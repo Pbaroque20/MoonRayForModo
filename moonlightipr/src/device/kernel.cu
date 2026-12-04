@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Raphael Tobar. MoonLightIPR is not affiliated with DreamWorks Animation; see moonlightipr/NOTICE.md.
 // MoonLightIPR device programs: a progressive megakernel path tracer.
 // One launch adds one sample per pixel to the running means in LaunchParams.
@@ -51,6 +51,10 @@ struct Hit {
     float curveCos;            // how squarely the ray met the strand: 1 on its middle, 0 at its edge
     float curveAlong, curveChance;  // how far along its strand the hit is, and the strand's own number
     float3 curveTangent;
+    // On a strand drawn as MoonRay's ribbon facing the ray (curves & 4): the middle of the strand there and its radius,
+    // in world space, where its shadow rays start (shadowFrom); radius 0 elsewhere.
+    float3 strandCentre;
+    float strandRadius;
     float3 lift;                // a toon surface's way up to the smooth surface its corner normals describe, or 0
     // How wide the ray is, as a cone: its width where it leaves and how much wider it grows each unit along (set before
     // a camera ray is traced; other rays are 0), and so how wide it is where it lands, in the mesh's own units (set by
@@ -888,6 +892,8 @@ struct Surface {
     bool toonDiffuse, toonSpecular;
     float3 toonAlong;       // the way a strand runs (a surface's u direction), in the shading frame: a hair toon's highlight
     bool smoothToon;        // a toon lit by its smooth normals, not its faces' (params.toonTerminator)
+    float3 strandCentre;    // a ribbon strand's middle and radius (Hit), where its shadow rays start; radius 0 elsewhere
+    float strandRadius;
     // MoonRay's iridescence over the specular or the coat's reflection (iridescenceTint), or none.
     const DeviceIridescence* iridescence;
 #if ML_GLITTER_CODE
@@ -948,6 +954,8 @@ ML_INLINE Surface surfaceFrom(const Hit& hit) {
     s.toon = toon ? reinterpret_cast<const DeviceToon*>(params.toons) + hit.hair : nullptr;
     s.toonDiffuse = toon && (hit.flags & MATERIAL_TOON_DIFFUSE);
     s.smoothToon = s.toonDiffuse && params.toonTerminator;
+    s.strandCentre = hit.strandCentre;
+    s.strandRadius = hit.curve ? hit.strandRadius : 0.0f;
     s.toonSpecular = toon && (hit.flags & MATERIAL_TOON_SPECULAR);
     s.toonAlong = make_float3(1.0f, 0.0f, 0.0f);
     s.iridescence = ML_HAS(FEATURE_IRIDESCENCE) && (hit.flags & MATERIAL_IRIDESCENT) && !(hit.flags & (MATERIAL_HAIR | MATERIAL_VOLUME))
@@ -1958,6 +1966,12 @@ ML_INLINE float3 clampSample(float3 contribution, bool scattered) {
 // it would start below the face wherever the light is behind the face and the lift is less than that, near a row of
 // corners, and the faces beside it would shadow it in a thin line.
 ML_INLINE float3 shadowFrom(const Surface& surface, float3 p, float3 lift, float3 ng, float3 ns, float3 direction) {
+    // A ribbon strand, MoonRay's default: its point is on its middle line, as MoonRay's flat ribbon has it, and the ray
+    // starts 1.5 radii along, as MoonRay's next ray from a curve does (LineSegments: the epsilon hint 1.5 x the curve's
+    // radius), past the strand itself and whatever touches it. From the tube's near side the shadow ray crossed the
+    // whole tube when the light was behind it, and met the fibres beside it: fur shadowed itself, 0.61 of MoonRay in
+    // direct light (geometry sweep, fur 0.15; the fur keeps 15% of its unshadowed light in MoonRay).
+    if (surface.strandRadius > 0.0f) return surface.strandCentre + direction * (surface.strandRadius * 1.5f);
     if (!surface.smoothToon) return offsetOrigin(p, ng, direction);
     return offsetOrigin(shadowStart(p, lift, ng, ns, direction), ns, direction);
 }
@@ -2082,6 +2096,81 @@ ML_INLINE float3 directLight(const Surface& surface, const Lobes& lobes, float3 
             if (flakeShare) *flakeShare += c * flakePartOf(e, pdf, lightPdf, found);
 #endif
         }
+    }
+    return radiance;
+}
+
+// ---- Light through a rough way out of a solid ----------------------------------------------------
+// The density with which a path inside a solid, leaving it through a rough face (sampleThroughFacet, then refracted
+// unless Fresnel throws it back), goes out along wi: wo and wi local to the face's frame (wo inside, z toward it; wi out),
+// from index ior into 1. 0 where no facet bends wo into wi.
+ML_INLINE float throughPdf(float alpha, float ior, float3 wo, float3 wi) {
+    if (!(wo.z > 0.0f) || !(wi.z < 0.0f)) return 0.0f;
+    float3 h = make_float3(-(ior * wo.x + wi.x), -(ior * wo.y + wi.y), -(ior * wo.z + wi.z));
+    const float length = sqrtf(dot(h, h));
+    if (!(length > 0.0f)) return 0.0f;
+    h = h * (1.0f / length);
+    if (h.z < 0.0f) h = -h;
+    const float cosO = dot(wo, h), cosI = dot(wi, h);
+    if (!(cosO > 0.0f) || !(cosI < 0.0f)) return 0.0f;
+    const float denominator = ior * cosO + cosI;
+    if (fabsf(denominator) < 1e-6f) return 0.0f;
+    const float passed = 1.0f - fresnel(cosO, ior, 1.0f);
+    return passed * beckmannD(alpha, alpha, h) * h.z * fabsf(cosI) / (denominator * denominator);
+}
+// The lights found from a rough way out of a solid, as MoonRay samples them at every surface a path meets, the inside of
+// glass too (its TransmissionCookTorrance lobe): at Total 2 a rough slab over a checker was lit by its Rect light in
+// MoonRay and not here, the path having no bounce left to meet it (interactions sweep, 2026-12-03, MoonRay 0.186 against
+// 0.106 with the Rect light alone). Each light's sample is weighed against the path's own way out (throughPdf, which
+// counts its hits on a light the same way, by the power heuristic), so the two together count a light once.
+ML_INLINE float3 lightThrough(float alpha, float ior, float3 wo, const Frame& frame, float3 p, float3 ng, float3 weight,
+                              bool lit, Seed& seed, unsigned set, bool shared) {
+    const DeviceDistantLight* distantLights = reinterpret_cast<const DeviceDistantLight*>(params.distantLights);
+    const DeviceLight* lights = reinterpret_cast<const DeviceLight*>(params.lights);
+    float3 radiance = vec(0.0f);
+    const unsigned envParts = !params.envPortal && reaches(set, 0) ? 1u : 0u;
+    const unsigned distantEnd = envParts + params.distantLightCount;
+    unsigned firstLight = 0, lampCount = 0;
+    for (unsigned k = 0;; ++k) {
+        if (k == distantEnd) {
+            firstLight = params.lightPick ? pickLight(lights, params.lightCount, rnd(seed)) : 0;
+            lampCount = params.lightPick ? 1u : params.lightCount;
+        }
+        if (k >= distantEnd && k - distantEnd >= lampCount) break;
+        float3 toLight, source;
+        float lightPdf, reach = 1e16f;
+        if (k < envParts) {
+            const EnvMap map = params.envSplit ? reflectedEnv() : diffuseEnv();
+            toLight = sampleEnv(rnd(seed), rnd(seed), lightPdf, map);
+            if (!(lightPdf > 0.0f)) continue;
+            source = envRadiance(toLight, map);
+        } else if (k < distantEnd) {
+            const unsigned i = k - envParts;
+            if (!reaches(set, 1 + i)) continue;
+            const DeviceDistantLight& light = distantLights[i];
+            if (visibleLobes(0u, light.hidden) == 3u) continue;
+            toLight = sampleDistant(light, rnd(seed), rnd(seed));
+            lightPdf = distantPdf(light, toLight);
+            source = distantRadiance(light, toLight);
+        } else {
+            const unsigned i = firstLight + (k - distantEnd);
+            if (!reaches(set, 1 + params.distantLightCount + i)) continue;
+            if (visibleLobes(0u, hiddenOf(lights[i])) == 3u) continue;
+            float distance;
+            if (!sampleLight(lights[i], p, rnd(seed), rnd(seed), toLight, distance, lightPdf, source)) continue;
+            if (params.lightPick) lightPdf *= lights[i].pick;
+            reach = distance * 0.999f;
+        }
+        if (!(lightPdf > 0.0f) || dot(ng, toLight) >= 0.0f) continue;   // out through the face, away from the inside
+        const float pdf = throughPdf(alpha, ior, wo, frame.toLocal(toLight));
+        if (!(pdf > 0.0f)) continue;
+        // As the path's own way out carries the tint alone (its density in place of the lobe's value times cosine). Where
+        // the path goes no further (no bounce left: shared false), the light's sample counts whole, there being no way
+        // out to share it with: weighed as shared, a broad light seen through a fairly sharp way out lost nearly all of
+        // it (the slab's Rect light, 0.0004 of 0.08).
+        const float3 open = weight * source * (pdf * (shared ? powerHeuristic(lightPdf, pdf) : 1.0f) / lightPdf);
+        if (maxComponent(open) <= 0.0f) continue;
+        radiance += clampSample(open * shadow(offsetOrigin(p, ng, toLight), toLight, seed, reach), lit);
     }
     return radiance;
 }
@@ -3464,7 +3553,16 @@ extern "C" __global__ void __raygen__moonlightipr() {
                                           powf(clamp(hit.absorption.y, 1e-6f, 1.0f), depths),
                                           powf(clamp(hit.absorption.z, 1e-6f, 1.0f), depths));
             }
-            // Leaving a solid the light entered: a plain interface, mirrored back or bent out.
+            // Leaving a solid the light entered: a plain interface, mirrored back or bent out. Through a rough one, the
+            // lights beyond it are sampled first, as MoonRay samples them at every surface, with or without a bounce left
+            // (lightThrough); the way out found below is then weighed against those samples.
+            const bool roughOut = surface.transmissionAlpha > 0.0f && !(camera && params.aovPass == PASS_DIFFUSE);
+            if (roughOut) {
+                PASS_NOW(PASS_GLOSSY);
+                radiance += lightThrough(surface.transmissionAlpha, surface.transmissionIor, wo, frame, hit.p, ng,
+                                         throughput * surface.transmissionColor, roughDepth >= params.sampleClampDepth, seed, fromSet,
+                                         mayBounce);
+            }
             if (!(surface.transmissionAlpha <= 0.0f ? mirrorBounces : mayBounce) || (camera && params.aovPass == PASS_DIFFUSE)) break;
             if (surface.transmissionAlpha <= 0.0f) ++mirrorDepth;
             if (params.roughnessClamp > 0.0f) leastRough = clamp(hit.transmissionRoughness * params.roughnessClamp, leastRough, 1.0f);
@@ -3488,7 +3586,13 @@ extern "C" __global__ void __raygen__moonlightipr() {
             // MoonRay's material tints the light at every crossing of the surface, in as out: its transmission colour
             // is the colour of the lobe itself. Light thrown back inside is not tinted.
             lightWeight = bounceWeight = kept ? tint : tint * surface.transmissionColor;
-            sharp = true;
+            // Bent out through a rough face: a sampled lobe, whose light the samples above share (lightThrough).
+            sharp = !(roughOut && !kept);
+            if (!sharp) {
+                bsdfPdf = throughPdf(surface.transmissionAlpha, surface.transmissionIor, wo, wi);
+                glossyShare = vec(1.0f);
+                if (!(bsdfPdf > 0.0f)) sharp = true;   // no facet would have bent it so: as before, whole
+            }
             clampFound = roughDepth >= params.sampleClampDepth;
             origin = offsetOrigin(hit.p, ng, direction);
             continue;
@@ -3937,7 +4041,9 @@ extern "C" __global__ void __raygen__moonlightipr() {
         // Light through a rough surface is diffuse light; off its shine, a reflection.
         seen = glossy ? SEEN_REFLECTED : SEEN_DIFFUSE;
         viaMirror = mirrorLobe;
-        origin = offsetOrigin(hit.p, ng, direction);
+        // Off a ribbon strand, as its shadow rays (shadowFrom): from its middle, 1.5 radii along, as MoonRay.
+        origin = surface.strandRadius > 0.0f ? surface.strandCentre + direction * (surface.strandRadius * 1.5f)
+                                             : offsetOrigin(hit.p, ng, direction);
     }
 #if ML_GLITTER_CODE
     if (flakeSum) {
@@ -4501,8 +4607,14 @@ ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMes
             const float u = su * layer.scale[0];
             const float v = sv * layer.scale[1];
             if (patterned) {
-                // The pattern mixes the row's two colours, and how much of the row each covers.
-                const float t = applyCurves(layer, vec(pattern(layer, u, v))).x;
+                // The pattern mixes the row's two colours, and how much of the row each covers. A checker on a face edge on
+                // to its planar projection (the face's corners baked to a line: no area in the coordinates) is the two
+                // colours' average, as Modo draws it (tools/probe_cl_checker_floor.py) and MoonRay's ModoTextureMap.
+                const float2 e1 = make_float2(uv.b.x - uv.a.x, uv.b.y - uv.a.y), e2 = make_float2(uv.c.x - uv.a.x, uv.c.y - uv.a.y);
+                const float spread = fmaxf(e1.x * e1.x + e1.y * e1.y, e2.x * e2.x + e2.y * e2.y);
+                const bool edgeOn = (layer.flags & LAYER_CHECKER) && !(layer.flags & LAYER_SOLID) && spread > 0.0f
+                                    && fabsf(e1.x * e2.y - e1.y * e2.x) <= 1e-6f * spread;
+                const float t = applyCurves(layer, vec(edgeOn ? 0.5f : pattern(layer, u, v))).x;
                 value = lerp(value, vec(layer.color2), t);
                 mask *= layer.alpha1 + (layer.alpha2 - layer.alpha1) * t;
             } else {
@@ -4689,6 +4801,26 @@ extern "C" __global__ void __anyhit__curve() {
     const DeviceMaterial& material = reinterpret_cast<const DeviceMaterial*>(params.materials)[instance.material];
     if (material.flags & MATERIAL_VOLUME) return;
     const DeviceMesh& mesh = reinterpret_cast<const DeviceMesh*>(params.meshes)[instance.mesh];
+    if ((mesh.curves & 4) && (mesh.curves & 2)) {
+        // MoonRay's default strand: a flat ribbon turned to face the ray (Embree's flat curve), met where the ray passes
+        // closest to the strand's middle line, if that is within the piece and within its radius there. The round piece
+        // OptiX meets is wider than that seen along the strand: end on, a tube (and the balls at its joints) stops a
+        // whole disc, a ribbon next to nothing. Fur stands up, and a sun overhead looks along it: MoonLightIPR's fur let
+        // 10% of the sun through where MoonRay's lets 16% (geometry sweep, fur length 0.15, 0.61 of MoonRay).
+        float4 control[2];
+        optixGetLinearCurveVertexData(optixGetGASTraversableHandle(), optixGetPrimitiveIndex(), optixGetSbtGASIndex(), 0.0f, control);
+        const float3 p0 = make_float3(control[0].x, control[0].y, control[0].z), a = make_float3(control[1].x, control[1].y, control[1].z) - p0;
+        const float3 o = optixGetObjectRayOrigin(), d = optixGetObjectRayDirection();
+        const float3 w = o - p0;
+        const float dd = dot(d, d), da = dot(d, a), aa = dot(a, a), dw = dot(d, w), aw = dot(a, w);
+        const float denominator = dd * aa - da * da;
+        if (!(denominator > 1e-12f * dd * aa)) { optixIgnoreIntersection(); return; }   // along the strand: edge on
+        const float t = (dd * aw - da * dw) / denominator, s = (da * aw - aa * dw) / denominator;
+        if (t < 0.0f || t > 1.0f || s < 0.0f) { optixIgnoreIntersection(); return; }
+        const float3 gap = (o + d * s) - (p0 + a * t);
+        const float radius = control[0].w + (control[1].w - control[0].w) * t;
+        if (dot(gap, gap) > radius * radius) { optixIgnoreIntersection(); return; }
+    }
     if ((material.flags & MATERIAL_HAS_PRESENCE) && (mesh.curves & 2) && mesh.normals) {
         // Straight pieces meet in a ball, half of which is inside the strand. Through a strand that is partly absent
         // it would show, so along a strand only the pieces' sides count; its two ends keep their caps.
@@ -5094,6 +5226,9 @@ extern "C" __global__ void __closesthit__curve() {
     hit->curveCos = edgeOn ? 1.0f : fabsf(dot(hit->ns, normalize(facing)));
     // MoonRay's default strand is a flat ribbon turned to face each ray, so it is lit as one.
     if ((mesh.curves & 4) && side && !edgeOn) hit->ng = hit->ns = normalize(facing);
+    // Its middle line and radius there, where a ribbon strand's shadow rays start (shadowFrom).
+    hit->strandRadius = (mesh.curves & 4) && side ? sqrtf(dot(optixTransformVectorFromObjectToWorldSpace(out), optixTransformVectorFromObjectToWorldSpace(out))) : 0.0f;
+    hit->strandCentre = optixTransformPointFromObjectToWorldSpace(centre);
     hit->curveAlong = 0.0f;
     hit->curveChance = 0.0f;
     if (mesh.normals) {

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What writing a kept snapshot as MoonRay scene text costs, the second time and after, when only the camera has moved.
 
 Usage: time_scene_text.py [profile]

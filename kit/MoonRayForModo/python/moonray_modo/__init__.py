@@ -1,7 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native Windows MoonRay integration for Modo 16.1v9."""
 from pathlib import Path
 
-__version__ = "0.5.7.1"
+__version__ = "0.6"
 # The MoonRay the runtime is compiled from: the OpenMoonRay release, and the version of MoonRay itself in it
 # (patches/native-windows/sources.json names the commits).
 MOONRAY_RELEASE = "2026.29.1"

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render Settings' AOV sections: XPU and XPU2 Outputs (AOVs), which MoonRay XPU and XPU2 share, and MoonLightIPR Outputs
 (AOVs). A tick turns a buffer on: rendered (MoonRay's previews, outputs.rendered), listed among the preview window's
 buffers (panel._limit_buffers) and written to the EXR; Alpha alone is on in a new scene, in both."""

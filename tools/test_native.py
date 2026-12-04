@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run the built native renderer component tests without rebuilding."""
 from pathlib import Path
 import os

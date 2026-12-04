@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's Roughness Clamp in MoonLightIPR: check_moonlightipr_session.py's scene (gold balls, a cube, sun and sky) with
 roughness_clamping_factor 0 and 1, rendered by MoonRay and by MoonLightIPR, three times: with its plain materials (which go to
 MoonRay as UsdPreviewSurface, which the clamp leaves alone), with them made DwaBaseMaterial (which it roughens), and

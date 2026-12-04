@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the compositor built from render passes and from light groups.
 
 Two balls under Modo's sun, the sun labelled "sun" in the scene's light controls. The compositor's editor is opened,

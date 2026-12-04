@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A graph editor open on a material that is then deleted closes, instead of crashing Modo.
 
 A DWA material made, its MoonShine network open, the material deleted: Modo crashed. The editor watched for its scene

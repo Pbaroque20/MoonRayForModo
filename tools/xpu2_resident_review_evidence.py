@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Retain compact, provenance-linked evidence for the resident-record review fixes."""
 import json,sys
 from pathlib import Path

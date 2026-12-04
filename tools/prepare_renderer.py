@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Prepare include junctions and narrowly scoped renderer build portability changes."""
 from pathlib import Path
 import subprocess

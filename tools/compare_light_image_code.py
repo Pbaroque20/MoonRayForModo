@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare two renders of tools/probe_cl_light_images.py's scenes (Modo's and MoonRay's) by the image coordinate each
 pixel shows (read_light_image_code.code: u = R / 4B, v = G / 4B), over the pixels lit in both: the mean and the 95th
 percentile of |du| and |dv|, and the ratio of their mean brightness (B). Also writes <out>.png: the two side by side.

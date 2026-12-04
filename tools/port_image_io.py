@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Use native binary file handles for checkpoint copies on Windows."""
 from pathlib import Path
 

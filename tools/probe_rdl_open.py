@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a MoonRay scene opened with Modo's own File > Open.
 
 scene.open is given veach-mis/scene.rdla, as choosing it in File > Open does: a scene is made, the importer reads the file into it by itself, and what the scene then holds

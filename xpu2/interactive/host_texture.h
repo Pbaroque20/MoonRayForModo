@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Private Windows host-only ImageMap subset. No GPU level-0 copy or hardware filtering.
 #pragma once
 #ifndef NOMINMAX

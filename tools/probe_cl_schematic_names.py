@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: what Modo's Schematic is made of, for telling its edits apart from the scene's. Modo's commands whose
 names start with schematic., the scene's item types and graphs whose names suggest the Schematic (schm, workspace,
 schematic), and, after a workspace is made and a mesh added to it, what items and graph links that made. Writes

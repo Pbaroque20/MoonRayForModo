@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene for the node graph's Bump node. Two spheres on a floor, lit by a directional light from
 the side: the left one a MoonShine material whose graph runs a checker height image (test-results/bump-node/
 height.png, made beforehand) through a Bump node (amplitude 0.01) into its normal; the right one the same material

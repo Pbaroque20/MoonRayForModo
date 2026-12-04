@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the asset library's image viewer, and what the library offers for a texture.
 
 The asset library is opened and, once it has looked through its folders, a texture is chosen: the buttons offered for

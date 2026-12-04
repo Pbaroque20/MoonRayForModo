@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // ISPC's Windows target uses Microsoft's name for the x64 stack-probe helper.
 // GNU's equivalent probes every guard page and preserves the same registers.
 // A tail jump is essential: a C++ wrapper would change the stack being probed.

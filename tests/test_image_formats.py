@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The picture types the plugin saves: what each holds, how the image tool is asked to write it, and how a file dialog
 offers them."""
 import sys

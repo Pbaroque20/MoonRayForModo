@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Real Qt image checks for material-library thumbnail precedence; no Modo/rendering required."""
 import json,sys,tempfile,unittest
 from pathlib import Path

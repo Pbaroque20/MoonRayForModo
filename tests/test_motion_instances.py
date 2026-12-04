@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Motion blur over copies that come and go: a copy missing at an end of the shutter is held where it is at the frame,
 one there only at an end is left out, and the scene is said to have them, rather than refused (as a replicator Modo's
 render cache gives fewer copies a moment from the frame was)."""

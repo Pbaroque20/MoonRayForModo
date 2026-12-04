@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build modo_abc_reader.exe, which reads an Alembic file's meshes (their points and velocities) for motion blur.
 
 Usage: build_abc_reader.py [runtime folder to copy it into ...]

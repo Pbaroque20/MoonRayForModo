@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Asset Library's stand-ins: low-res everyday objects (a chair, a table, a lamp, a car, a person...) that a linked
 mesh is drawn as in Modo's viewport while its own mesh renders (links.py: the Scene Proxy's preview item). Made by
 tools/make_standins.py into assets/library/standins, each an OBJ fitted to a unit box (-0.5 to 0.5 across and deep, 0 to

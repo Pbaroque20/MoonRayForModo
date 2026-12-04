@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Profile one bridge-enabled frame with unprofiled controls and exact-image checks."""
 import argparse,json,subprocess,sys,time
 from pathlib import Path

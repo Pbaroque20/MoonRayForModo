@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Translate Modo Render Cache surfaces without modifying the current scene."""
 from array import array
 import ctypes

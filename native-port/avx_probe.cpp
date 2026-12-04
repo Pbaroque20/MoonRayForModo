@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Test real MoonRay SIMD code on the AVX-only host; this is not a renderer.
 #include <scene_rdl2/common/math/avx.h>
 #include "avx_probe_ispc.h"

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Prepare an isolated three-category render review; renders only with --run.
 Checks process completion, XPU activation and EXR structure. Run
 check_crypto_coverage.py on the results to compare IDs and pixel coverage.

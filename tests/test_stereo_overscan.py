@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Stereo cameras and overscan from Modo's camera: the eye MoonRay renders and MoonLightIPR draws, and the windows of a
 render to a file that goes past the frame."""
 import math

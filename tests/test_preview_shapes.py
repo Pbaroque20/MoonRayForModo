@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The graph editor preview's other shapes (preview_shapes): water, subsurface and velvet scenes, each with meshes whose
 UVs follow their corners, a camera and lights, at the preview's Scale; tools/check_preview_shapes.py renders them."""
 import pathlib

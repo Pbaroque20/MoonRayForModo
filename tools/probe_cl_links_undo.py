@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: a mesh being edited written to its file while it stays editable, by proxy.convert and then app.undo: the
 file stays written, the scene goes back to as it was (the same item, its materials, its children). Also what else a
 proxy file holds (cameras, lights) and what an unrelated top-level locator does there. For links.py.

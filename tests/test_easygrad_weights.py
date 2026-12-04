@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Enhance: Modo's EasyGrad reads what is beneath it as Modo weighs it: Rec. 601 luma on its linear values (Modo's own
 render of the processing suite, 2026-12-02: linear red 0.72 lands at 0.23 on its gradient, blue 0.72 at 0.11, greys at
 their own value). MoonRay's graph (which XPU2 draws) and MoonLightIPR's kernel use the same weights."""

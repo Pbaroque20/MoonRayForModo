@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build modo_hair_grow.exe, which grows hair from guides as moonray_modo/hair.py does, many times faster.
 
 Usage: build_hair_grower.py [runtime folder to copy it into ...]

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: what a camera move costs MoonLightIPR in a scene with replicators (PROBE_SCENE). The scene is read as
 realtime reads it (Modo's evaluated geometry), the camera moved, and the camera-only update made as the preview makes
 it: the reading with the meshes kept (host.snapshot reuse_geometry), then MoonLightIPR's packing (moonlightipr_scene.pack).

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The two-way link between a MoonRay camera's lens channels and its Modo camera's own, while it takes its lens from the
 Modo camera (modo_lens on, the default).
 

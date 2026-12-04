@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A map laid out in the object's space (a noise wired into a Vector Displacement, a tester's ocean) is baked for
 MoonLightIPR over the box its meshes fill and read by where each point is in its object (graph_bake.solid, solid_frame,
 moonlightipr_scene.solid_regions), not over one unit of space stretched across the UVs, which showed it nearly flat."""

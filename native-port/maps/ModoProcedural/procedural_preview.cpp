@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // modo_procedural_preview.dll: a Modo procedural's picture for the MoonShine graph editor's node, made at once from the
 // same patterns every engine draws (modo_patterns.h), so the picture follows a value while it is dragged. MoonRay's
 // render of the node comes after, as before; this is what is shown meanwhile (node_previews, the user, 2026-12-03:

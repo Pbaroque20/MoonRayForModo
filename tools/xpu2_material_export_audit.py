@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Identify the material emitted by the real kit serializer; no Modo or scene mutation."""
 import argparse,copy,json,re,sys
 from pathlib import Path

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Camera Sequence window: keys that each make a camera the one rendered through over a range of frames
 (camera_sequence.py), and a strip across the scene's frames showing which camera covers which."""
 from PySide2 import QtCore, QtWidgets

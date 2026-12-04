@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A package (.lpk) installed over an older kit (stale_files): only what the package names as left by earlier releases is
 moved aside, once for each version, never deleted; everything else stays, and nothing happens outside the kit's own folder."""
 import pathlib

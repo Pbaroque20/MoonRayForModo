@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Read the evaluated Modo physical-sun angles and linked sky source."""
 import math
 

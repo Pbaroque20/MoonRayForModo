@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: Blobs and Sprites whose particles come from a real emitter or a cache, as the kit reads them frame by
 frame. Steps (MOONRAY_PROBE_STEP, a comma list):
   explore - a Radial Emitter made (with the Particle Simulation it makes) and a CSV Point Cache: their items, graphs

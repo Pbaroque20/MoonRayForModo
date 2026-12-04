@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR rendering the Ocean Plane frame after frame, as a playblast does (each frame read with full-size textures,
 packed while its ocean tiles are made): for frames FIRST to LAST at FPS, how long the packing and the render take, and
 whether the sea is drawn (its lower half's spread of brightness; a flat sea has almost none). Writes

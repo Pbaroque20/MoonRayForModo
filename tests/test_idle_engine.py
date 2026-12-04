@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A preview stopped by hand keeps MoonRay or XPU2 loaded and idle (persistent.Session.pause): the frame now going is
 drained, nothing newer is sent, and the process, its scene and its GPU structures wait for the next preview; it is let
 go when its scene closes (Session.release), told to quit so that it ends as it would of itself, killed only if it has

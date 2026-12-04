@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: MoonRay LS's Sampling choice in the preview's Preferences window. The window is made, pictured,
 switched to Uniform (Adaptive error should grey) and pictured again, then closed without saving."""
 import json

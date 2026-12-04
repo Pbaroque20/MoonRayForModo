@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Texture Locator projections worked out at each point MoonRay shades (native-port/maps/ModoProjection, the MoonRay
 Source Override "Texture Locator projections at each point", native.surface_projections): the map's settings
 (coordinates.per_point) give, by the map's own arithmetic (written here as ModoProjectionMap.cc and XPU2's

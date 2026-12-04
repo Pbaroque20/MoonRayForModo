@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's Render Animation writes each frame's EXR with its alpha (playblast.MoonLightIPRAnimation): once the
 frame's beauty (and its denoised beauty, Denoiser on) has come, MoonLightIPR's alpha output is asked of the session (it
 gathers every output beside the beauty, so it comes at once), appended as A, and the output looked at before is looked

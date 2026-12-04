@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Room on the drives a render writes to, as the preview says it (disk_room): a tester's XPU2 render of a car seemed to
 hang with 90 MB left on C:, and a car's reading failed with Modo's "basic_ios::clear: iostream error". A drive nearly
 full is a notice while a render is on (not an error), a render that shows nothing new for a while with one is held up

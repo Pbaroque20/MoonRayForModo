@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Find how far from the camera the surface under a point of the preview is.
 
 The material there as well (hit), to select it in Modo. Works on a captured scene, the same one the preview was rendered from, so it sees instances

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: a scene read as Modo evaluates it (MOONRAY_PROBE_SCENE), whether its meshes and fur stand
 with their items (incremental.stands_with_items, which lets a move be followed without reading the meshes again),
 how long a whole reading and a move's reading take, and a whole reading again once a cube is added. Writes test-results/cl-export/prep/fur_moves.json."""

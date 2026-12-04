@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Smart Render and Safe Denoising are MoonRay's: off only where XPU2 renders the preview, that is with XPU2 chosen in the
 preferences and the scene's Rendering Mode XPU or Auto. A change of that choice makes the Render item's form look again."""
 import sys

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A MoonRay material's main colour and Modo's diffuse colour, the channel Traditional and Principled materials share and
 Modo's viewport draws, kept the same. Once linked (LINKED in its settings: from when it is made, or from a colour written
 to it) a material's colour is its diffuse, read from the channel (properties.read), so that undoing either undoes both in

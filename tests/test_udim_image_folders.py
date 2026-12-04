@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's own UDIM sets (textures.folder_tiles, layers): an Image Folder of one image a tile, each image carrying its
 tile's number, laid on by a layer whose Texture Locator has Use UDIM on. A tester's FBX import came in so; the kit
 looked for one image with <UDIM> in its name, dropped the layers ('requires a still image or a <UDIM> filename'), and

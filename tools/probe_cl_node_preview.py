@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: the scene a graph editor node preview renders (graph_bake.written), written inside Modo, for a
 graph like an artist's: an image through an HSV colour correction. Writes test-results/cl-export/prep/node_preview.rdla
 and node_preview.json; tools render and compare it outside Modo."""

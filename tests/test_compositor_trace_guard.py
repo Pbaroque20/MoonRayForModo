@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The compositor's image-tool path says plainly when a node has no step of its own (a Cryptomatte node not yet made
 its matte picture), where it failed on a name it never set; the wiring test's compositor group
 (tools/soak/trace_compositor.py) runs every node's settings and inputs through both paths."""

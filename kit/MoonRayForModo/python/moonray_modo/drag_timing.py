@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Where a followed drag's time goes in the kit, said in its report once the mouse is let go (panel._drag_note; the user,
 2026-11-22: "add per-step timings to the Render Log: the viewport check, writing the step, sending it, and receiving and
 drawing each picture"). Each part's times are gathered while a drag is followed and summed up as its count, median and

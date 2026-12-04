@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Curves for the plugin's Python, a batch at a time: what extra_geometry.batches works out for each point of its strands
 // (how far along its strand it is, its radius down the strand's taper, its UV), and what moonlightipr_curves.segments
 // makes of a curve geometry for MoonLightIPR (control points, their radii, each segment's first, how far along, each

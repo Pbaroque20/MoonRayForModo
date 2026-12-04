@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the glass balls tools/probe_glass.py exported with MoonRay and compare them with Modo's own renders.
 
 For each case: the ball's average colour in Modo and in MoonRay, in its middle and near its edge, and the average

@@ -1,5 +1,5 @@
 #pragma once
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Raphael Tobar. MoonLightIPR is not affiliated with DreamWorks Animation; see moonlightipr/NOTICE.md.
 // Catmull-Clark subdivision of a control cage, for meshes MoonRay renders as subdivision surfaces.
 #include <cstdint>

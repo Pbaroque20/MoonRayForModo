@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate bounded native cross-block prefetch, exact images and ticket lifetime."""
 import argparse,datetime,json,os,re,statistics,subprocess,sys,time
 from pathlib import Path

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: frames of an animation of a displaced 10 x 10 m plane (as tools/probe_cl_displaced_plane.py makes it),
 read as Surfaces: Modo evaluated geometry reads it for MoonRay (Modo's displaced render cache), at a Displacement Rate
 that keeps Modo's own cut (PROBE_RATE, 3 pixels): what the guard against too fine a cut (host.modo_cut_refused) costs

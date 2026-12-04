@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: setting a Gradient layer's keys from a script, for measuring its inputs: an identity ramp (the colour at
 input x is x, from -100 to 100) by channel.key on each colour channel, read back through the evaluated gradient.
 Writes test-results/gradient-keys/report.json."""

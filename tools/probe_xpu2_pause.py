@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI test: XPU2 renders a preview with Safe Denoising on; Pause saves it where it stands, and Continue takes it up.
 
 Two balls are previewed by XPU2 at many samples, so that the render takes a while, with Safe Denoising on. Paused some

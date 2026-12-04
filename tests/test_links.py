@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Links panel (links.py, links_window.py): meshes linked to .lxo files of their own as Scene Proxies, as Adobe
 Illustrator's Links panel lists placed images. Its record and status logic, the files it names, and its wiring into
 the MoonRay menu and Modo's saves. The Modo side (proxy.convert, proxy.restore, the geometry write) is checked by
@@ -100,12 +102,16 @@ class Files(unittest.TestCase):
     def test_spellings_modo_has_not_loaded(self):
         # Modo keeps a proxy's file as first loaded, by its path as written, for the whole session; another spelling of
         # the same file is read anew (tools/probe_cl_links_reload.py).
+        # In this Python's own separator: Modo's is a backslash; the toolchain's MSYS2 Python writes a slash.
+        def native(text):
+            return text.replace('\\', os.sep)
+
         path = pathlib.Path(r'C:\scenes\car_links\Wheel.lxo')
-        self.assertEqual(links.spelling(path, 0), r'C:\scenes\car_links\Wheel.lxo')
-        self.assertEqual(links.spelling(path, 1), r'C:\scenes\car_links\.\Wheel.lxo')
-        self.assertEqual(links.spelling(path, 2), r'C:\scenes\car_links\.\.\Wheel.lxo')
+        self.assertEqual(links.spelling(path, 0), native(r'C:\scenes\car_links\Wheel.lxo'))
+        self.assertEqual(links.spelling(path, 1), native(r'C:\scenes\car_links\.\Wheel.lxo'))
+        self.assertEqual(links.spelling(path, 2), native(r'C:\scenes\car_links\.\.\Wheel.lxo'))
         self.assertEqual(links.spelled(path, set()), str(path))
-        self.assertEqual(links.spelled(path, {r'c:\scenes\car_links\wheel.lxo'}), r'C:\scenes\car_links\.\Wheel.lxo')
+        self.assertEqual(links.spelled(path, {native(r'c:\scenes\car_links\wheel.lxo')}), native(r'C:\scenes\car_links\.\Wheel.lxo'))
         self.assertEqual(links.spelled(path, {str(path), links.spelling(path, 1)}), links.spelling(path, 2))
         # Every spelling is the same file, and the panel shows its own path.
         for count in range(3):

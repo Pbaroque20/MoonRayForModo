@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: a mesh edit read from the live render cache (evaluated.capture, the adapter's
 MR_geometry_live_*), against the same edit read from a cache made anew. MOONRAY_PROBE_SCENE is read whole (which
 starts the live cache), one mesh of some thousands of points is moved with Modo's move tool, and its surfaces are read

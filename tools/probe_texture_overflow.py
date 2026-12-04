@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a scene (MOONRAY_PROBE_LXO) rendered by XPU2 in XPU mode, and everything its session says of memory:
 what its geometry and textures take on the card, the fine-detail texture cache, whether it went into texture overflow mode
 and why. Writes test-results/texture-overflow/report.json (the session's lines kept in full in session.log)."""

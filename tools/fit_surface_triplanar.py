@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Reads tools/probe_cl_surface_triplanar.py's renders: for each pixel of the ball, the point the camera ray meets, the
 three planes' coordinates there (X plane (z, y), Y plane (x, z), Z plane (x, y), each + 0.5, over the locator's size),
 and the planes' weights solved from the red (u) and green (v) Modo drew, the weights adding to 1. Then how well the

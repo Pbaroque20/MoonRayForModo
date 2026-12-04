@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: the referencing scene's render items and frame ranges."""
 import json, os, traceback, lx
 out = {}

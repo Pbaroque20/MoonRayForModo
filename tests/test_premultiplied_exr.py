@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A render's OpenEXR with alpha written premultiplied, as the type is read (After Effects, Nuke): the environment seen
 past every surface taken out of the beauty's colour, every other channel, part and data type kept (MoonRay Source
 Override "Premultiplied OpenEXR alpha", image_formats.take_out_environment). Over a visible grey sky MoonRay's and

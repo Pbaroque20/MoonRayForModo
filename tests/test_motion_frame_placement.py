@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Where each moving part stands at the frame, kept with the shutter's ends and handed to MoonLightIPR (form 'U'): a car's
 wheels turned a third of a turn while the shutter was open, and MoonLightIPR, holding the frame's moment without motion
 blur, blended their two ends number by number and showed them half their size; their spokes, turning about the axle

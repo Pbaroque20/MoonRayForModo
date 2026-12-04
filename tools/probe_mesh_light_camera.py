@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Verify the native emitter camera mode control saves and restores in Modo."""
 import json,os,tempfile,traceback
 from pathlib import Path

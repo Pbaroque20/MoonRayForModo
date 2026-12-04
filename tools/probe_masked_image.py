@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: an albedo image chosen in a MoonRay material's properties shows, also where the material's group
 sits inside a group tied to the item.
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render Schlick F0, energy attenuation and roughness in scalar and AVX modes."""
 import json
 import hashlib

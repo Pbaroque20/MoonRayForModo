@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: how the window opens, MoonLightIPR's two buffers, and Draft after an edit.
 
 1. The window opens on MoonRay, showing the crest, and renders nothing.

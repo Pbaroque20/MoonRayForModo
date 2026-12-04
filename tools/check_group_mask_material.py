@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the Group Mask scene as the plugin exported it (tools/probe_cl_group_mask_material.py) with MoonRay, and set
 Modo's render above MoonRay's in one picture (pair.png). Each cube is a black Material under a group holding a purple
 Material, the group masked by a Constant at 0.5 (Half), a Noise (Noise) or a Constant at 1 (Full): in Modo, Half is

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a coarse displaced polygon cage as Modo renders it and as the kit hands it to the engines, with Modo's
 Smooth Positions on and off. A 16-sided column and a 16 x 8 polygon ball (PROBE_SHAPES=box: a hard-edged box), raised 5 cm by an image projected from the
 front, a Displacement Rate of 1 pixel at 640 x 360. Writes to <PROBE_OUT>: modo<frame>.exr (Modo's own render, Smooth

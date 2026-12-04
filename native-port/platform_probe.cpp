@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 #include <scene_rdl2/common/platform/Platform.h>
 #include <scene_rdl2/common/platform/WindowsEndian.h>
 #include <scene_rdl2/render/util/Files.h>

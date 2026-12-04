@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare copied control/diagnostic runtimes without installing either.
 
 Full-frame XPU, one thread. Only selected GPU surface rays are cross-checked;

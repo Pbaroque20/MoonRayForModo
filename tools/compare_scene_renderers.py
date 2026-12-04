@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A scene read by probe_cl_snapshot_scene.py, rendered outside Modo with the built kit in MoonRay and MoonLightIPR at the same size.
 compare_scene_renderers.py <folder> [width height samples]: writes <folder>/moonray.png and moonlightipr.png."""
 import os

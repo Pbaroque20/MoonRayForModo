@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Lights the camera sees, as MoonRay shows a light whose Visible in Camera is on: each local light's record says so
 (MoonLightIPR's scene form N), a portal never; Modo's Visible to Camera and a MoonRay light's visible_in_camera forced
 on both come through, and MoonRay's own scene is given the same."""

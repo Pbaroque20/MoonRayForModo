@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Sample native CPU shading costs with reference images and same-binary off controls."""
 import argparse,csv,ctypes,json,math,statistics,subprocess,sys,time
 from ctypes import wintypes

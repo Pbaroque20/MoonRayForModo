@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Retain exact-image, ownership and paired timing evidence for descriptor-first native light scheduling."""
 import argparse,json,statistics,sys
 from pathlib import Path

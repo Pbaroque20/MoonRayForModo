@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Pictures for the docs: the graph editor's right side, a material's properties in their groups above the MoonRay
 Widget's finished picture of it.
 

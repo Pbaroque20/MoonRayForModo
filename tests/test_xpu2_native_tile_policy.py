@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compile and exercise the actual bounded C++ selection policy."""
 import os,subprocess,tempfile,unittest
 from pathlib import Path

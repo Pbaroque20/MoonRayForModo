@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred export regressions; run explicitly, never by installation."""
 import sys,unittest
 from pathlib import Path

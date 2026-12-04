@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Fur material, grown as curves for MoonRay.
 
 Modo grows fur itself, inside its own renderer, and hands nobody the fibres. So the plugin reads what the Fur material

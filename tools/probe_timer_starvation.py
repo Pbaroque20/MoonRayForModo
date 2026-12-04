@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: whether the preview's live timer keeps ticking while Modo's message queue never empties, as in a
 drag of an item on its keyframe with Auto Key on (the preview looked once in a 30 s drag). The queue is kept full by a
 zero-interval timer doing a little work each time; the live timer's ticks are counted over 3 s, idle, then busy with

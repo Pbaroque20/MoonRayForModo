@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Ocean folder kept within its size: a sea's tiles are made for each moment it is rendered at, some 50 MB a moment,
 and a tester's animated seas came to 32 GB in a day with nothing let go, filling the disk. Looked over as tiles are made,
 the least lately used let go first; a tile used again is marked as lately used, with what MoonLightIPR made ready of it

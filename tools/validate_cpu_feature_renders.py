@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred real-render feature checks. Requires rebuilt/staged native shaders.
 
 Each group creates independent fixtures and retains images, logs and a report.

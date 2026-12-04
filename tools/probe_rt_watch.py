@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: what the preview window does after RT is switched on. Opens MOONRAY_PROBE_SCENE, opens the preview, chooses
 MoonRay (MOONRAY_PROBE_ENGINE) with the renderer in MOONRAY_PROBE_RENDERER (xpu2 by default), switches RT on, and every
 5 s for MOONRAY_PROBE_WATCH seconds writes down the status lines, whether it renders, and the kit's log lines since the

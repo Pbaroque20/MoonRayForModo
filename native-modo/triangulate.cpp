@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // polygons.py's cutting of polygons into triangles, for the plugin's Python (polygons.triangulate): MoonRay's n-gon ear
 // clipping (geom/TriMesh.cc, TriMesh::splitNGons) or the "N-gons triangulated cleanly" override's, a fan where it finds
 // no ear or a face is not one to clip, the same arithmetic in doubles, the same tests in the same order. In Python each

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay > Open Scene as MoonShine...: a Modo scene (.lxo) opened with its Shader Tree's images in MoonShine graphs from
 the start, so that they never enter Modo's memory. The scene is the same afterwards as opened as usual and moved with
 Move Shader Tree Textures to MoonShine Graphs: the same graphs, their nodes tagged the same way, so that that command

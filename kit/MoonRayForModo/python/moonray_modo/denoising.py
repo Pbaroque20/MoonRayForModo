@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Linear beauty-only denoising; raw EXR/AOVs never enter a destructive operation."""
 import re
 from pathlib import Path

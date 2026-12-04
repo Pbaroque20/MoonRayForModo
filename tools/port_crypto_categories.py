@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Reproducible, opt-in native surface Cryptomatte categories (object/material/asset).
 Does not implement volume integration. Run explicitly before rebuilding all native targets.
 """

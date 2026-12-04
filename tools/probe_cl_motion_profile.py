@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: where an edit's motion work goes in a scene that moves (the Lamborghini unless PROBE_SCENE names
 another), read as MoonLightIPR reads it: the frame read once, then each step realtime takes after an edit, timed and
 profiled: shutter_moves (whether anything moves), capture_frame from the frame in hand (the scene with its motion), and

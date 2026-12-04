@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred export regressions: no Modo launch, GPU or scene modification."""
 import copy,sys
 from pathlib import Path

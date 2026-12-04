@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Export AOVs window: the outputs of the last finished render, grouped by what they are, saved as picture files of
 a chosen type into a chosen folder."""
 from functools import partial

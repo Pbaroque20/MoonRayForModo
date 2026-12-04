@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line check: what Modo's weight map texture layer is: the item types that sound like one, and the channels and
 values of one made. Writes test-results/weight-layer/channels.json."""
 import json

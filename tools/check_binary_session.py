@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A loaded MoonRay session fed scenes with their geometry as binary (rdlb.py): started from the text and the binary
 file, changed by a delta that carries a changed list as text (its fingerprint changed), and reloaded from the text and
 the binary file named together (text|binary). Run explicitly; never opens or changes Modo.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """How many texels across each texture its meshes can show on screen (texture_density), for XPU2's texture overflow mode:
 a texture is followed from the materials its meshes wear to the maps that read it, its repeats from the maps' scale and
 the UV placements they read through; its need is the widest of its meshes on screen over the repeats across it."""

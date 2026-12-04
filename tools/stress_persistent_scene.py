@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run a saved scene through MoonRay's loaded preview session (MOONRAY_MODO_SESSION) again and again, to catch a crash
 that comes only now and then. Each run starts a session on the scene, waits for its frame to finish, and ends it.
 Printed: each run's outcome, and the session log's last lines for a run that fails.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Control-render validation of native sampler/Lambert event correlation."""
 import argparse,hashlib,json,struct,subprocess,sys
 from pathlib import Path

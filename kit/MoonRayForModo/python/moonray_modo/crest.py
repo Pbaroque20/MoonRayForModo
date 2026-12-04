@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's crest, drawn where the preview has no picture yet: the shapes in the kit's assets/mooncrest.svg, the
 MOONRAY wordmark between its two arcs.
 

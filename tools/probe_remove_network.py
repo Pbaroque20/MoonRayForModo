@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: removing node networks in the graph editor, on the tester's dragon_test.lxo (MOONRAY_PROBE_LXO).
 
 The refractive material's graph holds a DwaBaseMaterial ('surface') beside its output: that loose network is offered and

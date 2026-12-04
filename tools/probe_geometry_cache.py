@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: what reading evaluated geometry costs, and whether a render cache kept between readings saves it.
 
 A scene (MOONRAY_PROBE_SCENE) is read with the adapter built in build/modo-geometry-cache: first the way it always

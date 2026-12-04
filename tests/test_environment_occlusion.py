@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Stacked Modo environments hide the ones under them, ray by ray (environments.occlude): a gradient environment over an
 HDRI one was added to it, for the camera, lighting, reflections and refractions alike."""
 import pathlib

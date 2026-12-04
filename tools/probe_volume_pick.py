@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: Select Volume Here. A test VDB (modo_vdb_grid --ball: a ball of fog 2.35 across with a hole off to one side) made
 as Load VDB File makes it, the camera 6 units back looking at it; one MoonLightIPR Render so the preview has a picture;
 then the picker over an 11 x 11 grid of points of the picture (what it finds at each), and the menu's own action at

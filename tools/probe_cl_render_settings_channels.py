@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line (modo_cl): the render settings as channels of the Render item (moonray_modo/render_channels.py).
 
 An old scene (the tag alone, as kits before wrote it) is saved first; then the Render item is given the channels

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Solid procedurals' rows keep a surface lying on a whole plane of the pattern (a floor at y = 0) to one side of it
 (procedurals.steady): MoonRay meets such a floor a few millionths above or below 0, by its ray, and Plaid, Shingles and
 Display Counter came out grainy in MoonRay alone (the materials soak, round 9b, all three MoonRay modes)."""

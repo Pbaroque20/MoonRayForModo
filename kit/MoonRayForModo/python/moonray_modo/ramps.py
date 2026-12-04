@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The ramps and the transforms among a shader's attributes, as the things they are rather than lists of numbers.
 
 MoonRay holds a ramp as three lists that go together, and a transform as sixteen numbers. Neither is something to

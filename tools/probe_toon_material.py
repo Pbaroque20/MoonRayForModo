@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: MoonRay's toon material, added from the Shader Tree's Add Layer list.
 
 A ball with a DwaToonMaterial layer is rendered as the material comes, in MoonRay and then in MoonLightIPR: it starts

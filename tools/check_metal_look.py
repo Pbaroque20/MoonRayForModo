@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A DwaMetalMaterial as car paint, on the MoonRay Widget's model, in MoonRay, XPU2 and MoonLightIPR with the same lights: for a
 report that it looks like plastic in MoonRay and like metal in MoonLightIPR. check_metal_look.py writes
 test-results/metal-look/<case>-<renderer>.png, and prints what each renderer's lights and environment make of it."""

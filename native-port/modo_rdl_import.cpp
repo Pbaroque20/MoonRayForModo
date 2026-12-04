@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Reads a MoonRay scene with MoonRay's own reader and writes every object out as JSON, for the plugin's RDL
 // importer. Per object: its class, each attribute's value, which attributes the scene set (the rest are the
 // class's defaults), what is bound to an attribute, which attributes name files, and for an attribute that

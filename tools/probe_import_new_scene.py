@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the MoonRay scene importer's Import into a new scene and Close buttons.
 
 A ball is made in the scene that is open. The importer reads one of MoonRay's example scenes, and Import into a new

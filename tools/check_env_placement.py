@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A layered environment turned by its locator, baked turned (as before) and baked at rest with the turn given to the
 light (environment_layers.held_placement): MoonRay's two pictures should be the same.
 Usage: check_env_placement.py <runtime> <hdri>"""

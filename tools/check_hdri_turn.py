@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the HDRI scenes tools/probe_hdri_turn.py wrote with MoonRay, and say which of Modo's own turns of the HDRI
 each is nearest. A scene is its four views a quarter turn apart, the whole horizon; pictures are compared at the same
 average brightness, by the average difference of their pixels. A plain HDRI at 0 should be nearest Modo's 0 and one at

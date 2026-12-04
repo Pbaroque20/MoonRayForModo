@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Stereo cameras: which eye a render draws, and where that eye is, by MoonRay's own rules (PerspectiveCamera).
 
 MoonRay draws one eye a render: its camera moves sideways by half the interocular distance, to the left for the left

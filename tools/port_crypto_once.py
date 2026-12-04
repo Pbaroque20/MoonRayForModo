@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Each Cryptomatte sample counted once in vector and XPU modes.
 
 A camera path in vector mode reaches the film as several radiance entries (its bounces and light samples), which can be

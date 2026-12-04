@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Collect completed fixtures, preserving interrupted reports and exact source snapshots."""
 import argparse,json
 from pathlib import Path

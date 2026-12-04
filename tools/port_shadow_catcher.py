@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Shadow catchers in MoonRay (the kit's Backplate item, and Make as Shadow Catcher on a MoonRay Object).
 
 MoonRay has no shadow catcher. A catcher is a surface the scene stands on, wearing the backplate photo as its emission

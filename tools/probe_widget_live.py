@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the graph editor's MoonRay Widget with Live material preview on. A material's graph editor is
 opened, Live is checked and the widget refreshed: its status should be a picture rendered, not a refusal of the
 sampling (Minimum adaptive samples must not exceed maximum samples), with the samples it asked for noted."""

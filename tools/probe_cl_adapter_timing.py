@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: where the geometry adapter's time goes (MOONRAY_PROBE_SCENE): Modo's render cache evaluation,
 listing its surfaces, loading and fetching their segments, and writing them out, as the adapter itself times them;
 and the plugin's call around it. Writes test-results/cl-export/prep/adapter.json."""

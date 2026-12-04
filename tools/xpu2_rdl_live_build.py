@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build opt-in native index update hooks in an isolated retained XPU runtime."""
 import argparse,json,os,shlex,shutil,subprocess,sys
 from pathlib import Path

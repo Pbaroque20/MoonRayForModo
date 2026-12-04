@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Procedural settings that take effect only once another is set (the render notice, layers.collect), as the
 wiring test's effect check found them through modo_patterns.h: each Enhance: Modo texture, each of its settings that
 does nothing until another is set, with Modo's defaults. Made by tools/soak/make_procedural_switches.py from the

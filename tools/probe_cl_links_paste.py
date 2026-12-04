@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: a mesh being edited written to its file while the scene stays as it is, for links.py: the mesh copied
 (Modo's copy), pasted into a new scene, that scene saved as the file and closed. Whether its material, place, tags and
 children come along, whether the open scene is untouched, and how long it takes. Also which other surfaces

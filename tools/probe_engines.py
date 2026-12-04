@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the three preview engines, and the button that goes with each.
 
 MoonRay renders once, and its button reads Render and Stop. So does MoonRay LS, smaller and at few samples, and it

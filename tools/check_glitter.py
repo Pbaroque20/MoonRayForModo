@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render DwaBaseMaterial's glitter with MoonRay, as the plugin writes it, to find what makes it fail.
 
 A ball of glitter (DwaBaseMaterial with Glitter shown) under a distant light, rendered in each of MoonRay's modes

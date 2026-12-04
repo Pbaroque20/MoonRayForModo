@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Bounded local MaterialX library loading with relative asset resolution."""
 import copy
 from pathlib import Path

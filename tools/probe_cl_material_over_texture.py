@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: whether a Material item covers a texture layer beneath it in Modo's render (the Group Mask report:
 on the car's tyre a purple Material above the tread's dirt image left the dirt showing). Four cubes, each with its own
 material group holding, bottom to top: a black Material; a white Constant on Diffuse Color; then

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: why Modo's render of the rebuilt tyre (test-results/tyre-group-mask/tyre_group_mask.lxo) has no
 colour at all. Writes down the render outputs (effect, enable, filename), the Shader Tree's top level top first with
 each item's type, effect, polygon tag and enable, the render passes (group items of pass type and their channels),

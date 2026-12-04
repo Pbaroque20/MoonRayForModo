@@ -1,0 +1,91 @@
+# What's new in 0.6, the Pre-Production Checks update
+
+0.6 is about **every setting working in every engine**, checked by Parameter Soak Testing in three parts. An **End-to-End Property Wiring Audit** changed each property the plugin exposes, each procedural texture channel, each MoonShine graph connection and each compositor node's settings and inputs, and traced it into MoonRay, XPU2 and MoonLightIPR. **Exhaustive Matrix / Combinatorial Testing** changed each procedural setting alone and with each setting it may wait on, against Modo's own pictures across its range. A **Differential Rendering Regression Suite** rendered scenes (materials, lights, cameras, render settings, geometry, animation, outputs, Source Overrides, Processing textures) in all three engines and judged them against each other, and against Modo's own render where Modo draws the same thing. What the checks found is fixed below. The full record, with what is still open, is in [Parameter Soak Test results](PARAMETER_SOAK_RESULTS.md).
+
+**License change:** from 0.6, MoonRay for Modo, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the **Apache License 2.0** (it was MIT), the license MoonRay itself uses. Releases up to 0.5.7.1 stay under MIT. See LICENSE and NOTICE.
+
+## Modo's textures as Modo draws them
+
+- **Enhance: Modo Tiles** are laid by their own **X Repeats and Y Repeats** (24 by 12 to the unit by default), through the object too, and each tile is whole unless **Regions** is on. Before, every tile was five to ten times too large and a random grey. Against Modo's own pictures, 12 of the 31 Tiles now match closely, where 2 did.
+
+  ![Tiles Checks and Bricks: Modo (left of each pair) and the plugin (right), before (left column) and now (right column)](images/parameter-soak/tiles-against-modo.jpg)
+
+- **Enhance: Modo Waveforms** bend the value beneath them, as Modo's do: Ramp gives back what is under it, Gamma darkens it, Sine turns it into waves. They were drawn as stripes of their own. Their curves follow Modo's to within 3% on average for 15 of the 16 Waveforms, with **Invert, Reverse, Repeat and Triangle**.
+- **Enhance: Modo Geometric** Box, Linear, Corners, Circular, Polygon, Ring, Dimples, Grid, Radial and Spiral repeat as Modo's do, with Modo's soft bands. They were drawn one shape to a square metre.
+- **A notice for settings that need a switch:** some Enhance: Modo settings do nothing until another is set, and Modo's form does not say so (Cellular's Octaves, Frequency and Increment need Fractalize on; a texture's noise Seed, Octaves, Scale and Detail need its Magnitude). A render that changes one while its switch is off now names it in its notices. All of them are listed in [Procedural settings that need a switch](PROCEDURAL_SWITCHES.md).
+- **Enhance: Modo Rounded Tile** renders: it was black in every engine. Its **Distrib**, and Diamond Deck's, fade the tiles to the Back colour as in Modo.
+- **More Enhance: Modo textures match or come close to Modo's own pictures**: Caustic, Crackle, Wires, ArtDeco, Electric, Pebbles, Marble Vein, Dented, Peened, DinoSkin, Disease, Monster, Planet, Terra, Windows (black before), Rings, Nurnies, Geometric Cubic and Iris, the Panels (eight times too large before) and Tiles Spots (white before), TarTan, Diamond Deck, Bricks, Paving, Basket, Cubes, TriHexes, Lattice, Fish Scales, Shingles and Parquet. Frequency, Increment, Max Freq, Latitude and Peel Width now change them as in Modo, where they did nothing. **Leather** is Modo's overlapping soft lines, and follows its Magnitude and Octaves; **Peened**'s dents stay round and Magnitude draws them out, as in Modo; **UVLEDs** is Modo's level meter, not a board of dots.
+
+  ![Fifteen Enhance: Modo textures: Modo (left of each pair) beside the plugin (right)](images/parameter-soak/procedurals-against-modo.jpg)
+
+- **EasyGrad** reads what is beneath it as Modo does, so a colour beneath lands on the same part of its gradient, and its cusps are read in their own order as Modo's are (a cusp moved past another no longer reorders the colours). **RegionalHSV** gives a region the same colour in every engine.
+- **The Weight Map Texture with Color on** shows the map's colours, as Modo does.
+- **The Process texture's Bias and Gain** are followed in every engine, as Modo works them out: a grey made lighter or darker as a whole, a colour's weaker channels more than its strongest.
+- **Wireframe** lines are as wide as Modo's in every engine, soften inward over their **Transition Width** as Modo's do, follow their **Bias** and **Gain**, and XPU2 no longer draws a line across each quad.
+- **13 Enhance: Modo textures** that rendered black or wrong (Leather, Frog Skin, Scratches, Scruffed, Diamond Deck, Counter, Water Surf, Space...) now look as Modo draws them.
+- **Solid procedural textures on a floor at height 0** are no longer grainy in MoonRay. A surface lying exactly on one of a pattern's whole planes flickered from side to side of it in MoonRay alone; XPU2 and MoonLightIPR drew it clean.
+
+  ![A Plaid procedural on a floor: before (top), MoonRay grainy beside XPU2 and MoonLightIPR; now (bottom), all three alike](images/parameter-soak/procedural-grain.jpg)
+
+## MoonShine graph editor
+
+- **View > Show Support For** marks the nodes and inputs an engine does not draw (MoonLightIPR at first, or MoonRay or XPU2), with what it does instead under the pointer. The graph is the same for every engine.
+- **Modo's procedurals as nodes**: each is created from the node list, shows a picture of what it makes, and lists Modo's own settings under Modo's names: switches as switches, seeds, octaves and counts as whole numbers, choices as menus.
+- **Double-click an image node's picture** to choose its image file.
+
+## MoonRay
+
+- **8-bit textures are read by the sRGB curve**, as Modo reads them, in MoonRay and XPU2. MoonRay used a 2.2 power, which made the darkest tones of a JPEG or 8-bit PNG a little darker (9% at 60 of 255) and moved the colours of a gradient laid over one. A Source Override, on by default.
+- **The Camera Background shows in MoonRay** (Render Settings > Camera Background, a colour or an image). MoonRay rendered it black where XPU2 and MoonLightIPR showed it. A Source Override, on by default.
+- **Cookie filters and IES lights** no longer turn the lit area black in MoonRay's vector and XPU modes. A Source Override, on by default.
+- **Thin glass shadows** work on Shader Tree materials too.
+- **Texture Locator projections** (Planar, Cubic, Cylindrical, Spherical and Front) are worked out at each point in MoonRay and XPU2: no seam on a spherical or cylindrical one, and a curved projection is true on a coarse mesh. A Source Override, on by default.
+- **Motion blur renders with fur**, and each frame of an animation has its own noise.
+
+## XPU2 Rhea
+
+- **Rhea's learning is off XPU2's render path.** While you drag, Rhea keeps its smooth vector view; when you let go, XPU2's picture fades in over it. Rhea used to learn from XPU2 between XPU2's passes, holding XPU2 up; it now learns once, when the frame ends or is stopped. It also stops reshaping its picture once XPU2's covers the view, and draws its own picture only while it is on screen. Drags are unchanged.
+
+## XPU2
+
+- **Pictures larger than 8 megapixels** (a 3000 × 3000 render) are rendered by XPU2 itself, up to Modo's 16384 a side. They went to MoonRay XPU.
+- **Fur on a moving skin with motion blur** is rendered by XPU2; it went to MoonRay XPU.
+- A **Region** render settles along the region's border in XPU2, where the tiles there kept sampling.
+
+## MoonLightIPR
+
+- A **Modo Mesh Light** lights at its full strength; it lit at a few percent.
+- A **MoonRay Rect Light's Spread** narrows its light as in MoonRay.
+- Follows a **MoonRay camera's** Inside Out, Zenith Mode, pixel aspect, clipping planes and a DomeMaster3D camera's stereo eye.
+- Follows **each lobe switch of a MoonRay light** (Visible Diffuse, Glossy, Mirror Reflection and Transmission), and a mirror's reflection of a light follows its Visible Mirror Reflection.
+- **Glass at Total bounces 0** is dark, as in MoonRay and XPU2.
+- A converted **Shader Tree material inside a masked group** keeps its specular, where a can's label turned into a mirror.
+- **Texture Manager**: each texture's realtime size (Default, Fit to preview, 2048, 4096, Full) past the scene's 1024 cap, and **On demand** sizes.
+- **Specular Amount layers** are followed.
+- A **USD Preview Surface in the specular workflow** reflects its Specular Color, as in MoonRay: white is a full mirror-like reflection, 4% the usual glossy look, colours in between tint the reflection.
+
+## Materials, lights and the rest
+
+- **A checker edge on to its planar projection** (a floor under a Z projection) is the two colours' average, as Modo draws it, in every engine.
+- **Triplanar projection** now works on surfaces in MoonRay, XPU2 and MoonLightIPR: an image laid on from three sides, blended by the way the surface faces, with Blending Hardness, as Modo draws it.
+- **Shader Tree to MoonShine** and **MoonShine to Shader Tree** no longer darken a material, and no longer stop on Modo's "Item Channel Value" dialog.
+- **Assign MoonRay Material (M)** lists the scene's materials. A new one's group is named after its kind (DwaBaseMaterial, then DwaBaseMaterial (2)), its material dwa_material. A name already in use asks: Replace that material, on its polygons and meshes too, or Create the next number, or Cancel.
+- The **Normal Map** node has a **Linear** switch, on by default: it reads its image as linear data whatever the image node says (normal maps left sRGB darkened surfaces).
+- **Displacement Tessellation: Follow Modo** takes Modo's own displaced meshes; Uniform and Fixed dicing give MoonRay the plain mesh and its displacement.
+- A light that is disabled or deleted from a **Light Link** renders without it, as in Modo, and is named in the render's notices, in all three engines.
+- An object **linked to the environment** is lit by a MoonRay EnvLight that replaces Modo's environment, in MoonRay and XPU2 as in MoonLightIPR; it was left unlit.
+- **Object ID** output keeps each pixel's closest sample, so its IDs match the Cryptomatte manifest.
+- **Curves and hair from line meshes** render with Surface: Modo evaluated geometry.
+- A material's **Smoothing Angle** change is picked up by the geometry cache.
+- The **lens link** between a MoonRay camera and Modo's keeps the later of two edits.
+- In the docked MoonShine graph, **Node Inputs** is now **Properties**, as in the full graph editor.
+
+## Left for a later 0.6 point release
+
+The checks found a few things still to do. They are listed here so nothing is hidden; each will come in a 0.6.x release.
+
+- **Some Enhance: Modo texture settings are not followed yet**, in every engine: **Full 3D** (61 textures), **Regions** (30), **Mix** (Crumpled, DinoSkin, FrogSkin, Scratches, Rain), the Geometric textures' **Triangle** and **Repeat**, **X and Y Repeats** on the Panels textures and Windows, **Swap UV**, **Center**, the Rivets textures' **All In**, **Corners**, **Diagonals** and **Uprights**, the Counter textures' clock settings and **Draw Unlit**, the UV LEDs' animation settings, Tiler's and Wall's **Normalize**, and the colour variation of Modo's Checker, Dots and Grid. Each draws as with the setting at its default.
+- **Two accepted differences** between the engines: very rough, strong highlights (MoonLightIPR is nearer Modo than MoonRay there), and an Ocean Plane's sun glint, which MoonLightIPR shows and MoonRay softens.
+- **The wiring audit cannot yet follow a few routes by itself** (27 render settings that act only on a final render or a displaced mesh, and 67 MoonRay item attributes in its small test scene); these are checked by rendering instead.
+
+Install the new kit and runtime together, and **Compile XPU2 Shaders once more**.

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: a mesh being edited written to its link file (links.write_geometry) where it stands moved, turned, scaled
 and under a turned parent: the file's mesh must hold the same points as the mesh's own (its bounds in its own space), at
 the origin. Written to test-results/links/place-write.json."""

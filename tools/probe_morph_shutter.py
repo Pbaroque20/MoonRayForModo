@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a mesh whose shape changes over the shutter, held as a morph map and a keyed Morph Influence.
 
 A quad gets a relative morph map moving one point up by 1; a Morph Influence deformer for that map is made and linked

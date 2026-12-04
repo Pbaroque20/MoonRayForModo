@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the item-mask scene as the plugin exported it (tools/probe_cl_item_mask_kinds.py) with MoonRay, and read each
 cube's colour in Modo's render and in MoonRay's: the average of a small square at its middle, brightness set aside
 (each channel's share). Each cube should come out its mask's colour in both, and the last the Base Material's grey.

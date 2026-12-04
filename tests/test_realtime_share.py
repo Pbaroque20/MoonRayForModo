@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """RT Sample %: 30 until it is changed, and what it is changed to stays. No Modo."""
 import sys
 import types

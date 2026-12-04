@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Bundle only the new native build and its resolved native DLL dependencies."""
 from pathlib import Path
 import hashlib

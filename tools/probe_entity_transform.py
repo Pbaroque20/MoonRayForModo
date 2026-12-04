@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the Properties panel of a MoonRay light and a MoonRay camera, and whether their position,
 rotation and scale can be set channel by channel.
 

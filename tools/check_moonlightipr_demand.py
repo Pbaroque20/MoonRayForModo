@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Texture Manager's On demand, end to end: a captured scene with image textures packed as the kit packs it, rendered
 by build/moonlightipr's session, which says what the camera read each image at (@@MODO_SESSION DEMAND); the kit's slot map
 (moonlightipr_textures.SLOTS) names the textures, and take_demand keeps their needs.

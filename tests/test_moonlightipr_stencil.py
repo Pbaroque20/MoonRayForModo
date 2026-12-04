@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's Shader Tree stencils: a stencil layer goes to the GPU on a channel of its own, which takes the surface
 away over any dissolve (the kernel's presence test), and a material row leaves it as it is."""
 import struct

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A MoonLightIPR frame saved in one run of the image tool (playblast.frame_arguments) gives the same EXR and the same
 picture as the three runs it replaced (the EXR; the picture type with image_formats.convert; the EXR made premultiplied
 with image_formats.take_out_environment). A tester: "Why does MoonLight need to rerun OIIOtool.exe after every rendered

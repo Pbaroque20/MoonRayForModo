@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The front page's pictures for 0.5.6.1, rendered by MoonRay (build/native-renderer-avx/bin or a runtime):
 
 - docs/images/glass-alpha.png: glass, thin glass, frosted glass, a half-present ball and a solid one against the sky,

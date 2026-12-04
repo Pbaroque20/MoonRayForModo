@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a ball that only reflects, under one light and a black sky, over the range of Modo's roughness.
 
 Modo renders each, and each is exported for MoonRay. tools/check_roughness.py compares the highlights."""

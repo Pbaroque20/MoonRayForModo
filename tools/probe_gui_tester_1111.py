@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: the tester's report of 2026-11-11, in Modo itself.
 1. Convert to MoonRay Rect Light: an area light selected, the Item List's right-click menu (Modo's own item menu,
    06236135193:sheet) opened as a popover and grabbed as a picture, its entries listed; then the conversion run as the

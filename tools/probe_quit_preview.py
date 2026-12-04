@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Does Modo quit cleanly with the preview window open? PROBE_QUIT_STEP: 'open' opens it and quits; 'rendered' renders
 once (MoonRay) first. The exit code is the answer (1 is a clean scripted quit, 3221225477 a crash)."""
 import os

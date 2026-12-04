@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a bump image shows on a subdivision surface as it does on plain polygons.
 
 A ball wearing a chequered image as its bump, under Modo's directional light in a black environment. It is rendered

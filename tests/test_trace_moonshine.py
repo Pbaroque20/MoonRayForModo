@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The wiring trace's MoonShine group (tools/soak/trace_properties.py moonshine_group): a link the graph editor allows,
 traced through every engine's scene outside Modo. A Checker linked into DwaBaseMaterial's albedo reaches all three
 engines; XPU2's numbered names (DwaMixMaterial's material0...) are counted as read."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A scene's own frame, rate and time are read before Modo is asked. dict.get(key, default) works its default out
 whatever the dict holds, so get('frame', <Modo's time>) asked Modo even for a scene that named its frame, and outside
 Modo (the wiring test, 2026-12-03: every render setting and MoonRay item read as an error) it failed. The Alembic

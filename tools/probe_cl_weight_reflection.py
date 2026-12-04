@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: a weight map driving a material's reflections, as an artist asked for a cornea. A sphere weighted 1
 on one side and 0 on the other, read by name through an AttributeMap into DwaBaseMaterial's specular or roughness. The
 scenes as the plugin hands them to the renderers are written for rendering outside Modo. Writes

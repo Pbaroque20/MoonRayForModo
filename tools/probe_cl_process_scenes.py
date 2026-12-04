@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: the Process scenes of probe_gui_process_layer.py (a slab glowing by a Constant under a Process layer, the
 camera 3 units back) captured as the kit hands them to the renderers, for the cases that leave Bias and Gain alone, to
 render outside Modo and compare with Modo's own renders (test-results/process-layer/measured.json; check_process_layer.py).

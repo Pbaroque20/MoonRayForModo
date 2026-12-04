@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the kit's commands that follow the selection are asked for their clients, and a material's value on an open
 form changes when written, with the mouse left alone. Writes test-results/followed/report.json and its pictures."""
 import json

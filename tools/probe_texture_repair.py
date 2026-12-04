@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Exercise the running-session repair on a disposable textured scene."""
 from pathlib import Path
 root = Path(r'C:\Users\Raphael Tobar\MoonRayForModo')

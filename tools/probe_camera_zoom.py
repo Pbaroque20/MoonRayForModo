@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: whether Modo's viewport, looking through a MoonRay camera, follows its lens.
 
 A cube, and a MoonRay perspective camera 4 m from it. The viewport looks through the camera at a focal length of

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Tension texture: how a deformed mesh has stretched or folded at each point from its base mesh, worked out from
 the rest points (the base mesh, as host reads them for a mesh wearing the layer) and the points as rendered, and handed
 to MoonRay, XPU2 and MoonLightIPR as a weight at each point, which the layer's gradient reads (procedurals.tension).

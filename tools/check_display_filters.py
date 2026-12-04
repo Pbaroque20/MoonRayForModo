@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render one scene with a MoonRay display filter over its beauty and say whether the filtered picture came out right.
 
 A comparison scene (from tools/compare_moonlightipr.py) is rendered small with a ColorCorrectDisplayFilter that takes

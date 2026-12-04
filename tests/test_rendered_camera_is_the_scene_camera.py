@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The snapshot's camera is the one rendered through (host.rendered_camera): a keyed camera, else the MoonRay camera
 rendered through (camera_choice.current), else Modo's render camera. With a MoonRay camera rendering through and another
 camera as Modo's render camera (the user's Ring scene, 2026-12-03), MoonLightIPR showed the render camera's view and

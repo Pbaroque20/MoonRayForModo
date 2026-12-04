@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Verify exported Modo images in real MoonRay pixels and invalidate the cache."""
 import json
 from pathlib import Path

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: Move Shader Tree Textures to MoonShine Graphs (moonray.material.moveShaderTreeTextures) on
 MOONRAY_PROBE_SCENE (default the scene tools/probe_cl_shader_tree_scene.py writes). Writes to MOONRAY_PROBE_OUT:
   before.rdla, after.rdla   the scene as MoonRay is given it before and after the command (rendered outside Modo);

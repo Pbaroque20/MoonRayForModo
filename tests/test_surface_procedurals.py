@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Surface Grids and Dots against Modo's own renders (fixtures/surface_procedurals_modo.json, from tools/
 probe_cl_surface_procedurals.py through tools/check_surface_procedurals.py fixture): a plane, its UVs 0 to 1, under a
 UV map and a Planar locator, each of the Grid's and Dots' types, soft and hard edges, bias and gain, UV Rotation and

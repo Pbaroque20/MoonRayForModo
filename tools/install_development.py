@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Explicitly install an untested development kit with rollback and an isolated runtime."""
 import argparse
 import csv

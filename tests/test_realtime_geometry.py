@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Realtime previews' geometry (moonlightipr_detail, simplify.py, rdla): a dense mesh made lighter by the geometry
 adapter with its UVs and materials kept, the dicing camera held while the view moves little, and a realtime scene's
 subdivided mesh tessellated by MoonRay to the pixels the cut says, from that held camera."""

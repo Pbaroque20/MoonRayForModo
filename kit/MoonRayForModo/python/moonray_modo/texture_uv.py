@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Gradient on Texture U or V: the layer's UV map at each corner of each polygon, handed to MoonRay, XPU2 and
 MoonLightIPR as a weight (scaled from the span the gradient's keys change over to 0..1), which the gradient reads as a
 Weight Map Texture does (gradients.capture). Followed with a UV map projection; the UV map is the one the mesh's

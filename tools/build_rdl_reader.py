@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build modo_rdl_import.exe, the scene reader behind the RDL importer, against a finished MoonRay build.
 
 Usage: build_rdl_reader.py [runtime folder to copy it into ...]

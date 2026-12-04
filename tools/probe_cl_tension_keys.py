@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: how the kit can read where a Tension Texture's gradient keys lie (its input span): the default keys,
 then keys set at -2, 0.5 and 3; through the channel's envelope and GradientFilter. Writes test-results/tension/keys.json."""
 import json

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the daylight scenes tools/probe_daylight.py exported with MoonRay and set them beside Modo's own renders.
 
 Usage: check_daylight.py <moonray-runtime>"""

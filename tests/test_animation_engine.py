@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render Animation's engine: MoonRay (XPU), MoonRay (XPU2) or MoonLightIPR. MoonRay (XPU2) is XPU2's whatever renders
 the preview and whatever the execution mode, where the kit holds XPU2; MoonRay (XPU) never is. render.xpu2_output is run
 as written, with what it asks of the kit stood in for. No Modo."""

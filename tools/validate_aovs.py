@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render and inspect actual multilayer EXR channels from the serializer."""
 from pathlib import Path
 import json

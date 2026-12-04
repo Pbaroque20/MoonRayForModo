@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: Change to Modo Camera. The render camera is moved, converted to a MoonRay perspective camera and
 given an 85 mm lens and depth of field, then changed back: it should be a plain Modo camera again (no MoonRay
 package), the same item in the same place, with an 85 mm focal length and the depth of field, and each right-click

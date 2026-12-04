@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The geometry adapter's gathering and finite check (MR_gather, MR_finite), done away from Python's lock: the same as
 the plugin's own Python gives, and refusing a place beyond the rows."""
 import math

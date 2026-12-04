@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Private experimental: the host half of map bindings (shade_maps.h,
 // shade_mapnodes.h). A material's bound attributes become MapBindings onto its
 // parameter block; the maps they reach (and the maps those are bound to) become

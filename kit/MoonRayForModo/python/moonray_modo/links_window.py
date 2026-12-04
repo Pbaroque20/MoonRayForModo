@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay > Links: the Links panel's window (links.py), as Adobe Illustrator's Links panel lists placed images: each
 mesh of the scene with its state (Linked, Editing, Embedded), its status and its file, and what can be done with it.
 The list is looked at again every few seconds while the window is open, and after each save."""

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: what MoonLightIPR's realtime is handed of a scene's instanced meshes (a car's tyres), as Modo's preview window
 sends it: PROBE_SCENE opened (the Lamborghini unless named), MoonLightIPR's realtime switched on, and once its picture is
 in and PROBE_SETTLE seconds (20) have passed, each instanced mesh of the scene last sent (the panel's _kept_capture)

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test (tools/launch_gui_probe.py, a test profile): the preview window's top row at several widths, as
 Modo draws it. Each width's row is kept as a picture in MOONRAY_PROBE_OUT, and report.json says, for each button and
 list, the room it was given beside what its words need (a word cut short shows as needing more than it has)."""

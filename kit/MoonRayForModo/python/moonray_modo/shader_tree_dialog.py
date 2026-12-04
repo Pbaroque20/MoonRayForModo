@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay > Shader Tree -> MoonShine...: the one menu entry for moving Shader Tree images into MoonShine graphs. It asks
 whether to convert the scene that is open (Move Shader Tree Textures to MoonShine Graphs, shader_tree_scene) or to open
 a scene and convert it (Open Scene as MoonShine, moonshine_open), shows a progress bar while it works, and the summary

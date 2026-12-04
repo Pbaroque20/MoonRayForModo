@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Sequential cameras: keys that each make a camera the one rendered through over a range of frames.
 
 The keys are kept with the scene, in its MoonRay settings, as {'enabled': bool, 'keys': [{'camera', 'first', 'last'}]},

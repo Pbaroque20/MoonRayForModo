@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Retain native-image and fused CUDA direct-light qualification evidence."""
 import argparse,json,sys
 from pathlib import Path

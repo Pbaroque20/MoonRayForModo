@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A light seen by the camera alone: what the camera sees, whatever its lobe visibility.
 
 MoonRay finds what a camera ray sees of the lights (Scene::intersectVisibleLight, Scene::pickVisibleLights) among those

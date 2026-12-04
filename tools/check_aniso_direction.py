@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the anisotropy grid tools/probe_aniso_direction.py exported (MOONRAY_PROBE_GRID) with MoonRay, as the plugin
 wrote it, and say how far each picture is from Modo's own render of it: the root mean square difference of their
 green channel over the frame, capped at 4 so that the hottest pixels do not rule. Usage: check_aniso_direction.py <runtime>"""

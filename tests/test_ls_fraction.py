@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay LS renders at the realtime preview's share of the render's resolution (Realtime preview resolution, Full
 to 1/16), a tall picture shrunk as a wide one (ipr.prepare with share); its own resolution row is gone."""
 import sys

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the tyre's Group Mask scene as the plugin exported it (tools/probe_cl_tyre_group_mask.py) with MoonRay, and
 set Modo's render above MoonRay's in one picture (pair.png): purple where the mask image is white, the tread's own
 material where it is black, blended along the mask's soft edges in Modo, with no light rim.

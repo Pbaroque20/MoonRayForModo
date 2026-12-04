@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Let a render be asked to finish with what it has in hand: the tiles its workers are on are rendered to the end,
 the light of their samples is let come in, and the frame ends there as a finished one.
 

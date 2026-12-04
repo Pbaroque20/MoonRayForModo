@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line probe: the storage type Modo gives each channel of each procedural texture the kit draws (integer,
 float, boolean, percent, angle, distance...), so the MoonShine graph's procedural nodes edit each setting as Modo's form
 does (a Seed in whole numbers, a switch as a box). Writes test-results/procedural-channel-types.json:

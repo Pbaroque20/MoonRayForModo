@@ -1,5 +1,5 @@
 #pragma once
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Raphael Tobar. MoonLightIPR is not affiliated with DreamWorks Animation; see moonlightipr/NOTICE.md.
 // Minimal float3 arithmetic for device code; NVRTC supplies the type but no operators.
 #define ML_INLINE static __forceinline__ __device__

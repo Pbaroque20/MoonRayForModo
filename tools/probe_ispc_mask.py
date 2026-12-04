@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare normal and forced-alignment ISPC function-pointer calls on Windows."""
 from pathlib import Path
 import os

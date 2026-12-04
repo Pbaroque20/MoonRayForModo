@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The shader compile's memory meter in the Shaders preferences: free RAM against the compile guard's thresholds. No Modo."""
 import unittest
 from test_xpu2_compile_button import load

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Original MoonRayForModo fur geometry: its attributes.
 #include <scene_rdl2/scene/rdl2/rdl2.h>
 

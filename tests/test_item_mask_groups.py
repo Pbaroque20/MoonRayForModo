@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Group masks naming a Group of the Groups list are for its members only (mask_types.covered, mask_items). A report: a
 material in a group masked to a Group went over every surface, as if the mask named nothing, while Modo put it on the
 group's members alone. What Modo does is from its own render of tools/probe_cl_item_mask_kinds.py: a Group covers

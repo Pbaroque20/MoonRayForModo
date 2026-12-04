@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build native mip-tile cache contracts and optional real CUDA transfer checks."""
 import argparse,json,struct,subprocess,sys
 from pathlib import Path

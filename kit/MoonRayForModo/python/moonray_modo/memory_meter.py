@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The preview window's memory meter: what the renderer holds, what the machine has free and what the graphics card
 holds, read from Windows and the NVIDIA driver once a second, whatever the engine. It turns amber, then red, as the
 machine or the card runs short, before a render can take more than there is (a heavy scene once froze the machine)."""

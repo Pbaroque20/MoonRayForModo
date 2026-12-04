@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Display-only conversion of linear render buffers; EXR values remain unchanged."""
 from . import options
 

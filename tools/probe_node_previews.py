@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the graph editor's node previews on a sphere whose material takes an image through an HSV colour
 correction (the artist's case of 2026-10-30, where every rendered preview came out one flat colour). Records each
 node's preview: which way it was made, its file, and how much it varies. Writes test-results/node-previews/report.json."""

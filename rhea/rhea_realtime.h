@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Rhea as XPU2's realtime engine (rhea/DESIGN.md 21): one frame at a time of persistent probes (persistent.h), each a
 // plan XPU2's renderer takes as it is (a sample map, gather tiles, the first hit only past phase 2's samples), and the
 // frame's picture made of the probes' reconstruction and phase 2's samples.

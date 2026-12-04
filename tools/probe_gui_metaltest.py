@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a copy of the user's metaltest.lxo (MOONRAY_PROBE_SCENE), its material selected. The form and the graph editor's
 numbers side by side, and the scene as snapshot.pickle for rendering outside Modo. Writes test-results/metaltest/."""
 import json

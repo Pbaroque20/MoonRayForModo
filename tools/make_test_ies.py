@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Write IES (LM-63) photometric files for testing the kit's IES lights, made up here (no luminaire's data):
 
   down.ies     an axially symmetric downlight: one horizontal angle, 0 to 90 degrees, a beam of about 30 degrees.

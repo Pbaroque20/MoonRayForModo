@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the kinds of material the plugin adds to the Shader Tree reach the render. A MaterialX material by import and by
 Add Layer then Load, and a MoonRay material added as a layer; each is looked for in what the plugin reads from the scene."""
 import json

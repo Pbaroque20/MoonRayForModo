@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Soak suite 'session', outside Modo: launches tools/soak/suite_session.py in a test Modo (tools/launch_gui_probe.py,
 through tools/probe_gui_soak.py, MOONRAY_SOAK_SUITE=session), samples the memory, CPU and graphics memory of the test's processes every few
 seconds, and writes report.json and index.html with memory over time and a verdict.

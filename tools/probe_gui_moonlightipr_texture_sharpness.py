@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI check of MoonLightIPR's Render textures: the 9Spheres test scene (images of 2048 pixels) at 960 x 540, rendered
 three ways, each saved as the preview shows it: a MoonLightIPR Render (RT off, at the camera's resolution, every image at
 its full size), MoonLightIPR's realtime (images kept small, 512 here), and MoonRay. How sharp each is is measured

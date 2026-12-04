@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Makes the car paint test scene: a simple car-like body in the library's Car paint (a DwaMetalMaterial with a coat and glitter
 flakes), dark wheels and a floor, under a studio HDRI. Run through tools/launch_cl_probe.py. MOONRAY_PROBE_HDRI names the HDRI,
 copied beside the scene. Writes test-results/car-paint-scene/car_paint.lxo, snapshot.pickle and report.json."""

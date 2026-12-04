@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: hair grown from guides on a scalp (as tools/probe_hair_speed.py makes it), read by the scene reader
 with the curves worked out by the geometry adapter (curves.cpp, the grower's strands kept as its run) and by Python:
 the same MoonRay scene text, the same MoonLightIPR packing of every curve geometry, and how long each took.

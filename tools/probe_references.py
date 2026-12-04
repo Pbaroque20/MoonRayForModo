@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: what Modo shows of a referenced scene and of a Scene Proxy, and what the kit reads of each.
 
 A small scene (src.lxo: a cube 'RefCube' at x=2 with a red material 'RefRed') is saved; a new scene imports it as a

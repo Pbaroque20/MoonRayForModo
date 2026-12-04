@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred linear RGB reference comparison. Supply matching, linear EXR renders.
 
 Reports numeric error only. A passing pair does not prove full scene parity.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Which of a surface's Shader Tree layers apply to it, for every surface of a reading at once (evaluated.py,
 // assign_materials). Modo's render cache gives each surface the layers of its host stack; a layer applies where every
 // group above it, up to the render item, is enabled and rendered, and every mask above it names this surface's

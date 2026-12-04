@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The compositor's graph: what is a graph, what order it is worked in, and what the image tool is asked for."""
 import sys
 import unittest

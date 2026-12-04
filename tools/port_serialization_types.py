@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Keep the two upstream wire codecs 64-bit on Windows' LLP64 data model."""
 from pathlib import Path
 import re

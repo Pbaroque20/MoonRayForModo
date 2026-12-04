@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line twin of probe_gui_gradient_inputs.py for the inputs given below: the same scene, captured as the kit
 hands it on (no render; Modo's renders are probe_gui_gradient_inputs.py's). Modo's Gradient texture on each of its Sample and Surface Parameters, against Modo's own render, to translate them:
 a unit sphere (with UVs) 10 units in front of the camera, glowing by a Gradient alone (luminous colour, its default ramp),

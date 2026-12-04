@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The wiring test's compositor group: does each compositor node's every setting and input change the composite?
 
     python tools/soak/trace_compositor.py [--runtime <kit runtime>] [--out test-results/soak/trace]

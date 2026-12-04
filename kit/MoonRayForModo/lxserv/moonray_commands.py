@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo loads this module from the kit's lxserv directory."""
 import os
 import sys

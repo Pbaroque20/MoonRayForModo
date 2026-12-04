@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Shader Tree processing textures as nodes of a MoonShine graph (Move Shader Tree Textures to MoonShine Graphs): Occlusion,
 Curvature, the Gradient by any input the kit follows (Slope, Incidence Angle, the distances, the screen, Back Facing,
 Texture U and V under a Solid or Planar projection, Surface ID, a channel beneath), Variation by Item, Mesh Part and

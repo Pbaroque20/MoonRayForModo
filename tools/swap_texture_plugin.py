@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Put the texture plugin just built (ModoTextureMap.so and its proxy from build/native-renderer-avx/bin) into a
 runtime folder, keeping what it replaces under backups/, and bring the folder's records up to date: the hashes in
 build-manifest.json, and in modo-session.json that this plugin reads a tiled bump image finely ("bump_step"), which

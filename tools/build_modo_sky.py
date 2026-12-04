@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Make the table the plugin's physically based daylight reads, from Modo's own pictures of its sky and sun.
 
 The pictures come from tools/probe_modo_sky_table.py (the sky) and tools/probe_modo_sun.py (the

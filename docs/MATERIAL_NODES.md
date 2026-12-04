@@ -58,9 +58,9 @@ DTD/entities and external code execution are disabled.
 
 **MoonRay > About MoonRay for Modo** displays the supplied MoonRay artwork above a
 black credits panel, developer Raphael Tobar, and the installed plugin version.
-The plugin uses the **MIT License** (MIT has no numbered 2.0 version). MoonRay's
-upstream source uses **Apache License 2.0**. The About window also exposes the
-bundled MIT license and third-party notices. This is an independent integration.
+The plugin uses the **Apache License 2.0** from release 0.6 (the MIT License before), as
+MoonRay's upstream source does. The About window also exposes the
+bundled license and third-party notices. This is an independent integration.
 
 ## Deferred validation
 

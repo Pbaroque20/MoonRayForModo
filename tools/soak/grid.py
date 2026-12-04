@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Soak tests' grid, in a test Modo (stage A of every soak suite; stage B is tools/soak/judge.py).
 
 His design (2026-11-29): one large render holds every case, a cell each, in a grid. A property that is off or on is

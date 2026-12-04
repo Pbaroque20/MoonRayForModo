@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's glitter in MoonLightIPR: a Dwa material's metallic flakes are packed after its other records (MATERIAL_GLITTER,
 scene form 'c'), read by the session, and drawn by FEATURE_IRIDESCENCE's kernels alone ("special paint lobes"), so that
 the other kernels are as they were and the kit keeps its 128."""

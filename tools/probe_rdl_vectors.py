@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a vector at each point of a MoonRay shape comes in as a colour map noted as a vector, and goes
 out to MoonRay again as a vector (vec3f), with its values; and words by point and by face, kept on the mesh, go out as words."""
 import json

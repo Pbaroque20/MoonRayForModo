@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Qt event-level parameter editing checks; uses Modo's bundled PySide2."""
 import json,sys,unittest,gc,weakref
 from pathlib import Path

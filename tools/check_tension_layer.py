@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Tension texture in MoonRay and MoonLightIPR against Modo's own render: the stretched, sheared and folded squares
 of probe_gui_tension_layer.py as the kit captured them, rendered by each, and the tension read back from each square's
 glow (through the layer's ramp, kept by the probe) along a row across it, beside Modo's.

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: curves by the geometry adapter (curves.cpp) against the Python that worked them out, in Modo's own
 Python: a batch's radii and UVs (extra_geometry.batches, whose lengths are Modo's math.dist), MoonLightIPR's packing of
 the batch (moonlightipr_curves.payload) and the MoonRay scene text of it, the same numbers; and how long each took on

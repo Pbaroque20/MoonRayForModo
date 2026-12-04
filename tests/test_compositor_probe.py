@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The compositor's probe: each node's value at one pixel as the compositor program works it out, notes on the canvas,
 and the pictures the probe reads buffers from."""
 import array

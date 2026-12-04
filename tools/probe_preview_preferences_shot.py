@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: a picture of the preview window's Preview Preferences, for the docs. Opens the preview, shows the dialog without
 waiting on it, grabs it and closes it (nothing saved). Writes test-results/preview-preferences/dialog.png."""
 import json

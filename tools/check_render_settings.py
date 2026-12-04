@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render a small scene with MoonRay to check the render settings and one-click outputs added from its documentation.
 
 Usage: check_render_settings.py <runtime folder>

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Generate the item-properties forms for native MoonRay materials.
 
 Reads material_catalog.json and writes kit/MoonRayForModo/material_forms.cfg: one form per

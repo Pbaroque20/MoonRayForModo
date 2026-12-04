@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Private XPU2 shading library, shared CPU/CUDA: MoonRay's maps (moonray and
 // moonshine dso/map) as nodes of a material's map program (shade_maps.h). Each
 // map's parameters are its attributes in the order of its X-list below, so the
@@ -597,7 +599,7 @@ X2_HD inline Color sampleModoProjection(const MapParams& P, const State& st) {
     const Q& q = *reinterpret_cast<const Q*>(P.p);
     const int projection = int(q.projection);
     const bool objectSpace = bool(q.object_space) && st.worldToObject;
-    float u = 0.0f, v = 0.0f;
+    float u = 0.0f, v = 0.0f, edgeOn = 0.0f;
     auto row = [](const float* r, V3 p) { return r[0] * p.x + r[1] * p.y + r[2] * p.z + r[3]; };
     if (projection == 5) {
         const float x = row(q.camera0, st.P), y = row(q.camera1, st.P), z = row(q.camera2, st.P);
@@ -648,6 +650,20 @@ X2_HD inline Color sampleModoProjection(const MapParams& P, const State& st) {
             else { u = at0.x + 0.5f; v = at0.y + 0.5f; }
         } else if (projection == 1) {
             u = at.x + 0.5f; v = at.y + 0.5f;
+            // Edge on to the projection (its normal at right angles to the axis): the checker's average there, as Modo
+            // and MoonRay's ModoProjectionMap (the third channel).
+            V3 ng = st.Ng;
+            if (objectSpace) {
+                const float* m = st.worldToObject;
+                const V3 a{m[0], m[1], m[2]}, b{m[4], m[5], m[6]}, c{m[8], m[9], m[10]};
+                auto crossOf = [](V3 x, V3 y) { return V3{x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x}; };
+                const V3 bc = crossOf(b, c), ca = crossOf(c, a), ab = crossOf(a, b);
+                ng = V3{bc.x * ng.x + bc.y * ng.y + bc.z * ng.z, ca.x * ng.x + ca.y * ng.y + ca.z * ng.z, ab.x * ng.x + ab.y * ng.y + ab.z * ng.z};
+            }
+            const V3 n = modoProjectionAxis(V3{q.normal0.x * ng.x + q.normal0.y * ng.y + q.normal0.z * ng.z,
+                                               q.normal1.x * ng.x + q.normal1.y * ng.y + q.normal1.z * ng.z,
+                                               q.normal2.x * ng.x + q.normal2.y * ng.y + q.normal2.z * ng.z}, axis);
+            if (fabsf(n.z) <= 1e-4f * sqrtf(n.x * n.x + n.y * n.y + n.z * n.z)) edgeOn = 1.0f;
         } else if (projection == 2) {
             u = 0.5f + atan2f(at.x, at.z) / (2.0f * 3.14159265358979f); v = at.y + 0.5f;
         } else if (projection == 3) {
@@ -680,7 +696,7 @@ X2_HD inline Color sampleModoProjection(const MapParams& P, const State& st) {
             else { u = sign * at.x + 0.5f; v = at.y + 0.5f; }
         }
     }
-    return Color{q.uv_u.x * u + q.uv_u.y * v + q.uv_u.z, q.uv_v.x * u + q.uv_v.y * v + q.uv_v.z, 0.0f};
+    return Color{q.uv_u.x * u + q.uv_u.y * v + q.uv_u.z, q.uv_v.x * u + q.uv_v.y * v + q.uv_v.z, edgeOn};
 }
 // ModoTextureMap (native-port/maps/ModoTexture): Modo's texture layers. Repeat=0, Edge=1, Mirror=2, Reset=3.
 X2_HD inline float modoTileCoordinate(float value, int mode) {
@@ -861,6 +877,7 @@ X2_HD inline Color sampleModoTexture(const MapParams& P, const State& st, const 
         float x = (q.use_coordinates != 0 ? c.x : st.s) * q.scale[0], y = (q.use_coordinates != 0 ? c.y : st.t) * q.scale[1], value = 0;
         if (mode == 2) {
             value = float((int(floorf(x * 2 + 1e-4f)) + int(floorf(y * 2 + 1e-4f))) & 1);  // past an edge a surface lies on, as ModoTextureMap
+            if (q.use_coordinates != 0 && c.z > 0.5f) value = 0.5f;  // edge on to a planar projection: the average, as Modo
         } else {
             float amplitude = 1, total = 0;
             const int octaves = int(q.octaves) < 1 ? 1 : (int(q.octaves) > 12 ? 12 : int(q.octaves));

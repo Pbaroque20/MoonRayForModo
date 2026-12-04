@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the material form, the graph editor and the preview stay in step.
 
 An image chosen for an input in the form appears as a node in the open graph editor and in

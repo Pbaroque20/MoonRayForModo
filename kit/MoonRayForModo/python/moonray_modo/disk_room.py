@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Room on the drives a render writes to, and what the preview says of it.
 
 A render writes as it goes: Modo's evaluated geometry read through a temporary file, the scene handed to the renderer

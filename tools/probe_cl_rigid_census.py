@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: why a scene is or is not rigid for the shutter (incremental.rigid), which decides whether the ends of
 the shutter are read whole or only where the items stand. PROBE_SCENE the .lxo (the Lamborghini unless named);
 PROBE_ENGINE the reading rule (moonlightipr unless named). Writes test-results/rigid-census/<scene stem>.json: the item

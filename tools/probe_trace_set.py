@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a material's subsurface neighbours are written as MoonRay's trace set.
 
 Two balls that meet are made. The first is given a DwaBaseMaterial with subsurface scattering, and both balls are named

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: image sequences, clip choices and light images through Move Shader Tree Textures to MoonShine Graphs
 (shader_tree_clips, shader_tree_lights). Run with tools/launch_cl_steps.py, in this order:
   probe_cl_clips_transfer.py  moonray.material.moveShaderTreeTextures  probe_cl_clips_transfer.py

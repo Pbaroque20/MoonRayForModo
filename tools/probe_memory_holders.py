@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: what holds on to the objects that grow with each MoonRay render.
 
 Two balls, rendered with MoonRay several times. Then, for each kind of object found to grow (Python's stand-ins for

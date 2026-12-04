@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the bump scene as the plugin exported it (tools/probe_cl_item_mask_bump.py) with MoonRay, and read each cube's
 front face in Modo's render and in MoonRay's: its colour (each channel's share) and how much it varies across the face
 (the standard deviation of its brightness over its mean), which a bump showing through raises. A picture of the pair,

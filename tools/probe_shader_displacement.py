@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Shader Tree displacement and stencil layers, against Modo's own render.
 
 A UV sphere is lit by Modo's default light in a black world. An image of vertical stripes is laid on it by its UVs,

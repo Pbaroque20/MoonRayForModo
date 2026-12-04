@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: what Modo hands over for a Blob's and a Sprite's particles. Opens MOONRAY_PROBE_SCENE (default the
 blob reference scene), and for each Blob and Sprite: its channels (name, type, value), its particle sources (the
 'particle' graph), and each source read through lx.service.Particle().ItemToParticle: the TableauSurface's vertex

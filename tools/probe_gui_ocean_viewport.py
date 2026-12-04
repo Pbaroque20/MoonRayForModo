@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: an Ocean Plane's waves in Modo's viewport (ocean_viewport.py). A new scene, an Ocean Plane added as the MoonRay
 menu adds it and raised to PROBE_HEIGHT (1.0 m), the render camera 6 m up looking out to sea. Then, a few seconds apart:
 the viewport as it opens, the viewport looking through the render camera (view3d.projection cam), and the timeline moved

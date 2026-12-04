@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: MoonRay's time per pixel as a buffer of the preview. Two balls are rendered with MoonRay, the
 Time per pixel buffer is chosen, and the picture's brightness is written down with the window's picture."""
 import json

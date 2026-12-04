@@ -1,5 +1,5 @@
 #pragma once
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Raphael Tobar. MoonLightIPR is not affiliated with DreamWorks Animation; see moonlightipr/NOTICE.md.
 // MoonRay's glitter, the host's part: the tables a material's flakes are found and turned by, and the numbers that do
 // not change over its surface (DeviceGlitter), as MoonRay's Glitter object makes them. Written to follow OpenMoonRay

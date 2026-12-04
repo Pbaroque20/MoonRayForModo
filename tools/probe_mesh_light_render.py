@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a Modo Mesh Light through the kit. A floor, and above it a panel made the Prototype of a Mesh Light
 and hidden (the usual way), the light's radiance 3; the scene read by the kit (host.snapshot) and written for MoonRay
 (rdla.scene_text) with an output file; and the MoonLightIPR light records made of it. A second case with Use

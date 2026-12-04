@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test (tools/launch_gui_probe.py, a test profile): what a realtime preview does through fast moves of
 the camera after its first picture. The scene in MOONRAY_PROBE_SCENE is followed by MOONRAY_PROBE_ENGINE (moonlightipr,
 or moonray with IPR on); the render camera is moved sideways in bursts (MOONRAY_PROBE_BURSTS of 15 moves, 0.1 s

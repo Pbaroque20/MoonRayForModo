@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: what moves in a scene around the current frame. PROBE_SCENE the .lxo (the Lamborghini unless named).
 Writes test-results/what-moves/<scene stem>.json: the scene's time, frame rate and the camera's shutter; every keyed
 channel (an envelope in the edit action), by item; and the world place of every locator-like item (meshes, instances,

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: what MoonLightIPR's motion vector should be for probe_moonlightipr_motion_vectors.py's scene (a cube sliding
 along X, 0 at frame 0 and 10 at frame 2, seen at frame 1, the camera at (5, 0, 20)): the scene captured with the
 shutter's ends as the preview captures it, the cube's middle at each end through the camera's lens, in pixels of a

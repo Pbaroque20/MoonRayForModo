@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Reduce translated materials to the MoonLightIPR uber-shader and its layer stacks.
 
 A material becomes starting values for each channel plus an ordered list of layers, each a
@@ -1103,6 +1105,13 @@ def expression_average(graph, identity, runtime=None, depth=0):
     if kind == 'RampMap' and int(values.get('ramp_type', 0)) == 8 and 'input' in inputs:
         x = expression_average(graph, inputs['input'], runtime, depth + 1)
         return ramp_at(values, sum(x) / 3.0) if x is not None else None
+    if kind == 'modo_blend' and 'mask' in inputs and nodes.MODO_BLENDS[int(values.get('blend', 0))] == 'Normal':
+        # A masked Shader Tree group's value over one the same (shader_tree_transfer writes one for every effect of the
+        # group): the same wherever the mask is.
+        bg, fg = operand('bg', [0.0] * 3), operand('fg', [1.0] * 3)
+        if bg is not None and fg is not None and all(abs(a - b) <= 1e-6 for a, b in zip(bg, fg)):
+            return bg
+        return None
     if kind == 'modo_blend' and 'mask' not in inputs:
         mode = nodes.MODO_BLENDS[int(values.get('blend', 0))]
         bg, fg = operand('bg', [0.0] * 3), operand('fg', [1.0] * 3)
@@ -1117,11 +1126,14 @@ def expression_average(graph, identity, runtime=None, depth=0):
     return None
 
 
-def transferred_curves(source):
+def transferred_curves(source, maps=None):
     """A converted Shader Tree material's highlight curves (shader_tree_transfer): its graph's roughness an input-driven
     RampMap that is the material's shading model's roughness curve (shading_models.MEASURED), and its specular, where
     wired, a Modo Blend dividing the amount by a strength RampMap of the same input. The specular amount (the blend's
-    beneath, or the material's own where it is not wired), or None for any other graph."""
+    beneath, or the material's own where it is not wired), or None for any other graph.
+    An amount that is itself wired (a material in a masked Shader Tree group: the group's amount where its mask is, the
+    material's elsewhere) is given, when maps is a list, as (its node, the curve's start) appended to maps, the amount
+    returned then 1.0: the Compiler lays it on as each point's share of the lobe."""
     from . import nodes
     from .shading_models import MEASURED
     model = source.get('shading_model')
@@ -1146,15 +1158,29 @@ def transferred_curves(source):
     blend = graph['nodes'].get(wired) or {}
     values, through = blend.get('parameters') or {}, blend.get('inputs') or {}
     strength = graph['nodes'].get(through.get('fg')) or {}
-    if (blend.get('type') != 'modo_blend' or nodes.MODO_BLENDS[int(values.get('blend', 0))] != 'Divide' or 'bg' in through
-            or 'mask' in through or strength.get('type') != 'RampMap'
+    if (blend.get('type') != 'modo_blend' or nodes.MODO_BLENDS[int(values.get('blend', 0))] != 'Divide'
+            or ('bg' in through and maps is None) or 'mask' in through or strength.get('type') != 'RampMap'
             or (strength.get('inputs') or {}).get('input') != (ramp.get('inputs') or {}).get('input')):
         return None
     # The GPU's strength is 1 where the curve starts; the graph's divides by the curve's own start (0.99).
     start = ramp_at(strength.get('parameters') or {}, 0.0)
     if start is None or not start[0] > 0:
         return None
+    if 'bg' in through:
+        maps.append((through['bg'], start[0]))
+        return 1.0
     return sum(triple(values.get('bg', [0.0, 0.0, 0.0]))) / 3.0 / start[0]
+
+
+def specular_map_layers(source, identity, note, runtime=None):
+    """The layers of a converted material's wired specular amount (transferred_curves' maps): what is wired there,
+    baked as graph_layers bakes an input, as Specular Amount layers."""
+    graph = source.get('node_graph') or {}
+    root = (graph.get('nodes') or {}).get(graph.get('root')) or {}
+    probe = dict(graph, nodes=dict(graph.get('nodes') or {}, _specular_amount={'type': root.get('type', 'DwaBaseMaterial'), 'parameters': {},
+                                                                               'inputs': {'albedo': identity}}),
+                 root='_specular_amount')
+    return [dict(layer, effect='specAmt') for layer in graph_layers(dict(source, node_graph=probe), note, runtime)]
 
 
 def graph_averages(source, note, runtime=None, skip=()):
@@ -1751,7 +1777,20 @@ class Compiler:
                 # The Modo material it rides on says nothing of its highlight: Modo's roughness (the Material Ref tab's,
                 # which graph.defaults_for took over the material's own), its shading model's roughness curve and its
                 # specular strength are left out (a dw Metal or Base material's roughness did nothing in the preview).
-                kept = transferred_curves(source)
+                amounts = []
+                kept = transferred_curves(source, amounts)
+                if amounts:
+                    # Its specular amount varies (a masked Shader Tree group's over the material's own): the lobe whole,
+                    # each point's amount its share of it, as the Shader Tree's form gives a Specular Amount layer. It
+                    # was left out, and a can whose amount was 0.67 and 0.04 under its label rendered as a mirror.
+                    from . import native as _native
+                    held, start = amounts[0]
+                    spread = specular_map_layers(source, held, lambda what: self.note(what, name), self.runtime or _native.default_runtime())
+                    if spread:
+                        wired = list(wired) + spread
+                        ceiling, shares = start, True
+                    else:
+                        kept = None
                 for key in ('raw_roughness', 'shading_model'):
                     if kept is None:
                         source.pop(key, None)

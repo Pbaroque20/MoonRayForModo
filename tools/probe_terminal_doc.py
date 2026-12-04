@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a picture of the MoonRay Terminal at work, for the docs (docs/images/terminal.png).
 
 Opens the Terminal from the MoonRay menu's command, renders a small scene with MoonRay through a followed QProcess, as

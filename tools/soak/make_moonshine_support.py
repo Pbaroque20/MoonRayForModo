@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Make kit/.../moonshine_support.json from the End-to-End Property Wiring Audit's MoonShine run
 (tools/soak/trace_properties.py --groups moonshine, test-results/soak/trace/moonshine.json): for each node and each of
 its inputs that an engine does not draw, what that engine does with it. The MoonShine graph editor marks them

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Add the opt-in persistent preview protocol to the native command-line driver."""
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]

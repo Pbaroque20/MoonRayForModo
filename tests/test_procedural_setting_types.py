@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The graph's Modo procedural nodes edit each setting as Modo keeps it (the user, 2026-12-03: "seed shouldnt be in
 float"): switches as boxes, whole numbers (counts, seeds, octaves) in steps of one, the rest as decimals; Modo's storage of
 each channel from tools/probe_cl_procedural_channel_types.py. Graphs saved with the old decimal values still load, and

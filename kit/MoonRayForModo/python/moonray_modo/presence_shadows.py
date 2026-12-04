@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Automatic Presence Shadows, a choice in MoonRay's preferences (on unless turned off): a scene's see-through surfaces cast
 shadows only as much as they are there wherever a material is cut out by a map, and solid ones where none is, MoonRay's
 quicker default. While it is on, the Presence Shadows in Render Settings and each light's own are greyed and not read.

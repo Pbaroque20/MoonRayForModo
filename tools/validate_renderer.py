@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render a real exported scene before allowing installation into Modo."""
 from pathlib import Path
 import hashlib

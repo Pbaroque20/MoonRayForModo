@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the checker locator mismatch (test-results/layer-mask/layer_mask.lxo, made by
 tools/probe_cl_layer_mask_scene.py). For each Checker: its texture locator's projection, size, position, rotation and
 scale channels, its transforms' items, its world matrix as the kit reads it, and the rows the kit gives MoonRay's

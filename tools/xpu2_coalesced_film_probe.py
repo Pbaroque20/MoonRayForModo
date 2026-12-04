@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare resident CPU workers with an owned, coalescing GPU queue.
 
 One-thread images require exact RGBA. Multi-thread diagnostics retain exact

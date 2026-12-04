@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """How a render's soft edges are written with alpha: a lit quad, turned so its edges are antialiased, rendered by MoonRay
 through the plugin's scene writer, once with no environment (black behind it) and once with an even grey environment
 seen behind it. For each, the OpenEXR as MoonRay wrote it, the OpenEXR as the kit saves it (image_formats.

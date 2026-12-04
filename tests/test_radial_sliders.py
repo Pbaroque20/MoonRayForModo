@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Hues and angles in the graph editor have a slider, over the range each goes round. No Modo."""
 import json
 import sys

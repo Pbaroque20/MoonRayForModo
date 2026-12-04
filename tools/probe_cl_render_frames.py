@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: Modo's own render of a regression suite's frames, as the reference the judge holds the engines to in
 cells marked 'modo' (Grid.modo_render saved the scene and the frames). Rendered here, with no window: in the GUI Modo's
 own render hung.

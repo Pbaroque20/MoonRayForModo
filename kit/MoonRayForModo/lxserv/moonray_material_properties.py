@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native Modo material dropdown and schema-filtered property commands."""
 import json
 import os

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run in Modo's command line with: @{C:/Users/Raphael Tobar/MoonRayForModo/tools/diag_abc_import.py}
 Read-only: why a mesh from Modo's Alembic import is not read from its file by the kit (extra_geometry.imported_alembic).
 Changes nothing in the scene. Writes test-results/cl-export/diag-abc-import.json and says where in the Event Log."""

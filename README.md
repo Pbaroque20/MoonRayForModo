@@ -1,5 +1,7 @@
 # Dreamworks' MoonRay for Modo
 
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE) [![Release](https://img.shields.io/github/v/release/Pbaroque20/MoonRayForModo?include_prereleases&label=release)](https://github.com/Pbaroque20/MoonRayForModo/releases/latest)
+
 <img width="2048" height="829" alt="Screenshot_2026-10-15_174857" src="https://github.com/user-attachments/assets/0330c515-5e3a-4388-802b-200e814cd811" />
 <p align="right"><i>Technik Tom by Pixelwerk, with MoonLightIPR active</i></p><br>
 
@@ -9,13 +11,15 @@ The plugin includes CPU, XPU and XPU2 rendering, a dockable live preview with a 
 
 **Built on MoonRay [2026.29.1](https://github.com/dreamworksanimation/openmoonray/releases/tag/v2026.29.1)** (OpenMoonRay's latest release; MoonRay 18.4), with the plugin's own patches for Windows and the preview.
 
-**Current version: 0.5.7.1 — pre-production release.** 0.5.7.1 brings **XPU2 Rhea's vector look**, which draws each object as a smooth gradient while the camera moves and settles into Rhea's own colours at rest; glass that renders through where Total bounces ran out, and thin glass that lets light through to its shadow; MoonLightIPR lighting through glass and dark metals as MoonRay does; and XPU2 about 2.3× faster on processors without FMA. 0.5.7 brought every Shader Tree texture into MoonShine, plain Modo materials as MoonShine materials and **MoonShine to Shader Tree** to go back; photometric (IES) lights; and a faster, smoother **XPU2 Rhea** with its own outlines. 0.5.6.3 brought **Shader Tree to MoonShine**, which moves a scene's Shader Tree textures into MoonShine graphs so Modo no longer holds the images, HDRIs and spherical cameras that face as in Modo, adaptive displacement with sharp hard edges, Blobs and Sprites, and XPU2 shaders that compile in half the memory and render faster. 0.5.6.2 brought **glitter to MoonLightIPR**. 0.5.6.1 brought the **Backplate**, an HDRI and the photo shot with it in one item, with **shadow catchers** in every engine. 0.5.6 brought **XPU2 Rhea**, the realtime part of MoonRay XPU2, which keeps XPU2 smooth in dense scenes, from a biased first picture to its unbiased render. The plugin is no longer experimental. 0.5 brought **MoonRay XPU2**, a new GPU renderer for previews in which the processor and the graphics card work on the same picture at once, now the default; realtime that keeps up with heavy scenes and a Scene cache; Modo's procedural textures worked out through the object, 145 of Modo's Enhance textures among them; Modo's light volumetrics and fog; and MoonLightIPR starting in seconds. Install the new runtime with it.
+**Current version: 0.6 — pre-production release.** 0.6 is the **Pre-Production Checks update**: every setting the plugin exposes was checked in MoonRay, XPU2 and MoonLightIPR by Parameter Soak Testing, and what the checks found is fixed. Modo's Tiles, Waveforms and 13 more Enhance: Modo textures look as Modo draws them; every Modo procedural is a MoonShine node with its own picture; Triplanar projection works in every engine; MoonRay shows the Camera Background. From 0.6 the plugin, MoonLightIPR, XPU2, XPU2 Rhea and Rhizome are under the **Apache License 2.0**. 0.5.7.1 brought **XPU2 Rhea's vector look**, which draws each object as a smooth gradient while the camera moves and settles into Rhea's own colours at rest; glass that renders through where Total bounces ran out, and thin glass that lets light through to its shadow; MoonLightIPR lighting through glass and dark metals as MoonRay does; and XPU2 about 2.3× faster on processors without FMA. 0.5.7 brought every Shader Tree texture into MoonShine, plain Modo materials as MoonShine materials and **MoonShine to Shader Tree** to go back; photometric (IES) lights; and a faster, smoother **XPU2 Rhea** with its own outlines. 0.5.6.3 brought **Shader Tree to MoonShine**, which moves a scene's Shader Tree textures into MoonShine graphs so Modo no longer holds the images, HDRIs and spherical cameras that face as in Modo, adaptive displacement with sharp hard edges, Blobs and Sprites, and XPU2 shaders that compile in half the memory and render faster. 0.5.6.2 brought **glitter to MoonLightIPR**. 0.5.6.1 brought the **Backplate**, an HDRI and the photo shot with it in one item, with **shadow catchers** in every engine. 0.5.6 brought **XPU2 Rhea**, the realtime part of MoonRay XPU2, which keeps XPU2 smooth in dense scenes, from a biased first picture to its unbiased render. The plugin is no longer experimental. 0.5 brought **MoonRay XPU2**, a new GPU renderer for previews in which the processor and the graphics card work on the same picture at once, now the default; realtime that keeps up with heavy scenes and a Scene cache; Modo's procedural textures worked out through the object, 145 of Modo's Enhance textures among them; Modo's light volumetrics and fog; and MoonLightIPR starting in seconds. Install the new runtime with it.
 
-· [Download 0.5.7.1: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.5.7.1)
+· [Download 0.6: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6)
 
 · [Installation instructions](docs/INSTALLATION.md) 
 
 · [How it works: MoonRay on Windows, and the C++ adapter](docs/HOW_IT_WORKS.md) (for developers)
+
+· [What's new in 0.6, the Pre-Production Checks update](docs/WHATS_NEW_06.md) and its [Parameter Soak Test results](docs/PARAMETER_SOAK_RESULTS.md)
 
 · [What's new in 0.5](docs/WHATS_NEW_05.md) 
 
@@ -65,6 +69,66 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 | ![The compositor](docs/images/compositor-editor.png) | ![Modern Hall, imported from MoonRay's scene files](docs/images/rdl-modern_hall.jpg) |
 | **The compositor**: the beauty graded, vignetted and sharpened | **An imported MoonRay scene**: its own render (left), after the trip through Modo (right). Modern Hall by NewSee2l035, CC BY |
 
+## New in 0.6, the Pre-Production Checks update
+
+0.6 is about **every setting working in every engine**.
+
+**License change:** from 0.6, MoonRay for Modo, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the **Apache License 2.0** (it was MIT), the license MoonRay itself uses. Releases up to 0.5.7.1 stay under MIT. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+#### The checks
+Parameter Soak Testing checks every setting in all three engines:
+- an **End-to-End Property Wiring Audit**: each property, procedural channel, MoonShine connection and compositor node traced into MoonRay, XPU2 and MoonLightIPR;
+- **Exhaustive Matrix / Combinatorial Testing**: each procedural setting alone and with what it waits on;
+- a **Differential Rendering Regression Suite**: scenes rendered in all three and judged against each other, and against Modo where Modo draws it.
+
+#### Modo's textures as Modo draws them
+- The **Tiles** are laid by their own X and Y Repeats, and each tile is whole unless Regions is on.
+- The **Waveforms** bend the value beneath them, as in Modo, where they were drawn as stripes.
+- 13 textures that rendered black or wrong look as Modo draws them.
+- **Solid procedural textures** on a floor at height 0 are no longer grainy in MoonRay.
+- The **Process** texture follows its **Bias and Gain**, as Modo works them out.
+- **Texture Locator projections** (Planar, Cubic, Cylindrical, Spherical, Front) are worked out at each point in MoonRay and XPU2: no seam on a spherical or cylindrical one, and true on a coarse mesh (a Source Override, on by default).
+
+#### MoonShine graph editor
+- Every Modo procedural is a **node** of its own, with Modo's settings under Modo's names: switches as switches, seeds and counts as whole numbers, choices as menus.
+- Each **node shows a picture** of what it makes.
+- **Double-click an image node's picture** to choose its image file.
+- **View > Show Support For** marks what an engine does not draw.
+
+#### Materials
+- **Triplanar projection** works on surfaces in every engine, blended as Modo blends it.
+- **Assign MoonRay Material (M)** lists the scene's materials and starts from the material's kind, numbered (DwaBaseMaterial (1)). A name already in use asks: Replace it, on its polygons and meshes too, or take the next number.
+- **Shader Tree to MoonShine** and back no longer darken a material or stop on a Modo dialog.
+- **Thin glass shadows** work on Shader Tree materials.
+- The **Normal Map** node reads its image as linear data.
+
+#### MoonRay
+- **MoonRay shows the Camera Background**.
+- **Cookie filters and IES lights** no longer turn the lit area black in MoonRay's vector and XPU modes.
+- **8-bit textures** are read by the sRGB curve, as Modo reads them.
+- All three are Source Overrides, on by default.
+
+#### XPU2 and Rhea
+- **Rhea's learning is off XPU2's render path**: it learns once when a frame ends instead of between XPU2's passes.
+- XPU2 renders **pictures larger than 8 megapixels** itself (a 3000 × 3000 render went to MoonRay XPU), and **fur on a moving skin** with motion blur.
+- A **Region** render settles along the region's border in XPU2, where the tiles there kept sampling.
+
+#### MoonLightIPR
+- Follows a MoonRay camera's Inside Out, Zenith Mode, pixel aspect and clipping planes, each lobe switch of a MoonRay light, and glass at Total bounces 0.
+- A **USD Preview Surface** in the specular workflow reflects its Specular Color, as in MoonRay.
+- The **Texture Manager** sets each texture's realtime size.
+- A converted **Shader Tree material inside a masked group** keeps its specular in MoonLightIPR, where a can's label turned into a mirror.
+
+#### Scenes
+- **Displacement Tessellation** can follow Modo's own displaced meshes.
+- A light left out of a **Light Link** is named in the notices.
+
+#### Left for a later 0.6 point release
+- Some Enhance: Modo texture settings are not followed yet (Full 3D, Regions, Mix, Repeats on some textures and a few more): each draws as at its default.
+- Two accepted differences between the engines: very rough strong highlights, and an Ocean Plane's sun glint.
+
+More in [What's new in 0.6](docs/WHATS_NEW_06.md), and the full record of the checks, with pictures of every suite in the three engines and what is still open, in [Parameter Soak Test results](docs/PARAMETER_SOAK_RESULTS.md).
+
 ## New in 0.5.7.1
 
 Rhea's vector look while you drag, glass that renders through, and a faster XPU2 on older processors.
@@ -72,7 +136,7 @@ Rhea's vector look while you drag, glass that renders through, and a faster XPU2
 #### XPU2 and Rhea
 - **Rhea's vector look**: while the camera moves, each object is drawn as one smooth gradient in its own colours, highlights going toward white and far surfaces fading lighter, with or without outlines. Once the camera rests it settles into Rhea's own colours over 3 seconds, and XPU2's picture comes in all at once, as soon as it covers the whole view.
 - **Rhea learns while you drag**: the parts of the view it does not know yet are rendered briefly between drag steps, so places you drag past come back already learned.
-- **Rhea outlines** are black at half strength and fade out with distance, and ticking them on or off shows at once.
+- **Rhea style** (Preview Preferences): *Vector gradient*, each object a clean gradient of its own colours with black outlines at every distance, or *Radiance projection*, the light Rhea has learned as it is, its outlines greying with distance. Outlines are always drawn; a change shows at the next picture.
 - **Rhea follows items you move** as it follows the camera, no longer flashes a coarse picture where it already knows the view, and its vector look no longer draws **white bands and steps on glossy floors** (a coffee maker's floor, a sea), which also comes out closer to XPU2's colours.
 - **Draft** draws its outlines finely from the first picture, with no blocky first pass.
 - **XPU2 on older processors**: on a processor without FMA (Intel before 2013's Haswell, AMD before 2012's Piledriver), XPU2's processor share renders about **2.3× faster**, and its picture matches the graphics card's far more closely: one maths step it took from Windows was slow there and slightly wrong.
@@ -769,7 +833,7 @@ In each pair, MoonRay's render of the scene from its own files is on the left; o
 - Render outputs: configurable AOVs, Cryptomatte surface categories, buffer switching, deep EXR, texture baking, a compositor over the finished buffers, and denoising (OptiX or Open Image Denoise) that survives a stopped render.
 - Workflow tools: ACES/sRGB/OCIO view transforms and LUTs, animation output and recovery controls, an asset library with MoonRay's example scenes, and RDL scene import.
 
-## Known issues in 0.5.7.1
+## Known issues in 0.6
 
 The ones you are most likely to meet:
 
@@ -888,8 +952,8 @@ Comparison audit between Modo 16.1v9 and the current plugin: what of a Modo scen
 | Specular Tint, Flatness, and a reflection amount apart from specular | ![no](docs/images/feature-no.svg) | MoonRay's material has nothing like them; named in a notice |
 | Unreal, Unity, glTF and AxF materials | ![no](docs/images/feature-no.svg) | Nor Modo's Substance, Matcap, Cel, Halftone, Iridescence, Skin and Thin Film materials, each named in a notice. |
 | **Shader Tree** | | |
-| Image maps: UV and projections, UDIMs, Low and High values | ![partly](docs/images/feature-partly.svg) | UV, planar, cylindrical, spherical and cubic projections, a locator's worked out at the polygons' corners; Box, Front, Triplanar, Light Probe and Implicit UV projections, and image sequences, are left out with a notice. New in 0.5.6: UDIM tiles in an Image Folder with Use UDIM on, as an FBX import brings them in. New in 0.5.6.1: Front projection, from the render camera; and MoonLightIPR shows up to 64 placements of images in a scene, where it left out any past 8 New in 0.5.7: a UDIM set shows as a set in the graph editor and the material form, its first tile on its node; every texture layer moves into the MoonShine graph as a Modo Texture node with its own settings. |
-| Procedural textures | ![partly](docs/images/feature-partly.svg) | Constant, checker, noise, grid, dots, gradient, cellular, wood, weave, ripples, Gabor and Poisson noise, Curvature and Wireframe, EasyGrad and RegionalHSV, and 145 Enhance textures, worked out through the object (new in 0.5); not yet compared with Modo's renders. The Processing textures (new in 0.5.4): the Gradient's inputs (Incidence Angle, Slope, Camera Distance, Distance, Screen and the rest), Occlusion, Variation, Tension and Process, within 0.01 to 0.03 of Modo's render; Surface Probe not. MoonRay XPU2 and MoonLightIPR shade them too. New in 0.5.5: Grid, Dots, Cellular, Wood, Weave and Ripples laid on by UVs or a projection are made in a fraction of the time, sharper, and at full size for a MoonLightIPR Render. New in 0.5.5.1: set to Bump, they draw their bump in MoonRay, XPU2 and MoonLightIPR, as in Modo (they drew flat). |
+| Image maps: UV and projections, UDIMs, Low and High values | ![partly](docs/images/feature-partly.svg) | UV, planar, cylindrical, spherical and cubic projections, a locator's worked out at the polygons' corners; Box, Front, Light Probe and Implicit UV projections, and image sequences, are left out with a notice. New in 0.5.6: UDIM tiles in an Image Folder with Use UDIM on, as an FBX import brings them in. New in 0.5.6.1: Front projection, from the render camera; and MoonLightIPR shows up to 64 placements of images in a scene, where it left out any past 8 New in 0.5.7: a UDIM set shows as a set in the graph editor and the material form, its first tile on its node; every texture layer moves into the MoonShine graph as a Modo Texture node with its own settings. New in 0.6: Triplanar projection in every engine, blended as Modo blends it; and a Texture Locator's planar, cubic, cylindrical, spherical and front projections worked out at each point in MoonRay and XPU2, with no seam (a Source Override, on by default). |
+| Procedural textures | ![partly](docs/images/feature-partly.svg) | Constant, checker, noise, grid, dots, gradient, cellular, wood, weave, ripples, Gabor and Poisson noise, Curvature and Wireframe, EasyGrad and RegionalHSV, and 145 Enhance textures, worked out through the object (new in 0.5). New in 0.6: compared with Modo's own renders family by family (Parameter Soak Testing): the Tiles, Waveforms and Geometric textures and 13 more Enhance textures drawn as Modo draws them, and a notice for settings that need a switch; a few Enhance settings are not followed yet (Full 3D, Regions, Mix and others, listed in What's new in 0.6). The Processing textures (new in 0.5.4): the Gradient's inputs (Incidence Angle, Slope, Camera Distance, Distance, Screen and the rest), Occlusion, Variation, Tension and Process, within 0.01 to 0.03 of Modo's render; Surface Probe not. MoonRay XPU2 and MoonLightIPR shade them too. New in 0.5.5: Grid, Dots, Cellular, Wood, Weave and Ripples laid on by UVs or a projection are made in a fraction of the time, sharper, and at full size for a MoonLightIPR Render. New in 0.5.5.1: set to Bump, they draw their bump in MoonRay, XPU2 and MoonLightIPR, as in Modo (they drew flat). |
 | Layer blend modes | ![partly](docs/images/feature-partly.svg) | All but Normal Multiply, which is left out; Normal Map Blend on normal maps only. A group mask set to Normal Multiply is drawn as Normal, with a notice, and no longer stops the scene reading. New in 0.5.5.1.1: a soft Group Mask blends a material group into the one underneath without a white border along its edge, as Modo does. |
 | Bump and normal maps | ![yes](docs/images/feature-yes.svg) | New in 0.5.5.1: in MoonLightIPR a material covers the bumps and normal maps of the materials under it, as in Modo and MoonRay; and Modo's procedural textures set to Bump (Noise, Checker and the rest) show their bump in every engine. |
 | Displacement and Stencil layers | ![yes](docs/images/feature-yes.svg) | Checked against Modo's renders. New in 0.5.5.1.1: a surface with materials stacked in the Shader Tree and no displacement is no longer subdivided for one (it rendered rounded). New in 0.5.6: with Surfaces set to Modo evaluated geometry, Modo's displaced meshes are no longer displaced a second time, and their bumps are lit. |
@@ -946,4 +1010,4 @@ Each of these, and what MoonRay documents that the plugin has no control for yet
 
 **Production readiness:** this is a pre-production release, not a production-certified build. Some users have confirmed it works. Each release note says what was and was not checked.
 
-Detailed implementation notes and recorded checks are in [docs](docs/). Plugin licensing is in [LICENSE](LICENSE); MoonRay and bundled assets retain their respective licenses. MoonLightIPR, the GPU preview engine, was created by Raphael Tobar and is under the same MIT License; it is not a DreamWorks Animation product and is not affiliated with or endorsed by DreamWorks Animation (see [moonlightipr/NOTICE.md](moonlightipr/NOTICE.md)).
+Detailed implementation notes and recorded checks are in [docs](docs/). Plugin licensing is in [LICENSE](LICENSE); MoonRay and bundled assets retain their respective licenses. The plugin, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the Apache License 2.0 from release 0.6 (MIT before; see [NOTICE](NOTICE)). MoonLightIPR, the GPU preview engine, was created by Raphael Tobar; it is not a DreamWorks Animation product and is not affiliated with or endorsed by DreamWorks Animation (see [moonlightipr/NOTICE.md](moonlightipr/NOTICE.md)).

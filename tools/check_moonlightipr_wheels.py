@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR rendering a scene's turning parts outside Modo (tools/probe_cl_wheel_motion.py's wheels.pickle): the
 parts at the frame, and with the shutter's ends held at the frame's own moment (motion blur off, as realtime shows it),
 by the session given (SESSION: the build's, else the installed kit's with SESSION=kit). How many pixels the parts cover

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the compositor's Composite buffer after a MoonRay render.
 
 Two balls are rendered with MoonRay and a denoiser. Composite is always in the buffer list. A graph is then

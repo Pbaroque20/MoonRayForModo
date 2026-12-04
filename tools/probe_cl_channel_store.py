@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the scene read (host.snapshot) with each channel read once (host.held_channels) against the same read
 without it, for PROBE_SCENE: whether the two give the same scene, field by field, and how long each takes, as a render
 reads the scene and as realtime does. Writes PROBE_OUT/report.json (test-results/channel-store)."""

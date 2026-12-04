@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The realtime engines' sample levels in the preview's preferences, MoonLightIPR's 128 to 1024 and MoonRay LS's 32 to 128,
 and what was stored before lifted to them."""
 import sys

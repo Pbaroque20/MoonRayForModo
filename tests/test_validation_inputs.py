@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred release-fingerprint checks; creates only temporary fixture files."""
 import json
 from pathlib import Path

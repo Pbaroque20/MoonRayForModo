@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene for the report that a DwaSkinMaterial sends XPU2 back to XPU. A sphere on a floor wearing a
 MoonShine material whose shader is DwaSkinMaterial at its own defaults, as one is made in Modo. Saved as
 test-results/skin-xpu2/skin.lxo for tools/probe_mesh_light_all_engines.py (PROBE_SCENE, MOONRAY_PROBE_NO_MODO); the

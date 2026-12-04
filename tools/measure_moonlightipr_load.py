@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """How long the installed kit's MoonLightIPR session takes from a packed scene (scene.mls, probe_cl_moonlightipr_pack.py)
 to its first picture and its last, run outside Modo, twice in one session (the second scene sent as a new generation
 with nothing known, as a preview started again is). measure_moonlightipr_load.py <scene.mls> <out folder>.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What of a Modo scene is not drawn as Modo has it, said in Notices rather than dropped with no word. No Modo: each takes what
 was read."""
 

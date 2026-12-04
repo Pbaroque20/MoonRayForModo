@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A scene read out of Modo made ready to render with the scene's MoonRay settings: its render settings, outputs,
 display, environment and light multipliers and surfaces. Shared by the preview window and Export as MoonRay Scene,
 which needs no preview window open."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native material schemas, typed parameters and material-reference export."""
 import json
 import math

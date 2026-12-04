@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What probe_moonlightipr_export_aovs.py exported from MoonLightIPR, checked against the numbers MoonLightIPR sent:
 each EXR (32-bit float) pixel for pixel against its output's numbers (the beauty against the last picture sent under
 the beauty's name, which is the denoised one where that was exported last); the beauty's alpha against the Alpha AOV;

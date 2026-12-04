@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run actual native XPU with an isolated synchronous CUDA Lambert hook."""
 import argparse
 import json

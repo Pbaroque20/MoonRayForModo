@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The compositor's picture of a render written to a file: saved beside the EXR, as the denoised copy is.
 
 A render to a file keeps its buffers as channels of the one EXR, where a preview keeps each as a file of its own; so

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compile material rows and nested groups as a single parameter stack.
 
 Modo blends channels before shading. This path preserves that ordering for

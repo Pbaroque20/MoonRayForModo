@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A tester's look-dev and MoonLightIPR reports (2026-11-04): a node moved, or added wired to nothing, in the graph editor
 restarted the preview; a dw Metal or Base material's own roughness did nothing in MoonLightIPR (Modo's Material Ref
 roughness was used)."""

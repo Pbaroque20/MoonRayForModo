@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Texture Locator projections for an environment's images and procedurals, as Modo's own renderer lays them
 (Preferences > MoonRay > Source Overrides > Environment images in every projection, native.environment_projections).
 

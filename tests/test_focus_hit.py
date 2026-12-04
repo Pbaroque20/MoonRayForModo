@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The surface under a point of the preview (focus.hit): its depth, as Focus Here sets it, and the mesh and face it is
 on, whose material tag Select Material Here selects."""
 import sys

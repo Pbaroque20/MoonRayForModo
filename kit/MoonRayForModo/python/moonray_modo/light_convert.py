@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Modo area light made into a MoonRay RectLight item in its place (convert), lighting the scene as it did.
 
 Modo's Change Type (item.setType) makes it the MoonRay item: it keeps its name, place, parent, children, animation of

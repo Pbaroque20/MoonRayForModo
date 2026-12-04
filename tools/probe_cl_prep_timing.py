@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: where a scene's time goes before MoonRay starts rendering it (MOONRAY_PROBE_SCENE). Times the
 scene's opening, the plugin's snapshot of it (host.snapshot), its textures' preparation (textures._prepare, each
 timed), and the scene's writing as text and as text with binary geometry (rdlb.py); writes both into

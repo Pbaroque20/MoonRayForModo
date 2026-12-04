@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Verify focus plane preservation, defocus, f-stop and scalar/AVX agreement."""
 import json
 import os

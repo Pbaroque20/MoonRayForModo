@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 import unittest
 from test_rdl_sets import scene
 from moonray_modo import rdl_import

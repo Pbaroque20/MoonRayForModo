@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: masks, vertex maps, drivers and falloffs as graph nodes (shader_tree_masks), each against the Shader
 Tree it stands for. Two scenes of cubes in a row (in the first slots of the seven tools/check_shader_tree_transfer.py
 compares by column), each with one material:

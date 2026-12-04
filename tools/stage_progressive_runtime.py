@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Stage a new preview executable over a verified existing runtime, without changing DSOs."""
 import argparse,hashlib,json,os,re,shutil,subprocess
 from pathlib import Path

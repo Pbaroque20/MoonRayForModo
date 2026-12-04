@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Modo's Texture Locator projections worked out at each point of the surface (moonray_modo/coordinates.py has the same
 // arithmetic for the corners it bakes): an image laid on by Planar, Cubic, Cylindrical, Spherical or Front is read at
 // the coordinates of the very point MoonRay shades, so a curved projection no longer needs a finely cut mesh and a
@@ -33,7 +35,7 @@ public:
         const int projection = me->get(attrProjection);
         const bool objectSpace = me->get(attrObjectSpace);
         const int space = objectSpace ? ispc::SHADING_SPACE_OBJECT : ispc::SHADING_SPACE_WORLD;
-        float u = 0.0f, v = 0.0f;
+        float u = 0.0f, v = 0.0f, edgeOn = 0.0f;
         if (projection == 5) {
             // Front: where the point falls on the render camera's picture; where it stands in the world always counts.
             const Vec3f w = me->mXform->transformPoint(ispc::SHADING_SPACE_RENDER, ispc::SHADING_SPACE_WORLD, state, state.getP());
@@ -89,6 +91,13 @@ public:
                 else { u = q0.x + 0.5f; v = q0.y + 0.5f; }
             } else if (projection == 1) {
                 u = q.x + 0.5f; v = q.y + 0.5f;
+                // A surface edge on to the projection (its normal at right angles to the axis): Modo draws a Checker there as
+                // its two colours' average, not stripes (tools/probe_cl_checker_floor.py: a floor under a Z projection, flat 0.5
+                // grey; turned to 85 degrees still the whole checker). Told to the checker in the third channel.
+                const Vec3f ng = me->mXform->transformNormal(ispc::SHADING_SPACE_RENDER, space, state, state.getNg());
+                const Vec3f m0 = me->get(attrNormal0), m1 = me->get(attrNormal1), m2 = me->get(attrNormal2);
+                const Vec3f n = byAxis(Vec3f(dot(m0, ng), dot(m1, ng), dot(m2, ng)), axis);
+                if (std::fabs(n.z) <= 1e-4f * std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z)) edgeOn = 1.0f;
             } else if (projection == 2) {
                 u = 0.5f + std::atan2(q.x, q.z) / (2.0f * sPi); v = q.y + 0.5f;
             } else if (projection == 3) {
@@ -116,6 +125,6 @@ public:
         }
         // The layer's own placement of them: its UV matrix, rotation and wraps (coordinates.transform_uv).
         const Vec3f tu = me->get(attrUvU), tv = me->get(attrUvV);
-        *out = Color(tu.x * u + tu.y * v + tu.z, tv.x * u + tv.y * v + tv.z, 0.0f);
+        *out = Color(tu.x * u + tu.y * v + tu.z, tv.x * u + tv.y * v + tv.z, edgeOn);
     }
 RDL2_DSO_CLASS_END(ModoProjectionMap)

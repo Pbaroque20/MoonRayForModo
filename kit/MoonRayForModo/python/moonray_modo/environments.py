@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo environment collection and CPU EnvLight translation."""
 from .cache_folder import root as cache_root
 import hashlib

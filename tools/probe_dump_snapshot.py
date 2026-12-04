@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test helper: keep a scene (MOONRAY_PROBE_SCENE) as the plugin reads it, for work on what is made of a
 snapshot outside Modo (tools/time_scene_text.py). Written to test-results/snapshot/scene.pickle."""
 import os

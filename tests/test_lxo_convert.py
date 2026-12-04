@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """LXO to RDL: the scenes found among what is given, where each is written, what modo_cl is told and the export's report
 read back (lxo_convert.py), the export script's words, the menu entry and the command-line converter in bin. No Modo."""
 import sys

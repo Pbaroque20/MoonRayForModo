@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the preview window's draft mode, and a region rendered on it.
 
 A block, a dense ball and a ground are made. Draft is switched on with the preview following the scene: the picture is

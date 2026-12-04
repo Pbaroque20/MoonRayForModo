@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Bounded native display conversion in a worker thread; no renderer restart."""
 import ctypes,os
 from pathlib import Path

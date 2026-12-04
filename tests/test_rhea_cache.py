@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Rhea's radiance cache (rhea/rhea_cache.h): the preference (in memory by default, or on disk), XPU2 told of it and of
 its folder, the flush stamp the running XPU2 reads, Clear Radiance Cache and Clear Cache removing its files, and the
 scene's close flushing what is held in memory."""

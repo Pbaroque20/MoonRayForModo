@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run one deferred numerical/export group; never launches Modo or a renderer."""
 import argparse
 import io

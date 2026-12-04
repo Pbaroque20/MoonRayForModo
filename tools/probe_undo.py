@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Check a native Undo performed at the host prompt, outside another command."""
 from pathlib import Path
 import json

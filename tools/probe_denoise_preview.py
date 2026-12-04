@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: with a beauty denoiser set in the render settings, a finished MoonRay preview shows the denoised picture.
 
 PROBE_RDL_DOCUMENT names a scene as MoonRay's reader gave it (tools/check_rdl_import.py --documents); without one a

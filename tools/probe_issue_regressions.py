@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run the selected checkout's regressions in isolated Modo with an explicit runtime."""
 import io,json,os,sys,traceback,unittest
 from pathlib import Path

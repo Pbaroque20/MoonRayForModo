@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's evaluated geometry kept between Modo's sessions, mesh by mesh (the Scene cache, cache_folder).
 
 A whole reading of Modo's render cache (evaluated.capture) is most of a cold start's wait: on a tester's car, 45 s of

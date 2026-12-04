@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test of Render Animation's engine: MoonRay (XPU) and MoonRay (XPU2), in a new scene with a cube (frames 1-2),
 the preview set to MoonRay XPU in the test preferences (xpu2/renderer xpu), so that MoonRay (XPU2) has to ask for XPU2 by
 name. Records, for each, whether the preview's session rendered the frames and with XPU2, what the window offers, and the

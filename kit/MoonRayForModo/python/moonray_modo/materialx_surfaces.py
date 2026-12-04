@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """OpenPBR and glTF surfaces, read as the Standard Surface they come closest to.
 
 The importer translates Standard Surface. The other two surfaces most files are written with say much the same things

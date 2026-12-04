@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a light's material with its eye off in the Shader Tree, in Modo's renderer and in MoonRay.
 
 A ball under Modo's directional light, whose light material is red, in an environment that gives no light. Modo's own

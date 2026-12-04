@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A mesh's weight and colour vertex maps, as values its MoonRay shape carries for its materials to read.
 
 Each weight map is a number, each RGB map a colour, and each RGBA map a colour with its alpha as a number of its own

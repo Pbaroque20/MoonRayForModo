@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: MoonLightIPR on a scene whose textures overfill the graphics card (Grass by default, PROBE_SCENE for another).
 A Render of SAMPLES a pixel, realtime off; the session's texture lines are kept (how many went to the computer's memory,
 or were made smaller), with how long the scene took to reach its first picture and its last, the samples said, and the

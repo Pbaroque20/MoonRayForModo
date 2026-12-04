@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // A dense mesh made lighter for a realtime preview (the plugin's simplify.py), by meshoptimizer's simplifier: fewer
 // triangles where the mesh is small on screen, within an error the preview cannot show. Its normals, texture
 // coordinates and materials are kept as they are where they part (seams), its open edges where they are (so that parts

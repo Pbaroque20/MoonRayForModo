@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Render item's form (kit/MoonRayForModo/render_settings.cfg) is what tools/generate_render_forms.py makes from
 moonray_modo/scene_settings.py, byte for byte: a setting or label changed in one and not the other fails here."""
 import pathlib

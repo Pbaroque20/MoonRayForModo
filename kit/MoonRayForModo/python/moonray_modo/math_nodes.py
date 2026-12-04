@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Standard graph math lowered into native MoonRay OpMap operations."""
 import math
 

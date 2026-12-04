@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render RDLA scenes with XPU2's preview session outside Modo (xpu2/interactive/session_harness.py, as
 tools/measure_xpu2_load.py starts it), each to the end of its first frame, and write xpu2_<case>.exr beside it. Shader
 programs compile into a cache of the caller's own (--cache: OPTIX_CACHE_PATH and XPU2_SHADER_MARKS under it), never

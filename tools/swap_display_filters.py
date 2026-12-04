@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Put MoonRay's display filters and its switch displacement, as built (build/native-renderer-avx/bin), into a runtime
 folder, keeping whatever they replace under backups/, and record them in the folder's build-manifest.json. The kit
 finds which display filters a runtime has by their plugins (native.display_filter_classes), so nothing else changes.

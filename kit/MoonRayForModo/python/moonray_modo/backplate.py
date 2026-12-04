@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Backplate, a MoonRay item of the kit's own (entity_catalog: BackplateEnvironment, the Backplate environments
 Source Override): in one item, the HDRI that lights a scene and the backplate photo shot with it, the way a car is put
 on the road it was photographed on.

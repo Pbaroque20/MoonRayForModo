@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: two MoonLightIPR reports. (1) Render Animation with MoonLightIPR as the engine: three frames of a test scene at
 32 samples a pixel, as EXRs and PNGs beside them; the files written and their sizes. (2) A MoonLightIPR Render, then
 Denoised Beauty chosen: the picture is denoised as it stands, with no new render (the session's generation and samples

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Guard both bounds of native instancer reference indices before array access."""
 from pathlib import Path
 

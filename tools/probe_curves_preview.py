@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a mesh of curves through the preview window, in MoonRay and in MoonLightIPR, and its controls on the mesh's form."""
 import json
 import math

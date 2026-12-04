@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: how a scene's image layers are tied to their images. PROBE_SCENE the .lxo. For each image layer and
 its texture locator: every item graph it is in and what it is linked to each way; every channel of the layer and the
 locator; and for each image (videoStill) the graphs it is in. Modo's own UDIM sets are one image per tile, each with

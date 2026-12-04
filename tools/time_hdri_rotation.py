@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """How long the preview takes to show a picture after an HDRI environment is turned, by each way it can be turned.
 
 A ball lit by an HDRI is rendered in MoonRay's loaded preview session (as the preview window uses it). The time to the

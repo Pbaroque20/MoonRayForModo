@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a dw PerspectiveCamera rendering through XPU2 with depth of field and a bokeh image, as an artist sets
 it up (MOONRAY_PROBE_BOKEH, an image file; the Modo lens on, Modo's depth of field and Iris Blades as given). The preview
 is rendered with XPU2 chosen in XPU mode; every status said is written down, so that one leaving the scene to MoonRay XPU

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: VDB sequences and blackbody fire on the kit's own MoonRay items, in Modo. A VDB shape and a VDB volume
 made as Load VDB File makes them, the shape's file one frame of an EmberGen sequence (MOONRAY_PROBE_VDB), set to
 Sequence, blackbody colour on with the temperature grid; at a few frames, what the scene hands MoonRay: the file, the

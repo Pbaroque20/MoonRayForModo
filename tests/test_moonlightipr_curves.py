@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Strands turned into the B-spline segments MoonLightIPR draws trace the shapes MoonRay is given."""
 import struct,sys,unittest
 from pathlib import Path

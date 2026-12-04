@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A running QThread is never deleted with its owner (threads.outlive): Qt ends the whole program when it is (qFatal,
 "QThread: Destroyed while thread is still running"; Modo crashed so in Qt5Core, 0xc0000409, on 2026-12-03 with XPU2
 realtime on and a graph being edited). persistent.Session.close hands its helper threads to it."""

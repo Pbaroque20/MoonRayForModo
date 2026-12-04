@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Read a render of tools/probe_cl_light_images.py's scenes as image coordinates: for each pixel lit enough, u = R / (4 B)
 and v = G / (4 B) (the uv-code image's blue is a constant 0.25), with the floor point the pixel sees (the camera 8
 units above, a 5.76 unit square). Prints a grid of samples and fits u and v as linear functions of the floor's x and z.

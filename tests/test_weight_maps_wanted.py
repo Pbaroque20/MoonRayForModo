@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Only the weight and colour maps the scene reads go to the engines (vertex_maps.named_in, vertex_maps.read's names,
 host.painted_wanted). A tester's rigged model carried dozens of weight maps that no material read; each went to MoonRay
 as a value at every point or corner of its meshes, and MoonRay, its realtime and the machine slowed to a crawl."""

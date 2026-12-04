@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build/run an isolated native AVX sampler corpus from retained reference inputs."""
 import argparse
 import hashlib

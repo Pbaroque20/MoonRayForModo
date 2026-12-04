@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A layout that sets its widgets side by side and goes on to a new line where the next one would not fit, as words in
 a paragraph: the preview window's top row, whose groups of buttons were squeezed and their words cut in a narrow
 window. Qt's own FlowLayout example, kept short."""

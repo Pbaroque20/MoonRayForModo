@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a mesh's weight, RGB and RGBA maps read by the geometry adapter (vertex_maps.read_natively) against
 the reading in Python (read_by_python): the same maps, the same values at each point or corner, the same shapes'
 maps (for_faces, all polygons and some), the same vectors (as_vectors), the same MoonRay scene text, and how long

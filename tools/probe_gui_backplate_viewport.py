@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: a Backplate's photo in the viewport (backplate_viewport.py, moonray.backplate.viewport). A new scene, a cube, the
 render camera 6 m back; a Backplate added as the MoonRay menu adds it and given a photo (PROBE_IMAGE). Then, a second or
 two apart: looking through the camera (picture), "backplate in the viewport" off (its Backdrop should go), on again

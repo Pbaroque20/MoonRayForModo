@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Evidence gates for sampled timing normalization and observer-effect comparison."""
 import copy,csv,json,tempfile,unittest
 from pathlib import Path

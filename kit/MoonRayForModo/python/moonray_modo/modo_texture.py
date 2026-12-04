@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Modo Texture node: one Shader Tree texture layer as one node of a MoonShine graph, with the layer's own settings (its
 source, its effect, how it is laid over what is beneath it, its value adjustments, its Texture Locator), drawn by the very
 code that draws the Shader Tree layer (graph.layer_over), so that MoonRay, XPU2 and MoonLightIPR draw it as they draw the

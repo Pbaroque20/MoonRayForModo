@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build an isolated original-ISPC light oracle and generate live-light references."""
 import json
 import os

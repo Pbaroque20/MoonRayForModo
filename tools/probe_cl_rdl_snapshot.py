@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: an RDL example scene imported into Modo as the RDL importer brings it in, and the scene as the
 plugin hands it to MoonRay and MoonLightIPR (host.snapshot) written out, for rendering in both outside Modo.
 

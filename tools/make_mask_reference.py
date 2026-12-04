@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Builds a small Shader Tree mask scene in a new scene of your own Modo, renders it with Modo, and saves it, for the
 plugin's masks to be compared with. Run it from Modo: System > Run Script, and choose this file.
 

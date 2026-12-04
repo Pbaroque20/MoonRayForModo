@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's pack converts the scene's textures side by side (conversions.together) and with the scene's colour
 settings around them: from 2026-11-12 the wrapper that set them up shared the inner function's name, was replaced by it,
 and every texture was converted one after another on Modo's thread (a tester saw one converter at a time)."""

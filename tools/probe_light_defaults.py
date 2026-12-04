@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run only in an isolated Modo 16.1v9 test profile. Creates lights without invoking MoonRay's Add command.
 Checks fresh-item defaults and duplicate preservation; does not render. Not run automatically."""
 from pathlib import Path

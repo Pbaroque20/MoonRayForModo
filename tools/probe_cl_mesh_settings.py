@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the kit's reading of MOONRAY_PROBE_SCENE (host.snapshot, plain or MOONRAY_PROBE_EVALUATED=1), and for
 each mesh its subdivision, level, resolution, tessellation and displacement settings as the scene writer gets them,
 with the MoonRay object settings of its item. Writes test-results/mesh-settings/<label>.json."""

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the preview lets go of its render when the scene it was rendered from is closed.
 
 A ball is rendered with MoonLightIPR. A second scene is made and closed again: the picture, of the scene still open,

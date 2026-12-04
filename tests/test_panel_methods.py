@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The preview panel defines each method once: a second definition of a name replaces the first for every caller.
 (2026-11-29: the timers' gate for Modo's commands was named _settled, which the panel already had with no argument;
 the preview said "Render unavailable: _settled() missing 1 required positional argument: 'slot'".)"""

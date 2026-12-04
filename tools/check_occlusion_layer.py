@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Occlusion texture in MoonRay and MoonLightIPR against Modo's own render: the fine-floor scenes of
 probe_cl_occlusion_scene.py rendered by each, and the floor's glow across the picture's middle row, near the wall,
 beside Modo's render of the same floor (probe_gui_occlusion_layer.py). check_occlusion_layer.py <runtime folder>

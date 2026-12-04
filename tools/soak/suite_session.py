@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Soak suite: a session's stability (stage A, in a test Modo; tools/soak/watch_session.py runs it and watches it).
 
 Not a picture grid: for each engine in turn (MOONRAY_SOAK_ENGINES, default "moonray xpu2 moonlightipr") realtime is

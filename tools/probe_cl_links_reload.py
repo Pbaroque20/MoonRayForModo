@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: a proxy shown with its file as it is on disk after the file is written again (Done Editing). A cube linked
 (8 points), brought back to edit, subdivided (26 points), made a proxy again; then the points the kit reads for the
 proxy (host.snapshot) after each way of telling Modo to read the file again: PROBE_RELOAD=samefile (proxy.sceneFile to

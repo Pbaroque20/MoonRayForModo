@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Retain completed linear preview buffers and convert views independently of rendering."""
 import hashlib
 import json

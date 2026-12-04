@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Masks, vertex maps, Texture Locator falloffs and drivers as graph nodes (shader_tree_masks): the nodes as MoonRay
 maps, the numbers the meshes carry for the masks, the conversion's hooks and MoonLightIPR's rows. No Modo or renderer
 launch."""

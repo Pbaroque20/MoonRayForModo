@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: what a MoonRay rect light's properties look like (issue 43: the link between width and height).
 
 A dwRectLight is added and selected, and every window that is up is saved as a picture, once with the item selected

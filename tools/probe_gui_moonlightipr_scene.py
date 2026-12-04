@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: a scene in MoonLightIPR as a user meets it. PROBE_SCENE is opened, the preview opened on MoonLightIPR, a Render
 pressed and, once it is done, realtime switched on for a while. The status line is written down every half second, with
 the session's state; a session that fails says so there. Writes test-results/moonlightipr-scene-gui/report.json and the

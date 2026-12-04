@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Surfaces: Modo evaluated geometry, for MoonRay and XPU2, takes meshes Modo has already displaced (host.by_engine):
 their materials' Displacement layers are in the geometry, and are not to be laid on again. evaluated.assign_materials
 left them out of each material's own layers (collect's baked_effects) but not out of its material_stack, which rdla

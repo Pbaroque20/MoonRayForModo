@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: a replicator in MoonLightIPR. A cube is replicated over three points; the prototype is linked to
 the replicator several ways until Modo's render cache shows the copies. The scene is then captured as the preview
 captures it (still, and at the shutter's two ends for motion blur), and packed for MoonLightIPR: how many meshes and

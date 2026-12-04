@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Generate native map sockets from the exact vendored MoonRay declarations."""
 import json
 from pathlib import Path

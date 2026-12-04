@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """No kit module defines one top-level function or class twice: the second replaces the first without a word. On
 2026-11-12 rdla's and MoonLightIPR's scene writers each got a wrapper named as the function it wraps, which replaced
 it: their textures were converted one after another, and the scene's colour settings were not applied, for two days."""

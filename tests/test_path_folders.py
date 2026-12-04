@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay is started with a PATH of folders only: an entry that is a file (cmd.exe) stopped it with "directory iterator
 cannot open directory: Not a directory". And the MoonRay Source Override for the same look (MOONRAY_MODO_DSO_SEARCH)."""
 import os

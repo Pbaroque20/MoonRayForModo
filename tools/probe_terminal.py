@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the MoonRay Terminal from the MoonRay menu's command, following MoonRay as the plugin starts it.
 
 Opens the Terminal with moonray.terminal, starts MoonRay's help through a followed QProcess, as the renderer starts

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR at Total or Mirror bounces 0: a smooth glass crossing past the limits is followed one step to find light
 alone, as MoonRay draws its lobes' samples for direct lighting where it may not bounce on and lights them by what their
 shadow rays meet. A glass tile over nothing shows the sky (MoonRay and XPU2 did, MoonLightIPR drew it dark, the render

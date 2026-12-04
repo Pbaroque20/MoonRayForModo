@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A material over others in MoonLightIPR covers their bumps and normal maps, as Modo renders it and MoonRay's graph does
 (moonlightipr_materials: a material row puts bump and normal back to flat where a row below set them). A report: a
 material in a group over the Shader Tree's others showed their bump maps through it. Run outside Modo, no GPU needed."""

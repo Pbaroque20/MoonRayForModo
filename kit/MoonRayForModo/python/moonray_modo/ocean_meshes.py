@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Seas on Modo's own meshes in the viewport: a flat mesh (a plane of any size, facing any way) wearing a material whose
 MoonShine graph displaces it by an Ocean node shows points where that sea puts its surface, as an Ocean Plane does
 (ocean_viewport), on its own faces and through its own UVs, as the renders lay the sea on it (nodes.expand_ocean,

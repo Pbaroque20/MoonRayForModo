@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: how the graph editor shows the properties that are lists of numbers or a matrix.
 
 For every kind of node the editor offers, its property list is built and each property that MoonRay holds as a list,

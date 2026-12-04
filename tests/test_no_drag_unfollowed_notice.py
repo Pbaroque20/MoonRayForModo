@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The preview window says nothing of a drag it could not follow (the user, 2026-12-03: remove the "Drag not followed"
 indication); the Render Log's drag line still tells of it. Source check."""
 import re

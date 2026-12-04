@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's ocean: one 40 m Ocean tile on a plane, seen from above at an angle under a low sun, rendered three
 ways: the plane finely split (0.1 m between vertices, as MoonRay dices it: the reference), coarsely (2 m, as an artist's
 plane often is) with the tile's slope in the shading, and coarsely without it. The coarse plane with the slope must come

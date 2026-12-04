@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: the layers that apply to each surface of MOONRAY_PROBE_SCENE (evaluated.assign_materials), worked
 out by the adapter (MR_shader_stacks) and by Python's rule, must be the same, surface for surface, and so must the
 materials made of them; and how long each takes, and a reading whose Shader Tree is as it was (shading_kept). Writes

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Add paired affine transform arrays to the native shared instancer."""
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]

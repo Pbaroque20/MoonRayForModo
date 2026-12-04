@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: test-results/ocean/ocean_demo.lxo exported for MoonRay by the kit as it now is (the test profile's),
 as the kit's scripts/export_moonray.py exports it: test-results/ocean/ocean_demo.rdla (PROBE_SCENE and PROBE_RDLA
 for another scene)."""

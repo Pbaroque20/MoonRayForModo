@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The kit's colour popup (colour_popup), offscreen: a move in the square, on the hue strip, a dragged number and a hex
 code each give the colour they should and are followed live; Esc puts the colour back; the scrub fields inside it stay
 one drag (one undo) while it is open. Also writes test-results/colour-popup/popup.png, a picture of it.

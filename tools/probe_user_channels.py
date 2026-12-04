@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: which ways of adding a user channel to a material item work, and how each kind reads back."""
 import json
 import pathlib

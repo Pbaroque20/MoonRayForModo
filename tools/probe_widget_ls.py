@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the graph editor's MoonRay Widget, under MoonRay LS, started as the editor opens and kept.
 
 The graph editor is opened on a material; with nothing clicked, the time to the widget's first picture and to its

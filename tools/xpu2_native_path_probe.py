@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate native child-path reconstruction and deferred queue resumption."""
 import argparse,json,os,subprocess,sys,time
 from pathlib import Path

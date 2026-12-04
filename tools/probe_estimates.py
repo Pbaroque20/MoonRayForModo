@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: what the time-left estimate says through a real render, against what turned out to be true.
 
 A MoonRay example scene (MOONRAY_PROBE_RDL, the coffee maker unless named) is opened as File > Open opens it and

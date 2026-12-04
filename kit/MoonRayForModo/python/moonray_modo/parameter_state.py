@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Value-state comparison for graph properties, independent of Qt."""
 import math
 from .node_defaults import value as declared_default

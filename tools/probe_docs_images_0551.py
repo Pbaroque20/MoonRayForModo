@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Pictures for the docs (0.5.5.1), from a test Modo: Render Settings' XPU and XPU2 Outputs (AOVs) and MoonLightIPR
 Outputs (AOVs), each section of the Render item's MoonRay form opened on its own as a popover, in a new scene (Alpha
 alone ticked, as a new scene has it). Writes test-results/docs-images-0551/ (render-settings-aovs-xpu.png,

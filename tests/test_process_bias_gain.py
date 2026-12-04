@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Process texture: its Bias and Gain are followed (procedurals.modo_process gives them to ModoProceduralMap's
 pattern 401, modo_patterns.h mp_modo_process). Modo works them out on the colour taken as a direction: each channel over
 the colour's length through Schlick's bias, then gain, and the length put back (its renders of a Process over six greys

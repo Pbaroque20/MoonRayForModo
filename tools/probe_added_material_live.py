@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the hang an artist met in MoonLightIPR (2026-10-21). A scene (MOONRAY_PROBE_SCENE) is followed
 in realtime; realtime goes off, a sphere is added, realtime on again; off, the sphere is given a MoonRay material,
 realtime on, and the material's colour is changed as a colour picker changes it. Written down: each reading and

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a mesh's curves as tubes. Line polygons and a spline, the object override's envelope and UVs, thousands at once."""
 import json
 import math

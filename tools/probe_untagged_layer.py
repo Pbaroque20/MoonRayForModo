@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a texture layer straight under the Render item shows on polygons that carry no material tag.
 
 A ball with no material set on it, and a chequered image as a bump layer under the Render item. What reading the

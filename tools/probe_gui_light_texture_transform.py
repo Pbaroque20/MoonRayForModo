@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI check of a light's picture laid as MoonRay lays it: four MoonRay RectLights facing the camera, seen by it, each
 with the same four-colour picture (red top left, green top right, blue bottom left, white bottom right) and its own
 texture settings: as they are (1), Texture Reps U 2 and V 3 (2), Reps 2 and 2 with Mirror U (3), and Rotation 30,

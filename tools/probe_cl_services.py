@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Lists the methods of Modo's command, undo and platform services (test-results/cl-export/services.txt)."""
 import lx
 out = []

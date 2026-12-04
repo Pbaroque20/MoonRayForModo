@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Recover exact affine UV derivatives from supported coordinate graph operations."""
 import math
 from . import coordinates

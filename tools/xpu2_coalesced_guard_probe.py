@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Concurrent numeric CUDA checks: masking, job scatter and multi-block dispatch."""
 import argparse,ctypes as C,json,os,sys,threading
 from concurrent.futures import ThreadPoolExecutor

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's iridescence in MoonLightIPR: the colour table the plugin works out, and the record the session reads. No Modo."""
 import math
 import pathlib

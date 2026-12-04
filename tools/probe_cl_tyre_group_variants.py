@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: Modo's own renders of the rebuilt tyre (tools/probe_cl_tyre_group_mask.py) in variants, frame 1
 alone: as built ('as_built'), its group's mask image switched off ('no_mask'), and the purple group moved to the top of
 the tread's material group if it is not there ('top'). Writes test-results/tyre-group-mask/variants/<name>.*.exr and

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred Modo 16.1 channel/time-restoration checks. Run via run_script_probe.py."""
 import json
 from pathlib import Path

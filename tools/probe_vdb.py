@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: bring an OpenVDB file in as a MoonRay VDB shape and render it in the preview window.
 
 The file is PROBE_VDB, or the first .vdb in PROBE_VDB_FOLDER."""

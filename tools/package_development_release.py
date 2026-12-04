@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Package a development kit/runtime with integrity checks, not render validation."""
 import argparse
 import hashlib

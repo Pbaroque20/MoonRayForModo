@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Exclusive host stages and separate GPU service intervals; no cross-thread wall-time sum."""
 import csv,json
 from pathlib import Path

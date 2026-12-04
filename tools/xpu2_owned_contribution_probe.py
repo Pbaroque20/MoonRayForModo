@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native capture plus owned CPU-worker replay of contribution arithmetic only."""
 import argparse
 import hashlib

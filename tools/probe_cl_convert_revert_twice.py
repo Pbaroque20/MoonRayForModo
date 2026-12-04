@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: Shader Tree -> MoonShine, reverted, then converted again, on a plain material (Diffuse Color 0.5,
 Diffuse Amount 0.4) with a constant layer on its diffuse colour's amount left out. Each conversion's colour beneath the
 Shader Tree (the graph's shader_tree_transfer bases, diffCol) and its surface albedo, and the MoonShine settings left

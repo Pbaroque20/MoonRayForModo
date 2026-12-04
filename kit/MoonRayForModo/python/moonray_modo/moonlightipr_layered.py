@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's combining materials in MoonLightIPR: DwaLayerMaterial, DwaMixMaterial and DwaSwitchMaterial as one surface,
 as MoonRay itself makes them (moonshine dwabase Blending.cc): the materials they combine are blended setting by setting
 (blendParameters, a lerp by the mask or mix, colours in the Blend Color Space), then shaded as one material. A Switch is
@@ -105,9 +107,17 @@ def leaves(graph, identity, source, note, weight=1.0, depth=0, space=None, chang
             return [], space
         parts = [(chosen, 1.0)]
     elif kind == 'DwaLayerMaterial':
+        mask = float(_value(kind, params, 'mask') if _value(kind, params, 'mask') is not None else 1.0)
         if 'mask' in inputs:
-            note('a texture wired into a Layer material\'s mask, shown at its Mask value')
-        mask = min(1.0, max(0.0, float(_value(kind, params, 'mask') if _value(kind, params, 'mask') is not None else 1.0)))
+            # What is wired there, where it is the same everywhere (a converted Shader Tree material's subsurface split
+            # in a masked group: 0 on both sides of the mask); else the node's own Mask value.
+            from .moonlightipr_materials import expression_average
+            constant = expression_average(graph, inputs['mask'])
+            if constant is not None:
+                mask = sum(constant) / 3.0
+            else:
+                note('a texture wired into a Layer material\'s mask, shown at its Mask value')
+        mask = min(1.0, max(0.0, mask))
         # MoonRay: lerp(B, A, mask), A the foreground.
         parts = [(inputs.get('material_A'), mask), (inputs.get('material_B'), 1.0 - mask)]
     elif kind == 'DwaMixMaterial':

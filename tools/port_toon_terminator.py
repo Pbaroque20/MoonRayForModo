@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A toon material's lit band follows its smooth shading normals, not the flat faces of the mesh under them (issue 129).
 
 MoonRay cuts the light of a smooth-shaded mesh along its faces in two ways. It drops the light from behind a face's

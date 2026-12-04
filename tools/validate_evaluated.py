@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render Modo's evaluated UV fixture and inspect actual texture colors."""
 import json
 import os

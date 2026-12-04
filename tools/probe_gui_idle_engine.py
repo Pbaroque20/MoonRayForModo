@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a preview stopped by hand keeps MoonRay XPU2 loaded and idle (render.Renderer.stop keep,
 persistent.Session.pause), the next Start renders at once from the process kept, and the scene's closing lets the
 process go (Panel._scene_closed, Session.release: told to quit, killed only past its grace).

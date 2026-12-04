@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The size said beside the picture follows the scene while nothing renders (panel._planned_follows): a scene opened is
 said at once, and a resolution or camera changed is said again; a render, realtime, a draft or an output render keep
 what they say. A report: a scene loaded kept the size of the one before, or the window's first."""

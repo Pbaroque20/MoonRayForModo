@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Reusable isolated display processor; binary pipes, no temporary image encoding."""
 import atexit,struct,subprocess,threading
 from functools import lru_cache

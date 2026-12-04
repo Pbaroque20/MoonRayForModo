@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: a Modo orthographic camera framed as Modo renders it and as the plugin exports it. Three marker
 cubes face the camera: red at the middle, green to the right, blue above, a quarter of the width the plugin expects
 apart. The camera is set one way after another (VARIANTS) and each is rendered by Modo (modo_<name>.*.exr) and exported

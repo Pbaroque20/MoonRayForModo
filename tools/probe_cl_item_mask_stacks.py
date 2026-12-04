@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: what the plugin reads of the item-mask scene (tools/probe_cl_item_mask_kinds.py): for each surface,
 the layers Modo's render cache lists, the layers the adapter says apply (MR_shader_stacks) and the material it gets.
 Writes test-results/item-mask-kinds/stacks.json, and the scene exported as the plugin writes it (reopened.rdla;

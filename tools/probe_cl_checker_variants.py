@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: how Modo lays a Checker through its texture locator, one change at a time (the checker locator
 mismatch from the layer-mask scene). A 2 x 2 plane at the origin facing a camera on +Z, a Material whose diffuse
 colour is a Checker (black and white); its locator at the origin, then: scale 0.3 alone ('scale'), with a turn of 30

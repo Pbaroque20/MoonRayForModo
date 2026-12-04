@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A latitude-longitude HDRI laid out for the engines as Modo shows it.
 
 Modo's spherical projection along Y (an environment image layer, as tools/probe_cl_hdri_compass.py renders it through a

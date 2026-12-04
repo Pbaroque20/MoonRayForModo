@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare simple full-frame RGBA EXRs in raw linear space, without denoising.
 
 Development diagnostic only: not a full AOV/deep/Cryptomatte parity validator.

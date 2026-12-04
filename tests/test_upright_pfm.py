@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Float images for MoonLightIPR written with their rows in order (pfm_files): oiiotool's own PFM writer turned over each
 block of rows by itself, so any picture larger than one block (a 3840 x 2160 one, an 8K HDRI) came out with its bands
 out of order, and a MoonLightIPR Render of a car under an 8K garage HDRI, which takes its environment at full size, was

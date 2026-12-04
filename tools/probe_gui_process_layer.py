@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Process texture against Modo's own render, to translate it: a slab facing the camera that glows by its layers
 alone, a Constant of a known colour under a Process layer (both on luminous colour). Modo renders each case small; the
 colour in the middle of each picture is what the Process made of the colour beneath. Cases: three colours, and each of

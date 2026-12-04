@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Smart Render stops a MoonRay render once its picture is clean enough, and denoises it.
 
 A MoonRay example scene (MOONRAY_PROBE_NAME, the coffee maker unless named) is opened as File > Open opens it. Smart

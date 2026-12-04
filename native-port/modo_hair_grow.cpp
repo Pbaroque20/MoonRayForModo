@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Hair grown from guide curves, as moonray_modo/hair.py grows it, for when there is a great deal of it.
 //
 //   modo_hair_grow <input> <output>

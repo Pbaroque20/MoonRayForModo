@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the Outputs window with a visibility output for every light, one for a light group and a
 primitive attribute output. The window is pictured, what it says of the expressions written down, and what it keeps
 once accepted."""

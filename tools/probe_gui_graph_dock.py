@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the docked graph editor and the preview window's Solo menu. Two MoonShine materials; MoonRay >
 Use Graph Editor in Current Viewport (moonray.graph.dock) puts the editor in the viewport; selecting each material
 in turn shows its graph there. Then the MoonRay preview window (moonray.open): its Solo menu's entries, Solo Selected

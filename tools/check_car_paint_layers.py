@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The car paint scene in MoonRay outside Modo with the paint's layers changed one at a time, to find what hides the coat's sharp
 reflections. Needs moonray.rdla from render_car_paint_scene.py. check_car_paint_layers.py [case ...] writes
 test-results/car-paint-scene/layers/<case>.png."""

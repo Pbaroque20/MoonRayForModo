@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the compositor's Colour node shows its colour as a chip, and a click on the chip chooses another.
 
 A Colour node is added and pictured. Its chip is clicked, as the canvas passes a click to it, with the colour picker's

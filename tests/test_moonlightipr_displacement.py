@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's displacement: which materials displace and how, as a program the session runs at each vertex (a node
 graph's displacement nodes ahead of Shader Tree displacement layers, as rdla gives MoonRay them: Normal and Vector
 nodes its leaves, Combine and Switch nodes joining them), and how a displaced mesh is packed (split so many times, its

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native Windows renderer discovery and subprocess configuration."""
 import os
 import json
@@ -784,8 +786,9 @@ def xpu2_rhea_style():
 
 
 def xpu2_rhea_outlines():
-    """Whether Rhea draws its own outlines over its picture (Preferences: Rhea outlines; on by default)."""
-    return str(_setting('xpu2/rhea_outlines', 'true')).lower() in ('true', '1')
+    """Whether Rhea draws its own outlines over its picture: always, as part of its style (Preferences: Rhea style;
+    the user, 2026-12-03: the Rhea outlines switch was redundant). A Rhea outlines switch left off before is not read."""
+    return True
 
 
 def xpu2_follow_drags():
@@ -802,7 +805,7 @@ def xpu2_environment(runtime):
             'XPU2_SESSION_CHAIN': '1' if xpu2_chain() else '0',
             # XPU2 RT's engine: Rhea's frames where the scene lets them (rhea/rhea_realtime.h), else XPU2's.
             'XPU2_SESSION_RT_ENGINE': xpu2_rt_engine(),
-            # Rhea's own outlines (Preferences: Rhea outlines) are told as each frame begins (persistent.write_outlines,
+            # Rhea's outlines and style (Preferences: Rhea style) are told as each frame begins (persistent.write_outlines,
             # draft.txt), so ticking them shows at once; XPU2's picture fades in over Rhea's either way.
             'XPU2_SESSION_RHEA_DRAFT': '0', 'XPU2_SESSION_RHEA_DRAFT_XPU2': '1',
             # Rhea's radiance cache (rhea/rhea_cache.h): in memory or on disk, in the Cache folder's Rhea folder.

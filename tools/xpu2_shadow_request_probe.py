@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build a borrowed-scene shadow adapter against frozen objects and validate renders.
 
 Diagnostic only; never installs a runtime or modifies the source checkout.

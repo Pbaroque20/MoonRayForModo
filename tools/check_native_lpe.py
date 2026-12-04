@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Exercise native LPE grammar acceptance and rejection with the configured runtime."""
 import argparse,json,subprocess,sys,tempfile
 from pathlib import Path

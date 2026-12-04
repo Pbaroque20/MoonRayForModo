@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render nested instancing against explicit flattened transforms (linear alpha)."""
 import argparse,json,struct,subprocess,sys
 from pathlib import Path

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A scene's first realtime run (2026-11-05): environment images shrunk straight from the file, side by side, grey
 ones read as grey; textures' own UVs worked out for whole meshes, and meshes of several UV maps split by map."""
 import sys

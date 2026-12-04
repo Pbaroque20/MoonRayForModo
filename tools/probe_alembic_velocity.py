@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: an Alembic fluid mesh (MOONRAY_PROBE_SCENE, e.g. Mesher.abc) imported as File > Import does, then read
 by the kit's render cache at a frame and a moment later: whether its points and faces change, and whether Modo gives the
 render cache its per-vertex velocities (the Alembic's .velocities). Then the scene as the kit hands it to a render with

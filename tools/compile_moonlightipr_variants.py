@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compile MoonLightIPR's kernel once for each set of its heavy features, beside the full kernel.
 
 A scene that uses no fog, hair, subsurface scattering, toon, fuzz or iridescence is rendered by a kernel made without them, which

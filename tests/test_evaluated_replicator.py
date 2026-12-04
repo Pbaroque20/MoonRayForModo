@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A replicator in Modo's render cache (evaluated.meshes): its hidden prototype, which Modo hands over at the origin with
 every visibility flag off, is left out, as Modo renders nothing of it; and an item whose surfaces fall in two groups
 gives meshes of different identities, which motion blur and MoonLightIPR's motion vectors need (motion.indexed)."""

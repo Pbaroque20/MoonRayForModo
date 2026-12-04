@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's weight and colour vertex maps as values a MoonRay shape carries for its materials: a value at each point
 (MoonRay's rate 4) or at each corner of each face (rate 6). No Modo or renderer launch."""
 import sys

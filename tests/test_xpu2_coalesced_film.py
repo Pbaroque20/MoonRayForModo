@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 import unittest
 import test_xpu2_fused_film as fixture
 from xpu2.coalesced_film_evidence import validate_queue

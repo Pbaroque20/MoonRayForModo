@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Every tool of Parameter Soak Testing (tools/soak, and the probes it runs in Modo) parses: a broken helper stopped a
 test Modo on its first line, behind a dialog no one was there to close (the processing suite, 2026-12-02)."""
 import ast

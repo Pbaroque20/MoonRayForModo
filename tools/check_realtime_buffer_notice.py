@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """In Modo's Python (PySide2): the buffer cache says "Buffers will be available..." for a preview with no finished pass,
 and nothing for a realtime one (render.submit sets quiet). Run with Modo's python.exe -S and its Qt set up, as
 check_moonlightipr_qt_session.py is; prints OK or what went wrong."""

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // MoonRayForModo glass adapter. Uses MoonRay's Fresnel-coupled dielectric BSDFs.
 #include "attributes.cc"
 #include "labels.h"

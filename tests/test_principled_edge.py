@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Principled highlight rises toward the edge whatever its amount: a weak one (up to a specular amount of
 0.125) is fitted over its whole curve, and one of none keeps a highlight; a strong one keeps the weight held to its
 amount straight on."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A displaced polygon mesh's hard edges shade sharp, as in Modo.
 
 MoonRay drops a displaced polygon mesh's own normals (PolyMesh::initAttributesAndDisplace): it makes smooth normals for

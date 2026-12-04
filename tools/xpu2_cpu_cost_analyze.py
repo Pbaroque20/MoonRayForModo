@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Interpret sampled per-active-lane costs without treating GPU service as frame time."""
 import argparse,json,statistics
 from pathlib import Path

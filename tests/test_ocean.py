@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The ocean (ocean.py, nodes.expand_ocean): Tessendorf's FFT waves made by the kit for each frame, its heights a fully
 developed sea's for the wind, the kit's modo_ocean.dll and the Python model alike, and the graph's Ocean nodes taken
 by every engine as a VectorDisplacement and images of the tile, flat with the MoonRay Source Override off."""

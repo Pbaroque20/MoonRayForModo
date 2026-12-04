@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Keep Metallic Flakes (Render Settings > Denoising): with glitter in the scene, the render writes the light its flakes
 reflect (a light path expression), and the denoiser is given the picture without it, that light on its own, and puts
 half of it back as rendered, so that flakes a pixel or smaller keep their sparkle in place of a plastic sheen."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Qualify bounded multi-lobe GPU jobs against the original XPU image."""
 import argparse, datetime, json, os, statistics, subprocess, sys, time
 from pathlib import Path

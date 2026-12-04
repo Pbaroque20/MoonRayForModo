@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 #include <moonray/application/ChangeWatcher.h>
 #include <filesystem>
 #include <chrono>

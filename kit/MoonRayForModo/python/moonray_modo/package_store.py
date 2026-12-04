@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Content-addressed package assets; hard links save space within a sequence."""
 import os,shutil,uuid
 from pathlib import Path

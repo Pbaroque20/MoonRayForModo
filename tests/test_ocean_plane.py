@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Ocean Plane (ocean_plane, entity_catalog OceanPlaneGeometry): an item of the kit's own made a mesh at each
 reading, rings around the camera out to the horizon with UVs fixed to the world, wearing a sea made from its own
 settings (the Ocean node's), or its tag's material; left out where the Ocean nodes override is off."""

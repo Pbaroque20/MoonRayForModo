@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // A mesh's fingerprint, for the kit's geometry cache (geometry_cache.py): a digest of everything in a mesh that
 // Modo's render cache makes a surface from, so that a surface kept on disk from an earlier reading is taken again
 // only while its mesh still digests the same. Its points, its polygons (kind, corners, every tag), and the values of

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI test of a tester's stale wire: a DwaBaseMaterial's albedo wired from an ImageMap, a DwaRefractiveMaterial added
 unwired, then the ImageMap node moved (by setPos, then by a mouse drag in the view). After each move, where its wire
 starts against where its output socket is, and the editor's busy and rebuilding flags; the diagnostics' lines. Writes

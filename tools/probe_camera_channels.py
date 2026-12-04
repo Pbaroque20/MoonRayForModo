@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: what Modo's camera stereo and overscan channels are.
 
 For the render camera, each of stereo, stereoEye, stereoComp, ioDist, convDist and overscan is written down with its

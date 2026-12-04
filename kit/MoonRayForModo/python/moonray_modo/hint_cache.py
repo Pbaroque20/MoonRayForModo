@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """One popup description for each set of choices.
 
 Modo asks a command for the choices of its popup each time it builds a form that shows it, which is every time the

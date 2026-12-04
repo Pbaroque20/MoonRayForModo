@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless baseline: the two-proxy scene opened and Modo quit, with no kit code, to see whether Modo itself crashes
 at shutdown with Scene Proxies loaded. STEP=capture also runs the kit's render cache capture; STEP=foreign also asks
 MR_foreign_layers with no item references."""

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Verify item-scoped material assignment on an evaluated mesh instance."""
 import json
 from pathlib import Path

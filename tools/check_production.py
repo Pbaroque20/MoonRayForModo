@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Opt-in standalone fixture render. Never opens or changes Modo."""
 import argparse,json,os,subprocess,sys,tempfile
 from pathlib import Path

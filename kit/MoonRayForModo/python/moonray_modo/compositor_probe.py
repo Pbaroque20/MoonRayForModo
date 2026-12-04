@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The compositor's probe: the linear values of a render's buffers at one pixel, for the editor to work out what each
 node makes there (compositor.sample).
 

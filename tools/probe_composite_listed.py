@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the Composite buffer is always in the buffer list.
 
 Two balls, rendered with MoonRay at a small size. The Composite is in the list although the scene's compositor has no

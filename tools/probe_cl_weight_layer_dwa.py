@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Weight Map Texture layer on a MoonRay material, as an artist asked for a cornea: a sphere weighted 1 on one side and 0
 on the other, a DwaBaseMaterial with a black albedo, the layer above it in the Shader Tree driving reflection amount or
 roughness. The scenes as the plugin hands them to the renderers are kept. Writes test-results/weight-layer-dwa/."""

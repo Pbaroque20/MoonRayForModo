@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Device Management (Preferences > MoonRay > XPU2 > Device Management): the processors and graphics cards XPU2 finds, each
 switched on or off.
 

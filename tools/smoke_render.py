@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render a small actual MoonRay image; never substitutes a mock renderer."""
 import json
 import pathlib

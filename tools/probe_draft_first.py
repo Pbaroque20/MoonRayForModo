@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Draft, with the engine changed while it is on, and rendering afterwards.
 
 With Live off: a render, Draft on, the engine changed, Render pressed, Draft off, Render pressed. After each step the

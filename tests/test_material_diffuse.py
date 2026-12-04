@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A MoonRay material's main colour and Modo's diffuse: which colour, and what goes where. No Modo."""
 import json
 import sys

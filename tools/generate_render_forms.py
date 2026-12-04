@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Generate the Render item's MoonRay properties form.
 
 Reads moonray_modo/scene_settings.py and writes kit/MoonRayForModo/render_settings.cfg (or the path given): one form,

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR follows the subsurface model a native material chooses. No Modo."""
 import sys
 import types

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: which step leaves Modo to crash as it quits with a linked mesh in the scene. PROBE_STAGE:
   plain    a mesh, nothing else
   convert  proxy.convert alone

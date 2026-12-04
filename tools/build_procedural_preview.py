@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build modo_procedural_preview.dll, which draws a Modo procedural node's picture for the MoonShine graph editor at once
 (native-port/maps/ModoProcedural/procedural_preview.cpp, from modo_patterns.h), so it follows a value while it is dragged.
 The kit loads it into Modo's own Python (ctypes, node_previews.live) from its bin folder.

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a region is marked with a moving dotted outline, and is rendered only when asked for.
 
 Two balls, MoonRay chosen, Draft on.

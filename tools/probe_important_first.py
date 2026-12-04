@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: with Important Parts First on, a MoonRay render takes the buckets with the most in them first.
 
 Three balls stand in a corner of the picture, away from where the spiral order begins, over a plain floor. The scene

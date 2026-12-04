@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Full-frame, one-sample primary-hit comparison: vector vs XPU, one thread.
 
 Avoids -debug_pixel: a one-pixel render changes batch sizes and can route all

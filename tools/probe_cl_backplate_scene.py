@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene with a Backplate item (PROBE_SCENE) read as a MoonRay render reads it (host.snapshot), and what
 the Backplate made of it written to PROBE_OUT (json): the item's settings, the environments with the rays each is seen
 by, the Backplate's meshes and materials (catcher settings, emission), and the notices. With PROBE_RDLA set, the scene

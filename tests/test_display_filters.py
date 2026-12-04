@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's display filters as Modo items: in the catalog, written into the scene with what they take in, each a
 buffer of the preview and a channel of the final EXR. No Modo or renderer launch."""
 import sys

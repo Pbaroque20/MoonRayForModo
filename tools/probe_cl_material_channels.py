@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: every channel of Modo's standard material, with its value in a new scene."""
 import json
 import pathlib

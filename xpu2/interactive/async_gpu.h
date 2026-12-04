@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // The asynchronous renderer's GPU lane, host side (spec §10, §13).
 //
 // One CUDA stream carries everything in order: chunk uploads into the mailbox

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Read back imported hard edge/corner weights in an isolated Modo profile."""
 import json,os,tempfile,traceback
 from pathlib import Path

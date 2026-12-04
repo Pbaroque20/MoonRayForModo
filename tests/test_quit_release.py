@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What Modo holds of the kit's is let go of as Modo quits, while Python still stands (quit_release). Modo crashed on
 the way out in python39.dll (PyErr_Occurred, PyDict_Pop) under lxPython3.lx's exit code: listeners the kit had added
 for good were still held, and freed after Python was finalized."""

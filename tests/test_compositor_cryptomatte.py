@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The compositor's Cryptomatte node: a matte by a name or ID given in a Cryptomatte tab, made into a picture before the
 graph is run, and the IDs a matte's name stands for."""
 import sys

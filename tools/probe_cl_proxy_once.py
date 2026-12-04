@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: the two-proxy scene, one kit reading (capture) and proxies, then quit: whether Modo quits cleanly. TWICE
 reads twice first."""
 import os

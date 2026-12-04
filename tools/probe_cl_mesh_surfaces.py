@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: an edited mesh's surfaces read directly (the adapter's MR_mesh_surfaces) against Modo's render cache's,
 mesh by mesh, on MOONRAY_PROBE_SCENE: for each material and part, its triangles compared as sets of corners (point,
 normal, UVs, each to 1e-5), with the UV sets in the mesh's order of maps. MOONRAY_PROBE_DISPLACED=1 compares with the

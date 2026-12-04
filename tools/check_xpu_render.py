@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Small real XPU render; fails on CPU fallback and never opens Modo."""
 import argparse,json,re,subprocess,sys,time
 from pathlib import Path

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Collect pinned image, lifetime, phase-profile and paired timing evidence."""
 import hashlib,json,re,statistics,subprocess
 from pathlib import Path

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Shader Tree group masks of each kind, against Modo's own render.
 
 Three cubes in a row, lit by Modo's default light. Each is coloured by a Constant layer (Diffuse Color) in a group

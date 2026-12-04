@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A tilt-shift camera for MoonRay: TiltShiftCamera, a perspective camera whose lens can be tilted and shifted.
 
 MoonRay has no tilt-shift camera. Its PerspectiveCamera focuses on a plane square to the view, dof_focus_distance away.

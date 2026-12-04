@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // vertex_maps.read for the plugin's Python, in one call: a mesh's weight, RGB and RGBA maps, each at every point, or
 // at every corner of every surface polygon where it holds values set apart on some polygon (Modo's discontinuous
 // values). Python asked Modo a point, and a corner, at a time (seconds a map on a heavy mesh, Modo's thread held).

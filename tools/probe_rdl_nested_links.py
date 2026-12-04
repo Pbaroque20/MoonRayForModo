@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 # Explicit recovery-mode coverage: these intentionally invalid source assignments do not test source visibility.
 """Import nested instancers whose materials and lighting come from their outer owners."""
 import json, os, tempfile, traceback

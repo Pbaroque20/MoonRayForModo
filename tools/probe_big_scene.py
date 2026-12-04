@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a MoonRay example scene too large to hand over in shared memory is rendered all the same.
 
 The bedroom example scene (MOONRAY_PROBE_NAME names another) is opened as File > Open opens it, which takes minutes,

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a scene opened while the preview is already following in realtime.
 
 The preview window is opened on an empty scene with MoonLightIPR chosen, which switches realtime on. A scene

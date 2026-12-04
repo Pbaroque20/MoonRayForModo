@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test of Render Animation, in a new scene with a cube moving fast (frames 1-3). Goes through the preview window's
 own steps: the window's opening values from the scene, RT on before the render, XPU2 as what renders, the frames in one folder under
 two prefixes, the framebuffer's picture as frames come, the buttons afterwards, and Render with Motion Blur on.

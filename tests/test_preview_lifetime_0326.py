@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred Qt lifetime checks. Run only in a compatible PySide2 environment."""
 import sys,tempfile,unittest
 from pathlib import Path

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: open a scene (MOONRAY_TEST_SCENE, never saved) and write down what the plugin makes of its
 materials' images: each MoonRay material's graph and image file, each mesh's material and UVs, and the notices."""
 import json

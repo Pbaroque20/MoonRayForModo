@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The preview window's memory meter (memory_meter.py): the machine's RAM, a process's memory and the graphics card's
 read from Windows and the driver, and the meter's text, tooltip and warning colours from them. Runs without Qt: a stand-in
 for the few PySide2 classes the meter uses."""

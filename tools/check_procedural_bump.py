@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the procedural-bump scene as the plugin exported it (tools/probe_cl_procedural_bump.py) with MoonRay, and say
 how much each cube's front face varies (the standard deviation of its brightness over its mean) in Modo's render and in
 MoonRay's: a bump showing raises it well above a flat face's (about 0.01, MoonRay's sampling noise). A picture of the

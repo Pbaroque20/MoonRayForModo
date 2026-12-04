@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Evaluate constant-only exported map expressions for independent numeric assertions.
 Intentionally rejects textures and unsupported modes instead of approximating them.
 """

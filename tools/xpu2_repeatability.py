@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Repeat the pinned fixture in vector/XPU at one and fixed multiple threads.
 
 No Modo or production kit modifications. Exit 0 means exact numeric RGBA

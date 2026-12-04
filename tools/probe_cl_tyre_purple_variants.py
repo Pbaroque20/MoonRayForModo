@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: why Modo ignores the purple group on the rebuilt tyre (test-results/tyre-group-mask/
 tyre_group_mask.lxo), each from the saved scene, frame 1 alone: Purple moved out of its group to the top of the tread's
 group ('loose'); the group's type set to Material ('ptyp'); the tread's Dirt_for_tread layer off ('nodirt'); the

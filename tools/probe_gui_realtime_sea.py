@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: how often a realtime preview works a sea out again. PROBE_SCENE (Downloads\\dragon_test.lxo) is opened, the
 preview's engine set to PROBE_ENGINE (moonlightipr, or moonray: XPU2's realtime where XPU2 is chosen) and RT pressed.
 Once the first picture is up and PROBE_SETTLE seconds (20) have passed, the render camera is moved three small steps

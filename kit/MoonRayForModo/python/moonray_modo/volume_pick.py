@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The VDB volume under a point of the preview's picture, for Select Volume Here.
 
 A volume is found where it is thick, not anywhere in its box: the ray through the point is marched through the coarse

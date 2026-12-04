@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: where a Scene Proxy's geometry can be read once Modo loads it.
 
 Needs test-results/references/src.lxo (tools/probe_references.py makes it: RefCube at x=2, red). A new scene gets a

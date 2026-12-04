@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: whether bumps from lower in the Shader Tree show through a Material that covers a surface from a
 group mask. Three cubes in a row, lit from the side; a group over every surface holds an image bump; above it:
 - Member: the cube in a Group of the Groups list; a group masked to that Group holds a blue Material;

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: does memory pile up as the preview is used over and over?
 
 Two balls under a light. MoonRay renders the scene again and again, MoonLightIPR follows a ball moved many times, and

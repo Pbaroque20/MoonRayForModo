@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Bounded reuse of immutable geometry arrays across camera/light updates."""
 from collections import OrderedDict
 from contextlib import contextmanager

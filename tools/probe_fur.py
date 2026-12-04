@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a mesh that wears one of Modo's Fur materials renders with fur, in MoonLightIPR and in MoonRay.
 
 A ball stands on a ground. The ball's material group is given a Fur material as Modo's Add Layer gives one, with its

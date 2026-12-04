@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Measure what tools/probe_cl_blob_field.py rendered (Modo's) or the same experiments rendered by MoonRay: from each
 picture's alpha, per experiment slot, the blob's radius as a disc of its area, the pair's neck (alpha summed down the
 column at its middle) and length (along the row), and sprites' alpha along the row through their centre.

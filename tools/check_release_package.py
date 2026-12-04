@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Unpack a packaged release into an empty folder and run it from there, with nothing of this machine on the path.
 
 Usage: check_release_package.py <version> [folder to unpack into]

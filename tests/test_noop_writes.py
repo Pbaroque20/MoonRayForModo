@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Edits that change nothing are not edits: a value entered as it is held (give or take a float's last digits) is the
 same value, and a material's settings written as they already are write nothing and tell nothing, so realtime and
 MoonLightIPR do not start again (properties.same_value, properties.write). No Modo launch."""

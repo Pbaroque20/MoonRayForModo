@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """VDB sequences and blackbody fire (entities.vdb_pattern, vdb_sequence, vdb_frame_file, resolve_vdb), asked 2026-11-08."""
 import os
 import sys

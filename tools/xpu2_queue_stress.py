@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compile and stress the actual native GPU queue in standalone child processes."""
 import argparse
 import gzip

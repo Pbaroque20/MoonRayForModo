@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """README pictures for the 2026-11-11 round, from the checks' own renders (run those first):
 - docs/images/moonlightipr-fireflies-dragon.jpg: the tester's refractive dragon in MoonLightIPR, Clamp From Bounce 1
   (MoonRay's) left and 0 (MoonLightIPR's own, now its default) right, Sample Clamp 10 in both

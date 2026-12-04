@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Stable native checkpoints outside temporary renderer workspaces."""
 import hashlib,json,math
 from pathlib import Path

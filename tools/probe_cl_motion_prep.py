@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: how long MoonLightIPR takes to read a scene (MOONRAY_PROBE_SCENE) with motion blur, as its
 preview does (animation.capture_frame at the frame and both ends of the shutter), and to pack it for the GPU. Read
 once as the scene allows (where nothing in it bends a mesh, only where things stand is read at the shutter's ends:

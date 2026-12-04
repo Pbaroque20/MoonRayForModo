@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the graph editor's right-click menu. A graph with an Ocean node: right-clicked, its menu offers Set as
 Displacement Output, which adds a Vector Displacement fed by it as the output; right-clicked again, Clear Displacement Output;
 the surface node offers Set as Material Output; Solo in Preview solos the Ocean node and Stop Solo ends it; empty canvas offers Add Node. Each menu's entries are recorded and one

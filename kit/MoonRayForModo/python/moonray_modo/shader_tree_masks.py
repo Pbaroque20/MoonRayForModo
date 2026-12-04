@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Graph nodes for what Shader Tree masks, vertex maps, Texture Locator falloffs and drivers do, and how Move Shader Tree
 Textures to MoonShine Graphs (shader_tree_transfer) makes them.
 

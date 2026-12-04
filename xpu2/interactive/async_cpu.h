@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // The CPU lane of the asynchronous renderer: an Embree scene of native triangles,
 // the CPU backend of the shared integrator, the host film, and workers that
 // claim their own work from the grid by the cellular rules (async_grid.h).

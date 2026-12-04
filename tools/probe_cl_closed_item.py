@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: what an item of a closed scene answers. A material in scene A; scene B opened beside it; A closed. The
 material's id, name and scene asked before and after, each answer or the error it raises. Writes
 test-results/closed-item/report.json."""

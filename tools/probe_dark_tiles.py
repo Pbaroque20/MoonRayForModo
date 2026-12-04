@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: how much of the picture MoonRay shows while it renders is too dark for a moment.
 
 A scene (MOONRAY_PROBE_SCENE, else two balls) is previewed with MoonRay from the runtime named in MOONRAY_PROBE_RUNTIME,

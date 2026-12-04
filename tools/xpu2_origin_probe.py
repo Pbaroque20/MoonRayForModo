@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Probe copied shadow-ray origins on both native backends; images remain unchanged."""
 import argparse
 import json

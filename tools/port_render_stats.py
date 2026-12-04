@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Keep local render statistics; omit the optional Unix studio telemetry."""
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]

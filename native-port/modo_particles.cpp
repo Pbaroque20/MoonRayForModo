@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Modo's Blob and Sprite items for MoonRay, made from their particles (kit: moonray_modo/particles.py).
 //
 //   modo_particles <request> <answer>

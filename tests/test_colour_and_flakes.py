@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The graph editor's colour numbers against Modo's form, and where glitter's flakes start. No Modo."""
 import sys
 import types

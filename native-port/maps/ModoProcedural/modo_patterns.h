@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Modo's procedural textures as patterns in three dimensions, written once for MoonRay's C++ and ISPC map code and
 // for MoonLightIPR's CUDA kernel, so that all three give the same numbers. Each pattern takes a point in the texture
 // locator's space and gives how much of the first colour there is, 0 to 1, before the layer's bias and gain.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The plugin's change to MoonRay's denoiser (mcrt_denoise, which denoise.exe and the plugin's denoising use), behind a
 switch of its own (MoonRay Source Overrides in the plugin's preferences, on by default); off, the denoiser is MoonRay's
 own.

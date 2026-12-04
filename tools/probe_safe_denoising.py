@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: with Safe Denoising on, a MoonRay preview stopped part way is kept and denoised.
 
 Two balls are previewed with MoonRay at many samples, so that the render takes a while, with a denoiser and Safe

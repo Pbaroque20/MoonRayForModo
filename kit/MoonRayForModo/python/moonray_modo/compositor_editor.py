@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The compositor's graph editor: the same canvas as the material graph editor, over a finished render's buffers.
 
 A window of its own that does not block Modo. The scene's settings hold the one copy of the graph: every edit here is

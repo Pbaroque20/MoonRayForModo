@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: an environment HDRI flipped left to right (its Texture Locator's Horizontal Wrap -1) is captured
 as the image mirrored at its full size, not baked with the layered environments. Grass's sky by default (PROBE_SCENE).
 Writes test-results/environment-flip/report.json: the environments captured before and after the flip."""

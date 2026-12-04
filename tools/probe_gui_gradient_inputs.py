@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Gradient texture on each of its Sample and Surface Parameters, against Modo's own render, to translate them:
 a unit sphere (with UVs) 10 units in front of the camera, glowing by a Gradient alone (luminous colour, its default ramp),
 the Gradient's input set to each parameter in turn. Modo renders each; from where each pixel lies on the sphere its true

@@ -1,4 +1,6 @@
-﻿"""Compare two pictures (R, G, B): the mean |difference| over the mean value (relative), the share of pixels within 5%
+﻿# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""Compare two pictures (R, G, B): the mean |difference| over the mean value (relative), the share of pixels within 5%
 and 10% of the first's value (of those lit above 1% of its largest), and, given an output path, the two side by side
 and their difference times 8, as sRGB.
 

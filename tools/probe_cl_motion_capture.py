@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: a scene file's frame read with motion (animation.capture_frame), evaluated geometry and not, as
 Render Animation and a blurred realtime preview read it, to see whether the shutter's readings match (a tester, 2026-11-29:
 "Motion blur cannot change visibility: mesh262|evaluated_material_3|0" starting realtime after Render Animation).

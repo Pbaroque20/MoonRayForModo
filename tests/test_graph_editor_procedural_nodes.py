@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Modo procedural picked from the graph editor's node list is made and drawn (the user, 2026-12-02: "the procedural
 nodes are listed but there's no actual node that gets created"; the editor said a node could not be drawn). The editor
 drew each node as nodes.effective made it, where a procedural is the Modo Procedural node with an Input socket its own

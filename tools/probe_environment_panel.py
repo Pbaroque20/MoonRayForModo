@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate new Lighting controls in a separate graphical Modo test profile."""
 import json
 from pathlib import Path

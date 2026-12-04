@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A cookie light filter keeps XPU2: XPU2 draws it rightly (checked against MoonRay's scalar mode, mean within 0.02%),
 while this build of MoonRay leaves its vector and XPU pictures not numbers. So the preview is XPU2's where XPU2 renders,
 and the MoonRay its session falls back to, should XPU2 leave it the scene, starts in scalar (persistent moonray_mode).

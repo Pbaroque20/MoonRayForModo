@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: evaluated geometry handed over as numbers gives the same as handed over as text, on shapes other
 than plain meshes, and a Shader's visibility switches reach the plugin.
 

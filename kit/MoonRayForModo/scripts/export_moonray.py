@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Export a Modo scene as a MoonRay scene with no window, for modo_cl (docs/INSTALLATION.md, "Rendering headless"):
     @{kit_MoonRayForModo:scripts/export_moonray.py} "scene.lxo" "out.rdla" [frames] [format=rdla|rdlb|split] [outputs=0|1] [collect=0|1] ["report=file.txt"]
 out.rdla writes RDLA, out.rdlb writes RDLB, unless format= says (split: settings as RDLA, geometry as RDLB, MoonRay's

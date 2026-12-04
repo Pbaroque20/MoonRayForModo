@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the third test scene for Shader Tree -> MoonShine (shader_tree_scene): materials whose stack is more than
 their own layers over an opaque material, which become graphs of their whole stack. A row of cubes, one material each:
   GroupMask   its group masked by a Group Mask image (the Base Material shows through);

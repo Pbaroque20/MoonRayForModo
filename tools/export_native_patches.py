@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Preserve the actual source-port edits, pinned revisions, and dependency inventory."""
 from pathlib import Path
 import difflib

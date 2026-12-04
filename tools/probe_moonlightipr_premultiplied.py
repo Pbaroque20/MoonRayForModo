@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: a MoonLightIPR render to files is premultiplied, as MoonRay's are. A new scene, a cube in front of Modo's default
 environment (seen by the camera), rendered by Render Animation with MoonLightIPR as the engine: one frame at 32 samples,
 an EXR and a PNG beside it. The EXR should hold R, G, B, A and the Environment background's channels, its colour 0 where

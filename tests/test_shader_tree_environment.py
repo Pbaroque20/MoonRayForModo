@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """An Environment's Shader Tree layers as a MoonShine graph (shader_tree_environment): the kit reads the graph's layers
 as it read the layers themselves (environments.collect gives the renderers the same environment), a run again changes
 nothing, edits in the graph and in the layers are followed, and what cannot move stays with its reason. No Modo: the

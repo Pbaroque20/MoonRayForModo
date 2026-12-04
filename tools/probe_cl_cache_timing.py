@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: what Modo's render cache evaluation costs for MOONRAY_PROBE_SCENE, by how the cache is asked (the
 adapter's MR_geometry_cache_timing): with and without displacement, a forced full update or not, each twice (Modo's own
 caches warm), and again after one mesh's points are moved (a mesh edit's case). Writes MOONRAY_PROBE_OUT/timing.json."""

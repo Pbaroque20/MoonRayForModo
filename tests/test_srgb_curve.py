@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """8-bit textures by the sRGB curve (the Source Override srgb_curve, tools/port_srgb_curve.py): MoonRay's Image Map and
 UDIM textures, and XPU2's, turn a filtered 8-bit channel linear by the sRGB curve, as Modo and MoonLightIPR do, unless
 MOONRAY_MODO_SRGB_CURVE=0 (MoonRay's power of 2.2). The processing soak's checker beneath an EasyGrad read 200/255 as

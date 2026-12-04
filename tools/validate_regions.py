@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Verify region orientation, full-frame dimensions and unchanged inside pixels."""
 import json
 import os

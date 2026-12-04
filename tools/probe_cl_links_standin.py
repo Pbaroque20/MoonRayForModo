@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: a stand-in for a linked mesh (links.py, the stand-in library). A box linked; a small pyramid (OBJ) imported
 into its link file (scene.open import), named '<mesh> Stand-in', saved; the proxy told its preview item is the stand-in
 and its render item the box (proxy.previewItem, proxy.renderItem). Then what the kit reads to render (host.snapshot: the

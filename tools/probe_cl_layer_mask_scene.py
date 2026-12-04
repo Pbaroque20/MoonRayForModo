@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene for checking Layer Masks against Modo. Two cubes side by side on a floor, lit by Modo's
 default light and environment. The left cube's material has a red Constant layer with a Checker above it as its
 Layer Mask (red where the checker is white); the right cube's has a blue Constant inside a group whose Group Mask is

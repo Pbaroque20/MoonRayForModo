@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate original RDLA parity or replay a tested native index on another scene.
 
 Uses the already-built isolated native adapter. Does not install or launch Modo.

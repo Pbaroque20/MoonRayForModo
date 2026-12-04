@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // lxo2rdl: Modo scenes (.lxo) written as MoonRay scenes (.rdla, .rdlb) by Modo's command-line engine (modo_cl.exe) and the
 // kit's scripts/export_moonray.py, as MoonRay > Convert LXO to RDL does inside Modo (moonray_modo/lxo_convert.py). It sits in
 // the kit's bin folder: run it from a command line, or drop scenes or folders on it in Explorer. Modo may be open or not.

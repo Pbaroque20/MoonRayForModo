@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The graph editor preview's other shapes (preview_shapes) rendered in MoonRay with a material each is for: water with
 the Ocean node, subsurface with DwaBaseMaterial's subsurface, velvet with DwaVelvetMaterial_v2. Writes
 test-results/preview-shapes/<shape>.exr and .png; MOONRAY_RUNTIME the runtime, else the installed kit's."""

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the asset library as a grid of pictures, each asset with the one thing it is for."""
 import json
 import pathlib

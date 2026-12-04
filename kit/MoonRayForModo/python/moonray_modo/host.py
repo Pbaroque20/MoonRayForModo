@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo 16.1 scene sampling. Call only from Modo's main/UI thread."""
 import math
 import lx

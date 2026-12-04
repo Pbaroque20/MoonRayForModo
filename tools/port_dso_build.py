@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Make scene-plugin generation and staging work in a native Windows build."""
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]

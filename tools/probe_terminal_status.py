@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: each status the preview window shows is a line of the MoonRay Terminal.
 
 A ball is rendered with MoonRay from the preview window while the Terminal is open; the two lines are read while it

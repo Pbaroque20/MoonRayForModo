@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compile and execute isolated CUDA sampler diagnostics; never install a runtime."""
 import argparse
 import ctypes as C

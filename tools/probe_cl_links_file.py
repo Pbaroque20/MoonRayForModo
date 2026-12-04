@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: what a link file holds (PROBE_FILE): its items by type, and any Scene Proxy in it with its file."""
 import json
 import os

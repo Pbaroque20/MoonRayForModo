@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's time per pixel as an output, and the final EXR's compression. No Modo or renderer launch."""
 import sys
 import unittest

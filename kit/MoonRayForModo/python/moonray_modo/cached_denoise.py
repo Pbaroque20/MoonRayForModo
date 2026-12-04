@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Denoise retained preview pixels without touching the renderer session."""
 from pathlib import Path
 import shutil

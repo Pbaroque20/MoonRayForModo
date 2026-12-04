@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: switching Draft off never leaves the draft standing as though it were a render.
 
 Two balls are rendered with MoonRay. Draft is switched on, then off: the render is back. Then, while a new render is

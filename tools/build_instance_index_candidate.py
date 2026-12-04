@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build only an isolated geometry-library candidate; never alter the shared build."""
 import argparse,ctypes,hashlib,json,os,re,subprocess
 from pathlib import Path

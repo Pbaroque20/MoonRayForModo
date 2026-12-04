@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Package the Modo kit, optionally with the validated native AVX renderer."""
 import hashlib
 import json

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the pictures of the user guide, taken from a small scene set up for them.
 
 A ground, a gold ball and a red block in MoonRay materials, a MoonRay rect light and a VDB cloud. Pictures are taken

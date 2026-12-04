@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: an instancer with more copies than are made into Modo instances; the rest come in merged into meshes.
 
 The plan of test-results/rdl-merged/plan.json (400 copies of a coloured box in a grid, planned outside Modo with the

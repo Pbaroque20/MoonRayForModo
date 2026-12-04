@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Where the kit keeps what it makes once and uses again (converted textures and environments, MoonLightIPR's images,
 fur, graph bakes, procedurals, diagnostics, prepared meshes), and where it tells its renderers to keep theirs
 (MOONRAY_MODO_CACHE, in native.environment): the Cache folder in the preview's preferences, or

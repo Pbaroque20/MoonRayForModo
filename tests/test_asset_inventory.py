@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Network textures must participate in missing-asset and change reporting."""
 import sys
 import unittest

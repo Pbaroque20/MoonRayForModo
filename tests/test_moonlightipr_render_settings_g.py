@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What MoonLightIPR follows since scene form 'g': each frame's own noise, a camera's pixel aspect ratio, a MoonRay camera
 item's clipping planes and a DomeMaster3D camera's stereo eye. MoonRay's render settings stay MoonRay's (his word,
 2026-11-30): MoonLightIPR keeps its own simple controls. Run outside Modo; no GPU needed."""

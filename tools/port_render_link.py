@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Unify ray tracing, integrator and render driver callbacks in one Windows DLL."""
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]

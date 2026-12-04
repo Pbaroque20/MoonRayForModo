@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line (modo_cl): a scene exported as MoonRay reads it with no window, as the README's headless steps say:
 a lit cube, moonray_modo.scene_export.export() to RDLA and to RDLB, and for each the files written and the notices.
 Writes test-results/headless-export/report.json and the scenes beside it."""

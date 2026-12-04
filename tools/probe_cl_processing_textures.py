@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: Modo's Processing textures as items: for Constant, Gradient, Occlusion, Process, Tension Texture,
 Variation Texture and Vertex Map Texture, the item type Add Layer makes and every channel with its default, and the
 choices of each text channel (the Gradient's inputs, the Variation's sources). Writes

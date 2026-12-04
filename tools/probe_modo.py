@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Read-only host API probe, run in a separate modo_cl process."""
 import json
 import os

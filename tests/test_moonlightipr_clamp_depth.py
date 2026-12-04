@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's own Clamp From Bounce: 1, as MoonRay's, unless the scene says otherwise, packed into its scene in place of MoonRay's
 sample_clamping_depth, which MoonRay's own scene keeps; and shown in the MoonLightIPR group of Render Settings."""
 import pathlib

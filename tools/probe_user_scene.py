@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a scene someone sent in is opened and rendered, and what the plugin makes of it is written down.
 
 MOONRAY_PROBE_LXO names the scene. What it holds (its items by type, its Fur materials, the meshes with curves), what

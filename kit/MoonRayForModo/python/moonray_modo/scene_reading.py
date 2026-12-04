@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The scene as Modo's thread last read it whole, kept by the Scene cache for the next cold start (cache_folder): a
 car's reading held Modo for most of a minute, to give the same lists as last time when nothing had changed.
 

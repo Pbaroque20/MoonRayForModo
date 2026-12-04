@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Apply the installed texture fix to a running Modo without restarting it."""
 import importlib
 import json

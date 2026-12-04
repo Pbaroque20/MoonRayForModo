@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: what the preview costs while nothing changes.
 
 A small scene is previewed with each engine in turn and then left alone. The times at which each stretch of idleness

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: Render with MoonLightIPR, realtime off. The Render button is not greyed; a Render gathers Render samples a pixel
 (moonlightipr/render_samples, set to 64 here, put back after) and stops; the label under the picture says the samples a
 pixel as the picture comes ("n / 64 ps"). Writes test-results/moonlightipr-render-once.json, and the picture as PNG."""

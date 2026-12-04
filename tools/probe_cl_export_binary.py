@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: PROBE_SCENE written as a MoonRay scene (RDLB unless PROBE_FORMAT names another) by the kit's own export script (scripts/export_moonray.py, what
 Convert LXO to RDL runs), as PROBE_FORMAT (rdlb unless named: rdla, rdlb or split) into PROBE_TARGET, timed. Writes
 PROBE_OUT/report.json with what the script reported (opened in, written in) and the files' sizes."""

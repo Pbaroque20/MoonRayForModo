@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The ocean's swell (the Ocean node's Swell Height, Length and Direction): one long, regular wave through the sea, on a
 tile of its own one wave long, turned to its direction and added to the wind's tiles. It must be the wave the FFT
 tiles would make of the same single wave (so that it runs and sharpens as the wind's waves do), leave the wind's tiles

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: MoonLightIPR's AOVs (moonlightipr_aovs). A Render of 64 samples a pixel, realtime off, then each AOV chosen in
 the buffer list in turn: the session renders again with it, and its frame comes under its own key. For each: the mean
 of its raw floats (from the frame the kit holds), how long it took, and the picture as shown, as PNG. The light passes

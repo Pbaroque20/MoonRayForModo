@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """An imported MoonRay scene's light, shadow and shadow receiver sets, planned as each mesh's Light Links; and MoonRay
 light items named in the Light Links of a scene written out."""
 import sys

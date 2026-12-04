@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Hold the plugin's sky to Modo's own pictures of its physically based daylight (tools/probe_modo_sky.py), which the table was not built from.
 
 Usage: check_modo_sky.py <moonray-runtime>"""

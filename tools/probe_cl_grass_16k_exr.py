@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: Grass with its ground's 8K albedo swapped for a 16K float EXR (test-results/volcano/diffuse16k.exr), as
 a tester's volcano had a 16K EXR diffuse map, saved as test-results/volcano/grass16k.lxo (the original untouched).
 Writes grass16k.json beside it."""

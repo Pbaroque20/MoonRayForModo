@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: what a reading of MOONRAY_PROBE_SCENE costs, as Modo evaluates its geometry, whole and in part.
 A whole reading (host.snapshot), one that reads a single mesh again (dirty_meshes, as a one-mesh edit does), and asking
 every item where it stands (what a move needs), each timed and profiled: the adapter's own part and Python's, with the

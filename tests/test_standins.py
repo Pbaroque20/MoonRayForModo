@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Asset Library's stand-ins (standins.py, tools/make_standins.py): low-res everyday objects a linked mesh is drawn as
 in Modo's viewport (the Links panel, links.py). Each fitted to the unit box, wound outward and light; a mesh's name finds
 its stand-in; the library lists them as Proxy stand-ins; the files are what the maker makes."""

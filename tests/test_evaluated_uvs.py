@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Evaluated geometry Modo gave no UVs: its faces take the mesh's own UVs, exactly where they are the mesh's polygons,
 by the triangle they lie on where Modo split them (evaluated_uvs.borrowed)."""
 import sys

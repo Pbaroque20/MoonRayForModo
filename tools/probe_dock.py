@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Verify the preview inside a native viewport in a disposable graphical profile."""
 import json
 from pathlib import Path

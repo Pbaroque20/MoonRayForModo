@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: what a draft's time is spent on, step by step, on a scene (MOONRAY_PROBE_SCENE).
 
 Draft is switched on with MoonRay chosen and realtime off. An item is then moved a little, several times, and each

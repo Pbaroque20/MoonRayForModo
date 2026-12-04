@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Convert to MoonRay Camera replaces the Modo camera.
 
 A camera, Shot, is keyed at frames 0 and 10 (moving along X), parented to a locator, given a child locator, made the

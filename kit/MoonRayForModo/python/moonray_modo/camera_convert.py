@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Modo camera made into a MoonRay camera item in its place (convert), with as much of its lens as the chosen kind has.
 
 A perspective MoonRay camera takes the focal length, film back and offsets, pixel aspect, depth of field and bokeh, as

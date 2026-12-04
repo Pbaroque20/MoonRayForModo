@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare the kit's Enhance: Modo (RJJ) patterns with Modo's own pictures of them (tools/probe_cl_rjj_reference.py),
 outside Modo: each texture through tools/rjj_harness.cpp (modo_patterns.h as the renderers compile it) over the same
 plane, beside Modo's picture.

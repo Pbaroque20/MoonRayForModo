@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Modo's physically based daylight over a grid of sun heights and haze, for the table the plugin's sky reads.
 
 Each node is the sky through a spherical camera with no solar disc, once as it is and once with

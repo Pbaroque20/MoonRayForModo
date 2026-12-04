@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Lifecycle tests run inside Modo's Qt runtime by the host probe."""
 import pathlib
 import sys

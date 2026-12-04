@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Match shutter samples by identity before publishing a motion snapshot."""
 import math
 

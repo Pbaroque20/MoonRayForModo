@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's cut of subdivided and displaced meshes by their size on screen (moonlightipr_detail): the pixels a
 unit covers, a mesh's level near and far, the hysteresis, the budget and whether a coarse cut can be refined."""
 import pathlib

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: colour management follows Modo's system preferences, and what is chosen through MoonRay is kept.
 
 Nothing is rendered. What Modo's system preferences say of colour management is written down with what the preview

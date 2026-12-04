@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: what Modo's Stretch does to a Blob and a Sprite, rendered by Modo (orthographic, down -Z, 100 pixels a
 metre). Scenes (MOONRAY_PROBE_ONLY):
   still    - lone particles of a mesh (no velocity): Blobs Radius 0.5 at Stretch 0, 0.5, 1, 2 (x -4.5, -1.5, 1.5, 4.5)

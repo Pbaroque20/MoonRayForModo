@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """PFM pictures as the loaded MoonRay hands them over when they are too large to hand over in memory.
 
 MoonRay writes such a picture's rows top first, in the order it hands a smaller picture over in memory. A PFM file is

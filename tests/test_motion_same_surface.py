@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A mesh read at the shutter's ends is the frame's surface when its points match one for one and its faces are the
 same, listed in another order or from another corner, or its quads cut along the other diagonal (motion.same_surface):
 Modo's render cache lists a bending mesh's polygons in another order at the shutter's close, which refused its blur.

@@ -1,5 +1,5 @@
 #pragma once
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Raphael Tobar. MoonLightIPR is not affiliated with DreamWorks Animation; see moonlightipr/NOTICE.md.
 // MoonLightIPR: an approximate GPU preview path tracer for interactive rendering.
 // It reads the scene MoonRay renders, flattened to triangle buffers, and shades it with one

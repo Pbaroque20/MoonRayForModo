@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """An Ocean Plane's waves in Modo's viewport: points where the sea's surface stands, so that the sea's look (how big its
 waves are, how they run with the wind, the swell) shows before it is rendered, and moves with the timeline. Before, the
 plane was a flat grid of lines.

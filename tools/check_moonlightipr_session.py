@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Drive the MoonLightIPR session with packed snapshots, as the plugin will; run outside Modo.
 
 Checks scene loading, progressive shared-memory frames, edits that reuse loaded meshes,

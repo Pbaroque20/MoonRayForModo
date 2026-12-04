@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Weight Map Texture in MoonLightIPR: the slab of probe_gui_weight_layer.py read across its weights beside Modo's own
 render, and the layer on a DwaBaseMaterial (probe_cl_weight_layer_dwa.py), each side of the sphere.
 check_moonlightipr_weight.py <runtime folder>"""

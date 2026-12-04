@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Baking what MoonRay renders on a mesh into a picture laid out by the mesh's UVs.
 
 MoonRay bakes through its BakeCamera, which looks at every point of one mesh from just above it and puts what it sees

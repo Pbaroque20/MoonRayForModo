@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render scenes the probes packed for MoonLightIPR (<case>.mls, written with PROBE_MLS=1 by tools/probe_cl_light_images.py
 and tools/probe_cl_ies_lights.py) outside Modo: the session from <runtime>/moonlightipr, as
 tools/check_moonlightipr_session.py drives one. Writes moonlightipr_<case>.exr beside each.

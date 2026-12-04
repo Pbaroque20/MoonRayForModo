@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test (tools/launch_gui_probe.py, a test profile): what MoonRay's realtime preview sends its persistent
 session when only the camera moves. The scene in MOONRAY_PROBE_SCENE is followed by MoonRay with IPR on (XPU2 where
 MOONRAY_PROBE_XPU2=1 and the kit has it); the render camera is turned five times by command; each time every command

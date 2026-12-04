@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Weight Map Texture layer: the gradient it is, and how MoonRay is given it. No Modo."""
 import sys
 import unittest

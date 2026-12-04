@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Property tracing: does each property the UI exposes reach each engine?
 
 For every property in a group, the value is changed from its default and the scene each engine is given is made again
@@ -495,7 +497,12 @@ def procedurals_group():
     def read(layer):
         out = {}
         for is_color in (True, False):
-            data = procedurals.solid(layer, host.channel, host.color, is_color, list(PROCEDURAL_LAYER['locator_matrix']), 2)
+            if layer.type.startswith('val.Waveforms_') and layer.type.endswith('.RJJ'):
+                # As the kit renders a Waveform (layers.py): a curve of the value beneath it, with its Invert, Reverse,
+                # Repeat and Triangle; read as a pattern of its own, those four read as not read, or dead.
+                data = procedurals.waveform_process(layer, host.channel)
+            else:
+                data = procedurals.solid(layer, host.channel, host.color, is_color, list(PROCEDURAL_LAYER['locator_matrix']), 2)
             out[is_color] = json.dumps(data, sort_keys=True, default=str) if data else None
         return out
 

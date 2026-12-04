@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: Modo's Python's math.dist against Python copies of candidate forms of CPython's vector_norm, to find
 the one curves.cpp must follow. Writes test-results/dist-parts.json."""
 import json

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: everything that happens between an edit and the draft's pictures of it, in order, with times.
 
 A scene (MOONRAY_PROBE_SCENE) with Draft on and MoonRay chosen. A mesh is moved, then the render camera, then the mesh

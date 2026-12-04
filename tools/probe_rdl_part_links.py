@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Import two mesh parts with one shader and different links; verify both capture paths."""
 import json, os, tempfile, traceback
 from pathlib import Path

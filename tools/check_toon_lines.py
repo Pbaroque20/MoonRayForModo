@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Toon display filter on the MoonRay Widget's model, outside Modo: each Output Mode, and each edge detector's ink, for
 gaps down the middle of its lines. check_toon_lines.py [runtime folder]. Writes test-results/toon-lines/."""
 import json

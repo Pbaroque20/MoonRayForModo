@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Fail-closed tests for fixed material-job image gates and frame-time estimates."""
 import copy,csv,tempfile,unittest,sys
 from pathlib import Path

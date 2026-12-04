@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The density inside a Modo Sprite's puff, worked out from Modo's own renders (tools/probe_cl_blob_field.py, experiments
 sprites and sprites2: one puff each, Radius 1, Density 1, Falloff 0, 0.1, 0.25, 0.5, 0.75 and 0.9, seen square on by an
 orthographic camera, 100 pixels a metre).

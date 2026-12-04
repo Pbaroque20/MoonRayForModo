@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: rest positions (ref_P) of a deformed mesh are its points before the deformer.
 
 A sphere is given a morph map that lifts every point by 0.5 and a morph influence at full strength, so that Modo

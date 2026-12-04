@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Summarize diagnostic frame ceilings without upgrading failed image gates."""
 import argparse,json,statistics,sys
 from pathlib import Path

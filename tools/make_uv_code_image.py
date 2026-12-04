@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A float picture whose colour is where in it a pixel is, for reading how a projection lays an image out: red is u (0 at
 the left edge, 1 at the right), green is v (0 at the bottom, 1 at the top), blue a constant 0.25 (none where the image
 is not shown at all). Written as an OpenEXR by the runtime's oiiotool.

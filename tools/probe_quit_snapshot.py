@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Does Modo quit cleanly after the kit reads the scene? PROBE_QUIT_STEP: 'snapshot' (host.snapshot), 'evaluated'
 (host.snapshot(evaluated_geometry=True)), 'changes' (the preview's scene listener made and closed). The exit code is
 the answer (1 clean, 3221225477 the crash in lxPython3's exit)."""

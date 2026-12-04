@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the options on the MoonRay page of Modo's Preferences are read, changed and put back.
 
 The options are kept with the preview window's own, which this machine's Modo shares, so every one is put back as it

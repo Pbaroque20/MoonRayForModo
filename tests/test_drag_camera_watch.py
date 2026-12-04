@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A camera navigated through a viewport is followed even where the drag's first step is looked at late (panel._camera_watch,
 _camera_moved). A report: under a heavy scene the preview said "Drag not followed" and went on not following drags until
 Follow drags was switched off and on; the viewport looking through the camera was looked for at the drag's first step,

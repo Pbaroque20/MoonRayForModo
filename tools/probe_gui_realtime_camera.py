@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: a scene in realtime with the camera moved, and a Render after, as an artist does: PROBE_SCENE (the Lamborghini
 unless named) opened, its popups answered (an unknown Octane item: Yes to All; ACES: No; each noted), the preview on
 PROBE_ENGINE (moonray: XPU2's realtime where XPU2 is chosen; or moonlightipr); RT on, and once its first picture is in, the

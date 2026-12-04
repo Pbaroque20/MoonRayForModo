@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Generate original MoonRay menu and mesh-property controls."""
 from pathlib import Path
 import xml.etree.ElementTree as ET

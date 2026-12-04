@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Backplate's HDRI (and any plain environment HDRI) shown as Modo shows it and turned the way Modo turns it, in every
 engine and in Modo's viewport.
 

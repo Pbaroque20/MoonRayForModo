@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Modo's File menu and the MoonRay menu, each shown on its own (attr.formPopover) and pictured
 whole. The File menu should be Modo's own, untouched by the kit; the MoonRay menu should hold Export as MoonRay Scene
 after Import MaterialX Material. The preview window's Options menu is listed too."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A runtime's programs (maketx.exe, oiiotool.exe) found where they are (native.tool): in the runtime given first, then
 the kit's own, each with the folder above it and its bin; and a plain word naming where it looked when none has it (a
 tester was told to reinstall while maketx stood in the runtime chosen)."""

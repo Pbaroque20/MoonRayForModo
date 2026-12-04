@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: shader_tree_revert.run() called from this probe on the scene as it is, each Modo command it gives written
 (and flushed) to MOONRAY_PROBE_OUT/trace.txt before it runs, to find the one a crash is in. Run after a conversion
 (tools/launch_cl_steps.py ... probe_cl_shader_tree_revert.py moonray.material.moveShaderTreeTextures

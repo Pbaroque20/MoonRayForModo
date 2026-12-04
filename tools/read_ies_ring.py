@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Brightness on a ring of tools/probe_cl_ies_lights.py's floor (camera 8 units up, a 5.76 unit square seen), around a
 centre point, every 15 degrees: angle 0 is +x, 90 is -z (up the picture), as seen from above.
 

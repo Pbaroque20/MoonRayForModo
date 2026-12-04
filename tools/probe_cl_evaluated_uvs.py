@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: Modo's evaluated surfaces (render cache) beside their meshes as read directly: vertex and face counts,
 UV features Modo gave, and whether the evaluated points are the mesh's points (same order, or same places). PROBE_SCENE
 the .lxo. Writes test-results/evaluated-uvs/report.json."""

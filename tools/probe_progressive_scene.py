@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Capture the user's artifact-reproduction scene in an isolated Modo profile."""
 from pathlib import Path
 import json,traceback

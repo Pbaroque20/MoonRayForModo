@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: how fast a realtime engine follows a moved item, and what MoonLightIPR's denoiser costs.
 
 A scene (MOONRAY_PROBE_SCENE) is followed with the engine in MOONRAY_PROBE_ENGINE (moonray_ls or moonlightipr), realtime

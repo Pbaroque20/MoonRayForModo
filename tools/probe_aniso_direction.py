@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: how Modo turns an Anisotropic Direction layer's value into the direction of a stretched highlight.
 
 A UV sphere with a strongly anisotropic material is lit by Modo's default light in a black world. A solid grey image

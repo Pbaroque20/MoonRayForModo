@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's Render and Render Animation have each image at its full size; realtime's are fitted to 1024. No Modo."""
 import pathlib
 import sys

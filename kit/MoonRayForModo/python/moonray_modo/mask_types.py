@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Normalize Modo polygon-tag mask names without widening unknown selections."""
 def tag_kind(value):
     if value is None: return ''

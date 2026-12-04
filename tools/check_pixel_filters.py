@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render one scene with each of MoonRay's pixel filters and say how soft each makes the picture.
 
 A comparison scene (two balls on a checkered floor, from tools/compare_moonlightipr.py) is rendered small with every

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: what Modo's physical sun delivers. A white card lit by the sun alone, over time of day, haze and the sun's own settings."""
 import json
 import math

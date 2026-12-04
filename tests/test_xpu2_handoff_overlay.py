@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """XPU2's handed-on tiles in the preview (buckets.py, render.py, viewer.py): where the GPU deferred samples to the CPU
 (orange, half seen through) and where its provisional samples wait to be rendered again in full (blue), each tile taken
 away once XPU2 no longer reports it. The drawing checks need the Modo-compatible PySide2 and are skipped without it."""

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: the channels of Modo's Tension Texture and their defaults. Writes test-results/tension/channels.json."""
 import json
 import pathlib

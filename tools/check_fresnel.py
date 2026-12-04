@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the ball scenes tools/probe_fresnel.py exported with MoonRay and compare what the ball shows with Modo's.
 
 The ball is in an even white sky, so its brightness from the middle to the edge is how much it

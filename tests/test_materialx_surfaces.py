@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """OpenPBR and glTF surfaces of a MaterialX file are read as the Standard Surface they come closest to."""
 import sys
 import tempfile

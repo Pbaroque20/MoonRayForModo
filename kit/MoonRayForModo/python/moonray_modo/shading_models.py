@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's shading models as MoonRay's specular lobes.
 
 Modo's material draws its highlight by one of four models. GTR and Principled are the shape of MoonRay's GGX lobe.

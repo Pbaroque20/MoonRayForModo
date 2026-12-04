@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run the texture fixture with a bounded lifetime and checked result."""
 import json
 from pathlib import Path

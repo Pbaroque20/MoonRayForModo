@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the same snapshots in MoonRay and MoonLightIPR and report how far apart they are.
 
 Usage: compare_moonlightipr.py <moonray-runtime> [scene ...]

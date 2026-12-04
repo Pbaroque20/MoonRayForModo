@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Cryptomatte from MoonRay Vector, MoonRay XPU and XPU2 compared, outside Modo: one small scene of the kit's (rdla.scene_text)
 with the Objects and Materials Cryptomatte ticked, rendered to an EXR by each, and the EXRs read back as Nuke's keyer and
 the kit's picker (cryptomatte_pick) read them: the layers' names, the manifests, every ID found and each ID's coverage.

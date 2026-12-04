@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: how Modo lays an image on a surface by the Triplanar projection (the user, 2026-12-03: "we also need
 to make sure triplanar projection works as well"). A ball of radius 0.5 at the origin, seen from +Z by a long lens (nearly
 straight on), luminous only (no lights, a black environment), its luminous colour the image tools/make_uv_code_image.py

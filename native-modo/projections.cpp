@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // coordinates.mesh_corners's locator projections for the plugin's Python, in one call: planar, cubic, cylindrical and
 // spherical UVs at every corner of every face, each face on its own (the seam of a wrapped face mended within it), then
 // moved by the layer's UV matrix, rotation and scale (coordinates.transform_uv). The same arithmetic in doubles in the

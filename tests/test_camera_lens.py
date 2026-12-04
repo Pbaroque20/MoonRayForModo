@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's cameras framed in Modo's viewport: the Modo lens worked out from each camera's MoonRay one."""
 import math
 import sys

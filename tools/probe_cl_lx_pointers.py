@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: an &item value made in Python, set from Python with an item of the main scene (SetObject), read back and
 released, under the debug heap: whether such references work at all."""
 import gc, json, traceback, lx

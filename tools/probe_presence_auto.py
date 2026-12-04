@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Automatic Presence Shadows greys Presence Shadows in the render settings and on a MoonRay light, and a
 light's own value is then not written; each comes back with the preference off. A greyed command refuses to run, which is what
 is read here. Realtime Sample % is set and read back by the command the preferences use.

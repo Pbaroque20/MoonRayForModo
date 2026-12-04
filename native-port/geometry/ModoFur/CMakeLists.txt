@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 moonray_dso_simple(ModoFurGeometry
     DEPENDENCIES
         Moonray::rendering_geom

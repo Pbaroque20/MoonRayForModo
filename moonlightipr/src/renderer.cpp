@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Raphael Tobar. MoonLightIPR is not affiliated with DreamWorks Animation; see moonlightipr/NOTICE.md.
 // Host side of MoonLightIPR: CUDA buffers, OptiX acceleration structures, pipeline and denoiser.
 #include "moonlightipr/moonlightipr.h"

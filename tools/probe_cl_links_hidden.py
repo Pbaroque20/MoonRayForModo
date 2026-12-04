@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: where Modo's heap broke in probe_cl_links_flow.py's hidden-polygon step, a note after each sub-step, and
 the selection kept by links.kept_selection. Written to test-results/links/hidden.json (fault log hidden-fault.txt)."""
 import faulthandler

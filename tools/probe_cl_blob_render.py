@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene with Blobs and Sprites (MOONRAY_PROBE_SCENE) read by the plugin and exported as RDLA, as Export
 as MoonRay Scene writes it, for MoonRay, XPU2 and MoonLightIPR to be run on outside Modo. At MOONRAY_PROBE_FRAMES (a
 comma list, default the scene's current frame) each frame is exported to <out>/<scene>.<frame>.rdla. Noted per frame in

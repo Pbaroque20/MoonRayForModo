@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the render camera converted into MoonRay camera items.
 
 The render camera is given a lens, a film offset, depth of field and a place. It is converted into a perspective and

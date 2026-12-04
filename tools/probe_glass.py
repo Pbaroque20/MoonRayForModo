@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a glass ball in a four-colour sky and no lights, under each of Modo's shading models.
 
 What the ball shows is the sky bent through it and mirrored on it, so how it differs from Modo's own render says

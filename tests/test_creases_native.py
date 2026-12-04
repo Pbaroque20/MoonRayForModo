@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Subdivision creases read by the geometry adapter (native-modo/subdivision_creases.cpp, host.creases_natively): the
 faces handed over flat, the weights given back made MoonRay's sharpness as the reading in Python makes them (a weight
 of 1 or more a sharpness of 10), and None (the reading in Python) where the adapter has no such reader."""

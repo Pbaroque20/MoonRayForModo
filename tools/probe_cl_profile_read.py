@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: where the time of reading a scene goes. Opens MOONRAY_PROBE_SCENE, reads it as the preview does
 (host.snapshot) twice under cProfile, and writes the slowest calls of each, the meshes' sizes and the scene's item
 counts to test-results/profile-read/ (report.json, first.txt, again.txt)."""

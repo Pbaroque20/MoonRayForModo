@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate owned CPU-resume leases with the real diagnostic GPU queue."""
 import argparse
 import gzip

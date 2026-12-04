@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Attribute native chunk size, disabled adapter and forced-fallback costs with exact images."""
 import argparse,datetime,json,os,re,statistics,subprocess,sys,time
 from pathlib import Path

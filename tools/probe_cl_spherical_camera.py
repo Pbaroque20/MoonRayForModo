@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene (PROBE_SCENE) with its render camera set to Spherical Map, read as a MoonRay render reads it, and
 the scene MoonRay is given written to PROBE_RDLA, with notes (the camera rendered through, notices) in PROBE_RDLA + '.json'."""
 import json

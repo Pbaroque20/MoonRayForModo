@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The tilt-shift camera (tools/port_tilt_shift.py): a MoonRay Source Override, in the kit, MoonRay, XPU2 and MoonLightIPR.
 No Modo."""
 import math

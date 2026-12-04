@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The crest's motion in the preview: it comes in part by part and settles, breathes while a render is on its way, and
 holds still otherwise."""
 import sys

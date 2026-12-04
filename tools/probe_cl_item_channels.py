@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the channels of new items of the types in PROBE_TYPES (comma separated; blob,sprite,particleSim by
 default), each with its type and default value, and the graphs (links) the type has. Writes
 test-results/item-channels/report.json."""

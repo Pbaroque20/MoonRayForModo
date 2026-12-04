@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What Modo hides is left out of a render: an item's eye and its Render setting, and the kinds of ray a surface is
 hidden from, as MoonLightIPR is told them."""
 import sys

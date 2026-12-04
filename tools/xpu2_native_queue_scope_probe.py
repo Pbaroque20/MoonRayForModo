@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native material queue-family isolation and bounded-help image checks."""
 import argparse,json,os,re,statistics,subprocess,sys,time
 from pathlib import Path

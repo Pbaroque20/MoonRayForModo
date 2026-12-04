@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Each thread's native stack of a running process, as module+offset, without attaching a debugger (gdb kills Modo:
 memory modo-crash-debugging). Each thread is suspended a moment, its registers read, and its stack memory scanned for
 addresses inside loaded modules (likely return addresses; a scan, not an unwind, so some are stale). Run with a 64-bit

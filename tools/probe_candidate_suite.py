@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run regression tests in a disposable Modo 16.1v9 profile, then quit that instance."""
 import io,json,os,sys,traceback,unittest
 from pathlib import Path

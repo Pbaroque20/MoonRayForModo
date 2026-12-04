@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: the mask reference scene (tools/make_mask_reference.py, run in the user's Modo) exported as the
 plugin writes it (test-results/mask-reference/masks.rdla), with its notices, for tools/check_mask_reference.py."""
 import json

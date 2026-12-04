@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: what Modo's own renderer makes of a Blob. A mesh of 27 points in a loose grid as the particle source,
 linked to a Blob item (radius 0.45), a Sprite beside it on a second cloud, a camera and a light; rendered with Modo's
 renderer (render.animation, one frame) to test-results/blob-scene/modo.exr, and the scene saved as blob_test.lxo for

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Portable native material graphs, dependencies and original texture assets."""
 import copy,hashlib,json,os,shutil,tempfile,uuid
 from pathlib import Path

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """One acknowledged command at a time in an event-backed Windows mapping."""
 import ctypes,mmap,os,struct,uuid
 from ctypes import wintypes

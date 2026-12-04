@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: a MoonRay disk light under an unevenly scaled parent, and one the scale tool scaled unevenly, say they stay
 round. A disk with an even scale says nothing. Writes test-results/cl-round-light/report.json."""
 import json

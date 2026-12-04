@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's first preview after an install waits while OptiX compiles its kernel (asked 2026-11-24: "1 minute
 waiting is a long time for a user"). Three things make it shorter:
 

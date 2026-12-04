@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's displaced meshes split by their distance from the camera (moonlightipr_scene.distance_split, the
 session's splitByDistance) against split evenly, as before: an 800 m sea of 100 x 100 quads with the Ocean node's
 cascades, seen from 3 m up looking out to sea, within the same 400,000 triangles. The reference is the same sea split by

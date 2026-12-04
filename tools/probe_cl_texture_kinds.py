@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: every texture layer type Modo 16.1 has (the item types under textureLayer), and for each the
 channels a new layer of it carries with their defaults, for translating Modo's procedural textures to MoonRay.
 Writes test-results/cl-export/prep/texture_kinds.json."""

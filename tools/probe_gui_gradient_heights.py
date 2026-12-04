@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Gradient on Bump Height, Displacement Height and Clip Distance against Modo's own render, in scenes that give
 each something to read. A plane facing the camera glows by the Gradient alone (luminous colour, a ramp keyed -100, 0 and
 100 to the same values, whose curve is kept). For the heights a Constant on Bump or Displacement is made first and the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Raphael Tobar. MoonLightIPR is not affiliated with DreamWorks Animation; see moonlightipr/NOTICE.md.
 // MoonLightIPR preview session: a long-lived process the plugin feeds packed scenes.
 // Usage: moonlightipr_session <kernel.ptx>

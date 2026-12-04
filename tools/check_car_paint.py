@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Car paint as a DwaMetalMaterial, built up a layer at a time under a studio HDRI, on the MoonRay Widget's model, in MoonRay
 outside Modo. check_car_paint.py [case ...] writes test-results/car-paint/<case>.png."""
 import os

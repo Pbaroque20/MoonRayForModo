@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: every channel of Enhance: Modo's Process textures and of Modo's other val.* textures (Gabor and
 Poisson noise, Curvature, Surface Probe, Wireframe), with its type and value on a new layer, for writing them as MoonRay
 shaders. Writes test-results/cl-export/prep/process_channels.json."""

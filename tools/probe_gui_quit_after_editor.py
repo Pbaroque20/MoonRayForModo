@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """One DWA material, its graph editor opened and closed (or never opened, PROBE_NO_EDITOR=1), then quit: the exit code
 tells whether quitting crashes (1 is a clean exit). With b91bd8c0 it crashed, 0xC0000005, whenever the test Modo was
 in the background: node_editor._modo_window looked through Modo's windows for a parent (QApplication.topLevelWidgets)."""

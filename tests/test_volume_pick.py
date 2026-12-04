@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Select Volume Here: a VDB volume is found where its grid is thick under the point, not anywhere in its box, through
 the viewport's coarse copy of the grid, placed as its item is. No Modo."""
 import pathlib

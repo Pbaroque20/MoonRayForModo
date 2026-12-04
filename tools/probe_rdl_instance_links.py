@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 # Explicit recovery-mode coverage: these intentionally invalid source assignments do not test source visibility.
 """Import two instancers sharing a prototype and shader with different links."""
 import json, os, tempfile, traceback

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: what is left out of a scene is said in Notices, and a group mask set to Normal Multiply stops nothing.
 Makes a cube under a group mask with that blend, a material of a kind the plugin does not read, and a Principled material with
 sheen; reads it as the preview does, and packs it for MoonLightIPR. Writes test-results/cl-left-out/report.json."""

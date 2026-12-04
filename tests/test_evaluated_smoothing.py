@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Evaluated geometry smoothed by its material's Smoothing Angle, as Modo renders it: Modo's render cache hands over a
 surface's faces' own normals (the geometry soak's Smoothing Angle cells drew 10 and 90 degrees alike, flat); where the
 normals are only those, they give way to the material's angle (geometry.prepare). Normals of any other kind are kept.

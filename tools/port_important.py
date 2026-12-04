@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Let a render take the tiles with the most in them first.
 
 MoonRay renders each pass's tiles in one fixed order (a spiral, say), whatever is in them. Asked to, the first coarse

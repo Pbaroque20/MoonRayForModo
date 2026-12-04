@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Scoped channel compositing for pass-through texture groups.
 
 The blend callback can produce either map references or numeric fixture values.

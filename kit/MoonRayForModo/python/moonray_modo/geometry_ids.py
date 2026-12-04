@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Reorder supplied simulation samples by explicit point or strand identity."""
 import copy
 

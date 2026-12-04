@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: Modo's render cache read the old way (made, then updated forced: two evaluations) and the new way
 (made, updated only for another time: one), on MOONRAY_PROBE_SCENE as opened, after one mesh's points are moved, and at
 another moment: the same surfaces, places and geometry both ways, and how long each took. Writes

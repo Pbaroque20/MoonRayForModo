@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI check of the 2026-11-04 tester fixes in a test Modo, no dialog left open: the Preview Preferences' realtime
 switch, the preference commands, the MoonRay Widget's samples and Scale, the graph editor's black group rows, and Load
 VDB File on a dwVdbVolume (a dwVdbGeometry made, linked, its file set). Writes test-results/tester-fixes-1104/report.json."""

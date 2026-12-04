@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: Modo's Variation Texture by Item: two cubes wearing one material whose luminous colour is a Variation
 Texture (source Item), captured as the kit hands it on: whether the layer is read, and each cube's random number (the
 weight its points carry); and a source the kit does not follow yet (Mesh Part), named in a notice. Writes

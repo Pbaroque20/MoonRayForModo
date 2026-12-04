@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's Texture Manager window (moonlightipr_textures): each image of the scene, its size, and how large
 MoonLightIPR's realtime preview is given it, one texture or many selected rows at once, with what the choices take of the
 graphics card."""

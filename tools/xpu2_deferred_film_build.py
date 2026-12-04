@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build an opt-in terminal-radiance continuation in a copied native XPU runtime."""
 import argparse,json,os,shlex,shutil,subprocess,sys
 from pathlib import Path

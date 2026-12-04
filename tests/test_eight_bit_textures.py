@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's own way with 8-bit images (the Source Override native.eight_bit_textures): an 8-bit sRGB image kept 8-bit
 (maketx -d uint8, no colour conversion, '.srgb8' in its name) and its Image Map's gamma on, so MoonRay (and XPU2)
 linearize it as they read it; everything else made 32-bit float and linearized beforehand, its gamma off, as before.

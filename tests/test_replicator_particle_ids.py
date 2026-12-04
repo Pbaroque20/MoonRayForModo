@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Replicator copies over particles named by their particles' IDs (evaluated.assign_particle_ids, copy_key): Modo's
 render cache numbers a replicator's copies by their place among the particles, which changes as particles are born and
 die, so motion blur paired a copy at the shutter's ends with another particle (long wrong streaks). Named by particle

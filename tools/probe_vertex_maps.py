@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a mesh's weight and colour vertex maps as the plugin reads them for MoonRay.
 
 A cube gets a weight map with a value for each point, an RGB map with values for its points and, on one face, values

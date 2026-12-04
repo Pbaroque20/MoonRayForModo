@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Linear RGB working primaries at renderer-facing color boundaries.
 
 Modo texture/channel graphs retain their authored Rec.709 math. Their color

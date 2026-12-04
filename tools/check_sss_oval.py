@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The dark oval at the base of the teapot's spout in SSS_moonlight.lxo, which MoonLightIPR draws and MoonRay does not: the scene read by
 probe_cl_snapshot_scene.py, its material changed one thing at a time. check_sss_oval.py [case ...] writes
 test-results/sss-teapot/cases/<case>-<renderer>.png, and -spout.png, the spout enlarged."""

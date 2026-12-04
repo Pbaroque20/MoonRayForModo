@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: how the graph editor feels to marquee. A DwaBaseMaterial graph, its node selected so its long property list is
 showing; then mouse events sent to the canvas, each timed: the press on empty canvas, the moves across the node, the release; and a
 click on a node. Says at how many pixels of drag the marquee first shows. Writes test-results/graph-marquee/report.json."""

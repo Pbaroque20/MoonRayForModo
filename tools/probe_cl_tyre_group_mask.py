@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the tester's Group Mask set-up rebuilt on the car's own tyre. Opens the Hyundai (MOONRAY_PROBE_SCENE),
 keeps one tyre (the first mesh named Reifen*) and deletes the other meshes, and in the tread's material group
 (Reifen_Laufflaeche) adds a group on top holding a purple Material, masked by the 'tire dirt mask' image on the UV map

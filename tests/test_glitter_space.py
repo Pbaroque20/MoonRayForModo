@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Glitter starts in MoonRay's own reference space, with each mesh's rest positions sent for it (reference_points); a
 space that was set is kept."""
 import sys

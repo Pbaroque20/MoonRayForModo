@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's switch nodes: their 64 inputs numbered as MoonRay declares them (input0 to input63, displacement0 to
 displacement63), and the switch displacement in the node editor. No Modo or renderer launch."""
 import sys

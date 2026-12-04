@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: the preview window's buffer list, as it shows, with MoonLightIPR the engine and then MoonRay: the rows not
 hidden, in order. Writes test-results/buffer-order/report.json and a picture of the list open."""
 import json

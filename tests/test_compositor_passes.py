@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render passes in the compositor: the Sum node, a graph built from passes or light groups that gives back the beauty,
 the outputs it asks the scene for, and the light-group labels a scene's lights carry."""
 import sys

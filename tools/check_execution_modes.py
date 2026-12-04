@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred small renders for Auto, Vector, Scalar; does not launch Modo."""
 import argparse,subprocess,sys,time
 from pathlib import Path

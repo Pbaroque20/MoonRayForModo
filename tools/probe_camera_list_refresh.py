@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the preview window's camera list after Convert to MoonRay Camera.
 
 The preview is opened and its camera list noted; the render camera is converted to a MoonRay perspective camera, and

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build the native geometry adapter (MoonRayGeometry.lx) using the user-supplied Modo SDK.
 
 The PView preview adapter this once also built is gone: Modo cannot host an external

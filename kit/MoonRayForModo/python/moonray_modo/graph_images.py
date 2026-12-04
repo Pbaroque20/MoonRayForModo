@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Images on a native material's inputs, kept in its node graph.
 
 The material's properties form and the graph editor both work on the one graph the material

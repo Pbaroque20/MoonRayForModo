@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Modo scene written as MoonRay reads it, to render with moonray.exe or on a farm (export), as Convert LXO to RDL
 and the kit's bin/lxo2rdl.exe write scenes through scripts/export_moonray.py in Modo's command-line engine. Up to 0.5.5
 Export as MoonRay Scene wrote the open scene with it on Modo's own thread; Convert LXO to RDL took its place.

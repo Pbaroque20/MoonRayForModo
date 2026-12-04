@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred 0.3.7 checks. Not executed during implementation."""
 import copy, json, math, shutil, sys, tempfile, unittest
 from pathlib import Path

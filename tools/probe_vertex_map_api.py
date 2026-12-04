@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated test: what Modo's mesh map interface offers for reading weight and colour vertex maps, continuous and
 discontinuous. A cube is given a weight map with point values, and an RGB map with one polygon's corners set apart."""
 import json

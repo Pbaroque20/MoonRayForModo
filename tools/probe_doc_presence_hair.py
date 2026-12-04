@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test, for the docs: the Render item's Bounces and Noise and Filtering sections, with Sample Hair Lobes
 Separately, Presence Quality and Cryptomatte Multi-Presence.
 

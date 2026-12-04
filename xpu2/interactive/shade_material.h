@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Private XPU2 shading library, shared CPU/CUDA: the hit's shading state from a
 // mesh's attributes, and the materials (MoonRay's material DSOs' shade()
 // functions over the BsdfBuilder). Derived from MoonRay Apache-2.0

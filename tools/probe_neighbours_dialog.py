@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Exercise the real Subsurface Neighbours command in an isolated Modo 16.1v9 profile.
 Creates disposable items; verifies accept, reopen, cancel, clear and multi-material application.
 Writes JSON and a dialog screenshot; never renders or saves a scene.

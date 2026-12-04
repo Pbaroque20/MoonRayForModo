@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Glass in alpha: what the camera sees through glass alone to the sky is see-through in the alpha.
 
 MoonRay's alpha counts a surface the camera ray hits as opaque whatever the surface lets through: a glass ball against

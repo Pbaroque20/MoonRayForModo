@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: MoonLightIPR's motion vectors gathered with every other AOV where something moves (panel._capture_preview). A
 cube keyed to slide 2 units across 10 frames, seen at frame 5, motion blur off; a MoonLightIPR Render of 64 samples.
 Then: whether the scene was read with the shutter's ends, Motion vectors chosen (it must come at once, no render begun

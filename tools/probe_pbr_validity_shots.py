@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: pictures of PBR validity for the README. dragon_test.lxo opened with Diagnostics > PBR validity output on (the
 test profile's own settings), rendered in the preview window by XPU2 and by MoonRay XPU; the window grabbed with the
 PBR validity picture and with the beauty. Writes test-results/pbr-validity-shots/. The settings are put back after."""

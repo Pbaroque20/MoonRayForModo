@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's iridescence, as MoonLightIPR draws it: the colour DwaBaseMaterial's iridescence tints its specular or clear
 coat reflection with, worked out here as a table the GPU reads by angle.
 

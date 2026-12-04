@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the tread's own Shader Tree rows in the tyre Group Mask scene (tools/probe_cl_tyre_group_mask.py),
 top first: each material's colour, amounts and effect, each image layer's effect, blend and opacity, and the Purple
 Group's. Written to test-results/tyre-group-mask/tread.json."""

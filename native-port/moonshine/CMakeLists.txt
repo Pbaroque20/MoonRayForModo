@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 # Build the real Moonshine DwaBase shader with the same native AVX1 ABI.
 project(Moonshine LANGUAGES CXX ISPC)
 set(PACKAGE_NAME moonshine)

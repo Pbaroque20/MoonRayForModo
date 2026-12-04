@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: what an exported Cryptomatte holds (a reporter: the material Cryptomatte, as saved, does not work in
 Photoshop). Opens test-results/layer-mask/layer_mask.lxo, gives the scene Cryptomatte outputs for objects and
 materials as the preview window's buffer list does, renders once in MoonRay (vector), then saves each Cryptomatte with

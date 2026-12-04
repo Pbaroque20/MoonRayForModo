@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Ramps found among a shader's attributes, and transforms taken apart and put together."""
 import json,sys,unittest
 from pathlib import Path

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Hair grown by the runtime's own program, where the runtime has it.
 
 hair.py grows hair a strand at a time in Python, which for a head of thirty thousand strands is some seconds each time

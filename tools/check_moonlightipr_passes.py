@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's light passes gathered beside the beauty from the start: check_moonlightipr_session.py's scene rendered,
 then Diffuse, Glossy, Emission, Background and Beauty chosen, each of which must come at once as another picture, with
 no render begun again. The four passes must add up to the beauty. Then the beauty's speed (every AOV gathered with it)

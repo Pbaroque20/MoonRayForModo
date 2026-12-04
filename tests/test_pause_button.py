@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Render button reads Pause, not Stop, while XPU2 renders the preview under Safe Denoising: a stop then saves the
 render where it stands, and Continue takes it up from there. MoonRay's own renders, MoonLightIPR's, realtime, a draft,
 a render to files, and Safe Denoising off keep Render, Stop and Continue. The button keeps one width whatever it says.

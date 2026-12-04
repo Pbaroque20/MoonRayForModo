@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Weight Map Texture layer against Modo's own render. A thin slab facing the camera whose weight runs from 0 to 1
 across it, glowing by the layer alone, with default and with bent Low, High, Bias and Gain; Modo renders each, and the
 scene as the plugin hands it to MoonRay is kept for rendering outside Modo. Writes test-results/weight-layer/<case>.pickle,

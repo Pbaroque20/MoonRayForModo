@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the compile button and the shaders' state look again without the form being left. The XPU2 form open, the
 press's state is set with no compile started, and the screen is taken before, during and after, with the mouse left alone.
 Writes test-results/compile-button/report.json and its pictures."""

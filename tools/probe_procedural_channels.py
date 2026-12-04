@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Discover the settings of Modo's cellular, wood, weave and ripples layers: every channel and what it starts at."""
 import json
 import pathlib

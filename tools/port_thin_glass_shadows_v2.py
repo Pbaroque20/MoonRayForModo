@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Thin glass shadows, second form: the values as the material renders them, and a layered material's sides.
 
 The first form (tools/port_thin_glass_shadows.py) read thin_geometry, transmission, its colour and metallic as set on

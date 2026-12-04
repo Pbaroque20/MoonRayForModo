@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene for a mesh light hidden from the camera but seen in reflections (Object controls' MoonRay
 camera appearance). A mirror floor, a grey ball, and two square panels above facing down and toward the camera, each
 made an emitter in Object controls: the left one 'Hidden; keep illumination', the right one 'Show emitter'. Modo's

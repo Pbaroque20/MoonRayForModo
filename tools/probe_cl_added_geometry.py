@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: reading Modo's evaluated meshes (MOONRAY_PROBE_SCENE) before and after a mesh is added and
 moved with the Transform tool held open, as an artist does while MoonLightIPR renders: each reading's time and the
 pieces the adapter left out. Writes test-results/cl-export/prep/added_geometry.json."""

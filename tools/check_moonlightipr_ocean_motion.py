@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR rendering an Ocean Plane read in Modo, still and with motion blur: each reading pickled by
 tools/probe_cl_ocean_plane_height.py (still_<height>.pickle, motion_<height>.pickle in FOLDER), or made here without
 Modo (--made: the plane at HEIGHT, read still and with the shutter's ends, the camera moving CAMERA_MOVE metres along X

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Enhance: Modo's Tiles as Modo lays them (Modo's own pictures on a wall, tools/probe_cl_rjj_reference.py, 2026-12-01):
 X Repeats and Y Repeats tiles to the locator's unit across and up (24 and 12 by default; the kit's were 5-10x too
 coarse without), and each tile's own value (Distrib) only with Regions on."""

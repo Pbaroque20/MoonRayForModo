@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // XPU2's preview session for MoonRay for Modo: the kit's persistent preview protocol v1
 // (native-port/persistent_session.inc) rendered by the asynchronous renderer. No Modo API.
 //

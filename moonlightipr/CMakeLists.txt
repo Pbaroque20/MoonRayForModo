@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 cmake_minimum_required(VERSION 3.23)
 project(MoonLightIPR LANGUAGES CXX)
 if(NOT WIN32 OR NOT MINGW)

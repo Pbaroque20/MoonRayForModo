@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Modo's resolution gate in the viewport, looking through Modo's cameras and MoonRay's.
 
 The viewport is pictured looking through: Modo's render camera, a second Modo camera, a MoonRay perspective camera,

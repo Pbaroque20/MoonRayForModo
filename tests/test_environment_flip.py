@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """An environment image flipped left to right (Horizontal Wrap -1, nothing else) is sent whole, mirrored, rather than
 baked small with the layered environments. No Modo."""
 import pathlib

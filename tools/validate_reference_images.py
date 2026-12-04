@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Opt-in linear RGB reference comparison. Without --run only writes a plan."""
 import argparse,array,json,math,os,platform,subprocess,sys
 from pathlib import Path

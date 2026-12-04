@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Curves by the geometry adapter (native-modo/curves.cpp): a batch's radii and UVs (extra_geometry.batches) and
 MoonLightIPR's segments of a curve geometry (moonlightipr_curves.payload), against the Python that worked them out
 before: lines, Beziers and B-splines, strands too short, radii by point, by strand and one, UVs by strand and by point,

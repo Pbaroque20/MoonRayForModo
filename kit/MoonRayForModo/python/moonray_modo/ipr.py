@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Preview-only quality limits; never mutate scene-owned/final settings."""
 from . import options
 

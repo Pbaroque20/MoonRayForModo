@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred value-color checks; no Modo or Qt required."""
 import sys,unittest
 from pathlib import Path

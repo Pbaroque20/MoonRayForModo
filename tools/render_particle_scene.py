@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render an RDLA exported by tools/probe_cl_blob_render.py with MoonRay (moonray.exe of a runtime), and write a PNG of
 its beauty beside Modo's for a look, with the mean difference of their alpha and colour where both are given.
 

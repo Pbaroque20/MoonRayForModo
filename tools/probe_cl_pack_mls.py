@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: open scenes and pack each as MoonLightIPR is given it (<name>.mls beside it), for
 tools/render_snapshot_moonlightipr.py. MOONRAY_PROBE_SCENES: scene files separated by ;. MOONRAY_PROBE_SIZE: width,height
 (default 640,180). Writes pack-report.json beside the first scene."""

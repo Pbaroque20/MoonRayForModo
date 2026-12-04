@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The alpha of each kind of see-through material against the sky, in MoonRay's scalar, vector and XPU modes.
 
 Balls in a row against a visible environment: solid paint, DwaBase glass (transmission 1), DwaBase thin-walled glass,

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A final EXR's channels and parts, and glitter's rest positions: what the scene writer writes. No Modo."""
 import sys
 import types

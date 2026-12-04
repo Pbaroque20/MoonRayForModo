@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Hair grown from guide curves.
 
 A few curves drawn on a mesh stand for a head of hair: each is a guide, and many strands are grown

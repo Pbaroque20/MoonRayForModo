@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: do Qt widgets and the plugin's popups pile up as items are selected?
 
 Selecting an item has Modo build its Properties panel again; a mesh's has the plugin's MoonRay settings in it, a

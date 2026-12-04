@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native render checks for a batched Lambert result with a resident CPU stack."""
 import argparse,hashlib,json,struct,subprocess,sys
 from pathlib import Path

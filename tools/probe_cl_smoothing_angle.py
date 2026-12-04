@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: a low sphere's material Smoothing Angle at 10 and at 90 degrees, read by the kit plainly and with
 Modo's evaluated geometry, keyed over two frames as the soak keys it and set outright: do the mesh's normals follow?
 Writes test-results/cl-export/smoothing_angle.json."""

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: PROBE_SCENE read with the shutter's ends, as MoonLightIPR's preview reads it for its motion vectors
 (animation.capture_frame with motion, render and realtime readings), reporting what the replicated meshes hold (their
 instances and instance identities) and any error. Writes PROBE_OUT/report.json (test-results/replicator/motion)."""

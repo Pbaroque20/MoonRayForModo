@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Blob and Sprite items, made from their particles for MoonRay, XPU2 and MoonLightIPR.
 
 A Blob or a Sprite has a Particle Source (volume.particle): a mesh's points, a particle simulation, a Surface Generator,

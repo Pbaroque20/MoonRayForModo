@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a material's graph output changes from DwaBaseMaterial to DwaMetalMaterial as the graph editor writes it. Does
 Modo's form follow? For an assigned material and for an Add Layer one: which packages it holds, whether the commands of each
 shader's form are enabled, and a picture of the window before and after. Writes test-results/output-form/."""

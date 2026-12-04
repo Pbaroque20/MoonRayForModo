@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a second Blob and Sprite scene, with more particles and an animation, rendered by Modo's renderer for
 comparison with the kit's (tools/probe_cl_blob_render.py, tools/render_particle_scene.py).
   Swarm: 3,000 points along a wound ring, a Blob over them (Radius 0.12, Level 0.5, Size Random 30 %); the points' mesh

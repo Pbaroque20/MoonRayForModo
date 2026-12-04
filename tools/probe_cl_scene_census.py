@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: what a scene holds, before any render. PROBE_SCENE the .lxo. For each mesh: points, polygons, its
 subdivision, and its vertex maps by kind; every Shader Tree layer under the render item (type, name, effect, enable,
 and an image layer's clips with all their channels, a UDIM tile's number among them); each material's displacement

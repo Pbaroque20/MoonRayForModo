@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a dw PerspectiveCamera selected, which Properties tab Modo puts in front, what the filter commands
 of its forms answer, and whether the channels the Modo camera's lens gives it are greyed in its dw tab (and not with the
 switch off). Writes test-results/camera-tab/report.json and pictures of Modo's window."""

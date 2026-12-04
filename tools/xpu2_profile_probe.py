@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A/B native timing probe with quiet logging and explicit shader-audit controls."""
 import argparse,hashlib,json,struct,subprocess,sys,time
 from pathlib import Path

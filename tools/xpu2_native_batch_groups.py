@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Exercise group admission, copied inputs, cancellation and GPU retirement."""
 import argparse,gzip,json,os,subprocess,sys
 from pathlib import Path

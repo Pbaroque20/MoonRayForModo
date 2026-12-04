@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Smooth Positions (render item dispSmooth, on by default): a displaced polygon cage is cut onto Phong
 tessellation's surface at a shape factor of a half, as Modo's render cache gave it for a 16-sided cylinder
 (tools/probe_cl_smooth_positions.py: 0.99907 of the radius mid-side, 0.98086 flat). The kit hands every engine the cage

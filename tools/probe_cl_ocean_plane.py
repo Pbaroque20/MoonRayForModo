@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the Ocean Plane in Modo. A new scene, an Ocean Plane added as the MoonRay menu adds it (moonray.entity.add
 OceanPlaneGeometry), the render camera 4 m above the water looking out to sea a little down, a low sun. The scene is read
 as the preview reads it (host.snapshot) and its plane's mesh and sea reported, then saved

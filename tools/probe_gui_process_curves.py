@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Process texture's Bias and Gain as whole curves: a slab whose glow runs from 0 to 1 across it (a weight map
 through a Vertex Map Texture on luminous colour), under a Process layer, rendered by Modo for each case; the
 picture's middle row is the curve. Cases: Bias and Gain at 0.2, 0.3, 0.7, 0.8 alone, and two together; and an orange ramp

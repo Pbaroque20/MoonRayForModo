@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: double-clicking an image node's preview in the graph editor opens the picture chooser (the user,
 2026-12-03: "double-clicking on an image preview in a node opens the file explorer to select a picture"). A material with
 an ImageMap node; the press, release, double-click and release sent to the canvas over the preview square, then over the

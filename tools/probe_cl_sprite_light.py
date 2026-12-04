@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: how bright Modo draws a Sprite's fog, lit by the sun alone (no environment light, Global Illumination
 off), for setting the kit's Sprite fog against MoonRay's (particles.SPRITE_BRIGHTNESS). Scenes (MOONRAY_PROBE_ONLY):
   puff   - one puff (Radius 1, Falloff 0.5, Density 1, Scattering 1), orthographic front view, 100 pixels a metre

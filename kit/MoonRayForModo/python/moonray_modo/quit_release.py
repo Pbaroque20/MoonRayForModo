@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What the kit has given Modo to hold for good, let go of while Python still stands, as Modo quits.
 
 Modo keeps a listener of the kit's until it is removed, and Modo quits by finalizing Python first and letting go of

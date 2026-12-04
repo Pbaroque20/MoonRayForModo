@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 import argparse,csv,json,statistics
 from pathlib import Path
 NAMES={0:'native_window_prepare',3:'native_cpu_lobes',4:'native_resume',10:'native_condition_wait',11:'host_dispatch_inclusive',12:'worker_pack',13:'host_enqueue_calls',14:'worker_retire',15:'worker_empty_wait',16:'completion_observed',20:'clock_calibration',21:'gpu_upload_interval',22:'gpu_kernel_interval',23:'gpu_download_interval',25:'clock_calibration_end'}

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Enhance: Modo Geometric Star (modo_patterns.h, pattern 213) as Modo draws it: nested stars round the origin, a tip
 pointing down, each rising inward over Smooth (round 39, 2026-12-01: Modo's pictures on an 8 m wall at several Radius,
 Points, Length and Smooth, Region Seed 0). Checked here through the C++ code itself where the toolchain is present:

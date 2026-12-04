@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Shader Tree Add Layer entries: the MoonShine material override, and MoonRay's own materials."""
 import os
 import sys

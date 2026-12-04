@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare native persistent reference, fresh GPU shading and cancelled/reloaded owned GPU paths."""
 import argparse,json,subprocess,sys,time
 from pathlib import Path

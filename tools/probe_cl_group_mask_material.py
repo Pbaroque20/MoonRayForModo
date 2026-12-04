@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene for the Group Mask report (a tester's tyre: a material group whose Group Mask image has soft
 edges showed a white border in MoonRay where Modo blends into the material underneath). Three cubes on a floor, each
 with its own material: a black Material, and above it a group holding a purple Material, the group masked by a

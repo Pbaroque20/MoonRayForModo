@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: how quickly a DwaBaseMaterial's two lists come up.
 
 The graph editor's property table: the material node selected, the time the table takes to fill, and how many rows have

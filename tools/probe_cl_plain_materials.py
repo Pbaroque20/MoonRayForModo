@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a test scene of plain Modo materials (no texture layers) for Shader Tree -> MoonShine
 (shader_tree_scene), which makes each a DwaBaseMaterial graph with its settings. A row of spheres, one material each:
   Diffuse    a coloured diffuse with diffuse roughness;

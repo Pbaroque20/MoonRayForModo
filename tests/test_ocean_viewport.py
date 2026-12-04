@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Ocean Plane's waves in Modo's viewport (ocean_viewport.py, native-modo/ocean_viewport.cpp, modo_ocean.dll's
 modo_ocean_preview): the long waves are the renders' own, the points stand where the sea puts the surface, they are
 sparse and bounded, and they stay put as the eye moves. No Modo; the built libraries (tools/build_ocean.py,

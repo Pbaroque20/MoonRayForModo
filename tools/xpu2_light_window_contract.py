@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run allocation and concurrent-claim contracts for native light descriptors."""
 import argparse,json,os,subprocess,sys
 from pathlib import Path

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test of a report: a render through a dwPerspectiveCamera comes out black. A new scene with a cube at the origin and a
 sun; each way of having the camera rendered through on XPU2, MoonRay XPU and MoonLightIPR; how bright each picture is.
 Writes test-results/camera-black/."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Mesh lights in every engine (2026-11-05): checked against Modo's own renders (tools/probe_cl_mesh_light_modo.py) and
 the preview window's engines (tools/probe_mesh_light_all_engines.py).
 

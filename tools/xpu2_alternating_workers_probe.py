@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare actual AVX8/CUDA Lambert workers under three ownership policies."""
 import argparse
 import json
