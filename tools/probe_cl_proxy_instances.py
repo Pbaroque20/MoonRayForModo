@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: the two-proxy scene (proxy2-test.lxo) as the kit reads it: each render cache surface (item, ids, instanced,
 place) and each mesh of the snapshot with every placement, written to test-results/references/instances.json."""
 import json, traceback

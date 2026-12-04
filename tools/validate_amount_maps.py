@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render scalar material maps on CPU, including alpha holes and AVX parity."""
 import json
 import os

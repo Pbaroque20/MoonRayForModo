@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a GPU failure in the preview's MoonRay session is rendered again on the CPU.
 
 A sphere is rendered in the preview with MoonRay in Auto (the GPU first). Part way, the session's GPU error is marked

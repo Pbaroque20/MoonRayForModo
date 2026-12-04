@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Picking from a Cryptomatte buffer in the preview: the matte under a pixel, its name and what it is of, and the
 picture of the mattes picked.
 

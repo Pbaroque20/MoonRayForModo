@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render Settings > Camera Background (Black, Solid color, Image) overrides MoonRay's EnvLight items as it does Modo's
 environments: the camera no longer sees them, they still light the scene, in MoonRay XPU and XPU2 (the scene's EnvLight
 visible_in_camera) and MoonLightIPR (its background part)."""

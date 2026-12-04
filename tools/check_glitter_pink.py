@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Glitter turned on and off again in one live session on a mesh read without rest positions: does the material go pink, and does the
 pink stay? In MoonRay, MoonRay XPU and XPU2, outside Modo with the built kit, on make_car_paint_scene.py's scene. Off is tried both
 as the form writes it (the setting removed) and as the graph editor does (false). check_glitter_pink.py [vectorized|xpu|xpu2 ...]

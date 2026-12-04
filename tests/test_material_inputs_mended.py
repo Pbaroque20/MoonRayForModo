@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Materials made of others that MoonRay would crash on, mended before the scene is written, each change a notice."""
 import sys
 import unittest

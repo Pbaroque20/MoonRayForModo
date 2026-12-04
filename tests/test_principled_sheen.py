@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Principled sheen as DwaBaseMaterial's fuzz: none without sheen; with it, fuzz scaled as fitted against
 Modo's renders, white untinted and tinted towards the base colour's hue (no channel past 1), also through a stack."""
 import pathlib

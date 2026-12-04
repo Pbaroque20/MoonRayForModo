@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """moonray.light.convert: the selected Modo area lights made into MoonRay RectLight items in their place, lighting the
 scene as they did (moonray_modo/light_convert.py). Offered on the Item List's right-click menu of an area light and in
 the MoonRay menu."""

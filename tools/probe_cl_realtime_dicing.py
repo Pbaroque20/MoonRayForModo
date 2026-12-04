@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: how finely MoonRay dices a scene's displaced meshes in a final render and in a realtime preview (fine
 and coarse cuts, moonlightipr_detail): each mesh's adaptive_error as rdla writes it. PROBE_SCENE the .lxo (the ocean
 demo by default). Writes test-results/realtime-dicing/report.json."""

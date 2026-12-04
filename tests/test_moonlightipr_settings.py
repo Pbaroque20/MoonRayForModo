@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What of the scene's render settings and of a material's kind reaches MoonLightIPR; run outside Modo, no GPU needed."""
 import struct
 import sys

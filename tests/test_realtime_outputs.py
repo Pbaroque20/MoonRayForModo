@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's realtime preview renders the beauty and the buffer looked at, not every buffer: each was rendered, and
 each edit renamed their files, so that a move of the camera was never the camera's alone."""
 import pathlib

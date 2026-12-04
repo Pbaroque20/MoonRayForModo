@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Replay a recorded render through the time-left estimate and set it beside what was really left.
 
 Usage: check_estimates.py [name ...] [--trace]

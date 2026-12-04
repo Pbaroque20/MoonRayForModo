@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred Modo Qt test. Opens a temporary editor; never saves to a scene item.
 Run inside Modo 16.1v9 using @ followed by this script path.
 """

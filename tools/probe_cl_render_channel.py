@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: how a channel can be keyed per frame from Python so that it reads its keys back (the soak grid keyed
 with channel.set(value, time=, key=True), which made no keys). Three ways, on a mesh's Render channel and on a material's
 Roughness: set() with the scene's action, set() with the default (edit) action, and the select.time / channel commands.

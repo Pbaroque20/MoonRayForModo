@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """VDB volumes for the MoonLightIPR preview.
 
 MoonRay reads a VDB file itself. MoonLightIPR has no VDB reader, so the runtime's modo_vdb_grid turns the density grid

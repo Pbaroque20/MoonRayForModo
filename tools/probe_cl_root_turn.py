@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: where MOONRAY_PROBE_SCENE's meshes stand after the root most of them hang from is turned
 (transform.channel rot.Y, as probe_fast_moves.py's orbit does): Modo's render cache read anew (evaluated.capture)
 against what each item's world matrix says (host.world_matrix, which a move's quick path asks). Where they differ, the

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's light sets: which lights reach an instance, by MoonRay's order (an object's Light Links, else its
 material's, else Modo's group light links, which keep the environment), packed as a table of bits (the environment,
 then each distant light, then each other light) with each instance's set above the eight bits of its visibility."""

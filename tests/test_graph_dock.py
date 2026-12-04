@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The MoonShine graph editor docked in a Modo viewport (graph_dock, lxserv MoonRayGraphView): the layout gains its
 viewport and the MoonRay menu's Use Graph Editor in Current Viewport, once (moonray_menu.graph_dock_entry, which the
 installer runs on the installed layout); the editor takes a host to sit in as a widget."""

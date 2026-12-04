@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene (PROBE_SCENE) read as MoonLightIPR reads it (host.snapshot under host.by_engine('moonlightipr'))
 at its current time, pickled to PROBE_OUT (test-results/snapshot.pickle), for rendering it again outside Modo with
 tools/check_moonlightipr_session.py's Session. Notes in PROBE_OUT + '.json'."""

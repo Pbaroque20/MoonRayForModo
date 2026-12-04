@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Bring a runtime folder's build-manifest.json up to date with the files it holds, for packaging a release from it.
 
 The packer checks every file the manifest names against its checksum, and refuses a runtime where one differs: after

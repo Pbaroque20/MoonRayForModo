@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare native persistent reference, fresh restoration, and cancelled/reloaded restoration."""
 import argparse,json,subprocess,sys,time
 from pathlib import Path

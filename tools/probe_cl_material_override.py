@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line probe: Assign MoonRay Material (M) given a name in use, with Override chosen (materials.assign
 replace=True): the new material takes the old one's place in its group and under its polygon tag, so the meshes that had
 it have the new one, and so do the meshes the M was for; the group's other layers stay. Writes

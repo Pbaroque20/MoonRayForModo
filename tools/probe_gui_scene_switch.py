@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: two scenes open in Modo, switched between with the MoonRay preview open (his report 2026-11-26: switching
 between two open scenes crashes Modo). Scene A: a cube, the preview open, PROBE_ENGINE (xpu2, moonlightipr, moonray;
 default the panel's own) in realtime when PROBE_RT=1. Scene B: a new scene with a sphere. Then the current scene

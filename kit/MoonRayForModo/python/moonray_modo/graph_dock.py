@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The MoonShine graph editor docked in a Modo viewport, as Modo's own Schematic is: a viewport type of its own
 (MoonShine Graph, lxserv MoonRayGraphView), and MoonRay > Use Graph Editor in Current Viewport. It shows the graph of
 the material selected in Modo, and follows the selection to another; it is the same editor as the window

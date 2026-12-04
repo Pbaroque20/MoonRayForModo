@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Smart Render: a MoonRay render is stopped once its picture is clean enough for the denoiser, and denoised.
 
 How noisy the picture is, is read from the picture itself as it comes on: at pixels spread over it, how far each

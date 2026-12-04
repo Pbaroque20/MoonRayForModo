@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Discover which texture layers have a Low Value and High Value (channels min and max), in an isolated Modo."""
 import json
 import pathlib

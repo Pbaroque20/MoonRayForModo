@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Reproduces the crashes reported 2026-11-29: with realtime on (MoonRay, XPU2 or MoonLightIPR) Modo crashed on a light
 converted to a MoonRay light (right click, moonray.light.convert), a Shader Tree layer's effect switched (roughness to
 bump), the render camera switched, and items selected and hidden as the Scene Outliner does. With no realtime running

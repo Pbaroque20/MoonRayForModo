@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: every channel of the rebuilt tyre's tread layers (test-results/tyre-group-mask/tyre_group_mask.lxo):
 Dirt_for_tread, the tire dirt mask image, Purple, Purple Group and the tread's material group, with each item's graph
 links (shadeLoc, imageStack and any other it has). Writes test-results/tyre-group-mask/dirt_channels.json."""

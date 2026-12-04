@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare scheduling policies with synthetic work; NOT a rendering benchmark."""
 import argparse
 import hashlib

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Arithmetic on the rows of numbers the adapter hands over (moonray_modo/rows.py), for the plugin's Python: the same
 // operations in the same order as its own code, on whole rows at once, so that the numbers come out the same.
 #include <cstdint>

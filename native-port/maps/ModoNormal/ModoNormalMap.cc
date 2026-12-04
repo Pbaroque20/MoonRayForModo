@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Bridge a tangent-space map to Moonshine's render-space NormalMap interface.
 #include "attributes.cc"
 #include "ModoNormalMap_ispc_stubs.h"

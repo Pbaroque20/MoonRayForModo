@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a compositor node held and moved stays where it is moved.
 
 A Grade is added to the compositor's graph and written to the scene. Then it is moved as a drag moves it: the button

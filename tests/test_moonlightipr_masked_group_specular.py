@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A converted Shader Tree material inside a masked group, in MoonLightIPR (a can, 2026-12-04): its specular amount is
 the group's where the mask is (0.04 under the label) and the material's elsewhere (0.67), a Modo Blend wired beneath the
 strength curve. transferred_curves refused a wired amount, so the converter's refractive index (~398, a whole

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred Shader Tree regression checks; not run by the installer."""
 import sys,unittest
 from pathlib import Path

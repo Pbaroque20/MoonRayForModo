@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: closing one scene of two (the user, 2026-11-28: "modo just crashed when trying to close a scene when
 multiple scenes are open"; RT off). PROBE_SCENES (paths joined by ';') opened in turn; PROBE_PAGE=1 opens the MoonRay
 preview page first (RT left off); PROBE_GRAPH=1 opens the MoonShine Graph Editor window; PROBE_CLOSE names the scene

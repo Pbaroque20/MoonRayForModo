@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Mouse graph navigation and schema-driven property editors for Modo Qt."""
 import copy,json,re,weakref
 from pathlib import Path

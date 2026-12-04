@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: an Ocean Plane in MoonLightIPR, with motion blur on the Modo camera, then moved up and down while realtime
 follows it. A new scene, an Ocean Plane added as the MoonRay menu adds it, the render camera 4 m up looking out to sea, a
 low sun. The preview opened on MoonLightIPR, Motion Blur switched on on the camera (PROBE_BLUR=0 leaves it off), a Render

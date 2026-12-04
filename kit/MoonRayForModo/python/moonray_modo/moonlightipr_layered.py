@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's combining materials in MoonLightIPR: DwaLayerMaterial, DwaMixMaterial and DwaSwitchMaterial as one surface,
 as MoonRay itself makes them (moonshine dwabase Blending.cc): the materials they combine are blended setting by setting
 (blendParameters, a lerp by the mask or mix, colours in the Blend Color Space), then shaded as one material. A Switch is

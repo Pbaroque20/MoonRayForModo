@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Reduce translated materials to the MoonLightIPR uber-shader and its layer stacks.
 
 A material becomes starting values for each channel plus an ordered list of layers, each a

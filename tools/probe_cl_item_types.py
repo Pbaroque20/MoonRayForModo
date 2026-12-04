@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: Modo's item types whose names hold PROBE_WORDS (comma separated; blob,particle,point,sprite,metaball by
 default), with their supertypes, and Modo's commands with those words. Writes test-results/item-types/report.json."""
 import json

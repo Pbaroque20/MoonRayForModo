@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: an Ocean Plane moved up and down, and read with motion blur. A new scene, an Ocean Plane added as the
 MoonRay menu adds it, the render camera 4 m up looking out to sea. For each height (PROBE_HEIGHTS, 0 and 2.5 by
 default), the plane's item moved there (transform.channel pos.Y), then: its MoonRay item's matrix as entities.collect

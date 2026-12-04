@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's render cache read again for the edited meshes alone (evaluated.capture with only and before): the other
 surfaces' prototypes are taken from the reading before by their item, material and part, and where one is not there
 to take, the cache is read whole."""

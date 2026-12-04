@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A tester (2026-11-29): after rendering the animation and going back to the timeline, starting realtime says "Render
 unavailable: Motion blur cannot change visibility: mesh262|evaluated_material_3|0". This probe opens the scene
 (MOONRAY_PROBE_SCENE), renders frames 0 to 2 with motion blur by Render Animation's engine (MOONRAY_PROBE_ENGINE:

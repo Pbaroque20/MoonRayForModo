@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Modo's procedural textures in MoonRay's vector and XPU modes: the same patterns as the C++ code (modo_patterns.h).
 #include "attributes.isph"
 #include "modo_patterns.h"

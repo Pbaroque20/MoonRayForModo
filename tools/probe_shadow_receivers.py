@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the scene controls dialog keeps which objects an object casts no shadow onto.
 
 Two meshes are made. The dialog is opened on what the scene holds, one mesh is chosen, the other ticked in its list of

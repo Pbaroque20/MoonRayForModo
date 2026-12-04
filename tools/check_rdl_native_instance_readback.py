@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate the scenes produced by probe_rdl_part_links.py with MoonRay's native reader."""
 import argparse, json, subprocess, sys
 from pathlib import Path

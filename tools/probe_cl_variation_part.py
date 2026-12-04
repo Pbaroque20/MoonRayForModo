@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: Modo's Variation Texture by Mesh Part: a cube whose front face is Part "Lid" and the rest Part "Body",
 glowing by the layer; the scene as the kit captures it, with each corner's number. Writes
 test-results/variation-part/report.json and part.pickle."""

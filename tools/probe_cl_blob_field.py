@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: how Modo's renderer shapes Blobs and Sprites, measured. Each experiment is a scene of Blob or Sprite
 items over clouds of points in the XY plane, seen by an orthographic camera down -Z (16 m across 1600 x 800 pixels,
 100 pixels a metre, the origin in the middle), rendered by Modo to <out>/<name>.exr (its alpha is what is measured by

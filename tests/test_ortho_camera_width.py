@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """An orthographic Modo camera sees as wide as its film, as fitted, at its Focus Distance through its lens (camera.ortho_width),
 as Modo renders it (tools/probe_cl_ortho_camera.py, checked against Modo's renders: a square picture, 50 mm, Focus
 Distance 6, Target Distance 2, sees 2.88 across). A report: the plugin went by the Target Distance, and a camera whose two

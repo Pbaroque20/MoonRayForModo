@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: every channel of an Enhance: Modo (RJJ) layer and what it starts at, to test-results/rjj-reference/
 channels_<kind>.json. MOONRAY_RJJ_KINDS: comma-separated layer types (val.Display_Counter1.RJJ...)."""
 import json

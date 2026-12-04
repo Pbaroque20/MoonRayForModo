@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Locator projections by the geometry adapter (native-modo/projections.cpp, coordinates.mesh_corners) against
 coordinates.py's own: planar, cubic, cylindrical and spherical, along each axis, in world and object space, moved by
 a UV matrix, rotation and scale; faces wrapped across the seam, at the poles, tiny and large. The same numbers, as

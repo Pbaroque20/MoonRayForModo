@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: which way round Modo's Spherical camera lays the scene out, against the plugin's scenes for MoonRay.
 Coloured cubes at +X (red), -X (green), +Z (blue), -Z (yellow) and above (+Y, magenta, a little toward -Z and +X)
 around the camera at the origin, under an environment image (PROBE_IMAGE, tools/make_uv_code_image.py's: its colour is

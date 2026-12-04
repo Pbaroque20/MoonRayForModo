@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Repair ISPC 1.31's unescaped Windows paths before Ninja reads its depfile."""
 from pathlib import Path
 import subprocess

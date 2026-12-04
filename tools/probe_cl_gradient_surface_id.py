@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: Modo's Gradient on Surface ID as the kit hands it on: three cubes (separate meshes, one material) under
 a Gradient on Surface ID; whether the layer is read, and each cube's number. Writes
 test-results/gradient-surface-id/report.json."""

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: PROBE_SCENE read as a render reads it (host.snapshot) and as realtime does, each written as JSON to
 PROBE_OUT/render.json and realtime.json with the time each reading took, for comparing a reading before and after a
 change to the plugin (tools/compare_snapshot_dumps.py). Fields starting with _ are left out."""

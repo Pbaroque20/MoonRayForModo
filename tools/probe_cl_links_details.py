@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless, after probe_cl_links_commands.py's questions: for the Links panel (links.py).
 1. What a file proxy.convert writes holds: opened as a scene of its own, its items, places and materials.
 2. Whether proxy.restore reads the file as it is on disk now: a proxy's file replaced by another mesh's, then restored.

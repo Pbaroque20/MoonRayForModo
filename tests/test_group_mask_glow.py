@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A material row's glow is blended whole (graph.glow_whole): its Luminous Color times its Luminous Intensity. A tester's
 tyre showed a white border along a soft Group Mask's edge in MoonRay where Modo blended into the material underneath:
 Modo's own material there (Luminous Color white, Intensity 0) and the car's imported rubber over it (black, Intensity

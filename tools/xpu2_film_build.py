@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build a live GPU contribution/film diagnostic from retained native inputs."""
 import argparse,ctypes as C,json,os,shlex,shutil,subprocess,sys
 from pathlib import Path

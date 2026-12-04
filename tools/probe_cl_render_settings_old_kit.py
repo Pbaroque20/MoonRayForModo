@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line (modo_cl), run with a kit from before the render settings were channels: a scene saved with them
 (test-results/render-settings-channels/saved-scene.lxo, from probe_cl_render_settings_channels.py) opens, and what the
 older kit reads of its settings. Writes test-results/render-settings-channels/old-kit-report.json."""

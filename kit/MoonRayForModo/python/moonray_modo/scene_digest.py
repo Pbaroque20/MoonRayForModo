@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Fast change detection for preview snapshots.
 
 A snapshot's geometry lists are large and are never edited in place: an unchanged mesh keeps

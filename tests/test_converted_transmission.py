@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Shader Tree material converted to MoonShine is drawn as the Shader Tree's: its Transmission, which nothing drives,
 is written through a map as the Shader Tree's layers give it, so that MoonRay sets its transmission up as it does for
 the Shader Tree's material (Modo's own render of the materials soak's roughness series, 2026-12-02: the converted

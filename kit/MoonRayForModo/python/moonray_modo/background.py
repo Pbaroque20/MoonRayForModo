@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Independent camera background; surface lighting remains on scene environments."""
 import math
 from pathlib import Path

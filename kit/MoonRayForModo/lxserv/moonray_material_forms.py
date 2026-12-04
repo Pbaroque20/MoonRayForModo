@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Typed property commands for native MoonRay materials, one per attribute of each shader.
 
 A material's native values live in its MoonRay tag, where the graph editor also keeps them, so

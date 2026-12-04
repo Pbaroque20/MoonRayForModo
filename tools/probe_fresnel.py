@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a ball in an even white sky and no lights, over Modo's specular, reflection and Fresnel settings.
 
 With nothing but the sky to reflect, what the ball shows from its middle to its edge is how much it

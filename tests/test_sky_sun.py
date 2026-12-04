@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Which edits turn the sun of a physically based sky, and so wait for the mouse button before they are shown."""
 import sys,unittest
 from pathlib import Path

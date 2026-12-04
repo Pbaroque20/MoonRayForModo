@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Check native handoff guards using the actual bridge and GPU queue."""
 import argparse,json,subprocess,sys
 from pathlib import Path

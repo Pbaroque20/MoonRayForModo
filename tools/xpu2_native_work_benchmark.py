@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native lobe lookahead and shared-input upload comparison."""
 import argparse,json,os,statistics,subprocess,sys,time
 from pathlib import Path

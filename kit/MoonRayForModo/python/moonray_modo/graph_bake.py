@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Bake what is wired to a material's input into an image, with MoonRay itself.
 
 MoonLightIPR has one fixed material model and reads only images, so a ramp, a noise, a colour

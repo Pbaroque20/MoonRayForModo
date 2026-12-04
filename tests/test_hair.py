@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Hair grown from guides: roots on the scalp, the same every time, in clusters or between guides."""
 import math
 import sys

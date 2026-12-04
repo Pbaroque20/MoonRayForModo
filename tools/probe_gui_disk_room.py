@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: what the preview says of a drive nearly full while it renders (disk_room, panel._watch_room), without filling a
 drive: every drive is taken to be nearly full (disk_room.LOW_BYTES raised), PROBE_SCENE opened (the 9 Spheres test
 scene unless named), Start pressed on PROBE_ENGINE (moonray: XPU2 where chosen), and noted: the notices and their

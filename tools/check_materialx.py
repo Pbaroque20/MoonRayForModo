@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Read MaterialX files with the plugin's importer and say what became of each.
 
 Usage: check_materialx.py <file.mtlx or folder> ..."""

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: PROBE_SCENE written for MoonRay as it is, then with a plain grey material put at the top of its Shader
 Tree with no mask (covering every material below it, as a tester did): how many textures each MoonRay scene asks for,
 and each material's stack. A material covering everything should leave no texture to load. Writes

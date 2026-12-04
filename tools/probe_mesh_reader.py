@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a heavy mesh read by the native adapter is the mesh the slow reader gives, and how much sooner.
 
 MOONRAY_MODO_GEOMETRY names the adapter to test (build/modo-geometry-fast/MoonRayGeometry.lx). A dense ball with UVs,

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A texture the scene names that is not on this machine: the scene is written all the same, with an empty texture
 path (or the image node's own default) in its place, and a notice naming it."""
 import pathlib

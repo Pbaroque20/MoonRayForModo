@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Generate (do not apply) an ISA configuration patch for pinned upstream sources.
 
 This is build preparation, NOT a Windows port and NOT a tested renderer rebuild.

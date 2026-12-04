@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the scenes tools/probe_scene_export.py exported with MoonRay, and compare each picture with the RDLA's: the
 RDLB, the split scene (RDLA + RDLB, given to MoonRay together), the RDLA with its textures collected (rendered from its
 own folder, as its paths are relative to it), the middle frame of the frame range and the beauty-only scene should all

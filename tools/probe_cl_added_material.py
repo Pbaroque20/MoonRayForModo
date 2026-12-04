@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: MoonLightIPR's readings of a scene (MOONRAY_PROBE_SCENE) as an artist adds a sphere and gives it
 a MoonRay material: the scene read whole, then again with the sphere, again for a material edit (the meshes kept),
 at the shutter's ends for motion blur (animation.capture_current), and packed for MoonLightIPR. Each step's time and

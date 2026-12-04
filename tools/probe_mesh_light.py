@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a MoonRay MeshLight item whose mesh is chosen from its properties lights the scene.
 
 A ground and a slab above it are made and the preview started with nothing but the sky lighting them. While the

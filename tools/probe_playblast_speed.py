@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: how long a MoonLightIPR Playblast's frames take. The same four frames of a moving ball, flat out as a playblast
 is, and then paced as a preview is (the flag taken off before each frame is handed over). Writes test-results/playblast-speed/report.json."""
 import json

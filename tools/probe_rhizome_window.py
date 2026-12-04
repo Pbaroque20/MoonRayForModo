@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the Rhizome window in Modo (MoonRay > Rhizome: Decentralized Rendering).
 
 A small scene is opened at 320 x 180, the window opened by its menu command, a node started from its node page, and

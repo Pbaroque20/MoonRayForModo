@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: MoonRay display filters as Modo items, shown as buffers of the preview and written to the EXR.
 
 Two balls, red and green. A ColorCorrectDisplayFilter item, Grey, takes the colour out of the beauty and brightens it

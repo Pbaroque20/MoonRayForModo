@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: how long the Rhizome window's export of a scene takes, part by part (rhizome_window.export_job):
 Modo's reading (host.snapshot), the scene text with every list as text (as before), and with the geometry's lists
 binary (rdlb.py, as the preview hands them over), with a profile of what the binary export still spends.

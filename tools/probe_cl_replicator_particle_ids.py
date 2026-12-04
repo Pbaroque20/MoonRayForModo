@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: replicator copies paired by particle ID through the shutter. A cube replicated over a particle
 simulation (a radial emitter, particles killed young), so that copies are born and die during the shutter and Modo
 renumbers them. At the shutter's ends and the frame (Modo's time set there, as animation.capture_frame reads them):

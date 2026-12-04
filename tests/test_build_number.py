@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The build number the About window shows: what the kit was stamped with, and "unknown" for a kit that never was."""
 import pathlib
 import re

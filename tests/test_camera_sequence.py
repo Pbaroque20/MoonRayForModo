@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Camera Sequence keys: the camera each frame is rendered through, overlaps, and the frames no key covers."""
 import sys
 import unittest

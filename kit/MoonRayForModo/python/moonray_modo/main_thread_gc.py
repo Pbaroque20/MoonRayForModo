@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Python's garbage collection on Modo's main thread only.
 
 Python collects reference cycles on whichever thread happens to allocate when a threshold is crossed: often one of the

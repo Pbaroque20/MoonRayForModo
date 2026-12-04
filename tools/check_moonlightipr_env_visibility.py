@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR keeps an environment's visibility switches (Modo's Visible to Camera, Indirect Rays, Reflection Rays and
 Refraction Rays, MoonRay's EnvLight visible_in_camera and visible_* lobes): four balls in a row, diffuse, mirror, rough
 metal and glass, under a white environment and nothing else, rendered with each switch off in turn, then with two

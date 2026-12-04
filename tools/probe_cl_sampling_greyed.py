@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: the sampling settings greyed by the sampling modes. Pixel Samples is live under uniform
 sampling only, Minimum and Maximum Samples and Target Error under adaptive only, and Light Quality under adaptive
 light sampling only; Light Samples is live under both. Each setting is asked whether it is enabled, as Modo greys its

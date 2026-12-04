@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene's MoonRay materials as the kit holds them (PROBE_SCENE): each material item with a native
 shader or node graph, its shader, its parameters, and its graph's nodes (type, parameters, inputs). Writes
 PROBE_OUT/materials.json (default test-results/native-materials)."""

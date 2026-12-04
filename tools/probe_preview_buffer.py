@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the preview window's channel buttons, its region drawn by dragging, and its colour probe.
 
 A red block is rendered. The pointer is put over the block and over the empty frame beside it and what the probe says

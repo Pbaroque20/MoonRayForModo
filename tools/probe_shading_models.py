@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Modo's own renderer on each of its material's shading models, over a range of roughness.
 
 A ball and a box on the ground under one distant light, with no light from the surroundings, so that what shows is

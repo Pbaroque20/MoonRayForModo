@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Alembic meshes the kit reads itself (extra_geometry.alembic_scene_meshes) and their velocity motion blur, asked
 2026-11-08 for a tester's fluid (Mesher.abc). Needs the built reader (build/native-avx/bin/modo_abc_reader.exe) and the
 file in Downloads; skipped without them."""

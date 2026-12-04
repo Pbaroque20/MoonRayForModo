@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A camera ray seeing a light past every surface, in light path expressions.
 
 RayHandlers.cc's miss handler declares two variables anew inside their branches: hitLight, so that the one its light path

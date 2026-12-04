@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the preview window's engine list shows MoonLightIPR whole, however narrow the window.
 
 MoonLightIPR is chosen in the engine list; the preview window is made narrow, then wide, and its toolbar pictured

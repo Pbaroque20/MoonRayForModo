@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render light links with MoonRay and see that they hold: what lights a linked object, and what does not.
 
 Two triangles side by side, each lit straight on by a key light (intensity 1) and a fill (0.25). Rendered three ways:

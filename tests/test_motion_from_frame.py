@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The scene with its motion made from a reading of the frame already in hand (animation.capture_frame's frame): in a
 scene whose meshes hold through the shutter, only the shutter's ends are asked of Modo, with the meshes kept, and the
 reading handed in is left as it was. MoonLightIPR's realtime read a driving car whole a second time at each edit, after

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The material tags a mesh's faces wear, as a set, made once for each list of tags.
 
 A mesh read again for a move keeps its lists (incremental reuse): its face_materials is the same list from one reading

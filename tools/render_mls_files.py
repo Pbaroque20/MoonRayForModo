@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render MoonLightIPR scene files (.mls, as tools/probe_cl_moonlightipr_pack.py writes them) in one MoonLightIPR
 session, each to <name>.pfm/.ppm/.png beside it (prefix ipr_). render_mls_files.py <file.mls> ... The files must be
 packed at the harness size (960 x 540)."""

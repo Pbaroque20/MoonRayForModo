@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Modo's fur, grown as moonray_modo/fur.py grows it, for when there is a great deal of it.
 //
 //   modo_fur_grow <input> <output prefix>

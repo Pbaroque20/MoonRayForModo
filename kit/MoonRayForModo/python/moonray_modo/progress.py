@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Incremental MoonRay progress parsing, and an estimate of the time left in the whole render.
 
 A preview is rendered in passes: a quick one, a second, and the long one, each of more samples than the last. What

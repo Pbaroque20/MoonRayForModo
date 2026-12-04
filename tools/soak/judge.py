@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Soak tests' judge (stage B of every suite, outside Modo): a suite's captured frames rendered by every engine, each
 cell of the grid cropped by the layout tools/soak/grid.py wrote, and judged.
 

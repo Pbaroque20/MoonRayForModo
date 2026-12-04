@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's combining materials in MoonLightIPR (moonlightipr_layered): DwaLayerMaterial, DwaMixMaterial and
 DwaSwitchMaterial as one surface, their materials blended setting by setting as MoonRay's blendParameters blends them
 (a lerp by the mask or mix, colours in the Blend Color Space); a Two-Sided material its front material for now."""

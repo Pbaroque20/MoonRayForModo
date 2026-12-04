@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate live untextured GPU environment evaluation against original native functions."""
 import argparse
 import ctypes as C

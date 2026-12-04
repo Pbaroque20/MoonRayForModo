@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the scenes tools/probe_shader_displacement.py exported with MoonRay and compare each with Modo's own render
 of it. What is compared is where the sphere is (its pixels brighter than the black world): a displacement moves its
 outline and a stencil cuts holes in it, so the share of the frame it covers and how much of that agrees say how

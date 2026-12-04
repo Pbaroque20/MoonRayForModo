@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a picture of the compositor's editor for the documents.
 
 Two balls are rendered with MoonRay. The editor is opened and a graph made in it as it is made by hand, each node added

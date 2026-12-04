@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Ocean node's swell in MoonLightIPR: the distance check's 800 m sea (100 x 100 quads, cascades) seen from 3 m up
 looking out to sea, without a swell, and with one (Swell Height 2.5 m, Length 150 m, Direction 80, about across the view)
 at two moments a second apart. The swell must change the picture, and move it. Writes

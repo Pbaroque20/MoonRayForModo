@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Solo in the preview (solo.py): a graph node shown as a light of its colour on its material's meshes, its displacement
 kept; only one material's meshes; only the selected meshes; nothing changed with solo off, and listeners told."""
 import pathlib

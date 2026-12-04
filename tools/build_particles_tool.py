@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build modo_particles.exe, which makes Modo's Blob items' surfaces and Sprite items' fog from their particles
 (native-port/modo_particles.cpp; the kit's moonray_modo/particles.py runs it from the runtime).
 

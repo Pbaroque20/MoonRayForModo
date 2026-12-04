@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: the wiring test (tools/soak/trace_properties.py) inside Modo, where the kit's scene code runs
 as it does for a render. MOONRAY_TRACE_GROUPS: comma-separated groups (all unless named). Writes
 test-results/soak/trace/<group>.json and trace/summary.txt.

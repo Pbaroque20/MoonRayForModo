@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Reload installed CPU translation modules without changing the open scene."""
 import importlib
 from PySide2 import QtWidgets

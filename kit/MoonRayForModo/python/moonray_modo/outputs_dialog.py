@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Named output editor with explicit precision and filtering controls."""
 from PySide2 import QtCore, QtGui, QtWidgets
 from . import outputs

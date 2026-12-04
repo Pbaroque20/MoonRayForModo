@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: where a scene's mesh normals come from. PROBE_SCENE the .lxo. For each mesh: its vertex maps by type
 (a vertex normal map among them), its materials' smoothing, and the normals the kit reads (host.snapshot): how many,
 how many of zero length. Writes test-results/mesh-normals/report.json."""

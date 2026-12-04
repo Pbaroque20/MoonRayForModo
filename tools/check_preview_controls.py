@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred offline preview/export regressions. Does not launch Modo or render."""
 import copy
 import sys

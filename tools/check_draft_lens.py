@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A draft's outlines lie where the picture's own edges are, under each kind of camera.
 
 For the comparison's ordinary, fisheye and spherical camera scenes MoonLightIPR draws the draft and renders the

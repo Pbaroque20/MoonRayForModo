@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the test scene for Move Shader Tree Textures to MoonShine Graphs (shader_tree_scene), saved as
 <out>/shader_tree.lxo with its images in <out>/images. A row of cubes on a floor, one material each, by polygon tag:
   Tags     colour, roughness and normal images (its colour image also on Shared);

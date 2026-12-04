@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: Modo's physical sky, alone and under an environment image or Grid at half opacity, as Modo renders it
 and as the plugin writes it for MoonRay, seen by a 90-degree perspective camera in the six directions of a cube's faces
 (<case>_v0 .. _v5: -Z, -X, +Z, +X, up, down), the sun turned so its disc is in view. Writes modo_<label>.exr,

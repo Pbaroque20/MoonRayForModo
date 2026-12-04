@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A test Modo left open for the user: the Hyundai scene, the MoonRay window, MoonLightIPR as the preview engine."""
 import os
 import pathlib

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: which Properties tab Modo brings to the front for a material, as a layer or assigned material is selected and
 as a graph's output changes. Runs on timers. Writes test-results/output-tabs/<step>.png, Modo's right side."""
 import json

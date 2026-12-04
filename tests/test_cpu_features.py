@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred numerical/export checks. These do not establish renderer parity."""
 import copy
 import math

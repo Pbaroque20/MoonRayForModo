@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Mesher.abc (MOONRAY_PROBE_SCENE) imported streamed, as File > Import does, then read as a render with
 motion blur reads it (animation.capture_frame) at a few frames: the kit should render the file's own mesh in place of
 Modo's stretched one, blurred along the file's velocities, under Modo's mesh's material. Writes

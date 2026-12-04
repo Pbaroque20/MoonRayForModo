@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Shader Tree image layers as nodes of a material's MoonShine graph (MoonRay > Move Shader Tree Textures to MoonShine
 Graphs): what each layer becomes, how a graph is brought up to date with what its layers are now, and the constant values
 a Modo material renders with. No Modo here: shader_tree_scene reads the scene and writes it.

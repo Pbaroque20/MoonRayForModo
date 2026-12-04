@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Input color rules and renderer texture budget."""
 from PySide2 import QtWidgets
 from .assets import values

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: whether Modo's own Bake to Texture (bake.toTexture) works without Modo's window, as a way to
 hand MoonRay any of Modo's textures exactly. A sphere's material is given Modo's Noise and Enhance: Modo's Crackle on
 its diffuse colour; a new image map at the top of the Shader Tree, on the sphere's UV map, is baked; the file is

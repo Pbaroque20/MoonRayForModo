@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless Modo probe (tools/launch_cl_probe.py): MOONRAY_PROBE_LXO opened and exported as Export as MoonRay Scene
 writes it (RDLA with its outputs) into MOONRAY_PROBE_OUT, with the export's notices and timings in report.json there."""
 import json

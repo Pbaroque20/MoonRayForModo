@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """An image node from the graph editor carries its texcoord at the default, 0 0 0, among its values: the image is
 then read through the mesh's UV map, not at one point of it. A texcoord typed in is still used as given. No Modo or
 renderer launch."""

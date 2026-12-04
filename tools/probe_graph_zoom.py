@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a large MaterialX graph opens on its output at a readable size, and the wheel zooms it both ways.
 
 PROBE_MTLX names the MaterialX file. The scale of the view is written down as the file is loaded, after wheel turns

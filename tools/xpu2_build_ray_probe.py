@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build an isolated diagnostic DLL from a frozen copy of existing link inputs.
 
 This is NOT a clean source build or a distributable runtime. The retained build

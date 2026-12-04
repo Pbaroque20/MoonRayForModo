@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Reject unsafe bulk capacity patches and invalid local-worker evidence."""
 import importlib.util
 from pathlib import Path

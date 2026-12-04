@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // modo_ocean.dll: an ocean tile as the kit's moonray_modo/ocean.py makes it (Tessendorf's "Simulating Ocean Water"), many
 // times faster. The same Phillips spectrum, the same random numbers (splitmix64, Box-Muller), the same scale for the
 // heights, written as the same two PFM images: the displacement (dx, height, dz) and the foam.

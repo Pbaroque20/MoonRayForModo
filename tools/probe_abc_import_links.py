@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Mesher.abc (MOONRAY_PROBE_SCENE) imported streamed, as File > Import does, to learn how Modo ties the
 mesh it makes to its Alembic File item (graphs, parents, deformers), where each stands, and how the mesh Modo hands the
 render cache compares with the file's own at the same time (points, faces, bounds, order): what the kit needs to read

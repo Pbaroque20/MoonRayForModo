@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a sphere displaced by a Displacement image layer, written for MoonRay three ways. own.rdla: as modeled,
 MoonRay displacing it itself; before.rdla: Surfaces: Modo evaluated geometry as the kit wrote it before (Modo's
 displaced mesh, displaced again by the material's layer: layers.material_stack without baked_effects); now.rdla: as

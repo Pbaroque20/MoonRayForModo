@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: glitter as a user would turn it on, to find where it crashes.
 
 A sphere is given DwaBaseMaterial; Show Glitter and Glitter are set through the material's own form commands, as the

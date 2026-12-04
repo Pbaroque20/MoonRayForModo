@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the picture's right-click menu, pictured, with what it lists and what Smart Render offers."""
 import json
 import pathlib

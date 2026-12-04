@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The ocean's short waves in MoonRay (nodes.split_ocean): the kit's ModoOceanNormalMap over an ImageMap of the split
 tile where the runtime has it, at the strength that matches MoonLightIPR's sea and with mirror reflections kept above
 the horizon; MoonRay's ImageNormalMap, as before, where it has not."""

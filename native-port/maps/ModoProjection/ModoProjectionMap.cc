@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Modo's Texture Locator projections worked out at each point of the surface (moonray_modo/coordinates.py has the same
 // arithmetic for the corners it bakes): an image laid on by Planar, Cubic, Cylindrical, Spherical or Front is read at
 // the coordinates of the very point MoonRay shades, so a curved projection no longer needs a finely cut mesh and a

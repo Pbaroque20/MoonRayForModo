@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // An Ocean Plane's waves in Modo's viewport (the kit's ocean_viewport.py): points where the sea's surface stands,
 // around the viewport's eye, sparser with the distance and none past a set one, so that what is drawn costs the same
 // however far the sea reaches.

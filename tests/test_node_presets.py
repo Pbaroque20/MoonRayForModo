@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The graph editor's presets: what is kept of a graph, the files, and what comes back. No Modo."""
 import json
 import os

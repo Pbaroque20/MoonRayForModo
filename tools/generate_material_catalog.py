@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Generate the inspector schema from the vendored upstream material declarations."""
 import json
 import re

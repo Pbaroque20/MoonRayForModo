@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Backplate's photo in Modo's viewport: a Modo Backdrop (a reference image) showing its photo as the renders show
 it. Modo draws it; it is never rendered (the kit leaves Backdrops out of its scenes).
 

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a new scene's render outputs are not reported as layers the plugin cannot translate."""
 import json
 import pathlib

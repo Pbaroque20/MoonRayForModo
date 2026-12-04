@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // A mesh's fur surface out of Modo in one call, for extra_geometry.fur_entries: what it read from Python a polygon and a
 // point at a time (a minute on a heavy pelt, Modo's thread held throughout). The same reading in the same order: the
 // surface polygons of the fur's material cut into triangles as a fan from each polygon's first corner, each point's

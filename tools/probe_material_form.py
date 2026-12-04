@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: assign a MoonShine material, edit its albedo, and record what the form shows."""
 import json
 import pathlib

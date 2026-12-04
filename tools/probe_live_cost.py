@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: what following the scene costs Modo's own thread while something is dragged.
 
 A scene (MOONRAY_PROBE_SCENE) with realtime on (MOONRAY_PROBE_ENGINE, MoonLightIPR unless named). For three seconds each:

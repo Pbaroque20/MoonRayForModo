@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: how long a scene's layered environment takes to be made (environment_layers.texture), with a cache
 folder of its own (MOONRAY_PROBE_CACHE, emptied by the caller), profiled. Writes test-results/environment-blend/
 (report.json, profile.txt, environment.json: the environments as the kit reads them)."""

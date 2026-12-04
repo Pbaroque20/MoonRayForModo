@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Image sequences and clip choices (shader_tree_clips): which file Modo shows at a frame, the Image node's sequence
 parameters and their frame's file as a scene is read, a sequence layer's nodes in Move Shader Tree Textures to MoonShine
 Graphs, and layers.collect reading a sequence clip and a clip whose alpha is off. No Modo or renderer launch."""

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: the two-proxy scene (proxy2-test.lxo, from probe_proxy_render.py) read by the kit several times in a row:
 evaluated.proxies (the adapter's MR_foreign_layers handing each proxy's scene to a Python listener), then whole
 snapshots. Each step is written to test-results/references/repeat.json before the next, so that a crash shows how far it

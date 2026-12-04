@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Portable bundles must accept multiple spellings of the same texture path."""
 import json
 import os

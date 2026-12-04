@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A MoonLightIPR Playblast leaves realtime off when its frames are done or it is stopped (2026-11-08: RT stayed On after a
 playblast with nothing updating, until another engine was chosen and this one chosen again)."""
 import importlib

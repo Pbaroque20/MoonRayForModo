@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 # Optional CUDA C ABI and OptiX headers for the MinGW renderer; PTX uses NVRTC.
 set(XPU_ROOT "${ROOT}/toolchain/xpu")
 set(XPU_CUDART "${XPU_ROOT}/cuda_cudart-windows-x86_64-12.8.90-archive")

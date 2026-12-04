@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Exercise persistent preview keep_progress during a deliberately unfinished pass."""
 import json, os, time, traceback
 from pathlib import Path

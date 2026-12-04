@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a surface Grid and Dots as Modo's own renderer lays them, against the plugin's (procedurals.sample,
 the pattern baked into the image MoonRay, XPU2 and MoonLightIPR lay on by UV). A 2 x 2 plane (prim.plane, its UV map
 0 to 1 across it) at the origin facing a camera on +Z (square 36 mm film, 50 mm lens, 4 units away), a Material with

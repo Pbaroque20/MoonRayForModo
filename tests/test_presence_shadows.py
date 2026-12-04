@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Automatic Presence Shadows: on where a material is cut out by a map, off where none is, whatever Render Settings say;
 Render Settings' own while it is not chosen. What each renderer is given. No Modo or renderer launch."""
 import sys

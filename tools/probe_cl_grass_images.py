@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: which images a scene's materials ask for, and whether MoonLightIPR finds them. The scene
 (PROBE_SCENE, Grass by default) is opened and captured as the preview captures it; for each material, every image path
 its layers name and whether that file is there; then the scene is packed for MoonLightIPR at full size (as a Render

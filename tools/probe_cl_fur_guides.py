@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: what Modo's Fur guides do, as Modo's own renderer draws them, for the kit to grow the same. A 1 x 1 patch
 of quads ('Skin') wears a Fur material with short fibres standing straight up (0.1 long); five guide curves in the same
 mesh leave the surface and curve over toward +X, 0.3 long. Rendered once for each guide mode (none, clump, normal =

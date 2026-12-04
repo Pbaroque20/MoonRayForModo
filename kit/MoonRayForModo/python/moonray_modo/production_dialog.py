@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Artist-facing per-item lighting, strand and volume controls."""
 import copy
 from PySide2 import QtCore,QtWidgets

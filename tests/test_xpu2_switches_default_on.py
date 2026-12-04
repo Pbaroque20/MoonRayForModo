@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """XPU2 and MoonLightIPR read the MoonRay Source Overrides as the kit's MoonRay does: on unless the variable is 0. A
 moonray_xpu2.exe started by hand (moonray_xpu2 render, a farm) then renders as Modo does, and as its MoonRay fallback;
 the kit sets every one to 1 or 0, so in Modo the preferences still decide."""

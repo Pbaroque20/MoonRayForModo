@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Content fingerprints used by deferred render checks and release packaging."""
 import hashlib
 from pathlib import Path

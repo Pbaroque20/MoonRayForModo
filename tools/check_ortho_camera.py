@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render each orthographic camera of tools/probe_cl_ortho_camera.py as the plugin exported it with MoonRay, and find
 the three markers in Modo's render and in MoonRay's: where the red one is (from the picture's middle, as a share of its
 width and height), and how far the green and blue ones are from it (as a share of the width), which says how wide the

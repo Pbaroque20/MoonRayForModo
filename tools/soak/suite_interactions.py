@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Soak suite: properties that act on each other (stage A, in a test Modo).
 
     $env:MOONRAY_SOAK_SUITE = 'interactions'; python tools/launch_gui_probe.py probe_gui_soak.py --timeout 1800

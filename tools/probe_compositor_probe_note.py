@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the compositor's probe mode as a tooltip at the pointer, and probe notes that follow the graph.
 
 A ball is rendered with MoonRay. In the compositor, probe mode is switched on and the preview is told the pointer is

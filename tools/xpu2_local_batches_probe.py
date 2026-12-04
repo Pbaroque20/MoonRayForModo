@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Measure local chunk claiming and larger AVX8/CUDA stage batches."""
 import argparse
 import json

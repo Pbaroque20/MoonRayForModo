@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Pure Python scene serializer. Does not import or change the Modo scene."""
 import math
 import re

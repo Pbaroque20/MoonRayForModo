@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's own colour management, for a preview shown as Modo would show it.
 
 Modo's system preferences name an OCIO configuration (one of Modo's own, or one added there) and the colour spaces

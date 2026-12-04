@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo with no kit of ours: does showing a bare Python Qt window, closing it, and quitting crash Modo? The exit code is
 the answer (1 a clean scripted quit, 3221225477 a crash). PROBE_QUIT_PLAIN=none quits without the window."""
 import os

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: how Modo draws a Checker laid on a floor by a Planar projection (the interactions sweep, 2026-12-03:
 Modo's render of the rough glass cell showed its checker floor plain white where every engine drew stripes). A square
 floor 2 m across, its normal +Y, at a height, seen straight down by a long lens; luminous only (no lights, a black

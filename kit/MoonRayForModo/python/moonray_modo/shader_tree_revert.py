@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay > MoonShine -> Shader Tree (Revert): what Shader Tree -> MoonShine did, undone in the scene as it is now, so that
 it is Modo's materials and texture layers again (the user, 2026-11-28: "reverting to shadertree should have it as normal
 modo materials and texture layers"), in one undoable step.

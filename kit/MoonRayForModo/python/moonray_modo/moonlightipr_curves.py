@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Curves as MoonLightIPR draws them: round segments, which the GPU intersects as curves.
 
 MoonRay takes a strand as the line through its points, as Bezier control points or as B-spline control points.

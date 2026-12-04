@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the Assign MoonRay Material dialog, and that what it asks for reaches the scene and the render.
 
 The dialog is opened and pictured, then accepted as it stands. A material is assigned to picked polygons of a cube

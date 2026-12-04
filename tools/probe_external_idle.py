@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolate C++ external-render lifecycle without Python polling or image writes."""
 import lx
 from PySide2 import QtCore

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A heavy mesh read out of Modo in one call.
 
 Asking Modo for a mesh a polygon at a time from Python costs tens of microseconds for each polygon, which is minutes

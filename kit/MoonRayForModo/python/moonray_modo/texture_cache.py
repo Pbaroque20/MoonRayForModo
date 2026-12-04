@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Inspect and trim completed texture-cache entries without touching source assets."""
 from .cache_folder import root as cache_root
 import os,tempfile,time

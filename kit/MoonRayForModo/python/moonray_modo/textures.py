@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Cached, tiled/mipmapped texture preparation for MoonRay's ImageMap."""
 from .cache_folder import root as cache_root
 import hashlib

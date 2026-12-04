@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a directional light with its eye off lights nothing, and lights again with its eye on.
 
 A ball under Modo's own directional light, in an environment that gives no light of its own (black), so that what

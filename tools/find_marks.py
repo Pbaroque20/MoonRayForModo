@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Where a picture has pixels that stand out darkly from those around them, which is how a pixel caught part way
 through a sample shows.
 

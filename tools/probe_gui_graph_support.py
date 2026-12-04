@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the MoonShine graph editor's View > Show Support For. A graph with a node MoonLightIPR does not draw
 (AxisAngleMap) and one XPU2 hands to MoonRay (ProjectTriplanarMap) is opened in a temporary editor; for each engine the
 marks are counted on the canvas and a picture of it saved; the graph must be the same throughout. report.json and

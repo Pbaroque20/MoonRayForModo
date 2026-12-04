@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // A VDB shape in Modo's viewport: the box its grid fills and points where it is thick (the kit's vdb_preview), drawn
 // here rather than in Python, where some thousands of vertices a redraw went through Modo's Python wrappers one by one.
 //

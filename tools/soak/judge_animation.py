@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Soak tests' judge for the animation suite (tools/soak/suite_animation.py): judge.py first, then the checks it cannot
 express, on the pictures it rendered (each frame of each path, by each engine, kept beside the capture).
 

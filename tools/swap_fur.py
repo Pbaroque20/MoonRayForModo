@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Put what grows Modo's fur without a limit into a runtime folder: modo_fur_grow.exe (build/native-avx/bin, from
 tools/build_fur_grower.py), which grows the fibres into a file, and ModoFurGeometry (build/native-renderer-avx/bin),
 with which MoonRay reads that file. What is replaced is kept under backups/, and the hashes in build-manifest.json are

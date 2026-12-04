@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Synthetic protocol checks; no native sampler/GPU parity is claimed."""
 import random
 import unittest

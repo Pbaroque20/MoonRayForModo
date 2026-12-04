@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: which proxy layout renders a linked mesh where it stood, in Modo's renderer and in the render cache the kit
 reads (evaluated.capture). Three red boxes at x = -1.5, 0 (raised, turned) and 1.5, each linked another way:
   A: proxy.convert as it is (the file's mesh keeps its place, the proxy too).

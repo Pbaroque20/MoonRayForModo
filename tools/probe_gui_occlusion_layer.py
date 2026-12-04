@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Occlusion texture against Modo's own render, to translate it: a floor (y = 0, x from 0 to 4) meeting a wall
 (x = 0) along one edge, seen from straight above, the floor glowing by an Occlusion layer alone (luminous colour). Across
 the picture the floor's distance from the wall runs 0 to 4, so each row of the render is how open the floor is against

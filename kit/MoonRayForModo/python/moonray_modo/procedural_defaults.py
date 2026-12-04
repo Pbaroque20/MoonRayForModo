@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's default of each channel the plugin reads of each procedural kind, in the order its reader reads them
 (made by tools/soak/make_procedural_defaults.py from the effect check). The MoonShine graph's procedural nodes
 start from these (procedural_nodes)."""

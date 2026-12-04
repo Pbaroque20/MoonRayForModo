@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Device Management: the devices XPU2 lists, their switches, and what XPU2 is started with. No Modo."""
 import importlib.util
 import sys

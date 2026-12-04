@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A drag through a MoonRay camera item (one chosen to render through, entities.render_camera) moves the picture as a
 drag through the Modo camera does: every engine writes such a camera from its own record, which a drag's step
 (incremental.move_only) left where the drag began until the mouse was let go (the user, 2026-11-29: "drags other

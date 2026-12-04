@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: what a second load of a scene costs, and how many of its meshes depend only on themselves.
 
 Opens MOONRAY_PROBE_SCENE and writes test-results/reload-census/<MOONRAY_PROBE_LABEL>/:

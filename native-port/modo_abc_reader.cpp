@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // An Alembic file's meshes as the kit needs them for motion blur: Modo's Alembic loader gives its render cache a mesh's
 // points and faces, not its velocities, so a mesh rebuilt each frame (a fluid mesher's) could not be blurred.
 //

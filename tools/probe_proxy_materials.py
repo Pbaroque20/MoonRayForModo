@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: a Scene Proxy's shader layers reached through the adapter's MR_foreign_layers, and the proxy's scene through
 them. Opens test-results/references/proxy.lxo; the adapter from PROBE_BRIDGE where given (a build not yet in the kit).
 Writes test-results/references/proxy_materials.json."""

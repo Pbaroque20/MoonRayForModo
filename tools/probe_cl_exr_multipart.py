@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Render item's Multi-Part EXR control in Modo: it reads, it sets, and the scene written then has its parts. Run through
 tools/launch_cl_probe.py. Writes test-results/layered-exr/control.json."""
 import json

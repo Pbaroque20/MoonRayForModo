@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The MoonRay preview window: the image, and what is used while looking at it.
 
 Render settings live on the scene's Render item and are edited in its MoonRay properties

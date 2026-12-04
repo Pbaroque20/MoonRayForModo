@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the compositor canvas's right-click Add Input AOV menu.
 
 The compositor's editor is opened on a new scene. The Add Input AOV menu is filled and saved as a picture, with what it

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Process texture: read as pattern 401 (modo_patterns.h mp_modo_process), its Hue, Saturation, Value and Hue Shift
 as Modo renders them; Bias and Gain away from 0.5 named as not followed. No Modo."""
 import colorsys

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: in Draft, the paper fills the frame the camera renders and the rest of the view is black."""
 import json
 import pathlib

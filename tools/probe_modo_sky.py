@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: have Modo's own renderer draw its physically based daylight, as the reference the plugin's sky is held to.
 
 Each case is the sky seen through a spherical camera (a latitude-longitude picture), and a white

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A MoonRay scene (RDL) as editable Modo content.
 
 MoonRay's own reader opens the file in a separate process and hands every object over with its class and

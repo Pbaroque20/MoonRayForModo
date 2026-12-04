@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: how the Links panel (links.py) can write a mesh being edited to its file while it stays editable.
 A. proxy.convert writes what: the selection logged before each convert, the file opened afterwards.
 B. A copy: the mesh duplicated (item.duplicate as Modo's menu runs it), the copy alone selected and converted to the

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the car's tyre tread material (the Group Mask report: a white border where Modo blends the masked
 material into the one underneath). Opens test-results/rt-car/car_aces.lxo and writes down the Shader Tree around
 'tire dirt mask' (each layer's type, effect, blend, opacity, image, its UV map, alpha use, low and high values,

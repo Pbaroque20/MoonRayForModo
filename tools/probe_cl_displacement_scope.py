@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: which surfaces the guard against too fine a displaced cut counts (host.modo_cut_refused), against what
 Modo's displaced render cache then holds, at a Displacement Rate of PROBE_RATE pixels (3) at 1920 x 1080.
 - mask: two 10 x 10 m planes, the Displacement layer in a group mask for the first alone. The render cache lists the

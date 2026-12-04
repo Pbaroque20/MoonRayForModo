@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Original MoonRayForModo fur geometry, using MoonRay's procedural API.
 //
 // The fibres of Modo's fur come to MoonRay in a file of plain numbers written by modo_fur_grow, in place of lists in

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Render Animation window's values, frame names and the folder its sequences share. No Modo."""
 import json
 import sys

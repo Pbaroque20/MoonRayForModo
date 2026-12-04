@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: a Modo Mesh Light in XPU2 and MoonLightIPR. A floor and a hidden panel above it, the panel the Prototype of a
 Mesh Light (radiance 3), Modo's own lights and environment off; rendered in the preview window by XPU2 (MoonRay engine,
 XPU2 chosen) and by MoonLightIPR, the window grabbed after each. Writes test-results/mesh-light-engines/."""

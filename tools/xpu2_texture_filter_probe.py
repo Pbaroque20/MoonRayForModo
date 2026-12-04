@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare isolated CUDA point/bilinear sampling to frozen native OIIO lookups."""
 import argparse, ctypes as C, json, os, subprocess, sys
 from pathlib import Path

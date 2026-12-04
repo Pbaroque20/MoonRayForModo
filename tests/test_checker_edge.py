@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The plugin's checker (ModoTextureMap mode 2) a hair past each edge, in every engine: a surface lying on an edge (a
 floor at a whole square under a planar projection across it) reads one square everywhere. MoonRay's hit points fell
 a few millionths either side of it and half the checker became diagonal hatching through glass (interactions soak,

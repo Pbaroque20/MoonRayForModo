@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Modo's Smooth Positions for the plugin's Python (moonray_modo/smooth_positions.py): a displaced polygon cage split
 // n times onto Modo's smooth surface, its points placed as Modo's render cache places them (Phong tessellation at a
 // shape factor given, a half: each point the mean of its place on the flat face and Phong's), each edge's points made

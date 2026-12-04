@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Textures held smaller (the Grass scene's 8K maps went into XPU2's texture overflow mode at 4 GB): the kit makes a grey
 image one channel (maketx --monochrome-detect, which MoonRay reads grey in all three, gray_to_rgb); XPU2 holds a float file
 in half floats, rounded (tiles past their range in floats), a grey one in one channel, and a flat tile as its one value, its

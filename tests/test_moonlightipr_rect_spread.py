@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's RectLight Spread in MoonLightIPR (lights suite: MoonLightIPR 0.874 at every spread, MoonRay 0.39, 0.59,
 0.87 at 0.1, 0.5, 1): the kit sends it as 90 degrees times it in a rect light's cone, the renderer turns it into the
 tangent of MoonRay's pyramid, and the kernel shines a tent across it (RectLight.cc). No GPU here."""

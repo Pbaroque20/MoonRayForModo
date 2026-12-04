@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's fur in evaluated geometry: Modo gives its strands' pieces no corner indices (LXe_NOTAVAILABLE), so the
 geometry adapter makes them from each point's place along its strand; a piece it still cannot read is left out and
 counted, with a notice, rather than stopping the render. A fur's strands stand with their mesh, so moving an item

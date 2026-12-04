@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 import unittest
 from xpu2.images import compare_rgba
 from tools.xpu2_repeatability import cases, successful

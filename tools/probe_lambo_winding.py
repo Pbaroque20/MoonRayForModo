@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Do the Lamborghini's coated meshes face out? Run through tools/launch_cl_probe.py. For each mesh in a coated DwaMetalMaterial, the
 share of its area whose winding normal points away from the car's centre, once its matrix is applied (a low share: faces point
 inward, so MoonRay drops the coat there), and whether its matrix mirrors. Writes test-results/car-paint-scene/lambo_winding.json."""

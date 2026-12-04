@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A number changed by dragging on it, as Modo's own fields are: the preview window's EV and gamma, and the MoonShine
 graph's numbers.
 

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: whether a scene (MOONRAY_PROBE_SCENE) holds still for motion blur (incremental.rigid) before and
 after a sphere is added and given a MoonRay material, and if not, what stops it: an item kind not taken to be steady,
 a deformer, a projected texture, or a mesh not standing with its item. Writes test-results/cl-export/prep/rigid.json."""

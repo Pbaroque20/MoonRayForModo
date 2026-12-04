@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo with its window (tools/launch_gui_probe.py): MoonRay > Shader Tree -> MoonShine (shader_tree_dialog) on
 MOONRAY_PROBE_SCENE, its questions answered beforehand: Cancel pressed while the third material is read (the scene must
 be as it was), then Convert the Current Scene, then Open a Scene and Convert. The progress bar's stages and values are

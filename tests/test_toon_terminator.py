@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The toon terminator preference: toon materials lit by their smooth normals on coarse meshes (issue 129).
 
 MoonRay reads MOONRAY_MODO_TOON_TERMINATOR as it starts; the plugin sets it from the MoonRay preference, on by default."""

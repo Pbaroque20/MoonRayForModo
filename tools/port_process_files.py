@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Use Windows temporary paths and native process memory accounting."""
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Dense glitter in MoonRay's Vector and XPU modes (tools/port_flake_caches.py): a ball of fine, dense metallic flakes,
 many to a pixel, which sends MoonRay to its stochastic flakes lobe. Before the fix, Vector and XPU ended with a stack
 overflow (exit code 0xC00000FD) the first time it was shaded; Scalar rendered it.

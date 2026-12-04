@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: can a Modo replicator place copies of a prototype with a turn and size of their own at each point?
 
 Lists Modo's particle vertex map kinds, makes a point mesh of three points with a particle size map and, where Modo has

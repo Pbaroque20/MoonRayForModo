@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What the preview's pictures take in memory at the render's size (picture_memory): said in the MoonRay Terminal once
 a render and size, among the notices when a picture is past 64 MB (a 4K one is), and as a warning where the memory
 free is short for pictures that size."""

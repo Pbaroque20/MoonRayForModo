@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: MOONRAY_PROBE_SCENE opened as MOONRAY_PROBE_HOW says: 'loader' through MoonRay > Open Scene as
 MoonShine (moonray.material.openSceneAsMoonShine), 'normal' opened as usual and then moved with Move Shader Tree
 Textures to MoonShine Graphs. Writes to MOONRAY_PROBE_OUT: report-<how>.json (the report, clips, layers, the process's

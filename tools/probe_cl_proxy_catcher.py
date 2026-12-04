@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: which part of handing a Scene Proxy's scene to Python leaves Modo crashing as it quits. MODE: none (no
 listener), drop (the listener keeps nothing), wrap (it wraps the scene and drops it), keep (it keeps the wrapper,
 released before quitting)."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's scene-wide coordinate slots (64, form 'b'): layers each with its own repeat all get one, as a car's
 Shader Tree needs (the Cobra's tyre sidewalls went untextured at 8); the ones past them are named in a notice; and an
 image the card refuses is kept in the computer's memory, not left out."""

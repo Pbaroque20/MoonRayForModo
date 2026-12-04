@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What the preview window does besides previewing: output renders, exports, packaging and the
 dialogs for the scene data that has no place in a properties form. The MoonRay menu, the Render
 item's form and the window's own menus all come here through Panel.run().

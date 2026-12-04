@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Plugin About window with user-supplied artwork and separate license credits."""
 from pathlib import Path
 from PySide2 import QtCore,QtGui,QtWidgets

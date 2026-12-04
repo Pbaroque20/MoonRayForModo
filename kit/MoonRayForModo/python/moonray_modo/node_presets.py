@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The graph editor's presets: selected nodes with the wires between them, or a whole network with its outputs and override
 layers, kept as files of their own for use in any scene: %APPDATA%\\MoonRayForModo\\Graph Presets. A texture is kept by the
 path it has; where it is not on the machine that opens the preset, the render says so as for any scene."""

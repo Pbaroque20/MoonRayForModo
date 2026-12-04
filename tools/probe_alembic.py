@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: Alembic in the kit. A small mesh made and bent over time (a morph deformer keyed 0 -> 1), saved as
 Alembic, then loaded back each way Modo's Alembic loader offers: as Modo meshes with an Alembic streaming deformer, as
 Alembic Mesh items (streamed), and static. For each, what items Modo makes and what the kit reads of them at two times

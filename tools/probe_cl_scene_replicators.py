@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: the replicators of a saved scene (MOONRAY_PROBE_SCENE, opened and never saved) in MoonLightIPR.
 For each replicator: what feeds it and what it copies, and how many copies Modo's render cache holds of each source;
 then the scene captured as the preview captures it (still, and for motion blur) and packed for MoonLightIPR: how many

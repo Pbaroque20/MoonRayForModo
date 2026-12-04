@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Control-render validation of fieldwise native surface-state capture."""
 import argparse,hashlib,json,struct,subprocess,sys
 from pathlib import Path

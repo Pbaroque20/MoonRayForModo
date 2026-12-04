@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 #pragma once
 // Defaults for relocatable Windows distributions. Explicit settings take precedence.
 #ifdef _WIN32

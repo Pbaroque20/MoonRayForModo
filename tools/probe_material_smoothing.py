@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a material's smoothing is changed from its properties after it is assigned, and a direction of
 the material is number fields.
 

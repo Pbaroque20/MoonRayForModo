@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: whether Python can reach the scene a Scene Proxy loads (its materials are items of that scene, named in the
 render cache's shader layers). Opens test-results/references/proxy.lxo, reads the render cache, then asks for sub-scenes
 and tries loading the proxy's file as a sub-scene. Writes test-results/references/proxy_scene.json."""

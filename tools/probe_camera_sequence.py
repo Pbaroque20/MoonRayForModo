@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the Camera Sequence.
 
 Two cameras are made, Wide and Close, Close with a resolution of its own (640 x 480). They are keyed to frames 0-10 and

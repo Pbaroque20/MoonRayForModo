@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare the plugin's surface Grid and Dots (procedurals.sample, laid by the kit's UVs and procedurals.uv_offset)
 with Modo's own renders of them (tools/probe_cl_surface_procedurals.py: a 2 x 2 plane, its UVs 0 to 1, seen from a
 camera on +Z, 4 units away, through a square 36 mm film and a 50 mm lens), pixel by pixel where Modo's picture is

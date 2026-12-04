@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo procedurals in the MoonShine graph editor draw a picture on their node (node_previews: the user, 2026-12-02,
 "node previews are critical"). In 0.5 only image nodes had one; nodes MoonRay works out came out white in Modo, as of a
 texture it could not open. A node MoonRay can draw on its own that reads no image file is rendered for its picture again;

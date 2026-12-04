@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Real installed-kit render/edit test; run inside graphical Modo 16.1v9.
 
 Creates a separate unsaved test scene and leaves its preview open for inspection.

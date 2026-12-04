@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: the Links panel's write of a mesh being edited (links.py), geometry only: the edited polygons copied
 (select.copy), the link file opened, its mesh's polygons replaced by them (select.paste), its place set, saved, closed.
 The open scene stays as it was. Then what proxy.restore adds to the Shader Tree, and whether removing those additions

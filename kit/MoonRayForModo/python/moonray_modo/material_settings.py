@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validation for scene-owned MoonShine controls (no host dependencies)."""
 import math
 

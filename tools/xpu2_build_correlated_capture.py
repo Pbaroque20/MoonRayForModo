@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build isolated sampler/Lambert same-call capture from frozen link inputs."""
 import argparse,json,os,shlex,shutil,subprocess,hashlib
 from pathlib import Path

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: edits that change nothing must not start realtime again. The bump-node scene (test-results/bump-node/
 bump_node.lxo: two MoonShine spheres and a floor) followed in realtime (PROBE_ENGINE: moonlightipr, or xpu2 for RT with
 MoonRay XPU2); then, a few seconds apart, edits that change nothing and, after each kind, one that does (the control):

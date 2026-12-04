@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay scenes (.rdla, .rdlb) in Modo's File > Open and File > Import.
 
 Modo asks each loader whether a file is its own. This one knows a MoonRay scene by its name, hands Modo a scene with

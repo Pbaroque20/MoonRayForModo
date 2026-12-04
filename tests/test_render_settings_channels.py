@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The render settings as channels of the Render item (moonray_modo/render_channels.py), so Modo's Channels viewport
 lists them, filters them, keys and links them: which settings are channels, their names and defaults, the channels'
 values read over the tag (overlay), and what is set on the channels for a tag (wanted, changed_channels): a scene

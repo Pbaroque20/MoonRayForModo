@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compile an isolated rough-diffuse algebra experiment; production source is untouched."""
 import argparse,ctypes as C,json,os,sys
 from pathlib import Path

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: what a Fur material's Vector VMap and width map do, as Modo's own renderer draws them. The 1 x 1 patch
 of tools/probe_cl_fur_guides.py (fibres 0.1 long, straight up), given a vector map ('FurVector', Modo's VECT kind) and
 a weight map ('FurWidth') and rendered from the side and from above, once for each case: 'plain', 'vector-lean'

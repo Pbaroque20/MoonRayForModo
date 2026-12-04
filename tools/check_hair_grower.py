@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Check that the runtime's hair grower grows the hair moonray_modo/hair.py grows, and time the two.
 
 Usage: check_hair_grower.py <runtime folder>

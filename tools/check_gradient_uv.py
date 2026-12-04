@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Gradient on Texture U and V in MoonRay and MoonLightIPR against Modo's own render: probe_gui_gradient_uv.py's
 plane as the kit captured each case, rendered by each, and U or V read back from the glow (through the probe's ramp)
 along a row and a column, beside Modo's. check_gradient_uv.py <runtime folder> [moonray|moonlightipr]..."""

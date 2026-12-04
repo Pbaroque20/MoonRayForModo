@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Tension texture (moonray_modo.tension) against the values Modo's own renders gave (probe_gui_tension_layer.py,
 probe_gui_tension_angle.py): Area as the faces' area now over at rest less 1; Angle at a fold of 30, 60, 90 and 180
 degrees; and the weights handed on, over the gradient's span."""

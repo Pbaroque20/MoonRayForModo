@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The compositor's graphs run for real: each kind of node through the runtime's image tool, on a small made-up render,
 and the picture that comes out measured against what the node should make of it.
 

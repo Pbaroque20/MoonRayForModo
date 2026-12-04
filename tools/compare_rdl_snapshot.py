@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render a captured scene (tools/probe_cl_rdl_snapshot.py) in MoonRay and MoonLightIPR, compare their brightness, and
 follow the MoonLightIPR session's memory over repeated scene loads.
 

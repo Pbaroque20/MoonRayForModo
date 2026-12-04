@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """moonray.scene.export, once Export as MoonRay Scene: opens Convert LXO to RDL, which took its place (a keymap or a
 script that names it still comes to the converter). The open scene is added there with Add Open Scene, and converted
 in the background with the others; Export as MoonRay Scene wrote it on Modo's own thread, minutes on a heavy scene."""

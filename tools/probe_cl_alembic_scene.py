@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: an Alembic file's meshes rendered by the kit itself (extra_geometry.alembic_scene_meshes), as a tester's
 fluid (MOONRAY_PROBE_SCENE, Mesher.abc) needs: a new scene, a locator whose production Geometry file is the .abc, the
 frame (MOONRAY_PROBE_FRAME) read with motion blur as a render reads it, the camera aimed at the fluid, and the scene

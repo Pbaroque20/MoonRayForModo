@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: does Assign MoonShine Material tag every polygon of a mesh?"""
 import json
 import pathlib

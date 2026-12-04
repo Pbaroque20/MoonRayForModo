@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Rest positions for meshes (MoonRay's ref_P), for what reads a surface in reference space.
 
 Glitter set to reference space places its flakes by each point's rest position, so that they stay on a surface as

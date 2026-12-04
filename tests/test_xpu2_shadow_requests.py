@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 import json
 import unittest
 from xpu2.shadow_requests import summarize

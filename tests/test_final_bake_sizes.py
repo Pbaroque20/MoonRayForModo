@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonShine graphs baked for MoonLightIPR at a final render's sizes (graph_bake.final, set by moonlightipr_scene's pack
 for a Render, whose images are at their full size): over an image, that image's own size within FINAL_TILE_LIMIT; a
 map of its own at FINAL_RESOLUTION; one laid out in the object's space at FINAL_SOLID_RESOLUTION. Realtime keeps its

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Displaced instances: their even scale goes into the mesh's points (MoonRay displaces an instancer's reference in its
 own space), and the reference is diced finely enough for its nearest placement (instanced_resolution)."""
 import sys

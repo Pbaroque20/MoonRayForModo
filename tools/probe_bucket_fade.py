@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the outlines of MoonRay's tiles fade out when it leaves them.
 
 The preview window is given outlines as MoonRay sends them, then told they are gone. The view is pictured while they

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's binary scene format (RDLB), written here for the heavy arrays of the scene's geometry.
 
 A scene is then two files MoonRay is given in turn: its text (RDLA) declares every object and sets everything else,

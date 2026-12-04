@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Only the materials something rendered wears are read at a material edit and handed on (host.worn_tags): a hidden
 mesh's materials and their images are left alone."""
 import ast

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI check that the alpha is blurred by depth of field as the picture is, in stills and in animations, with MoonRay XPU,
 MoonRay XPU2 and MoonLightIPR: a cube 4 units from a camera focused at 1 unit with a wide aperture (f/0.5), so that its
 edges are soft, nothing behind it. Stills: Render EXR for MoonRay XPU and XPU2 (still_<engine>.exr), and for MoonLightIPR

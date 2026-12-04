@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build modo_fur_grow.exe, which grows Modo's fur as moonray_modo/fur.py does, many times faster and with no limit.
 
 Usage: build_fur_grower.py [runtime folder to copy it into ...]

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test, the artist's order of 2026-10-30: a sphere with a Dwa material is rendered in the preview window
 (MoonRay, standard XPU), an image is then wired into the material's albedo in its graph, and the scene rendered again.
 Records how much each picture varies (a texture that does not reach the render leaves the sphere one colour).

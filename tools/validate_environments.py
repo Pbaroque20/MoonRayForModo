@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native CPU environment tests: colors, visibility, gradients and HDR range."""
 import json
 import os

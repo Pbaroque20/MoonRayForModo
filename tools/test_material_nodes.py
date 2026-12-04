@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred standalone graph/MaterialX checks. No renderer or Modo is launched."""
 import copy
 from pathlib import Path

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR against MoonRay on scenes captured from Modo, with Modo's own materials on them.
 
 tools/probe_fresnel.py saves each of its scenes as the plugin read it from Modo. Each is rendered by both

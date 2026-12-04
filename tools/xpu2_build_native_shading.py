@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build isolated retained-object control/probe shading DLLs; never rebuild shared source."""
 import argparse
 import hashlib

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR scene packing and change detection; run outside Modo, no GPU needed."""
 import struct
 import sys

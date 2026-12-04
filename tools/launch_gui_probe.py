@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Start a separate graphical Modo instance with a project-local test profile."""
 import pathlib
 import shutil

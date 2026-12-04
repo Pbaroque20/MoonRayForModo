@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's glass in MoonRay: its Transmission Color through a solid (Modo tints once, MoonRay at each surface, so a
 Modo material's colour reaches MoonRay as its square root, plain or from the Shader Tree through a gamma map; a thin
 surface and MoonRay's own materials keep it as it is), and its refraction roughness through the curve fitted to Modo's

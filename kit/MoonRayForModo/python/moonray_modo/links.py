@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay > Links: the scene's meshes listed as Adobe Illustrator's Links panel lists placed images, each with its
 file and whether it is linked or embedded.
 

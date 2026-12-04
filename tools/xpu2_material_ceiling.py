@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Frame cost ceilings and reference-only multiworker variation, before a new GPU job."""
 import argparse
 import json

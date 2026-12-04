@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Map Windows console interrupts to MoonRay's checkpoint request."""
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]

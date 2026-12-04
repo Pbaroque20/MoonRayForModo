@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Hold real CUDA streams after submission; verify cancellation retains slot resources."""
 import argparse,gzip,json,subprocess,sys
 from pathlib import Path

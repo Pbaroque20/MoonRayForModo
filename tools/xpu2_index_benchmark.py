@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare identical metadata updates against the recorded pre-optimization index."""
 import argparse,json,os,subprocess,sys
 from pathlib import Path

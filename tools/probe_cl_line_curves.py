@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: a mesh of LINE polygons with its object overrides' Curves on (as the soak's curve and hair cells
 make one) read by the kit as the preview reads a scene: are its curves in extra_geometry, and what did the mesh reader
 note of it (mesh_reader.SURFACES_ONLY)? Writes test-results/cl-export/line_curves.json."""

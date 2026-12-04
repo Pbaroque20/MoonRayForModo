@@ -1,4 +1,6 @@
-﻿"""Offscreen Qt check that the MoonShine graph's numbers drag as the preview window's EV does (scrub_field): a decimal
+﻿# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""Offscreen Qt check that the MoonShine graph's numbers drag as the preview window's EV does (scrub_field): a decimal
 NumericField and a whole-number IntegerField step with the pointer, Ctrl finer, from the number or the arrows, and a
 whole drag is one undo in the graph editor's remember(). Run with Modo's Python as check_scrub_field.py is."""
 import os, sys, types

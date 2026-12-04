@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 #pragma once
 #include "modo_bucket_tracker.h"
 #include "modo_bucket_size.h"

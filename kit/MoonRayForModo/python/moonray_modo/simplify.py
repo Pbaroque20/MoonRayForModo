@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A dense polygon mesh made lighter for a realtime preview, by the geometry adapter (bin/MoonRayGeometry.lx,
 MR_simplify, meshoptimizer's simplifier): fewer triangles where it is small on screen, within an error the preview
 cannot show (moonlightipr_detail says how far), its normals, texture coordinates and materials kept where they part and

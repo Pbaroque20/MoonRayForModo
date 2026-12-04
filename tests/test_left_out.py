@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What of a scene is left out is said in Notices, and a group's blend mode the plugin lacks stops nothing. No Modo."""
 import sys
 import types

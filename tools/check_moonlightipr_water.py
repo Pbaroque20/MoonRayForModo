@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's water against MoonRay's: a flat plane of the ocean demo's material (DwaBaseMaterial, dark albedo,
 roughness 0.03, refractive index 1.33), under a plain white sky and nothing else, seen from three heights: steep, middle
 and grazing. The plane's middle measured in each engine; the reflection should agree. Writes

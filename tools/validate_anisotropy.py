@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Check the MoonShine anisotropic highlight shape in scalar and AVX modes."""
 import json
 import os

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A texture's corrections (gamma, brightness, contrast, Low Value, High Value) are the same nodes whatever their values:
 a change of them is a value MoonRay's session takes as it is (scene_delta), not a new scene to load whole."""
 import sys

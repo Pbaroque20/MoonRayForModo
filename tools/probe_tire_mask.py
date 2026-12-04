@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Hyundai's tire mask: the Shader Tree layer whose name ends in "_checkHere", the group it sits in, and every
 layer beside and under it, with what decides how they mix (effect, blend, opacity, invert, the image and its UVs).
 Writes test-results/tire-mask/tree.json.  MOONRAY_PROBE_SCENE: the scene."""

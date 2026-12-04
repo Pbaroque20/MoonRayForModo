@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's shading models as the lobe, roughness and strength MoonRay draws them with."""
 import sys,unittest
 from pathlib import Path

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """An Environment's Shader Tree layers as a MoonShine graph (MoonRay > Move Shader Tree Textures to MoonShine Graphs), so
 that Modo holds its images no more.
 

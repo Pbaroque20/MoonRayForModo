@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Turn Modo's own pictures of its solar disc into the table the plugin reads.
 
 Usage: build_modo_disc.py <moonray-runtime>

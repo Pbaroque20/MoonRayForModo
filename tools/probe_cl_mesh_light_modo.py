@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: which way Modo's own renderer shines a Mesh Light. A floor, a camera below a panel and looking along
 the floor, the panel a Mesh Light's Prototype with its polygon facing down (toward floor and camera) or up, and the
 same scene lit by Modo's default directional light as a check that rendering works at all. Each rendered by Modo; the

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the preview window before anything is rendered shows MoonRay's crest."""
 import pathlib
 import traceback

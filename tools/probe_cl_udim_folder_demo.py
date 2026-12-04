@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a UDIM set as an FBX import leaves it in Modo, read by the kit and written for MoonRay. A cube whose six
 faces each lie in their own UDIM tile (1001 to 1006), an Image Folder of six images each carrying its tile's number,
 and an image layer laid on through the folder with Use UDIM on and its repeat modes on Reset (textures.folder_tiles,

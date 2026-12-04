@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Why the teapot of SSS_moonlight.lxo is greener in MoonLightIPR than in MoonRay: the scene read by probe_cl_snapshot_scene.py with its
 material changed one thing at a time, in both renderers, and the colour on the same spots. check_sss_colour.py [case ...]."""
 import copy

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: a tester's report. A VDB sequence (EmberGen's explosion, static unticked) renders, but with a plane added an error
 comes and nothing is rendered; and XPU2 falls back to XPU for the sequence where a static file stays on XPU2. A VDB shape
 and volume as Load VDB File makes them, the sequence's frame 40, a plane beneath it; rendered at frame 40 with MoonRay

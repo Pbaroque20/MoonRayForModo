@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a mesh's fur read by the geometry adapter (fur_reader) against the reading in Python, the same
 triangles, normals, materials, maps and guides handed to the grower, and how long each took. Scenes: the guides and
 maps scenes of tools/probe_cl_fur_guides.py and probe_cl_fur_maps.py (their Fur set to follow guides, a weight map

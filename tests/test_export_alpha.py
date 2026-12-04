@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The beauty saved with the render's alpha, and outputs saved as one multilayer OpenEXR: the image tool's arguments."""
 import sys
 import unittest

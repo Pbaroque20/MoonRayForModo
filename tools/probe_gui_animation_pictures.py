@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test of Render Animation's frames as pictures alone, and of the denoised frames' names, in a new scene with a moving
 cube (frames 1-2): denoised EXRs, then denoised PNG, JPEG, TIFF and Targa with no EXR left, then the PNGs asked for again.
 Writes test-results/animation-pictures/."""

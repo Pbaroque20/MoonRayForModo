@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The MoonRay Source Override "Displaced hard edges stay sharp" (MOONRAY_MODO_DISPLACED_HARD_EDGES): MoonRay drops a
 displaced polygon mesh's normals and shades it smooth all over from its displaced shape, so a box's edges came out
 round where Modo keeps them sharp. With it on, each corner where a point's faces disagreed as given gets a normal over

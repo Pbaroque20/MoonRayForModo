@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: Scene Proxies and imported references as the kit reads and MoonRay renders them, beside Modo's renders.
 
 Needs test-results/references/src.lxo, proxy.lxo and referencing.lxo (tools/probe_references.py, tools/probe_proxy.py).

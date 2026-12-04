@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred pure-Python checks; not executed during implementation."""
 import copy,json,sys,tempfile,unittest
 from pathlib import Path

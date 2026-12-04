@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: what Modo hides is hidden in MoonLightIPR as it is in MoonRay.
 
 Four cubes stand in a row: one plain, one with its eye off (Visible: No), one with Render: No, and one whose eye is off

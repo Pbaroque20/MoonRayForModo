@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Small pictures of what each texture node makes, drawn on the node in the graph editor.
 
 A colour correction, a ramp or a noise said nothing of what it did until the scene was rendered. Each texture node

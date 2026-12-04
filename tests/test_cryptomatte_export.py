@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Cryptomatte saved by Export AOVs: its channels under a layer of its category's own name, the channels MoonRay keeps
 only for resuming left out, and the standard header every reader needs (Photoshop's through ProEXR or Exr-IO, Nuke,
 Fusion), written word for word: the image tool would otherwise work out the manifest's braces. No Modo launch."""

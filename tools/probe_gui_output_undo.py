@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: undo and redo of a graph's output changing, an assigned material and a layer one, the form on the screen each
 time, and whether marking a layer of an older scene leaves the undo history (MOONRAY_PROBE_OLD_SCENE names a scene holding an
 unmarked DwaRefractiveMaterial layer). Runs on timers: Modo refuses undo inside a script, and groups a

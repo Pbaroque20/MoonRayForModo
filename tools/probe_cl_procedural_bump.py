@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: procedural bumps (Modo's Noise and Checker, Solid as Modo makes them) as Modo renders them and as
 the plugin exports them. Four cubes in a row, lit from the side, each with a material of its own (by a material tag on
 all its polygons) and, above it in the same group, a procedural layer set to Bump:

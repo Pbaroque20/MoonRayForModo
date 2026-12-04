@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo image clips beyond a still image: image sequences, and the clip and layer choices that change how an image is
 read, for a render of the Shader Tree (layers.collect), for the graph's Image node (nodes.emit, MoonLightIPR's
 graph_image) and for Move Shader Tree Textures to MoonShine Graphs (shader_tree_transfer, shader_tree_scene).

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A map wired to DwaBase's diffuse transmission colour reaches MoonLightIPR as a layer of its own channel (28, the back:
 CHANNEL_BACK in moonlightipr/src/device/shared.h), at the material's diffuse transmission amount, rather than left out.
 No Modo."""

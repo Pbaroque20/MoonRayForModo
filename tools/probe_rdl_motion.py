@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: an imported MoonRay scene with motion blur becomes keyed Modo animation, a changing shape a keyed morph.
 
 The plan of test-results/rdl-motion/moving.rdla (a box, a light and the camera moving over a shutter of -0.25 to 0.25

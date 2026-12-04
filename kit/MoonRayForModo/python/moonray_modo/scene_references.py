@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Resolve artist-selected projector/camera/locator references at capture time."""
 from contextvars import ContextVar
 from contextlib import contextmanager

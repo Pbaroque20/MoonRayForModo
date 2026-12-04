@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Pictures for the docs, from a test Modo: Convert LXO to RDL after converting two small scenes made here, the Render
 Animation window with MoonRay (XPU2) chosen, and the Preview Preferences with Follow drags. The scenes and the files
 live under C:\\Users\\Public\\Documents\\MoonRay Docs, so that no one's own paths show. Writes test-results/docs-images/."""

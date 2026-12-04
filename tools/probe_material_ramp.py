@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a material's ramp opens in the ramp editor from its properties, and a projection's transform
 in the graph editor is a move, a turn and a size.
 

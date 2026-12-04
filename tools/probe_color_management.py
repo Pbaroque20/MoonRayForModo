@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Discover where Modo keeps its colour management: the scene's OCIO configuration, an output's view and the defaults."""
 import json
 import pathlib

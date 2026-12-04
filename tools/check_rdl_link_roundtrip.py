@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Ask the native RDL reader to verify exported shape light/filter/shadow assignments."""
 import argparse, json, subprocess, sys
 from pathlib import Path

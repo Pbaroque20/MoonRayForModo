@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Check imported mesh-emitter light/shadow links in an isolated Modo scene."""
 import json,os,tempfile,traceback
 from pathlib import Path

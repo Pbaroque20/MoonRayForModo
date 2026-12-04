@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred checks. Do not run automatically.
 Host checks after installation: OCIO/LUT+AOV switching during render and after
 completion; camera/material/single-mesh edits; structural edits; cancellation;

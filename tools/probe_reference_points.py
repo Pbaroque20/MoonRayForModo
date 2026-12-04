@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a Modo mesh with glitter in reference space carries its rest positions (ref_P) to MoonRay.
 
 A sphere is given DwaBaseMaterial with glitter shown in reference space. Noted: whether the scene asks for rest

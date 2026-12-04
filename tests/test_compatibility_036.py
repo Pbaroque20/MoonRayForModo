@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred checks for 0.3.6; intentionally not run during implementation."""
 import copy,json,sys,tempfile,unittest
 from pathlib import Path

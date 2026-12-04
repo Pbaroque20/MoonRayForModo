@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """XPU2 paused under Safe Denoising is taken up by Continue.
 
 Two faults made Pause a plain stop and Continue a render from the start: the stop and its keeping asked whether XPU2

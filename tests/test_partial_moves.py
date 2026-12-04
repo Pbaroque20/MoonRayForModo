@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A move after the scene was read is never a whole reading again (incremental.classify): any item moved (a group, a
 locator, the root a car hangs from) has every mesh that stands with its item asked where it now is, instances among
 them; only copies that stand with no item of their own (a replicator's), meshes a deformer bends and meshes textured by

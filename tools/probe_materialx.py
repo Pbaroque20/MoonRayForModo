@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: import a MaterialX file onto a ball, render it in the preview window and open its graph.
 
 The file is PROBE_MTLX."""

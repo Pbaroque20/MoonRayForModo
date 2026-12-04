@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Draft goes off for a render; Denoised Beauty denoises of itself; the mode shown in the corner.
 
 Two balls, no denoiser set in the scene.

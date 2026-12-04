@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Typed defaults from the bundled MoonRay declarations; never evaluate C++ text."""
 import copy
 import json

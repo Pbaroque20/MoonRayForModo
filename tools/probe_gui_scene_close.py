@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a scene closed under the graph editor. A first scene with a material; a second scene made, its
 material's graph open in an editor window and in the dock (moonray.graph.dock); the second scene closed. The window
 must close and the dock let go of the material, nothing written; then the first scene's material, selected, shows in

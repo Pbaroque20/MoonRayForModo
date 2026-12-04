@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Backplate item (backplate.py): its projections, the camera's card, its ground, and the environments it gives."""
 import math
 import pathlib

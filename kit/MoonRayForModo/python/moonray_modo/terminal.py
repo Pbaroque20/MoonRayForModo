@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The MoonRay Terminal: every program the plugin runs, shown as on a command line: the command, what the program
 prints, and how it ended.
 

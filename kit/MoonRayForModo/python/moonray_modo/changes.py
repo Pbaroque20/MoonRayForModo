@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Conservative host notifications; scene access is deferred to the idle timer."""
 import lx,lxifc
 

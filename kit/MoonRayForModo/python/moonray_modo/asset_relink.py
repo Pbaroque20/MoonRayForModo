@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Reviewable relinking of missing images: Modo's image clips, and the images MoonRay node graphs name (an image node's
 file, an ImageMap's texture). A graph's image is offered the file rendering already finds for it (textures.relink_graph:
 beside the scene by its last folders, or by its name in a folder the scene's own images are in); a clip's replacement

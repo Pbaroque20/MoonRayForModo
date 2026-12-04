@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a region drawn after a full render, then rendered, with MoonRay XPU and with XPU2.
 
 For each renderer (Preferences > MoonRay > XPU2: MoonRay XPU, then XPU2), with the scene in XPU mode and Draft off: a full

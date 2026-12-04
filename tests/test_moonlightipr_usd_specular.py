@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A UsdPreviewSurface in the specular workflow in MoonLightIPR reflects its specular colour as MoonRay does with the
 MoonRay Source Override "USD specular workflow" (moonlightipr_materials.usd_specular_workflow): a white specular colour
 all reflection, a dielectric's 4% the default glossy surface, colours between a share of metal; off, no highlight, as

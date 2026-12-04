@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Do not accept incomplete or unequal scheduling measurements as speedup evidence."""
 import copy
 import importlib.util

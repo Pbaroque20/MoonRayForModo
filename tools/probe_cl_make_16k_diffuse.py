@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: a test scene for XPU2 with a 16K diffuse map, as a tester's volcano had (16384 x 16384): the
 reference scene (test-results/references/src.lxo) with test-results/volcano/diffuse16k.exr as a diffuse image layer on
 its first UV map over everything, saved as test-results/volcano/diffuse16k_exr.lxo. Writes make.json beside it."""

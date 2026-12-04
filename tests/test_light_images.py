@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Modo light's Shader Tree images as the kit draws them (light_images): where Modo looks a light's image up (the
 light's own point, through the Texture Locator), the colour of a light without a size, the picture laid across an area
 light (mirrored across, as MoonRay lays a RectLight's texture), and what MoonRay is given for it. No Modo or renderer

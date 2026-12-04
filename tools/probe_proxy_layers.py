@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: whether the kit can load a Scene Proxy's file into a private scene of its own (not the user's), to read the
 proxy's materials from: CreateScene, then SubSceneLoad of the proxy's file into it. Opens
 test-results/references/proxy.lxo. Writes test-results/references/proxy_layers.json."""

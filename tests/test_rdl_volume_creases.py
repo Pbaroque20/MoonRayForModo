@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A MoonRay mesh full of fog comes in as a mesh whose material holds the volume's item, and Modo's subdivision
 weights go out to MoonRay as creases and corners."""
 import sys

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: an Environment's Shader Tree layers moved into its MoonShine graph by Move Shader Tree Textures to
 MoonShine Graphs (moonray.material.moveShaderTreeTextures; shader_tree_environment). MOONRAY_PROBE_CASE picks the
 environment, made in a new scene (a floor, a cube and a ball under it, no light but the environment):

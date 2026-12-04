@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred sequence recovery checks; run inside Modo's Python/Qt environment."""
 from pathlib import Path
 import sys

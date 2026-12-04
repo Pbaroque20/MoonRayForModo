@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Four of the plugin's changes to MoonRay, each behind a switch of its own (MoonRay Source Overrides in the plugin's
 preferences, each on by default); off, MoonRay behaves as its source does.
 

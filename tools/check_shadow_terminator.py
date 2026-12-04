@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare MoonRay's terminator correction on a captured plugin scene."""
 from pathlib import Path
 import json

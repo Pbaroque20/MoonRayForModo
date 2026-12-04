@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a preview stopped by hand is kept as finished, and denoised where that is asked for.
 
 A ball is previewed with Live off. With MoonLightIPR a render is started and stopped a moment later: it must end as a

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Vertex Map Texture with Color on reads its map as an RGB map, the colour itself (Modo's render of the
 processing suite, 2026-12-02: a weight map so read draws black). MoonRay is given the RGB attribute; MoonLightIPR three
 rows, one a channel, added. No Modo."""

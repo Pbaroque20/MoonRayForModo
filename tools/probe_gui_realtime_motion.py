@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a copy of dragon_test.lxo (MOONRAY_PROBE_SCENE), or a new scene's moving cube. Render with Motion Blur on on the Modo camera
 alone; then XPU2 realtime with its preference off and on. Saves each picture and says whether its scene had motion blur.
 Writes test-results/realtime-motion/."""

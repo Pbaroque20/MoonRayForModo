@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Export AOVs. A group's own checkbox, clicked, unticks and ticks what is under it; the window's
 writers save a beauty with the render's alpha as PNG and as OpenEXR, and the outputs as one multilayer OpenEXR. The
 buffers are small made-up files in test-results/export-alpha. Writes report.json there and a picture of the window."""

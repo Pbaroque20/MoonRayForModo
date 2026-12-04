@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render a quad captured from Modo with its image applied three ways, in MoonRay and MoonLightIPR.
 
 tools/probe_graph_image_capture.py makes the capture: a quad facing the camera whose material

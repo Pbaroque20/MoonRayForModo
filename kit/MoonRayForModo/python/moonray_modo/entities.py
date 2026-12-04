@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's own scene objects as Modo items: lights, light filters, cameras, shapes and volumes.
 
 An entity is a locator that carries a MoonRay class name and the attributes the user has set,

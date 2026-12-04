@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: which of the rebuilt tyre's material groups Modo draws where (test-results/tyre-group-mask/
 tyre_group_mask.lxo). Every advancedMaterial in the tread's group (Reifen_Laufflaeche) made red and in Reifenmaterial's
 made green, the purple group switched off ('tags'); then everything restored and only the purple group left as built

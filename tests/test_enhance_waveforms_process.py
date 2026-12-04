@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Enhance: Modo's Waveforms are curves of the value beneath them (procedurals.waveform_process, modo_patterns.h
 mp_waveform, pattern 420 on), as Modo draws them: flat over nothing on a floor and on a wall, the constant beneath given
 back by Ramp, and over a ramp up the wall each one's curve (round 31, 2026-12-01: within 0.03 on average of Modo's for

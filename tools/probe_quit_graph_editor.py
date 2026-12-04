@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Does Modo quit cleanly with a graph editor open? A cube, the graph editor opened on its material, then app.quit.
 PROBE_QUIT_STEP narrows it down: 'editor' (the default) opens the editor; 'hidden' opens and hides it; 'closed' opens
 and closes it before quitting. Writes test-results/quit-graph-editor/<step>.json; the exit code is the answer."""

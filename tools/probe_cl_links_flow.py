@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: the Links panel's module (links.py) end to end in a test scene: two meshes linked, one brought back to
 edit, edited, written (Update File, geometry only: the same item), moved and written by the save step (after_save),
 its file changed on disk, made a proxy again (Done Editing), relinked, embedded; each action run as moonray.links.act, as

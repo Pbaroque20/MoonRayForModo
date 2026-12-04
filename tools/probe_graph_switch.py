@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a scene whose graph has two material outputs (MOONRAY_PROBE_LXO, the tester's dragon_test.lxo).
 The graph editor's list of networks is written down, then, as the tester did: the editor opened on the first material,
 closed; opened on the second; the first chosen from its list. Each step is written down before the next, so that where

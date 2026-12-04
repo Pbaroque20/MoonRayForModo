@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Shader Tree displacement and stencil layers: a displacement layer gives the material a NormalDisplacement, its
 height times the material's Displacement Distance, and no attribute of the material; a stencil takes the surface away
 where it is white, through the material's presence."""

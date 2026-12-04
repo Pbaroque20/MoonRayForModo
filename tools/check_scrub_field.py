@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Offscreen Qt check of scrub_field.ScrubSpinBox (the preview window's EV and gamma): a drag across the number steps
 it, Ctrl finer and Shift coarser, within its range; a click without a drag only puts the cursor in it. Run with Modo's
 Python as moonlight-dev-environment says (QT_QPA_PLATFORM=offscreen)."""

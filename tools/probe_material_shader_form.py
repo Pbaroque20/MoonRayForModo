@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the Properties form of one MoonRay material, by its shader (MOONRAY_PROBE_SHADER, default
 DwaSwitchMaterial). A cube is given a new material of that shader, which is selected, and Modo's window pictured."""
 import json

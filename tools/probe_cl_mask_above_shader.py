@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: a Shader Tree group moved above the Base Shader, where Modo applies it to nothing. The mask
 reference scene (tools/make_mask_reference.py) is opened, its Part mask moved to the top of the Shader Tree, and the
 scene exported (test-results/mask-reference/above_shader.rdla) with its notices."""

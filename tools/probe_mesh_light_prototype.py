@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: how a Modo Mesh Light names its Prototype mesh (Properties > Prototype, light.mesh), for the kit to make
 that mesh emit. A cube made, a Mesh Light made with the cube as its prototype; then every item graph the light is linked
 through, its channels, what light.mesh says, and whether the render cache has a surface for the light. Writes

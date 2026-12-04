@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Keep a per-process Python stack log for native material-preview failures."""
 from .cache_folder import root as cache_root
 import faulthandler,os,tempfile,time

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A VDB's emission grid of single values (a temperature or flames grid) glows grey.
 
 MoonRay's VdbVolume takes only an RGB (vector) grid as its emission grid: any other is refused at load with "Emission grid:

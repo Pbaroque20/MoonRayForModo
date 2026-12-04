@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Reload the updated preview without closing Modo or changing scene geometry."""
 import importlib
 import json

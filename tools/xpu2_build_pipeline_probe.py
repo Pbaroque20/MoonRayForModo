@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Audit the consolidated builder's retained history and generated-source equivalence."""
 import argparse
 import hashlib

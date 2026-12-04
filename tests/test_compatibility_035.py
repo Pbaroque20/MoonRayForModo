@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred offline regression checks. This module is never run by the installer."""
 import copy
 import sys

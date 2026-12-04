@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR at Total bounces 0: glass past Total bounces (the MoonRay Source Override "Glass past Total bounces",
 params.mirrorOutsideTotal) is not followed, as MoonRay and XPU2 (async_integrator.h: maxDepth > 0) follow no lobe
 then. The render settings soak (frame 27, max_depth_0, 2026-12-01) had MoonLightIPR's glass see-through, 1.42x MoonRay."""

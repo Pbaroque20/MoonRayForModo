@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's evaluated geometry kept between Modo's sessions (geometry_cache, evaluated._capture_kept): a cold start reads
 again only the surfaces of meshes whose fingerprint changed, and of whatever is not a plain mesh; takes the others from
 the kept reading; keeps itself again only where a plain mesh was read anew; and reads whole where nothing is kept. The

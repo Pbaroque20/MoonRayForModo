@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The material of a user's metaltest.lxo on the MoonRay Widget's model in MoonRay, outside Modo: with its glitter as it was, off, and at
 smaller flake sizes. check_metal_glitter.py [case ...] writes test-results/metal-glitter/<case>.png."""
 import os

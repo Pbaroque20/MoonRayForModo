@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Stable MurmurHash3 object IDs and standard Cryptomatte EXR metadata."""
 import json,struct
 from .rdla import string,number,array

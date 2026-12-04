@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: PROBE_SCENE packed for MoonLightIPR as realtime packs it and as a Render does (_full_textures), every
 image the session is handed noted with its size: whether a Render's images are at their full size. Writes
 PROBE_OUT/report.json (test-results/ipr-texture-sizes)."""

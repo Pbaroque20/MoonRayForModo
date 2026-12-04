@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: how much of a scene's reading (host.snapshot) goes to Modo's Shader Tree, for PROBE_SCENE: the whole
 reading timed, then profiled, the time inside the material readers summed (material_values, image_layers,
 material_stack, evaluated.assign_materials, shader_library.mend, the ordered Shader Tree walk), as a render reads the

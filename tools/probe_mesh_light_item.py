@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """How Modo holds a Mesh Light item's geometry, for the kit to read it (a tester's mesh lights lit nothing: host.py skipped
 the meshLight type). Makes a mesh light, makes it the active layer, builds a cube into it, and asks the layer service and
 the render cache for its polygons. Writes test-results/mesh-light-item/report.json."""

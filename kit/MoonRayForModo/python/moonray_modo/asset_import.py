@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Explicit per-format asset actions, invoked through an undoable host command."""
 from pathlib import Path
 

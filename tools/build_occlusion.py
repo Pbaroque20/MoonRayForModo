@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build modo_occlusion.exe, which works out how open the points of a mesh are, as Modo's Occlusion texture measures it (occlusion.py).
 
 Usage: build_vdb_grid.py [runtime folder to copy it into ...]

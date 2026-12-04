@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Fireflies in MoonLightIPR under different Render Settings: probe_cl_firefly_scene.py's scene (scene.pickle) rendered
 at 640 x 360 with the same samples under each combination of Sample Clamp, Clamp From Bounce and Roughness Clamp. A
 firefly is a pixel whose brightest channel is more than twice its eight neighbours' and above 0.2. For each:

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: Modo's Photometric lights (and an IES profile on other lights, if Modo has one) as Modo's own renderer
 draws them, and the scene the kit writes for MoonRay. Each case is a new scene: a white floor 12 units across, a camera 8
 units above looking straight down (a 5.76 unit square, x right, -z up the picture), one light, no environment. The IES

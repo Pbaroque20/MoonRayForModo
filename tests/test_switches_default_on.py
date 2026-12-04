@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The MoonRay Source Overrides are on when their variable is not set, so moonray.exe started by hand (a headless render,
 a farm) renders as Modo does; the kit sets every one to 1 or 0, so in Modo the preferences still decide."""
 import importlib.util

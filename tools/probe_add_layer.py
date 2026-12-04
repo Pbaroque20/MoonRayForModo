@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: what the Shader Tree's Add Layer list offers, and where the MoonRay materials are in it."""
 import json
 import pathlib

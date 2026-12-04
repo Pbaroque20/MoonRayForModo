@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compile MoonLightIPR OptiX device code with NVIDIA NVRTC, without a host CUDA compiler."""
 import ctypes as C
 import os

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // environment_layers.texture's blend, for the plugin's Python: an environment's layers, bottom first, laid over one
 // another in every direction of a latitude/longitude map, as its Python loop lays them (the same arithmetic in
 // doubles, the same order). Done here over the machine's threads with Python's lock let go: in Python a car's

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Modo's Texture Locator projections at each point, in MoonRay's vector and XPU modes: as ModoProjectionMap.cc.
 #include "attributes.isph"
 #include <moonray/rendering/shading/ispc/MapApi.isph>

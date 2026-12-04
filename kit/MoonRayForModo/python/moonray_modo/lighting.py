@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native light linking, emitter overrides and filter assignments."""
 import re
 from .rdla import string,number,vector,node_matrix,array

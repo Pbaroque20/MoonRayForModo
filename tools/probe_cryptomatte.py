@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: render two cubes with a Cryptomatte output and picture its preview."""
 import json
 import pathlib

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Pure Python packer for the MoonLightIPR GPU preview. Does not import or change the Modo scene.
 
 MoonLightIPR approximates the scene MoonRay renders: one fixed uber-shader with layered

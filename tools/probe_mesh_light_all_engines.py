@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: Modo Mesh Lights in Modo's own renderer and in every engine of the preview window. A grey floor, a grey ball
 and above them two Mesh Lights (radiance 3, Visible to Camera on) whose shown Prototypes face down
 toward the floor and the camera (a square, and an octagon beside a quad and a triangle); Modo's other lights and its environment off. Modo renders it first (modo.exr), then the

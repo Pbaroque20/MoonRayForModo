@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native texture/normal sockets from the matching upstream shader declarations."""
 import json
 from functools import lru_cache

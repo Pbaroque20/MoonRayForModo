@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // modo_occlusion: how open each of a set of points is, as Modo's Occlusion texture measures it, for the MoonRay for Modo
 // kit to hand MoonRay, XPU2 and MoonLightIPR as a weight at each point of a mesh (occlusion.py).
 //

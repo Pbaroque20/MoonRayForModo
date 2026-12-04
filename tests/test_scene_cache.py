@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Scene cache: a heavy mesh simplified and packed for MoonLightIPR, or simplified for MoonRay's realtime, kept in the
 cache folder and taken from it the next time, the same mesh in the same cut; nothing kept with it off; the folder kept
 within its size; what it did counted apart, so that the status says Caching scene... only while it keeps, and Loading

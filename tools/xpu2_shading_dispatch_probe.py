@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Exercise the owned texture -> CUDA Lambert -> CPU-resume pipeline (not a native render)."""
 import argparse
 import gzip

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a MoonRay mesh full of fog (a volume and no surface) imported, and written back out for MoonRay.
 
 The plan of test-results/rdl-volume/fog.rdla (made outside Modo into plan.json) is applied; the scene is then captured

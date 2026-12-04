@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI test: the ocean scene's graph (PROBE_SCENE, his testOcean), a Mix node with Ocean Foam wired to its Mix selected;
 pictures the editor and reports the colour the Mix number is drawn in (greyed out while connected)."""
 import json

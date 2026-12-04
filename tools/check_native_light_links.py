@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the scenes tools/probe_native_light_links.py exported with MoonRay, and compare each square's brightness with
 Modo's own render of the same light link. The environment is black, so a square the light does not reach is dark.
 

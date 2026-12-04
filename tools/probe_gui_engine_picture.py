@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: a scene's preview on one engine, as the artist sees it. PROBE_SCENE (the dragon test scene unless named) is
 opened, the preview set to PROBE_ENGINE (moonlightipr, moonray or moonray_ls; moonlightipr unless named), Start pressed,
 and after PROBE_SECONDS (20) the picture saved with the status line and the notices: PROBE_OUT/<engine>.png and

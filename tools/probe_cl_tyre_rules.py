@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: which items of the rebuilt tyre's tread group Modo's render follows (test-results/tyre-group-mask/
 tyre_group_mask.lxo), at 320 x 240, frame 1 alone, each from the saved scene with Dirt_for_tread off:
 'm2_red' Material (2) red; 'mr_red' M_Reifen_Laufflaeche red; 'purple_nomask' the purple group's mask image off;

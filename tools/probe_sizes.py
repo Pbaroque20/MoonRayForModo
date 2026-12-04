@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the size each engine renders at.
 
 MoonRay renders at the scene's resolution, or the camera's where the camera overrides it. MoonLightIPR, a realtime

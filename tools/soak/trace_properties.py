@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Property tracing: does each property the UI exposes reach each engine?
 
 For every property in a group, the value is changed from its default and the scene each engine is given is made again

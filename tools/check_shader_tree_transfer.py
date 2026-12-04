@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render, with MoonRay, the scenes tools/probe_cl_shader_tree_transfer.py exported before and after Move Shader Tree
 Textures to MoonShine Graphs (and any others named), and set them side by side: <folder>/<a>-vs-<b>.png, each pair
 above the picture of their difference times 8. Prints how far apart they are, over the whole picture and by column

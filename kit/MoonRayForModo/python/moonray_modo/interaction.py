@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Read mouse-button state without consuming Modo input or Qt event wrappers."""
 import ctypes,sys
 _key_state=None

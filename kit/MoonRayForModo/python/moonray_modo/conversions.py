@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Texture conversions run side by side while a scene is written, and waited for once at its end.
 
 Each conversion (maketx for MoonRay, oiiotool for MoonLightIPR) is a program of its own, run once per texture and

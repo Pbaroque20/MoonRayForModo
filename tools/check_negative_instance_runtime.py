@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate the negative-index crash fixture against an explicit candidate runtime."""
 import argparse,json,struct,subprocess,sys
 from pathlib import Path

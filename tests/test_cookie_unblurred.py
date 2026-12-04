@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The MoonRay Source Override "Cookie filters and IES lights without blur" (MOONRAY_MODO_COOKIE_UNBLURRED): MoonRay moved
 each cookie lookup by a random pair times the blur radius, and drew the pair only for a filter with blur; with none (the
 defaults, and every IES profile, which the kit writes as a cookie) the pair was whatever memory held and the light came

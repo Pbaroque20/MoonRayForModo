@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: Shader Tree -> MoonShine and back (MoonShine -> Shader Tree, moonray.material.revertShaderTreeTextures) on
 MOONRAY_PROBE_SCENE, with the graphs edited between. Run by tools/launch_cl_steps.py in this order, the commands at Modo's
 own prompt so that each is an undo step:

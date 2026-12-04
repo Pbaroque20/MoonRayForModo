@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test of the look-dev fixes: an input wired in the graph editor is greyed in Properties and its value
 cannot be set there (the wire stays); a material node's inputs in folding groups; and a graph edit told to the live
 preview as a material's edit, not as a new scene. Writes test-results/lookdev-fixes/report.json and pictures."""

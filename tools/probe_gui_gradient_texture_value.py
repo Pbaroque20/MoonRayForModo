@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Gradient on Texture Value against Modo's own render, to learn what "the value beneath" is: a plane facing
 the camera, luminous by a Constant layer of a known colour, under a Gradient on Texture Value (luminous colour, a ramp
 keyed 0 at 0 and 1 at 1, whose evaluated curve is kept). Colours, and the Constant's own Value, to tell what is read. The scene as the kit captures each is kept too. Writes test-results/gradient-texture-value/modo_<case>.exr,

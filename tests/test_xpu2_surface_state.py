@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 import struct
 import unittest
 from xpu2.surface_state import decode, RECORD

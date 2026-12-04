@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Real scalar/AVX tests: closed glass sphere against an emissive striped board."""
 import copy
 import hashlib

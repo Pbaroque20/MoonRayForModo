@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What MoonRay adds to Modo's own Preferences: whether the M key assigns a MoonRay material."""
 import os
 import sys

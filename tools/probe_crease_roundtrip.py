@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: subdivision creases come in from a MoonRay scene as Modo's subdivision weights, and go out to
 MoonRay again as crease sharpness.
 

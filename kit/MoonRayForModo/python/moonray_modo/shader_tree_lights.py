@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A light's own Shader Tree images, for Move Shader Tree Textures to MoonShine Graphs: the Image Map layers under a
 Modo light (beside its Light Material, as Modo puts them: a picture or a colour on the light), and its IES profile.
 

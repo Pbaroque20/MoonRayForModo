@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: where the time goes when the preview reads a scene that has an imported MaterialX material on a dense mesh.
 The whole read, and the reads IPR makes while following, are timed and the whole read is profiled."""
 import cProfile

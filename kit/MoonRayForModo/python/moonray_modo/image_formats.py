@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The picture file types the plugin saves: the render's own OpenEXR, and the standard types a picture is passed on in.
 
 MoonRay always writes OpenEXR. A render or an output saved in another type is converted from it by the image tool:

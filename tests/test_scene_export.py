@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Export as MoonRay Scene: textures collected beside the scene, and the split RDLA's Windows paths made readable."""
 import sys
 import tempfile

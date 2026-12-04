@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Reference cycles are collected on Modo's main thread only (main_thread_gc). A report, 2026-11-18: Modo crashed as a
 camera item was clicked during a MoonLightIPR realtime preview, in valet3000's CkptBeginBuf (Modo's undo state, kept
 per thread) while a display worker of the kit's was making a threading.Timer: Python had collected a cycle holding

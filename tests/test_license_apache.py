@@ -1,5 +1,6 @@
 """The license from release 0.6: the Apache License 2.0 (it was MIT), with an SPDX header on every source file of
-MoonLightIPR, XPU2 (and XPU2 Rhea's session and Rhizome), Rhea and the Rhizome window (tools/add_spdx_headers.py)."""
+MoonLightIPR, XPU2 (and XPU2 Rhea's session and Rhizome), Rhea, the kit, the plugin's MoonRay shaders and Modo plugin, the
+tools and the tests (tools/add_spdx_headers.py)."""
 import subprocess
 import sys
 import unittest

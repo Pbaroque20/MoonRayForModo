@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compile native scene-index contracts and optionally exercise real CUDA jobs.
 
 The owned indexed resources are synthetic; this does not render a MoonRay scene.

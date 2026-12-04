@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's physically based daylight, read from a table of Modo's own renders of it.
 
 Modo does not publish its sky model, so the sky is not computed here: tools/probe_modo_sky_table.py

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compile XPU2 Shaders: pressed, the button and the state say Compiling, however soon the compile is over. No Modo."""
 import ast
 import importlib.util

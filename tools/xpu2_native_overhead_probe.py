@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolate host overhead costs and measure diagnostic perturbation."""
 import argparse, datetime, json, os, statistics, subprocess, sys, time
 from pathlib import Path

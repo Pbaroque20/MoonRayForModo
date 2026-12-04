@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The kit's own colour picker: a small popup beside the swatch clicked, in place of Windows' colour dialog.
 
 A square of saturation and brightness for the hue chosen on the strip beside it, the colour's numbers as red, green and

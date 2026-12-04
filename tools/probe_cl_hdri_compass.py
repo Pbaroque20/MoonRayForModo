@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: which way Modo shows and turns a spherical HDRI, through a perspective camera, against the plugin's
 scenes for MoonRay. A compass HDRI (PROBE_HDRI; -Z red, +X green, +Z yellow, -X blue in the layout the kit takes for
 Modo's) on an environment image layer (spherical Texture Locator), turned by 0 and 90 degrees (Rotation Y), seen by a

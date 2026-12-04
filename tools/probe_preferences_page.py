@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a picture of the MoonRay page in Modo's Preferences (System > Preferences), as it is laid out.
 
 The Preferences window is opened on the MoonRay page, and the window alone, not the screen, is saved, once with its

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Check three-category checkpoint restoration against an uninterrupted render.
 Uses a controlled four-sample checkpoint stop, then resumes to sixteen samples.
 This does not simulate power loss or an interrupted checkpoint write.

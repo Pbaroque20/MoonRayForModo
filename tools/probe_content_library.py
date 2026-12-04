@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Exercise an unpacked content library in an isolated graphical Modo profile.
 
 Set MOONRAY_TEST_KIT to the expected kit root; the probe refuses a different kit.

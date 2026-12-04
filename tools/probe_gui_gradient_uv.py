@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Gradient on Texture U and V against Modo's own render, to learn what they are under each projection: a flat
 4 x 4 plane (16 x 16 polygons) facing the camera, its UV map "Texture" running 0 to 1 across it (u with x, v with y),
 glowing by a Gradient alone (luminous colour, a ramp keyed at -20 and 20, whose evaluated curve is kept). Rendered for:

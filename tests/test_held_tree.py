@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Shader Tree is walked once for a reading of the scene (layers.held_tree), not again for each material's stack, and
 found anew at the next reading."""
 import sys

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Tension texture against Modo's own render, to learn its measure: eight separate squares (each 1 x 1, a 4 x 4 grid
 of polygons) facing the camera, each stretched by one morph deformer by a known amount (X only by 0.5, 1, 2 and 3; both
 ways by 2 and by 0.5; sheared by 0.5 and 1), glowing by the Tension texture alone (luminous colour, a ramp that rises with its input, -1 to 4

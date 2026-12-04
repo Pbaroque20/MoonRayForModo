@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render native controls and capture bounded direct-light numerical packets."""
 import argparse,json,subprocess,sys
 from pathlib import Path

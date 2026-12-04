@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run as a command by probe_masked_image.py: choose the test image for the albedo of the material it names, as the
 material's properties choose one."""
 import json

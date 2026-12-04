@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate native combined shading framing in an isolated output directory."""
 import argparse
 import hashlib

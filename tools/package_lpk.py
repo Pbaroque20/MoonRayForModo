@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Make a Modo package (.lpk) of a release: the kit and its Windows runtime in one file, which Modo installs into
 the user's Kits folder when it is dropped onto a viewport, in place of unpacking two ZIPs and copying folders by hand.
 

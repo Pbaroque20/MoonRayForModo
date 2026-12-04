@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Baking: a scene is rendered through a bake camera on one Modo mesh, which the scene's text names once it is written."""
 import sys,types,unittest
 from pathlib import Path

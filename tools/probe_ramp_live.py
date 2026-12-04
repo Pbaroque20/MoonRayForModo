@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a toon material's ramp edited with the mouse, shown at once, and kept or dropped.
 
 A ball with a DwaToonMaterial, in MoonLightIPR with realtime on. The diffuse ramp's editor is opened from the material's

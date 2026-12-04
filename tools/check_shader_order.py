@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred export ordering regressions; fixture child lists run bottom to top."""
 import sys,types
 from pathlib import Path

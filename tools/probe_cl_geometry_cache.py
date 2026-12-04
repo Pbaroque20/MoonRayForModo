@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the geometry cache across Modo's sessions (geometry_cache). One run of three, by MOONRAY_PROBE_MODE,
 each in a Modo of its own, on MOONRAY_PROBE_SCENE, with a cache folder of the probe's own
 (test-results/geometry-cache/<label>/cache):

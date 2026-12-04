@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Fetch pinned official NVIDIA components locally; never install a display driver."""
 from pathlib import Path
 import hashlib,json,subprocess,urllib.request,zipfile

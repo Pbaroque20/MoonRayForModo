@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The colour management last chosen through MoonRay's settings, kept on this machine.
 
 A scene that has not chosen its own view starts with what was last chosen, in this Modo and the next one opened. Only

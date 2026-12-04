@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: whether Modo's Python can wrap an object pointer handed to it by native code (for the scene a Scene Proxy loads,
 which only native code reaches). Writes test-results/references/lx_wrap.json."""
 import json

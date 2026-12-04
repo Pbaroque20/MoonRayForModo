@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a MoonRay material assigned with polygons selected goes on those polygons only.
 
 A cube with two polygons picked out in polygon mode takes the material on those two; the same cube in item mode, with

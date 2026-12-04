@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Capture progressive frames from the saved artifact-reproduction snapshot."""
 import argparse,json,queue,subprocess,sys,threading,time
 from pathlib import Path

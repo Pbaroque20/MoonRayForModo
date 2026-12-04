@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: a scene switched to realtime, and every reading of Modo's scene it makes (host.snapshot): when, how long, with
 what (evaluated, kept geometry, materials) and from where (the call's last frames). PROBE_SCENE the .lxo (the
 Lamborghini unless named), PROBE_ENGINE the preview engine (moonray, which is XPU2's realtime where XPU2 is chosen, or

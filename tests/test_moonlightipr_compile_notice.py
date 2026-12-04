@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's cold compiles said in the status line: OptiX compiling a kernel its cache does not hold keeps the first
 preview of a kind of scene after an install waiting a minute or more, with nothing on screen. The library tells of a
 compile still going after a second and a half (a cached kernel is ready in under one), the session says COMPILING and

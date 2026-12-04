@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the MoonShine graph editor opens on a DwaBaseMaterial whose albedo and roughness images were
 chosen as UDIM sets in its form (graph_images.set_image, as the form's image fields do). Variants: a set from 1001, a
 set that starts later (1002, 1003: no 1001), a pattern with no tiles at all. Each editor is opened with

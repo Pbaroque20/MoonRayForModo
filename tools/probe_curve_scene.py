@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a scene with a curve in it renders.
 
 A ball, and beside it a mesh holding one curve of five points (MOONRAY_PROBE_CURVE: curve, bezier or bspline; also

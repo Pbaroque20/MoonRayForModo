@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: MoonLightIPR with instances of a mesh that deforms and is displaced. A cube split into a grid of faces
 gets a morph map (its top raised) and a Morph Influence whose strength is keyed from 0 at frame 0 to 1 at frame 2, a
 material with a Shader Tree displacement (a Noise layer as Displacement, Displacement Distance set), and two instances

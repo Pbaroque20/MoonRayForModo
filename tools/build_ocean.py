@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build modo_ocean.dll, which makes an ocean tile as moonray_modo/ocean.py does (Tessendorf's FFT ocean), many times
 faster and up to 1024 across. The kit loads it into Modo's own Python (ctypes, ocean.library) from its bin folder.
 

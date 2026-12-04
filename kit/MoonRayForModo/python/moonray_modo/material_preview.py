@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated MoonRay Widget preview of draft native materials and node graphs."""
 import collections
 import copy

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Seas on Modo meshes and on an Ocean Plane wearing a Modo material, in the viewport (ocean_meshes.py,
 ocean_viewport.py's surfaces, native-modo/ocean_viewport.cpp's MR_ocean_preview_mesh / _level / _surface_points): an
 Ocean Plane's level gives the points its own sea gives, a flat mesh is drawn on its own faces only and through its own

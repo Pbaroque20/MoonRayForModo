@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the compositor's Preview Composite and Send Composite to Preview Window.
 
 A ball is rendered with MoonRay. In the compositor, a Grade (an orange tint) is put between the beauty and the

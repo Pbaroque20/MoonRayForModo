@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """XPU2's sampling generations with a render region (2026-12-04, a video of a region render): an 8x8 tile across the
 region's edge was judged by all its pixels, and those outside the region never take a sample, so their error stayed
 unknown and the tile lived for ever: the tiles along the border kept taking the frame's samples and never settled.

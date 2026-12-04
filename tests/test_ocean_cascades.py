@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The ocean over cascades (ocean.CASCADES, the Ocean node's Cascades, on by default): three tiles of unrelated sizes
 (golden-ratio powers), the one tile's waves shared out between them by length, scaled together to a fully developed
 sea's heights, so that the sea's pattern never repeats in sight. Added for the displacement, screened for the foam;

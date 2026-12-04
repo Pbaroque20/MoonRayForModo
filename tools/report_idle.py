@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Set the sampler's readings against the stretches of idleness probe_idle.py marked: for each stretch, the share of one
 processor core each process used, and how busy the graphics card was. Run after the probe and the sampler have ended."""
 import json

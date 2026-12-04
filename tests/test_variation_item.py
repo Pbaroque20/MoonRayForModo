@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Variation Texture by Item: each mesh's points carry one number of its own, the same each time, when a layer
 reads it; and no number is added when no layer asks."""
 import pathlib

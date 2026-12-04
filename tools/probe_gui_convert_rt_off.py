@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Shader Tree -> MoonShine and MoonShine -> Shader Tree switch realtime off first. The round-3 scene
 (MOONRAY_PROBE_SCENE) opened, the preview opened with MoonLightIPR and RT on, the conversion run (shader_tree_dialog.run,
 no window), RT read back; RT on again, the revert run, RT read back. report.json in MOONRAY_PROBE_OUT (else

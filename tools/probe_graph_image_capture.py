@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: capture, as the plugin hands it to the renderers, a mesh whose material
 reads an image wired in its graph. The mesh is a cube turned to show three faces. tools/check_graph_image.py renders the capture."""
 import json

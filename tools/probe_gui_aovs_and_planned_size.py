@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI check of two things in the preview window:
 
 1. Render Settings' AOV sections decide the buffer list: XPU and XPU2 Outputs (AOVs) for MoonRay, MoonLightIPR Outputs

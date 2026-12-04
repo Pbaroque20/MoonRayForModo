@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Put the renderer just built (moonray.exe, librendering_rndr.dll and libscene_rdl2.dll from build/native-renderer-avx)
 into a runtime
 folder, keeping what it replaces under backups/, and bring the folder's records of their hashes up to date.

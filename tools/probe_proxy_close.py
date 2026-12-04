@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: whether a scene with Scene Proxies, once the kit has read it (host.snapshot, as the preview does), can be closed
 and another scene opened and read, with Modo still working; then Modo is quit (its settings are saved as it quits:
 launch-side, compare the profile's config files' times). Each step is written to test-results/references/close.json

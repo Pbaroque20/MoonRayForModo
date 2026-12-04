@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native wider-window and partial-tail checks on a nine-sample-per-lobe fixture."""
 import argparse,hashlib,json,struct,subprocess,sys
 from pathlib import Path

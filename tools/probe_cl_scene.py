@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: what the plugin reads out of a scene, with no window.
 
 Opens the scene in MOONRAY_PROBE_SCENE (else makes a cube and a light), reads it as the preview would, and writes

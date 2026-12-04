@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """How finely MoonLightIPR, and MoonRay's realtime previews, cut subdivided, displaced and dense meshes: by how
 large they are on screen.
 

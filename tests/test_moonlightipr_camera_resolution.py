@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A MoonLightIPR Render (RT off) is made at the active camera's resolution unless the preview's preferences say otherwise:
 on by default (it was opt-in); a user who switched it off keeps it off."""
 import sys

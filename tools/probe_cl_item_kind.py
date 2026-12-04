@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: what an item of MOONRAY_PROBE_SCENE named MOONRAY_PROBE_ITEM is: its name and type, its
 polygons by type and size, and the Shader Tree's fur layers. Writes test-results/cl-export/prep/item_kind.json."""
 import json

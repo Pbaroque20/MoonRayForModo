@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The MoonRay Source Override "Camera Background seen in MoonRay" (MOONRAY_MODO_CAMERA_ONLY_LIGHTS): MoonRay tests what
 a camera ray sees of a light against the light's lobe visibility, so a light seen by the camera alone (every other
 visibility off) is never seen. The kit's Camera Background (Color, Image) is such a light, and MoonRay rendered it black

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Reproduce right-pane Metallic edit followed by enabling live preview in an isolated host."""
 import json,os,sys,traceback,time,gc
 from pathlib import Path

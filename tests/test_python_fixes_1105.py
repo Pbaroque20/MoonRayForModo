@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Python-only fixes of the native audit (2026-11-05): work that grew with faces, instances or strands at every
 write or edit, now done once while its lists stay the same ones."""
 import sys

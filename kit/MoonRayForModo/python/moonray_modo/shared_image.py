@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Read only an existing immutable renderer mapping; acknowledge in every exit path."""
 import ctypes,re
 from ctypes import wintypes

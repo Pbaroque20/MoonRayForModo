@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """An ocean surface, as Tessendorf's "Simulating Ocean Water" (SIGGRAPH course notes) makes it: a Phillips spectrum of
 waves driven by the wind, each wave moving at its own speed, summed by FFT into a tile that repeats seamlessly.
 

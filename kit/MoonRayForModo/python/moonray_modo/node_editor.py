@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Visual node authoring with editable inputs and non-destructive override layers.
 
 The editor is a window of its own that does not block Modo: it can sit on another monitor

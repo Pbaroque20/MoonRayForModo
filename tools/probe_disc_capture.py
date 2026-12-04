@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the plugin's capture of a physically based sky gives the sun's disc the colour Modo's own
 renderer gives it, for the Disc In-Scatter the sky is set to.
 

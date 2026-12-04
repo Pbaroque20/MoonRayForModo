@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The MoonRay Source Override "Wireframe through Dissolve" (MOONRAY_MODO_WIREFRAME_PRESENCE): MoonRay's vector and XPU
 modes wrote a dissolved surface's Wireframe at its whole share of the pixel and what was seen through it added its own,
 up to 1.6 through Dissolve 60% (soak outputs, 2026-12-01). On, the surface's Wireframe is weighted by its presence, as

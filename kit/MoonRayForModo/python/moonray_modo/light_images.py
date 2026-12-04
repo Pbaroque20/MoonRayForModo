@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Modo light's Shader Tree images (Image Map layers under the light, beside its Light Material, of effect Light
 Color), drawn as Modo's own renderer draws them, in MoonRay, XPU2 and MoonLightIPR alike.
 

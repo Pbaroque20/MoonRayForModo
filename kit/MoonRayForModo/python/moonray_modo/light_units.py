@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's light strength in MoonRay's terms.
 
 Modo's radiance and MoonRay's intensity measure different things, differently for each kind of

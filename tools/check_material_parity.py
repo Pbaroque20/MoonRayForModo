@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the material scenes tools/probe_material_parity.py exported with MoonRay and set them beside Modo's own renders.
 
 Usage: check_material_parity.py <moonray-runtime>"""

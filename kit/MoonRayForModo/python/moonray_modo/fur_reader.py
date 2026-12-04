@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A mesh's fur surface read by the geometry adapter (native-modo/fur_reader.cpp, MR_fur_surface) in one call, where
 extra_geometry.fur_entries read it a polygon and a point at a time from Python (a minute on a heavy pelt, Modo's
 thread held throughout). The same triangles, normals, materials, maps and guides in the same order; read() returns

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay > Convert LXO to RDL: Modo scenes on disk written as MoonRay scenes, in the background (lxo_convert.Batch).
 The window stays open beside Modo, which goes on working; each scene's state is shown as it changes, and what modo_cl
 said about the one selected."""

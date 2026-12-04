@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 include(MoonrayDso)
 moonray_ispc_dso(ModoGlassMaterial
     DEPENDENCIES Moonray::rendering_shading Moonray::shading_ispc

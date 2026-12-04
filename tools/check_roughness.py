@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the roughness scenes tools/probe_roughness.py exported with MoonRay and compare the highlights with Modo's.
 
 For each Modo roughness: how far MoonRay's picture is from Modo's (the mean difference over the ball,

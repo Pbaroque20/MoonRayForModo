@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: the Links panel (links.py, links_window.py) in a test Modo, end to end.
 
 A scene of a red box and a blue pillar on a floor, saved; the panel opened (MoonRay > Links). Rendered embedded with

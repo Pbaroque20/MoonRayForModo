@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line capture of a scene file as the plugin hands it to the renderers (as Export as MoonRay Scene writes it):
 MOONRAY_PROBE_SCENE opened, scene_setup.configure'd, written to test-results/cl-export/<stem>.json (the snapshot,
 which MoonLightIPR packs) and <stem>.rdla (MoonRay's and XPU2's scene), with a summary of its transmissive materials

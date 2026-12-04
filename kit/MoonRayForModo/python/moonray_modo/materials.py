@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Undoable material assignment, called only by Modo commands."""
 import uuid
 import lx

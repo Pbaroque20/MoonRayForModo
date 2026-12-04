@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: an asset library scene brought into a new scene as the library brings it in (Open the Scene for a
 Modo scene, asset_import.execute otherwise), then what the scene has: its lights, environments, cameras and the render camera.
 PROBE_ASSET the file (the ocean demo by default). Writes test-results/asset-import/report.json and merged.lxo."""

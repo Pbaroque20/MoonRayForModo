@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Debug only our own smoke-render process to identify unsupported instructions."""
 import ctypes as C
 from ctypes import wintypes as W

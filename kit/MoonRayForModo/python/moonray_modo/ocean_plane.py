@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Ocean Plane, a MoonRay item of the kit's own (entity_catalog: OceanPlaneGeometry, part of the Ocean nodes
 override): a sea that reaches the horizon, set up the moment it is added.
 

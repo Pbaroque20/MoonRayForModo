@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the arguments of Modo's commands named in PROBE_COMMANDS (comma separated): each argument's name, type
 and flags. Writes test-results/command-args/report.json."""
 import json

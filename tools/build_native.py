@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native Windows/AVX source-build experiment, with reproducible command logs."""
 import os
 import pathlib

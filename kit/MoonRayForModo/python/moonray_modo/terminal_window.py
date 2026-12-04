@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The MoonRay Terminal window: the programs the plugin runs, their commands, what they print and how they end
 (terminal.py), followed as they happen."""
 import html

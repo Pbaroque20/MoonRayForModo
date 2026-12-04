@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A scene for XPU2's texture overflow mode by texture density: six 8192 pixel textures (more decoded than XPU2's 4 GB
 texture budget), one on a plane that fills the view, five on planes far off, each a few dozen pixels wide; written by
 the kit's scene writer with the texture needs it works out (texture_density), to test-results/overflow-density/scene.rdla.

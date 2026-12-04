@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 #include <moonray/common/mcrt_util/Wait.h>
 #include <moonray/application/ChangeWatcher.h>
 #include <scene_rdl2/common/grid_util/NumaUtil.h>

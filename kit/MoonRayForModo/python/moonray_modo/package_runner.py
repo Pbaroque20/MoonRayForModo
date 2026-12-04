@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render a portable sequence: python render_sequence.py --runtime PATH [--missing]."""
 import argparse,hashlib,json,os,subprocess,tempfile,time
 from pathlib import Path

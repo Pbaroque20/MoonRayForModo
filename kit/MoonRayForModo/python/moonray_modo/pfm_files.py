@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Float PFM files made from what oiiotool writes, for the readers that take PFM (MoonLightIPR's session, the
 compositor program, Cryptomatte picking, the compositor's probe).
 

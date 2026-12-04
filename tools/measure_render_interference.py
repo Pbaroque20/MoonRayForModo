@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """How much a MoonRay render slows the rest of the machine (Modo, as a stand-in), with and without the low-latency
 measures: MoonRay at below-normal priority, and two of the processor's threads left to everything else.
 

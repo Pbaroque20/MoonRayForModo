@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Gradient on Texture U and V and on Texture Value, as measured against Modo's renders
 (probe_gui_gradient_uv.py, probe_gui_gradient_texture_value.py): the UV map's coordinate at each corner as a weight
 (texture_uv), the locator-space coordinate under Solid and Planar (gradients.sample_signal, MoonLightIPR's row), and the

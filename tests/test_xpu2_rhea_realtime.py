@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """XPU2 RT (Rhea): Rhea as XPU2's realtime engine by default (Preferences: XPU2 RT engine), XPU2 RT following a drag of
 the viewport's camera when chosen (XPU2 RT follows drags, off by default), Rhea's outputs written only into realtime
 scenes XPU2 renders with Rhea, the session told the engine, and the status saying "XPU2 Rhea active" while Rhea renders

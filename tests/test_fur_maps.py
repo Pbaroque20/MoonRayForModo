@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Fur material's vector map and width map (2026-11-05), as Modo's renderer draws them (tools/probe_cl_fur_maps.py,
 test-results/fur-maps): each fibre grows along the vector map's vector at its root, as long as the vector, and none
 grows where it is nothing; the width map's weight at a fibre's root scales its width. The native grower grows the

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """How long XPU2's preview session takes from a scene's files to its first picture, run outside Modo with the installed
 kit's runtime (session_harness.py), cold (an empty cache folder of its own) and then warm (the same cache folder), as
 the kit starts it (shared-memory .rdlb, its environment). measure_xpu2_load.py <scene.rdla> <scene.rdlb> <out folder>

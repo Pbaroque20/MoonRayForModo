@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: Modo's own renders of the RJJ procedural presets that come out black in every engine in the
 materials soak (tools/soak/suite_materials.py procedural_specs: the preset as a Solid diffuse colour layer). One scene
 per preset: a 2 x 2 plane facing up, a plain material (diffuse 0.8) with the preset over it, Modo's default light, a

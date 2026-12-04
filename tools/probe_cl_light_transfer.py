@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: Move Shader Tree Textures to MoonShine Graphs (moonray.material.moveShaderTreeTextures) on a scene of
 lights with Shader Tree images, and a Photometric light: whether the lights render the same after the move (their
 layers switched off and clips taken out, records kept), a second run changes nothing, and undo and redo work.

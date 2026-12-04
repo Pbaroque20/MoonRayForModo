@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """An imported MoonRay scene that blurs motion: what moves on its own carries its place at shutter close, to be keyed as
 Modo animation, and the scene's shutter comes with it; what an instancer repeats still comes in as at shutter open."""
 import sys

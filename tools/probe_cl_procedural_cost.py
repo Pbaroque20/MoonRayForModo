@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: what a procedural texture with a Solid projection costs MoonLightIPR before it renders. A dense
 sphere is read and packed (host.snapshot, moonlightipr_scene.pack) with a plain material, then with Modo's Noise
 on its diffuse colour, each step timed and profiled. Writes test-results/cl-export/prep/procedural_cost.json."""

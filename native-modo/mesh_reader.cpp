@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // A whole mesh out of Modo in one call, for scenes too heavy to be read a polygon at a time from Python.
 // Python hands over the mesh it already holds; what comes back, in a file, is its points, its surface polygons with
 // their material tags, and for every corner the value of each UV map and of the first vertex normal map.

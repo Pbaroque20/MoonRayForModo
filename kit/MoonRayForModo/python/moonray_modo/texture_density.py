@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """How many texels across each texture a scene can show, by the meshes it is on as the camera sees them: for XPU2's texture
 overflow mode, which steps a texture down to what its meshes need on screen before it compresses anything or makes
 every texture smaller (host_texture.h). A 4K picture on a mesh 80 pixels wide on screen needs a few hundred texels; one

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The render settings as channels of the Render item, so that Modo's Channels viewport lists them, its filter finds
 them, and they can be keyed and linked as any channel.
 

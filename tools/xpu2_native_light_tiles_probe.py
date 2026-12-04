@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate alternating native tile preferences and exclusive untouched-work claims."""
 import argparse,datetime,json,os,re,statistics,subprocess,sys,time
 from pathlib import Path

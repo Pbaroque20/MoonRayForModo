@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: Modo's render cache as the kit reads it, for a Scene Proxy (test-results/references/proxy.lxo from
 tools/probe_proxy.py, and referencing.lxo from tools/probe_references.py): each surface's item, material tag, matrix,
 visibility and shader layers, and whether the main scene knows those layers. Writes test-results/references/cache.json."""

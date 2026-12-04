@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Add the built MoonLightIPR GPU preview to the installed kit, with a backup of what it replaces.
 
 Copies the session, its device program and the CUDA runtime into the kit's runtime/moonlightipr

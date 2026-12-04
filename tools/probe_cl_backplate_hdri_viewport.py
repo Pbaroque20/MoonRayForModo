@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a Backplate's HDRI in Modo's viewport (backplate_viewport: the kit's viewport environment). A new
 scene; a Backplate given an HDRI (PROBE_HDRI); moonray.backplate.viewport run by hand (no Qt timers here) after each
 step: made; HDRI Rotation 90 (the layer's Texture Locator turned); "HDRI in the viewport" off (taken away) and on again;

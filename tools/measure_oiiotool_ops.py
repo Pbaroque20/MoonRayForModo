@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What the compositor's image tool does, measured: the numbers a new compositor has to give to match it.
 
 Small pictures are made (a single lit pixel in the middle and one in a corner, a step from black to white, a ramp of

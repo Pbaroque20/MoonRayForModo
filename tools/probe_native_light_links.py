@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Modo's own light linking (a light's Light Linking group, include or exclude) against MoonRay.
 
 Two squares side by side facing the camera, lit only by Modo's directional light; the environment is black. The light

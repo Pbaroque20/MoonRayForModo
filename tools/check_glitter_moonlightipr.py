@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The glitter scenes of tools/check_glitter.py through MoonLightIPR: packed as the plugin packs them and rendered by
 the built session, to see whether glitter fails there. Printed for each: whether it packed, its warnings, whether
 the session finished, and the picture's average. Usage: check_glitter_moonlightipr.py"""

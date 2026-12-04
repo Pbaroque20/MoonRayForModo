@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Gradient on its Sample and Surface Parameters: what MoonRay is given for each (gradients.sample_signal: maps
 that work the parameter out at the point, scaled from the span to 0..1), the span found where a gradient changes, and
 MoonLightIPR's row for it (RAMP_SAMPLE, its settings). No Modo."""

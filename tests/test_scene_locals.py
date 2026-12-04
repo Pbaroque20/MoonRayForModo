@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Lua counts every local a scene declares, block by block, and MoonRay refuses a scene past 32767: the scene text
 declares its blocks' names once, however many meshes, instancers and shapes it has."""
 import pathlib

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Gradient on Bump Height, Displacement Height and Clip Distance in MoonRay and MoonLightIPR against Modo's own
 render: probe_gui_gradient_heights.py's scenes as the kit captured each, rendered by each, and the input read back from
 the glow (through the probe's ramp) at a few places on the surface, beside Modo's.

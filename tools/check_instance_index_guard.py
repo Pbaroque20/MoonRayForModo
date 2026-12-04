@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compile the actual patched index-selection block; this does not rebuild MoonRay."""
 import argparse,subprocess,os
 from pathlib import Path

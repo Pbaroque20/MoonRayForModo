@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: have Modo's own renderer draw the solar disc of its physically based daylight, over a grid of
 sun heights and haze amounts, at five amounts of Disc In-Scatter from nothing to all of it: what the setting does
 to the disc is not a straight line, least of all with the sun low in thick haze.

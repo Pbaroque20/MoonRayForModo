@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Rhizome window's export (rhizome_window.export_job) hands the master the geometry's lists as binary, as the preview
 hands them to XPU2 (rdlb.py), and takes a reading the Scene cache kept (scene_reading). A tester's Lamborghini took
 minutes to export for Rhizome, every point formatted as text, where the preview started at once."""

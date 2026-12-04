@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test (tools/launch_gui_probe.py, a test profile): the Render button on the scene in MOONRAY_PROBE_SCENE, as it stands, no
 realtime. A heartbeat on Modo's thread every 20 ms; where it stops for over 2 s, a watcher on another thread writes down where Modo's thread
 is. Every status, the renderer's lines and how the render ended, into MOONRAY_PROBE_OUT/report.json, kept as it goes."""

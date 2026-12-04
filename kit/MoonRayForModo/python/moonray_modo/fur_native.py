@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's fur grown by the runtime's own program, into files MoonRay reads for itself.
 
 fur.py grows fur a fibre at a time in Python and hands MoonRay every point of it as text, which is why it stops at

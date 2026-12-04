@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's subdivision: texture coordinates go where the surface goes. An unevenly spaced grid whose coordinates
 are its own x and y must have them still after subdividing, at every corner: carried linearly across each face they were
 not, and a texture stretched. A seam down the middle (two pieces of the map, the second moved over) must stay a seam.

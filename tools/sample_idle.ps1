@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 # Every two seconds, for the given number of seconds: the processor time each preview process has used so far, and how
 # busy the graphics card is. Written as lines of JSON for tools/report_idle.py to set against probe_idle.py's marks.
 param([int]$Seconds = 300, [string]$Out = "C:\Users\Raphael Tobar\MoonRayForModo\test-results\idle\samples.jsonl")

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless test: Realtime Sample % in a new scene, changed by its command, and after the scene is saved, closed and opened again.
 Writes test-results/realtime-share/report.json."""
 import json

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A window to look at a picture from the asset library: as large as the window, zoomed with the wheel and moved by
 dragging, as the preview window's picture is; and the library's other pictures one after another.
 

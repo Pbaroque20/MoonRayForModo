@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Check region controls and scene-owned settings in an isolated Modo GUI."""
 import json
 from pathlib import Path

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a subdivided mesh's creases read by the geometry adapter (host.creases_natively) against the reading
 in Python: the same edges in the same order, the same points, the same sharpness, the same MoonRay scene text, and
 how long each took. Cubes of 1 and of 60 x 60 x 60 segments turned to subdivision surfaces (Catmull-Clark), with a

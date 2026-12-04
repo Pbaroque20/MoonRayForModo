@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: what Modo's Python can tell of its 3D views, for a camera item to know whether a view looks
 through it. Noted: the methods of the 3D view service and of a view, and for each view what they return, with the
 viewport looking through a camera placed at (1, 2, 5)."""

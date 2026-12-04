@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Procedural settings that take effect only once another is set (procedural_switches, the effect check of 2026-12-01):
 the render notice names a setting changed from Modo's default while its switch is still off (Cellular's Octaves,
 Frequency and Increment without Fractalize, a noise's Seed while its Magnitude is 0), and says nothing otherwise; the

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Qualify a fused CUDA diffuse/direct-light unit against captured native outputs."""
 import argparse,ctypes as C,json,math,os,random,struct,sys
 from pathlib import Path

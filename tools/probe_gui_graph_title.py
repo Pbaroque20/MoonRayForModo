@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the MoonShine graph editor's title follows the material's name. A cube and a MoonShine material
 named Original; the graph editor opened on it (node_editor.open_editor); the material renamed Test in Modo (item.name)
 while the editor is open; its title read before and after. Each step on a timer, Modo's own events run between them.

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo with its window (tools/launch_gui_probe.py): the memory Modo holds with MOONRAY_PROBE_SCENE opened as
 MOONRAY_PROBE_HOW says ('loader': MoonRay > Open Scene as MoonShine; 'normal': opened as usual; 'moved': opened as usual,
 then Move Shader Tree Textures to MoonShine Graphs), sampled while Modo draws for MOONRAY_PROBE_SECONDS (default 20) with

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A small editor for the ramps on MoonRay items: stops with a position, a value and how each
 blends into the next. MoonRay holds a ramp as three lists; this shows them as one thing.
 

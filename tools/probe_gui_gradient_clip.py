@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Gradient on Clip Distance against Modo's own render: three planes facing the camera at 2, 6 and 10 units from
 it, side by side, glowing by the Gradient alone (luminous colour, a ramp keyed -100, 0 and 100 to the same values, whose
 curve is kept), with the camera's clipping off and on, at clip distances 4 and 8. Writes

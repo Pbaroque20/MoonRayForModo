@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Which camera the scene is rendered through: Modo's render camera, or one of MoonRay's own.
 
 A MoonRay camera item renders in place of the Modo camera while its "render through this

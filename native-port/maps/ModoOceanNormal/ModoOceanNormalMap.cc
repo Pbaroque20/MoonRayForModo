@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // The ocean's short waves as a shading normal, for the kit's Ocean nodes in MoonRay (moonray_modo/nodes.py split_ocean).
 // MoonRay dices only the long waves; the shorter ones come as a tangent-space normal map over them. Read as MoonRay's
 // ImageNormalMap reads one, the ripples tipped some mirror reflections below the horizon, where a real sea always has

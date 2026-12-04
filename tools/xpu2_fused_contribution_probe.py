@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate real CUDA sampling plus native contribution arithmetic; no renderer changes."""
 import argparse
 import ctypes as C

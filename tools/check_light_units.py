@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the light scenes tools/probe_light_units.py exported with MoonRay and give its brightness against Modo's.
 
 A white card under one light of each kind. The figures are MoonRay over Modo under the light, a

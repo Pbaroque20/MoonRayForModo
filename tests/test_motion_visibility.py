@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Motion blur with a mesh whose visibility flags differ at an end of the shutter: the frame's flags are kept, with a
 notice, rather than the render refused (a tester, 2026-11-29: "Render unavailable: Motion blur cannot change visibility:
 mesh262|evaluated_material_3|0" starting realtime after a Render Animation). A material that changes is still refused."""

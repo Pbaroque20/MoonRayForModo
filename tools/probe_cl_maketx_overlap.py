@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: PROBE_SCENE written for MoonRay (rdla.scene_text) and packed for MoonLightIPR, each with an empty
 texture cache, every converter run (maketx, oiiotool) timed: how many ran at once at most, and in which thread, to see
 whether the scene's textures are converted side by side (conversions.together). Writes PROBE_OUT/report.json

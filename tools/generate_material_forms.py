@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Generate filtered native Modo forms from the material catalog."""
 import json
 from pathlib import Path

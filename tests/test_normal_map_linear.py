@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Normal Map node reads its image as linear data unless its Linear switch is off (the user, 2026-12-01: normal maps
 left sRGB gave black outlines at grazing angles; Modo asks to make a texture linear when it is set to Normal)."""
 import pathlib

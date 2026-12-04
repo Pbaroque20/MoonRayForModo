@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native light shaping filters with host locator transforms."""
 from pathlib import Path
 from .rdla import string,number,vector,matrix

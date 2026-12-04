@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A VDB shape in Modo's viewport: the box its grid fills and a cloud of points where the grid is thick, so that how big a
 volume is (an explosion), and where, shows before it is rendered (a tester's report: the shape was a locator, with no
 clue to its size).

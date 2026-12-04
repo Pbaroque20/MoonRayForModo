@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI check of group masks naming a Group, a Group Locator or a plain Locator in MoonLightIPR: the scene of
 tools/probe_cl_item_mask_kinds.py opened and rendered with MoonLightIPR (a Render), its picture saved as
 test-results/item-mask-kinds/moonlightipr.png, for its cubes' colours to be set against Modo's render. Writes

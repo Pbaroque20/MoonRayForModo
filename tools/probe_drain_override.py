@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the MoonRay Source Override "Stop finishes the tiles in hand".
 
 A ball is rendered with MoonRay at many samples and stopped part way by hand, twice: with the switch on, the plugin

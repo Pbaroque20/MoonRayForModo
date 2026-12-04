@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The compositor's canvas shares the graph editor's view, whose release tells its editor; its sliders; and the bokeh settings' words. No Modo."""
 import ast
 import re

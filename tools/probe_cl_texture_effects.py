@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: Modo's texture effects, which a Gradient's Input Parameter chooses among: each one's internal name and
 the menu category it sits in, from the shader service. Writes test-results/texture-effects/report.json."""
 import json

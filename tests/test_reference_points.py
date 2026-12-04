@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Rest positions (ref_P) are asked for only where glitter is in reference space, and are written as MoonRay reads them."""
 import sys
 import unittest

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Scene-owned node graphs compiled to the installed MoonRay shaders."""
 import copy
 import math

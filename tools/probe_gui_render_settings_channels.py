@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test (run with --show): the render settings as channels of the Render item in Modo's window.
 
 An old scene (test-results/render-settings-channels/old-scene.lxo, saved by probe_cl_render_settings_channels.py: the

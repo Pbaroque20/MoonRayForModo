@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render native images with live GPU contribution replacement and explicit controls."""
 import argparse,json,subprocess,sys,time
 from pathlib import Path

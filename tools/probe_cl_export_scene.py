@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: a scene (MOONRAY_PROBE_SCENE) exported as the plugin's Export as MoonRay Scene writes it, as RDLA,
 into test-results/cl-export/<scene name>.rdla, for MoonRay to be run on it outside Modo. Also noted: the scene's
 materials by kind, and the export's notices. With MOONRAY_PROBE_PLACEHOLDER set to a picture, a texture the scene names

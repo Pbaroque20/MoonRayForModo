@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Time a persistent MoonRay session through the kinds of edit a preview sees. Never opens or changes Modo.
 
 Usage: time_persistent_preview.py <moonray-runtime> [execution mode, auto by default]

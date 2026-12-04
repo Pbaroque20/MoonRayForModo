@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Capture Modo CPU integration channels in an isolated default scene."""
 import json
 from pathlib import Path

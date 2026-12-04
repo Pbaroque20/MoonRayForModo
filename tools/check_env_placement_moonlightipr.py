@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The layered, turned environment of tools/check_env_placement.py through MoonLightIPR: baked turned (as before)
 and baked at rest with the turn given to the environment. The two pictures should be the same.
 Usage: check_env_placement_moonlightipr.py <runtime> <hdri>"""

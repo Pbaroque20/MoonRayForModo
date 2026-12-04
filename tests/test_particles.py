@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Blob and Sprite items made from their particles (moonray_modo/particles.py, native-port/modo_particles.cpp)."""
 import math
 import os

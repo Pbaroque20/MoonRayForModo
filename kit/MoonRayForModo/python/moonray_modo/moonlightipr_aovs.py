@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The AOVs MoonLightIPR makes, for motion graphics: what a composite is made with.
 
 The light in four passes that add up to the beauty (fog's light before the first surface apart): Diffuse (with

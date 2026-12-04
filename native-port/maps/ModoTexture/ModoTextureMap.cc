@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Original MoonRayForModo texture graph adapter, using MoonRay's Map API.
 #include "attributes.cc"
 #include "ModoTextureMap_ispc_stubs.h"

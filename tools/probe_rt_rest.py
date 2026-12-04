@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: MoonLightIPR rests on the graphics card when realtime is switched off.
 
 A ball, MoonLightIPR at 1024 samples a pixel, realtime switched on and the render begun. Part way, the graphics card's

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Generate the schema of MoonRay's own scene objects from the vendored upstream declarations.
 
 Lights, light filters, cameras, procedural geometry and volume shaders declare their

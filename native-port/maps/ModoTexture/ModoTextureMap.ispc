@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 #include "attributes.isph"
 #include <moonray/rendering/shading/ispc/MapApi.isph>
 struct ModoTextureMap { uniform int uv; uniform int base; uniform int missing; };

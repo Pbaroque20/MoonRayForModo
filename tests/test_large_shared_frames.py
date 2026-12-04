@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Pictures handed over in shared memory have no size limit (modo_shared_image.h, shared_image.py): a 4K render's
 progressive picture is 99.5 MB of float RGB, past the 64 MB there was, and was not handed over at all, so the preview
 stayed black until the render was done. Here a 4K picture is published as the renderers publish one (a named mapping

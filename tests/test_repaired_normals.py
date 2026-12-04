@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A mesh's corner normals repaired before they are written (rows.repaired_normals, rdla's normal_list): no normal of no
 length and none not a number reaches MoonRay or XPU2. A tester's Enterprise (3.7 million polygons) had 24 corners of
 no length from smoothing polygons of no area; XPU2 refused it ("invalid normal") or failed on the graphics card (CUDA

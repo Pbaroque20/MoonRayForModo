@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Install the development kit into Modo's verified user:Kits startup path."""
 from datetime import datetime
 from pathlib import Path

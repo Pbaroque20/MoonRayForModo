@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build an isolated native surface-state capture DLL from retained objects.
 
 This is NOT a clean source build or a distributable runtime. The retained build

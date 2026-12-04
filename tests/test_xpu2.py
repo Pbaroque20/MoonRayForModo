@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Control-plane invariants only. These do not validate a GPU renderer."""
 import tempfile
 import unittest

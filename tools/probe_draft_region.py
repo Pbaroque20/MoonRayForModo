@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Draft with a region.
 
 With MoonRay chosen and Draft on, a region is set. The outlines are drawn, then the region is rendered among them by

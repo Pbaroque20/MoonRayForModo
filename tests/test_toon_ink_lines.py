@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Issue 134: Toon lines in a colour (a MoonRay Source Override), the Compositor's Ink Lines node, and a Toon filter's
 lines alone saved as lines of one colour with their cover as alpha. No Modo or renderer launch."""
 import pathlib

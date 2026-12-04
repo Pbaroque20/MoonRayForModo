@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The wiring test's effect check: does each procedural setting do anything?
 
     python tools/soak/effect_check.py [Organic_Cellular ...] > test-results/soak/trace/effect.txt

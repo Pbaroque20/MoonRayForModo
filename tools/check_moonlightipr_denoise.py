@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Measure how much of a texture MoonLightIPR's denoiser keeps.
 
 Usage: check_moonlightipr_denoise.py <moonray-runtime> <file.mtlx> [uv repeat] [camera distance]

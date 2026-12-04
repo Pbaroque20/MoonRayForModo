@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: MoonRay LS offers and renders the beauty alone.
 
 Two balls. With MoonRay chosen the buffer list is as long as it is; with MoonRay LS it holds Beauty only. An LS render

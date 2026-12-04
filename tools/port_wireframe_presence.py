@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's Wireframe output weighted by presence in vector and XPU modes, as in scalar mode: 0 to 1 through Dissolve.
 
 A camera ray that meets a partly present surface (Dissolve, presence below 1) goes on through it. Scalar mode

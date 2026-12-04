@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native Windows MoonRay integration for Modo 16.1v9."""
 from pathlib import Path
 

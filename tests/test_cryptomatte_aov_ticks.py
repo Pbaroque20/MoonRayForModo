@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Cryptomatte in Render Settings' XPU and XPU2 Outputs (AOVs): a tick a category (Cryptomatte: Objects, Cryptomatte:
 Materials), kept among the scene's outputs (custom_aovs, as the Light Path Expressions window and the preview window's
 buffer list keep it), so that MoonRay XPU and XPU2 (and Vector) write it beside the beauty: in the EXR of a render to

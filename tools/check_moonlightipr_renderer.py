@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Route a preview through the plugin's Renderer with the MoonLightIPR engine, outside Modo.
 
 Usage: check_moonlightipr_renderer.py <moonray-runtime> [moonlightipr-folder]

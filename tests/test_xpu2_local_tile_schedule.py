@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Scheduler-only ownership/locality tests; CPU/GPU names are simulated devices."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace

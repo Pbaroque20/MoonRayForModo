@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate scoped GPU-shadow helping without reordering intersection/shading queues."""
 import argparse,json,os,re,statistics,subprocess,sys,time
 from pathlib import Path

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render EXR's layers outside Modo with the built kit: one file with standard names, and as a multi-part file, in each case what the
 file holds, that every output has a picture in it, and that the compositor finds alpha and depth. On make_car_paint_scene.py's scene.
 Writes test-results/layered-exr/."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Backplate's photo in Modo's viewport: a Modo Backdrop (reference image) for each Backplate whose "backplate in
 the viewport" is on and that has a photo: Camera projection behind everything, or at Backdrop Distance a card in front
 of the render camera filling its view; made, changed and taken away to follow them. Checked in

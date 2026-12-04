@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the Region tool takes realtime off, so that marking a region forces no render.
 
 Two balls, MoonLightIPR with realtime on. The Region button is pressed: realtime goes off. A region is then drawn as

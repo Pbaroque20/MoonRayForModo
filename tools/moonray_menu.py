@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Keep the kit's MoonRay menu in order: the MoonRay items submenu, dividers between groups of
 entries, and plain characters in what the menu and forms display.
 

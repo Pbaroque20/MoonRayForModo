@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Read nested Shader Tree scale controls without applying changes to Modo."""
 import math
 

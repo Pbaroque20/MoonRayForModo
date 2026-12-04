@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Exercise the Rhizome window (kit/.../rhizome_window.py) under Qt, outside Modo: a real node and master on this machine.
 
 Run with Modo's bundled interpreter (PySide2), offscreen:

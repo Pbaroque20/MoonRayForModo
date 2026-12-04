@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Opt-in standalone production checks. Default: write a plan, run nothing."""
 import argparse,copy,hashlib,json,math,os,re,subprocess,sys,time
 from pathlib import Path

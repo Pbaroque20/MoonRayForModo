@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Two of the user's asks, 2026-12-03:
 - Rhea style (Preview Preferences): the vector gradient (default, outlines at full strength) or the radiance cache as it
   is (outlines greying with distance), told to XPU2's session with the outlines in draft.txt ("on vector").

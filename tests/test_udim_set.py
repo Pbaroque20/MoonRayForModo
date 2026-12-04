@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A file chosen in the graph editor that is one tile of a UDIM set (textures.udim_set): its <UDIM> pattern and tiles."""
 import sys
 import tempfile

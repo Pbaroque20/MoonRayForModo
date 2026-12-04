@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """probe_gui_gradient_inputs.py's sphere for the inputs not yet followed (Thickness, Bump and Displacement Height, Clip
 Distance, Surface ID), into test-results/gradient-inputs-more. Modo's Gradient texture on each of its Sample and Surface Parameters, against Modo's own render, to translate them:
 a unit sphere (with UVs) 10 units in front of the camera, glowing by a Gradient alone (luminous colour, its default ramp),

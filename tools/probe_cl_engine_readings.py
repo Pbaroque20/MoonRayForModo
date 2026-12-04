@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene as each engine reads it (host.snapshot under host.by_engine), plain and evaluated, pickled
 for checks that render it without Modo (tools/check_moonlightipr_readings.py). PROBE_SCENE the .lxo, PROBE_OUT the
 folder (test-results/engine-readings), PROBE_ENGINES the engines (moonlightipr moonray). Writes <engine>-<plain or

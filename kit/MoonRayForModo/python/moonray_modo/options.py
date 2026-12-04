@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Supported scene settings and explicit EXR outputs."""
 import math
 ENUMS = {'sampling_mode': [('Uniform',0),('Adaptive',2)],

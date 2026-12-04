@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Morton scheduling contracts; no native adaptive estimator/render validation."""
 import random
 import unittest

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 import unittest
 import test_xpu2_streamed_film as fixture
 from xpu2.graph_film_evidence import validate_graph,compare_graph

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Rows of numbers as Modo hands them over, kept as they came.
 
 A heavy scene's meshes come from the geometry adapter as long runs of 32-bit numbers (evaluated._row). Made into a

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Soak tests' outputs judge (stage B of tools/soak/suite_outputs.py, outside Modo): the captured scene's outputs
 rendered by MoonRay and XPU2 (each its own copy of the RDLA, writing files of its own) and MoonLightIPR's AOVs through
 its session, and every output file checked.

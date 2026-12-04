@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: what each kind of Modo light sheds on a white card, rendered by Modo and exported for MoonRay.
 
 tools/check_light_units.py renders the exported scenes and gives MoonRay's brightness against Modo's."""

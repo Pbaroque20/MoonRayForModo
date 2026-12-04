@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Priority hierarchy/cost contracts. Simulated workers, not native GPU rendering."""
 import unittest
 from xpu2.region_priority import Attention, DeviceCost, RegionHierarchy, choose_device

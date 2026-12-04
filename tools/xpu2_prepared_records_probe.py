@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build and exercise the immutable shared-record pool; no renderer performance claim."""
 import argparse,json,os,subprocess,sys
 from pathlib import Path

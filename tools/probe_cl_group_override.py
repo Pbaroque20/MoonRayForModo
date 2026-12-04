@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: what Modo shows under a Group that holds a material, where the Group's mask is off. Three cubes, each
 in its own material group, bottom to top: its grey Material, a white Constant on Diffuse Color (as the tyre's
 Dirt_for_tread), and a Group holding a dark Material, the Group masked by a Constant at 0 (Off), 0.5 (Half) or 1 (Full).

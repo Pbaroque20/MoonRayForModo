@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the scene already open (after other steps of tools/launch_cl_steps.py, e.g. a conversion) packed for
 MoonLightIPR (<PROBE_NAME>.mls) and written for MoonRay (<PROBE_NAME>.rdla) in MOONRAY_PROBE_OUT, at the render's size
 (PROBE_WIDTH/PROBE_HEIGHT override it). Render them outside Modo with tools/render_snapshot_moonlightipr.py and moonray.exe.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What the preview's pictures take in memory at the render's size, said in the MoonRay Terminal and among the notices.
 
 The renderers hand their pictures to the preview whole, of any size (modo_shared_image.h, shared_image.py): each is the

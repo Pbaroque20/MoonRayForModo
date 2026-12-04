@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Pin and measure the XPU reference without launching Modo or changing a kit.
 
 Generates a self-contained, uniform-sampling sphere fixture. A fresh output

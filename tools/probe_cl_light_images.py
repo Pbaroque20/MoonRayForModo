@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a Modo light's Shader Tree image (an Image Map layer under the light, beside its Light Material), as
 Modo's own renderer draws it, and the scene the kit writes for MoonRay. The image is tools/make_uv_code_image.py's (its
 colour is where in it a pixel is), so the floor's colour, seen from straight above, reads as the image coordinate Modo

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Environment images and procedurals under every one of Modo's Texture Locator projections (environment_projections.py,
 the Source Override "Environment images in every projection"): the coordinates Modo's own renders looked each direction
 up at (fixtures/environment_projections_modo.json, read from tools/probe_cl_environment_projections.py's renders of an

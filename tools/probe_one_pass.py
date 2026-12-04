@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a MoonRay preview by a MoonRay of its own (not kept loaded), under uniform sampling, is one render.
 
 The MoonRay Widget's scene is rendered at 4 samples a pixel with the kept-loaded MoonRay turned off. Each render

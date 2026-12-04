@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's procedural textures as MoonShine graph nodes: one node kind for each procedural the plugin draws (every
 Enhance: Modo texture, Modo's own patterns, the Waveforms, Process and RegionalHSV), its settings by Modo's channel
 names with Modo's defaults (procedural_defaults), its Type a choice, its Fore and Back colours and alphas, and where it

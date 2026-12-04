@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: how long Draft takes to show an edit on a simple scene. A new scene with one cube, the preview opened, Draft
 on; once its first lines are up, the cube is moved PROBE_EDITS times (5), one move at a time, and each step of the
 redraw is timed: the edit, the draft tick that saw it, reading the scene (_capture), handing it on (_submit), the

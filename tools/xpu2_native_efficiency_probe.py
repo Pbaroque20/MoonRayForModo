@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Measure reduced transfers, bounded event polling and independent CPU material work."""
 import argparse,json,os,re,statistics,subprocess,sys,time
 from pathlib import Path

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The groups a material's inputs start with open are the same in Modo's form for it (material_forms.cfg, made by
 tools/generate_material_item_forms.py) and in the graph editor's list (node_editor.default_folds): both from
 form_groups, Diffuse and Specular, or a material's first group where it has neither."""

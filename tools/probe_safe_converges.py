@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a MoonRay preview with Safe Denoising on comes out as one without it does, and begins empty.
 
 A scene is opened (the path in MOONRAY_PROBE_SCENE, else two balls are made) and previewed with MoonRay twice with a

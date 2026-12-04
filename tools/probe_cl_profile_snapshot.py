@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: where a whole reading of MOONRAY_PROBE_SCENE (host.snapshot, as Modo evaluates it) spends its
 time, by function. Writes test-results/cl-export/prep/profile_snapshot.txt."""
 import cProfile

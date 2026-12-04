@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: why Modo draws no purple on the rebuilt tyre (tools/probe_cl_tyre_group_mask.py). Writes down the
 purple group's and material's channels, every Shader Tree group whose polygon tag names the tread or that is empty,
 with its place in the tree, and the tyre's own tags. Writes test-results/tyre-group-mask/channels.json."""

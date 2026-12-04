@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a scene's Ocean nodes as the kit fits them (ocean.fitted): each node's own settings, the meshes' UV span
 in metres, and the size and repeat it is given, with the waves' height for its wind. PROBE_SCENE the .lxo. Writes
 test-results/ocean-fit/report.json."""

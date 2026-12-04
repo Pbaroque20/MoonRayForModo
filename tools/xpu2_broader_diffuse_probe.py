@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate pre-evaluation GPU diffuse families without a CPU BSDF oracle."""
 import argparse,json,os,subprocess,sys,time
 from pathlib import Path

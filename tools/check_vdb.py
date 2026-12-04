@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render an OpenVDB file through the plugin's VdbGeometry item, as a check that volume files come in.
 
 The file is given to a VdbGeometry with a VdbVolume in it, lit by a sun and a grey sky, and rendered by

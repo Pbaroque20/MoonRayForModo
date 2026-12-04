@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Keep compact evidence for early shared host records; no production qualification."""
 import json,statistics,sys
 from pathlib import Path

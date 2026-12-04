@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate native RDL texture dependencies through background OIIO decoding; no render."""
 import argparse,json,shlex,subprocess,sys
 from pathlib import Path

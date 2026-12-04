@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Paired native render timing; unchanged image gate, no production promotion."""
 import argparse,json,os,statistics,subprocess,sys,time
 from pathlib import Path

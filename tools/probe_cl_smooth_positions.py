@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: what Modo's Smooth Positions (render item dispSmooth) does to a displaced polygon cage. A 16-sided open
 cylinder (radius 1, height 2, two rings) and a 16 x 8 polygon sphere (radius 1), displaced by an image a hundredth of a
 millimetre (so that the cut is Modo's and the relief is nothing), read through Modo's displaced render cache with Smooth

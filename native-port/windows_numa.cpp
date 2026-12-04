@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Native Windows topology and page allocation for the desktop renderer.
 #include <scene_rdl2/common/grid_util/NumaUtil.h>
 #include <scene_rdl2/common/grid_util/CpuSocketUtil.h>

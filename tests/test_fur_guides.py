@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Fur guides (2026-11-05), as Modo's renderer draws them (tools/probe_cl_fur_guides.py, test-results/fur-guides*):
 Direction turns each fibre to its nearest guide's way out; Direction + Length also takes Guide Length to its length;
 Shape gives each fibre its nearest guide's form at its own length times Guide Length; Range grows fur only within

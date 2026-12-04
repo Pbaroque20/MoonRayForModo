@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: how Modo hands over particles. A mesh of a few points, a Blob item; the scene's graphs with 'particle'
 or 'source' in their names; Modo's particle service asked for the mesh's particles (ItemToParticle) and what interfaces
 the object it gives has. Writes test-results/particles/report.json."""

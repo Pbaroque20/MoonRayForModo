@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The graph editor's marquee answers at once: nothing slow runs with the button down. No Modo; tools/probe_gui_marquee.py times it in Modo."""
 import ast
 import unittest

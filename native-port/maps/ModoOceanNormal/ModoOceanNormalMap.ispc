@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // The ocean's short waves as a shading normal, in MoonRay's vector and XPU modes: as ModoOceanNormalMap.cc.
 #include "attributes.isph"
 #include <moonray/rendering/shading/ispc/MapApi.isph>

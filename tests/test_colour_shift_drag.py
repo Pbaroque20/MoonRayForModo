@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Shift-drag on a colour's swatch in the MoonShine graph editor (node_widgets.VectorField.shift_drag) makes it brighter or
 darker, all its parts together, as Modo's does (parameter_state.brightened). A request: from the colour the drag began
 with, so that dragged up to white and back down in the same drag it is that colour again, not a grey."""

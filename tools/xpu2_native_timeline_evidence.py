@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Collect exact-image, recovery, clock-corrected trace and paired timing evidence."""
 import csv,json,statistics,sys
 from pathlib import Path

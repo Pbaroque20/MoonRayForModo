@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Checker through its texture locator as Modo lays it (procedurals.checker_rows). The cases are points from Modo's
 own renders of a plane at z = 0 (tools/probe_cl_checker_variants.py): the locator scaled 0.3 and turned 30 degrees
 about X and Y, on each projection axis, and its colour there (True for colour 2)."""

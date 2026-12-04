@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A polygon's triangles as MoonRay makes them (geom/TriMesh.cc, TriMesh::splitNGons): a face of more than four corners
 that is flat and has some area is ear-clipped, so that a concave one (an L, a C) is filled where it is and not across
 its notch; any other face is a fan (0, 1, 2), (0, 2, 3) ... MoonLightIPR and the simplified meshes of MoonRay's realtime

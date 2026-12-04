@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The asset library: what can be put to use in a scene, shown as pictures, each with the one thing it is for."""
 import json
 from pathlib import Path

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Film gate conversion shared by host capture and deferred fixtures."""
 import math
 

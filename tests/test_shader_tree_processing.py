@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Shader Tree processing textures moved into MoonShine graphs (shader_tree_processing): Occlusion, Curvature, Gradients by
 their inputs, Variation, Tension and weight maps as Modo Procedural nodes that MoonRay draws as graph.bindings draws the
 layer, that the scene's scans find, and that MoonLightIPR reads back as the layer. No Modo or renderer launch."""

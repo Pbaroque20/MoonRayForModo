@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: why moonray.entity.volumeFile fails. A dwVdbVolume made and selected, the command run with a file, and
 its steps done one by one here to find the one that throws. Writes test-results/vdb-volume-file/report.json."""
 import json

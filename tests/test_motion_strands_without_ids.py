@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Motion blur on strands and points with no IDs (motion.apply_motion, policy 'auto'): Modo's fur, made the same way at
 every moment, is followed by its order; where the counts change it renders still with a notice, as the preview does.
 A render with fur and motion blur stopped with "Strict point/strand motion requires persistent IDs" before (the

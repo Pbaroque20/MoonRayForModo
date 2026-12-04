@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: Modo's own render of the tyre Group Mask scene (tools/probe_cl_tyre_group_mask.py), as the tester's Modo drew
 it: Modo's command line drew no purple at all on it, even with the mask off. Renders frame 1 to
 test-results/tyre-group-mask/gui/modo.*.exr, with the mask on ('masked') and off ('unmasked'), lists the render

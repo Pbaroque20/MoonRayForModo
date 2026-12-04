@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Exercise real Qt renderer cancellation, replacement, image delivery and cleanup."""
 from pathlib import Path
 import json

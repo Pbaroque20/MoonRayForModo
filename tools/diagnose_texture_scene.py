@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Read the current scene's texture assignments without modifying it."""
 import json
 from pathlib import Path

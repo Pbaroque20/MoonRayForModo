@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the Render item's Global Switches, and the dicing camera popup.
 
 A second Modo camera and a MoonRay camera item are added. The dicing camera popup's entries are written down; the

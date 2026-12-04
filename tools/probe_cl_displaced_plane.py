@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a 10 x 10 m plane displaced by an image (Modo's defaults otherwise: Displacement Rate 1 pixel, Minimum
 Edge Length 100 um), seen by a camera standing on it at eye height, as an artist frames a ground. Written for MoonRay
 as the kit writes it (as modeled, MoonRay displacing it: own-<rate>.rdla) and, with PROBE_EVALUATED=1, as Surfaces:

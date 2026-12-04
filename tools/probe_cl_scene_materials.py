@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: a saved scene's materials as MoonLightIPR receives them (MOONRAY_PROBE_SCENE, opened and never
 saved). The scene is captured as the preview captures it and packed for MoonLightIPR with the installed runtime; the
 report gives each material's colour, layers and images, which meshes wear it, what packing says, and the snapshot itself

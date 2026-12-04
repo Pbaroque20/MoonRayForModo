@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Exercise fused capture ownership and CUDA rejection masks, outside Modo.
 
 Synthetic numeric checks complement the native images. Deliberate shader

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run an existing preview probe without writing into its hard-coded primary checkout."""
 import argparse
 import os

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Native LPE parser validation in a disposable, one-pixel scalar scene."""
 import re
 from pathlib import Path

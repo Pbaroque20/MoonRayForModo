@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: MoonLightIPR's motion vectors. A cube keyframed to slide along X (0 at frame 0, 10 at frame 2), seen at frame 1;
 a Render of 64 samples a pixel, realtime off and motion blur off, with Motion vectors chosen: the scene is read with
 the shutter's ends and held at the frame's moment. The vectors' raw floats: where they are not zero (the cube), their

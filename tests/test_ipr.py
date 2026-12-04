@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred IPR request checks; run explicitly outside Modo."""
 import copy
 import sys

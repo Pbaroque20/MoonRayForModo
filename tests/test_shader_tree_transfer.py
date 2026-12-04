@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Move Shader Tree Textures to MoonShine Graphs (shader_tree_transfer): what a Shader Tree layer becomes in a graph,
 how a graph is brought up to date in place, the constant values read back from a Modo material's MoonRay text, and
 Open Scene as MoonShine's reading and copying of a scene file (moonshine_open). No Modo or renderer launch."""

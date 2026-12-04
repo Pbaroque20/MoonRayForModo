@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """XPU2: compiling its GPU programs into OptiX's cache, and what state they are in."""
 import os
 import sys

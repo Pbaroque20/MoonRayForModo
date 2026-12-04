@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Smooth Positions (the render item's dispSmooth, on by default) for a displaced polygon mesh.
 
 Modo cuts a displaced polygon cage onto a smooth surface, not its flat faces: read through its render cache with Smooth

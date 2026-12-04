@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The kit's build number: this branch's commits so far.
 
 build_number.py <kit folder> writes it into that kit, for its About window. Release packages get theirs as they are made."""

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: ways to make a new image layer in a material's group (for shader_tree_revert.new_layer), each logged
 before it runs to MOONRAY_PROBE_OUT/new-layer.txt (flushed), so a crash names its way. MOONRAY_PROBE_WAY picks one:
 create (shader.create imageMap, the group selected), add (scene.addItem, parented, a Texture Locator linked), duplicate

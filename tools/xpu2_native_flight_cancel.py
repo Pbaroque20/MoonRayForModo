@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate early GPU shading across persistent frames and cancel/reload."""
 import argparse,json,subprocess,sys,time
 from pathlib import Path

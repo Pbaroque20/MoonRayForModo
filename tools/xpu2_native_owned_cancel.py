@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate native batch transport ownership across persistent cancellation/reload."""
 import argparse,json,subprocess,sys,time
 from pathlib import Path

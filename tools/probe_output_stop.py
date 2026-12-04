@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: an output render stopped part way under Safe Denoising is kept.
 
 Two balls are rendered to an EXR as Render EXR does, with a denoiser and Safe Denoising on. Part way through, Stop is

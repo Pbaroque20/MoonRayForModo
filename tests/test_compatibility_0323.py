@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred checks for limits, link groups and affine graph bases; not run on install."""
 import sys,types,unittest,tempfile
 from pathlib import Path

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Short purpose descriptions for the node library, backed by bundled schemas."""
 from . import nodes,shader_library,map_library
 

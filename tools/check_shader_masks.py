@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the scene tools/probe_shader_masks.py exported with MoonRay, and read each cube's colour in Modo's render and
 in MoonRay's (the average of a small square at its middle, brightness set aside: the colour's share of each channel).
 Each cube should come out the colour of its mask in both. A picture of the pair, Modo left, is written beside them.

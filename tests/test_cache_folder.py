@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The Cache folder: the kit's caches under it, %LOCALAPPDATA%\\MoonRayForModo where none is chosen, and the renderers
 told of it (MOONRAY_MODO_CACHE)."""
 import os

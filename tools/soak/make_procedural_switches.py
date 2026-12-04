@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Make kit/.../procedural_switches.py and docs/PROCEDURAL_SWITCHES.md from the effect check's results
 (tools/soak/effect_check.py > test-results/soak/trace/effect.txt): each Enhance: Modo setting that takes effect only once
 one other is set, with Modo's defaults.

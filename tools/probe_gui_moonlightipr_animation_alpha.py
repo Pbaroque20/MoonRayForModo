@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI check of MoonLightIPR's Render Animation alpha: a new scene with a cube in front of nothing (frames 1-2, 160 x 90),
 Render Animation with MoonLightIPR as its engine, saved as OpenEXR and PNG 8-bit. Records the frames written and the
 status; the files' channels and alpha are read afterwards (outside Modo) from test-results/moonlightipr-animation-alpha.

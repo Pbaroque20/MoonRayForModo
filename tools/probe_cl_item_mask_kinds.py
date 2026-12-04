@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: group masks naming an item that is not a mesh, as Modo renders them and as the plugin reads them.
 Ten cubes in a row, each but the last in a group mask of its own (Polygon Tag Type Material, Polygon Tag (all), as
 Add Layer > Group makes one) that holds a Material of its own colour:

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the preference that gives the M key to MoonRay's Assign Material, and back."""
 import json
 import pathlib

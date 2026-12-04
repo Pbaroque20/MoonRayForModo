@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI test: with Show Buckets on, an XPU2 preview fills the tiles where the GPU handed samples on, orange where it
 deferred them to the CPU and blue where its provisional samples wait to be rendered again in full, and each goes once
 it has been (viewer.py handoff, xpu2_session.cc Outlines).

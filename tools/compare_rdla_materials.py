@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Two materials of exported .rdla scenes side by side, input by input: each DwaBaseMaterial input's value (ModoTextureMap
 graphs of constants evaluated; a RampMap's input and its output by its ramp; a material layer's mask), for the
 material itself and the materials it layers. For finding why two materials with the same albedo render apart.

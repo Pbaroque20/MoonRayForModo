@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """An input wired in the graph editor is the graph's: the Properties panel greys it, and does not cut the wire by setting a
 value (material_override.driven_inputs, read by every material control's basic_Enable)."""
 import json

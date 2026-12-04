@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run bounded continuation contracts using the native fast-math compilation mode."""
 import argparse,json,subprocess,sys
 from pathlib import Path

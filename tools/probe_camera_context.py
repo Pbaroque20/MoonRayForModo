@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the MoonRay section of a camera's right-click menu, shown on its own (attr.formPopover) and
 pictured for a Modo camera (Convert to MoonRay Camera only) and for a MoonRay camera (Change to Modo Camera only)."""
 import json

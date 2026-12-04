@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The camera the scene renders through, as one popup: Modo's render camera or a MoonRay camera item.
 
 moonray_modo/camera_choice.py keeps the choice, in the MoonRay cameras' own "render through

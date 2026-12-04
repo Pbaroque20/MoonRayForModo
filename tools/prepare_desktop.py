@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Guard the optional Unix telnet console in the desktop renderer."""
 from pathlib import Path
 

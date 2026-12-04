@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the size and samples beside the preview's picture follow the engine chosen.
 
 A ball, rendered 1280 x 720 at 4 x 4 pixel samples. Each engine is chosen in turn and what the label says is noted

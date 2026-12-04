@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """UVs for Modo's evaluated geometry where Modo gives none.
 
 Modo's render cache hands over only the UV maps its own Shader Tree textures read: a mesh shaded by a MoonRay graph

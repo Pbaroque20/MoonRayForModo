@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred pure-data geometry checks; does not start Modo or render."""
 import copy,sys
 from pathlib import Path

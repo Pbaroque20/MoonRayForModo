@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: Shader Tree processing textures moved into MoonShine graphs (shader_tree_processing), rendered as the
 Shader Tree layers and as the graphs. A row of seven cubes on a floor, one material each with one processing texture on
 its Diffuse Color (and a roughness image beneath it, as the command moves materials with images); MOONRAY_PROBE_SET picks

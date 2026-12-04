@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Dense glitter in Vector and XPU modes: the stochastic flake lobe's reflection caches off the thread's stack.
 
 A DwaBaseMaterial or DwaMetalMaterial with glitter switches, where many flakes fall in a pixel's footprint (fine flakes,

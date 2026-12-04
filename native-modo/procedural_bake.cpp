@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // procedurals.bake's patterns, for the plugin's Python: Modo's Grid, Dots, Cellular, Wood, Weave and Ripples laid flat
 // over one unit of UV, as procedurals.sample works them out (the same arithmetic in doubles, the same order, the same
 // random numbers: _chance's BLAKE2b of the whole numbers, 4 bytes), so a bake is the one Python made, pixel for pixel

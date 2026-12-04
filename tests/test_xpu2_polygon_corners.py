@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """XPU2 gives a WireframeMap (and the wireframe output) each triangle's polygon corners on the CPU and the GPU alike, and
 keeps or caches a mesh only with the corners its materials want. The processing soak's Wireframe cells (2026-12-02)
 showed every quad's diagonal: first where a mesh came from the geometry cache (354b1c40), then in each tile the GPU

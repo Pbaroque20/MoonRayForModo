@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Bounded active tile protocol decoder, independent of Qt and Modo."""
 # XPU2 (xpu2_session.cc Outlines): where the GPU has handed samples on and they still wait, filled over the picture
 # until they are rendered (viewer.py): samples it deferred to the CPU, and its provisional samples (textures read a level

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a red material colour (FF0000) against a red image (FF0000) on the same material.
 
 The left ball's material is pure red; the right ball's is white with a pure red PNG as its colour layer. Both are

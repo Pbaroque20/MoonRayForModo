@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A final render's Toon lines with their own alpha (issue 134).
 
 MoonRay gives a display filter's picture as R, G and B alone. A Toon filter set to Lines only is white on black: how much

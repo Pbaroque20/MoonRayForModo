@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Exercise asynchronous native LPE validation, stale edits and cancellation in Modo."""
 import json,os,tempfile,traceback,time
 from pathlib import Path

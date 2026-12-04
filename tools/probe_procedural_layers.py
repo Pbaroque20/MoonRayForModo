@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Modo's Cellular, Wood, Weave and Ripples layers show in a render.
 
 A ball under Modo's light in a black environment, wearing one of those layers as its diffuse colour

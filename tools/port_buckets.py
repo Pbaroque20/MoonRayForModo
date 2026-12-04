@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Install opt-in active tile telemetry; repeatable source patch, no renderer tests."""
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]

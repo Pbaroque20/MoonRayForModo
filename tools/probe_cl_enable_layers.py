@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a copy of a scene with some of its Shader Tree layers switched on, for the other probes to read.
 PROBE_SCENE the .lxo, PROBE_ENABLE the layers' names (separated by |), PROBE_SAVE where the copy goes. The original is
 left as it is. Writes PROBE_SAVE + '.json' with what was switched on."""

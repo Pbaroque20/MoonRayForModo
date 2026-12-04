@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // The wiring test's effect check (tools/soak/effect_check.py): each line "mode pattern type s0 .. s23 r0 .. r11", mode 0
 // a pattern through a 4-unit cube taken into the texture's space by its rows r (mp_pattern), 1 a process of the colour beneath it over a cube of colours (mp_process, the
 // Waveforms, Process and RegionalHSV). Prints 512 values (a process: each colour's three, summed) per line.

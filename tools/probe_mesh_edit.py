@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test (tools/launch_gui_probe.py, a test profile): what a realtime preview does between a mesh edit and
 its picture changing. The scene in MOONRAY_PROBE_SCENE is followed by MOONRAY_PROBE_ENGINE (moonlightipr, or moonray
 with IPR on); a mesh's points are moved five times through Modo's mesh editing, as a tool does; each time the edit's

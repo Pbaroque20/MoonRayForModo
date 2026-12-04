@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A Modo scene in the asset library opens as a scene of its own (asset_import.action, working_copy), not merged into the
 open one, where its sun and sky lit it beside the open scene's own; a scene that came with the kit opens from a copy."""
 import pathlib

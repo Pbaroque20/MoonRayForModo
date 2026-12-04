@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Persist denoising inputs when a completed beauty precedes its sidecar, until the sidecar is made."""
 import json,shutil
 from pathlib import Path

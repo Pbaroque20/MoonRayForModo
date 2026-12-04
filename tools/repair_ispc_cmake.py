@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Fix CMake's MSVC-only ISPC archive rule in the project-local toolchain."""
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]

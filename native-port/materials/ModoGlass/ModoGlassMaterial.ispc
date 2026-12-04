@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Vectorized counterpart of ModoGlassMaterial.cc, compiled for AVX1.
 #include "attributes.isph"
 #include "labels.isph"

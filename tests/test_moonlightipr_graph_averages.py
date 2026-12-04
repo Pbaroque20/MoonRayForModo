@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's averages of graph inputs it has no channel for (moonlightipr_materials.graph_averages).
 
 A converted Shader Tree material wires its specular through Modo's strength curve: a Modo Blend dividing the specular

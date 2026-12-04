@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Fur read with Modo's evaluated geometry is there once: the render cache can give an item's fur as straight pieces (as
 wide at the tip as at the root) beside the fur the kit grows into a file for it, and with both the geometry soak's 0.35 m
 fur rendered twice (round 54). host.without_cache_fur lets the cache's strands of such an item go, and keeps the rest."""

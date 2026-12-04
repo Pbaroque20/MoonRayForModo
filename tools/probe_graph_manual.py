@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Open a fresh sphere/override graph for manual preview verification; no automatic render."""
 import json,os,sys,traceback,time,gc
 from pathlib import Path

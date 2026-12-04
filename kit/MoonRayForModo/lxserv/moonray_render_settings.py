@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Typed commands for the render settings kept on the Render item, one per setting.
 
 moonray_modo/scene_settings.py lists the settings; each command here takes the kind of argument

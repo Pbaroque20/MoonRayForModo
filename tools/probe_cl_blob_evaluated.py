@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: a Blob and a Sprite in a scene read as Modo's evaluated geometry (its render cache: replicators, Scene
 Proxies, Alembic and item masks make the kit read it so). A cube wearing 'Cube' (grey), a Blob over 8 points wearing
 'BlobRed' (a red material in a mask of its own, on no polygon), a Sprite beside them; read directly and evaluated

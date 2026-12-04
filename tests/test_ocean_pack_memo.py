@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A sea packed again at each step of a drag (moonlightipr_scene.pack): its bands' variance worked out once for the same
 numbers, its tiles found on disk trusted for a while without looking for them or marking them used again, and both
 forgotten as the folder is trimmed or the cache cleared. On a test dragon's sea a step took 500 ms, 65 after. No Modo."""

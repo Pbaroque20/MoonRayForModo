@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: XPU2 RT in Modo while the render camera is dragged, Rhea's engine or XPU2's (rhea/DESIGN.md 26).
 
 A scene (MOONRAY_PROBE_SCENE) with XPU2 RT on and Follow drags on (the probe's own test preferences, put back at the end),

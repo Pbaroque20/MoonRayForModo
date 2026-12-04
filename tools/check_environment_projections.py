@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render the scenes tools/probe_cl_environment_projections.py wrote with MoonRay and compare each with Modo's own picture
 of the same environment. Both are latitude-longitude pictures of an image whose colour is its own coordinates, so the
 difference is how far apart (in the image) the two renderers look each direction up. Pixels where Modo's picture jumps

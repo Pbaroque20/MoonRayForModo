@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's ribbon strands (MoonRay's default curves, flat and turned to face each ray) block and shade as MoonRay's:
 a hit where the ray passes closest to the strand's middle line within the piece and its radius (seen end on, a tube
 stopped a whole disc, a ribbon next to nothing), and shadow and bounce rays from the middle line, 1.5 radii along (MoonRay's

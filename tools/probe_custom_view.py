@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Bounded CustomView render/display/lifecycle check in an isolated Modo profile."""
 import json
 import os

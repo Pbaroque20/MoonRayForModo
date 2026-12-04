@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Make the Asset Library's stand-ins: low-res everyday objects (a chair, a table, a lamp, a car, a person...) a linked
 mesh is drawn as in Modo's viewport while its own mesh renders (links.py: the Scene Proxy's preview item).
 

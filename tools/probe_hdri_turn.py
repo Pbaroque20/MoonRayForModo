@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: which way an HDRI environment turns, in Modo's own render and as the plugin sends it to MoonRay.
 
 An image layer under the environment shows the HDRI given in MOONRAY_PROBE_HDRI (spherical Texture Locator), seen by a

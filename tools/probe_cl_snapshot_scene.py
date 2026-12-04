@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Reads a scene (MOONRAY_PROBE_SCENE) as the plugin does, for rendering outside Modo. Run through tools/launch_cl_probe.py. Writes
 MOONRAY_PROBE_OUT/snapshot.pickle and report.json."""
 import json

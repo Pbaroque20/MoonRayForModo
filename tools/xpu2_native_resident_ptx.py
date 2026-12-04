@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compile existing diffuse math with a versioned GPU record-table entry point."""
 import argparse,ctypes as C,json,os,sys
 from pathlib import Path

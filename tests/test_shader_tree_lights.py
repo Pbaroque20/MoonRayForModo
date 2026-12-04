@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A light's Shader Tree images for Move Shader Tree Textures to MoonShine Graphs (shader_tree_lights): which layers
 move as records, which stay and why, and the records in the scene's light settings. No Modo or renderer launch."""
 import sys

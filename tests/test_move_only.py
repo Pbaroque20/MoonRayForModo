@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A drag that only moves things is followed from the scene sent last, its matrices made new and nothing else read
 (incremental.move_only); anything it cannot vouch for is read the usual way (None)."""
 import sys

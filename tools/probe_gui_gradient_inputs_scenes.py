@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Gradient on Surface ID, Bump Height and Displacement Height against Modo's own render, each in a scene that
 gives it something to read: three cubes (separate meshes, one material) for Surface ID; a plane under a Constant of 0.3
 on Bump, then on Displacement (the material displacing 0.1), beneath the Gradient, for the heights. The Gradient glows

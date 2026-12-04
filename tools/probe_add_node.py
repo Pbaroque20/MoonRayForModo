@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the compositor's Add Node popup, and the Build chooser's size.
 
 The compositor's editor is opened. Build's chooser is shown with MoonRay's light passes, none ticked, and pictured. Tab

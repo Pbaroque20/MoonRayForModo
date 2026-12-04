@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a MoonRay material's main colour and Modo's diffuse. A material made starts on its diffuse; a colour
 written goes to the diffuse; a diffuse edited comes back, in Traditional and Principled, as a render reads it; one undo
 takes both back and leaves redo; a saved scene whose two differ is left as it is when opened, until one is edited. Writes test-results/material-diffuse/report.json."""

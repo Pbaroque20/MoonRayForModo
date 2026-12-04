@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the MoonRay page of Modo's Preferences, with its MoonRay Source Overrides section.
 
 The page's form is shown on its own (attr.formPopover) and pictured; the three overrides are read through their

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Soak suite: materials and the Modo procedurals translated into native C++ (stage A, in a test Modo).
 
     $env:MOONRAY_SOAK_SUITE = 'materials'; python tools/launch_gui_probe.py probe_gui_soak.py --timeout 1800

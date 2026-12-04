@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: a scene packed for MoonLightIPR as the preview packs it (host.snapshot, scene_setup.configure,
 moonlightipr_scene.pack with the kit's runtime), written to a file a MoonLightIPR session can be given on its own.
 PROBE_SCENE the .lxo, PROBE_OUT the folder (test-results/moonlightipr-pack), PROBE_EVALUATED=1 for realtime from

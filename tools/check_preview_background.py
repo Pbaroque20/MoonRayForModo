@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred Qt regression. Run with Modo's PySide2 environment, not at startup."""
 import os
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')

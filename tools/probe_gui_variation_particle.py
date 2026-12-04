@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Variation Texture by Particle against Modo's own render: a cube replicated over five points in a row, glowing
 by the layer (luminous colour, a ramp from 0 to 1, so that the glow is the replica's number). Modo renders it, and the
 scene as the kit captures it is kept. Writes test-results/variation-particle/modo_particle.exr, particle.pickle and

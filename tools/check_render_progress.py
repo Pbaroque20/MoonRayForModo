@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred progress and backend-status checks; no Modo or renderer required."""
 import sys
 from pathlib import Path

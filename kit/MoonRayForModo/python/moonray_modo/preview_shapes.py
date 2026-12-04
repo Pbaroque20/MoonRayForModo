@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Other things than the MoonRay Widget for the graph editor's material preview to show a material on (material_preview):
 water, a wide plane seen low against a low sun, for displacement such as the Ocean node's; subsurface, a ring and a
 ball lit from behind, where light comes through the thin parts; velvet, a soft cushion between grazing lights, where a

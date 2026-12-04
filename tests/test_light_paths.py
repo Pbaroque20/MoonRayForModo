@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Light path expressions: the presets on offer are written as MoonRay reads them, and a slip is named in plain words."""
 import sys,types,unittest
 from pathlib import Path

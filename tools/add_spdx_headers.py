@@ -1,7 +1,8 @@
 """SPDX headers for MoonRayForModo's own technologies, under the Apache License 2.0 from release 0.6 (it was MIT).
 
 Each tracked source file of MoonLightIPR (moonlightipr/), XPU2 with XPU2 Rhea's session and Rhizome (xpu2/), Rhea
-(rhea/) and the kit's Rhizome window gets, at its top, the licence's identifier and the copyright line, in the file's
+(rhea/), the kit (kit/), the plugin's MoonRay shaders and geometry (native-port/), its Modo plugin (native-modo/), the
+tools (tools/) and the tests (tests/) gets, at its top, the licence's identifier and the copyright line, in the file's
 own comment style. A Python file's shebang, its coding line and Modo's "# python" first line stay first. Third-party code
 (OpenQMC, the NVRTC standard headers, the vendored OIIO headers) keeps its own licence and is left alone, as is any
 file that has an SPDX line already. Each file keeps its line endings. Running it again changes nothing.
@@ -16,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 COPYRIGHT = 'Copyright 2026 Raphael Tobar'
 IDENTIFIER = 'SPDX-License-Identifier: Apache-2.0'
-FOLDERS = ('moonlightipr/', 'xpu2/', 'rhea/')
+FOLDERS = ('moonlightipr/', 'xpu2/', 'rhea/', 'kit/', 'native-port/', 'native-modo/', 'tools/', 'tests/')
 FILES = ('kit/MoonRayForModo/python/moonray_modo/rhizome_window.py',)
 SKIP = ('moonlightipr/third_party/', 'xpu2/interactive/vendor/')
 SLASHES = {'.cu', '.cuh', '.h', '.hpp', '.c', '.cc', '.cpp', '.inc', '.ispc', '.isph'}

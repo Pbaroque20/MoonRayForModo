@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 #include "attributes.isph"
 #include <moonray/rendering/shading/ispc/MapApi.isph>
 static Vec3f sampleNormal(const uniform NormalMap* uniform me,uniform ShadingTLState* uniform tls,const varying State& state) {

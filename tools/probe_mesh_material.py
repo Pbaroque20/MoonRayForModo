@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a whole mesh given a MoonRay material, then given more polygons, keeps the material on them.
 
 A mesh is made with one quad and given a MoonRay material whole (materials.assign). A second quad is added to it,

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: what writing MOONRAY_PROBE_SCENE's text for the renderer costs after a move (rdla.scene_text,
 as the scene writer runs it for MoonRay's previews): written once, a part moved as a move's quick path
 follows it (incremental.refresh_transforms), written again, profiled; and how much of the text the move changed

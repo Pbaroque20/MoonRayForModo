@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: the channels (and defaults) of Modo's Variation Texture and Process layers, the choices of
 Variation's Type and of a Gradient's input (by index), for the rest of the Processing textures.
 Writes test-results/processing-channels/report.json."""

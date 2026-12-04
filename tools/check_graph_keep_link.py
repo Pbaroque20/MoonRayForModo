@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The graph editor keeps a node's connection when a value is typed or dragged on the same input (a DwaMixMaterial's
 Mix set to 0 with a map wired to it keeps the map, which gives the value); an override layer's own input for it is
 still dropped, as the override then gives a value.

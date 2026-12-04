@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: what a 3D viewport looking through the render camera says of itself (lx.service.View3Dport), beside the
 camera's own world matrix, to follow a camera navigated in a viewport before Modo moves the camera item (on release).
 Writes test-results/view-camera.json."""

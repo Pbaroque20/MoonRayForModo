@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: stand-ins through the Links panel's actions (links.py, standins.py). An 'Office Chair' and a 'Lamborghini
 body' linked with stand-ins by name; each file's meshes (the mesh and '<name> Stand-in', its bounds), the proxies' render
 and preview items, and what the kit reads to render (host.snapshot: the meshes, never a stand-in). Then the chair edited

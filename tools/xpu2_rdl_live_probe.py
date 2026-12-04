@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare real persistent XPU sessions with native index hooks off and on."""
 import argparse,json,os,shlex,shutil,subprocess,sys,time
 from pathlib import Path

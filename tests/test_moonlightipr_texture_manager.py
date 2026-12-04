@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's Texture Manager: each texture's realtime size past the 1024 cap, the scene's default, Fit to preview,
 UDIM sets together, a Render always full size (moonlightipr_textures, moonlightipr_materials.Compiler)."""
 import pathlib

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR and a MoonRay light's six lobe switches (visible_diffuse_*, visible_glossy_*, visible_mirror_*). Each
 reflection switch was paired with the other (glossy with mirror) and diffuse reflection with diffuse transmission, a
 pair seen if either was on: Visible Glossy Reflection, Visible Mirror Reflection or Visible Diffuse Reflection off alone

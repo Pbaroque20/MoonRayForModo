@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: where Draft's time goes, and how many renders MoonLightIPR makes for it.
 
 A scene (MOONRAY_PROBE_SCENE, else a cube) is opened with MoonRay chosen, so that nothing renders by itself. Reading the

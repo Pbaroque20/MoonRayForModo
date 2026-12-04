@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Instanced seas' scale in their mesh's points (seas alone: meshes wearing an Ocean node, ocean.ocean_tags).
 
 MoonRay displaces a mesh handed over once and placed by an instancer (Modo's mesh instances) in the mesh's own space,

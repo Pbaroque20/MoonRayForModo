@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A dw camera that uses the Modo camera's lens renders by its Camera tab: focal length, film, depth of field, F-stop,
 focus distance, iris, stereo eye and shutter, not the MoonRay values in its dw tab."""
 import sys

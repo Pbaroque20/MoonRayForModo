@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Measure a genuinely disabled XPU2 build against original XPU at 1 and all CPU threads.
 No experimental GPU flags are enabled. Multiworker image differences are reported,
 not silently accepted as parity. This is a baseline, not multiworker XPU2 validation.

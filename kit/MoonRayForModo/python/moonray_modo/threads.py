@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Python's stand-ins for threads it did not start.
 
 A QThread runs its run() on a thread Qt starts. The first time Python code there asks which thread it is on, Python

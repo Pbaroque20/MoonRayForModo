@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Renders make_car_paint_scene.py's scene outside Modo with the built kit, in MoonRay, XPU2 and MoonLightIPR. Writes
 test-results/car-paint-scene/<renderer>.png. A renderer named as an argument alone: moonray, xpu2, moonlightipr."""
 import os

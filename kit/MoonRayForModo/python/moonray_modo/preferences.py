@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What the preview window remembers on this machine, apart from any scene."""
 from PySide2 import QtCore, QtWidgets
 from . import native

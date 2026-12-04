@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: the channels Modo 16.1 gives its lights' volumetrics, its environment material's and shader's fog,
 and the render item's volume settings, with their types and defaults, for translating them to MoonRay. Writes
 test-results/cl-export/prep/fog_channels.json."""

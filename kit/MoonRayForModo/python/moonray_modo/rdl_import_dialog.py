@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Asynchronous RDL decoding followed by an undoable editable scene import."""
 import json,re
 from pathlib import Path

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test. Glitter turned on in a DwaMetalMaterial, the snapshot reusing the geometry as a material edit does: do its meshes
 have rest positions? And the graph editor's Samples field: its width against its longest choice, with pictures of it closed and
 open. Writes test-results/glitter-samples/."""

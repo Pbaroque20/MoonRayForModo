@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Bounded frame-at-a-time render queue; scene sampling runs in a Modo command."""
 from pathlib import Path
 import json

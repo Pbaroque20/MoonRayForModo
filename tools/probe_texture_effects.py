@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Regress real Shader Tree effect names and overridden-layer diagnostics."""
 from pathlib import Path
 root = Path(r'C:\Users\Raphael Tobar\MoonRayForModo')

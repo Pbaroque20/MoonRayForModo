@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Check that MoonRay accepts every MoonRay item class the plugin can export.
 
 Usage: check_moonray_entities.py <moonray-runtime>

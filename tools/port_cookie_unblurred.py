@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A cookie filter with no blur: no blur offset at all, rather than a random one times nothing.
 
 CookieLightFilter_v2::eval (and its ISPC copy) moves each lookup by a random offset times the blur radius, the random

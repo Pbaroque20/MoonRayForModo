@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Qt OpenGL image viewer hosted by Modo's CustomView, independent of PView."""
 from PySide2 import QtCore, QtGui, QtWidgets
 

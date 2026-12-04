@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A material node's long list of inputs in its groups, as the Properties panel has them (node_editor.port_rows): a folded
 group shows only its connected inputs, so every wire keeps its socket; a kind in one group keeps its plain list."""
 import ast

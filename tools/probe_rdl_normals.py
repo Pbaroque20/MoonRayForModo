@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Import authored point/corner normals into an isolated Modo scene and read maps back."""
 import json,os,tempfile,traceback
 from pathlib import Path

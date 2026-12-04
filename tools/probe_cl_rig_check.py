@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: whether a scene's meshes are bent by a rig, and what that costs. PROBE_SCENE the .lxo. Counts the
 scene's items by type; for each mesh, its points as stored and as Modo's deformers leave them (the 'deformed' mesh
 channel, as the kit reads it), how far apart the two lie at most and on average, the bounds of each, and how long the

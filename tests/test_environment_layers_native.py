@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Layered environments with Modo's physical sky and procedurals laid by the geometry adapter (MR_environment_layers,
 environment_layers.native_blend) as the Python loop lays them: the same map, value by value. Needs the adapter built
 (tools/build_modo_bridge.py)."""

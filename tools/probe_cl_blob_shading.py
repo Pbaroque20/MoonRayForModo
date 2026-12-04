@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: how Modo's renderer lights a Blob, against a sphere mesh of the same size and material. Each scene: a
 sphere mesh (x -1.5) and a lone-particle Blob of its size (x 1.5), Radius chosen so the blob is 0.5 across... 1 m wide,
 seen by an orthographic camera down -Z (800 x 400, 100 pixels a metre). Experiments (MOONRAY_PROBE_ONLY, a comma list):

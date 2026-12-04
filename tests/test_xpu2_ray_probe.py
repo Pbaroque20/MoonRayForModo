@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Selected-ray diagnostics must distinguish routing, miss and precision changes."""
 import copy
 import json

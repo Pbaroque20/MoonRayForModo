@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test (tools/launch_gui_probe.py, a test profile): the preview window with its memory meter in the
 picture (Memory in the picture, Preview Preferences), grabbed whole into MOONRAY_PROBE_OUT/panel.png, with where the
 meter stands and what it says in report.json."""

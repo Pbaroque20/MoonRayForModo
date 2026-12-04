@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Conservative deltas for our generated RDLA, never for arbitrary user Lua."""
 import re
 

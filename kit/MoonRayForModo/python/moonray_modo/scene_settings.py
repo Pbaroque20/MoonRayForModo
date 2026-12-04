@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The render settings a scene keeps on its Render item, and how each is shown in its form.
 
 The settings are one record in the Render item's MoonRay tag. complete() fills in what a scene

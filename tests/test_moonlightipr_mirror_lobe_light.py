@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR: a ray off a mirror lobe meets a light by its Visible Mirror Reflection (kernel offMirror), not by its
 Visible Glossy Reflection, which stood for it before (soak lights, dw_mirror_lobe: the switch changed 0.2%)."""
 import pathlib

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Fog in Cryptomatte: the volumes a camera ray passes through get mattes of their own, and what lies behind them is
 covered only as much as shows through.
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Renders a shadow catcher with a MoonRay built with tools/port_shadow_catcher.py and checks it.
 
 A ground of emission (0.2, 0.4, 0.6) set as a catcher, a red ball above it, a sun and a dim sky. The camera should see the

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The fur surface read by the geometry adapter (native-modo/fur_reader.cpp, fur_reader.read): what it writes reads
 as the lists fur.py walks (fur_reader.Flat), and the native grower's request takes its runs as they are. In Modo the
 two readings hand the grower the same triangles, maps and guides (tools/probe_cl_fur_native_read.py: a 200,000-polygon

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: what Modo's Scene Proxy commands do when run from Python, for the Links panel (links.py). A new scene with
 a red cube 'Box' (tagged, moved, a material of its own), saved; then proxy.convert writes it to a file of its own and
 puts a proxy in its place, proxy.restore brings it back, proxy.sceneFile points a proxy at another file. After each:

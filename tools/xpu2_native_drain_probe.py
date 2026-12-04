@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render isolated persistent scenes through real native mutation/teardown hooks."""
 import argparse,json,os,shutil,subprocess,sys,time
 from pathlib import Path

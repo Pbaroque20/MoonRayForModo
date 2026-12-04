@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Exercise the MoonRay ramp editor without showing it. Needs a Python with PySide2, such as
 Modo's bundled interpreter with QT_QPA_PLATFORM=offscreen."""
 import pathlib

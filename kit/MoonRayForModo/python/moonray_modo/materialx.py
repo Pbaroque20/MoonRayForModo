@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Explicit MaterialX subset translation; no external code or shader execution."""
 import copy
 from pathlib import Path

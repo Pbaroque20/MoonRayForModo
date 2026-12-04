@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Render EXR through a stereo camera with overscan.
 
 The render camera is set to stereo, both eyes, a red-cyan composite and an overscan of 1.2, over a box on a floor.

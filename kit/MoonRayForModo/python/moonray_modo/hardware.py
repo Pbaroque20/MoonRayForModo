@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What the renderer is running on, in a few words: the graphics card and the processor, for the preview window.
 
 Asked of the machine once and kept. The graphics card is the first NVIDIA one, which is the one MoonRay's XPU mode

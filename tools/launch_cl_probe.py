@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run a probe script in Modo's command-line version (modo_cl.exe), with no window.
 
 For probes that only read the scene or call the plugin's own modules: what the kit hands to the renderers, how long

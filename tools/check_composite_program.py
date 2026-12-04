@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The compositor program against the image tool, node by node, and the graphics card against the processor.
 
 For each kind of node (with settings that reach its edge cases), a graph is made over a render's beauty: the buffer,

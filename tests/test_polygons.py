@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """n-gons as MoonRay triangulates them (polygons.py, TriMesh::splitNGons): a flat concave one ear-clipped so that its
 triangles stay inside it, where a fan covered its notch; a quad, a face that is not flat and one with no area fanned;
 and MoonLightIPR's packed mesh made of the ear-clipped triangles."""

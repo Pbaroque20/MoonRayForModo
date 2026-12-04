@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validate descriptor-first native light scheduling and reused bounded neighbor policy."""
 import argparse,datetime,json,os,re,statistics,subprocess,sys,time
 from pathlib import Path

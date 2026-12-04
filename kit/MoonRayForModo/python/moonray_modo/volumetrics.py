@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's light volumetrics and environment fog, as MoonRay fog.
 
 A light with Volumetrics on lights a shape of fog of its own: a point light's sphere, a spot light's cone, a

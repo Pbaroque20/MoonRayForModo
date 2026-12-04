@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: the floor and wall of probe_gui_occlusion_layer.py with the floor cut into 128 strips across (the kit
 works occlusion out at a mesh's points), the same camera and Occlusion layer, captured as the kit hands it to the
 renderers for the cases 'default' and 'dist1', to render outside Modo beside Modo's own renders

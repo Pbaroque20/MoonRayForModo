@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line test: Modo's own pictures of Enhance: Modo (RJJ) textures, to tune native-port/maps/ModoProcedural/
 modo_patterns.h against (tools/rjj_compare.py). One scene per texture: a 2 x 2 plane facing up at the origin, filling a
 camera straight above it; its material lit by nothing but its own glow (Diffuse 0, Luminous Intensity 1, a white

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred compatibility regressions; never run by the installer."""
 import copy,sys,tempfile,unittest
 from pathlib import Path

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Process texture in MoonRay and MoonLightIPR against Modo's own render: each scene of probe_cl_process_scenes.py
 rendered small by both, and the colour in the middle of each picture beside Modo's (test-results/process-layer/
 measured.json, from probe_gui_process_layer.py). check_process_layer.py <runtime folder> [moonray|moonlightipr]..."""

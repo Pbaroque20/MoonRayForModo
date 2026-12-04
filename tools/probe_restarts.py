@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a finished preview stays finished.
 
 A scene (MOONRAY_PROBE_SCENE, else two balls) is previewed with the denoiser on, with each engine in turn

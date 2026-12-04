@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // MoonRayForModo persistent preview protocol v1. Included after the CLI class.
 // Scene mutations and start/stop always execute on the driver's owning thread.
 #include <filesystem>

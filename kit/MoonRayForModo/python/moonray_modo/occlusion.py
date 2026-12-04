@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Occlusion texture: how open each point of a mesh is, worked out once by the runtime's modo_occlusion (Embree, on
 every core) and handed to MoonRay, XPU2 and MoonLightIPR as a weight at each point, which the layer reads as a Weight
 Map Texture does (procedurals.occlusion: from its Low to its High, as Bias and Gain bend the way).

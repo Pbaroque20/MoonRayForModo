@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's realtime (CPU, XPU or XPU2) says nothing of buffers to come: its picture comes on as it renders, and
 "Buffers will be available after the first preview pass completes." stood in the status line all through it. A Render
 with no finished pass yet still says it. The behaviour needs PySide2 (Modo's Python: tools/check_realtime_buffer_notice.py);

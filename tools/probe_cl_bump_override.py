@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: the MoonRay Source Override 'Bump node in MoonShine graphs' (moonray.pref.bumpNode): its value as
 Modo reads it, turned off and on again, and native.bump_node() each time. Writes test-results/bump-node/override.json."""
 import json

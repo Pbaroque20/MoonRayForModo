@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A mesh its placement mirrors (a negative scale), with normals of its own, renders black.
 
 MoonRay bakes a mesh's node_xform into its vertices with the faces' order kept, so a mirror turns every face's winding

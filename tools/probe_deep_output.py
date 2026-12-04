@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Save a Deep EXR, ticked in the Render item's form, puts a deep file beside a Render EXR.
 
 A cube is rendered to a file from the preview window, as Render EXR does, once with the setting off and once with it

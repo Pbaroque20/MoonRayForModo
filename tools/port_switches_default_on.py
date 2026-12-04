@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The MoonRay Source Overrides on when their variable is not set.
 
 Each MoonRay Source Override (tools/port_*.py) is read once from MoonRay's environment. The kit always sets every one,

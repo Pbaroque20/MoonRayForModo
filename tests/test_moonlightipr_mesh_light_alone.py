@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's Modo Mesh Light: its shape is no surface of the scene, so no ray off a surface can meet it
 (hitLightShape leaves mesh lights to their objects, and it has none). Its light sample counts whole: weighed against the
 surface's own sample, which never comes, it lit at a few percent (the lights soak's mesh_light cell, 0.004 where MoonRay

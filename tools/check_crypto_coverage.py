@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Inspect candidate fixture ID/coverage values using the toolchain OpenImageIO Python."""
 import argparse,json,math,struct,re
 from pathlib import Path

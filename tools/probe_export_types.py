@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the Export AOVs window, and saving in the standard picture types.
 
 A ball is rendered with MoonRay. The Export AOVs window is filled as the panel fills it, shown and pictured, its

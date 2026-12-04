@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command-line: a scene with fireflies, read as the kit captures it, for check_moonlightipr_fireflies.py: its render
 settings (the clamps, depths and samples), its materials (refraction, roughness, glass) and lights, and the capture
 itself as scene.pickle. PROBE_SCENE names the scene. Writes test-results/fireflies/report.json and scene.pickle."""

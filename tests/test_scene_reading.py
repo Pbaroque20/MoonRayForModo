@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The scene's whole reading kept by the Scene cache for the next cold start (scene_reading): none kept or taken where
 Modo cannot say the scene is unchanged; a kept one taken back as it was read; and refused where a file it names has
 changed since."""

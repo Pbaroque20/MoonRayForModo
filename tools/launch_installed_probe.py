@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Open the user's Modo 16.1v9 with the installed kit and run the live test."""
 import json
 from pathlib import Path

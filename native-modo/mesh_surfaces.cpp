@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // An edited mesh's surfaces read straight from the mesh, as Modo's render cache would give them, for the kit's
 // geometry cache (geometry_cache.py): a surface for each material and part tag, its polygons cut by Modo's own
 // triangulation (ILxPolygon::GenerateTriangles), every corner with its point, Modo's own normal of the point for that

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred native session check. Run explicitly; never opens or changes Modo."""
 import argparse,copy,hashlib,os,queue,subprocess,sys,threading,time
 from pathlib import Path

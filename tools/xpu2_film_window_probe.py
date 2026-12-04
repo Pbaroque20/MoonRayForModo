@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Check live CUDA window bounds/masks using exact, analytic contribution values.
 
 This is an ABI/kernel check, not rendered-scene validation. Run after the image

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's own light links, as written for MoonRay: each mesh's light set is filed under the material its parts render
 with, which is the base one ('') where its polygon tag has no material of its own."""
 import sys

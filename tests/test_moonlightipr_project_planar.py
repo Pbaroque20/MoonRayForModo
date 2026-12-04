@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay's ProjectPlanarMap feeding an image, in MoonLightIPR: the image laid on by the kit's planar projection about
 the map's projector (its x + .5 and y + .5, as ProjectPlanarMap's o2uv), its place from its matrix or its translate,
 rotate and scale; one placed by a projector item is named as not followed."""

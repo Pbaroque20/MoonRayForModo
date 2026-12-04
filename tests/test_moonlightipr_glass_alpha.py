@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Glass in alpha in MoonLightIPR (tools/port_glass_alpha.py): the session reads MOONRAY_MODO_GLASS_ALPHA as MoonRay does,
 the kit passes it to the session and starts it again when it changes, and the kernel takes what is seen through glass
 alone off the alpha and gives it to the Environment background pass."""

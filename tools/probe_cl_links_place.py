@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Headless: where a proxy made by proxy.convert stands, as Modo's render cache gives it to the kit (evaluated.capture,
 evaluated.proxies), beside one made by hand (item.create proxy, proxy.sceneFile, moved). The proxies' own transforms,
 every surface's matrix before and after the kit's proxy filter, and Modo's own render where modo_cl renders.

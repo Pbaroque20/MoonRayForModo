@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred mask routing regression checks; no Modo process is launched."""
 import sys,types
 from pathlib import Path

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a mesh is baked to a texture, as Bake Selected Mesh to Texture does it.
 
 A cube stands on a ground under Modo's own light. The cube is baked at 512 pixels through the preview window's own

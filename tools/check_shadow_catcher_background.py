@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A matte shadow catcher (a MoonRay Object's Make as Shadow Catcher) in MoonRay, XPU2 and MoonLightIPR, outside Modo.
 
 The kit's own scene for each engine: a ground made a catcher on its Object tab (backplate.catchers gives it the matte

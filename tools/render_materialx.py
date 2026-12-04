@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Render a MaterialX file on a ball, in MoonRay and in MoonLightIPR, as the plugin would import it.
 
 Usage: render_materialx.py <moonray-runtime> <file.mtlx> [uv repeat] [camera distance, 1 for the whole ball]"""

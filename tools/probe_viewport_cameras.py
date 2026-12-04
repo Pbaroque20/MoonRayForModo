@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: MoonRay's cameras as Modo cameras, which Modo's viewport lists and looks through.
 
 A sphere and one of each MoonRay camera with a view are made. Noted: whether each is among the scene's cameras, its

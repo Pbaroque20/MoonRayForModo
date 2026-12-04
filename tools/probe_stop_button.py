@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the preview's button while a MoonRay render stops. A ball is rendered with MoonRay, realtime off;
 once the render is under way Stop is pressed. The button should be greyed and say Stopping until the render has
 finished with what it has, then be pressable again (Render or Continue). Its state is noted every quarter second."""

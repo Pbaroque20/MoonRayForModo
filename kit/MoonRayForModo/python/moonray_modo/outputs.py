@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Validated, named MoonRay render outputs and display classification."""
 import re
 from . import options

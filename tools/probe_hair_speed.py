@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: where the time goes when a scene with dense hair is drawn again.
 
 Guides are put on a sphere and hair grown from them, as many strands a guide as it is first switched on with. The

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the pixel samples of each realtime engine, set apart in the preview's preferences.
 
 A ball. MoonLightIPR is set to 128 samples and MoonRay LS to 64. With realtime on in each, what is handed to the engine

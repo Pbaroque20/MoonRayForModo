@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: in the tyre Group Mask scene (tools/probe_cl_tyre_group_mask.py), the mask layer's texture locator
 (projection, UV map, tiling) and every tyre mesh's UV maps; and the Purple Group's own channels. Written to
 test-results/tyre-group-mask/locator.json."""

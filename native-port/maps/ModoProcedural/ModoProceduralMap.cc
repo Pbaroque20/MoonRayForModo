@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Modo's procedural textures, worked out where each point is at render time (modo_patterns.h, which the ISPC code
 // and MoonLightIPR's kernel share): no baking, no UVs, no resolution.
 #include "attributes.cc"

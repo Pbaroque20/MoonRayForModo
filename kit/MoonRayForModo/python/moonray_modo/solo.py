@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Solo, for the preview only (as Octane's): one node of a material graph shown on the meshes that wear the material,
 as a light of its colour, or only the meshes of one material, or only the selected meshes, rendered. Final renders,
 exports and the scene are left alone; the preview window takes it at each render (panel), as it takes clay.

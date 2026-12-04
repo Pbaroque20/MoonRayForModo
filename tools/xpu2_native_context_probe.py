@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Compare private and retained-primary CUDA contexts with identical shading work."""
 import argparse,json,os,re,statistics,subprocess,sys,time
 from pathlib import Path

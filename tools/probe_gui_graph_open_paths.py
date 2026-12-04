@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the ways a MoonShine graph editor is opened, on a material whose albedo and roughness are UDIM
 sets (as the form's image fields write them) beside a new material with none, under one mask with a Modo material
 (a tester's Shader Tree). Steps, each on a timer: the form's Open Graph Editor command (moonray.material.nodes) on the

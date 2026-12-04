@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: hair grown from guide curves on a scalp mesh, both ways of growing, through the object override's own commands,
 and rendered in the preview window by MoonRay and by MoonLightIPR."""
 import json

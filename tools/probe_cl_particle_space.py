@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: in which space Modo hands a Blob's particles over, how long reading many takes, and what other
 particle sources give. A mesh of 100,000 points moved to x = 5 and scaled 2 as a Blob's source: the first particles read
 through ItemToParticle and the seconds the read takes (Python's TriangleSoup). Then the item types whose names speak of

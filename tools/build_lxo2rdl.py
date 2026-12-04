@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build lxo2rdl.exe, the kit's command-line LXO to RDL converter (native-port/lxo2rdl.cpp), which the release puts in the
 kit's bin folder beside scripts/export_moonray.py's kit.
 

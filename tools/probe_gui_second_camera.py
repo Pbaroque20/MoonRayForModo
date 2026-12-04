@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: a scene with two cameras in MoonLightIPR realtime, the second chosen (the user, 2026-12-03, of the Ring scene:
 "moonlightIPR RT glitches when you use a second camera, the render appears to restart and goes into a loop", and Focus
 should set the camera the preview renders through, not the first). PROBE_SCENE opened; its cameras, Modo's render

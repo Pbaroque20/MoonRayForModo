@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Cancel a native XPU frame with deferred film work, then reload and compare."""
 import argparse,json,subprocess,sys,time
 from pathlib import Path

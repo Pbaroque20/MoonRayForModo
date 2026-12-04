@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The realtime preview's resolution as a share of the render's (Realtime preview resolution: full, a half, a third, a
 quarter), and a width in pixels chosen before taken to the nearest share of a 1920-wide render."""
 import sys

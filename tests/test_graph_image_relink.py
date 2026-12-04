@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A MoonRay graph's images found as the scene's image clips are: where the graph says, beside the scene by their last
 folders, or by name in exactly one folder the scene's own images are in. No Modo."""
 import pathlib

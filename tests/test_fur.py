@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Fur material, grown as curves: as many fibres as the material's spacing asks, as long, as wide, and leaning."""
 import math
 import sys

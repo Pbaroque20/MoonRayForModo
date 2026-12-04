@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: every material's Luminous Color and Luminous Intensity (radiance) in a scene, and its effect: two
 materials blended by a mask where one has a white colour at no intensity and the other a black colour at full
 intensity glow part-way in a channel-by-channel blend. MOONRAY_PROBE_SCENE: the scene (the tyre with its Group Mask at

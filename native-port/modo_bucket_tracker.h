@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 #pragma once
 #include <cstdint>
 // This MinGW target uses automatic DLL exports, like the other renderer APIs.

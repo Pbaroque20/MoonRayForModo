@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Vertex maps as the geometry adapter hands them over (native-modo/vertex_maps.cpp, vertex_maps._parse): the same
 maps read() gave in Python, a point's values as a run (rows.Rows, rows.Singles for a number), a corner's as Corners;
 for_faces and as_vectors on them as on lists, and a weight map written for MoonRay from its run."""

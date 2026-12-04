@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Does Modo quit cleanly after a working session with the kit: the preview open, MoonLightIPR in realtime for a few
 seconds, a MoonRay light and a material made? The exit code is the answer (1 a clean scripted quit, 3221225477 a crash);
 quit-release.json says what quit_release held and whether it let go before Modo finalized Python.

@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the graph editor's Presets, with its dialogs answered: selected nodes saved and added to another
 material with their wire; a whole network saved, added, and put in a graph's place; undo; delete. Presets go to a folder
 of the test's. Writes test-results/node-presets/report.json."""

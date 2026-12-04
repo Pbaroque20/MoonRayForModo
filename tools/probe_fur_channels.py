@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: what a Modo Fur material is made of.
 
 A sphere is given a material with a Fur material beside it, as Modo's own Add Layer does it. The Fur item's type, its

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """What each engine draws of a MoonShine graph, node by node and input by input, as the End-to-End Property Wiring Audit
 traced it (moonshine_support.json, made by tools/soak/make_moonshine_support.py). The graph editor marks what the
 engine chosen under View > Show Support For does not draw; nothing here changes a graph."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """An Ocean node fitted to the meshes its material is on (ocean.uv_metres, ocean.fitted): Tiles Across tiles across the
 mesh's U, sized to it whatever its size, its UVs and its scale, square along V; Repeat as set where Fit to
 Mesh is off."""

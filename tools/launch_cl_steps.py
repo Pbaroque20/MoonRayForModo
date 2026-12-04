@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Run probes and Modo commands one after another in one Modo command-line session (modo_cl.exe), with no window: for
 probes that need commands a script may not run (app.undo, app.redo) between their steps.
 

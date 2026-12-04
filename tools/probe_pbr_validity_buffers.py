@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """GUI: where the preview's PBR validity picture goes. A cube rendered with PBR validity on (test settings), by MoonRay
 XPU and then XPU2; after each, what the render asked for (preview files), what exists on disk, what the buffer cache's
 frame holds, and the picture shown for the pbr_validity buffer. Writes test-results/pbr-validity-buffers/."""

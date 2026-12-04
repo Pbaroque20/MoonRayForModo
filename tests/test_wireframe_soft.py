@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Wireframe softened over its Transition Width in MoonRay (and XPU2, which draws MoonRay's graph): MoonRay's
 WireframeMap is hard, so the line's share at a point is the mean of graph.WIRE_STEPS of them at widths stepped across
 the soft band, as MoonLightIPR's kernel ramps it (Modo's render of the processing suite, 2026-12-02). No Modo."""

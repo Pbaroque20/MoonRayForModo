@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The MoonShine graph editor's View > Show Support For (the approved design: a mark per node and input per engine, from
 the wiring audit's table shipped in the kit; the graph never changes): moonshine_support reads the table that
 tools/soak/make_moonshine_support.py makes from the audit. No Modo, no Qt."""

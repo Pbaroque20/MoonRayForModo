@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR's reading of MoonRay's HairToonMaterial: the hair colour under up to three toon highlights, each a
 surface's (Toon_Surface) or one off the fibre (Toon_Hair). No Modo or renderer launch."""
 import sys

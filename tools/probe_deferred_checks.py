@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test of changes made without one at the time.
 
 1. A new DwaBaseMaterial starts with glitter in object space (4).

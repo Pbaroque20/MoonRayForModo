@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: the properties of MoonRay's own items hold nothing to type into. Each attribute that was a text box is
 queried and set through its popup, and the forms are pictured."""
 import json

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Hold MoonLightIPR against Modo's own renders of each of its shading models, and find what matches each best.
 
 Usage: check_shading_models.py <moonray-runtime> [fit]

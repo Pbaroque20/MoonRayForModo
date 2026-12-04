@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: a box and a ball on the ground in a few settings of Modo's material, rendered by Modo and exported for MoonRay.
 
 tools/check_material_parity.py renders the exported scenes and sets the two side by side."""

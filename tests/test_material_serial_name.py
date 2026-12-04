@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Assign MoonRay Material (M) names (the user, 2026-12-03): the group's default name is the material's kind
 (DwaBaseMaterial), numbered in brackets only once that is taken (DwaBaseMaterial (2)); a name typed that is taken goes on
 as Brick (2), Brick (3)... (materials.serial_name). The material item in the group is dwa_material.

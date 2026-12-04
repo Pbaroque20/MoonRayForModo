@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Read evaluated Modo gradients without changing channels or selection.
 
 Only bounded scalar surface inputs are supported here. Their 0..1 domain is

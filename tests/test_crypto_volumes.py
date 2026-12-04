@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Fog in Cryptomatte: a VDB carries its Cryptomatte IDs for MoonRay to read, and is in the manifest, only with the
 preference on (MOONRAY_MODO_CRYPTO_VOLUMES, which MoonRay reads as it starts)."""
 import os

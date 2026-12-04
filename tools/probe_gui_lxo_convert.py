@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test of MoonRay > Convert LXO to RDL: the window opened by its command, two scenes added, converted into
 one folder as RDLB while Modo goes on, each scene's state and what was written, and a picture of the window.
 Writes test-results/lxo-convert-window/."""

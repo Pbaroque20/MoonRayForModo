@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The geometry adapter's procedural bake (native-modo/procedural_bake.cpp, MR_procedural_bake) gives what
 procedurals.sample gives, pattern by pattern, each kind and each Grid and Dots shape, with the same random numbers
 (BLAKE2b of the whole numbers, as _chance draws them). Needs the adapter built (tools/build_modo_bridge.py)."""

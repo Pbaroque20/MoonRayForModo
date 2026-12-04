@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Bake environment layers in linear light to a cached latitude/longitude map."""
 from .cache_folder import root as cache_root
 import hashlib

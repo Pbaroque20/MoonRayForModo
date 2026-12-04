@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Plan sequence recovery without replacing existing render files."""
 import json,shutil
 from pathlib import Path

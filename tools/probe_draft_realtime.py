@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Isolated GUI test: Draft and realtime are one or the other, and choosing an engine switches realtime on for neither.
 
 Two balls, Draft on with MoonRay chosen.

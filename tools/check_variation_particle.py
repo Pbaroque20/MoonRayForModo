@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Modo's Variation Texture by Particle in MoonRay and MoonLightIPR: probe_cl_variation_particle.py's replicated cube (or
 probe_gui_variation_particle.py's) as the kit captured it, rendered by each. The glow (a ramp from 0 to 1) is each
 replica's number: the distinct glows each engine shows must be the numbers the kit gave the replicas, and the two

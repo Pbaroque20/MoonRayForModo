@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """A private MoonLightIPR GPU preview process, fed acknowledged and coalesced scene snapshots."""
 import os
 import tempfile

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """UDIM sets in the graph editor and the material form, and a graph editor that cannot open.
 
 A tester's UDIM set showed a magenta picture on its Image node (the thumbnail read tile 1001, which the set did not

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR through a MoonRay camera item's Inside Out (SphericalCamera) and Zenith Mode (DomeMaster3DCamera): both
 are the camera's ordinary rays through turned axes (entities.camera_view), so MoonLightIPR's kernel needs nothing new.
 They fell back to the Modo camera before (soak cameras, 2026-12-01: frames s_inside_out, s_offset_radius, d_zenith; an

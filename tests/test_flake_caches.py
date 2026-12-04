@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Dense glitter in MoonRay's Vector and XPU modes (tools/port_flake_caches.py, MOONRAY_MODO_FLAKE_CACHES): the stochastic
 flakes lobe's two reflection caches, a 2.8 MB stack frame as varying locals, are taken from a block of the thread's own
 on the heap, so that Vector and XPU renders of fine or dense glitter no longer end with a stack overflow."""

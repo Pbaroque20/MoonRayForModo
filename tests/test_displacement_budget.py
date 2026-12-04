@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Displacement at Modo's defaults (Displacement Rate 1 pixel, Minimum Edge Length 100 um) on a 10 x 10 m ground seen
 from eye height: Modo's cut (read through its render cache) came to 11.5 M triangles, 22 GB in Modo and a 2.9 GB scene
 at 1920 x 1080 (tools/probe_cl_displaced_plane.py). It is estimated before it is read and, past a budget, MoonRay

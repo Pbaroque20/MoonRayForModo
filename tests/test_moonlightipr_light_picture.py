@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonLightIPR lays a light's picture across it as MoonRay does (form W): a MoonRay light's texture repeats, mirroring,
 rotation, translation, coverage and border colour reach it (entities.texture_transform, moonlightipr_scene.
 picture_transform), as the transform XPU2 builds (xpu2/interactive/light_image_build.h) and the kernel reads

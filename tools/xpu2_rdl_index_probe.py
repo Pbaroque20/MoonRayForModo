@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build and exercise owned indexed native RDL data; optional exact XPU renders."""
 import argparse, json, os, shlex, subprocess, sys, time
 from pathlib import Path

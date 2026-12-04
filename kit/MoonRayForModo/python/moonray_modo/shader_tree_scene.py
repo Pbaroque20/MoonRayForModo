@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """MoonRay > Move Shader Tree Textures to MoonShine Graphs: the images that Shader Tree layers lay on Modo's materials
 moved into the materials' MoonShine graphs, as Image nodes that name the files, which MoonRay converts and loads when it
 renders; the layers switched off (kept, to be switched on again) and their image clips taken out of the scene, so that

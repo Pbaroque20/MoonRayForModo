@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Deferred offline material export checks. Run explicitly after installation."""
 import sys
 from pathlib import Path
