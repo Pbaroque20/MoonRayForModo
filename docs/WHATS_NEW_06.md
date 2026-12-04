@@ -1,6 +1,6 @@
 # What's new in 0.6, the Pre-Production Checks update
 
-0.6 is not released yet. It is about **every setting working in every engine**, checked by Parameter Soak Testing in three parts. An **End-to-End Property Wiring Audit** changed each property the plugin exposes, each procedural texture channel, each MoonShine graph connection and each compositor node's settings and inputs, and traced it into MoonRay, XPU2 and MoonLightIPR. **Exhaustive Matrix / Combinatorial Testing** changed each procedural setting alone and with each setting it may wait on, against Modo's own pictures across its range. A **Differential Rendering Regression Suite** rendered scenes (materials, lights, cameras, render settings, geometry, animation, outputs, Source Overrides, Processing textures) in all three engines and judged them against each other, and against Modo's own render where Modo draws the same thing. What the checks found is fixed below. The full record, with what is still open, is in [Parameter Soak Test results](PARAMETER_SOAK_RESULTS.md).
+0.6 is about **every setting working in every engine**, checked by Parameter Soak Testing in three parts. An **End-to-End Property Wiring Audit** changed each property the plugin exposes, each procedural texture channel, each MoonShine graph connection and each compositor node's settings and inputs, and traced it into MoonRay, XPU2 and MoonLightIPR. **Exhaustive Matrix / Combinatorial Testing** changed each procedural setting alone and with each setting it may wait on, against Modo's own pictures across its range. A **Differential Rendering Regression Suite** rendered scenes (materials, lights, cameras, render settings, geometry, animation, outputs, Source Overrides, Processing textures) in all three engines and judged them against each other, and against Modo's own render where Modo draws the same thing. What the checks found is fixed below. The full record, with what is still open, is in [Parameter Soak Test results](PARAMETER_SOAK_RESULTS.md).
 
 **License change:** from 0.6, MoonRay for Modo, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the **Apache License 2.0** (it was MIT), the license MoonRay itself uses. Releases up to 0.5.7.1 stay under MIT. See LICENSE and NOTICE.
 
@@ -50,6 +50,7 @@
 
 - **Pictures larger than 8 megapixels** (a 3000 × 3000 render) are rendered by XPU2 itself, up to Modo's 16384 a side. They went to MoonRay XPU.
 - **Fur on a moving skin with motion blur** is rendered by XPU2; it went to MoonRay XPU.
+- A **Region** render settles along the region's border in XPU2, where the tiles there kept sampling.
 
 ## MoonLightIPR
 
@@ -58,12 +59,14 @@
 - Follows a **MoonRay camera's** Inside Out, Zenith Mode, pixel aspect, clipping planes and a DomeMaster3D camera's stereo eye.
 - Follows **each lobe switch of a MoonRay light** (Visible Diffuse, Glossy, Mirror Reflection and Transmission), and a mirror's reflection of a light follows its Visible Mirror Reflection.
 - **Glass at Total bounces 0** is dark, as in MoonRay and XPU2.
+- A converted **Shader Tree material inside a masked group** keeps its specular, where a can's label turned into a mirror.
 - **Texture Manager**: each texture's realtime size (Default, Fit to preview, 2048, 4096, Full) past the scene's 1024 cap, and **On demand** sizes.
 - **Specular Amount layers** are followed.
 - A **USD Preview Surface in the specular workflow** reflects its Specular Color, as in MoonRay: white is a full mirror-like reflection, 4% the usual glossy look, colours in between tint the reflection.
 
 ## Materials, lights and the rest
 
+- **A checker edge on to its planar projection** (a floor under a Z projection) is the two colours' average, as Modo draws it, in every engine.
 - **Triplanar projection** now works on surfaces in MoonRay, XPU2 and MoonLightIPR: an image laid on from three sides, blended by the way the surface faces, with Blending Hardness, as Modo draws it.
 - **Shader Tree to MoonShine** and **MoonShine to Shader Tree** no longer darken a material, and no longer stop on Modo's "Item Channel Value" dialog.
 - **Assign MoonRay Material (M)** lists the scene's materials. A new one's group is named after its kind (DwaBaseMaterial, then DwaBaseMaterial (2)), its material dwa_material. A name already in use asks: Replace that material, on its polygons and meshes too, or Create the next number, or Cancel.
@@ -82,7 +85,6 @@
 The checks found a few things still to do. They are listed here so nothing is hidden; each will come in a 0.6.x release.
 
 - **Some Enhance: Modo texture settings are not followed yet**, in every engine: **Full 3D** (61 textures), **Regions** (30), **Mix** (Crumpled, DinoSkin, FrogSkin, Scratches, Rain), the Geometric textures' **Triangle** and **Repeat**, **X and Y Repeats** on the Panels textures and Windows, **Swap UV**, **Center**, the Rivets textures' **All In**, **Corners**, **Diagonals** and **Uprights**, the Counter textures' clock settings and **Draw Unlit**, the UV LEDs' animation settings, Tiler's and Wall's **Normalize**, and the colour variation of Modo's Checker, Dots and Grid. Each draws as with the setting at its default.
-- **A checker edge on to its planar projection** (a floor under a Z projection) is the two colours' average, as Modo draws it, in MoonRay and MoonLightIPR; XPU2 follows in the point release.
 - **Two accepted differences** between the engines: very rough, strong highlights (MoonLightIPR is nearer Modo than MoonRay there), and an Ocean Plane's sun glint, which MoonLightIPR shows and MoonRay softens.
 - **The wiring audit cannot yet follow a few routes by itself** (27 render settings that act only on a final render or a displaced mesh, and 67 MoonRay item attributes in its small test scene); these are checked by rendering instead.
 

@@ -30,8 +30,7 @@ is still open.
 - **Modo's Enhance textures** are matched to Modo's own pictures family by family.
 - **Left for a later 0.6 point release:** some Enhance: Modo texture settings are not followed yet (Full 3D, Regions,
   Mix, Repeats on the Panels textures and Windows, Swap UV, the Counter and UV LEDs settings and a few more); each draws
-  as at its default; and XPU2's checker edge on to its planar projection, the two colours' average in the other two
-  engines ([What's new in 0.6](WHATS_NEW_06.md)).
+  as at its default ([What's new in 0.6](WHATS_NEW_06.md)).
 - **Pictures** of each suite in the three engines are [below](#pictures).
 
 How the tests work: the Differential Rendering Regression Suite (`tools/soak/`) builds scenes in a test Modo, one cell per setting, and render each
@@ -50,7 +49,7 @@ This page records what each run found and what was done about it, newest run fir
 | animation | 16 | 2026-12-03 | SHIPPABLE (0 failures) | Round 65, the final re-judgment: every suite captured again with the staged kit and judged with today's builds of all three engines |
 | cameras | 8 | 2026-12-03 | SHIPPABLE (0 failures) | Round 65 |
 | geometry | many | 2026-12-04 | SHIPPABLE (0 failures; was 16) | Round 73 (round 70 first). MoonLightIPR's fur blocks and shades as MoonRay's flat ribbons (it was 0.61 of MoonRay in direct light). The Ocean Plane's sun glint, where MoonRay has the short waves as a normal map, is an accepted difference ([Decisions backlog](DECISIONS_BACKLOG.md) item 8) |
-| interactions | 19 | 2026-12-04 | SHIPPABLE (0 failures; was 13) | Round 73, every engine rendered afresh (round 69 first). The plugin's checker reads a hair past each edge in every engine; MoonLightIPR samples the lights through a rough way out of glass, as MoonRay (its rough slab was 0.83). Modo's own render of the frames (round 67) showed its checker floors flat: a checker edge on to its planar projection is now the two colours' average in MoonRay and MoonLightIPR; XPU2's follows in a 0.6 point release |
+| interactions | 19 | 2026-12-04 | SHIPPABLE (0 failures; was 13) | Round 73, every engine rendered afresh (round 69 first). The plugin's checker reads a hair past each edge in every engine; MoonLightIPR samples the lights through a rough way out of glass, as MoonRay (its rough slab was 0.83). Modo's own render of the frames (round 67) showed its checker floors flat: a checker edge on to its planar projection is now the two colours' average in every engine |
 | materials | 215 | 2026-12-03 | SHIPPABLE (0 failures; was 4) | Round 65. A converted material's roughness curve and strength worked out at each hit in MoonLightIPR as its form's (the converted roughness map was 1.45x MoonRay). Roughness 0.95, where MoonLightIPR is nearer Modo than MoonRay, is an accepted difference ([Decisions backlog](DECISIONS_BACKLOG.md) item 7) |
 | render_settings | 12 | 2026-12-03 | SHIPPABLE (0 failures; was 8) | Round 65 |
 | source_overrides | 23 | 2026-12-03 | SHIPPABLE (0 failures) | Round 65; 8-bit textures follow the sRGB curve (Source Override, 20172887) |
