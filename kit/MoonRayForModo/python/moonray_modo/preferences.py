@@ -137,7 +137,11 @@ KEYS = {
     # Rhea's own outlines (rhea/DESIGN.md 42): black lines over its smooth light on the pictures Rhea draws, fading out with
     # them as XPU2's picture comes in; on by default (the user, 2026-11-28). Not Draft, which is MoonLightIPR's as before.
     'xpu2/rhea_outlines': (True, bool),
+    # Rhea's look (the user, 2026-12-03): its vector gradient (the default, outlines at full strength) or the radiance
+    # cache as it is (its outlines greying with distance).
+    'xpu2/rhea_style': ('vector', str),
 }
+RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance cache', 'vanilla')]
 # Realtime with MoonRay XPU: off, on the processor (MoonRay's vector mode), or on the graphics card (XPU).
 XPU_REALTIME_MODES = ('off', 'vector', 'xpu')
 XPU_REALTIME_CHOICES = (('off', 'Off'), ('vector', 'On the processor (vector)'), ('xpu', 'On the graphics card (XPU)'))
@@ -333,6 +337,13 @@ class Dialog(QtWidgets.QDialog):
                               "its smooth colours, fading out with its picture as XPU2's comes in. Off, Rhea's picture has no lines. "
                               'Draft is not affected')
         form.insertRow(at + 2, rhea_outlines)
+        rhea_style = combo('xpu2/rhea_style', RHEA_STYLE_CHOICES,
+                           "MoonRay XPU2 RT (Rhea) only. How Rhea draws what it has learned while XPU2's picture comes in. Vector "
+                           'gradient: each object as a clean gradient of its own colours, its outlines black at every distance. '
+                           'Radiance cache: the light Rhea has learned, as it is, its outlines greying with distance. Shows at the '
+                           'next picture')
+        form.insertRow(at + 3, 'Rhea style', rhea_style)
+        at += 1
         # Rhea's radiance cache (rhea/rhea_cache.h): in memory or on disk, and its button beside it, Flush (in memory) or
         # Clear (on disk) Radiance Cache.
         rhea_cache = combo('xpu2/rhea_cache', RHEA_CACHE_CHOICES,

@@ -61,7 +61,7 @@ def select(index):
         result['shown after selecting'].append(dock.editor.item.name if dock is not None and dock.editor is not None else None)
         if dock is not None and dock.editor is not None:
             editor = dock.editor
-            result['lean'] = {'library shown': editor.library.isVisible(), 'widget': type(editor.material_preview).__name__,
+            result['lean'] = {'library shown': editor.library.isVisible(), 'library width': editor.library.width(), 'widget': type(editor.material_preview).__name__,
                               'footer shown': editor.info.isVisible(), 'properties shown': editor.table.isVisible(), 'canvas width': editor.view.width(), 'dock width': dock.width()}
             # Node Inputs on, then off again (its stored choice left off, as it starts).
             editor.show_inputs.setChecked(True)

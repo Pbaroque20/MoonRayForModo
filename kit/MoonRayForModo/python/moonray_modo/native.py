@@ -776,6 +776,13 @@ def xpu2_rhea_cache():
     return value if value in ('memory', 'disk') else 'memory'
 
 
+def xpu2_rhea_style():
+    """Rhea's look (Preferences: Rhea style): 'vector', its vector gradient with outlines at full strength (the default),
+    or 'vanilla', the radiance cache as it is with its outlines greying with distance."""
+    value = str(_setting('xpu2/rhea_style', 'vector')).lower()
+    return value if value in ('vector', 'vanilla') else 'vector'
+
+
 def xpu2_rhea_outlines():
     """Whether Rhea draws its own outlines over its picture (Preferences: Rhea outlines; on by default)."""
     return str(_setting('xpu2/rhea_outlines', 'true')).lower() in ('true', '1')

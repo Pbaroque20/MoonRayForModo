@@ -2014,7 +2014,9 @@ public:
                 parallel(threads, h, [&](size_t y) {
                     for (size_t i = y * w; i < (y + 1) * w; ++i) {
                         float a = lines[i];
-                        if (a > 0 && span > 0 && outDepth[i] > near)
+                        // Greying with distance in the radiance cache's look; the vector gradient's outlines stay at full
+                        // strength (Preferences: Rhea style, the user, 2026-12-03).
+                        if (a > 0 && span > 0 && !op.vector && outDepth[i] > near)
                             a *= std::clamp(1.0f - (outDepth[i] - near) / span, 0.0f, 1.0f);
                         if (op.vector) a *= 1.0f - std::clamp(op.vectorMix, 0.0f, 1.0f);  // fading with the vector look
                         a *= std::clamp(op.lineOpacity, 0.0f, 1.0f);

@@ -2961,6 +2961,18 @@ int session(const Args& args, const fs::path& directory) {
         std::string word;
         in >> word;
         rheaDraftOn = rheaDraftEnv || word == "on";
+        // Rhea's style after it (Preferences: Rhea style; the user, 2026-12-03): "vector", its vector gradient with the
+        // outlines at full strength, or "vanilla", the radiance cache as it is with the outlines greying with distance.
+        // None given: the environment's (XPU2_SESSION_RHEA_DRAFT_VECTOR, on unless 0).
+        if (in.peek() == ' ') {
+            const std::streampos at = in.tellg();
+            std::string style;
+            in >> style;
+            if (style == "vector" || style == "vanilla")
+                rheaView.objectWarp.op.vector = style == "vector";
+            else
+                in.seekg(at);
+        }
         double r[4];
         rheaDraftRegionOn = rheaDraftOn && word == "on" && (in >> r[0] >> r[1] >> r[2] >> r[3]) && r[2] > r[0] && r[3] > r[1] &&
                             !(r[0] <= 0 && r[1] <= 0 && r[2] >= 1 && r[3] >= 1);

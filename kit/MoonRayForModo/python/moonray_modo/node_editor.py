@@ -597,13 +597,16 @@ class Editor(QtWidgets.QDialog):
         self.table.setMouseTracking(True);self.table.cellEntered.connect(self.describe_row);self.table.currentCellChanged.connect(lambda row,*_:self.describe_row(row))
         self.table.cellClicked.connect(self.fold_group)
         if self.host is not None:
-            # Docked: lean, for the whole graph to be read in a viewport (graph_dock). No node library (Tab and Node >
-            # Add Node add nodes; View > Node Library shows it), no MoonRay Widget (the preview window shows the
+            # Docked: lean, for the whole graph to be read in a viewport (graph_dock). The node library shown, at a width
+            # to read it (the user, 2026-12-03: it was hidden and had to be dragged out; View > Node Library hides it,
+            # kept so for the next dock), no MoonRay Widget (the preview window shows the
             # material), no footer: the graph alone. The material's settings are in Modo's own form outside it; the
             # selected node's inputs (a noise's or an ocean's own settings) in Properties (named Node Inputs until 2026-11-30), a narrow list toggled from
             # the toolbar or View > Properties, hidden until asked for and kept so for the next dock.
             self.material_preview=_NoWidget()
-            self.show_library.setChecked(False);self.library.setVisible(False)
+            settings=QtCore.QSettings('MoonRayForModo','GraphEditor')
+            library_on=settings.value('dock_node_library',True) in (True,'true','1',1)
+            self.show_library.setChecked(library_on);self.library.setVisible(library_on)
             self.property_search.hide();self.property_help.hide()
             stored=QtCore.QSettings('MoonRayForModo','GraphEditor').value('dock_node_inputs',False)
             shown=stored in (True,'true','1',1)
@@ -617,10 +620,18 @@ class Editor(QtWidgets.QDialog):
                     if control.isChecked()!=on:
                         blocker=QtCore.QSignalBlocker(control);control.setChecked(on);del blocker
                 inspector.setVisible(on)
-                splitter.setSizes([0,1000,240 if on else 0])
+                splitter.setSizes([splitter.sizes()[0],1000,240 if on else 0])
                 QtCore.QSettings('MoonRayForModo','GraphEditor').setValue('dock_node_inputs',bool(on))
             button.toggled.connect(inputs_shown);self.show_inputs.toggled.connect(inputs_shown)
-            inspector.setVisible(shown);splitter.setSizes([0,1000,240 if shown else 0])
+            inspector.setVisible(shown);splitter.setSizes([180 if library_on else 0,1000,240 if shown else 0])
+
+            def library_shown(on,splitter=splitter):
+                # Shown at a width to read, not left at none for the user to drag out.
+                sizes=splitter.sizes()
+                if on and sizes[0]<120:
+                    splitter.setSizes([180,max(400,sizes[1]-180),sizes[2]])
+                QtCore.QSettings('MoonRayForModo','GraphEditor').setValue('dock_node_library',bool(on))
+            self.show_library.toggled.connect(library_shown)
         else:
             from .material_preview import Panel
             self.material_preview=Panel(self.item,self.preview_draft,self,embedded=True);inspector.addWidget(self.material_preview);inspector.setSizes([420,340])
