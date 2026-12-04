@@ -9,7 +9,7 @@
   engines share, and again with each setting it may wait on (a switch, Octaves, Magnitude, a Type); Modo's own pictures
   of each across its range.
 - **Differential Rendering Regression Suite:** suites of test scenes (materials, lights, cameras, render settings,
-  geometry, animation, outputs, Source Overrides, Processing textures) rendered in all three engines and judged against
+  geometry, interactions, animation, outputs, Source Overrides, Processing textures) rendered in all three engines and judged against
   each other, and against Modo's own render where Modo draws the same thing.
 
 What they found and what was fixed is in [What's new in 0.6](WHATS_NEW_06.md); this page is the full record, with what
@@ -123,6 +123,36 @@ MoonLightIPR; now (bottom), all three alike.
 now (right column).
 
 ![Tiles against Modo](images/parameter-soak/tiles-against-modo.jpg)
+
+## The final runs before the release (2026-12-03 and 2026-12-04)
+
+- **Round 65, the final re-judgment** (2026-12-03): every suite captured again with the staged kit and judged with that
+  day's builds of all three engines. Materials, render settings, lights, cameras, animation, outputs, Source Overrides
+  and Processing textures passed; interactions and geometry were left with 13 and 16 failures.
+- **Round 67** rendered the interactions frames in Modo itself: Modo draws a checker floor lying edge on to its planar
+  projection flat, the two colours' average, where every engine drew the pattern.
+- **Round 69, interactions: SHIPPABLE.** The checker reads a hair past each edge in every engine; edge on to its planar
+  projection it is the two colours' average, as Modo draws it; MoonLightIPR samples the lights through a rough way out
+  of glass, as MoonRay does (its rough glass slab was 0.83 of MoonRay).
+- **Round 70, geometry: SHIPPABLE.** MoonLightIPR's fur is shaded and casts shadows as MoonRay's flat ribbons (it was
+  0.61 of MoonRay in direct light); the Ocean Plane's sun glint is an accepted difference.
+- **The End-to-End Property Wiring Audit, traced again** with the fixes in: 3,475 of the 3,757 procedural channels reach
+  all three engines (was 3,101); 2,938 of the 2,939 graph editor procedural settings; 190 of the 196 compositor checks
+  (the other six are nodes at their defaults).
+- **Round 73** (2026-12-04): XPU2 rebuilt for the release with its checker edge-on average and the region fix below;
+  the interactions suite judged again with fresh XPU2 renders.
+
+### Found after the checks, fixed for 0.6
+
+Two problems in scenes the checks did not build, found in testing on 2026-12-04:
+
+- **A converted material inside a masked Shader Tree group rendered as a mirror in MoonLightIPR** (a drinks can: the
+  label vanished after Shader Tree to MoonShine). Its specular amount comes from the group where the mask is and from the
+  material elsewhere (0.67 on the metal, 0.04 under the label), and MoonLightIPR took the converted specular only as one
+  value. It now takes it point by point. Checked against XPU2's render of the converted scene.
+- **XPU2's Region renders kept sampling along the region's border.** XPU2 samples by 8-pixel tiles, and a tile across the
+  region's edge was judged by all its pixels; those outside the region never take a sample, so the tile never settled.
+  It is now judged by its pixels inside the region (`tests/test_xpu2_region_border_tiles.py`).
 
 ## Run of 2026-11-30
 
