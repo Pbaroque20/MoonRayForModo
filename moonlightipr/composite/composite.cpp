@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Raphael Tobar.
 // modo_composite: runs a compositor graph, already turned into steps by the plugin (compositor.py), over the
 // buffers of a finished render. On the graphics card where there is one, otherwise on the processor; both run the

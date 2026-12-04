@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Private XPU2 shading library, shared CPU/CUDA: MoonRay's maps (moonray and
 // moonshine dso/map) as nodes of a material's map program (shade_maps.h). Each
 // map's parameters are its attributes in the order of its X-list below, so the

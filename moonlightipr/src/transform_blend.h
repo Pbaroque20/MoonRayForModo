@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Raphael Tobar. MoonLightIPR is not affiliated with DreamWorks Animation; see moonlightipr/NOTICE.md.
 // Where a moving transform stands between the shutter's two ends: its place and its scale and shear blended, its turn
 // followed along the arc between them (a quaternion's slerp), as MoonRay places a moving item. Blending the matrices'

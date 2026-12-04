@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Raphael Tobar. MoonLightIPR is not affiliated with DreamWorks Animation; see moonlightipr/NOTICE.md.
 // transform_blend.h checked on its own: a wheel turning a third of a turn while the shutter is open keeps its size
 // halfway through it, and stands where its frame does; a move alone is blended as before; scale and shear are blended;

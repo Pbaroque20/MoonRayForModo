@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Checks rhea/posterized.h (Rhea's posterized texture preview): colours kept, edges where the texture has them (to a
 // fraction of a texel, smooth curves not stair steps), flat textures one colour, the texture repeating across its edge,
 // and the bake's time. Prints JSON lines; exits non-zero on a failed check.

@@ -2,6 +2,8 @@
 
 0.6 is not released yet. It is about **every setting working in every engine**, checked by Parameter Soak Testing in three parts. An **End-to-End Property Wiring Audit** changed each property the plugin exposes, each procedural texture channel, each MoonShine graph connection and each compositor node's settings and inputs, and traced it into MoonRay, XPU2 and MoonLightIPR. **Exhaustive Matrix / Combinatorial Testing** changed each procedural setting alone and with each setting it may wait on, against Modo's own pictures across its range. A **Differential Rendering Regression Suite** rendered scenes (materials, lights, cameras, render settings, geometry, animation, outputs, Source Overrides, Processing textures) in all three engines and judged them against each other, and against Modo's own render where Modo draws the same thing. What the checks found is fixed below. The full record, with what is still open, is in [Parameter Soak Test results](PARAMETER_SOAK_RESULTS.md).
 
+**License change:** from 0.6, MoonRay for Modo, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the **Apache License 2.0** (it was MIT), the license MoonRay itself uses. Releases up to 0.5.7.1 stay under MIT. See LICENSE and NOTICE.
+
 ## Modo's textures as Modo draws them
 
 - **Enhance: Modo Tiles** are laid by their own **X Repeats and Y Repeats** (24 by 12 to the unit by default), through the object too, and each tile is whole unless **Regions** is on. Before, every tile was five to ten times too large and a random grey. Against Modo's own pictures, 12 of the 31 Tiles now match closely, where 2 did.

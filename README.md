@@ -71,6 +71,8 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 
 0.6 is about **every setting working in every engine**.
 
+**License change:** from 0.6, MoonRay for Modo, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the **Apache License 2.0** (it was MIT), the license MoonRay itself uses. Releases up to 0.5.7.1 stay under MIT. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
 #### The checks
 Parameter Soak Testing checks every setting in all three engines:
 - an **End-to-End Property Wiring Audit**: each property, procedural channel, MoonShine connection and compositor node traced into MoonRay, XPU2 and MoonLightIPR;
@@ -1000,4 +1002,4 @@ Each of these, and what MoonRay documents that the plugin has no control for yet
 
 **Production readiness:** this is a pre-production release, not a production-certified build. Some users have confirmed it works. Each release note says what was and was not checked.
 
-Detailed implementation notes and recorded checks are in [docs](docs/). Plugin licensing is in [LICENSE](LICENSE); MoonRay and bundled assets retain their respective licenses. MoonLightIPR, the GPU preview engine, was created by Raphael Tobar and is under the same MIT License; it is not a DreamWorks Animation product and is not affiliated with or endorsed by DreamWorks Animation (see [moonlightipr/NOTICE.md](moonlightipr/NOTICE.md)).
+Detailed implementation notes and recorded checks are in [docs](docs/). Plugin licensing is in [LICENSE](LICENSE); MoonRay and bundled assets retain their respective licenses. The plugin, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the Apache License 2.0 from release 0.6 (MIT before; see [NOTICE](NOTICE)). MoonLightIPR, the GPU preview engine, was created by Raphael Tobar; it is not a DreamWorks Animation product and is not affiliated with or endorsed by DreamWorks Animation (see [moonlightipr/NOTICE.md](moonlightipr/NOTICE.md)).

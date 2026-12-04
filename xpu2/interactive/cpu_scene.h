@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Private experimental canonical-scene adapter. Preparation is NOT qualification.
 #pragma once
 #include "canonical_session.h"

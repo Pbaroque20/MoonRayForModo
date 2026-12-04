@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Pictures made ready for the graphics card: smaller copies of each (mip levels) and compression (BC7 for pictures of
 // bytes, BC6H for those of floats), by Intel's ISPC Texture Compressor (upstream/ISPCTextureCompressor, MIT; see
 // THIRD_PARTY.md), whose kernels build_moonlightipr.py compiles with the toolchain's ISPC for SSE2 up to AVX2. Every step

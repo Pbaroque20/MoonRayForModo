@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Same admitted planar estimator as cpu_lane.h, in bounded complete-pixel jobs.
 #pragma once
 #include "cpu_lane.h"

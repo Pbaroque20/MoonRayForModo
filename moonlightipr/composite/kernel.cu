@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Raphael Tobar.
 // The compositor on the graphics card: one thread a pixel, each working out its pixel of one step with the same
 // code the processor runs (ops.h).

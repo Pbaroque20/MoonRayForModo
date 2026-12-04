@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // Rhea's posterized texture preview (the user, 2026-12-02: "a posterized 2d sdf preview during rhea"): before XPU2's
 // frames arrive, the vector look shows each material's texture as a few flat colour regions with crisp edges, drawn
 // as it draws everything else, instead of the material's single colour.

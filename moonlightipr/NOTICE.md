@@ -2,7 +2,7 @@
 
 MoonLightIPR is a GPU preview renderer created by Raphael Tobar for MoonRay for Modo.
 
-- **Licence.** MoonLightIPR is released under the MIT License; see [LICENSE](LICENSE).
+- **Licence.** MoonLightIPR is released under the Apache License 2.0 (from release 0.6; MIT before); see [LICENSE](LICENSE).
   Copyright (c) 2026 Raphael Tobar.
 - **Not affiliated with DreamWorks.** MoonLightIPR is not a DreamWorks Animation product. It is not
   part of MoonRay or OpenMoonRay, and is not affiliated with, sponsored by or endorsed by
@@ -19,7 +19,7 @@ MoonLightIPR is a GPU preview renderer created by Raphael Tobar for MoonRay for 
 - **MoonRay's velvet tables.** The two tables MoonLightIPR's fuzz (velvet) lobe reads, in
   `src/device/velvet_tables.h`, are taken unchanged from OpenMoonRay (`BsdfFabricVelvet.ispc` and
   `VelvetAlbedoTable.isph`), Copyright 2023-2024 DreamWorks Animation LLC. They are under the Apache License 2.0,
-  not the MIT License, and keep DreamWorks' copyright and licence notice in that file; the Apache License 2.0 is
+  as MoonLightIPR is, and keep DreamWorks' copyright and licence notice in that file; the Apache License 2.0 is
   installed with MoonRay's runtime in `licenses/`. They are used so that the preview's velvet matches MoonRay's.
 - **MoonRay's glitter tables.** The two tables of glitter flakes' average saturation and value by hue and hue variation,
   in `src/glitter_tables.h`, are taken unchanged from OpenMoonRay (`HueVariationTables.isph`), Copyright 2023-2024
@@ -29,7 +29,7 @@ MoonLightIPR is a GPU preview renderer created by Raphael Tobar for MoonRay for 
 - **OpenQMC.** The samples a path draws come from OpenQMC's Owen-scrambled Sobol sampler, whose headers are kept
   unchanged in `third_party/openqmc` (version 0.7.1). Copyright Contributors to the OpenQMC Project, under the
   Apache License 2.0, with NVIDIA's covenant not to assert patents; both are installed beside MoonLightIPR in
-  `licenses/`. They are not relicensed under the MIT License.
+  `licenses/`. They keep their own licences.
 - **ISPC Texture Compressor.** Textures are compressed for the graphics card by Intel's ISPC Texture Compressor
   (`upstream/ISPCTextureCompressor`, commit 79ddbc9), its `ispc_texcomp.cpp` and `kernel.ispc` compiled unchanged into
   the session. Copyright 2016-2019 Intel Corporation, under the MIT License; its text is in the kit, in

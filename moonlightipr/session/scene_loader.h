@@ -1,5 +1,5 @@
 #pragma once
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Raphael Tobar. MoonLightIPR is not affiliated with DreamWorks Animation; see moonlightipr/NOTICE.md.
 // Applies packed scene files (written by moonray_modo/moonlightipr_scene.py) to a Renderer.
 #include "moonlightipr/moonlightipr.h"

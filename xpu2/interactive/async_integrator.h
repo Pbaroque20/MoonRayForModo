@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // One complete sample of the admitted spatial domain, shared by the CPU and CUDA
 // lanes of the asynchronous renderer (async_render.h).
 //

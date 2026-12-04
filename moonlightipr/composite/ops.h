@@ -1,5 +1,5 @@
 #pragma once
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Raphael Tobar.
 // The compositor's nodes, written once: compiled by NVRTC for the graphics card and by the C++ compiler for the
 // processor, so that the two give the same picture. Every node is worked out a pixel at a time from the pictures it

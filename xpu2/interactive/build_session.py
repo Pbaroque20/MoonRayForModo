@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Build XPU2's own runtime for the private MoonRay for Modo test kit: its preview session (xpu2_session.cc) as
 moonray_xpu2.exe, the GPU programs and sampler tables of an asynchronous build, and the pinned reference runtime's
 libraries and scene class proxies it loads, all in one folder (the kit's runtime keeps its own, different builds of

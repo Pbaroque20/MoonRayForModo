@@ -41,7 +41,7 @@ and add their folder to index them, preserving dependencies and licenses.
 [Official test scenes and licenses](https://docs.openmoonray.org/getting-started/test-scenes/)
 include the Widget shader ball, curated example scenes, and Netflix ALab.
 The Widget and ALab use the ASWF Digital Assets License 1.1; they are not covered
-by the plugin's MIT license. Bundled repository examples retain Apache-2.0 and
+by the plugin's Apache 2.0 license. Bundled repository examples retain Apache-2.0 and
 source credits. Starter materials are illustrative linear-color presets, not
 measured materials or official DreamWorks looks. Visual validation is pending.
 
