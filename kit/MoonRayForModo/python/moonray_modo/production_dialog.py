@@ -120,7 +120,25 @@ class Controls(QtWidgets.QDialog):
                 self.fields[category]['presence_shadows'][0].setEnabled(not presence_automatic())
             pick.currentIndexChanged.connect(lambda _index,c=category:self._select(c))
             self._select(category)
+        self._select_current(scene,tabs)
         buttons=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Save|QtWidgets.QDialogButtonBox.Cancel);buttons.accepted.connect(self._accept);buttons.rejected.connect(self.reject);layout.addWidget(buttons)
+    def _select_current(self,scene,tabs):
+        """The items selected in Modo, already chosen: each tab takes the first selected item it lists, and the dialog
+        opens on the tab of the first selected item. With nothing selected (or nothing either tab lists), as before:
+        'Select an item…' on the first tab."""
+        try:selected=[i.id for i in scene.selected]
+        except (AttributeError,LookupError,RuntimeError,TypeError):selected=[]
+        first=None
+        for identity in selected:
+            # A light is listed on both tabs (Modo's lights are locators too): it opens on Lights.
+            for category in ('lights','objects'):
+                pick=self.selectors.get(category)
+                if pick is None:continue
+                at=pick.findData(identity)
+                if at<0:continue
+                if pick.currentIndex()<=0:pick.setCurrentIndex(at)
+                if first is None:first=('objects','lights').index(category)
+        if first is not None:tabs.setCurrentIndex(first)
     def _save(self,category):
         identity=self.current.get(category)
         if identity is None:return
