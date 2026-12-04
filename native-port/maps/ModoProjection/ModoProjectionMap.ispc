@@ -15,7 +15,7 @@ static Color sample(const uniform Map* uniform map, uniform ShadingTLState* unif
     const uniform ModoProjectionMap* uniform me = MAP_GET_ISPC_PTR(ModoProjectionMap, map);
     const uniform int projection = getAttrProjection(map);
     const uniform int space = getAttrObjectSpace(map) ? SHADING_SPACE_OBJECT : SHADING_SPACE_WORLD;
-    float u = 0.0f, v = 0.0f;
+    float u = 0.0f, v = 0.0f, edgeOn = 0.0f;
     if (projection == 5) {
         const Vec3f w = transformPoint(me->mXform, SHADING_SPACE_RENDER, SHADING_SPACE_WORLD, state, getP(state));
         const uniform Vec4f c0 = getAttrCamera0(map), c1 = getAttrCamera1(map), c2 = getAttrCamera2(map);
@@ -64,6 +64,11 @@ static Color sample(const uniform Map* uniform map, uniform ShadingTLState* unif
             else { u = q0.x + 0.5f; v = q0.y + 0.5f; }
         } else if (projection == 1) {
             u = q.x + 0.5f; v = q.y + 0.5f;
+            // Edge on to the projection: the checker's average there, as Modo (the scalar code says more).
+            const Vec3f ng = transformNormal(me->mXform, SHADING_SPACE_RENDER, space, state, getNg(state));
+            const uniform Vec3f m0 = getAttrNormal0(map), m1 = getAttrNormal1(map), m2 = getAttrNormal2(map);
+            const Vec3f n = byAxis(Vec3f_ctor(dot(m0, ng), dot(m1, ng), dot(m2, ng)), axis);
+            if (abs(n.z) <= 1e-4f * sqrt(n.x * n.x + n.y * n.y + n.z * n.z)) edgeOn = 1.0f;
         } else if (projection == 2) {
             u = 0.5f + atan2(q.x, q.z) / (2.0f * sPi); v = q.y + 0.5f;
         } else if (projection == 3) {
@@ -85,6 +90,6 @@ static Color sample(const uniform Map* uniform map, uniform ShadingTLState* unif
         }
     }
     const uniform Vec3f tu = getAttrUvU(map), tv = getAttrUvV(map);
-    return Color_ctor(tu.x * u + tu.y * v + tu.z, tv.x * u + tv.y * v + tv.z, 0.0f);
+    return Color_ctor(tu.x * u + tu.y * v + tu.z, tv.x * u + tv.y * v + tv.z, edgeOn);
 }
 DEFINE_MAP_SHADER(ModoProjectionMap, sample)

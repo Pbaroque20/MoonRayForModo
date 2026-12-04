@@ -4607,8 +4607,14 @@ ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMes
             const float u = su * layer.scale[0];
             const float v = sv * layer.scale[1];
             if (patterned) {
-                // The pattern mixes the row's two colours, and how much of the row each covers.
-                const float t = applyCurves(layer, vec(pattern(layer, u, v))).x;
+                // The pattern mixes the row's two colours, and how much of the row each covers. A checker on a face edge on
+                // to its planar projection (the face's corners baked to a line: no area in the coordinates) is the two
+                // colours' average, as Modo draws it (tools/probe_cl_checker_floor.py) and MoonRay's ModoTextureMap.
+                const float2 e1 = make_float2(uv.b.x - uv.a.x, uv.b.y - uv.a.y), e2 = make_float2(uv.c.x - uv.a.x, uv.c.y - uv.a.y);
+                const float spread = fmaxf(e1.x * e1.x + e1.y * e1.y, e2.x * e2.x + e2.y * e2.y);
+                const bool edgeOn = (layer.flags & LAYER_CHECKER) && !(layer.flags & LAYER_SOLID) && spread > 0.0f
+                                    && fabsf(e1.x * e2.y - e1.y * e2.x) <= 1e-6f * spread;
+                const float t = applyCurves(layer, vec(edgeOn ? 0.5f : pattern(layer, u, v))).x;
                 value = lerp(value, vec(layer.color2), t);
                 mask *= layer.alpha1 + (layer.alpha2 - layer.alpha1) * t;
             } else {

@@ -135,8 +135,11 @@ static Color sample(const uniform Map* uniform me,uniform ShadingTLState* unifor
         float y=(getAttrUseCoordinates(me)?st.g:state.mSt.y)*scale.y,value=0;
         // A hair past each edge (1e-4 of a square): a surface lying on an edge (a floor at a whole square under a planar
         // projection across it) reads one square everywhere, not the hit points' rounding either side of it.
-        if(mode==2) value=(float)(((int)floor(x*2+1e-4f)+(int)floor(y*2+1e-4f))&1);
-        else {
+        if(mode==2) {
+            value=(float)(((int)floor(x*2+1e-4f)+(int)floor(y*2+1e-4f))&1);
+            // Edge on to a planar projection (ModoProjectionMap's third channel): the checker's average, as Modo.
+            if(getAttrUseCoordinates(me)&&st.b>0.5f) value=0.5f;
+        } else {
             float amplitude=1,total=0;
             for(uniform int i=0;i<min(12,max(1,getAttrOctaves(me)));++i) {
                 value+=amplitude*noise2(x,y);total+=amplitude;
