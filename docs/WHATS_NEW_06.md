@@ -77,4 +77,12 @@
 - The **lens link** between a MoonRay camera and Modo's keeps the later of two edits.
 - In the docked MoonShine graph, **Node Inputs** is now **Properties**, as in the full graph editor.
 
+## Left for a later 0.6 point release
+
+The checks found a few things still to do. They are listed here so nothing is hidden; each will come in a 0.6.x release.
+
+- **Some Enhance: Modo texture settings are not followed yet**, in every engine: **Full 3D** (61 textures), **Regions** (30), **Mix** (Crumpled, DinoSkin, FrogSkin, Scratches, Rain), the Geometric textures' **Triangle** and **Repeat**, **X and Y Repeats** on the Panels textures and Windows, **Swap UV**, **Center**, the Rivets textures' **All In**, **Corners**, **Diagonals** and **Uprights**, the Counter textures' clock settings and **Draw Unlit**, the UV LEDs' animation settings, Tiler's and Wall's **Normalize**, and the colour variation of Modo's Checker, Dots and Grid. Each draws as with the setting at its default.
+- **Two accepted differences** between the engines: very rough, strong highlights (MoonLightIPR is nearer Modo than MoonRay there), and an Ocean Plane's sun glint, which MoonLightIPR shows and MoonRay softens.
+- **The wiring audit cannot yet follow a few routes by itself** (27 render settings that act only on a final render or a displaced mesh, and 67 MoonRay item attributes in its small test scene); these are checked by rendering instead.
+
 Install the new kit and runtime together, and **Compile XPU2 Shaders once more**.

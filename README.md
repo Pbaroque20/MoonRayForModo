@@ -119,6 +119,10 @@ Parameter Soak Testing checks every setting in all three engines:
 - **Displacement Tessellation** can follow Modo's own displaced meshes.
 - A light left out of a **Light Link** is named in the notices.
 
+#### Left for a later 0.6 point release
+- Some Enhance: Modo texture settings are not followed yet (Full 3D, Regions, Mix, Repeats on some textures and a few more): each draws as at its default.
+- Two accepted differences between the engines: very rough strong highlights, and an Ocean Plane's sun glint.
+
 More in [What's new in 0.6](docs/WHATS_NEW_06.md), and the full record of the checks, with pictures of every suite in the three engines and what is still open, in [Parameter Soak Test results](docs/PARAMETER_SOAK_RESULTS.md).
 
 ## New in 0.5.7.1
