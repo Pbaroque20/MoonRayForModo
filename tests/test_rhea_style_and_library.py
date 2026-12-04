@@ -3,11 +3,8 @@
   is (outlines greying with distance), told to XPU2's session with the outlines in draft.txt ("on vector").
 - The docked MoonShine graph editor shows its Node Library by default, at a width to read, not collapsed to nothing.
 Source checks; no Modo, no build."""
-import sys
-import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = ROOT / 'kit/MoonRayForModo/python/moonray_modo'
@@ -22,16 +19,10 @@ class RheaStyle(unittest.TestCase):
         self.assertIn("return value if value in ('vector', 'vanilla') else 'vector'", native)
 
     def test_draft_file_carries_the_style(self):
-        sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
-        try:
-            from moonray_modo import persistent, native
-        except ImportError:
-            self.skipTest('PySide2 not here')
-        with tempfile.TemporaryDirectory() as folder, \
-                mock.patch.object(native, 'xpu2_rhea_outlines', return_value=False), \
-                mock.patch.object(native, 'xpu2_rhea_style', return_value='vanilla'):
-            persistent.write_outlines(folder)
-            self.assertEqual((Path(folder) / 'draft.txt').read_text(encoding='ascii'), 'off vanilla')
+        # Read as text: importing persistent needs Qt, and its stand-ins would be left to the rest of the suite.
+        source = (KIT / 'persistent.py').read_text(encoding='utf-8')
+        self.assertIn("staged.write_text(('on' if native.xpu2_rhea_outlines() else 'off')+' '+native.xpu2_rhea_style(),encoding='ascii')",
+                      source)
 
     def test_session_and_lines(self):
         session = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
