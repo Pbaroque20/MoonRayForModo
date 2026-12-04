@@ -23,7 +23,7 @@ class LicenseApache(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout[-2000:])
 
     def test_no_mit_identifier_left_in_our_code(self):
-        found = subprocess.run(['git', '-C', str(ROOT), 'grep', '-l', 'SPDX-License-Identifier: MIT', '--', ':!upstream'],
+        found = subprocess.run(['git', '-C', str(ROOT), 'grep', '-l', 'SPDX-License-Identifier: ' + 'MIT', '--', ':!upstream', ':!tests/test_license_apache.py'],
                                capture_output=True, text=True).stdout.split()
         self.assertEqual(found, [])
 
