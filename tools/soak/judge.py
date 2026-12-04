@@ -25,6 +25,7 @@ import json
 import math
 import os
 import struct
+import re
 import subprocess
 import sys
 import time
@@ -46,6 +47,14 @@ LIMITS = {'xpu2': (0.10, 0.80, 0.15), 'moonlightipr': (0.20, 0.60, 0.25)}  # bri
 # Each engine against Modo's own render in cells marked 'modo' (Grid.modo_render: a self-lit texture, the same numbers in
 # either renderer): Modo's sampling and filtering are its own, so a little looser than XPU2 against MoonRay.
 MODO_LIMITS = (0.10, 0.70, 0.20)
+# Differences from MoonRay the user accepted (docs/DECISIONS_BACKLOG.md, Option A, 2026-12-03): (suite, cell, engine,
+# frame, why). Only "differs from MoonRay" in that cell, engine and frame becomes a note; anything else still fails.
+ACCEPTED = (
+    ('materials', 'roughness_0p95', 'moonlightipr', 3,
+     'decisions backlog 7: very rough strong highlights, MoonLightIPR nearer Modo (0.451) than MoonRay (0.317; Modo 0.411)'),
+    ('geometry', 'ocean_plane', 'moonlightipr', 9,
+     "decisions backlog 8: the sun's glint on waves MoonLightIPR displaces, which MoonRay is given as a normal map"),
+)
 
 
 # -- images ---------------------------------------------------------------------------------------------------------
@@ -367,6 +376,11 @@ def main(argv=None):
     began = time.time()
 
     def fail(where, why):
+        for suite, cell, engine, frame, reason in ACCEPTED:
+            if (layout.get('suite') == suite and why.startswith('differs from MoonRay')
+                    and re.fullmatch(r'%s \w+ %s frame %d' % (re.escape(cell), engine, frame), where)):
+                notes.append({'where': where, 'accepted': reason, 'why': why})
+                return
         fails.append({'where': where, 'why': why})
 
     try:
