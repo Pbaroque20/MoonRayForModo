@@ -83,6 +83,8 @@ def begin():
     result['second'] = second.name
     if switch == 'render':
         lx.eval('render.camera {%s}' % second.id)
+    elif switch == 'none':
+        pass  # the scene as saved (PROBE_SWITCH=none): its own render camera and camera choice
     else:
         from moonray_modo import camera_choice
         camera_choice.choose(second.id, s)
@@ -97,6 +99,18 @@ def rt_on():
     p.rt.click()
     result['rt_on_at'] = stamp()
     held['watch_until'] = time.monotonic() + watch
+    if os.environ.get('PROBE_FLIP') == '1':
+        # The preview window's camera menu used while RT runs: the Modo camera (entry 0), then back to the last entry.
+        def pick(index):
+            def step():
+                p = panel()
+                result.setdefault('flips', []).append((stamp(), index, p.camera.itemText(index)))
+                p.camera.setCurrentIndex(index)
+                p._camera_chosen(index)
+                save()
+            return step
+        later(10000, pick(0))
+        later(22000, lambda: pick(panel().camera.count() - 1)())
     later(250, look)
 
 
