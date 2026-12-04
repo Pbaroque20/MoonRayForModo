@@ -126,7 +126,7 @@ Rhea's vector look while you drag, glass that renders through, and a faster XPU2
 #### XPU2 and Rhea
 - **Rhea's vector look**: while the camera moves, each object is drawn as one smooth gradient in its own colours, highlights going toward white and far surfaces fading lighter, with or without outlines. Once the camera rests it settles into Rhea's own colours over 3 seconds, and XPU2's picture comes in all at once, as soon as it covers the whole view.
 - **Rhea learns while you drag**: the parts of the view it does not know yet are rendered briefly between drag steps, so places you drag past come back already learned.
-- **Rhea outlines** are black at half strength and fade out with distance, and ticking them on or off shows at once.
+- **Rhea style** (Preview Preferences): *Vector gradient*, each object a clean gradient of its own colours with black outlines at every distance, or *Radiance bake*, the light Rhea has learned as it is, its outlines greying with distance. Outlines are always drawn; a change shows at the next picture.
 - **Rhea follows items you move** as it follows the camera, no longer flashes a coarse picture where it already knows the view, and its vector look no longer draws **white bands and steps on glossy floors** (a coffee maker's floor, a sea), which also comes out closer to XPU2's colours.
 - **Draft** draws its outlines finely from the first picture, with no blocky first pass.
 - **XPU2 on older processors**: on a processor without FMA (Intel before 2013's Haswell, AMD before 2012's Piledriver), XPU2's processor share renders about **2.3× faster**, and its picture matches the graphics card's far more closely: one maths step it took from Windows was slow there and slightly wrong.

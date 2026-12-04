@@ -11,7 +11,7 @@ from .scene_delta import difference
 
 
 def write_outlines(root):
-    """Rhea's outlines and style (Preferences: Rhea outlines, Rhea style: "on vector", "off vanilla") for XPU2 RT, read by its session in folder root as each frame begins
+    """Rhea's outlines and style (Preferences: Rhea style, its outlines always on: "on vector", "on vanilla") for XPU2 RT, read by its session in folder root as each frame begins
     (draft.txt): a change shows at the next picture, not only once the scene is opened again (it was a setting XPU2
     started with). Nothing where there is no folder yet."""
     if root is None:
