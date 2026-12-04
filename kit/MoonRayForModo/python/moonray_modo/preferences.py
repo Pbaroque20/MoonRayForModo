@@ -338,7 +338,7 @@ class Dialog(QtWidgets.QDialog):
                               'Draft is not affected')
         form.insertRow(at + 2, rhea_outlines)
         rhea_style = combo('xpu2/rhea_style', RHEA_STYLE_CHOICES,
-                           'MoonRay XPU2 RT (Rhea) only. How Rhea draws what it has learned while XPU2's picture comes in. Vector '
+                           "MoonRay XPU2 RT (Rhea) only. How Rhea draws what it has learned while XPU2's picture comes in. Vector "
                            'gradient: each object as a clean gradient of its own colours, its outlines black at every distance. '
                            'Radiance cache: the light Rhea has learned, as it is, its outlines greying with distance. Shows at the '
                            'next picture')
