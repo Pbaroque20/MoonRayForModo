@@ -300,6 +300,11 @@ try:
     bounces(g)
     area_light(g)
     g.capture('form')
+    # Modo's own render of these frames (MOONRAY_SOAK_MODO_FRAMES, as the materials suite): rough glass over a
+    # checker is drawn differently by MoonRay and MoonLightIPR, and Modo's picture says which is Modo's look.
+    modo_frames = [int(f) for f in (os.environ.get('MOONRAY_SOAK_MODO_FRAMES') or '').split(',') if f.strip()]
+    if modo_frames:
+        g.modo_render(frames=modo_frames)
 except Exception:
     g.report['errors'].append(traceback.format_exc())
 g.finish()

@@ -2086,6 +2086,81 @@ ML_INLINE float3 directLight(const Surface& surface, const Lobes& lobes, float3 
     return radiance;
 }
 
+// ---- Light through a rough way out of a solid ----------------------------------------------------
+// The density with which a path inside a solid, leaving it through a rough face (sampleThroughFacet, then refracted
+// unless Fresnel throws it back), goes out along wi: wo and wi local to the face's frame (wo inside, z toward it; wi out),
+// from index ior into 1. 0 where no facet bends wo into wi.
+ML_INLINE float throughPdf(float alpha, float ior, float3 wo, float3 wi) {
+    if (!(wo.z > 0.0f) || !(wi.z < 0.0f)) return 0.0f;
+    float3 h = make_float3(-(ior * wo.x + wi.x), -(ior * wo.y + wi.y), -(ior * wo.z + wi.z));
+    const float length = sqrtf(dot(h, h));
+    if (!(length > 0.0f)) return 0.0f;
+    h = h * (1.0f / length);
+    if (h.z < 0.0f) h = -h;
+    const float cosO = dot(wo, h), cosI = dot(wi, h);
+    if (!(cosO > 0.0f) || !(cosI < 0.0f)) return 0.0f;
+    const float denominator = ior * cosO + cosI;
+    if (fabsf(denominator) < 1e-6f) return 0.0f;
+    const float passed = 1.0f - fresnel(cosO, ior, 1.0f);
+    return passed * beckmannD(alpha, alpha, h) * h.z * fabsf(cosI) / (denominator * denominator);
+}
+// The lights found from a rough way out of a solid, as MoonRay samples them at every surface a path meets, the inside of
+// glass too (its TransmissionCookTorrance lobe): at Total 2 a rough slab over a checker was lit by its Rect light in
+// MoonRay and not here, the path having no bounce left to meet it (interactions sweep, 2026-12-03, MoonRay 0.186 against
+// 0.106 with the Rect light alone). Each light's sample is weighed against the path's own way out (throughPdf, which
+// counts its hits on a light the same way, by the power heuristic), so the two together count a light once.
+ML_INLINE float3 lightThrough(float alpha, float ior, float3 wo, const Frame& frame, float3 p, float3 ng, float3 weight,
+                              bool lit, Seed& seed, unsigned set, bool shared) {
+    const DeviceDistantLight* distantLights = reinterpret_cast<const DeviceDistantLight*>(params.distantLights);
+    const DeviceLight* lights = reinterpret_cast<const DeviceLight*>(params.lights);
+    float3 radiance = vec(0.0f);
+    const unsigned envParts = !params.envPortal && reaches(set, 0) ? 1u : 0u;
+    const unsigned distantEnd = envParts + params.distantLightCount;
+    unsigned firstLight = 0, lampCount = 0;
+    for (unsigned k = 0;; ++k) {
+        if (k == distantEnd) {
+            firstLight = params.lightPick ? pickLight(lights, params.lightCount, rnd(seed)) : 0;
+            lampCount = params.lightPick ? 1u : params.lightCount;
+        }
+        if (k >= distantEnd && k - distantEnd >= lampCount) break;
+        float3 toLight, source;
+        float lightPdf, reach = 1e16f;
+        if (k < envParts) {
+            const EnvMap map = params.envSplit ? reflectedEnv() : diffuseEnv();
+            toLight = sampleEnv(rnd(seed), rnd(seed), lightPdf, map);
+            if (!(lightPdf > 0.0f)) continue;
+            source = envRadiance(toLight, map);
+        } else if (k < distantEnd) {
+            const unsigned i = k - envParts;
+            if (!reaches(set, 1 + i)) continue;
+            const DeviceDistantLight& light = distantLights[i];
+            if (visibleLobes(0u, light.hidden) == 3u) continue;
+            toLight = sampleDistant(light, rnd(seed), rnd(seed));
+            lightPdf = distantPdf(light, toLight);
+            source = distantRadiance(light, toLight);
+        } else {
+            const unsigned i = firstLight + (k - distantEnd);
+            if (!reaches(set, 1 + params.distantLightCount + i)) continue;
+            if (visibleLobes(0u, hiddenOf(lights[i])) == 3u) continue;
+            float distance;
+            if (!sampleLight(lights[i], p, rnd(seed), rnd(seed), toLight, distance, lightPdf, source)) continue;
+            if (params.lightPick) lightPdf *= lights[i].pick;
+            reach = distance * 0.999f;
+        }
+        if (!(lightPdf > 0.0f) || dot(ng, toLight) >= 0.0f) continue;   // out through the face, away from the inside
+        const float pdf = throughPdf(alpha, ior, wo, frame.toLocal(toLight));
+        if (!(pdf > 0.0f)) continue;
+        // As the path's own way out carries the tint alone (its density in place of the lobe's value times cosine). Where
+        // the path goes no further (no bounce left: shared false), the light's sample counts whole, there being no way
+        // out to share it with: weighed as shared, a broad light seen through a fairly sharp way out lost nearly all of
+        // it (the slab's Rect light, 0.0004 of 0.08).
+        const float3 open = weight * source * (pdf * (shared ? powerHeuristic(lightPdf, pdf) : 1.0f) / lightPdf);
+        if (maxComponent(open) <= 0.0f) continue;
+        radiance += clampSample(open * shadow(offsetOrigin(p, ng, toLight), toLight, seed, reach), lit);
+    }
+    return radiance;
+}
+
 // ---- Shadow catchers ---------------------------------------------------------------------------
 // The kit's shadow catcher seen by the camera, as MoonRay's (tools/port_shadow_catcher.py): how much of what its light
 // samples would bring it gets past whatever stands between, per channel (each sample's share r_i / sum r_j, summed over
@@ -3464,7 +3539,16 @@ extern "C" __global__ void __raygen__moonlightipr() {
                                           powf(clamp(hit.absorption.y, 1e-6f, 1.0f), depths),
                                           powf(clamp(hit.absorption.z, 1e-6f, 1.0f), depths));
             }
-            // Leaving a solid the light entered: a plain interface, mirrored back or bent out.
+            // Leaving a solid the light entered: a plain interface, mirrored back or bent out. Through a rough one, the
+            // lights beyond it are sampled first, as MoonRay samples them at every surface, with or without a bounce left
+            // (lightThrough); the way out found below is then weighed against those samples.
+            const bool roughOut = surface.transmissionAlpha > 0.0f && !(camera && params.aovPass == PASS_DIFFUSE);
+            if (roughOut) {
+                PASS_NOW(PASS_GLOSSY);
+                radiance += lightThrough(surface.transmissionAlpha, surface.transmissionIor, wo, frame, hit.p, ng,
+                                         throughput * surface.transmissionColor, roughDepth >= params.sampleClampDepth, seed, fromSet,
+                                         mayBounce);
+            }
             if (!(surface.transmissionAlpha <= 0.0f ? mirrorBounces : mayBounce) || (camera && params.aovPass == PASS_DIFFUSE)) break;
             if (surface.transmissionAlpha <= 0.0f) ++mirrorDepth;
             if (params.roughnessClamp > 0.0f) leastRough = clamp(hit.transmissionRoughness * params.roughnessClamp, leastRough, 1.0f);
@@ -3488,7 +3572,13 @@ extern "C" __global__ void __raygen__moonlightipr() {
             // MoonRay's material tints the light at every crossing of the surface, in as out: its transmission colour
             // is the colour of the lobe itself. Light thrown back inside is not tinted.
             lightWeight = bounceWeight = kept ? tint : tint * surface.transmissionColor;
-            sharp = true;
+            // Bent out through a rough face: a sampled lobe, whose light the samples above share (lightThrough).
+            sharp = !(roughOut && !kept);
+            if (!sharp) {
+                bsdfPdf = throughPdf(surface.transmissionAlpha, surface.transmissionIor, wo, wi);
+                glossyShare = vec(1.0f);
+                if (!(bsdfPdf > 0.0f)) sharp = true;   // no facet would have bent it so: as before, whole
+            }
             clampFound = roughDepth >= params.sampleClampDepth;
             origin = offsetOrigin(hit.p, ng, direction);
             continue;
