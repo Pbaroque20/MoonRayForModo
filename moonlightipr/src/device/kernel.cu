@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Raphael Tobar. MoonLightIPR is not affiliated with DreamWorks Animation; see moonlightipr/NOTICE.md.
 // MoonLightIPR device programs: a progressive megakernel path tracer.
 // One launch adds one sample per pixel to the running means in LaunchParams.
@@ -51,6 +51,10 @@ struct Hit {
     float curveCos;            // how squarely the ray met the strand: 1 on its middle, 0 at its edge
     float curveAlong, curveChance;  // how far along its strand the hit is, and the strand's own number
     float3 curveTangent;
+    // On a strand drawn as MoonRay's ribbon facing the ray (curves & 4): the middle of the strand there and its radius,
+    // in world space, where its shadow rays start (shadowFrom); radius 0 elsewhere.
+    float3 strandCentre;
+    float strandRadius;
     float3 lift;                // a toon surface's way up to the smooth surface its corner normals describe, or 0
     // How wide the ray is, as a cone: its width where it leaves and how much wider it grows each unit along (set before
     // a camera ray is traced; other rays are 0), and so how wide it is where it lands, in the mesh's own units (set by
@@ -888,6 +892,8 @@ struct Surface {
     bool toonDiffuse, toonSpecular;
     float3 toonAlong;       // the way a strand runs (a surface's u direction), in the shading frame: a hair toon's highlight
     bool smoothToon;        // a toon lit by its smooth normals, not its faces' (params.toonTerminator)
+    float3 strandCentre;    // a ribbon strand's middle and radius (Hit), where its shadow rays start; radius 0 elsewhere
+    float strandRadius;
     // MoonRay's iridescence over the specular or the coat's reflection (iridescenceTint), or none.
     const DeviceIridescence* iridescence;
 #if ML_GLITTER_CODE
@@ -948,6 +954,8 @@ ML_INLINE Surface surfaceFrom(const Hit& hit) {
     s.toon = toon ? reinterpret_cast<const DeviceToon*>(params.toons) + hit.hair : nullptr;
     s.toonDiffuse = toon && (hit.flags & MATERIAL_TOON_DIFFUSE);
     s.smoothToon = s.toonDiffuse && params.toonTerminator;
+    s.strandCentre = hit.strandCentre;
+    s.strandRadius = hit.curve ? hit.strandRadius : 0.0f;
     s.toonSpecular = toon && (hit.flags & MATERIAL_TOON_SPECULAR);
     s.toonAlong = make_float3(1.0f, 0.0f, 0.0f);
     s.iridescence = ML_HAS(FEATURE_IRIDESCENCE) && (hit.flags & MATERIAL_IRIDESCENT) && !(hit.flags & (MATERIAL_HAIR | MATERIAL_VOLUME))
@@ -1958,6 +1966,12 @@ ML_INLINE float3 clampSample(float3 contribution, bool scattered) {
 // it would start below the face wherever the light is behind the face and the lift is less than that, near a row of
 // corners, and the faces beside it would shadow it in a thin line.
 ML_INLINE float3 shadowFrom(const Surface& surface, float3 p, float3 lift, float3 ng, float3 ns, float3 direction) {
+    // A ribbon strand, MoonRay's default: its point is on its middle line, as MoonRay's flat ribbon has it, and the ray
+    // starts 1.5 radii along, as MoonRay's next ray from a curve does (LineSegments: the epsilon hint 1.5 x the curve's
+    // radius), past the strand itself and whatever touches it. From the tube's near side the shadow ray crossed the
+    // whole tube when the light was behind it, and met the fibres beside it: fur shadowed itself, 0.61 of MoonRay in
+    // direct light (geometry sweep, fur 0.15; the fur keeps 15% of its unshadowed light in MoonRay).
+    if (surface.strandRadius > 0.0f) return surface.strandCentre + direction * (surface.strandRadius * 1.5f);
     if (!surface.smoothToon) return offsetOrigin(p, ng, direction);
     return offsetOrigin(shadowStart(p, lift, ng, ns, direction), ns, direction);
 }
@@ -4027,7 +4041,9 @@ extern "C" __global__ void __raygen__moonlightipr() {
         // Light through a rough surface is diffuse light; off its shine, a reflection.
         seen = glossy ? SEEN_REFLECTED : SEEN_DIFFUSE;
         viaMirror = mirrorLobe;
-        origin = offsetOrigin(hit.p, ng, direction);
+        // Off a ribbon strand, as its shadow rays (shadowFrom): from its middle, 1.5 radii along, as MoonRay.
+        origin = surface.strandRadius > 0.0f ? surface.strandCentre + direction * (surface.strandRadius * 1.5f)
+                                             : offsetOrigin(hit.p, ng, direction);
     }
 #if ML_GLITTER_CODE
     if (flakeSum) {
@@ -4779,6 +4795,26 @@ extern "C" __global__ void __anyhit__curve() {
     const DeviceMaterial& material = reinterpret_cast<const DeviceMaterial*>(params.materials)[instance.material];
     if (material.flags & MATERIAL_VOLUME) return;
     const DeviceMesh& mesh = reinterpret_cast<const DeviceMesh*>(params.meshes)[instance.mesh];
+    if ((mesh.curves & 4) && (mesh.curves & 2)) {
+        // MoonRay's default strand: a flat ribbon turned to face the ray (Embree's flat curve), met where the ray passes
+        // closest to the strand's middle line, if that is within the piece and within its radius there. The round piece
+        // OptiX meets is wider than that seen along the strand: end on, a tube (and the balls at its joints) stops a
+        // whole disc, a ribbon next to nothing. Fur stands up, and a sun overhead looks along it: MoonLightIPR's fur let
+        // 10% of the sun through where MoonRay's lets 16% (geometry sweep, fur length 0.15, 0.61 of MoonRay).
+        float4 control[2];
+        optixGetLinearCurveVertexData(optixGetGASTraversableHandle(), optixGetPrimitiveIndex(), optixGetSbtGASIndex(), 0.0f, control);
+        const float3 p0 = make_float3(control[0].x, control[0].y, control[0].z), a = make_float3(control[1].x, control[1].y, control[1].z) - p0;
+        const float3 o = optixGetObjectRayOrigin(), d = optixGetObjectRayDirection();
+        const float3 w = o - p0;
+        const float dd = dot(d, d), da = dot(d, a), aa = dot(a, a), dw = dot(d, w), aw = dot(a, w);
+        const float denominator = dd * aa - da * da;
+        if (!(denominator > 1e-12f * dd * aa)) { optixIgnoreIntersection(); return; }   // along the strand: edge on
+        const float t = (dd * aw - da * dw) / denominator, s = (da * aw - aa * dw) / denominator;
+        if (t < 0.0f || t > 1.0f || s < 0.0f) { optixIgnoreIntersection(); return; }
+        const float3 gap = (o + d * s) - (p0 + a * t);
+        const float radius = control[0].w + (control[1].w - control[0].w) * t;
+        if (dot(gap, gap) > radius * radius) { optixIgnoreIntersection(); return; }
+    }
     if ((material.flags & MATERIAL_HAS_PRESENCE) && (mesh.curves & 2) && mesh.normals) {
         // Straight pieces meet in a ball, half of which is inside the strand. Through a strand that is partly absent
         // it would show, so along a strand only the pieces' sides count; its two ends keep their caps.
@@ -5184,6 +5220,9 @@ extern "C" __global__ void __closesthit__curve() {
     hit->curveCos = edgeOn ? 1.0f : fabsf(dot(hit->ns, normalize(facing)));
     // MoonRay's default strand is a flat ribbon turned to face each ray, so it is lit as one.
     if ((mesh.curves & 4) && side && !edgeOn) hit->ng = hit->ns = normalize(facing);
+    // Its middle line and radius there, where a ribbon strand's shadow rays start (shadowFrom).
+    hit->strandRadius = (mesh.curves & 4) && side ? sqrtf(dot(optixTransformVectorFromObjectToWorldSpace(out), optixTransformVectorFromObjectToWorldSpace(out))) : 0.0f;
+    hit->strandCentre = optixTransformPointFromObjectToWorldSpace(centre);
     hit->curveAlong = 0.0f;
     hit->curveChance = 0.0f;
     if (mesh.normals) {
