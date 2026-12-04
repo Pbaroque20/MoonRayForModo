@@ -1,8 +1,8 @@
 # MoonLightIPR
 
-*Updated November 27, 2026. Every release since 0.3.50.1 ships MoonLightIPR, 0.5.6.2 the latest; what is added after a release is on the `MoonLightIPR` branch first (now for 0.5.6.3). Sections that record a check keep the date it was made.*
+*Updated December 4, 2026. Every release since 0.3.50.1 ships MoonLightIPR, 0.6 the latest; what is added after a release is on the `MoonLightIPR` branch first. Sections that record a check keep the date it was made.*
 
-Created by Raphael Tobar. Released under the [MIT License](LICENSE). MoonLightIPR is not a DreamWorks
+Created by Raphael Tobar. Released under the [Apache License 2.0](LICENSE) from release 0.6 (releases up to 0.5.7.1 were under the MIT License). MoonLightIPR is not a DreamWorks
 Animation product and is not affiliated with, sponsored by or endorsed by DreamWorks Animation;
 it is a separate renderer that previews what MoonRay will render. See [NOTICE.md](NOTICE.md).
 
@@ -557,6 +557,45 @@ Since the 0.5.6.2 release (2026-11-26, for 0.5.6.3):
 - **Blobs and Sprites**: a Blob is a mesh made from its particles and drawn as any mesh; a Sprite is fog in puffs, lit by
   the lights alone (not the environment), casting no shadow, as Modo draws it (scene form `d`).
 - **Cameras**: Modo's Spherical Map and Spherical VR cameras face as in Modo (they were mirrored), during drags too.
+
+In 0.5.7 and 0.5.7.1:
+
+- **Photometric (IES) lights** shine with their profiles, a light's own Shader Tree image colours its light, and Metallic
+  Color maps are followed.
+- **Glass past Total bounces** and **light through thin glass** (Source Overrides, on by default, as in MoonRay and XPU2):
+  smooth glass and mirrors go on past Total bounces up to Mirror / Refraction, one way at each surface, and thin glass lets
+  light through to its shadow.
+- **Light through glass after a bounce** is no longer cut by MoonRay's Sample Clamp as if the path were one of MoonRay's
+  split samples (a watch dial under its crystal was 0.17 against MoonRay's 0.49; now 0.49).
+- **Metals** rise from their colour to white toward the edge as MoonRay's conductors do: the conductor flag (32) was never
+  read, and dark metals took Schlick's curve and were up to a third darker than MoonRay from the side.
+- **Denoised Beauty** keeps of the picture as rendered only what each small square's measured noise allows, and frames
+  of Render Animation and Playblast save about 2.5x faster (one run of the image tool a frame).
+
+In 0.6, the Pre-Production Checks update (each found by Parameter Soak Testing against MoonRay, see
+[Parameter Soak Test results](../docs/PARAMETER_SOAK_RESULTS.md), unless said):
+
+- **Rough glass**: the lights are sampled through a rough way out of a solid (`lightThrough`: next-event estimation with
+  the Beckmann pdf of the exit, weighed against the continuing path by the power heuristic, whole when no bounce is left),
+  and the path goes on non-sharp. A rough glass slab was 0.83 of MoonRay; now it agrees.
+- **Fur** is MoonRay's flat ribbons: a hit is the closest approach to the strand's middle line within its segment and
+  radius, and shadows and bounces leave from the strand's centre plus 1.5 radii, as MoonRay's epsilon hint has it. It was
+  0.61 of MoonRay in direct light.
+- **Converted Shader Tree materials** work out their roughness curve and specular strength at each hit, as the Shader
+  Tree form does (the converted roughness map was 1.45x MoonRay); inside a masked group, where the specular amount itself
+  varies, the amount is baked and laid on as each point's share of the lobe (the `_specShare` channel), where the
+  material rendered as a mirror (found in testing, not by the checks). A Layer material masked by a value the same on
+  both sides of its mask takes that value.
+- **Modo's Checker edge on to its planar projection** is the two colours' average, as Modo draws it (a degenerate UV
+  triangle says so), and reads a hair past each edge as the other engines do.
+- **Lights and cameras**: a Modo Mesh Light lights at full strength (it lit at a few percent); a MoonRay Rect Light's
+  Spread; each lobe switch of a MoonRay light; a MoonRay camera's Inside Out, Zenith Mode, pixel aspect, clipping planes
+  and a DomeMaster3D camera's stereo eye; glass at Total bounces 0 is dark.
+- **Materials**: a USD Preview Surface in the specular workflow reflects its Specular Color; Specular Amount layers are
+  followed; the Texture Manager sets each texture's realtime size.
+- **A second camera** chosen in the preview is the one rendered through, in realtime and for Focus, where realtime
+  restarted in a loop and Focus measured from the first camera (reported, not found by the checks).
+- **License**: Apache License 2.0, with an SPDX header on every source file.
 
 ## Build
 

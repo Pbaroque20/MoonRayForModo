@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class LicenseApache(unittest.TestCase):
     def test_license_files_are_apache(self):
-        for name in ('LICENSE', 'moonlightipr/LICENSE', 'kit/MoonRayForModo/LICENSE.txt'):
+        for name in ('LICENSE', 'moonlightipr/LICENSE', 'kit/MoonRayForModo/LICENSE.txt', 'rhea/LICENSE', 'xpu2/interactive/LICENSE'):
             text = (ROOT / name).read_text(encoding='utf-8')
             self.assertIn('Apache License', text, name)
             self.assertIn('Version 2.0, January 2004', text, name)
