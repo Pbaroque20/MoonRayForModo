@@ -895,8 +895,21 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     # render camera, and one of MoonRay's camera items is the one rendered through (below, with the MoonRay items).
     from . import camera_sequence
     keyed = camera_sequence.keyed(scene, round(lx.service.Selection().GetTime() * float(scene.fps)))
-    if keyed is not None and not keyed[1]:
+    if keyed is not None:
+        # The keyed camera, a Modo camera or one of MoonRay's (also a Modo camera), as rendered_camera names it.
         camera = keyed[0]
+    else:
+        # The MoonRay camera rendered through (camera_choice: its "render through this camera" on, or made Modo's render
+        # camera), a Modo camera too: the scene's camera, as rendered_camera names it, for every engine and for Focus.
+        # Modo's render camera stood here, and with another camera rendered through (a scene of two cameras, 2026-12-03)
+        # MoonLightIPR showed the render camera's view and focus, and Focus measured and set the render camera's.
+        try:
+            from .camera_choice import current
+            chosen = current(scene)
+            if chosen:
+                camera = scene.item(chosen)
+        except Exception:
+            pass
     if camera is None:
         raise ValueError('The scene needs a render camera.')
     projection = channel(camera,'projType','persp')

@@ -2953,8 +2953,10 @@ class Panel(Tools, QtWidgets.QWidget):
             if held:drag_timing.add('look',drag_timing.now()-looked)
             items|=polled
             # A drag the preview was kept from following, said now that Modo has told what it moved (_drag_note).
+            # A drag the preview could not follow is no longer said in the preview window (the user, 2026-12-03: remove
+            # the "Drag not followed" indication); the Render Log's drag line (_drag_note) still tells of it.
             if not held and getattr(self,'_drag_unfollowed',False):
-                self._drag_unfollowed=False;self._drag_unfollowed_notice(items)
+                self._drag_unfollowed=False
             # A drag followed by move_only (below) is read the usual way once the mouse is let go, which checks it.
             moved=self.__dict__.setdefault('_drag_moved',set())
             if not held and moved:
