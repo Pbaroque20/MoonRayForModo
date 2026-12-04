@@ -14,7 +14,7 @@ class RheaStyle(unittest.TestCase):
     def test_preference_and_reader(self):
         prefs = (KIT / 'preferences.py').read_text(encoding='utf-8')
         self.assertIn("'xpu2/rhea_style': ('vector', str),", prefs)
-        self.assertIn("RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance bake', 'vanilla')]", prefs)
+        self.assertIn("RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance projection', 'vanilla')]", prefs)
         native = (KIT / 'native.py').read_text(encoding='utf-8')
         self.assertIn("return value if value in ('vector', 'vanilla') else 'vector'", native)
 

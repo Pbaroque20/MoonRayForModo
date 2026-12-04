@@ -138,7 +138,7 @@ KEYS = {
     # cache as it is (its outlines greying with distance).
     'xpu2/rhea_style': ('vector', str),
 }
-RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance bake', 'vanilla')]
+RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance projection', 'vanilla')]
 # Realtime with MoonRay XPU: off, on the processor (MoonRay's vector mode), or on the graphics card (XPU).
 XPU_REALTIME_MODES = ('off', 'vector', 'xpu')
 XPU_REALTIME_CHOICES = (('off', 'Off'), ('vector', 'On the processor (vector)'), ('xpu', 'On the graphics card (XPU)'))
@@ -333,7 +333,7 @@ class Dialog(QtWidgets.QDialog):
         rhea_style = combo('xpu2/rhea_style', RHEA_STYLE_CHOICES,
                            "MoonRay XPU2 RT (Rhea) only. How Rhea draws what it has learned while XPU2's picture comes in, with its "
                            'outlines (silhouettes, edges between objects, creases). Vector gradient: each object as a clean gradient '
-                           'of its own colours, its outlines black at every distance. Radiance bake: the light Rhea has learned, as '
+                           'of its own colours, its outlines black at every distance. Radiance projection: the light Rhea has learned, as '
                            'it is, its outlines greying with distance. Shows at the next picture')
         form.insertRow(at + 2, 'Rhea style', rhea_style)
         # Rhea's radiance cache (rhea/rhea_cache.h): in memory or on disk, and its button beside it, Flush (in memory) or
