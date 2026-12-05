@@ -133,6 +133,7 @@ KEYS = {
     'xpu2/rt_resolution': ('full', str),
     'xpu2/rhea_sharc': ('off', str),
     'xpu2/rhea_nrc': (False, bool),
+    'xpu2/rhea_progressive': ('whole', str),
     # Where XPU2 RT (Rhea) keeps what it has learned of a scene for realtime turned on again (native.xpu2_rhea_cache): in
     # memory (gone when the scene closes, or flushed by hand) or on disk (a file a scene in the Cache folder).
     'xpu2/rhea_cache': ('memory', str),
@@ -378,6 +379,13 @@ class Dialog(QtWidgets.QDialog):
                          "XPU2's paths as it renders, and fills in what Rhea has not learnt yet when the camera moves somewhere new, "
                          'where Rhea otherwise blends from around it. Experimental. Shows at the next realtime start')
         form.insertRow(at + 6, rhea_nrc)
+        # How XPU2's picture takes over from Rhea's after a move (rhea/DESIGN.md 46, 55).
+        rhea_progressive = combo('xpu2/rhea_progressive', [('All at once', 'whole'), ('Progressive', 'progressive')],
+                                 "MoonRay XPU2 RT (Rhea) only. How XPU2's picture takes over from Rhea's once the camera stops. "
+                                 "All at once: Rhea's picture stays until XPU2 has rendered every pixel, then XPU2's crossfades in "
+                                 "over it. Progressive: XPU2's samples blend in over Rhea's picture as they come, sharpening in place. "
+                                 'Shows at the next realtime start')
+        form.insertRow(at + 7, 'XPU2 takes over', rhea_progressive)
 
         def rhea_cache_chosen(_=None):
             on_disk = rhea_cache.currentData() == 'disk'
@@ -399,6 +407,7 @@ class Dialog(QtWidgets.QDialog):
             rhea_cache.setEnabled(rhea)
             rhea_sharc.setEnabled(rhea)
             rhea_nrc.setEnabled(rhea)
+            rhea_progressive.setEnabled(rhea)
             self.rhea_button.setEnabled(rhea)
         engine.currentIndexChanged.connect(engine_chosen)
         rt_engine.currentIndexChanged.connect(engine_chosen)

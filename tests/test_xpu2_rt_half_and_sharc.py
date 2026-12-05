@@ -55,6 +55,12 @@ class Restart(unittest.TestCase):
     def test_nrc_change_restarts(self):
         self.assertNotEqual(self.switches(xpu2_rhea_nrc=False), self.switches(xpu2_rhea_nrc=True))
 
+    def test_progressive_change_restarts_and_is_told(self):
+        self.assertNotEqual(self.switches(xpu2_rhea_progressive='whole'), self.switches(xpu2_rhea_progressive='progressive'))
+        native = (SOURCE / 'native.py').read_text(encoding='utf-8')
+        self.assertIn("'XPU2_SESSION_RHEA_WHOLE': '1' if xpu2_rhea_progressive() == 'whole' else '0'", native)
+        self.assertIn("'xpu2/rhea_progressive': ('whole', str)", (SOURCE / 'preferences.py').read_text(encoding='utf-8'))
+
 
 class NeuralCache(unittest.TestCase):
     """Rhea's neural radiance cache (rhea/DESIGN.md 54): off by default, told to XPU2, its DLL's interface and the

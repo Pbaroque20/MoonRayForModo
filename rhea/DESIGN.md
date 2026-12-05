@@ -1839,3 +1839,15 @@ it. A material is glossy where its least glossy roughness is below 0.5 (_NRC_ROU
 black, found by its first hit and remembered (forgotten with the store), so matte surfaces are never shaded for it; the
 network's answer there replaces the store's. _NRC_GLOSSY=0: off. Kit: Preferences, Rhea neural cache (off; restarts XPU2).
 `XPU2_SESSION_RHEA_NRC=1`. Not yet seen in Modo.
+
+## 55. A release holds the drag's picture (2026-12-05)
+
+The user, with the neural cache on: "when drag stops, let's remove the moment when the raw radiance cache settles after
+drag is released. the view should [move] as smooth[ly] as the drag image, but the raw radiance cache could be hidden or
+stored away". Between the release and XPU2's first whole pass the session showed Rhea's own warp: phase one's stream,
+stopped part way by the release, finished on screen (section 29's "finish its phase one"), and Rhea's picture
+(`Realtime::progressive`, the radiance cache as it is, not the drag's picture with the network's answers, OptiX's
+upscale or denoising) until XPU2's crossfaded in from it. Now (`rheaHold`, `XPU2_SESSION_RHEA_HOLD=0` for the old way):
+the stream is not finished at a release and nothing of Rhea's is published until XPU2's first whole pass; then XPU2's
+picture crossfades in over the one on screen (`FadingShared::fadeFromScreen`, `XPU2_SESSION_RHEA_WHOLE_FADE`, 0.3 s),
+also where the frame ends before a whole pass was pictured. The store learns as before.

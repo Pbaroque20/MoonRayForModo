@@ -2266,6 +2266,9 @@ public:
         }
         return true;
     }
+    // The fade begun from the picture on screen as it is (its key and size, whatever made it): the drag's last picture
+    // held through a release until XPU2's picture crossfades in over it (rhea/DESIGN.md 55).
+    bool fadeFromScreen(double seconds, std::mutex& lock) { return begin(lastKey, lastW, lastH, seconds, lock); }
     // Ended where it is: the next picture published as it is (a camera move, a drag's step).
     void end() {
         if (f.active) said("ended by a camera move");
@@ -2885,6 +2888,11 @@ int session(const Args& args, const fs::path& directory) {
     bool rheaMoveSeen = false, rheaFrameStopped = false;
     // The last frame stopped before XPU2's picture had faded in whole: its warp, or the fade part way, still on screen.
     bool rheaUnfinished = false;
+    // A release holds the drag's last picture until XPU2's first whole pass crossfades in over it (rhea/DESIGN.md 55; the
+    // user, 2026-12-05: "remove the moment when the raw radiance cache settles after drag is released").
+    // XPU2_SESSION_RHEA_HOLD=0: the stream finished and Rhea's picture shown until then, as before.
+    const bool rheaHold = envOn("XPU2_SESSION_RHEA_HOLD", true);
+    bool rheaHoldNow = false;
     // Whether the last phase one picture (the drag's, streamed) was drawn to its end, and how many of its pictures were shown.
     bool rheaPhaseOneDone = true;
     unsigned rheaStagesShown = 0;
@@ -4990,6 +4998,7 @@ int session(const Args& args, const fs::path& directory) {
                         if (!moving) {
                             rheaFrameStopped = false;
                             const bool release = rheaUnfinished && !probesOn && rheaView.hasWarp();
+                            rheaHoldNow = rheaHold && release;
                             if (!release) {
                                 rheaView.dropWarp();
                                 // Nothing to warp (an edit, the scene told again): XPU2's frame fades in over what is on screen
@@ -4999,11 +5008,14 @@ int session(const Args& args, const fs::path& directory) {
                                 if (!probesOn && envOn("XPU2_SESSION_RHEA_EDIT_FADE", true)) rheaView.screenWarp(*scene.plan);
                             }
                             // Phase one stopped part way by the release: it finishes first (the user, 2026-11-22: "rhea should
-                            // finish its phase one then have xpu2 gracefully follow"), then XPU2's frame fades in over it.
-                            else if (!rheaPhaseOneDone && phaseOne(true)) warpedNow = true;
+                            // finish its phase one then have xpu2 gracefully follow"), then XPU2's frame fades in over it. Not
+                            // where the drag's picture is held (rheaHold, rhea/DESIGN.md 55): finishing it drew the radiance
+                            // cache over the drag's picture, the moment the user saw it settle (2026-12-05).
+                            else if (!rheaHold && !rheaPhaseOneDone && phaseOne(true)) warpedNow = true;
                         }
                     }
                     rheaUnfinished = false;
+                    if (moving) rheaHoldNow = false;
                     // The pictures of XPU2's frame: with Rhea's frame folded in where there was one, else the warp.
                     const bool warpOnly = !rheaFramed && rheaView.hasWarp();
                     // The completion fade (rhea/DESIGN.md 29, the user's design, 2026-11-22): after a move XPU2's frame
@@ -5379,7 +5391,7 @@ int session(const Args& args, const fs::path& directory) {
                         const char* v = std::getenv("XPU2_SESSION_RHEA_WHOLE_FADE");
                         return v ? std::clamp(std::atof(v), 0.0, 10.0) : 0.3;
                     }();
-                    bool wholeIn = false;
+                    bool wholeIn = false, holdFaded = false;
                     auto wholeAt = Clock::now();
                     auto settleVector = [&] {
                         if (!vectorSettles || wholeIn) return;  // XPU2's picture in: Rhea's settle is no longer seen
@@ -5448,6 +5460,22 @@ int session(const Args& args, const fs::path& directory) {
                                 // camera's rest on, and a heavy scene's first whole pass may take longer than the settle.
                                 if (!sofar.counts.empty() && reached == sofar.counts.size()) wholeIn = true, wholeAt = Clock::now();
                             }
+                            // A release with the drag's picture held (rheaHold, rhea/DESIGN.md 55): nothing of Rhea's shown
+                            // again (its warp is the radiance cache as it is, not the drag's picture the user had); at XPU2's
+                            // first whole pass its picture crossfades in over the one on screen (FadingShared).
+                            if (rheaHoldNow) {
+                                if (!wholeIn) return;
+                                if (!holdFaded) {
+                                    holdFaded = true;
+                                    std::lock_guard<std::mutex> lock(sharedMutex);
+                                    if (rheaWholeFade > 0 && shared.fadeFromScreen(rheaWholeFade, sharedMutex))
+                                        std::printf("MoonRay XPU2: Rhea: the drag's picture held to XPU2's first whole pass, crossfading (%.2f s)\n",
+                                                    rheaWholeFade);
+                                }
+                                merged = sofar;
+                                coverage = 1.0;
+                                sayLight(1.0);
+                            } else {
                             const double sinceWhole = wholeIn ? std::chrono::duration<double>(Clock::now() - wholeAt).count() : 0.0;
                             const bool rheaShown = !wholeIn || (rheaWholeFade > 0 && sinceWhole < rheaWholeFade);
                             // Rhea's picture only while it is on screen: past the crossfade, XPU2's alone (not made again
@@ -5468,9 +5496,16 @@ int session(const Args& args, const fs::path& directory) {
                                 coverage = t;
                                 sayLight(t);
                             }
+                            }
                         } else if (progressive && fraction >= 1.0) {
                             merged = sofar;  // the frame's last picture: XPU2's own, bit for bit
                             sayLight(1.0);
+                            // A held release whose frame ended before a whole pass was pictured: crossfaded in all the same.
+                            if (rheaHoldNow && !holdFaded) {
+                                holdFaded = true;
+                                std::lock_guard<std::mutex> lock(sharedMutex);
+                                if (rheaWholeFade > 0) shared.fadeFromScreen(rheaWholeFade, sharedMutex);
+                            }
                         } else if (progressive && rheaView.progressive(sofar, merged, progressivePrior)) {
                             // The next move's warp source only once XPU2's samples outweigh phase one almost everywhere.
                             coverage = rheaView.lastShown;
