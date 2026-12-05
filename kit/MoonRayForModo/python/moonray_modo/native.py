@@ -586,7 +586,10 @@ def source_switches():
     return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve()) + tuple(
         globals()[key]() for key in ('usd_specular', 'opaque_alpha', 'transmission_roughness', 'auto_xpu')) + (xpu2(), xpu2_chain(), __import__('moonray_modo.devices', fromlist=['state']).state(),
         # XPU2 started again with another Rhea radiance cache (Preferences), which it reads as it starts.
-        xpu2_rhea_cache())
+        xpu2_rhea_cache(),
+        # And with another XPU2 RT engine, read as it starts too: without it, Rhea chosen after XPU2 RT left the session on
+        # XPU2's frames while the kit said Rhea (the user, 2026-12-04).
+        xpu2_rt_engine())
 
 
 def binary_geometry():
