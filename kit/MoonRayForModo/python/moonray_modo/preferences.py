@@ -98,6 +98,8 @@ KEYS = {
     'wireframe_presence': (True, bool),
     # An 8-bit texture turned linear by the sRGB curve in MoonRay, not a power of 2.2 (native.srgb_curve).
     'srgb_curve': (True, bool),
+    # MoonRay's integrator samples from OpenQMC's Owen-scrambled Sobol sequence (native.openqmc).
+    'openqmc': (True, bool),
     # MoonRay given an ocean's shorter waves as a normal map (native.ocean_split).
     'ocean_split': (True, bool),
     # VDB fire coloured by its temperature (native.vdb_blackbody).

@@ -70,8 +70,8 @@ struct Config {path::Epoch epoch;surface::Camera camera;surface::V3 sky;U32 widt
     // cache holds. cacheToCamera (3x4 rows) and cacheRaster (o.x, o.y, o.z, ex.x, ex.y, ey.x, ey.y, the determinant) lift
     // a point onto the frame (bregman/bvd.h's Frame).
     const float* frameCache=nullptr;float cacheToCamera[12]={};float cacheRaster[8]={};float cacheContinue=1.0f,cacheDepthTolerance=0.02f;
-    // OpenQMC (built with XPU2_OPENQMC): vertices past the first, nonMirrorDepth in [1, qmcDepth), draw their light and
-    // BSDF samples' directions from OpenQMC's Owen-scrambled Sobol sampler; 0, or a build without it: Philox as before.
+    // OpenQMC (MOONRAY_MODO_OPENQMC, and Rhea's phase 2): vertices past the first, nonMirrorDepth in [1, qmcDepth), draw their light and
+    // BSDF samples' directions from OpenQMC's Owen-scrambled Sobol sequence (native-port/modo_openqmc.h); 0: Philox.
     U32 qmcDepth=0;};
 struct Job {path::Epoch epoch{};U64 sequence=0;U32 count=0,first=0,samples=0,fault=0;U64 delay=0;U32 pixels[Capacity]{};};
 struct Pixel {double sum[4]{};U32 count=0,status=0,pixel=0,pad=0;};
