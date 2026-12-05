@@ -116,7 +116,7 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 | ![The compositor](docs/images/compositor-editor.png) | ![Modern Hall, imported from MoonRay's scene files](docs/images/rdl-modern_hall.jpg) |
 | **The compositor**: the beauty graded, vignetted and sharpened | **An imported MoonRay scene**: its own render (left), after the trip through Modo (right). Modern Hall by NewSee2l035, CC BY |
 
-## New in 0.6.1 (re-release)
+## What's next in 0.6.1 (re-release)
 
 The first 0.6.1 release introduced regressions: its new XPU2 Rhea features made realtime unworkable in some scenes. It is withdrawn, and this re-release of 0.6.1 is 0.6 with the fixes below and none of those Rhea and XPU2 changes.
 
