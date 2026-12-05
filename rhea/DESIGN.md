@@ -1758,3 +1758,96 @@ or a texture bound straight to the diffuse colour), and only at the grid's nodes
   is. A cell over a seam of its coordinates (spread over a quarter) keeps the nodes' colours.
 
 Switches: `XPU2_SESSION_RHEA_POSTER` (0: off), `_POSTER_SIZE` (64), `_POSTER_LEVELS` (4). Not yet seen in Modo.
+
+## 49. SHaRC-style learning from every bounce (2026-12-04)
+
+The plan's 2a (SHaRC, spatially hashed radiance caching): Rhea learnt only from the first hits of XPU2's pictures, so a
+camera move into what the picture never showed found nothing. XPU2's path tracer now records each path vertex past the
+first (`async_integrator.h`, `rhea_points.h`): its place, normal, object and the light it sends back up the path, Lo =
+(the radiance added while it was open) / the throughput at it, closed as the stack unwinds (at most 8 open). Only
+vertices of full presence on a surface that is not a fatal BSDF. Step 1 sent them to the processor
+(`ObjectStore::addPoints`), sized as a first hit would be from the camera (`view.facing` for the stretch).
+
+Measured with step 1 (base -> SHaRC; error is the harness's own scale, the stretch then compared spaces wrongly):
+
+| Case | Error, all | Known view | Step time | Store |
+|---|---|---|---|---|
+| Car | 3.84 -> 3.88 | 77 -> 99% | 71 -> 95 ms | 23.5 -> 184.5 MB |
+| Behind the car | 6.63 -> 4.69 (-29%) | 45 -> 80% | 64 -> 91 ms | |
+| Dragon over the sea | 1.42 -> 1.87 | 39 -> 92% | 85 -> 295 ms | 12.5 -> 93 MB |
+
+Behind the car, what it is for, gained most; the processor's adds cost time and memory everywhere (dragon 1.6 s of adds).
+
+## 50. SHaRC's table on the card (2026-12-04)
+
+`XPU2_SESSION_RHEA_SHARC=2`: the vertices go into a fixed table on the graphics card instead (`rhea_store_core.h`
+`SharcCell`, 2^22 cells by default, `_SHARC_CELLS`), by atomics during XPU2's own path tracing: a cell's key is the
+store's hash (place at its size, side, object), sized from the frame's camera as the store's are, both sides' bins. No
+processor work, no growth. A hit's lookup (launch mode 5, `lookupHit`) falls back to it where the store has nothing,
+trilinear as `means`; its light is also the diffuse part, which the vector look shades with (zero, a cell found there drew
+black). Cleared when the store is. Kit: Preferences, Rhea learns from: Every bounce.
+
+## 51. Paths ending on learnt light (2026-12-04)
+
+`XPU2_SESSION_RHEA_SHARC_TERMINATE` (with mode 2): a path at a vertex past the first ends where its cell holds that
+weight, adding the cell's light times the throughput. Only Rhea's learning frames (learn-ahead, drag learning): XPU2's
+frame at rest always passes 0, so what is shown stays unbiased. Kit: Rhea learns from: Every bounce, paths end on learnt
+light (weight 8). Measurements were stopped (the user: "skip the measurement tests and ill test how it feels"): off by
+default until judged in Modo.
+
+## 52. XPU2 RT at half size, upscaled by OptiX (2026-12-04)
+
+Kit: Preferences, XPU2 RT resolution: Half, upscaled by OptiX. Realtime XPU2 scenes are written with `res` 2
+(`render.py` `_rt_half`); the session knows the size shown (`Plan::shownWidth`, the unrezed window; an odd side a pixel
+over twice the rezed one). XPU2's beauty goes through OptiX's UPSCALE2X with its guides (`RealtimeDenoiser` half engine,
+no halving); Rhea's pictures, which write no albedo or normal, through the same model without guides (`upscaleBare`,
+`XPU2_SESSION_RHEA_OPTIX_UPSCALE=0`: off); everything else published at the rendered size is enlarged bilinearly by the
+shared picture (`FadingShared::enlarge`), so the kit always gets the size shown.
+
+## 53. A moved item carries its light (2026-12-04)
+
+The store is in trace (world) space: an item moved by its transform found nothing learnt where it now was, and XPU2
+filled it in. `ObjectStore::moveObject`: with cells by object (on by default), each moved mesh's cells go by the change of
+its placement (`inverse(old objectToWorld) new`, the identity for a mesh first moved): a cell by its middle, its side by
+its axis turned (the inverse transpose), its size by the move's scale; the cells left are emptied (weight 0). Slopes and
+view-dependent sums are not carried. Once a plan, before the item's first picture (`rheaCarryMoves`).
+`XPU2_SESSION_RHEA_CARRY_MOVES=0`: off. SHaRC's card table is not carried: where the item now is, the carried cells come first.
+
+## 54. A neural radiance cache (2026-12-05)
+
+The plan's 2c, first form. `rhea/nrc`: tiny-cuda-nn (BSD-3, NVlabs) behind a plain C interface (`rhea_nrc.h`), built with
+Visual C++ 2022 and nvcc for the card it runs on (`build_nrc.ps1`; runtime compilation off, so no NVRTC to ship; the C++
+and CUDA runtimes linked in): `rhea_nrc.dll`, 31 MB, beside `moonray_xpu2.exe`. The network: NRC's (Mueller et al.
+2021), smaller: a 16-level hash grid (2^19 entries a level) for the position, one-blob for the two directions and the
+roughness, the albedos as they are, a fully fused MLP 64 wide and 4 deep, Adam under an EMA of its weights, on
+luminance-relative L2. `nrc_selftest` (MinGW, LoadLibrary, as the session): a highlight that moves with the view over a
+position-varying colour, unseen error 1.02 -> 0.21 in 2000 steps of 16384 (about 3 ms a step).
+
+Inputs (14, each in [0, 1]): the position in the scene's bounds (read once, padded 5%), the direction back to the viewer
+and the shading normal (spherical), the roughness (least of the glossy lobes'), diffuse and specular albedo from the
+lobes (`async::nrcInputs`, shared by XPU2's path tracer and Rhea's lookups). Training samples: every path vertex a
+spatial hash keeps (the first hit too), the light leaving it towards the viewer (as SHaRC's), on both lanes
+(`rhea_nrc_samples.h`); the share kept steered so a frame makes about 2^17 a lane (`_NRC_SAMPLES`). XPU2's frames at rest
+and Rhea's learning frames feed `rhea::NrcClient` (`rhea_nrc_client.h`), which trains on a thread of its own, at most 8
+steps of 16384 a frame, the newest samples replacing those not yet trained on.
+
+Asked by Rhea's phase one for the hits the store has nothing for (`ObjectWarp::nrcInfer`): each such hit shaded on the
+processor as XPU2 shades it for its inputs, all asked in one batch before the fills; its answer trusted as a cell's would
+be, in place of the colour filled from around it. Not before 64 steps. Glossy hits the store does know are asked too,
+what the plan aimed at: their light changes with the view, and the store's cells, learnt from other views, do not follow
+it. A material is glossy where its least glossy roughness is below 0.5 (_NRC_ROUGHNESS) and its specular colour is not
+black, found by its first hit and remembered (forgotten with the store), so matte surfaces are never shaded for it; the
+network's answer there replaces the store's. _NRC_GLOSSY=0: off. Kit: Preferences, Rhea neural cache (off; restarts XPU2).
+`XPU2_SESSION_RHEA_NRC=1`. Not yet seen in Modo.
+
+## 55. A release holds the drag's picture (2026-12-05)
+
+The user, with the neural cache on: "when drag stops, let's remove the moment when the raw radiance cache settles after
+drag is released. the view should [move] as smooth[ly] as the drag image, but the raw radiance cache could be hidden or
+stored away". Between the release and XPU2's first whole pass the session showed Rhea's own warp: phase one's stream,
+stopped part way by the release, finished on screen (section 29's "finish its phase one"), and Rhea's picture
+(`Realtime::progressive`, the radiance cache as it is, not the drag's picture with the network's answers, OptiX's
+upscale or denoising) until XPU2's crossfaded in from it. Now (`rheaHold`, `XPU2_SESSION_RHEA_HOLD=0` for the old way):
+the stream is not finished at a release and nothing of Rhea's is published until XPU2's first whole pass; then XPU2's
+picture crossfades in over the one on screen (`FadingShared::fadeFromScreen`, `XPU2_SESSION_RHEA_WHOLE_FADE`, 0.3 s),
+also where the frame ends before a whole pass was pictured. The store learns as before.

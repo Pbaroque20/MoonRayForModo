@@ -32,6 +32,8 @@
 #include "virtual_surface.h"
 #include "async_cpu.h"
 #include "rhea_store_core.h"
+#include "rhea_points.h"  // SHaRC-style learning from XPU2's path vertices (addPoints)
+#include "rhea_nrc_samples.h"  // the neural radiance cache's inputs (nrcInfer)
 #include "posterized.h"
 
 // The vector look's posterized textures (Options::poster), compiled out: nothing of them runs, no bake, no lookups
@@ -420,6 +422,15 @@ public:
         const double q[3] = {p.x / size, p.y / size, p.z / size};
         for (int i = 0; i < 3; ++i) d[i] = q[i] - (std::floor(q[i]) + 0.5);
     }
+    // One pixel's (or one path vertex's) contribution to the cells about it: its place, its finest size, the sides its
+    // normal faces, its object, its sums as a cell's (Table::Entry::v; v[VW] unused) and its weight.
+    struct Add {
+        surface::V3 p;
+        int level;
+        std::uint8_t bins[2];
+        std::uint32_t obj;
+        float v[xpu2::interactive::rheastore::NV], weight;
+    };
     void add(const View& view, unsigned w, unsigned h, const std::vector<float>& rgba, const std::vector<std::uint32_t>& counts,
              const std::vector<float>& depth, const std::vector<float>& depthFar, const Outputs* outputs = nullptr) {
         const Outputs outs = outputs ? *outputs : Outputs{};
@@ -438,13 +449,6 @@ public:
         const std::vector<PixelExtra>* extra = outs.extra && outs.extra->size() == n ? outs.extra : nullptr;
         // Every pixel at a large picture would cost more than it adds: a stride keeps it under a third of a million.
         const unsigned stride = unsigned(std::max(1.0, std::floor(std::sqrt(double(n) / 330000.0))));
-        struct Add {
-            surface::V3 p;
-            int level;
-            std::uint8_t bins[2];
-            std::uint32_t obj;
-            float v[NV], weight;  // as a cell's sums (Table::Entry::v), v[VW] unused
-        };
         const unsigned rows = (h + stride - 1) / stride;
         std::vector<std::vector<Add>> perRow(rows);
         std::vector<std::vector<std::array<float, 6>>> skyRow(rows);
@@ -517,6 +521,25 @@ public:
                 perRow[r].push_back(e);
             }
         });
+        added += mergeAdds(perRow, diffuse, parts);
+        bool skyAdded = false;
+        for (auto& row : skyRow)
+            for (const auto& s : row) {
+                const int k = skyCell(D3{s[0], s[1], s[2]});
+                if (k < 0) continue;
+                float* m = &sky[size_t(k) * 4];
+                m[0] += s[3], m[1] += s[4], m[2] += s[5], m[3] += 1.0f;
+                skyAdded = true;
+            }
+        if (skyAdded) fillSky();
+        addSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    }
+
+    // Entries into the table (add's and addPoints'): at each of op.levels sizes from the entry's own (op.sparse: from the
+    // coarsest, a finer cell made only where the coarser does not foresee it), the view-dependent sums beside a cell where
+    // diffuse, the albedo alone in cells half as wide where albedoParts. The entries merged.
+    size_t mergeAdds(const std::vector<std::vector<Add>>& perRow, bool diffuse, bool parts) {
+        size_t count = 0;
         for (auto& row : perRow)
             for (const Add& e : row) {
                 for (int b = 0; b < 2; ++b) {
@@ -588,20 +611,108 @@ public:
                             t.v[9] += e.weight;
                         }
                 }
-                ++added;
+                ++count;
             }
-        bool skyAdded = false;
-        for (auto& row : skyRow)
-            for (const auto& s : row) {
-                const int k = skyCell(D3{s[0], s[1], s[2]});
-                if (k < 0) continue;
-                float* m = &sky[size_t(k) * 4];
-                m[0] += s[3], m[1] += s[4], m[2] += s[5], m[3] += 1.0f;
-                skyAdded = true;
-            }
-        if (skyAdded) fillSky();
-        addSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        return count;
     }
+
+    // SHaRC-style learning (DESIGN.md 49; XPU2_SESSION_RHEA_SHARC): XPU2's path vertices past the first hit (rhea_points.h,
+    // each the light leaving it toward the vertex before, its place, normal and object) into the cells a camera at view
+    // would look them up in: the footprint of a pixel at the point's depth (its distance where it lies behind the camera),
+    // stretched where the camera sees the surface edge on, its sides the normal turned toward the camera. Each counts
+    // weight (less than a pixel of the picture: one sample of light leaving one way, where a pixel holds the picture's
+    // samples toward the camera). The surfaces the camera has not faced (behind it, around corners) are learned so.
+    size_t addPoints(const View& view, const xpu2::interactive::rheapoints::Point* points, size_t n, float weight) {
+        const auto began = std::chrono::steady_clock::now();
+        if (!points || n == 0 || !(weight > 0)) return 0;
+        generation = freshGeneration();
+        if (cells() > op.maxCells) clear();
+        const double angle = pixelAngle(view);
+        if (!(angle > 0)) return 0;
+        std::vector<std::vector<Add>> perRow(1);
+        perRow[0].reserve(n);
+        for (size_t i = 0; i < n; ++i) {
+            const auto& q = points[i];
+            if (!(std::isfinite(q.p[0]) && std::isfinite(q.p[1]) && std::isfinite(q.p[2]) && std::isfinite(q.L[0]) && std::isfinite(q.L[1]) &&
+                  std::isfinite(q.L[2])))
+                continue;
+            Add e;
+            e.p = {q.p[0], q.p[1], q.p[2]};
+            const D3 c = view.camera(e.p);
+            double depth = view.depthOf(c);
+            if (!(depth > 0)) depth = std::sqrt(c.x * c.x + c.y * c.y + c.z * c.z);
+            if (!(depth > 0) || !std::isfinite(depth)) continue;
+            const D3 nn = view.toward(D3{q.n[0], q.n[1], q.n[2]}, e.p);
+            if (!(nn.x != 0 || nn.y != 0 || nn.z != 0)) continue;
+            // stretch's one over the cosine, the cosine measured in camera space by the view (a trace-space normal against a
+            // camera-space ray would not be one).
+            const double along = 1.0 / std::max(view.facing(nn, e.p), 1.0 / std::max(1.0, op.grazing));
+            e.level = levelOf(footprint(view, angle, depth) * along * op.scale);
+            binsOf(nn, e.bins);
+            for (int k = 0; k < NV; ++k) e.v[k] = 0;
+            for (int k = 0; k < 3; ++k) e.v[k] = std::max(0.0f, q.L[k]);
+            e.obj = op.byObject ? q.obj : 0u;
+            e.weight = weight;
+            perRow[0].push_back(e);
+        }
+        const size_t merged = mergeAdds(perRow, false, false);
+        pointsAdded += merged;
+        addSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        return merged;
+    }
+    size_t pointsAdded = 0;  // path vertices taken in since the store was made (addPoints)
+
+    // An item moved by its transform (DESIGN.md 53): the cells of its object (op.byObject; obj, the mesh's index plus
+    // one) carried to where its surfaces now are, so that the light learnt on it shows on it at once, where it started
+    // with nothing there. m: the move in trace space, row vectors (p' = p m[0..2] + m[3]). A cell goes by its middle,
+    // its side by its axis turned, its size by the move's scale; the cells it leaves are emptied (weight 0, their keys
+    // kept: the table has no removal). Its slopes and view-dependent sums are not carried (bound to the axes and to the
+    // directions the light was seen from): its means alone. Returns the cells carried.
+    size_t moveObject(std::uint32_t obj, const double m[4][3]) {
+        if (!op.byObject || !obj) return 0;
+        const double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+                           m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+        if (!std::isfinite(det) || std::fabs(det) < 1e-12) return 0;
+        // A normal (row vector) goes through the inverse's transpose: n' = n cof(m) / det, cof the cofactors.
+        double cof[3][3];
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j) {
+                const int a = (i + 1) % 3, b = (i + 2) % 3, c = (j + 1) % 3, d = (j + 2) % 3;
+                cof[i][j] = (m[a][c] * m[b][d] - m[a][d] * m[b][c]) / det;
+            }
+        const int shift = int(std::lround(std::log2(std::cbrt(std::fabs(det)))));
+        size_t carried = 0;
+        for (Table* t : {&light, &fine}) {
+            std::vector<Table::Entry> taken;
+            for (size_t i = 0; i < t->slots.size(); ++i) {
+                Table::Entry& e = t->slots[i];
+                if (!e.full || e.obj != obj || !(e.v[VW] > 0)) continue;
+                taken.push_back(e);
+                for (int k = 0; k < NB; ++k) e.v[k] = 0;
+                if (!t->extras.empty()) t->extras[i] = Table::Extra{};
+                if (!t->grads.empty()) t->grads[i] = Table::Grad{};
+                t->touch(i);
+            }
+            for (const Table::Entry& e : taken) {
+                const double size = std::ldexp(1.0, e.level), c[3] = {(double(e.x) + 0.5) * size, (double(e.y) + 0.5) * size, (double(e.z) + 0.5) * size};
+                double p[3], n[3] = {0, 0, 0}, nn[3];
+                for (int j = 0; j < 3; ++j) p[j] = c[0] * m[0][j] + c[1] * m[1][j] + c[2] * m[2][j] + m[3][j];
+                if (e.bin == NoBin) continue;
+                n[e.bin / 2] = (e.bin & 1) ? -1.0 : 1.0;
+                for (int j = 0; j < 3; ++j) nn[j] = n[0] * cof[0][j] + n[1] * cof[1][j] + n[2] * cof[2][j];
+                std::uint8_t bins[2];
+                binsOf(D3{nn[0], nn[1], nn[2]}, bins);
+                if (!std::isfinite(p[0] + p[1] + p[2])) continue;
+                Table::Entry& to = t->slot(surface::V3{float(p[0]), float(p[1]), float(p[2])}, e.level + shift, bins[0], obj);
+                for (int k = 0; k < NB; ++k) to.v[k] += e.v[k];
+                ++carried;
+            }
+        }
+        if (carried) generation = freshGeneration();
+        movedCells += carried;
+        return carried;
+    }
+    size_t movedCells = 0;  // cells carried by item moves (moveObject)
 
     // The colour at a surface's point (trace space; n its normal facing the camera, dir the ray to it, foot a pixel's
     // width there): true where the store holds it (confidence: the share of the neighbouring cells it has, at the finest
@@ -1231,6 +1342,19 @@ public:
     // left to the CPU). Empty: the CPU's lookups.
     std::function<bool(const xpu2::interactive::rheastore::View&)> cardStore;
     size_t cardLooked = 0;  // the last view's hits whose colour the card looked up
+    // Rhea's neural radiance cache (rhea/nrc, DESIGN.md 54): asked, in one batch before the fills, for the light at the hits
+    // the store has nothing for (in: RHEA_NRC_INPUTS floats a hit, async::nrcInputs; out: three); false where it cannot
+    // answer yet. Empty: not asked. nrcShape: the scene's bounds the inputs are placed in.
+    std::function<bool(const float*, float*, unsigned)> nrcInfer;
+    xpu2::interactive::rheanrc::Sink nrcShape;
+    size_t nrcAnswered = 0;  // the last view's hits it gave light to
+    double nrcSeconds = 0;   // and its time (the hits' shading for their inputs, and the network)
+    // Glossy surfaces the store knows asked too (their view-dependent light; XPU2_SESSION_RHEA_NRC_GLOSSY=0: off): a
+    // material whose least glossy roughness is below nrcGlossyRoughness and whose specular colour is not black.
+    bool nrcGlossyOn = true;
+    float nrcGlossyRoughness = 0.5f;
+    size_t nrcGlossyAsked() const { return nrcGlossyAsked_; }  // the last view's glossy hits asked
+    void nrcForget() { std::lock_guard<std::mutex> lock(nrcMutex_); nrcGlossy_.clear(); }  // materials looked at again (a new scene)
     // The smoothing on the card (launch mode 6): nodes, light in and out, settings, passes; false where it does not take it.
     std::function<bool(const xpu2::interactive::rheastore::SmoothNode*, float*, const xpu2::interactive::rheastore::SmoothParams&, int)>
         cardSmooth;
@@ -1287,6 +1411,7 @@ public:
         // The card's copy of the store, where it answers this view's lookups (not the albedo composite's finer table).
         bool cardLooks = false;
         cardLooked = 0;
+        nrcAnswered = 0, nrcSeconds = 0, nrcGlossyAsked_ = 0;
         if (cardStore && cardTrace && !store.op.albedo && !store.empty()) {
             xpu2::interactive::rheastore::View sv;
             store.cardView(sv);
@@ -1364,6 +1489,38 @@ public:
                     for (int ch = 0; ch < 3; ++ch) o.dif[ch] = parts.diffuse[ch];
             }
             o.weight = o.known ? 1.0f : found ? float(0.25 * std::max(0.0f, o.conf) / (1.0 + std::max(0, up - op.trustUp))) : 0.0f;
+            // The neural cache asked (nrcAnswer, before the fills), its inputs from the hit's material shaded here as XPU2's
+            // path tracer shades it: where the store has nothing, and on glossy surfaces the store does know (the light
+            // there changes with the view, which the store's cells, seen from other views, do not follow; DESIGN.md 54).
+            // A material is found glossy or not by its first hit, then remembered: matte surfaces are never shaded for it.
+            const std::uint32_t material = backend.materialId(hit.geom);
+            int glossy = -1;  // -1 not known yet, 0 no, 1 yes
+            if (found && nrcInfer) {
+                std::lock_guard<std::mutex> lock(nrcMutex_);
+                const auto g = nrcGlossy_.find(material);
+                if (g != nrcGlossy_.end()) glossy = g->second;
+            }
+            if (nrcInfer && (!found || (nrcGlossyOn && glossy != 0))) {
+                const auto began = Clock::now();
+                xpu2::interactive::shade::State st{};
+                st.pathType = xpu2::interactive::shade::PathPrimary;
+                xpu2::interactive::shade::Bsdf bsdf;
+                xpu2::interactive::shade::reset(bsdf);
+                float presence = 1.0f;
+                if (backend.shade(hit, ray, st, bsdf, presence) == xpu2::interactive::tex::Ready && !bsdf.fatal) {
+                    float in[xpu2::interactive::rheanrc::Inputs];
+                    async::nrcInputs(nrcShape, st, bsdf, in);
+                    const bool shiny = in[7] < nrcGlossyRoughness && in[11] + in[12] + in[13] > 0.03f;
+                    std::lock_guard<std::mutex> lock(nrcMutex_);
+                    if (glossy < 0) nrcGlossy_[material] = shiny ? 1 : 0;
+                    if (!found || shiny) {
+                        nrcNodes_.push_back(&o);
+                        nrcIn_.insert(nrcIn_.end(), in, in + xpu2::interactive::rheanrc::Inputs);
+                        if (found) ++nrcGlossyAsked_;
+                    }
+                    nrcShade_ += since(began);
+                }
+            }
             if ((!found && firstLook) || (op.draft && !o.known)) {
                 surface::Lambert l{};
                 backend.material(hit, ray, l);
@@ -1581,6 +1738,7 @@ public:
             } else
                 shadeRows(rows_);
             const auto t = Clock::now();
+            nrcAnswer();
             fillNodes(g, op.fillDepth, op.objectEdges);
             fillSeconds += since(t);
         };
@@ -1882,6 +2040,7 @@ public:
                     if (!setAt(i, j)) asked.emplace_back(i, j);
             traceAsked(asked);
             const auto t = Clock::now();
+            nrcAnswer();
             fillNodes(fine, op.fillDepth, op.objectEdges);
             fillSeconds += since(t);
             if (op.draft || op.vector) lightFills(fine);  // (the vector look's light of the view: draftLight_)
@@ -2063,6 +2222,34 @@ private:
         // bake missed (the user, 2026-12-03, a Hyundai scene: "applied on the radiance cache itself").
         float pa[3] = {0, 0, 0};
     };
+    // The hits queued for the neural cache (shade), answered in one batch (nrcAnswer): their colour the network's, trusted
+    // as a store's cell would be, not filled from around them.
+    std::mutex nrcMutex_;
+    std::vector<Node*> nrcNodes_;
+    std::unordered_map<std::uint32_t, int> nrcGlossy_;  // a material glossy (1) or not (0), by its first hit
+    size_t nrcGlossyAsked_ = 0;
+    std::vector<float> nrcIn_, nrcOut_;
+    double nrcShade_ = 0;
+    void nrcAnswer() {
+        const size_t n = nrcNodes_.size();
+        if (!n) return;
+        const auto began = std::chrono::steady_clock::now();
+        nrcOut_.assign(n * 3, 0.0f);
+        if (nrcInfer && nrcInfer(nrcIn_.data(), nrcOut_.data(), unsigned(n))) {
+            for (size_t i = 0; i < n; ++i) {
+                Node& o = *nrcNodes_[i];
+                bool finite = true;
+                for (int ch = 0; ch < 3; ++ch) finite = finite && std::isfinite(nrcOut_[i * 3 + ch]);
+                if (!finite) continue;
+                for (int ch = 0; ch < 3; ++ch) o.rgb[ch] = o.raw[ch] = std::max(0.0f, nrcOut_[i * 3 + ch]);
+                o.known = true, o.weight = 1.0f, o.conf = 0.5f, o.fill = false;
+                ++nrcAnswered;
+            }
+        }
+        nrcSeconds += nrcShade_ + std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        nrcShade_ = 0;
+        nrcNodes_.clear(), nrcIn_.clear();
+    }
     struct Pixel {
         float rgb[3] = {0, 0, 0};
         float conf = 0, depth = 0;

@@ -1111,6 +1111,8 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
               *(['  ["frame"] = %d,' % max(0, int(round(float(scene['frame']))))] if scene.get('frame') is not None else []),
               '  ["texture_cache_size"] = %d,'%max(64,min(131072,int(scene.get('asset_settings',{}).get('texture_cache_mb',4000)))),
               '  ["image_width"] = %d,' % int(width), '  ["image_height"] = %d,' % int(height),
+              # XPU2 RT resolution, Half (render.py _rt_half): rendered at half the size each way, XPU2 making it full size.
+              *(['  ["res"] = 2,'] if scene.get('_rt_half') else []),
               *overscan_lines(scene, width, height, output_file),
               '  ["pixel_samples"] = %d,' % int(samples),
               '  ["enable_motion_blur"] = %s,' % ('true' if scene.get('motion_steps') else 'false'),

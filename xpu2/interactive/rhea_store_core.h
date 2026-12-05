@@ -91,6 +91,34 @@ struct View {
     double fp[3] = {0, 0, 0};       // the perspective camera's focal point (camera space)
     int parts = 0;                  // the specular parts wanted (ObjectWarp::Options::specular)
     int pad = 0;
+    // SHaRC's table on the card (SharcCell, below; rhea/DESIGN.md 50): read where the store has nothing at a hit. None: not.
+    const struct SharcCell* sharc = nullptr;
+    unsigned long long sharcMask = 0;
+};
+
+// SHaRC-style learning on the card (rhea/DESIGN.md 50; XPU2_SESSION_RHEA_SHARC=2): XPU2's path vertices past the first
+// (rhea_points.h) added by the path tracer itself into a table of fixed size on the card, by atomics, while it renders:
+// no record leaves the card, the store on the CPU never sees them. A cell is the store's cell (ObjectStore's sizes, sides
+// and objects, so the two agree on what a cell is) by its 64-bit key (hashOf, never 0: 0 is an empty slot), its light's
+// sums and its weight. Lookups (lookupHit) read it where the store has nothing.
+struct SharcCell {
+    unsigned long long key;
+    float sum[3];
+    float weight;
+};
+// What an insertion needs: the table, the camera whose cells it fills (the frame's: rhea::View's, as the store's lookups
+// size them) and the store's options.
+struct SharcInsert {
+    SharcCell* cells;
+    unsigned long long mask;
+    double toCamera[4][4];
+    double fp[3];
+    double angle, scale, grazing;
+    int kind, byObject, levels;
+    // Step 3 (rhea/DESIGN.md 51; XPU2_SESSION_RHEA_SHARC_TERMINATE): a path ends at a vertex past the first whose cell holds
+    // at least this weight, its light the cell's (sharcLookupPoint). 0: never. Only Rhea's drag-time frames (never shown,
+    // learned from) ask for it; XPU2's frame at rest never does, and stays unbiased.
+    float terminateWeight;
 };
 
 // A ray's lookup: found, the colour, the confidence and the sizes up it came from, the hit's depth and lifted depth's
@@ -203,6 +231,188 @@ RHEA_HD inline bool means(const View& s, const double p[3], const unsigned char 
     return true;
 }
 
+// A point's depth and its normal turned toward the camera (rhea::View::depthOf, toward) by a camera's matrix; facing:
+// |cos| between the normal and the ray to the point, in camera space (rhea::View::facing; 1 where it has no normal).
+RHEA_HD inline double cameraFacing(const double toCamera[4][4], int kind, const double fp[3], const float point[3], const float normal[3], double n[3],
+                                   double c3[3], double& facing) {
+    facing = 1.0;
+    const double pw[4] = {point[0], point[1], point[2], 1.0};
+    double c[4];
+    for (int j = 0; j < 4; ++j) c[j] = pw[0] * toCamera[0][j] + pw[1] * toCamera[1][j] + pw[2] * toCamera[2][j] + pw[3] * toCamera[3][j];
+    const double cx = c[0] / c[3], cy = c[1] / c[3], cz = c[2] / c[3];
+    c3[0] = cx, c3[1] = cy, c3[2] = cz;
+    const double l = sqrt(double(normal[0]) * normal[0] + double(normal[1]) * normal[1] + double(normal[2]) * normal[2]);
+    n[0] = n[1] = n[2] = 0;
+    if (l > 0) {
+        n[0] = normal[0] / l, n[1] = normal[1] / l, n[2] = normal[2] / l;
+        const double nc[3] = {n[0] * toCamera[0][0] + n[1] * toCamera[1][0] + n[2] * toCamera[2][0],
+                              n[0] * toCamera[0][1] + n[1] * toCamera[1][1] + n[2] * toCamera[2][1],
+                              n[0] * toCamera[0][2] + n[1] * toCamera[1][2] + n[2] * toCamera[2][2]};
+        double v[3] = {0, 0, -1};
+        if (kind != 1) {
+            const bool persp = kind == 0;
+            v[0] = cx - (persp ? fp[0] : 0.0), v[1] = cy - (persp ? fp[1] : 0.0), v[2] = cz - (persp ? fp[2] : 0.0);
+        }
+        const double dot = nc[0] * v[0] + nc[1] * v[1] + nc[2] * v[2];
+        if (dot > 0) n[0] = -n[0], n[1] = -n[1], n[2] = -n[2];
+        const double nl = sqrt(nc[0] * nc[0] + nc[1] * nc[1] + nc[2] * nc[2]), vl = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        if (nl > 0 && vl > 0) facing = (dot < 0 ? -dot : dot) / (nl * vl);
+    }
+    return kind == 2 ? sqrt(cx * cx + cy * cy + cz * cz) : -cz;
+}
+
+RHEA_HD inline void sharcAddFloat(float* at, float v) {
+#if defined(__CUDA_ARCH__)
+    atomicAdd(at, v);
+#else
+    unsigned* word = reinterpret_cast<unsigned*>(at);
+    unsigned old = __atomic_load_n(word, __ATOMIC_RELAXED);
+    for (;;) {
+        float f;
+        __builtin_memcpy(&f, &old, 4);
+        f += v;
+        unsigned next;
+        __builtin_memcpy(&next, &f, 4);
+        if (__atomic_compare_exchange_n(word, &old, next, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return;
+    }
+#endif
+}
+
+// The cell of key's slot, claimed if empty; null where 16 probes find neither it nor room (the table full there).
+RHEA_HD inline SharcCell* sharcClaim(SharcCell* cells, unsigned long long mask, unsigned long long key) {
+    unsigned long long i = key & mask;
+    for (int probe = 0; probe < 16; ++probe, i = (i + 1) & mask) {
+#if defined(__CUDA_ARCH__)
+        const unsigned long long old = atomicCAS(&cells[i].key, 0ull, key);
+#else
+        unsigned long long old = 0ull;
+        __atomic_compare_exchange_n(&cells[i].key, &old, key, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+#endif
+        if (old == 0ull || old == key) return &cells[i];
+    }
+    return nullptr;
+}
+
+RHEA_HD inline const SharcCell* sharcFind(const SharcCell* cells, unsigned long long mask, unsigned long long key) {
+    unsigned long long i = key & mask;
+    for (int probe = 0; probe < 16; ++probe, i = (i + 1) & mask) {
+        const unsigned long long k = cells[i].key;
+        if (k == key) return &cells[i];
+        if (k == 0ull) return nullptr;
+    }
+    return nullptr;
+}
+
+RHEA_HD inline unsigned long long sharcKey(long long x, long long y, long long z, int level, int bin, unsigned obj) {
+    const unsigned long long h = hashOf(x, y, z, level, bin, obj);
+    return h ? h : 1ull;
+}
+
+// A path vertex into the table: at the store's size for a pixel at its depth from the insertion's camera (its distance
+// where it lies behind it) and the levels above, on each side its normal faces (ObjectStore::addPoints's cells), each
+// cell's light and weight added atomically.
+RHEA_HD inline void sharcInsert(const SharcInsert& t, const float point[3], const float normal[3], const float L[3], unsigned obj) {
+    if (!t.cells) return;
+    double n[3], c[3], facing;
+    double depth = cameraFacing(t.toCamera, t.kind, t.fp, point, normal, n, c, facing);
+    if (!(depth > 0)) depth = sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+    if (!(depth > 0) || !(n[0] != 0 || n[1] != 0 || n[2] != 0)) return;
+    if (!(L[0] >= 0 && L[1] >= 0 && L[2] >= 0 && L[0] < 3.0e38f && L[1] < 3.0e38f && L[2] < 3.0e38f)) return;
+    const double foot = t.kind == 1 ? t.angle : t.angle * depth;
+    // ObjectStore::stretch: one over the cosine, at most grazing.
+    const double most = t.grazing > 1.0 ? t.grazing : 1.0;
+    const double along = 1.0 / (facing > 1.0 / most ? facing : 1.0 / most);
+    const int first = levelOf(foot * along * t.scale);
+    unsigned char bins[2];
+    binsOf(n, bins);
+    const unsigned o = t.byObject ? obj : 0u;
+    for (int b = 0; b < 2; ++b) {
+        if (bins[b] == NoBin) continue;
+        for (int k = 0; k < t.levels; ++k) {
+            const int level = first + k;
+            const double size = ldexp(1.0, level);
+            const long long x = (long long)floor(point[0] / size), y = (long long)floor(point[1] / size), z = (long long)floor(point[2] / size);
+            SharcCell* cell = sharcClaim(t.cells, t.mask, sharcKey(x, y, z, level, bins[b], o));
+            if (!cell) continue;
+            sharcAddFloat(&cell->sum[0], L[0]);
+            sharcAddFloat(&cell->sum[1], L[1]);
+            sharcAddFloat(&cell->sum[2], L[2]);
+            sharcAddFloat(&cell->weight, 1.0f);
+        }
+    }
+}
+
+// Step 3 (rhea/DESIGN.md 51): the light a path vertex would end on: the cell it would go into (sharcInsert's size for the
+// insertion's camera, its sides), climbing to the coarser sizes it also went into, the first with at least minWeight of
+// weight. False: none so full (the path goes on).
+RHEA_HD inline bool sharcLookupPoint(const SharcInsert& t, const float point[3], const float normal[3], unsigned obj, float minWeight, float L[3]) {
+    if (!t.cells || !(minWeight > 0)) return false;
+    double n[3], c[3], facing;
+    double depth = cameraFacing(t.toCamera, t.kind, t.fp, point, normal, n, c, facing);
+    if (!(depth > 0)) depth = sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+    if (!(depth > 0) || !(n[0] != 0 || n[1] != 0 || n[2] != 0)) return false;
+    const double foot = t.kind == 1 ? t.angle : t.angle * depth;
+    const double most = t.grazing > 1.0 ? t.grazing : 1.0;
+    const double along = 1.0 / (facing > 1.0 / most ? facing : 1.0 / most);
+    const int first = levelOf(foot * along * t.scale);
+    unsigned char bins[2];
+    binsOf(n, bins);
+    const unsigned o = t.byObject ? obj : 0u;
+    for (int k = 0; k < t.levels; ++k) {
+        const int level = first + k;
+        const double size = ldexp(1.0, level);
+        const long long x = (long long)floor(point[0] / size), y = (long long)floor(point[1] / size), z = (long long)floor(point[2] / size);
+        for (int b = 0; b < 2; ++b) {
+            if (bins[b] == NoBin) continue;
+            const SharcCell* e = sharcFind(t.cells, t.mask, sharcKey(x, y, z, level, bins[b], o));
+            if (!e || !(e->weight >= minWeight)) continue;
+            for (int q = 0; q < 3; ++q) L[q] = e->sum[q] / e->weight;
+            return true;
+        }
+    }
+    return false;
+}
+
+// The table's light at p (means' way: trilinear between the cells about it at the first size that has any, the coarser
+// filling what the finer leave), where the store had nothing: found, its colour and its confidence (the share of the
+// corners found at the first size with any).
+RHEA_HD inline bool sharcMeans(const View& s, const double p[3], const unsigned char bins[2], unsigned obj, int first, int levels, float rgb[3],
+                               float& confidence, int& up) {
+    if (!s.sharc) return false;
+    double acc[3] = {0, 0, 0}, have = 0;
+    confidence = 0, up = 0;
+    for (int k = 0; k < levels; ++k) {
+        const int level = first + k;
+        const double size = ldexp(1.0, level);
+        const double fx = p[0] / size - 0.5, fy = p[1] / size - 0.5, fz = p[2] / size - 0.5;
+        const long long x0 = (long long)floor(fx), y0 = (long long)floor(fy), z0 = (long long)floor(fz);
+        const double tx = fx - x0, ty = fy - y0, tz = fz - z0;
+        double col[3] = {0, 0, 0}, wsum = 0;
+        for (int corner = 0; corner < 8; ++corner) {
+            const int dx = corner & 1, dy = corner >> 1 & 1, dz = corner >> 2 & 1;
+            const SharcCell* e = sharcFind(s.sharc, s.sharcMask, sharcKey(x0 + dx, y0 + dy, z0 + dz, level, bins[0], obj));
+            if (!e && bins[1] != NoBin) e = sharcFind(s.sharc, s.sharcMask, sharcKey(x0 + dx, y0 + dy, z0 + dz, level, bins[1], obj));
+            if (!e || !(e->weight > 0)) continue;
+            const double tri = (dx ? tx : 1 - tx) * (dy ? ty : 1 - ty) * (dz ? tz : 1 - tz);
+            if (tri <= 0) continue;
+            for (int q = 0; q < 3; ++q) col[q] += tri * e->sum[q] / e->weight;
+            wsum += tri;
+        }
+        if (wsum <= 0) continue;
+        const double take = (1.0 - have) * (wsum / 0.5 < 1.0 ? wsum / 0.5 : 1.0);
+        for (int q = 0; q < 3; ++q) acc[q] += take * col[q] / wsum;
+        if (have == 0) {
+            confidence = float(wsum < 1.0 ? wsum : 1.0);
+            up = k;
+        }
+        have += take;
+        if (have > 0.999) break;
+    }
+    if (have <= 0) return false;
+    for (int q = 0; q < 3; ++q) rgb[q] = float(acc[q] / have);
+    return true;
+}
+
 // A ray's lookup at its first hit (ObjectWarp's shade with ObjectStore::lookup): the hit's normal turned toward the
 // camera (rhea::View::toward), its footprint from its depth, its cells at its own size and up. hitGeom: the hit's
 // geometry (~0u: none, nothing found).
@@ -239,7 +449,15 @@ RHEA_HD inline void lookupHit(const View& s, const float dir[3], const float poi
     double m[NV];
     const double p[3] = {point[0], point[1], point[2]};
     const unsigned obj = s.byObject ? hitGeom + 1 : 0u;
-    if (!means(s, p, bins, obj, first, levels, m, out.conf, out.up, s.parts && s.extras ? NV : NB)) return;
+    if (!means(s, p, bins, obj, first, levels, m, out.conf, out.up, s.parts && s.extras ? NV : NB)) {
+        // Where the store has nothing: SHaRC's table on the card (its light alone; no albedo or parts). Its light is
+        // also the diffuse part, which the vector look's gradients shade with (zero, a cell found there drew black).
+        if (sharcMeans(s, p, bins, obj, first, levels, out.rgb, out.conf, out.up)) {
+            out.found = 1;
+            for (int ch = 0; ch < 3; ++ch) out.diffuse[ch] = out.rgb[ch];
+        }
+        return;
+    }
     out.found = 1;
     for (int ch = 0; ch < 3; ++ch) out.rgb[ch] = float(m[ch] > 0 ? m[ch] : 0.0), out.albedo[ch] = float(m[3 + ch] > 0 ? m[3 + ch] : 0.0);
     if (s.parts && s.extras) {

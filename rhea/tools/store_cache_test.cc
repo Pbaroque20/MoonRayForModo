@@ -6,6 +6,7 @@
 // non-zero on a failed check.
 #include "object_warp.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -72,6 +73,101 @@ struct StoreTest {
         check("dense loaded", d.load(g));
         std::fclose(g);
         check("dense has no slopes", d.light.grads.empty() && d.light.used == 1);
+
+        // SHaRC-style learning (ObjectStore::addPoints, DESIGN.md 49): a path vertex the picture never showed is found by
+        // a lookup where it lies, its light as recorded. A pinhole camera at the origin looking down -z, 64 x 64 pixels.
+        surface::Camera cam{};
+        cam.type = surface::CameraPerspective;
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j) cam.cameraToRender.m[i][j] = cam.camera2Render.m[i][j] = cam.render2World.m[i][j] = float(i == j);
+        const float raster[4][4] = {{1.0f / 32, 0, 0, 0}, {0, -1.0f / 32, 0, 0}, {0, 0, 1, 0}, {-1, 1, 0, 1}};
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j) cam.rasterToCamera.m[i][j] = raster[i][j];
+        View view;
+        check("points: the test camera", view.init(cam, 64, 64));
+        ObjectStore s;
+        xpu2::interactive::rheapoints::Point pts[2] = {};
+        const float L[3] = {0.5f, 0.25f, 0.125f};
+        pts[0].p[0] = 0.3f, pts[0].p[1] = -0.2f, pts[0].p[2] = -5.0f;
+        pts[0].n[2] = 1.0f;
+        for (int k = 0; k < 3; ++k) pts[0].L[k] = L[k];
+        pts[0].obj = 4;
+        pts[1] = pts[0];
+        pts[1].L[1] = std::nanf("");  // not finite: left out
+        check("points: one taken, the broken one left out", s.addPoints(view, pts, 2, 1.0f) == 1 && s.pointsAdded == 1);
+        float rgb[3] = {0, 0, 0}, confidence = 0;
+        const surface::V3 at{pts[0].p[0], pts[0].p[1], pts[0].p[2]};
+        const double foot = ObjectStore::footprint(view, ObjectStore::pixelAngle(view), 5.0);
+        const bool found = s.lookup(at, D3{0, 0, 1}, D3{0.3, -0.2, -5.0}, foot, rgb, confidence);
+        bool close = found;
+        for (int k = 0; k < 3; ++k) close = close && std::fabs(rgb[k] - L[k]) <= 1e-3f * (L[k] + 1e-3f);
+        check("points: found where it lies, its light as recorded", close);
+        // Behind the camera (no depth): sized by its distance, still taken.
+        pts[0].p[2] = 5.0f;
+        check("points: one behind the camera taken too", s.addPoints(view, pts, 1, 1.0f) == 1);
+
+        // An item moved (ObjectStore::moveObject, DESIGN.md 53): its object's light found where it now is, not where it was.
+        {
+            ObjectStore mv;
+            mv.op.byObject = true;
+            pts[0].p[2] = -5.0f;
+            check("move: its light learnt", mv.addPoints(view, pts, 1, 1.0f) == 1);
+            float got[3] = {0, 0, 0}, conf = 0;
+            check("move: found before, where it was", mv.lookup(at, D3{0, 0, 1}, D3{0.3, -0.2, -5.0}, foot, got, conf, nullptr, -1, 4));
+            // Turned a quarter about y (its normal +z to +x) and moved 2 along x.
+            const double m[4][3] = {{0, 0, -1}, {0, 1, 0}, {1, 0, 0}, {2, 0, 0}};
+            check("move: cells carried", mv.moveObject(4, m) >= 1 && mv.movedCells >= 1);
+            const surface::V3 now{float(-5.0 + 2.0), -0.2f, -0.3f};  // (0.3, -0.2, -5) m: (-5 + 2, -0.2, -0.3)
+            bool there = mv.lookup(now, D3{1, 0, 0}, D3{-3.0, -0.2, -0.3}, foot, got, conf, nullptr, -1, 4);
+            for (int k = 0; k < 3; ++k) there = there && std::fabs(got[k] - L[k]) <= 1e-3f * (L[k] + 1e-3f);
+            check("move: found where it now is, facing where it now faces, its light as learnt", there);
+            check("move: not where it was", !mv.lookup(at, D3{0, 0, 1}, D3{0.3, -0.2, -5.0}, foot, got, conf, nullptr, -1, 4));
+            check("move: another object's cells left alone", mv.moveObject(5, m) == 0);
+        }
+
+        // SHaRC's table on the card (rhea_store_core.h, DESIGN.md 50), its arithmetic run here: a vertex inserted for the
+        // test camera is found by a hit's lookup where the store has nothing (an empty table), its light as inserted.
+        using namespace xpu2::interactive;
+        std::vector<rheastore::SharcCell> cells(1024, rheastore::SharcCell{});
+        std::vector<rheastore::Entry> empty(16, rheastore::Entry{});
+        rheastore::SharcInsert ins{};
+        ins.cells = cells.data(), ins.mask = cells.size() - 1;
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j) ins.toCamera[i][j] = view.toCamera[i][j];
+        const D3 fp = view.focal();
+        ins.fp[0] = fp.x, ins.fp[1] = fp.y, ins.fp[2] = fp.z;
+        ins.angle = ObjectStore::pixelAngle(view), ins.scale = 2, ins.grazing = 8, ins.kind = 0, ins.byObject = 0, ins.levels = 4;
+        const float sp[3] = {0.3f, -0.2f, -5.0f}, sn[3] = {0, 0, 1};
+        rheastore::sharcInsert(ins, sp, sn, L, 4);
+        rheastore::sharcInsert(ins, sp, sn, L, 4);
+        size_t used = 0;
+        for (const auto& c : cells) used += c.key ? 1 : 0;
+        check("sharc: its cells made (four sizes)", used == 4);
+        rheastore::View sv;
+        sv.slots = empty.data(), sv.mask = empty.size() - 1;
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j) sv.toCamera[i][j] = view.toCamera[i][j];
+        sv.fp[0] = fp.x, sv.fp[1] = fp.y, sv.fp[2] = fp.z;
+        sv.angle = ins.angle, sv.scale = 2, sv.grazing = 8, sv.levels = 4, sv.lookupUp = 5;
+        sv.sharc = cells.data(), sv.sharcMask = cells.size() - 1;
+        const float sdir[3] = {0.3f, -0.2f, -5.0f};
+        rheastore::Look look;
+        rheastore::lookupHit(sv, sdir, sp, sn, 3u, look);
+        bool near = look.found != 0;
+        for (int k = 0; k < 3; ++k) near = near && std::fabs(look.rgb[k] - L[k]) <= 1e-3f * (L[k] + 1e-3f);
+        check("sharc: found by a hit's lookup where the store has nothing, its light as inserted", near);
+        bool diffuse = true;
+        for (int k = 0; k < 3; ++k) diffuse = diffuse && look.diffuse[k] == look.rgb[k];
+        check("sharc: its light the diffuse part too (the vector look's)", diffuse);
+        sv.sharc = nullptr;
+        rheastore::lookupHit(sv, sdir, sp, sn, 3u, look);
+        check("sharc: none without the table", look.found == 0);
+        // Step 3 (DESIGN.md 51): a path ends on a cell only as full as asked (two inserts: weight 2).
+        float ended[3] = {0, 0, 0};
+        bool endsAt2 = rheastore::sharcLookupPoint(ins, sp, sn, 4u, 2.0f, ended);
+        for (int k = 0; k < 3; ++k) endsAt2 = endsAt2 && std::fabs(ended[k] - L[k]) <= 1e-5f;
+        check("sharc: a path ends on a cell of the weight asked, its light", endsAt2);
+        check("sharc: not on one less full than asked", !rheastore::sharcLookupPoint(ins, sp, sn, 4u, 3.0f, ended));
         return failed;
     }
 };

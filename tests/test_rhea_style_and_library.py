@@ -2,7 +2,7 @@
 # Copyright 2026 Raphael Tobar
 """Two of the user's asks, 2026-12-03:
 - Rhea style (Preview Preferences): the vector gradient (default, outlines at full strength) or the radiance cache as it
-  is (outlines greying with distance), told to XPU2's session with the outlines in draft.txt ("on vector").
+  is (no outlines: they come with the vector gradient alone), told to XPU2's session in draft.txt ("on vector", "off vanilla").
 - The docked MoonShine graph editor shows its Node Library by default, at a width to read, not collapsed to nothing.
 Source checks; no Modo, no build."""
 import unittest

@@ -960,6 +960,12 @@ class Panel(Tools, QtWidgets.QWidget):
             # Where the camera looked through now stands, while a drag may be moving it.
             polled=self._camera_moved() if held and not self.changes.full else set()
             if polled:self.changes.items.update(polled)
+            # The camera this drag has moved (a viewport navigated through it), kept to the release: every step of the drag
+            # carries where it now stands, not only those whose poll found it moved further. A step told of something else
+            # (the camera item's own notice, a light) was built on the capture kept from the drag's start, its camera where
+            # the drag began, or read the camera item, which Modo moves only at the release: the picture snapped back to
+            # the drag's start for a step (the user, 2026-12-05).
+            carried=self._drag_carried(held,polled)
             if not (self.changes.full or self.changes.items or moved):
                 # Nothing new. Outlines drawn in haste during a drag are drawn again with care once it is over.
                 if not held and getattr(self,'_draft_hasty',False) and getattr(self,'_kept_capture',None) is not None:
@@ -997,9 +1003,9 @@ class Panel(Tools, QtWidgets.QWidget):
                 # stands where that viewport looks from (_camera_moved): Modo moves the camera item itself only once the
                 # mouse is let go, and read from Modo every step was drawn from where the drag began.
                 from .incremental import move_only
-                scene=move_only(modo.Scene(),self._kept_capture,[identity for identity in items if identity not in polled],
-                                camera_moved=bool(polled),camera_matrix=getattr(self,'_camera_place',None) if polled else None,
-                                loose=(self._geometry_cache or {}).get('_loose_items') or (),watched=next(iter(polled),None))
+                scene=move_only(modo.Scene(),self._kept_capture,[identity for identity in items if identity not in carried],
+                                camera_moved=bool(carried),camera_matrix=getattr(self,'_camera_place',None) if carried else None,
+                                loose=(self._geometry_cache or {}).get('_loose_items') or (),watched=next(iter(carried),None))
             # In the middle of a drag the outlines are drawn in fewer passes, so that more pictures of it are shown.
             # A change is shown first in a quick, small picture, and then, once that is up and nothing more has
             # changed, in a fine one.
@@ -2878,15 +2884,35 @@ class Panel(Tools, QtWidgets.QWidget):
         before=getattr(self,'_camera_seen',None)
         views=self._view_matrices()
         if before is None or before[0]!=identity:
-            # The drag's first step: the viewports that look through the camera now.
+            # The drag's first step: the viewports that look through the camera now, and where the camera item stands.
             self._camera_views=[index for index,seen in enumerate(views) if near(seen,matrix)]
+            self._camera_item=matrix
         else:
+            item=matrix
+            found=False
             for index in getattr(self,'_camera_views',()):
                 seen=views[index] if index<len(views) else None
-                if seen is not None and not near(seen,matrix):
-                    matrix=seen;break
+                if seen is not None and not near(seen,item):
+                    matrix=seen;found=True;break
+            # No viewport looking from elsewhere this time (one not read, or one showing the camera item's place for a
+            # moment): the camera item's place is where the drag began, Modo moving it only at the release, so where the
+            # camera was last seen stands; the item's own place only where the item itself has moved (a transform, the
+            # release). Taken as is, a step went out from where the drag began and the next came back (the user,
+            # 2026-12-05: "a harsh snap from the initial camera position").
+            if not found:
+                if near(item,getattr(self,'_camera_item',None)):matrix=before[1]
+                else:self._camera_item=item
         self._camera_seen=(identity,matrix);self._camera_place=matrix
         return {identity} if before is not None and before[0]==identity and not near(before[1],matrix) else set()
+
+    def _drag_carried(self,held,polled):
+        """The camera a held drag has moved so far (polled at a step of it, kept until the mouse is let go), for each of
+        its steps to carry where that camera now stands (_camera_place); none once the mouse is up."""
+        if not held:
+            self._drag_camera=set()
+            return set()
+        if polled:self._drag_camera=set(polled)
+        return set(polled) or set(getattr(self,'_drag_camera',()) or ())
 
     def _camera_watch(self):
         """While the mouse is up (Follow drags on): the camera rendered through, where it stands and the viewports that
@@ -2952,6 +2978,12 @@ class Panel(Tools, QtWidgets.QWidget):
             from . import drag_timing
             looked=drag_timing.now()
             polled=self._camera_moved() if held and (ipr or xdrag) and not full else set()
+            # The camera this drag has moved (a viewport navigated through it), kept to the release: every step of the drag
+            # carries where it now stands, not only those whose poll found it moved further. A step told of something else
+            # (the camera item's own notice, a light) was built on the capture kept from the drag's start, its camera where
+            # the drag began, or read the camera item, which Modo moves only at the release: the picture snapped back to
+            # the drag's start for a step (the user, 2026-12-05).
+            carried=self._drag_carried(held,polled)
             if held:drag_timing.add('look',drag_timing.now()-looked)
             items|=polled
             # A drag the preview was kept from following, said now that Modo has told what it moved (_drag_note).
@@ -3080,13 +3112,13 @@ class Panel(Tools, QtWidgets.QWidget):
             if held and (ipr or xdrag) and reuse in (True,'transforms') and getattr(self,'_kept_capture',None) is not None:
                 # Only where things stand made new in the scene sent last: the camera and meshes a drag moves.
                 from .incremental import move_only
-                others=[identity for identity in items if identity not in polled]
+                others=[identity for identity in items if identity not in carried]
                 fast=move_only(modo.Scene(),self._kept_capture,others,
-                               camera_moved=bool(polled),camera_matrix=getattr(self,'_camera_place',None) if polled else None,loose=(self._geometry_cache or {}).get('_loose_items') or (),
-                               watched=next(iter(polled),None))
+                               camera_moved=bool(carried),camera_matrix=getattr(self,'_camera_place',None) if carried else None,loose=(self._geometry_cache or {}).get('_loose_items') or (),
+                               watched=next(iter(carried),None))
                 # The viewport's camera alone moved, nothing else Modo told of: XPU2 RT's step is the camera's place alone
                 # (rdla.camera_delta), the scene not written again.
-                camera_alone=fast is not None and not others and bool(polled)
+                camera_alone=fast is not None and not others and bool(carried)
                 if fast is not None:moved.update(items);self._moves_only=getattr(self,'_moves_only',0)+1;self._drag_count('moves only')
                 else:
                     from .incremental import REFUSED

@@ -722,6 +722,9 @@ class Renderer(QtCore.QObject):
         snapshot.pop('_rhea_outputs',None)
         if snapshot['_xpu2'] and snapshot.get('_realtime') and not request['output'] and native.xpu2_rt_engine()=='rhea':
             snapshot['_rhea_outputs']=str(self.current_base.with_suffix('.rhea.exr'))
+        # XPU2 RT resolution, Half: realtime that XPU2 renders written at half its size (rdla: res 2), made full size by
+        # OptiX's upscaling model in the session; Render is full size.
+        snapshot['_rt_half']=bool(snapshot['_xpu2'] and snapshot.get('_realtime') and not request['output'] and native.xpu2_rt_resolution()=='half')
         snapshot['_crypto_categories']=native.supports_crypto_categories(request['runtime'])
         snapshot['_bump_step']=native.supports_bump_step(request['runtime'])
         snapshot['_pixel_filters']=native.supports_pixel_filters(request['runtime'])

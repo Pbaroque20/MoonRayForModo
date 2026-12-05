@@ -42,6 +42,7 @@
 #include "aov_display.h"
 #include "../../rhea/rhea_realtime.h"
 #include "../../rhea/rhea_cache.h"
+#include "../../rhea/nrc/rhea_nrc_client.h"
 #include <scene_rdl2/scene/rdl2/RenderOutput.h>
 #include <scene_rdl2/scene/rdl2/rdl2.h>
 #include <scene_rdl2/scene/rdl2/BinaryReader.h>
@@ -2171,9 +2172,34 @@ bool envOn(const char* name, bool otherwise) {
 // after it, and the kit takes a frame's DONE as its end (render.py _persistent_ready). XPU2_SESSION_SAY_PICTURE_HASH=1:
 // the frame's end says the last picture handed over and the session's own last one (hashes; equal when the screen ends
 // on the session's picture).
+// A half-size picture (w x h, three floats a pixel) made width x height, bilinearly (an odd side's last pixel clamped).
+static std::vector<float> enlargeTwice(const std::vector<float>& half, unsigned w, unsigned h, unsigned width, unsigned height) {
+    std::vector<float> out(size_t(width) * height * 3);
+    for (unsigned y = 0; y < height; ++y) {
+        const float fy = std::clamp((y + 0.5f) * 0.5f - 0.5f, 0.0f, float(h - 1));
+        const unsigned y0 = unsigned(fy), y1 = std::min(y0 + 1, h - 1);
+        const float ty = fy - float(y0);
+        for (unsigned x = 0; x < width; ++x) {
+            const float fx = std::clamp((x + 0.5f) * 0.5f - 0.5f, 0.0f, float(w - 1));
+            const unsigned x0 = unsigned(fx), x1 = std::min(x0 + 1, w - 1);
+            const float tx = fx - float(x0);
+            for (int c = 0; c < 3; ++c) {
+                auto at = [&](unsigned xx, unsigned yy) { return half[(size_t(yy) * w + xx) * 3 + c]; };
+                const float top = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * tx;
+                const float bottom = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * tx;
+                out[(size_t(y) * width + x) * 3 + c] = top + (bottom - top) * ty;
+            }
+        }
+    }
+    return out;
+}
+
 class FadingShared {
 public:
     ModoSharedImage image;
+    // Realtime at half its size (Plan::shownWidth): a picture of the size rendered (from) is published at the size shown
+    // (to), enlarged bilinearly; any other size (OptiX's pictures, already full size) as it is. All zero: off.
+    void enlarge(unsigned fromW, unsigned fromH, unsigned toW, unsigned toH) { e_ = {fromW, fromH, toW, toH}; }
     ~FadingShared() {
         stop = true;
         if (ticker.joinable()) ticker.join();
@@ -2181,6 +2207,18 @@ public:
     bool ready() { return image.ready(); }
     template <class Sample>
     bool publish(const std::string& generation, const std::string& key, unsigned width, unsigned height, Sample sample) {
+        if (e_.toW && width == e_.fromW && height == e_.fromH) {
+            std::vector<float> half(size_t(width) * height * 3);
+            for (size_t i = 0; i < size_t(width) * height; ++i) sample(i, &half[i * 3]);
+            const std::vector<float> big = enlargeTwice(half, width, height, e_.toW, e_.toH);
+            return publishNow(generation, key, e_.toW, e_.toH, [&](size_t i, float* px) {
+                px[0] = big[i * 3], px[1] = big[i * 3 + 1], px[2] = big[i * 3 + 2];
+            });
+        }
+        return publishNow(generation, key, width, height, sample);
+    }
+    template <class Sample>
+    bool publishNow(const std::string& generation, const std::string& key, unsigned width, unsigned height, Sample sample) {
         if (f.active && (key != f.key || width != f.w || height != f.h)) f.active = false;
         const double s = f.active ? weight() : 1.0;
         const bool ended = f.active && s >= 1.0;
@@ -2214,6 +2252,7 @@ public:
     // The fade begun from the picture on screen (the last handed over, of this key and size), over seconds. False:
     // nothing of that key and size on screen, or no fade (seconds 0).
     bool begin(const std::string& key, unsigned width, unsigned height, double seconds, std::mutex& lock) {
+        if (e_.toW && width == e_.fromW && height == e_.fromH) width = e_.toW, height = e_.toH;
         const size_t n = size_t(width) * height;
         if (!(seconds > 0) || lastKey != key || lastW != width || lastH != height || !image.picture() || image.pictureBytes() != n * 3 * sizeof(float))
             return false;
@@ -2227,6 +2266,9 @@ public:
         }
         return true;
     }
+    // The fade begun from the picture on screen as it is (its key and size, whatever made it): the drag's last picture
+    // held through a release until XPU2's picture crossfades in over it (rhea/DESIGN.md 55).
+    bool fadeFromScreen(double seconds, std::mutex& lock) { return begin(lastKey, lastW, lastH, seconds, lock); }
     // Ended where it is: the next picture published as it is (a camera move, a drag's step).
     void end() {
         if (f.active) said("ended by a camera move");
@@ -2306,6 +2348,9 @@ private:
     unsigned lastW = 0, lastH = 0;
     std::chrono::steady_clock::time_point lastAt;
     std::thread ticker;
+    struct {
+        unsigned fromW = 0, fromH = 0, toW = 0, toH = 0;
+    } e_;
     std::atomic<bool> stop{false};
     bool running = false;  // under the lock
     void said(const char* how) const {
@@ -2478,13 +2523,13 @@ private:
 // hands its pictures on to the next for the rest of the session, and the Terminal says where they went.
 class DenoiseEngine {
 public:
-    DenoiseEngine(async::GpuLane* first, bool upscale) {
+    DenoiseEngine(async::GpuLane* first, bool upscale, bool guides = true) {
         if (first) {
-            cards_.push_back(std::make_unique<async::GpuLane::Denoiser>(*first, upscale));
+            cards_.push_back(std::make_unique<async::GpuLane::Denoiser>(*first, upscale, guides));
             names_.push_back(first->lane());
             for (const auto& f : first->followers()) {
                 keep_.push_back(f);  // the card's lane outlives its denoiser, should the card be left out meanwhile
-                cards_.push_back(std::make_unique<async::GpuLane::Denoiser>(*f, upscale));
+                cards_.push_back(std::make_unique<async::GpuLane::Denoiser>(*f, upscale, guides));
                 names_.push_back(f->lane());
             }
         }
@@ -2559,7 +2604,8 @@ public:
     using Publish = std::function<void(const Picture&, const std::vector<float>&)>;
     // The half-size pictures denoised by OptiX's upscaling model, made at their own size (Denoiser upscale).
     // lane: the first graphics card's (null: none); the pictures go to whichever device can (DenoiseEngine).
-    RealtimeDenoiser(async::GpuLane* lane, Publish publish) : engine_(lane, false), half_(lane, true), publish_(std::move(publish)) {
+    RealtimeDenoiser(async::GpuLane* lane, Publish publish)
+        : engine_(lane, false), half_(lane, true), bare_(lane, true, false), lane_(lane), publish_(std::move(publish)) {
         thread_ = std::thread([this] { loop(); });
     }
     ~RealtimeDenoiser() {
@@ -2594,6 +2640,30 @@ public:
     bool denoise(const Picture& picture, std::vector<float>& out) {
         std::lock_guard<std::mutex> lock(deviceMutex_);
         return run(picture, out);
+    }
+    // Rhea's pictures at half size (XPU2 RT resolution, Half): made twice their size by OptiX's upscaling model with no
+    // guides (Rhea writes no albedo or normal), cut to width x height, on the caller's thread. False where no card has
+    // the model (said once; they are enlarged as before from then on).
+    bool upscaleBare(const std::vector<float>& rgb, U32 w, U32 h, U32 width, U32 height, std::vector<float>& out) {
+        if (bareFailed_ || !lane_ || !w || !h || rgb.size() != size_t(w) * h * 3) return false;
+        std::lock_guard<std::mutex> lock(deviceMutex_);
+        if (bareZeros_.size() != rgb.size()) bareZeros_.assign(rgb.size(), 0.0f);
+        std::vector<float> big(size_t(w) * h * 12);
+        std::string error;
+        if (!bare_.run(rgb.data(), bareZeros_.data(), bareZeros_.data(), big.data(), w, h, error) || !bare_.upscaled()) {
+            bareFailed_ = true;
+            std::printf("MoonRay XPU2: Rhea's pictures at half size are enlarged (OptiX's upscaling model: %s)\n",
+                        error.empty() ? "not on this machine" : error.c_str());
+            std::fflush(stdout);
+            return false;
+        }
+        out = cut(big, 2 * w, width, height);
+        if (!bareSaid_) {
+            bareSaid_ = true;
+            std::printf("MoonRay XPU2: Rhea's pictures %ux%u upscaled by OptiX to %ux%u\n", w, h, width, height);
+            std::fflush(stdout);
+        }
+        return true;
     }
     std::string error() {
         std::lock_guard<std::mutex> lock(deviceMutex_);
@@ -2666,35 +2736,27 @@ private:
         return true;
     }
     // A picture's top left width x height (it is wide pixels a row).
+    // Wider or taller than the picture (realtime at res 2 with an odd side): its last column and row repeated.
     static std::vector<float> cut(const std::vector<float>& in, U32 wide, U32 width, U32 height) {
         std::vector<float> out(size_t(width) * height * 3);
-        for (U32 y = 0; y < height; ++y)
-            std::copy(in.begin() + (size_t(y) * wide) * 3, in.begin() + (size_t(y) * wide + width) * 3, out.begin() + size_t(y) * width * 3);
+        const U32 tall = U32(in.size() / (size_t(wide) * 3));
+        if (!tall) return out;
+        for (U32 y = 0; y < height; ++y) {
+            const size_t row = size_t(std::min(y, tall - 1)) * wide;
+            for (U32 x = 0; x < width; ++x)
+                for (int c = 0; c < 3; ++c) out[(size_t(y) * width + x) * 3 + c] = in[(row + std::min(x, wide - 1)) * 3 + c];
+        }
         return out;
     }
     // A half-size picture back at its own size, bilinearly.
     static std::vector<float> upscale(const std::vector<float>& half, U32 w, U32 h, U32 width, U32 height) {
-        std::vector<float> out(size_t(width) * height * 3);
-        for (U32 y = 0; y < height; ++y) {
-            const float fy = std::clamp((y + 0.5f) * 0.5f - 0.5f, 0.0f, float(h - 1));
-            const U32 y0 = U32(fy), y1 = std::min(y0 + 1, h - 1);
-            const float ty = fy - float(y0);
-            for (U32 x = 0; x < width; ++x) {
-                const float fx = std::clamp((x + 0.5f) * 0.5f - 0.5f, 0.0f, float(w - 1));
-                const U32 x0 = U32(fx), x1 = std::min(x0 + 1, w - 1);
-                const float tx = fx - float(x0);
-                for (int c = 0; c < 3; ++c) {
-                    auto at = [&](U32 xx, U32 yy) { return half[(size_t(yy) * w + xx) * 3 + c]; };
-                    const float top = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * tx;
-                    const float bottom = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * tx;
-                    out[(size_t(y) * width + x) * 3 + c] = top + (bottom - top) * ty;
-                }
-            }
-        }
-        return out;
+        return enlargeTwice(half, w, h, width, height);
     }
 
-    DenoiseEngine engine_, half_;
+    DenoiseEngine engine_, half_, bare_;
+    async::GpuLane* lane_ = nullptr;
+    std::vector<float> bareZeros_;
+    bool bareFailed_ = false, bareSaid_ = false;
     bool said_ = false;
     Publish publish_;
     std::thread thread_;
@@ -2790,6 +2852,30 @@ int session(const Args& args, const fs::path& directory) {
     const char* rtEngine = std::getenv("XPU2_SESSION_RT_ENGINE");
     const bool rheaWanted = rtEngine && std::string(rtEngine) == "rhea";
     rhea::Realtime rheaView;
+    // Rhea's neural radiance cache (rhea/nrc, rhea/DESIGN.md 54; XPU2_SESSION_RHEA_NRC=1): rhea_nrc.dll beside this
+    // program, trained from the frames' path vertices (a share of them, about _NRC_SAMPLES a lane a frame), asked by
+    // Rhea's phase one for what its store does not know. Its inputs are placed in the scene's bounds as it first saw them,
+    // kept until the store is forgotten (the network learnt in them).
+    rhea::NrcClient rheaNrc;
+    bool rheaNrcRefused = false, rheaNrcBounded = false;
+    float rheaNrcLo[3] = {0, 0, 0}, rheaNrcInv[3] = {1, 1, 1};
+    unsigned rheaNrcKeep = 1024;
+    const size_t rheaNrcRoom = [] {
+        const char* v = std::getenv("XPU2_SESSION_RHEA_NRC_SAMPLES");
+        return v ? size_t(std::clamp(std::atof(v), 0.0, 4.0e6)) : size_t(1) << 17;
+    }();
+    auto rheaNrcOptions = [&](async::RenderOptions& o) {
+        o.nrcSamples = rheaNrc.ready() && rheaNrcBounded ? rheaNrcRoom : 0;
+        for (int k = 0; k < 3; ++k) o.nrcLo[k] = rheaNrcLo[k], o.nrcInv[k] = rheaNrcInv[k];
+        o.nrcKeep = rheaNrcKeep;
+    };
+    // A frame's samples to the trainer; the share kept steered so that a frame makes about its room.
+    auto rheaNrcFeed = [&](const async::RenderResult& r) {
+        if (!rheaNrc.ready()) return;
+        const size_t made = r.nrc.size() + r.nrcLost;
+        if (made) rheaNrcKeep = unsigned(std::clamp(double(rheaNrcKeep) * double(rheaNrcRoom) / double(made), 1.0, 1024.0));
+        if (!r.nrc.empty()) rheaNrc.feed(std::vector<rhea::NrcClient::Sample>(r.nrc));
+    };
     // Rhea's radiance cache (rhea/rhea_cache.h): what the store learned of a scene kept for realtime turned on again on it,
     // in memory or on disk (XPU2_SESSION_RHEA_CACHE), flushed by the kit (flush.stamp).
     rhea::StoreCache rheaCache;
@@ -2802,6 +2888,11 @@ int session(const Args& args, const fs::path& directory) {
     bool rheaMoveSeen = false, rheaFrameStopped = false;
     // The last frame stopped before XPU2's picture had faded in whole: its warp, or the fade part way, still on screen.
     bool rheaUnfinished = false;
+    // A release holds the drag's last picture until XPU2's first whole pass crossfades in over it (rhea/DESIGN.md 55; the
+    // user, 2026-12-05: "remove the moment when the raw radiance cache settles after drag is released").
+    // XPU2_SESSION_RHEA_HOLD=0: the stream finished and Rhea's picture shown until then, as before.
+    const bool rheaHold = envOn("XPU2_SESSION_RHEA_HOLD", true);
+    bool rheaHoldNow = false;
     // Whether the last phase one picture (the drag's, streamed) was drawn to its end, and how many of its pictures were shown.
     bool rheaPhaseOneDone = true;
     unsigned rheaStagesShown = 0;
@@ -3043,6 +3134,15 @@ int session(const Args& args, const fs::path& directory) {
         const char* v = std::getenv("XPU2_SESSION_RHEA_AHEAD_VIEWS");
         return v ? unsigned(std::clamp(std::atoi(v), 0, 32)) : 6u;
     }();
+    // Step 3 (rhea/DESIGN.md 51): Rhea's drag-time frames (learning ahead, learning while the user drags; never shown) end a
+    // path at a vertex past the first whose cell in SHaRC's table holds this weight (XPU2_SESSION_RHEA_SHARC_TERMINATE, off:
+    // 0), with the card's table (XPU2_SESSION_RHEA_SHARC=2). Faster, slightly biased learning frames; nothing shown changes.
+    auto rheaSharcTerminate = []() -> float {
+        const char* mode = std::getenv("XPU2_SESSION_RHEA_SHARC");
+        const char* v = std::getenv("XPU2_SESSION_RHEA_SHARC_TERMINATE");
+        if (!mode || mode[0] != '2' || !v) return 0.0f;
+        return float(std::clamp(std::atof(v), 0.0, 1.0e6));
+    };
     const unsigned rheaAheadSpp = [] {
         const char* v = std::getenv("XPU2_SESSION_RHEA_AHEAD_SPP");
         return v ? unsigned(std::clamp(std::atoi(v), 1, 64)) : 1u;
@@ -3219,12 +3319,15 @@ int session(const Args& args, const fs::path& directory) {
                 o.mode = card ? mode : 0;
                 o.deviceChain = deviceChain, o.cellular = cellular, o.generationsCpu = generationsCpu, o.partial = partial;
                 o.abandonOnCancel = true;
+                o.sharcTerminate = rheaSharcTerminate();  // step 3: a learning frame, never shown (rhea/DESIGN.md 51)
+                rheaNrcOptions(o);  // and the neural cache taught by it (rhea/DESIGN.md 54)
                 async::Watch w;
                 w.stop = waiting;
                 w.previewSeconds = 1e9;
                 o.watch = &w;
                 const auto t = Clock::now();
                 x = r->render(o);
+                rheaNrcFeed(x);
                 rendered += std::chrono::duration<double>(Clock::now() - t).count();
                 if (x.cancelled && card) {
                     rheaAheadRenderer = std::move(r);    // its launches finish behind it (drained after the next phase one)
@@ -3267,6 +3370,48 @@ int session(const Args& args, const fs::path& directory) {
     // leave the item where it was (it moves the last picture for the camera). XPU2_SESSION_RHEA_ITEM_MOVES=0: an edit, as
     // before (the last picture held until XPU2's frame fades in).
     auto rheaItemMoves = [&]() { return scene.placementEdit && envOn("XPU2_SESSION_RHEA_ITEM_MOVES", true); };
+    // The light Rhea learnt on a moved item carried with it (rhea/DESIGN.md 53, ObjectStore::moveObject): each mesh whose
+    // placement changed (its objectToWorld, the identity for a mesh first moved) moves its cells by the change, once a
+    // plan. XPU2_SESSION_RHEA_CARRY_MOVES=0: left where it was learnt.
+    const void* rheaCarriedFor = nullptr;
+    auto rheaCarryMoves = [&]() {
+        if (!rheaItemMoves() || !scene.placedFrom || !scene.plan || scene.plan.get() == rheaCarriedFor) return;
+        rheaCarriedFor = scene.plan.get();
+        if (!envOn("XPU2_SESSION_RHEA_CARRY_MOVES", true) || !rheaView.store.op.byObject) return;
+        const cpu::Plan& from = *scene.placedFrom;
+        const cpu::Plan& to = *scene.plan;
+        const size_t n = std::min(from.meshes.size(), to.meshes.size());
+        size_t items = 0, cells = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const float* a = from.meshes[i].objectToWorld;
+            const float* b = to.meshes[i].objectToWorld;
+            if (std::equal(a, a + 12, b)) continue;
+            // Row vectors: p' = p A^-1 B, A and B affine (rows 0-2 linear, row 3 the translation).
+            double L[3][3], inv[3][3];
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c) L[r][c] = a[3 * r + c];
+            const double det = L[0][0] * (L[1][1] * L[2][2] - L[1][2] * L[2][1]) - L[0][1] * (L[1][0] * L[2][2] - L[1][2] * L[2][0]) +
+                               L[0][2] * (L[1][0] * L[2][1] - L[1][1] * L[2][0]);
+            if (!std::isfinite(det) || std::fabs(det) < 1e-12) continue;
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c) {
+                    const int r1 = (c + 1) % 3, r2 = (c + 2) % 3, c1 = (r + 1) % 3, c2 = (r + 2) % 3;
+                    inv[r][c] = (L[r1][c1] * L[r2][c2] - L[r1][c2] * L[r2][c1]) / det;
+                }
+            double ainv[4][3];  // A^-1: linear inv, translation -t inv
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c) ainv[r][c] = inv[r][c];
+            for (int c = 0; c < 3; ++c) ainv[3][c] = -(a[9] * inv[0][c] + a[10] * inv[1][c] + a[11] * inv[2][c]);
+            double m[4][3];
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 3; ++c)
+                    m[r][c] = ainv[r][0] * b[c] + ainv[r][1] * b[3 + c] + ainv[r][2] * b[6 + c] + (r == 3 ? b[9 + c] : 0.0);
+            cells += rheaView.store.moveObject(std::uint32_t(i + 1), m);
+            ++items;
+        }
+        if (items)
+            std::printf("MoonRay XPU2: Rhea: %zu cells carried with %zu moved item%s\n", cells, items, items == 1 ? "" : "s");
+    };
     auto rheaLearnDrag = [&]() {
         if (!rheaDragLearn || !rheaWanted || !scene.plan || !scene.plan->realtime || !scene.cpuScene || waiting() ||
             !rheaView.op.learnRaw || !rhea::unsupported(*scene.plan).empty() || scene.plan->motion.on)
@@ -3293,6 +3438,8 @@ int session(const Args& args, const fs::path& directory) {
             o.mode = card ? mode : 0;
             o.deviceChain = deviceChain, o.cellular = cellular, o.generationsCpu = generationsCpu, o.partial = partial;
             o.abandonOnCancel = true;
+            o.sharcTerminate = rheaSharcTerminate();  // step 3: a learning frame, never shown (rhea/DESIGN.md 51)
+            rheaNrcOptions(o);  // and the neural cache taught by it (rhea/DESIGN.md 54)
             const auto began = Clock::now();
             async::Watch w;
             w.stop = [&] {
@@ -3302,6 +3449,7 @@ int session(const Args& args, const fs::path& directory) {
             w.previewSeconds = 1e9;
             o.watch = &w;
             x = r->render(o);
+            rheaNrcFeed(x);
             if (x.cancelled && card) {
                 rheaHarvestPlan = p;  // the launches' samples, into the store
                 if (byCommand) rheaAheadRenderer = std::move(r), rheaAheadCard = true;  // drained after the next phase one
@@ -3322,6 +3470,32 @@ int session(const Args& args, const fs::path& directory) {
     // then the GPU's new camera, and only then the picture). From the CPU's scene and the surfaces' colours alone, in the
     // view the kit shows where it is the beauty or the denoised beauty: shown as it is (the surfaces' colours are smooth;
     // the denoiser is the GPU's), and in the denoised view the picture later fades start from. False: not shown here.
+    // Rhea's picture of the beauty (or Denoised Beauty) at half size (XPU2 RT resolution, Half): through OptiX's upscaling
+    // model, published at the size shown. False: not at half size, no denoiser yet, or no card with the model.
+    auto rheaUpscaled = [&](const async::RenderResult& r, const std::string& key, bool fadeIn) -> bool {
+        if (!scene.plan || !scene.plan->shownWidth || !denoiser || (key != "beauty" && key != "denoised_beauty")) return false;
+        if (!envOn("XPU2_SESSION_RHEA_OPTIX_UPSCALE", true)) return false;
+        const U32 w = scene.plan->width, h = scene.plan->height, W = scene.plan->shownWidth, H = scene.plan->shownHeight;
+        const size_t n = size_t(w) * h;
+        if (r.rgba.size() != n * 4) return false;
+        std::vector<float> rgb(n * 3), big;
+        for (size_t i = 0; i < n; ++i)
+            for (int c = 0; c < 3; ++c) {
+                const float v = r.rgba[i * 4 + c];
+                rgb[i * 3 + c] = std::isfinite(v) ? std::max(0.0f, v) : 0.0f;
+            }
+        if (!denoiser->upscaleBare(rgb, w, h, W, H, big)) return false;
+        std::lock_guard<std::mutex> lock(sharedMutex);
+        if (fadeIn) {
+            rheaFadeIn = false;
+            if (shared.begin(key, W, H, rheaFadeSeconds, sharedMutex))
+                std::printf("MoonRay XPU2: Rhea: phase one fades in over the picture on screen (%.2f s)\n", rheaFadeSeconds);
+        }
+        shared.publish(id, key, W, H, [&](size_t i, float* px) {
+            px[0] = big[i * 3], px[1] = big[i * 3 + 1], px[2] = big[i * 3 + 2];
+        });
+        return true;
+    };
     auto rheaEarlyPhaseOne = [&]() -> bool {
         if (!useShared || !scene.plan || !scene.cpuScene) return false;
         rheaReadDraft();
@@ -3336,6 +3510,7 @@ int session(const Args& args, const fs::path& directory) {
         std::vector<float> rgb;
         auto show = [&](const async::RenderResult& r) {
             if (r.rgba.size() != n * 4) return;
+            if (rheaUpscaled(r, key, rheaFadeIn)) return;  // at half size: OptiX's upscaling model
             rgb.resize(n * 3);
             for (size_t i = 0; i < n; ++i)
                 for (int c = 0; c < 3; ++c) {
@@ -3394,6 +3569,9 @@ int session(const Args& args, const fs::path& directory) {
             lastDenoised.rgb = rgb, lastDenoised.w = w, lastDenoised.h = h, lastDenoised.id = id, lastDenoised.ready = true;
         }
         rheaPhaseOneDone = rheaView.warpComplete();
+        if (rheaView.objectWarp.nrcAnswered)
+            std::printf("MoonRay XPU2: Rhea's neural cache: %zu hits (%zu of them glossy ones the store knew), in %.1f ms (%llu steps trained, loss %.4f)\n",
+                        rheaView.objectWarp.nrcAnswered, rheaView.objectWarp.nrcGlossyAsked(), rheaView.objectWarp.nrcSeconds * 1000.0, rheaNrc.steps(), double(rheaNrc.loss()));
         rheaStagesShown = rheaPhaseOneDone ? stage + 1 : stage;
         const rhea::ObjectWarp& ow = rheaView.objectWarp;
         std::printf("MoonRay XPU2: Rhea: the camera's picture ahead of the GPU in %.3f s (first picture %.3f s, %u pictures, %zu rays, "
@@ -3712,6 +3890,15 @@ int session(const Args& args, const fs::path& directory) {
                         rheaCache.park(rheaView.store);
                         rheaView.reset();
                         rheaCache.liveKey.clear();
+                        // The neural cache forgotten with it too (rhea/DESIGN.md 54), its bounds read again.
+                        if (rheaNrc.ready()) rheaNrc.reset();
+                        rheaView.objectWarp.nrcForget();
+                        rheaNrcBounded = false;
+                        // SHaRC's table on the card forgotten with the store (rhea/DESIGN.md 50).
+                        if (gpu && gpuUsable && gpu->sharcCells()) {
+                            gpu->use();
+                            gpu->sharcClear();
+                        }
                     }
                     if (rheaCache.on() && scene.plan && scene.plan->realtime && scene.plan->source && scene.plan->source->routing) {
                         if (!rheaCacheSaid) {
@@ -3759,8 +3946,10 @@ int session(const Args& args, const fs::path& directory) {
                 }
                 if (rheaWanted && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_EARLY", true) &&
                     !envOn("XPU2_SESSION_RHEA_PROBES", false) && (rheaView.movedSince(*scene.plan) || rheaItemMoves()) &&
-                    rhea::unsupported(*scene.plan).empty())
+                    rhea::unsupported(*scene.plan).empty()) {
+                    rheaCarryMoves();  // a moved item's light with it, before its first picture
                     rheaEarlyDone = rheaEarlyPhaseOne();
+                }
                 drainGpu();
                 // The stopped frame's samples the card finished behind it, into the store (rheaHarvest): after this
                 // command's first picture, before the card takes anything new.
@@ -3933,6 +4122,10 @@ int session(const Args& args, const fs::path& directory) {
                 {
                     std::lock_guard<std::mutex> lock(sharedMutex);
                     liveId = id;
+                    if (scene.plan->shownWidth)
+                        shared.enlarge(width, height, scene.plan->shownWidth, scene.plan->shownHeight);
+                    else
+                        shared.enlarge(0, 0, 0, 0);
                 }
                 auto sharedReady = [&] {
                     std::lock_guard<std::mutex> lock(sharedMutex);
@@ -4053,6 +4246,12 @@ int session(const Args& args, const fs::path& directory) {
                         async::Renderer::fillGaps(p.color, covered, width, height);
                         async::Renderer::fillGaps(p.albedo, covered, width, height);
                         async::Renderer::fillGaps(p.normal, covered, width, height);
+                    }
+                    if (scene.plan->shownWidth) {
+                        // Realtime at half its size (XPU2 RT resolution, Half): denoised and made full size by OptiX.
+                        p.shownWidth = scene.plan->shownWidth;
+                        p.shownHeight = scene.plan->shownHeight;
+                    } else if (gaps) {
                         // Denoised at half its size (RealtimeDenoiser::Picture), each two by two pixels averaged.
                         const U32 hw = (width + 1) / 2, hh = (height + 1) / 2;
                         auto halve = [&](std::vector<float>& v) {
@@ -4113,7 +4312,7 @@ int session(const Args& args, const fs::path& directory) {
                         const size_t pixels = size_t(w) * h;
                         bool gaps = sofar.counts.size() < pixels;
                         for (size_t i = 0; !gaps && i < pixels; ++i) gaps = !sofar.counts[i];
-                        if (gaps || rheaDenoiseNow) {
+                        if (gaps || rheaDenoiseNow || scene.plan->shownWidth) {
                             auto p = realtimePicture(sofar);
                             p.view = "beauty";
                             denoiser->submit(std::move(p));
@@ -4367,6 +4566,82 @@ int session(const Args& args, const fs::path& directory) {
                     return why.empty();
                 };
                 const bool rheaNow = rheaFits();
+                // Rhea's SHaRC-style learning (rhea/DESIGN.md 49): Rhea's frames record XPU2's path vertices past the first
+                // for its store (XPU2_SESSION_RHEA_SHARC; _SHARC_CAPACITY a lane a frame). The pictures are XPU2's as ever.
+                // XPU2_SESSION_RHEA_SHARC=2 (rhea/DESIGN.md 50): into SHaRC's table on the card instead, by the path tracer
+                // itself (no record leaves the card, the store on the CPU never grows by them); its cells are the store's
+                // for this frame's camera; the card's lookups read it where the store has nothing (_SHARC_CELLS its room).
+                const char* sharcMode = std::getenv("XPU2_SESSION_RHEA_SHARC");
+                const int sharc = sharcMode && sharcMode[0] == '2' ? 2 : sharcMode && sharcMode[0] == '1' ? 1 : 0;
+                if (rheaNow && sharc == 1) {
+                    size_t room = size_t(1) << 20;
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_SHARC_CAPACITY")) room = size_t(std::clamp(std::atof(v), 0.0, 3.0e7));
+                    options.rheaPoints = room;
+                }
+                if (gpu && gpuUsable) {
+                    if (rheaNow && sharc == 2) {
+                        size_t cells = size_t(1) << 22;
+                        if (const char* v = std::getenv("XPU2_SESSION_RHEA_SHARC_CELLS")) cells = size_t(std::clamp(std::atof(v), 1024.0, 6.7e7));
+                        gpu->use();
+                        gpu->sharcTable(cells);
+                        rhea::View sv;
+                        if (sv.init(scene.plan->camera, scene.plan->width, scene.plan->height)) {
+                            rheastore::SharcInsert ins{};
+                            for (int i = 0; i < 4; ++i)
+                                for (int j = 0; j < 4; ++j) ins.toCamera[i][j] = sv.toCamera[i][j];
+                            const rhea::D3 f = sv.focal();
+                            ins.fp[0] = f.x, ins.fp[1] = f.y, ins.fp[2] = f.z;
+                            ins.angle = rhea::ObjectStore::pixelAngle(sv);
+                            ins.scale = rheaView.store.op.scale, ins.grazing = rheaView.store.op.grazing;
+                            ins.kind = sv.kind == rhea::View::Orthographic ? 1 : sv.kind == rhea::View::Directional ? 2 : 0;
+                            ins.byObject = rheaView.store.op.byObject ? 1 : 0;
+                            ins.levels = std::max(1, rheaView.store.op.levels);
+                            gpu->sharcCamera(ins);
+                        }
+                    } else if (gpu->sharcCells()) {
+                        gpu->use();
+                        gpu->sharcTable(0);  // Rhea off, or another mode: let go
+                    }
+                }
+                // Rhea's neural radiance cache (rhea/DESIGN.md 54): opened on the first frame that asks for it (a card
+                // with tensor cores, the DLL beside this program); the scene's bounds read once for its inputs.
+                if (rheaNow && envOn("XPU2_SESSION_RHEA_NRC", false) && !rheaNrcRefused && gpu && gpuUsable) {
+                    if (!rheaNrc.ready()) {
+                        std::string why;
+                        if (rheaNrc.open(executableFolder(), why))
+                            std::printf("MoonRay XPU2: Rhea's neural cache on (rhea_nrc.dll)\n");
+                        else
+                            rheaNrcRefused = true, std::printf("MoonRay XPU2: Rhea's neural cache off: %s\n", why.c_str());
+                        std::fflush(stdout);
+                    }
+                    if (rheaNrc.ready() && !rheaNrcBounded && scene.cpuScene && scene.cpuScene->scene) {
+                        alignas(16) RTCBounds b;
+                        rtcGetSceneBounds(scene.cpuScene->scene, &b);
+                        const float lo[3] = {b.lower_x, b.lower_y, b.lower_z}, hi[3] = {b.upper_x, b.upper_y, b.upper_z};
+                        bool ok = true;
+                        for (int k = 0; k < 3; ++k) ok = ok && std::isfinite(lo[k]) && std::isfinite(hi[k]) && hi[k] >= lo[k];
+                        if (ok) {
+                            for (int k = 0; k < 3; ++k) {
+                                const float pad = 0.05f * (hi[k] - lo[k]) + 1e-3f;
+                                rheaNrcLo[k] = lo[k] - pad, rheaNrcInv[k] = 1.0f / (hi[k] - lo[k] + 2.0f * pad);
+                            }
+                            rheaNrcBounded = true;
+                        }
+                    }
+                    rheaNrcOptions(options);
+                    if (rheaNrc.ready() && rheaNrcBounded) {
+                        rheaView.objectWarp.nrcInfer = [&](const float* in, float* out, unsigned n) { return rheaNrc.infer(in, out, n); };
+                        // Glossy surfaces the store knows asked too (DESIGN.md 54; _NRC_GLOSSY=0: off, _NRC_ROUGHNESS the most).
+                        rheaView.objectWarp.nrcGlossyOn = envOn("XPU2_SESSION_RHEA_NRC_GLOSSY", true);
+                        if (const char* v = std::getenv("XPU2_SESSION_RHEA_NRC_ROUGHNESS"))
+                            rheaView.objectWarp.nrcGlossyRoughness = float(std::clamp(std::atof(v), 0.0, 1.0));
+                        for (int k = 0; k < 3; ++k) rheaView.objectWarp.nrcShape.lo[k] = rheaNrcLo[k], rheaView.objectWarp.nrcShape.inv[k] = rheaNrcInv[k];
+                    } else
+                        rheaView.objectWarp.nrcInfer = nullptr;
+                } else {
+                    options.nrcSamples = 0;
+                    rheaView.objectWarp.nrcInfer = nullptr;
+                }
                 auto rheaFrames = [&](const async::RenderOptions& base) {
                     async::RenderResult shown;
                     // Other geometry than the probes were found on (the full plan after a coarse first pass, a camera move that
@@ -4434,6 +4709,12 @@ int session(const Args& args, const fs::path& directory) {
                     rheaView.op.storeSparse = envOn("XPU2_SESSION_RHEA_SPARSE", true);  // on by default (the user, 2026-11-28: it works, Rhea faster)
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPARSE_TOLERANCE")) rheaView.op.storeSparseTolerance = std::clamp(std::atof(v), 0.0, 10.0);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPARSE_MIN")) rheaView.op.storeSparseMinWeight = std::clamp(std::atof(v), 0.0, 1000.0);
+                    // SHaRC-style learning (rhea/DESIGN.md 49): the frames' path vertices into the store, each this weight.
+                    {
+                        const char* m = std::getenv("XPU2_SESSION_RHEA_SHARC");
+                        rheaView.op.sharc = m && m[0] == '1';  // 2: the card's table instead (rhea/DESIGN.md 50)
+                    }
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_SHARC_WEIGHT")) rheaView.op.sharcWeight = std::clamp(std::atof(v), 0.0, 100.0);
                     // Phase one's light smoothed over its surfaces (rhea/DESIGN.md 39), and its settings.
                     rheaView.op.smooth = envOn("XPU2_SESSION_RHEA_SMOOTH", false);
                     // Rhea Draft (rhea/DESIGN.md 42): black lines over smooth light; on by the kit's Draft (draft.txt) or here.
@@ -4509,6 +4790,7 @@ int session(const Args& args, const fs::path& directory) {
                     // camera's change since the last frame. XPU2_SESSION_RHEA_PROBES=1: the probes, Rhea's frame, the planes.
                     const bool probesOn = envOn("XPU2_SESSION_RHEA_PROBES", false);
                     // An item moved by its transform counts as a move (rheaItemMoves): phase one draws it where it now is.
+                    rheaCarryMoves();  // a moved item's light with it (once a plan; done above where phase one came early)
                     const bool moving = probesOn ? rheaView.hasProbes() && rheaView.cameraChanged(*scene.plan)
                                                  : rheaView.movedSince(*scene.plan) || rheaItemMoves();
                     rheaView.see(*scene.plan);
@@ -4559,6 +4841,7 @@ int session(const Args& args, const fs::path& directory) {
                         const bool viaResult = watch.previewAov && watch.previewAov() && watch.previewResult;
                         std::vector<float> rgb;
                         auto show = [&](const async::RenderResult& r) {
+                            if (rheaUpscaled(r, viaResult ? currentView : std::string("beauty"), false)) return;  // at half size
                             if (viaResult) watch.previewResult(r, 0.0);
                             else if (watch.preview) {
                                 rgb.resize(size_t(width) * height * 3);
@@ -4600,6 +4883,9 @@ int session(const Args& args, const fs::path& directory) {
                         show(*first);
                         rheaView.publishedWarp();
                         rheaPhaseOneDone = rheaView.warpComplete();
+                        if (rheaView.objectWarp.nrcAnswered)
+                            std::printf("MoonRay XPU2: Rhea's neural cache: %zu hits (%zu of them glossy ones the store knew), in %.1f ms (%llu steps trained, loss %.4f)\n",
+                                        rheaView.objectWarp.nrcAnswered, rheaView.objectWarp.nrcGlossyAsked(), rheaView.objectWarp.nrcSeconds * 1000.0, rheaNrc.steps(), double(rheaNrc.loss()));
                         rheaStagesShown = std::max(already, rheaPhaseOneDone ? stage + 1 : stage);
                         const double took = std::chrono::duration<double>(Clock::now() - warpBegan).count();
                         if (rheaView.objectDrawn) {
@@ -4712,6 +4998,7 @@ int session(const Args& args, const fs::path& directory) {
                         if (!moving) {
                             rheaFrameStopped = false;
                             const bool release = rheaUnfinished && !probesOn && rheaView.hasWarp();
+                            rheaHoldNow = rheaHold && release;
                             if (!release) {
                                 rheaView.dropWarp();
                                 // Nothing to warp (an edit, the scene told again): XPU2's frame fades in over what is on screen
@@ -4721,11 +5008,14 @@ int session(const Args& args, const fs::path& directory) {
                                 if (!probesOn && envOn("XPU2_SESSION_RHEA_EDIT_FADE", true)) rheaView.screenWarp(*scene.plan);
                             }
                             // Phase one stopped part way by the release: it finishes first (the user, 2026-11-22: "rhea should
-                            // finish its phase one then have xpu2 gracefully follow"), then XPU2's frame fades in over it.
-                            else if (!rheaPhaseOneDone && phaseOne(true)) warpedNow = true;
+                            // finish its phase one then have xpu2 gracefully follow"), then XPU2's frame fades in over it. Not
+                            // where the drag's picture is held (rheaHold, rhea/DESIGN.md 55): finishing it drew the radiance
+                            // cache over the drag's picture, the moment the user saw it settle (2026-12-05).
+                            else if (!rheaHold && !rheaPhaseOneDone && phaseOne(true)) warpedNow = true;
                         }
                     }
                     rheaUnfinished = false;
+                    if (moving) rheaHoldNow = false;
                     // The pictures of XPU2's frame: with Rhea's frame folded in where there was one, else the warp.
                     const bool warpOnly = !rheaFramed && rheaView.hasWarp();
                     // The completion fade (rhea/DESIGN.md 29, the user's design, 2026-11-22): after a move XPU2's frame
@@ -4991,6 +5281,8 @@ int session(const Args& args, const fs::path& directory) {
                         else endCoverage = rheaView.completeWarp(top, ones, end);
                         // Denoised Beauty: the picture it ends on denoised once, the denoised picture on screen cross-faded
                         // into it (through the denoiser at each step, a fade got one picture between).
+                        const U32 cw = scene.plan->shownWidth ? scene.plan->shownWidth : width;
+                        const U32 ch = scene.plan->shownWidth ? scene.plan->shownHeight : height;
                         std::vector<float> clean;
                         DenoisedPicture from;
                         bool denoised = false;
@@ -4999,7 +5291,7 @@ int session(const Args& args, const fs::path& directory) {
                                 std::lock_guard<std::mutex> lock(denoisedMutex);
                                 from = lastDenoised;
                             }
-                            denoised = denoiser->denoise(realtimePicture(end), clean) && clean.size() == size_t(width) * height * 3;
+                            denoised = denoiser->denoise(realtimePicture(end), clean) && clean.size() == size_t(cw) * ch * 3;
                         }
                         float shownA = 0;  // how far the fade on screen has come
                         for (;;) {
@@ -5007,10 +5299,10 @@ int session(const Args& args, const fs::path& directory) {
                             const float a = float(t * t * (3 - 2 * t));
                             shownA = t >= 1 ? 1.0f : a;
                             if (denoised) {
-                                const bool blend = from.ready && from.w == width && from.h == height && from.rgb.size() == clean.size();
+                                const bool blend = from.ready && from.w == cw && from.h == ch && from.rgb.size() == clean.size();
                                 std::lock_guard<std::mutex> lock(sharedMutex);
                                 if (id == liveId && useShared)
-                                    shared.publish(id, "denoised_beauty", width, height, [&](size_t i, float* px) {
+                                    shared.publish(id, "denoised_beauty", cw, ch, [&](size_t i, float* px) {
                                         for (int c = 0; c < 3; ++c)
                                             px[c] = blend ? from.rgb[i * 3 + c] + a * (clean[i * 3 + c] - from.rgb[i * 3 + c]) : clean[i * 3 + c];
                                     });
@@ -5027,7 +5319,7 @@ int session(const Args& args, const fs::path& directory) {
                         }
                         if (denoised) {
                             std::lock_guard<std::mutex> lock(denoisedMutex);
-                            lastDenoised.rgb = clean, lastDenoised.w = width, lastDenoised.h = height, lastDenoised.id = id, lastDenoised.ready = true;
+                            lastDenoised.rgb = clean, lastDenoised.w = cw, lastDenoised.h = ch, lastDenoised.id = id, lastDenoised.ready = true;
                         }
                         if (shownA >= 1) {
                             auto kept = std::make_shared<const async::RenderResult>(end);
@@ -5099,7 +5391,7 @@ int session(const Args& args, const fs::path& directory) {
                         const char* v = std::getenv("XPU2_SESSION_RHEA_WHOLE_FADE");
                         return v ? std::clamp(std::atof(v), 0.0, 10.0) : 0.3;
                     }();
-                    bool wholeIn = false;
+                    bool wholeIn = false, holdFaded = false;
                     auto wholeAt = Clock::now();
                     auto settleVector = [&] {
                         if (!vectorSettles || wholeIn) return;  // XPU2's picture in: Rhea's settle is no longer seen
@@ -5168,6 +5460,22 @@ int session(const Args& args, const fs::path& directory) {
                                 // camera's rest on, and a heavy scene's first whole pass may take longer than the settle.
                                 if (!sofar.counts.empty() && reached == sofar.counts.size()) wholeIn = true, wholeAt = Clock::now();
                             }
+                            // A release with the drag's picture held (rheaHold, rhea/DESIGN.md 55): nothing of Rhea's shown
+                            // again (its warp is the radiance cache as it is, not the drag's picture the user had); at XPU2's
+                            // first whole pass its picture crossfades in over the one on screen (FadingShared).
+                            if (rheaHoldNow) {
+                                if (!wholeIn) return;
+                                if (!holdFaded) {
+                                    holdFaded = true;
+                                    std::lock_guard<std::mutex> lock(sharedMutex);
+                                    if (rheaWholeFade > 0 && shared.fadeFromScreen(rheaWholeFade, sharedMutex))
+                                        std::printf("MoonRay XPU2: Rhea: the drag's picture held to XPU2's first whole pass, crossfading (%.2f s)\n",
+                                                    rheaWholeFade);
+                                }
+                                merged = sofar;
+                                coverage = 1.0;
+                                sayLight(1.0);
+                            } else {
                             const double sinceWhole = wholeIn ? std::chrono::duration<double>(Clock::now() - wholeAt).count() : 0.0;
                             const bool rheaShown = !wholeIn || (rheaWholeFade > 0 && sinceWhole < rheaWholeFade);
                             // Rhea's picture only while it is on screen: past the crossfade, XPU2's alone (not made again
@@ -5188,9 +5496,16 @@ int session(const Args& args, const fs::path& directory) {
                                 coverage = t;
                                 sayLight(t);
                             }
+                            }
                         } else if (progressive && fraction >= 1.0) {
                             merged = sofar;  // the frame's last picture: XPU2's own, bit for bit
                             sayLight(1.0);
+                            // A held release whose frame ended before a whole pass was pictured: crossfaded in all the same.
+                            if (rheaHoldNow && !holdFaded) {
+                                holdFaded = true;
+                                std::lock_guard<std::mutex> lock(sharedMutex);
+                                if (rheaWholeFade > 0) shared.fadeFromScreen(rheaWholeFade, sharedMutex);
+                            }
                         } else if (progressive && rheaView.progressive(sofar, merged, progressivePrior)) {
                             // The next move's warp source only once XPU2's samples outweigh phase one almost everywhere.
                             coverage = rheaView.lastShown;
@@ -5226,6 +5541,7 @@ int session(const Args& args, const fs::path& directory) {
                     const auto restBegan = Clock::now();
                     rheaStatus(rheaKnown, true);  // XPU2 teaching the store
                     const async::RenderResult x = renderer->render(o);
+                    rheaNrcFeed(x);  // its path vertices teach the neural cache (rhea/DESIGN.md 54)
                     const size_t pixels = size_t(width) * height;
                     // What XPU2 rendered, to its end or its stop (a drag's next step: whatever its samples reached).
                     if (rheaView.op.learnRaw && !x.failed) learnedPixels += rheaView.learn(*scene.plan, x, scene.cpuScene.get());
@@ -5514,10 +5830,13 @@ int session(const Args& args, const fs::path& directory) {
                         const std::string view = viewKey();
                         std::vector<float> clean;
                         if (const aov::Output* out = previewOutput(view)) publishOutput(view, *out, result);
-                        else if (denoising(view) && denoiser && denoiser->denoise(realtimePicture(result), clean)) {
+                        else if ((denoising(view) || (scene.plan->shownWidth && moving(view))) && denoiser &&
+                                 denoiser->denoise(realtimePicture(result), clean)) {
+                            const U32 cw = scene.plan->shownWidth ? scene.plan->shownWidth : width;
+                            const U32 ch = scene.plan->shownWidth ? scene.plan->shownHeight : height;
                             std::lock_guard<std::mutex> lock(sharedMutex);
                             if (useShared)
-                                shared.publish(id, "denoised_beauty", width, height, [&](size_t i, float* px) {
+                                shared.publish(id, denoising(view) ? "denoised_beauty" : "beauty", cw, ch, [&](size_t i, float* px) {
                                     px[0] = clean[i * 3];
                                     px[1] = clean[i * 3 + 1];
                                     px[2] = clean[i * 3 + 2];

@@ -1248,11 +1248,56 @@ inline void mergeAovPixel(const aov::Tables& t, double* acc, float* accDepths, c
 // measure (MoonRay's Beauty Odd buffer). The AOVs' accumulators and each pixel's
 // render time beside them, where the outputs ask for them.
 class HostFilm {
+    std::vector<rheapoints::Point> points_;  // initPoints, pointSink, takePoints
+    std::vector<rheanrc::Sample> nrc_;       // initNrc, nrcSink, takeNrc
+    rheanrc::Sink nrcShape_;                 // its bounds and share (initNrc)
+    unsigned nrcCount_ = 0;
+    unsigned pointCount_ = 0;
+
 public:
     HostFilm(U32 width, U32 height)
         : width_(width), height_(height), sums_(size_t(width) * height * 4, 0.0), odd_(size_t(width) * height * 4, 0.0),
           counts_(size_t(width) * height, 0),
           locks_(((width + TileSize - 1) / TileSize) * ((height + TileSize - 1) / TileSize)) {}
+    // Rhea's SHaRC-style learning (rhea_points.h, rhea/DESIGN.md 49): the processor's samples' path vertices recorded here
+    // (room for capacity; 0: none recorded), read back by takePoints (the card's are its own, GpuLane::rheaPointsTake).
+    void initPoints(size_t capacity) {
+        points_.assign(std::min<size_t>(capacity, 0x7fffffffu), rheapoints::Point{});
+        pointCount_ = 0;
+    }
+    rheapoints::Sink pointSink() {
+        return points_.empty() ? rheapoints::Sink{nullptr, 0u, nullptr} : rheapoints::Sink{points_.data(), unsigned(points_.size()), &pointCount_};
+    }
+    // The records made since the last take appended to out (lost: those past the room), the count set back to none.
+    // While no worker renders (between frames).
+    void takePoints(std::vector<rheapoints::Point>& out, size_t& lost) {
+        const unsigned made = __atomic_load_n(&pointCount_, __ATOMIC_ACQUIRE);
+        const size_t kept = std::min<size_t>(made, points_.size());
+        lost = made - kept;
+        out.insert(out.end(), points_.begin(), points_.begin() + std::ptrdiff_t(kept));
+        __atomic_store_n(&pointCount_, 0u, __ATOMIC_RELEASE);
+    }
+    // Rhea's neural radiance cache's samples (rhea_nrc_samples.h, DESIGN.md 54) from the processor's samples, as the
+    // points (the card's are its own, GpuLane::nrcTake): room for capacity, the scene's bounds, the share kept.
+    void initNrc(size_t capacity, const float lo[3], const float inv[3], unsigned keep) {
+        nrc_.assign(std::min<size_t>(capacity, 0x7fffffffu), rheanrc::Sample{});
+        nrcCount_ = 0;
+        for (int k = 0; k < 3; ++k) nrcShape_.lo[k] = lo[k], nrcShape_.inv[k] = inv[k];
+        nrcShape_.keep = keep;
+    }
+    rheanrc::Sink nrcSink() {
+        rheanrc::Sink s = nrcShape_;
+        if (nrc_.empty()) return rheanrc::Sink{};
+        s.data = nrc_.data(), s.capacity = unsigned(nrc_.size()), s.count = &nrcCount_;
+        return s;
+    }
+    void takeNrc(std::vector<rheanrc::Sample>& out, size_t& lost) {
+        const unsigned made = __atomic_load_n(&nrcCount_, __ATOMIC_ACQUIRE);
+        const size_t kept = std::min<size_t>(made, nrc_.size());
+        lost = made - kept;
+        out.insert(out.end(), nrc_.begin(), nrc_.begin() + std::ptrdiff_t(kept));
+        __atomic_store_n(&nrcCount_, 0u, __ATOMIC_RELEASE);
+    }
     // The AOV schema the film accumulates (none: empty), and whether it times its pixels.
     void initAovs(const aov::Tables& t, bool heat) {
         aovTables_ = t;
@@ -1729,6 +1774,8 @@ inline U64 renderChunk(const CpuScene& scene, const mixed::Config& config, const
                 r.crypto = sampleCrypto.data();
                 r.cryptoCapacity = aov::CryptoMaxEvents;
             }
+            r.points = film.pointSink();
+            r.nrc = film.nrcSink();
             const U32 index = base[p] + first + s;
             const auto began = timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             const SampleStatus status = integrateCpu(config, pixels[p], index, backend, r);
@@ -1910,6 +1957,8 @@ private:
                             r.crypto = retryCrypto.data();
                             r.cryptoCapacity = aov::CryptoMaxEvents;
                         }
+                        r.points = film.pointSink();
+                        r.nrc = film.nrcSink();
                         if (film.aovTables().channels) {
                             retryAov.resize(film.aovTables().channels);
                             retryDepth.resize(film.aovTables().closestCount);
@@ -1950,6 +1999,8 @@ private:
                             r.crypto = refineCrypto.data();
                             r.cryptoCapacity = aov::CryptoMaxEvents;
                         }
+                        r.points = film.pointSink();
+                        r.nrc = film.nrcSink();
                         if (film.aovTables().channels) {
                             refineAov.resize(film.aovTables().channels);
                             refineDepth.resize(film.aovTables().closestCount);

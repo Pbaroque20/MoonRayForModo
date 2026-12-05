@@ -39,6 +39,17 @@ struct ResumeState;  // below
 struct RenderOptions {
     // A frame taken up from a resumable checkpoint's state (null: from its start).
     std::shared_ptr<const ResumeState> resumeFrom;
+    // Rhea's SHaRC-style learning (rhea_points.h, rhea/DESIGN.md 49): room for this many path vertices a lane, recorded by
+    // the path tracer and handed back with the frame (RenderResult::points); 0: none recorded.
+    size_t rheaPoints = 0;
+    // Step 3 (rhea/DESIGN.md 51): paths end at a vertex past the first whose cell in SHaRC's table on the card holds at
+    // least this weight (GpuLane::sharcTerminate); 0: never. Set at every frame's start, so a frame not asking never ends so.
+    float sharcTerminate = 0;
+    // Rhea's neural radiance cache (rhea_nrc_samples.h, rhea/DESIGN.md 54): room for this many training samples a lane
+    // (0: none), the scene's bounds they are placed in (lo, inv: positions to [0, 1]) and the share kept (out of 1024).
+    size_t nrcSamples = 0;
+    float nrcLo[3] = {0, 0, 0}, nrcInv[3] = {1, 1, 1};
+    unsigned nrcKeep = 1024;
     unsigned threads = 12;  // CPU lane workers
     int mode = 2;           // 0 CPU only, 1 GPU only, 2 both
     GridOptions grid{};
@@ -166,6 +177,13 @@ struct ResumeState {
 struct RenderResult {
     // A stopped frame: how long its stop took, the CPU's workers leaving their chunks and the GPU's launches out finishing.
     double stopCpuSeconds = 0, stopGpuSeconds = 0;
+    // Rhea's SHaRC-style learning (RenderOptions::rheaPoints): both lanes' path vertices recorded this frame (the card's
+    // where none of its launches were still out), and those past the room, lost.
+    std::vector<rheapoints::Point> points;
+    size_t pointsLost = 0;
+    // Rhea's neural radiance cache's training samples (RenderOptions::nrcSamples), both lanes', and those past the room.
+    std::vector<rheanrc::Sample> nrc;
+    size_t nrcLost = 0;
     std::vector<float> rgba;
     std::vector<U32> counts;  // samples each pixel received
     std::vector<float> odd;   // adaptive frames and aux outputs: odd-index sums over all samples (MoonRay's beauty aux)
@@ -442,6 +460,24 @@ public:
             ownFilm->initDeep(plan_->aovs.get(), aov::deepFrameSpp(plan_->adaptive, plan_->maxSamples, plan_->spp, plan_->pixelSamples));
         }
         HostFilm& film = share ? *shareFilm_ : *ownFilm;
+        film.initPoints(o.rheaPoints);
+        if (gpu_) gpu_->rheaPoints(o.rheaPoints), gpu_->sharcTerminate(o.sharcTerminate);
+        film.initNrc(o.nrcSamples, o.nrcLo, o.nrcInv, o.nrcKeep);
+        if (gpu_) gpu_->nrcSamples(o.nrcSamples, o.nrcLo, o.nrcInv, o.nrcKeep);
+        // The frame's path vertices into its result (both lanes'; the card's only with none of its launches out).
+        auto takePoints = [&](RenderResult& into) {
+            if (o.nrcSamples) {
+                size_t lost = 0;
+                film.takeNrc(into.nrc, lost);
+                into.nrcLost += lost;
+                if (gpu_ && gpu_->nrcTake(into.nrc, lost)) into.nrcLost += lost;
+            }
+            if (!o.rheaPoints) return;
+            size_t lost = 0;
+            film.takePoints(into.points, lost);
+            into.pointsLost += lost;
+            if (gpu_ && gpu_->rheaPointsTake(into.points, lost)) into.pointsLost += lost;
+        };
         RetryQueue retries;
         RefineQueue refines;
         const U32 itemsPerChunk = gridOptions.samplesPerChunk * TilePixels;
@@ -1093,6 +1129,7 @@ public:
                 result.fineLoaded = gpu_->fineLoaded();
                 result.fineEvicted = gpu_->fineEvicted();
             }
+            takePoints(result);
             return result;
         }
         result.drained = drained;
@@ -1195,6 +1232,7 @@ public:
         result.errorSeconds = state.errorSeconds;
         result.meanSamples = double(planned) / double(std::max<size_t>(1, band_.second - band_.first));
         if (!drained) ownership_.finished(grid);
+        takePoints(result);
         return result;
     }
     // A picture's pixels no sample has reached filled from the nearest that have (fillUncovered), for the session's

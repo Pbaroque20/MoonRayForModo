@@ -586,7 +586,10 @@ def source_switches():
     return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve()) + tuple(
         globals()[key]() for key in ('usd_specular', 'opaque_alpha', 'transmission_roughness', 'auto_xpu')) + (xpu2(), xpu2_chain(), __import__('moonray_modo.devices', fromlist=['state']).state(),
         # XPU2 started again with another Rhea radiance cache (Preferences), which it reads as it starts.
-        xpu2_rhea_cache())
+        xpu2_rhea_cache(),
+        # And with another XPU2 RT engine, or what Rhea learns from, read as it starts too: without them, Rhea chosen after
+        # XPU2 RT left the session on XPU2's frames while the kit said Rhea (the user, 2026-12-04).
+        xpu2_rt_engine(), xpu2_rhea_sharc(), xpu2_rhea_nrc(), xpu2_rhea_progressive())
 
 
 def binary_geometry():
@@ -770,6 +773,32 @@ def xpu2_rt_engine():
     return value if value in ('rhea', 'xpu2') else 'rhea'
 
 
+def xpu2_rt_resolution():
+    """XPU2 RT's size (Preferences: XPU2 RT resolution): 'full' (the default) or 'half', rendered at half its size each
+    way (the scene's res 2) and made full size by OptiX's upscaling model."""
+    value = str(_setting('xpu2/rt_resolution', 'full')).lower()
+    return value if value in ('full', 'half') else 'full'
+
+
+def xpu2_rhea_sharc():
+    """What Rhea learns from (Preferences: Rhea learns from): 'off' (the default, the picture's surfaces), 'learn' (every
+    bounce of XPU2's paths, in SHaRC's table on the card) or 'end' (that, and Rhea's learning frames end paths on it)."""
+    value = str(_setting('xpu2/rhea_sharc', 'off')).lower()
+    return value if value in ('off', 'learn', 'end') else 'off'
+
+
+def xpu2_rhea_progressive():
+    """How XPU2's picture takes over from Rhea's (Preferences: XPU2 takes over): 'whole' (the default, all at once at its
+    first whole pass) or 'progressive' (its samples blended in as they come)."""
+    value = str(_setting('xpu2/rhea_progressive', 'whole')).lower()
+    return value if value in ('whole', 'progressive') else 'whole'
+
+
+def xpu2_rhea_nrc():
+    """Whether Rhea's neural radiance cache is on (Preferences: Rhea neural cache; off by default)."""
+    return str(_setting('xpu2/rhea_nrc', 'false')).lower() in ('true', '1')
+
+
 def xpu2_rhea_cache():
     """Where XPU2 RT (Rhea) keeps what it has learned of a scene for realtime turned on again (Preferences: Rhea radiance
     cache): 'memory' (the default; gone when the scene closes) or 'disk' (a file a scene in the Cache folder's Rhea
@@ -780,15 +809,16 @@ def xpu2_rhea_cache():
 
 def xpu2_rhea_style():
     """Rhea's look (Preferences: Rhea style): 'vector', its vector gradient with outlines at full strength (the default),
-    or 'vanilla', the radiance cache as it is with its outlines greying with distance."""
+    or 'vanilla', the radiance cache as it is, without outlines."""
     value = str(_setting('xpu2/rhea_style', 'vector')).lower()
     return value if value in ('vector', 'vanilla') else 'vector'
 
 
 def xpu2_rhea_outlines():
-    """Whether Rhea draws its own outlines over its picture: always, as part of its style (Preferences: Rhea style;
-    the user, 2026-12-03: the Rhea outlines switch was redundant). A Rhea outlines switch left off before is not read."""
-    return True
+    """Whether Rhea draws its own outlines over its picture: with the Vector gradient style alone (Preferences: Rhea
+    style; the user, 2026-12-05: "outlines were not supposed to be on radiance projection style, only on vector
+    gradient"). No switch of their own (the user, 2026-12-03); a Rhea outlines switch left off before is not read."""
+    return xpu2_rhea_style() == 'vector'
 
 
 def xpu2_follow_drags():
@@ -810,6 +840,13 @@ def xpu2_environment(runtime):
             'XPU2_SESSION_RHEA_DRAFT': '0', 'XPU2_SESSION_RHEA_DRAFT_XPU2': '1',
             # Rhea's radiance cache (rhea/rhea_cache.h): in memory or on disk, in the Cache folder's Rhea folder.
             'XPU2_SESSION_RHEA_CACHE': xpu2_rhea_cache(),
+            # What Rhea learns from (rhea/DESIGN.md 49 to 51): 2, SHaRC's table on the card; paths ending on a cell of 8.
+            'XPU2_SESSION_RHEA_SHARC': '0' if xpu2_rhea_sharc() == 'off' else '2',
+            'XPU2_SESSION_RHEA_SHARC_TERMINATE': '8' if xpu2_rhea_sharc() == 'end' else '0',
+            # Rhea's neural radiance cache (rhea/DESIGN.md 54): rhea_nrc.dll beside moonray_xpu2.exe.
+            'XPU2_SESSION_RHEA_NRC': '1' if xpu2_rhea_nrc() else '0',
+            # XPU2's picture after a move: all at once (1) or its samples blended in as they come (0).
+            'XPU2_SESSION_RHEA_WHOLE': '1' if xpu2_rhea_progressive() == 'whole' else '0',
             'XPU2_SESSION_RHEA_CACHE_FOLDER': str(__import__('moonray_modo.cache_folder', fromlist=['rhea_folder']).rhea_folder()),
             # Its devices (Preferences > MoonRay > XPU2 > Device Management): 2 both, 1 the graphics cards, 0 the processor,
             # and which cards and processor groups where some are off.

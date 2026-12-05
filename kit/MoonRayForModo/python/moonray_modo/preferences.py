@@ -130,6 +130,10 @@ KEYS = {
     # XPU2 RT's engine: XPU2 Rhea (a camera move shown at once from XPU2's light kept on the surfaces, XPU2's own picture
     # fading in over it; the default, asked 2026-11-20), or XPU2's realtime frames as before.
     'xpu2/rt_engine': ('rhea', str),
+    'xpu2/rt_resolution': ('full', str),
+    'xpu2/rhea_sharc': ('off', str),
+    'xpu2/rhea_nrc': (False, bool),
+    'xpu2/rhea_progressive': ('whole', str),
     # Where XPU2 RT (Rhea) keeps what it has learned of a scene for realtime turned on again (native.xpu2_rhea_cache): in
     # memory (gone when the scene closes, or flushed by hand) or on disk (a file a scene in the Cache folder).
     'xpu2/rhea_cache': ('memory', str),
@@ -137,7 +141,7 @@ KEYS = {
     # the viewport's camera is rendered once the mouse is let go.
     'xpu2/follow_drags': (False, bool),
     # Rhea's look (the user, 2026-12-03): its vector gradient (the default, outlines at full strength) or the radiance
-    # cache as it is (its outlines greying with distance).
+    # cache as it is (no outlines).
     'xpu2/rhea_style': ('vector', str),
 }
 RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance projection', 'vanilla')]
@@ -331,12 +335,13 @@ class Dialog(QtWidgets.QDialog):
         at = form.getWidgetPosition(self.realtime_share)[0] + 1
         form.insertRow(at, 'XPU2 RT engine', rt_engine)
         form.insertRow(at + 1, rt_drags)
-        # Rhea's outlines are part of its style, always drawn (the user, 2026-12-03: no separate switch for them).
+        # Rhea's outlines are part of the Vector gradient style alone (the user, 2026-12-03: no separate switch for them;
+        # 2026-12-05: none on Radiance projection).
         rhea_style = combo('xpu2/rhea_style', RHEA_STYLE_CHOICES,
-                           "MoonRay XPU2 RT (Rhea) only. How Rhea draws what it has learned while XPU2's picture comes in, with its "
-                           'outlines (silhouettes, edges between objects, creases). Vector gradient: each object as a clean gradient '
-                           'of its own colours, its outlines black at every distance. Radiance projection: the light Rhea has learned, as '
-                           'it is, its outlines greying with distance. Shows at the next picture')
+                           "MoonRay XPU2 RT (Rhea) only. How Rhea draws what it has learned while XPU2's picture comes in. "
+                           'Vector gradient: each object as a clean gradient of its own colours, with black outlines (silhouettes, '
+                           'edges between objects, creases) at every distance. Radiance projection: the light Rhea has learned, as '
+                           'it is, without outlines. Shows at the next picture')
         form.insertRow(at + 2, 'Rhea style', rhea_style)
         # Rhea's radiance cache (rhea/rhea_cache.h): in memory or on disk, and its button beside it, Flush (in memory) or
         # Clear (on disk) Radiance Cache.
@@ -353,6 +358,35 @@ class Dialog(QtWidgets.QDialog):
         rhea_row.addWidget(rhea_cache, 1)
         rhea_row.addWidget(self.rhea_button)
         form.insertRow(at + 3, 'Rhea radiance cache', rhea_row)
+        # XPU2 RT at half its size, made full size by OptiX's upscaling model (RealtimeDenoiser, xpu2_session.cc).
+        rt_resolution = combo('xpu2/rt_resolution', [('Full', 'full'), ('Half, upscaled by OptiX', 'half')],
+                              'MoonRay XPU2 only. The size realtime (RT on) renders at. Half: a quarter of the pixels, so each '
+                              'picture comes sooner, made full size and denoised by OptiX\'s upscaling model on the graphics '
+                              'card (fine detail is softer than at full size). Needs Realtime Denoising and an NVIDIA card. '
+                              'Render is full size either way')
+        form.insertRow(at + 4, 'XPU2 RT resolution', rt_resolution)
+        # Rhea learning from every bounce of XPU2's paths (SHaRC-style hashing, rhea/DESIGN.md 49 to 51).
+        rhea_sharc = combo('xpu2/rhea_sharc', [('Off', 'off'), ('Every bounce', 'learn'),
+                                               ('Every bounce, paths end on learned light', 'end')],
+                           'MoonRay XPU2 RT (Rhea) only. What Rhea learns from. Off: the surfaces XPU2\'s picture shows. Every '
+                           'bounce: also every surface XPU2\'s light bounces off, kept in a table on the graphics card, so a '
+                           'camera move shows more of what was out of view. Paths end on learned light: Rhea\'s learning '
+                           'frames also stop a path where the table already knows the light, learning sooner (XPU2\'s own '
+                           'picture never does). Shows at the next realtime start')
+        form.insertRow(at + 5, 'Rhea learns from', rhea_sharc)
+        # Rhea's neural radiance cache (rhea/nrc, rhea/DESIGN.md 54).
+        rhea_nrc = check('xpu2/rhea_nrc', 'Rhea neural cache',
+                         "MoonRay XPU2 RT (Rhea) only, an NVIDIA RTX card. A small neural network learns the scene's light from "
+                         "XPU2's paths as it renders, and fills in what Rhea has not learnt yet when the camera moves somewhere new, "
+                         'where Rhea otherwise blends from around it. Experimental. Shows at the next realtime start')
+        form.insertRow(at + 6, rhea_nrc)
+        # How XPU2's picture takes over from Rhea's after a move (rhea/DESIGN.md 46, 55).
+        rhea_progressive = combo('xpu2/rhea_progressive', [('All at once', 'whole'), ('Progressive', 'progressive')],
+                                 "MoonRay XPU2 RT (Rhea) only. How XPU2's picture takes over from Rhea's once the camera stops. "
+                                 "All at once: Rhea's picture stays until XPU2 has rendered every pixel, then XPU2's crossfades in "
+                                 "over it. Progressive: XPU2's samples blend in over Rhea's picture as they come, sharpening in place. "
+                                 'Shows at the next realtime start')
+        form.insertRow(at + 7, 'XPU2 takes over', rhea_progressive)
 
         def rhea_cache_chosen(_=None):
             on_disk = rhea_cache.currentData() == 'disk'
@@ -369,8 +403,12 @@ class Dialog(QtWidgets.QDialog):
             self.realtime_share.setEnabled(self.realtime_held is not None and xpu2)
             rt_engine.setEnabled(xpu2)
             rt_drags.setEnabled(xpu2)
+            rt_resolution.setEnabled(xpu2)
             rhea = xpu2 and rt_engine.currentData() == 'rhea'
             rhea_cache.setEnabled(rhea)
+            rhea_sharc.setEnabled(rhea)
+            rhea_nrc.setEnabled(rhea)
+            rhea_progressive.setEnabled(rhea)
             self.rhea_button.setEnabled(rhea)
         engine.currentIndexChanged.connect(engine_chosen)
         rt_engine.currentIndexChanged.connect(engine_chosen)
