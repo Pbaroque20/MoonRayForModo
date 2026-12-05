@@ -274,6 +274,14 @@ struct LaunchParams {
     const void* lineCamera;
     const void* lineSettings;
     float* lineOut;
+    // Rhea's SHaRC-style learning (rhea_points.h, rhea/DESIGN.md 49): the path tracer's vertices past the first appended
+    // to rheaPoints (room for rheaPointCapacity; rheaPointCount counts them, past the room too). Null: none recorded.
+    rheapoints::Point* rheaPoints;
+    U32* rheaPointCount;
+    U32 rheaPointCapacity, pad7;
+    // SHaRC's table on the card (rhea_store_core.h SharcInsert, rhea/DESIGN.md 50): the path tracer adds its vertices past
+    // the first into it, atomically. Null: none (then rheaPoints, or nothing).
+    const void* sharcInsert;
 };
 
 }  // namespace xpu2::interactive::async

@@ -114,6 +114,11 @@ struct RealtimeOptions {
     // The sparse radiance cache (DESIGN.md 43): cells with their light's slope, fine ones only where the light changes.
     bool storeSparse = true;
     double storeSparseTolerance = 0.08, storeSparseMinWeight = 2.0;
+    // SHaRC-style learning (DESIGN.md 49; XPU2_SESSION_RHEA_SHARC): XPU2's path vertices past the first hit into the store
+    // as each frame ends (ObjectStore::addPoints), each counted sharcWeight; room for sharcCapacity of them a lane a frame.
+    bool sharc = false;
+    double sharcWeight = 0.25;
+    size_t sharcCapacity = size_t(1) << 20;
     double creaseCos = 0.8;
     // The light smoothed over its surfaces (ObjectWarp::Options::smooth, DESIGN.md 39) and its settings.
     bool smooth = false;
@@ -1327,10 +1332,19 @@ public:
             colours = &filterRgba, outs.scale = &filterScale;
         }
         store.add(v, b.width, b.height, *colours, learnCounts, learnDepth, learnFar, &outs);
+        // SHaRC-style learning (op.sharc): the frame's path vertices past the first, once a result (a frame's progress
+        // pictures are learned from again and again, its points come once, with its end).
+        if (op.sharc && !film.points.empty() && film.points.data() != lastPoints) {
+            lastPoints = film.points.data();
+            pointsLearned += store.addPoints(v, film.points.data(), film.points.size(), float(op.sharcWeight));
+            pointsLost += film.pointsLost;
+        }
         learnSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
         ++learnings;
         return fresh.load();
     }
+    const void* lastPoints = nullptr;  // the last result whose path vertices went into the store (learn, op.sharc)
+    size_t pointsLearned = 0, pointsLost = 0;
     std::vector<ObjectStore::PixelExtra> learnExtra;
     std::vector<float> learnRgba;  // a despeckled picture's colours (learn's despeckle)
     // The sample filter (op.sampleFilter, DESIGN.md 40): the learned picture's colours merged by inverse variance over each

@@ -489,13 +489,15 @@ public:
         // realtime shows from a quarter of their pixels (a pixel in each two by two) while the view or the scene moves;
         // off (XPU2_SESSION_RT_UPSCALE=0, the kit's Lower Resolution While Moving off), the HDR model at that size,
         // enlarged after as it is (RealtimeDenoiser::upscale).
-        explicit Denoiser(GpuLane& lane, bool upscale = false) : lane_(lane) {
+        // withGuides false: none whatever the settings (Rhea's pictures, which write no albedo or normal).
+        explicit Denoiser(GpuLane& lane, bool upscale = false, bool withGuides = true) : lane_(lane) {
             const char* up = std::getenv("XPU2_SESSION_RT_UPSCALE");
             upscale_ = upscale && !(up && up[0] == '0');
             const char* guides = std::getenv("XPU2_SESSION_RT_GUIDES");
             const char* cleaned = std::getenv("MOONRAY_MODO_DENOISE_CLEAN_GUIDES");
             const std::string g = guides ? guides : cleaned && cleaned[0] == '0' ? "raw" : "clean";
             mode_ = g == "raw" ? Raw : g == "normal" ? NormalOnly : g == "none" ? NoGuides : Clean;
+            if (!withGuides) mode_ = NoGuides;
         }
         ~Denoiser() { release(); }
         Denoiser(const Denoiser&) = delete;
@@ -1923,6 +1925,81 @@ public:
         rheaStoreSlots_ = count, rheaStoreExtras_ = extras != nullptr, rheaStoreGrads_ = grads != nullptr;
         return sent;
     }
+    // Rhea's SHaRC-style learning (rhea_points.h, rhea/DESIGN.md 49): the path tracer's vertices past the first recorded
+    // into a buffer on the card of room for capacity records (0: none recorded, the buffer let go). Launches made after
+    // this record into it.
+    void rheaPoints(size_t capacity) {
+        rheaPointsCapacity_ = std::min<size_t>(capacity, 0x7fffffffu);
+        if (!rheaPointsCapacity_) {
+            rheaPointsDevice_.reset(), rheaPointCountDevice_.reset();
+            return;
+        }
+        const size_t bytes = rheaPointsCapacity_ * sizeof(rheapoints::Point);
+        if (!rheaPointsDevice_ || rheaPointsDevice_->bytes < bytes) rheaPointsDevice_ = device(bytes);
+        if (!rheaPointCountDevice_) {
+            rheaPointCountDevice_ = device(sizeof(U32));
+            memset32(rheaPointCountDevice_->pointer, 0u, 1);
+        }
+    }
+    // The records made since the last take, appended to out (and the count of those past the room, lost), the counter
+    // set back to none. Only with nothing of a frame's out (inFlight() 0): false otherwise, nothing taken.
+    bool rheaPointsTake(std::vector<rheapoints::Point>& out, size_t& lost) {
+        lost = 0;
+        if (!rheaPointsCapacity_ || !rheaPointsDevice_ || !rheaPointCountDevice_ || !inFlight_.empty()) return false;
+        ensure(rheaPointCountHost_, sizeof(U32));
+        copyOut(rheaPointCountHost_, rheaPointCountDevice_, sizeof(U32));
+        driver.drain();
+        const U32 made = *static_cast<const U32*>(rheaPointCountHost_->host());
+        const size_t kept = std::min<size_t>(made, rheaPointsCapacity_);
+        lost = made - kept;
+        if (kept) {
+            ensure(rheaPointsHost_, kept * sizeof(rheapoints::Point));
+            copyOut(rheaPointsHost_, rheaPointsDevice_, kept * sizeof(rheapoints::Point));
+            driver.drain();
+            const auto* q = static_cast<const rheapoints::Point*>(rheaPointsHost_->host());
+            out.insert(out.end(), q, q + kept);
+        }
+        memset32(rheaPointCountDevice_->pointer, 0u, 1);
+        return true;
+    }
+    // SHaRC's table on the card (rhea_store_core.h SharcCell, rhea/DESIGN.md 50): room for cells (rounded down to a power of
+    // two; 0: none, let go). Made empty; kept from frame to frame until sharcClear (an edit) or another size.
+    void sharcTable(size_t cells) {
+        size_t n = 0;
+        if (cells) {
+            n = 1;
+            while (n * 2 <= cells && n < (size_t(1) << 26)) n *= 2;
+        }
+        if (n == sharcCells_) return;
+        sharcCells_ = n, sharcCameraSet_ = false;
+        if (!n) {
+            sharcDevice_.reset(), sharcInsertDevice_.reset();
+            return;
+        }
+        sharcDevice_ = device(n * sizeof(rheastore::SharcCell));
+        sharcClear();
+    }
+    void sharcClear() {
+        if (sharcDevice_) memset32(sharcDevice_->pointer, 0u, sharcCells_ * sizeof(rheastore::SharcCell) / 4);
+    }
+    // The camera whose cells the path tracer's vertices go into (the frame's), and the store's options (its cells and
+    // pointer filled in here). Launches made after this insert into the table.
+    void sharcCamera(const rheastore::SharcInsert& base) {
+        if (!sharcDevice_) return;
+        sharcInsertHost_ = base;
+        sharcInsertHost_.cells = reinterpret_cast<rheastore::SharcCell*>(sharcDevice_->pointer);
+        sharcInsertHost_.mask = sharcCells_ - 1;
+        if (!sharcInsertDevice_) sharcInsertDevice_ = device(sizeof(rheastore::SharcInsert));
+        copyIn(sharcInsertDevice_, &sharcInsertHost_, sizeof(rheastore::SharcInsert));
+        sharcCameraSet_ = true;
+    }
+    size_t sharcCells() const { return sharcCells_; }
+    // Step 3 (rhea/DESIGN.md 51): the weight a cell needs for a path to end on it (0: never), for the launches made after.
+    void sharcTerminate(float minWeight) {
+        if (!sharcDevice_ || !sharcInsertDevice_ || !sharcCameraSet_ || sharcInsertHost_.terminateWeight == minWeight) return;
+        sharcInsertHost_.terminateWeight = minWeight;
+        copyIn(sharcInsertDevice_, &sharcInsertHost_, sizeof(rheastore::SharcInsert));
+    }
     // A view's lookup settings (the slots and mask filled in here); false where no store is on the card.
     bool rheaStoreView(const rheastore::View& v) {
         rheaViewReady_ = false;
@@ -1932,6 +2009,9 @@ public:
         rheaViewHost_.mask = rheaStoreSlots_ - 1;
         rheaViewHost_.extras = rheaStoreExtras_ ? reinterpret_cast<const rheastore::Extra*>(rheaExtrasDevice_->pointer) : nullptr;
         rheaViewHost_.grads = rheaStoreGrads_ ? reinterpret_cast<const rheastore::Grad*>(rheaGradsDevice_->pointer) : nullptr;
+        // SHaRC's table, where the store has nothing at a hit (rhea/DESIGN.md 50).
+        rheaViewHost_.sharc = sharcDevice_ ? reinterpret_cast<const rheastore::SharcCell*>(sharcDevice_->pointer) : nullptr;
+        rheaViewHost_.sharcMask = sharcDevice_ ? sharcCells_ - 1 : 0;
         if (!rheaViewDevice_) rheaViewDevice_ = device(sizeof(rheastore::View));
         copyIn(rheaViewDevice_, &rheaViewHost_, sizeof(rheastore::View));
         rheaViewReady_ = true;
@@ -3730,6 +3810,12 @@ private:
             p.pageEntry = reinterpret_cast<const U64L*>(fine_.pageEntry->pointer);
             p.slab = nullptr;  // slots are in blocks; each update carries its address
         }
+        if (sharcCells_ && sharcInsertDevice_ && sharcCameraSet_) p.sharcInsert = reinterpret_cast<const void*>(sharcInsertDevice_->pointer);
+        if (rheaPointsCapacity_ && rheaPointsDevice_ && rheaPointCountDevice_) {
+            p.rheaPoints = reinterpret_cast<rheapoints::Point*>(rheaPointsDevice_->pointer);
+            p.rheaPointCount = reinterpret_cast<U32*>(rheaPointCountDevice_->pointer);
+            p.rheaPointCapacity = U32(rheaPointsCapacity_);
+        }
         return p;
     }
     bool paramsFree() const {
@@ -3840,6 +3926,14 @@ private:
     size_t firstPending_ = 0;  // the rays of a firstHitsBegin not yet ended
     // Rhea's store on the card (rheaStoreSync, rheaStoreView) and its lookups each way (firstHits' looks).
     B rheaStoreDevice_, rheaExtrasDevice_, rheaGradsDevice_, rheaViewDevice_, firstLooksHost_, firstLooksDevice_;
+    // Rhea's SHaRC-style learning (rheaPoints, rheaPointsTake): the path vertices' records and their counter each way.
+    B rheaPointsDevice_, rheaPointCountDevice_, rheaPointsHost_, rheaPointCountHost_;
+    size_t rheaPointsCapacity_ = 0;
+    // SHaRC's table on the card (sharcTable, sharcClear, sharcCamera).
+    B sharcDevice_, sharcInsertDevice_;
+    rheastore::SharcInsert sharcInsertHost_{};
+    size_t sharcCells_ = 0;
+    bool sharcCameraSet_ = false;
     size_t rheaStoreSlots_ = 0;
     bool rheaStoreExtras_ = false, rheaStoreGrads_ = false;
     // Rhea's smoothing on the card (rheaSmooth): the nodes, the light each way, each pass's settings.

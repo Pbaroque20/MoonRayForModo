@@ -130,6 +130,8 @@ KEYS = {
     # XPU2 RT's engine: XPU2 Rhea (a camera move shown at once from XPU2's light kept on the surfaces, XPU2's own picture
     # fading in over it; the default, asked 2026-11-20), or XPU2's realtime frames as before.
     'xpu2/rt_engine': ('rhea', str),
+    'xpu2/rt_resolution': ('full', str),
+    'xpu2/rhea_sharc': ('off', str),
     # Where XPU2 RT (Rhea) keeps what it has learned of a scene for realtime turned on again (native.xpu2_rhea_cache): in
     # memory (gone when the scene closes, or flushed by hand) or on disk (a file a scene in the Cache folder).
     'xpu2/rhea_cache': ('memory', str),
@@ -353,6 +355,22 @@ class Dialog(QtWidgets.QDialog):
         rhea_row.addWidget(rhea_cache, 1)
         rhea_row.addWidget(self.rhea_button)
         form.insertRow(at + 3, 'Rhea radiance cache', rhea_row)
+        # XPU2 RT at half its size, made full size by OptiX's upscaling model (RealtimeDenoiser, xpu2_session.cc).
+        rt_resolution = combo('xpu2/rt_resolution', [('Full', 'full'), ('Half, upscaled by OptiX', 'half')],
+                              'MoonRay XPU2 only. The size realtime (RT on) renders at. Half: a quarter of the pixels, so each '
+                              'picture comes sooner, made full size and denoised by OptiX\'s upscaling model on the graphics '
+                              'card (fine detail is softer than at full size). Needs Realtime Denoising and an NVIDIA card. '
+                              'Render is full size either way')
+        form.insertRow(at + 4, 'XPU2 RT resolution', rt_resolution)
+        # Rhea learning from every bounce of XPU2's paths (SHaRC-style hashing, rhea/DESIGN.md 49 to 51).
+        rhea_sharc = combo('xpu2/rhea_sharc', [('Off', 'off'), ('Every bounce', 'learn'),
+                                               ('Every bounce, paths end on learned light', 'end')],
+                           'MoonRay XPU2 RT (Rhea) only. What Rhea learns from. Off: the surfaces XPU2\'s picture shows. Every '
+                           'bounce: also every surface XPU2\'s light bounces off, kept in a table on the graphics card, so a '
+                           'camera move shows more of what was out of view. Paths end on learned light: Rhea\'s learning '
+                           'frames also stop a path where the table already knows the light, learning sooner (XPU2\'s own '
+                           'picture never does). Shows at the next realtime start')
+        form.insertRow(at + 5, 'Rhea learns from', rhea_sharc)
 
         def rhea_cache_chosen(_=None):
             on_disk = rhea_cache.currentData() == 'disk'
@@ -369,8 +387,10 @@ class Dialog(QtWidgets.QDialog):
             self.realtime_share.setEnabled(self.realtime_held is not None and xpu2)
             rt_engine.setEnabled(xpu2)
             rt_drags.setEnabled(xpu2)
+            rt_resolution.setEnabled(xpu2)
             rhea = xpu2 and rt_engine.currentData() == 'rhea'
             rhea_cache.setEnabled(rhea)
+            rhea_sharc.setEnabled(rhea)
             self.rhea_button.setEnabled(rhea)
         engine.currentIndexChanged.connect(engine_chosen)
         rt_engine.currentIndexChanged.connect(engine_chosen)

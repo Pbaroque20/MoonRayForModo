@@ -190,6 +190,9 @@ struct Plan {
     // Realtime (the kit's RT, following the scene): a generations frame's first pass is a pixel in each 2x2 of a tile,
     // the second the rest (async_render.h Adaptive), and its pictures go out sooner.
     bool realtime=false;
+    // Realtime at half its size (the kit's XPU2 RT resolution, Half: the scene's res 2): the size it is shown at, made so
+    // by OptiX's upscaling model or enlarged (xpu2_session.cc RealtimeDenoiser, FadingShared::enlarge); 0 at full size.
+    unsigned shownWidth=0,shownHeight=0;
     // Whether a mesh follows the camera (adaptive tessellation, by the dicing camera): no camera-only fast path then.
     bool cameraDependent=false;
     // MoonRay's path tracer (PATH_TRACER.md), admitted only where the caller
@@ -3394,6 +3397,14 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
      g.most=unsigned(std::clamp(v[6],0.0f,16384.0f));g.cpu=v[7]!=0;if(v.size()>=9)g.realtime=v[8]!=0;}}
    const char* off=std::getenv("XPU2_SESSION_UNIFORM_BUDGET");if(off&&off[0]=='0')g.on=false;
    plan->generationsCpu=g.cpu;plan->realtime=g.realtime;
+   // Realtime at res 2: shown at the unrezed region window's size (image_width x image_height without windows); an odd
+   // side is a pixel over twice the rezed one (SceneVariables::getRezedApertureWindow truncates).
+   if(plan->realtime&&resolution==2.0f){
+    auto window=[&](const char* key,int& w,int& h){const auto& v=get<rdl::IntVector>(sv,key);
+     if(v.size()!=4||v[0]==std::numeric_limits<int>::lowest())return false;w=v[2]-v[0];h=v[3]-v[1];return true;};
+    int fw=get<rdl::Int>(sv,"image_width"),fh=get<rdl::Int>(sv,"image_height");
+    if(!window("region_window",fw,fh))window("aperture_window",fw,fh);
+    if(fw>width&&fh>height&&fw<=2*width+1&&fh<=2*height+1)plan->shownWidth=unsigned(fw),plan->shownHeight=unsigned(fh);}
    const unsigned long long pixels=(unsigned long long)(plan->viewport[2]-plan->viewport[0])*(unsigned long long)(plan->viewport[3]-plan->viewport[1]);
    if(allowAdaptive&&g.on&&plan->pixelSamples.empty()&&plan->camera.type!=surface::CameraBake){
     if(!plan->adaptive){

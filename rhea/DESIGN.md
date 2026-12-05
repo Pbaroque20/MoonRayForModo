@@ -1758,3 +1758,57 @@ or a texture bound straight to the diffuse colour), and only at the grid's nodes
   is. A cell over a seam of its coordinates (spread over a quarter) keeps the nodes' colours.
 
 Switches: `XPU2_SESSION_RHEA_POSTER` (0: off), `_POSTER_SIZE` (64), `_POSTER_LEVELS` (4). Not yet seen in Modo.
+
+## 49. SHaRC-style learning from every bounce (2026-12-04)
+
+The plan's 2a (SHaRC, spatially hashed radiance caching): Rhea learnt only from the first hits of XPU2's pictures, so a
+camera move into what the picture never showed found nothing. XPU2's path tracer now records each path vertex past the
+first (`async_integrator.h`, `rhea_points.h`): its place, normal, object and the light it sends back up the path, Lo =
+(the radiance added while it was open) / the throughput at it, closed as the stack unwinds (at most 8 open). Only
+vertices of full presence on a surface that is not a fatal BSDF. Step 1 sent them to the processor
+(`ObjectStore::addPoints`), sized as a first hit would be from the camera (`view.facing` for the stretch).
+
+Measured with step 1 (base -> SHaRC; error is the harness's own scale, the stretch then compared spaces wrongly):
+
+| Case | Error, all | Known view | Step time | Store |
+|---|---|---|---|---|
+| Car | 3.84 -> 3.88 | 77 -> 99% | 71 -> 95 ms | 23.5 -> 184.5 MB |
+| Behind the car | 6.63 -> 4.69 (-29%) | 45 -> 80% | 64 -> 91 ms | |
+| Dragon over the sea | 1.42 -> 1.87 | 39 -> 92% | 85 -> 295 ms | 12.5 -> 93 MB |
+
+Behind the car, what it is for, gained most; the processor's adds cost time and memory everywhere (dragon 1.6 s of adds).
+
+## 50. SHaRC's table on the card (2026-12-04)
+
+`XPU2_SESSION_RHEA_SHARC=2`: the vertices go into a fixed table on the graphics card instead (`rhea_store_core.h`
+`SharcCell`, 2^22 cells by default, `_SHARC_CELLS`), by atomics during XPU2's own path tracing: a cell's key is the
+store's hash (place at its size, side, object), sized from the frame's camera as the store's are, both sides' bins. No
+processor work, no growth. A hit's lookup (launch mode 5, `lookupHit`) falls back to it where the store has nothing,
+trilinear as `means`; its light is also the diffuse part, which the vector look shades with (zero, a cell found there drew
+black). Cleared when the store is. Kit: Preferences, Rhea learns from: Every bounce.
+
+## 51. Paths ending on learnt light (2026-12-04)
+
+`XPU2_SESSION_RHEA_SHARC_TERMINATE` (with mode 2): a path at a vertex past the first ends where its cell holds that
+weight, adding the cell's light times the throughput. Only Rhea's learning frames (learn-ahead, drag learning): XPU2's
+frame at rest always passes 0, so what is shown stays unbiased. Kit: Rhea learns from: Every bounce, paths end on learnt
+light (weight 8). Measurements were stopped (the user: "skip the measurement tests and ill test how it feels"): off by
+default until judged in Modo.
+
+## 52. XPU2 RT at half size, upscaled by OptiX (2026-12-04)
+
+Kit: Preferences, XPU2 RT resolution: Half, upscaled by OptiX. Realtime XPU2 scenes are written with `res` 2
+(`render.py` `_rt_half`); the session knows the size shown (`Plan::shownWidth`, the unrezed window; an odd side a pixel
+over twice the rezed one). XPU2's beauty goes through OptiX's UPSCALE2X with its guides (`RealtimeDenoiser` half engine,
+no halving); Rhea's pictures, which write no albedo or normal, through the same model without guides (`upscaleBare`,
+`XPU2_SESSION_RHEA_OPTIX_UPSCALE=0`: off); everything else published at the rendered size is enlarged bilinearly by the
+shared picture (`FadingShared::enlarge`), so the kit always gets the size shown.
+
+## 53. A moved item carries its light (2026-12-04)
+
+The store is in trace (world) space: an item moved by its transform found nothing learnt where it now was, and XPU2
+filled it in. `ObjectStore::moveObject`: with cells by object (on by default), each moved mesh's cells go by the change of
+its placement (`inverse(old objectToWorld) new`, the identity for a mesh first moved): a cell by its middle, its side by
+its axis turned (the inverse transpose), its size by the move's scale; the cells left are emptied (weight 0). Slopes and
+view-dependent sums are not carried. Once a plan, before the item's first picture (`rheaCarryMoves`).
+`XPU2_SESSION_RHEA_CARRY_MOVES=0`: off. SHaRC's card table is not carried: where the item now is, the carried cells come first.
