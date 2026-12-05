@@ -66,6 +66,12 @@ class FormG(unittest.TestCase):
         self.assertEqual(packed(scene(max_mirror_depth=0))['depths'][4], 0)
         self.assertEqual(packed(scene(max_mirror_depth=8, max_depth=8))['depths'], (8, 2, 2, 1, 8))
 
+    def test_the_scenes_bounces_are_not_held_to_8(self):
+        # The Dose scene (the user, 2026-12-05): 16 Total and 8 Glossy bounces, held to 8 before, left its water drops black
+        # where the light trapped between a drop and the can ran out; the scene's own numbers now, as MoonRay takes them.
+        self.assertEqual(packed(scene(max_depth=16, max_glossy_depth=8, max_mirror_depth=8))['depths'], (16, 2, 8, 1, 8))
+        self.assertEqual(packed(scene(max_depth=64, max_diffuse_depth=12, max_mirror_depth=64))['depths'], (64, 12, 2, 1, 16))
+
     def test_pixel_aspect(self):
         plain, tall = packed(scene()), packed(scene({'pixel_aspect': 1.5}))
         # The window's height over the pixel aspect ratio, as MoonRay's, its width kept: the field of view as before and
