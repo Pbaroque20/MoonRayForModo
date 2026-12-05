@@ -1521,7 +1521,10 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         raise ValueError('Camera focal length must be positive at both shutter endpoints')
     from .presence_shadows import render_values as presence_render_values
     settings = presence_render_values(scene)
-    depths = [min(8, settings[key]) for key in ('max_depth', 'max_diffuse_depth', 'max_glossy_depth', 'max_volume_depth')]
+    # The scene's bounces as MoonRay takes them (render settings, 0 to 64). Held to 8 before, a scene asking for more lost
+    # light trapped between surfaces: water drops on a can, whose light goes in, off the label and out, came out black
+    # where MoonRay's 16 Total bounces carried them through (the user, 2026-12-05, the Dose scene).
+    depths = [int(settings[key]) for key in ('max_depth', 'max_diffuse_depth', 'max_glossy_depth', 'max_volume_depth')]
     # Form 'f': Mirror / Refraction bounces too (max_mirror_depth), for smooth glass past Total bounces
     # (native.mirror_outside_total), at most 16 as XPU2 takes.
     depths.append(min(16, int(settings.get('max_mirror_depth', 4))))
