@@ -141,7 +141,7 @@ KEYS = {
     # the viewport's camera is rendered once the mouse is let go.
     'xpu2/follow_drags': (False, bool),
     # Rhea's look (the user, 2026-12-03): its vector gradient (the default, outlines at full strength) or the radiance
-    # cache as it is (its outlines greying with distance).
+    # cache as it is (no outlines).
     'xpu2/rhea_style': ('vector', str),
 }
 RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance projection', 'vanilla')]
@@ -335,12 +335,13 @@ class Dialog(QtWidgets.QDialog):
         at = form.getWidgetPosition(self.realtime_share)[0] + 1
         form.insertRow(at, 'XPU2 RT engine', rt_engine)
         form.insertRow(at + 1, rt_drags)
-        # Rhea's outlines are part of its style, always drawn (the user, 2026-12-03: no separate switch for them).
+        # Rhea's outlines are part of the Vector gradient style alone (the user, 2026-12-03: no separate switch for them;
+        # 2026-12-05: none on Radiance projection).
         rhea_style = combo('xpu2/rhea_style', RHEA_STYLE_CHOICES,
-                           "MoonRay XPU2 RT (Rhea) only. How Rhea draws what it has learned while XPU2's picture comes in, with its "
-                           'outlines (silhouettes, edges between objects, creases). Vector gradient: each object as a clean gradient '
-                           'of its own colours, its outlines black at every distance. Radiance projection: the light Rhea has learned, as '
-                           'it is, its outlines greying with distance. Shows at the next picture')
+                           "MoonRay XPU2 RT (Rhea) only. How Rhea draws what it has learned while XPU2's picture comes in. "
+                           'Vector gradient: each object as a clean gradient of its own colours, with black outlines (silhouettes, '
+                           'edges between objects, creases) at every distance. Radiance projection: the light Rhea has learned, as '
+                           'it is, without outlines. Shows at the next picture')
         form.insertRow(at + 2, 'Rhea style', rhea_style)
         # Rhea's radiance cache (rhea/rhea_cache.h): in memory or on disk, and its button beside it, Flush (in memory) or
         # Clear (on disk) Radiance Cache.

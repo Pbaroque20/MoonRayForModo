@@ -2884,13 +2884,24 @@ class Panel(Tools, QtWidgets.QWidget):
         before=getattr(self,'_camera_seen',None)
         views=self._view_matrices()
         if before is None or before[0]!=identity:
-            # The drag's first step: the viewports that look through the camera now.
+            # The drag's first step: the viewports that look through the camera now, and where the camera item stands.
             self._camera_views=[index for index,seen in enumerate(views) if near(seen,matrix)]
+            self._camera_item=matrix
         else:
+            item=matrix
+            found=False
             for index in getattr(self,'_camera_views',()):
                 seen=views[index] if index<len(views) else None
-                if seen is not None and not near(seen,matrix):
-                    matrix=seen;break
+                if seen is not None and not near(seen,item):
+                    matrix=seen;found=True;break
+            # No viewport looking from elsewhere this time (one not read, or one showing the camera item's place for a
+            # moment): the camera item's place is where the drag began, Modo moving it only at the release, so where the
+            # camera was last seen stands; the item's own place only where the item itself has moved (a transform, the
+            # release). Taken as is, a step went out from where the drag began and the next came back (the user,
+            # 2026-12-05: "a harsh snap from the initial camera position").
+            if not found:
+                if near(item,getattr(self,'_camera_item',None)):matrix=before[1]
+                else:self._camera_item=item
         self._camera_seen=(identity,matrix);self._camera_place=matrix
         return {identity} if before is not None and before[0]==identity and not near(before[1],matrix) else set()
 

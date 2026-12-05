@@ -809,15 +809,16 @@ def xpu2_rhea_cache():
 
 def xpu2_rhea_style():
     """Rhea's look (Preferences: Rhea style): 'vector', its vector gradient with outlines at full strength (the default),
-    or 'vanilla', the radiance cache as it is with its outlines greying with distance."""
+    or 'vanilla', the radiance cache as it is, without outlines."""
     value = str(_setting('xpu2/rhea_style', 'vector')).lower()
     return value if value in ('vector', 'vanilla') else 'vector'
 
 
 def xpu2_rhea_outlines():
-    """Whether Rhea draws its own outlines over its picture: always, as part of its style (Preferences: Rhea style;
-    the user, 2026-12-03: the Rhea outlines switch was redundant). A Rhea outlines switch left off before is not read."""
-    return True
+    """Whether Rhea draws its own outlines over its picture: with the Vector gradient style alone (Preferences: Rhea
+    style; the user, 2026-12-05: "outlines were not supposed to be on radiance projection style, only on vector
+    gradient"). No switch of their own (the user, 2026-12-03); a Rhea outlines switch left off before is not read."""
+    return xpu2_rhea_style() == 'vector'
 
 
 def xpu2_follow_drags():

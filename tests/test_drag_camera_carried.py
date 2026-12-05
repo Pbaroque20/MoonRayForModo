@@ -38,5 +38,14 @@ class DragCameraCarried(unittest.TestCase):
         self.assertIn('camera_alone=fast is not None and not others and bool(carried)', text)
 
 
+class StartPlaceNotTaken(unittest.TestCase):
+    """Mid-drag, with no viewport found looking from elsewhere on a tick, the camera stays where it was last seen, not
+    at the camera item's place (where the drag began: Modo moves the item only at the release)."""
+    def test_fallback_keeps_the_last_place(self):
+        text = PANEL.read_text(encoding='utf-8')
+        self.assertIn("if near(item,getattr(self,'_camera_item',None)):matrix=before[1]", text)
+        self.assertIn("self._camera_item=matrix", text)
+
+
 if __name__ == '__main__':
     unittest.main()
