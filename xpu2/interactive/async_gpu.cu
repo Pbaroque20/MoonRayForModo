@@ -314,6 +314,7 @@ static __device__ __noinline__ void run(GpuBackend& backend, U32 pixel, U32 inde
     // Rhea's SHaRC-style learning (rhea_points.h): the sample's path vertices past the first, where the lane asks.
     if (params.rheaPoints) r.points = rheapoints::Sink{params.rheaPoints, params.rheaPointCapacity, params.rheaPointCount};
     if (params.sharcInsert) r.sharc = static_cast<const rheastore::SharcInsert*>(params.sharcInsert);
+    if (params.nrcSink) r.nrc = *static_cast<const rheanrc::Sink*>(params.nrcSink);
     const long long began = params.heat ? clock64() : 0;
     const long long sampleFrom = backend.tick();
     struct Whole {  // the GPU profile: the whole sample, however it ends

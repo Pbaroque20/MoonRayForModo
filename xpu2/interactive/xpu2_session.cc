@@ -42,6 +42,7 @@
 #include "aov_display.h"
 #include "../../rhea/rhea_realtime.h"
 #include "../../rhea/rhea_cache.h"
+#include "../../rhea/nrc/rhea_nrc_client.h"
 #include <scene_rdl2/scene/rdl2/RenderOutput.h>
 #include <scene_rdl2/scene/rdl2/rdl2.h>
 #include <scene_rdl2/scene/rdl2/BinaryReader.h>
@@ -2848,6 +2849,30 @@ int session(const Args& args, const fs::path& directory) {
     const char* rtEngine = std::getenv("XPU2_SESSION_RT_ENGINE");
     const bool rheaWanted = rtEngine && std::string(rtEngine) == "rhea";
     rhea::Realtime rheaView;
+    // Rhea's neural radiance cache (rhea/nrc, rhea/DESIGN.md 54; XPU2_SESSION_RHEA_NRC=1): rhea_nrc.dll beside this
+    // program, trained from the frames' path vertices (a share of them, about _NRC_SAMPLES a lane a frame), asked by
+    // Rhea's phase one for what its store does not know. Its inputs are placed in the scene's bounds as it first saw them,
+    // kept until the store is forgotten (the network learnt in them).
+    rhea::NrcClient rheaNrc;
+    bool rheaNrcRefused = false, rheaNrcBounded = false;
+    float rheaNrcLo[3] = {0, 0, 0}, rheaNrcInv[3] = {1, 1, 1};
+    unsigned rheaNrcKeep = 1024;
+    const size_t rheaNrcRoom = [] {
+        const char* v = std::getenv("XPU2_SESSION_RHEA_NRC_SAMPLES");
+        return v ? size_t(std::clamp(std::atof(v), 0.0, 4.0e6)) : size_t(1) << 17;
+    }();
+    auto rheaNrcOptions = [&](async::RenderOptions& o) {
+        o.nrcSamples = rheaNrc.ready() && rheaNrcBounded ? rheaNrcRoom : 0;
+        for (int k = 0; k < 3; ++k) o.nrcLo[k] = rheaNrcLo[k], o.nrcInv[k] = rheaNrcInv[k];
+        o.nrcKeep = rheaNrcKeep;
+    };
+    // A frame's samples to the trainer; the share kept steered so that a frame makes about its room.
+    auto rheaNrcFeed = [&](const async::RenderResult& r) {
+        if (!rheaNrc.ready()) return;
+        const size_t made = r.nrc.size() + r.nrcLost;
+        if (made) rheaNrcKeep = unsigned(std::clamp(double(rheaNrcKeep) * double(rheaNrcRoom) / double(made), 1.0, 1024.0));
+        if (!r.nrc.empty()) rheaNrc.feed(std::vector<rhea::NrcClient::Sample>(r.nrc));
+    };
     // Rhea's radiance cache (rhea/rhea_cache.h): what the store learned of a scene kept for realtime turned on again on it,
     // in memory or on disk (XPU2_SESSION_RHEA_CACHE), flushed by the kit (flush.stamp).
     rhea::StoreCache rheaCache;
@@ -3287,12 +3312,14 @@ int session(const Args& args, const fs::path& directory) {
                 o.deviceChain = deviceChain, o.cellular = cellular, o.generationsCpu = generationsCpu, o.partial = partial;
                 o.abandonOnCancel = true;
                 o.sharcTerminate = rheaSharcTerminate();  // step 3: a learning frame, never shown (rhea/DESIGN.md 51)
+                rheaNrcOptions(o);  // and the neural cache taught by it (rhea/DESIGN.md 54)
                 async::Watch w;
                 w.stop = waiting;
                 w.previewSeconds = 1e9;
                 o.watch = &w;
                 const auto t = Clock::now();
                 x = r->render(o);
+                rheaNrcFeed(x);
                 rendered += std::chrono::duration<double>(Clock::now() - t).count();
                 if (x.cancelled && card) {
                     rheaAheadRenderer = std::move(r);    // its launches finish behind it (drained after the next phase one)
@@ -3404,6 +3431,7 @@ int session(const Args& args, const fs::path& directory) {
             o.deviceChain = deviceChain, o.cellular = cellular, o.generationsCpu = generationsCpu, o.partial = partial;
             o.abandonOnCancel = true;
             o.sharcTerminate = rheaSharcTerminate();  // step 3: a learning frame, never shown (rhea/DESIGN.md 51)
+            rheaNrcOptions(o);  // and the neural cache taught by it (rhea/DESIGN.md 54)
             const auto began = Clock::now();
             async::Watch w;
             w.stop = [&] {
@@ -3413,6 +3441,7 @@ int session(const Args& args, const fs::path& directory) {
             w.previewSeconds = 1e9;
             o.watch = &w;
             x = r->render(o);
+            rheaNrcFeed(x);
             if (x.cancelled && card) {
                 rheaHarvestPlan = p;  // the launches' samples, into the store
                 if (byCommand) rheaAheadRenderer = std::move(r), rheaAheadCard = true;  // drained after the next phase one
@@ -3532,6 +3561,9 @@ int session(const Args& args, const fs::path& directory) {
             lastDenoised.rgb = rgb, lastDenoised.w = w, lastDenoised.h = h, lastDenoised.id = id, lastDenoised.ready = true;
         }
         rheaPhaseOneDone = rheaView.warpComplete();
+        if (rheaView.objectWarp.nrcAnswered)
+            std::printf("MoonRay XPU2: Rhea's neural cache: %zu hits (%zu of them glossy ones the store knew), in %.1f ms (%llu steps trained, loss %.4f)\n",
+                        rheaView.objectWarp.nrcAnswered, rheaView.objectWarp.nrcGlossyAsked(), rheaView.objectWarp.nrcSeconds * 1000.0, rheaNrc.steps(), double(rheaNrc.loss()));
         rheaStagesShown = rheaPhaseOneDone ? stage + 1 : stage;
         const rhea::ObjectWarp& ow = rheaView.objectWarp;
         std::printf("MoonRay XPU2: Rhea: the camera's picture ahead of the GPU in %.3f s (first picture %.3f s, %u pictures, %zu rays, "
@@ -3850,6 +3882,10 @@ int session(const Args& args, const fs::path& directory) {
                         rheaCache.park(rheaView.store);
                         rheaView.reset();
                         rheaCache.liveKey.clear();
+                        // The neural cache forgotten with it too (rhea/DESIGN.md 54), its bounds read again.
+                        if (rheaNrc.ready()) rheaNrc.reset();
+                        rheaView.objectWarp.nrcForget();
+                        rheaNrcBounded = false;
                         // SHaRC's table on the card forgotten with the store (rhea/DESIGN.md 50).
                         if (gpu && gpuUsable && gpu->sharcCells()) {
                             gpu->use();
@@ -4559,6 +4595,45 @@ int session(const Args& args, const fs::path& directory) {
                         gpu->sharcTable(0);  // Rhea off, or another mode: let go
                     }
                 }
+                // Rhea's neural radiance cache (rhea/DESIGN.md 54): opened on the first frame that asks for it (a card
+                // with tensor cores, the DLL beside this program); the scene's bounds read once for its inputs.
+                if (rheaNow && envOn("XPU2_SESSION_RHEA_NRC", false) && !rheaNrcRefused && gpu && gpuUsable) {
+                    if (!rheaNrc.ready()) {
+                        std::string why;
+                        if (rheaNrc.open(executableFolder(), why))
+                            std::printf("MoonRay XPU2: Rhea's neural cache on (rhea_nrc.dll)\n");
+                        else
+                            rheaNrcRefused = true, std::printf("MoonRay XPU2: Rhea's neural cache off: %s\n", why.c_str());
+                        std::fflush(stdout);
+                    }
+                    if (rheaNrc.ready() && !rheaNrcBounded && scene.cpuScene && scene.cpuScene->scene) {
+                        alignas(16) RTCBounds b;
+                        rtcGetSceneBounds(scene.cpuScene->scene, &b);
+                        const float lo[3] = {b.lower_x, b.lower_y, b.lower_z}, hi[3] = {b.upper_x, b.upper_y, b.upper_z};
+                        bool ok = true;
+                        for (int k = 0; k < 3; ++k) ok = ok && std::isfinite(lo[k]) && std::isfinite(hi[k]) && hi[k] >= lo[k];
+                        if (ok) {
+                            for (int k = 0; k < 3; ++k) {
+                                const float pad = 0.05f * (hi[k] - lo[k]) + 1e-3f;
+                                rheaNrcLo[k] = lo[k] - pad, rheaNrcInv[k] = 1.0f / (hi[k] - lo[k] + 2.0f * pad);
+                            }
+                            rheaNrcBounded = true;
+                        }
+                    }
+                    rheaNrcOptions(options);
+                    if (rheaNrc.ready() && rheaNrcBounded) {
+                        rheaView.objectWarp.nrcInfer = [&](const float* in, float* out, unsigned n) { return rheaNrc.infer(in, out, n); };
+                        // Glossy surfaces the store knows asked too (DESIGN.md 54; _NRC_GLOSSY=0: off, _NRC_ROUGHNESS the most).
+                        rheaView.objectWarp.nrcGlossyOn = envOn("XPU2_SESSION_RHEA_NRC_GLOSSY", true);
+                        if (const char* v = std::getenv("XPU2_SESSION_RHEA_NRC_ROUGHNESS"))
+                            rheaView.objectWarp.nrcGlossyRoughness = float(std::clamp(std::atof(v), 0.0, 1.0));
+                        for (int k = 0; k < 3; ++k) rheaView.objectWarp.nrcShape.lo[k] = rheaNrcLo[k], rheaView.objectWarp.nrcShape.inv[k] = rheaNrcInv[k];
+                    } else
+                        rheaView.objectWarp.nrcInfer = nullptr;
+                } else {
+                    options.nrcSamples = 0;
+                    rheaView.objectWarp.nrcInfer = nullptr;
+                }
                 auto rheaFrames = [&](const async::RenderOptions& base) {
                     async::RenderResult shown;
                     // Other geometry than the probes were found on (the full plan after a coarse first pass, a camera move that
@@ -4800,6 +4875,9 @@ int session(const Args& args, const fs::path& directory) {
                         show(*first);
                         rheaView.publishedWarp();
                         rheaPhaseOneDone = rheaView.warpComplete();
+                        if (rheaView.objectWarp.nrcAnswered)
+                            std::printf("MoonRay XPU2: Rhea's neural cache: %zu hits (%zu of them glossy ones the store knew), in %.1f ms (%llu steps trained, loss %.4f)\n",
+                                        rheaView.objectWarp.nrcAnswered, rheaView.objectWarp.nrcGlossyAsked(), rheaView.objectWarp.nrcSeconds * 1000.0, rheaNrc.steps(), double(rheaNrc.loss()));
                         rheaStagesShown = std::max(already, rheaPhaseOneDone ? stage + 1 : stage);
                         const double took = std::chrono::duration<double>(Clock::now() - warpBegan).count();
                         if (rheaView.objectDrawn) {
@@ -5428,6 +5506,7 @@ int session(const Args& args, const fs::path& directory) {
                     const auto restBegan = Clock::now();
                     rheaStatus(rheaKnown, true);  // XPU2 teaching the store
                     const async::RenderResult x = renderer->render(o);
+                    rheaNrcFeed(x);  // its path vertices teach the neural cache (rhea/DESIGN.md 54)
                     const size_t pixels = size_t(width) * height;
                     // What XPU2 rendered, to its end or its stop (a drag's next step: whatever its samples reached).
                     if (rheaView.op.learnRaw && !x.failed) learnedPixels += rheaView.learn(*scene.plan, x, scene.cpuScene.get());

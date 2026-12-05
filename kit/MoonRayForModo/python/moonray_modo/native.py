@@ -589,7 +589,7 @@ def source_switches():
         xpu2_rhea_cache(),
         # And with another XPU2 RT engine, or what Rhea learns from, read as it starts too: without them, Rhea chosen after
         # XPU2 RT left the session on XPU2's frames while the kit said Rhea (the user, 2026-12-04).
-        xpu2_rt_engine(), xpu2_rhea_sharc())
+        xpu2_rt_engine(), xpu2_rhea_sharc(), xpu2_rhea_nrc())
 
 
 def binary_geometry():
@@ -787,6 +787,11 @@ def xpu2_rhea_sharc():
     return value if value in ('off', 'learn', 'end') else 'off'
 
 
+def xpu2_rhea_nrc():
+    """Whether Rhea's neural radiance cache is on (Preferences: Rhea neural cache; off by default)."""
+    return str(_setting('xpu2/rhea_nrc', 'false')).lower() in ('true', '1')
+
+
 def xpu2_rhea_cache():
     """Where XPU2 RT (Rhea) keeps what it has learned of a scene for realtime turned on again (Preferences: Rhea radiance
     cache): 'memory' (the default; gone when the scene closes) or 'disk' (a file a scene in the Cache folder's Rhea
@@ -830,6 +835,8 @@ def xpu2_environment(runtime):
             # What Rhea learns from (rhea/DESIGN.md 49 to 51): 2, SHaRC's table on the card; paths ending on a cell of 8.
             'XPU2_SESSION_RHEA_SHARC': '0' if xpu2_rhea_sharc() == 'off' else '2',
             'XPU2_SESSION_RHEA_SHARC_TERMINATE': '8' if xpu2_rhea_sharc() == 'end' else '0',
+            # Rhea's neural radiance cache (rhea/DESIGN.md 54): rhea_nrc.dll beside moonray_xpu2.exe.
+            'XPU2_SESSION_RHEA_NRC': '1' if xpu2_rhea_nrc() else '0',
             'XPU2_SESSION_RHEA_CACHE_FOLDER': str(__import__('moonray_modo.cache_folder', fromlist=['rhea_folder']).rhea_folder()),
             # Its devices (Preferences > MoonRay > XPU2 > Device Management): 2 both, 1 the graphics cards, 0 the processor,
             # and which cards and processor groups where some are off.

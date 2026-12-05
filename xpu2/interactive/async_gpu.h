@@ -1962,6 +1962,51 @@ public:
         memset32(rheaPointCountDevice_->pointer, 0u, 1);
         return true;
     }
+    // Rhea's neural radiance cache's samples (rhea_nrc_samples.h, rhea/DESIGN.md 54): room for capacity of them on the card
+    // (0: none, let go), the scene's bounds (lo, inv) and the share kept (out of 1024). Launches made after record into it.
+    void nrcSamples(size_t capacity, const float lo[3], const float inv[3], unsigned keep) {
+        nrcCapacity_ = std::min<size_t>(capacity, 0x7fffffffu);
+        if (!nrcCapacity_) {
+            nrcDevice_.reset(), nrcCountDevice_.reset(), nrcSinkDevice_.reset();
+            return;
+        }
+        const size_t bytes = nrcCapacity_ * sizeof(rheanrc::Sample);
+        if (!nrcDevice_ || nrcDevice_->bytes < bytes) nrcDevice_ = device(bytes);
+        if (!nrcCountDevice_) {
+            nrcCountDevice_ = device(sizeof(U32));
+            memset32(nrcCountDevice_->pointer, 0u, 1);
+        }
+        if (!nrcSinkDevice_) nrcSinkDevice_ = device(sizeof(rheanrc::Sink));
+        rheanrc::Sink s;
+        s.data = reinterpret_cast<rheanrc::Sample*>(nrcDevice_->pointer);
+        s.capacity = unsigned(nrcCapacity_);
+        s.count = reinterpret_cast<unsigned*>(nrcCountDevice_->pointer);
+        for (int k = 0; k < 3; ++k) s.lo[k] = lo[k], s.inv[k] = inv[k];
+        s.keep = keep;
+        nrcSinkHost_ = s;
+        copyIn(nrcSinkDevice_, &nrcSinkHost_, sizeof(rheanrc::Sink));
+    }
+    // The samples made since the last take, appended to out (the count past the room, lost), the counter set back.
+    // Only with nothing of a frame's out (inFlight() 0): false otherwise, nothing taken.
+    bool nrcTake(std::vector<rheanrc::Sample>& out, size_t& lost) {
+        lost = 0;
+        if (!nrcCapacity_ || !nrcDevice_ || !nrcCountDevice_ || !inFlight_.empty()) return false;
+        ensure(nrcCountHost_, sizeof(U32));
+        copyOut(nrcCountHost_, nrcCountDevice_, sizeof(U32));
+        driver.drain();
+        const U32 made = *static_cast<const U32*>(nrcCountHost_->host());
+        const size_t kept = std::min<size_t>(made, nrcCapacity_);
+        lost = made - kept;
+        if (kept) {
+            ensure(nrcHost_, kept * sizeof(rheanrc::Sample));
+            copyOut(nrcHost_, nrcDevice_, kept * sizeof(rheanrc::Sample));
+            driver.drain();
+            const auto* q = static_cast<const rheanrc::Sample*>(nrcHost_->host());
+            out.insert(out.end(), q, q + kept);
+        }
+        memset32(nrcCountDevice_->pointer, 0u, 1);
+        return true;
+    }
     // SHaRC's table on the card (rhea_store_core.h SharcCell, rhea/DESIGN.md 50): room for cells (rounded down to a power of
     // two; 0: none, let go). Made empty; kept from frame to frame until sharcClear (an edit) or another size.
     void sharcTable(size_t cells) {
@@ -3811,6 +3856,7 @@ private:
             p.slab = nullptr;  // slots are in blocks; each update carries its address
         }
         if (sharcCells_ && sharcInsertDevice_ && sharcCameraSet_) p.sharcInsert = reinterpret_cast<const void*>(sharcInsertDevice_->pointer);
+        p.nrcSink = nrcCapacity_ && nrcSinkDevice_ ? reinterpret_cast<const void*>(nrcSinkDevice_->pointer) : nullptr;
         if (rheaPointsCapacity_ && rheaPointsDevice_ && rheaPointCountDevice_) {
             p.rheaPoints = reinterpret_cast<rheapoints::Point*>(rheaPointsDevice_->pointer);
             p.rheaPointCount = reinterpret_cast<U32*>(rheaPointCountDevice_->pointer);
@@ -3927,10 +3973,13 @@ private:
     // Rhea's store on the card (rheaStoreSync, rheaStoreView) and its lookups each way (firstHits' looks).
     B rheaStoreDevice_, rheaExtrasDevice_, rheaGradsDevice_, rheaViewDevice_, firstLooksHost_, firstLooksDevice_;
     // Rhea's SHaRC-style learning (rheaPoints, rheaPointsTake): the path vertices' records and their counter each way.
-    B rheaPointsDevice_, rheaPointCountDevice_, rheaPointsHost_, rheaPointCountHost_;
+    B rheaPointsDevice_, rheaPointCountDevice_, rheaPointsHost_, rheaPointCountHost_, nrcHost_, nrcCountHost_;
     size_t rheaPointsCapacity_ = 0;
     // SHaRC's table on the card (sharcTable, sharcClear, sharcCamera).
     B sharcDevice_, sharcInsertDevice_;
+    B nrcDevice_, nrcCountDevice_, nrcSinkDevice_;
+    size_t nrcCapacity_ = 0;
+    rheanrc::Sink nrcSinkHost_;
     rheastore::SharcInsert sharcInsertHost_{};
     size_t sharcCells_ = 0;
     bool sharcCameraSet_ = false;

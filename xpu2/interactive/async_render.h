@@ -45,6 +45,11 @@ struct RenderOptions {
     // Step 3 (rhea/DESIGN.md 51): paths end at a vertex past the first whose cell in SHaRC's table on the card holds at
     // least this weight (GpuLane::sharcTerminate); 0: never. Set at every frame's start, so a frame not asking never ends so.
     float sharcTerminate = 0;
+    // Rhea's neural radiance cache (rhea_nrc_samples.h, rhea/DESIGN.md 54): room for this many training samples a lane
+    // (0: none), the scene's bounds they are placed in (lo, inv: positions to [0, 1]) and the share kept (out of 1024).
+    size_t nrcSamples = 0;
+    float nrcLo[3] = {0, 0, 0}, nrcInv[3] = {1, 1, 1};
+    unsigned nrcKeep = 1024;
     unsigned threads = 12;  // CPU lane workers
     int mode = 2;           // 0 CPU only, 1 GPU only, 2 both
     GridOptions grid{};
@@ -176,6 +181,9 @@ struct RenderResult {
     // where none of its launches were still out), and those past the room, lost.
     std::vector<rheapoints::Point> points;
     size_t pointsLost = 0;
+    // Rhea's neural radiance cache's training samples (RenderOptions::nrcSamples), both lanes', and those past the room.
+    std::vector<rheanrc::Sample> nrc;
+    size_t nrcLost = 0;
     std::vector<float> rgba;
     std::vector<U32> counts;  // samples each pixel received
     std::vector<float> odd;   // adaptive frames and aux outputs: odd-index sums over all samples (MoonRay's beauty aux)
@@ -454,8 +462,16 @@ public:
         HostFilm& film = share ? *shareFilm_ : *ownFilm;
         film.initPoints(o.rheaPoints);
         if (gpu_) gpu_->rheaPoints(o.rheaPoints), gpu_->sharcTerminate(o.sharcTerminate);
+        film.initNrc(o.nrcSamples, o.nrcLo, o.nrcInv, o.nrcKeep);
+        if (gpu_) gpu_->nrcSamples(o.nrcSamples, o.nrcLo, o.nrcInv, o.nrcKeep);
         // The frame's path vertices into its result (both lanes'; the card's only with none of its launches out).
         auto takePoints = [&](RenderResult& into) {
+            if (o.nrcSamples) {
+                size_t lost = 0;
+                film.takeNrc(into.nrc, lost);
+                into.nrcLost += lost;
+                if (gpu_ && gpu_->nrcTake(into.nrc, lost)) into.nrcLost += lost;
+            }
             if (!o.rheaPoints) return;
             size_t lost = 0;
             film.takePoints(into.points, lost);

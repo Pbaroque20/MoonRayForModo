@@ -52,6 +52,31 @@ class Restart(unittest.TestCase):
     def test_sharc_change_restarts(self):
         self.assertNotEqual(self.switches(xpu2_rhea_sharc='off'), self.switches(xpu2_rhea_sharc='end'))
 
+    def test_nrc_change_restarts(self):
+        self.assertNotEqual(self.switches(xpu2_rhea_nrc=False), self.switches(xpu2_rhea_nrc=True))
+
+
+class NeuralCache(unittest.TestCase):
+    """Rhea's neural radiance cache (rhea/DESIGN.md 54): off by default, told to XPU2, its DLL's interface and the
+    session's loader in the repository."""
+    def test_off_by_default_and_told(self):
+        prefs = (SOURCE / 'preferences.py').read_text(encoding='utf-8')
+        self.assertIn("'xpu2/rhea_nrc': (False, bool)", prefs)
+        self.assertIn("check('xpu2/rhea_nrc', 'Rhea neural cache'", prefs)
+        native = (SOURCE / 'native.py').read_text(encoding='utf-8')
+        self.assertIn("'XPU2_SESSION_RHEA_NRC': '1' if xpu2_rhea_nrc() else '0'", native)
+
+    def test_interface_and_loader(self):
+        nrc = ROOT / 'rhea/nrc'
+        header = (nrc / 'rhea_nrc.h').read_text(encoding='utf-8')
+        client = (nrc / 'rhea_nrc_client.h').read_text(encoding='utf-8')
+        for name in ('rhea_nrc_version', 'rhea_nrc_create', 'rhea_nrc_train', 'rhea_nrc_infer', 'rhea_nrc_reset'):
+            self.assertIn(name, header)
+            self.assertIn('"%s"' % name, client)
+        self.assertIn('#define RHEA_NRC_INPUTS 14', header)
+        if (SESSION / 'rhea_nrc_samples.h').is_file():
+            self.assertIn('constexpr int Inputs = 14;', (SESSION / 'rhea_nrc_samples.h').read_text(encoding='utf-8'))
+
 
 class Session(unittest.TestCase):
     def test_shown_size_and_upscaling(self):

@@ -132,6 +132,7 @@ KEYS = {
     'xpu2/rt_engine': ('rhea', str),
     'xpu2/rt_resolution': ('full', str),
     'xpu2/rhea_sharc': ('off', str),
+    'xpu2/rhea_nrc': (False, bool),
     # Where XPU2 RT (Rhea) keeps what it has learned of a scene for realtime turned on again (native.xpu2_rhea_cache): in
     # memory (gone when the scene closes, or flushed by hand) or on disk (a file a scene in the Cache folder).
     'xpu2/rhea_cache': ('memory', str),
@@ -371,6 +372,12 @@ class Dialog(QtWidgets.QDialog):
                            'frames also stop a path where the table already knows the light, learning sooner (XPU2\'s own '
                            'picture never does). Shows at the next realtime start')
         form.insertRow(at + 5, 'Rhea learns from', rhea_sharc)
+        # Rhea's neural radiance cache (rhea/nrc, rhea/DESIGN.md 54).
+        rhea_nrc = check('xpu2/rhea_nrc', 'Rhea neural cache',
+                         "MoonRay XPU2 RT (Rhea) only, an NVIDIA RTX card. A small neural network learns the scene's light from "
+                         "XPU2's paths as it renders, and fills in what Rhea has not learnt yet when the camera moves somewhere new, "
+                         'where Rhea otherwise blends from around it. Experimental. Shows at the next realtime start')
+        form.insertRow(at + 6, rhea_nrc)
 
         def rhea_cache_chosen(_=None):
             on_disk = rhea_cache.currentData() == 'disk'
@@ -391,6 +398,7 @@ class Dialog(QtWidgets.QDialog):
             rhea = xpu2 and rt_engine.currentData() == 'rhea'
             rhea_cache.setEnabled(rhea)
             rhea_sharc.setEnabled(rhea)
+            rhea_nrc.setEnabled(rhea)
             self.rhea_button.setEnabled(rhea)
         engine.currentIndexChanged.connect(engine_chosen)
         rt_engine.currentIndexChanged.connect(engine_chosen)

@@ -118,8 +118,9 @@ class ToonTerminator(unittest.TestCase):
         # dense glitter's flake caches (flake_caches), displaced hard edges (displaced_hard_edges), Rhea's radiance cache
         # (xpu2_rhea_cache), the Camera Background in MoonRay (camera_only_lights) and cookie filters without blur
         # (cookie_unblurred), the Wireframe through Dissolve (wireframe_presence) and 8-bit textures by the sRGB curve
-        # (srgb_curve), XPU2 RT's engine (xpu2_rt_engine) and what Rhea learns from (xpu2_rhea_sharc).
-        self.assertEqual(len(native.source_switches()), 30)
+        # (srgb_curve), XPU2 RT's engine (xpu2_rt_engine), what Rhea learns from (xpu2_rhea_sharc) and Rhea's neural cache
+        # (xpu2_rhea_nrc).
+        self.assertEqual(len(native.source_switches()), 31)
 
     def test_on_the_preferences_page(self):
         page = (KIT / 'preferences.cfg').read_text(encoding='utf-8')

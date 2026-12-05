@@ -282,6 +282,8 @@ struct LaunchParams {
     // SHaRC's table on the card (rhea_store_core.h SharcInsert, rhea/DESIGN.md 50): the path tracer adds its vertices past
     // the first into it, atomically. Null: none (then rheaPoints, or nothing).
     const void* sharcInsert;
+    // Rhea's neural radiance cache's samples (rhea_nrc_samples.h Sink, on the card): null, none.
+    const void* nrcSink;
 };
 
 }  // namespace xpu2::interactive::async

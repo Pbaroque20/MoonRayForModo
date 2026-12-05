@@ -23,6 +23,7 @@
 #include "aov_crypto.h"
 #include "aov_deep.h"
 #include "rhea_points.h"
+#include "rhea_nrc_samples.h"
 #include "rhea_store_core.h"
 #include "aov_state.h"
 #include "camera_core.h"
@@ -60,6 +61,9 @@ struct Radiance {
     // SHaRC's table on the card (rhea_store_core.h SharcInsert, rhea/DESIGN.md 50): where given, the vertices go into it
     // (atomically, as the path tracer renders) instead of into points.
     const rheastore::SharcInsert* sharc = nullptr;
+    // Rhea's neural radiance cache (rhea_nrc_samples.h, rhea/DESIGN.md 54): where given (data set), every vertex the
+    // sink's hash keeps, the first hit too, with the network's inputs and the light leaving it towards the viewer.
+    rheanrc::Sink nrc;
 };
 
 // Backend: trace(ray) -> resume::Hit (geom == ~0u on a miss),
@@ -2135,6 +2139,30 @@ X2_HD inline V3 volumeTransmittanceCall(const mixed::Config& c, Backend& backend
     return volumeTransmittance(c, backend, s, org, dir, tnear, tfar, scale, depth);
 }
 
+// Rhea's neural radiance cache's inputs at a shaded hit (rhea/nrc/rhea_nrc.h; rhea/DESIGN.md 54): its place, the
+// direction back to the viewer (st.wo), its shading normal, and its material read from its lobes: diffuse (Lambert,
+// Oren-Nayar), glossy or mirror, the roughness the least of the glossy ones' (1 with none). The path tracer's training
+// samples and Rhea's lookups (rhea/object_warp.h) both make them here.
+X2_HD inline void nrcInputs(const rheanrc::Sink& s, const shade::State& st, const shade::Bsdf& bsdf, float in[rheanrc::Inputs]) {
+    float diffuse[3] = {0, 0, 0}, specular[3] = {0, 0, 0}, roughness = 1.0f;
+    for (U32 k = 0; k < bsdf.topCount; ++k) {
+        const shade::Lobe& l = shade::topLobe(bsdf, k);
+        if (l.kind == shade::KindLambert || l.kind == shade::KindOrenNayar) {
+            diffuse[0] += l.diffuse.albedo.x * l.scale.x, diffuse[1] += l.diffuse.albedo.y * l.scale.y;
+            diffuse[2] += l.diffuse.albedo.z * l.scale.z;
+        } else if (l.kind == shade::KindCookTorrance || l.kind == shade::KindGGX || l.kind == shade::KindAnisoCookTorrance ||
+                   l.kind == shade::KindBerryCookTorrance || l.kind == shade::KindGlitterGGX || l.kind == shade::KindTransmissionCookTorrance) {
+            specular[0] += l.scale.x, specular[1] += l.scale.y, specular[2] += l.scale.z;
+            roughness = fminf(roughness, l.ct.roughness);
+        } else if (l.kind == shade::KindMirrorReflection || l.kind == shade::KindMirrorTransmission) {
+            specular[0] += l.scale.x, specular[1] += l.scale.y, specular[2] += l.scale.z;
+            roughness = 0.0f;
+        }
+    }
+    const float p[3] = {st.P.x, st.P.y, st.P.z}, wo[3] = {st.wo.x, st.wo.y, st.wo.z}, n[3] = {st.N.x, st.N.y, st.N.z};
+    rheanrc::inputs(s, p, wo, n, roughness, diffuse, specular, in);
+}
+
 template <class Backend>
 X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 frameIndex, Backend& backend, Radiance& out) {
     using namespace paths;
@@ -2200,10 +2228,14 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
         U32 base;
         V3 mark, T;
         rheapoints::Point q;
+        bool sharcToo, nrcToo;   // for SHaRC's learning (past the first hit), for the neural cache
+        float nin[rheanrc::Inputs];
     };
     OpenPoint openPoints[rheapoints::MaxOpen];
     U32 openCount = 0;
-    const bool recordPoints = out.points.data != nullptr || out.sharc != nullptr;
+    const bool recordSharc = out.points.data != nullptr || out.sharc != nullptr;
+    const bool recordNrc = out.nrc.data != nullptr;
+    const bool recordPoints = recordSharc || recordNrc;
     auto closePoints = [&](U32 above, bool all) {
         while (openCount && (all || openPoints[openCount - 1].base > above)) {
             OpenPoint& o = openPoints[--openCount];
@@ -2215,6 +2247,13 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                 else o.q.L[k] = d[k] / T[k];
             }
             if (!ok) continue;
+            if (o.nrcToo) {
+                rheanrc::Sample s;
+                for (int k = 0; k < rheanrc::Inputs; ++k) s.in[k] = o.nin[k];
+                for (int k = 0; k < 3; ++k) s.L[k] = o.q.L[k];
+                rheanrc::push(out.nrc, s);
+            }
+            if (!o.sharcToo) continue;
             if (out.sharc) rheastore::sharcInsert(*out.sharc, o.q.p, o.q.n, o.q.L, o.q.obj);
             else rheapoints::push(out.points, o.q);
         }
@@ -2458,15 +2497,22 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
         }
         // Rhea's SHaRC-style learning: this vertex's record, where it lies past the first hit and its surface is all there
         // (light passing through a cut-out is not the surface's own).
-        if (recordPoints && pv.depth >= 1 && openCount < rheapoints::MaxOpen && presence >= 0.999f && !bsdf.fatal) {
-            OpenPoint& o = openPoints[openCount++];
-            o.base = top;
-            o.mark = radiance;
-            o.T = pv.T;
-            o.q.p[0] = st.P.x, o.q.p[1] = st.P.y, o.q.p[2] = st.P.z;
-            o.q.n[0] = st.Ng.x, o.q.n[1] = st.Ng.y, o.q.n[2] = st.Ng.z;
-            o.q.L[0] = o.q.L[1] = o.q.L[2] = 0.0f;
-            o.q.obj = hit.geom + 1u;
+        if (recordPoints && openCount < rheapoints::MaxOpen && presence >= 0.999f && !bsdf.fatal) {
+            const float sp[3] = {st.P.x, st.P.y, st.P.z};
+            const bool sharcToo = recordSharc && pv.depth >= 1;
+            const bool nrcToo = recordNrc && rheanrc::kept(out.nrc, sp);
+            if (sharcToo || nrcToo) {
+                OpenPoint& o = openPoints[openCount++];
+                o.base = top;
+                o.mark = radiance;
+                o.T = pv.T;
+                o.q.p[0] = sp[0], o.q.p[1] = sp[1], o.q.p[2] = sp[2];
+                o.q.n[0] = st.Ng.x, o.q.n[1] = st.Ng.y, o.q.n[2] = st.Ng.z;
+                o.q.L[0] = o.q.L[1] = o.q.L[2] = 0.0f;
+                o.q.obj = hit.geom + 1u;
+                o.sharcToo = sharcToo, o.nrcToo = nrcToo;
+                if (nrcToo) nrcInputs(out.nrc, st, bsdf, o.nin);  // the network's inputs (rhea/nrc/rhea_nrc.h)
+            }
         }
         // Deep output: the camera ray's first surface (PathIntegrator's deep primary ray, its hard surface): the distance
         // and the ray's z in render space, the geometric normal, the deep IDs and the sample's place in its pixel.

@@ -33,6 +33,7 @@
 #include "async_cpu.h"
 #include "rhea_store_core.h"
 #include "rhea_points.h"  // SHaRC-style learning from XPU2's path vertices (addPoints)
+#include "rhea_nrc_samples.h"  // the neural radiance cache's inputs (nrcInfer)
 #include "posterized.h"
 
 // The vector look's posterized textures (Options::poster), compiled out: nothing of them runs, no bake, no lookups
@@ -1341,6 +1342,19 @@ public:
     // left to the CPU). Empty: the CPU's lookups.
     std::function<bool(const xpu2::interactive::rheastore::View&)> cardStore;
     size_t cardLooked = 0;  // the last view's hits whose colour the card looked up
+    // Rhea's neural radiance cache (rhea/nrc, DESIGN.md 54): asked, in one batch before the fills, for the light at the hits
+    // the store has nothing for (in: RHEA_NRC_INPUTS floats a hit, async::nrcInputs; out: three); false where it cannot
+    // answer yet. Empty: not asked. nrcShape: the scene's bounds the inputs are placed in.
+    std::function<bool(const float*, float*, unsigned)> nrcInfer;
+    xpu2::interactive::rheanrc::Sink nrcShape;
+    size_t nrcAnswered = 0;  // the last view's hits it gave light to
+    double nrcSeconds = 0;   // and its time (the hits' shading for their inputs, and the network)
+    // Glossy surfaces the store knows asked too (their view-dependent light; XPU2_SESSION_RHEA_NRC_GLOSSY=0: off): a
+    // material whose least glossy roughness is below nrcGlossyRoughness and whose specular colour is not black.
+    bool nrcGlossyOn = true;
+    float nrcGlossyRoughness = 0.5f;
+    size_t nrcGlossyAsked() const { return nrcGlossyAsked_; }  // the last view's glossy hits asked
+    void nrcForget() { std::lock_guard<std::mutex> lock(nrcMutex_); nrcGlossy_.clear(); }  // materials looked at again (a new scene)
     // The smoothing on the card (launch mode 6): nodes, light in and out, settings, passes; false where it does not take it.
     std::function<bool(const xpu2::interactive::rheastore::SmoothNode*, float*, const xpu2::interactive::rheastore::SmoothParams&, int)>
         cardSmooth;
@@ -1397,6 +1411,7 @@ public:
         // The card's copy of the store, where it answers this view's lookups (not the albedo composite's finer table).
         bool cardLooks = false;
         cardLooked = 0;
+        nrcAnswered = 0, nrcSeconds = 0, nrcGlossyAsked_ = 0;
         if (cardStore && cardTrace && !store.op.albedo && !store.empty()) {
             xpu2::interactive::rheastore::View sv;
             store.cardView(sv);
@@ -1474,6 +1489,38 @@ public:
                     for (int ch = 0; ch < 3; ++ch) o.dif[ch] = parts.diffuse[ch];
             }
             o.weight = o.known ? 1.0f : found ? float(0.25 * std::max(0.0f, o.conf) / (1.0 + std::max(0, up - op.trustUp))) : 0.0f;
+            // The neural cache asked (nrcAnswer, before the fills), its inputs from the hit's material shaded here as XPU2's
+            // path tracer shades it: where the store has nothing, and on glossy surfaces the store does know (the light
+            // there changes with the view, which the store's cells, seen from other views, do not follow; DESIGN.md 54).
+            // A material is found glossy or not by its first hit, then remembered: matte surfaces are never shaded for it.
+            const std::uint32_t material = backend.materialId(hit.geom);
+            int glossy = -1;  // -1 not known yet, 0 no, 1 yes
+            if (found && nrcInfer) {
+                std::lock_guard<std::mutex> lock(nrcMutex_);
+                const auto g = nrcGlossy_.find(material);
+                if (g != nrcGlossy_.end()) glossy = g->second;
+            }
+            if (nrcInfer && (!found || (nrcGlossyOn && glossy != 0))) {
+                const auto began = Clock::now();
+                xpu2::interactive::shade::State st{};
+                st.pathType = xpu2::interactive::shade::PathPrimary;
+                xpu2::interactive::shade::Bsdf bsdf;
+                xpu2::interactive::shade::reset(bsdf);
+                float presence = 1.0f;
+                if (backend.shade(hit, ray, st, bsdf, presence) == xpu2::interactive::tex::Ready && !bsdf.fatal) {
+                    float in[xpu2::interactive::rheanrc::Inputs];
+                    async::nrcInputs(nrcShape, st, bsdf, in);
+                    const bool shiny = in[7] < nrcGlossyRoughness && in[11] + in[12] + in[13] > 0.03f;
+                    std::lock_guard<std::mutex> lock(nrcMutex_);
+                    if (glossy < 0) nrcGlossy_[material] = shiny ? 1 : 0;
+                    if (!found || shiny) {
+                        nrcNodes_.push_back(&o);
+                        nrcIn_.insert(nrcIn_.end(), in, in + xpu2::interactive::rheanrc::Inputs);
+                        if (found) ++nrcGlossyAsked_;
+                    }
+                    nrcShade_ += since(began);
+                }
+            }
             if ((!found && firstLook) || (op.draft && !o.known)) {
                 surface::Lambert l{};
                 backend.material(hit, ray, l);
@@ -1691,6 +1738,7 @@ public:
             } else
                 shadeRows(rows_);
             const auto t = Clock::now();
+            nrcAnswer();
             fillNodes(g, op.fillDepth, op.objectEdges);
             fillSeconds += since(t);
         };
@@ -1992,6 +2040,7 @@ public:
                     if (!setAt(i, j)) asked.emplace_back(i, j);
             traceAsked(asked);
             const auto t = Clock::now();
+            nrcAnswer();
             fillNodes(fine, op.fillDepth, op.objectEdges);
             fillSeconds += since(t);
             if (op.draft || op.vector) lightFills(fine);  // (the vector look's light of the view: draftLight_)
@@ -2173,6 +2222,34 @@ private:
         // bake missed (the user, 2026-12-03, a Hyundai scene: "applied on the radiance cache itself").
         float pa[3] = {0, 0, 0};
     };
+    // The hits queued for the neural cache (shade), answered in one batch (nrcAnswer): their colour the network's, trusted
+    // as a store's cell would be, not filled from around them.
+    std::mutex nrcMutex_;
+    std::vector<Node*> nrcNodes_;
+    std::unordered_map<std::uint32_t, int> nrcGlossy_;  // a material glossy (1) or not (0), by its first hit
+    size_t nrcGlossyAsked_ = 0;
+    std::vector<float> nrcIn_, nrcOut_;
+    double nrcShade_ = 0;
+    void nrcAnswer() {
+        const size_t n = nrcNodes_.size();
+        if (!n) return;
+        const auto began = std::chrono::steady_clock::now();
+        nrcOut_.assign(n * 3, 0.0f);
+        if (nrcInfer && nrcInfer(nrcIn_.data(), nrcOut_.data(), unsigned(n))) {
+            for (size_t i = 0; i < n; ++i) {
+                Node& o = *nrcNodes_[i];
+                bool finite = true;
+                for (int ch = 0; ch < 3; ++ch) finite = finite && std::isfinite(nrcOut_[i * 3 + ch]);
+                if (!finite) continue;
+                for (int ch = 0; ch < 3; ++ch) o.rgb[ch] = o.raw[ch] = std::max(0.0f, nrcOut_[i * 3 + ch]);
+                o.known = true, o.weight = 1.0f, o.conf = 0.5f, o.fill = false;
+                ++nrcAnswered;
+            }
+        }
+        nrcSeconds += nrcShade_ + std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        nrcShade_ = 0;
+        nrcNodes_.clear(), nrcIn_.clear();
+    }
     struct Pixel {
         float rgb[3] = {0, 0, 0};
         float conf = 0, depth = 0;
