@@ -4,6 +4,19 @@
 
 **License change:** from 0.6, MoonRay for Modo, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the **Apache License 2.0** (it was MIT), the license MoonRay itself uses. Releases up to 0.5.7.1 stay under MIT. See LICENSE and NOTICE.
 
+## New in 0.6.1
+
+- **Rhea neural cache** (Preview Preferences, experimental, an NVIDIA RTX card): a small neural network (NVIDIA's tiny-cuda-nn) learns the scene's light from XPU2's paths as it renders, trained on the graphics card beside XPU2. When the camera moves somewhere new it fills in what Rhea has not learned yet, and gives glossy surfaces their highlights from the new angle, where Rhea's store, learned from other views, does not follow them.
+- **Rhea learns from** (Preview Preferences): *Every bounce* keeps the light at every surface XPU2's paths bounce off in a table on the graphics card, beside what the picture shows; *Every bounce, paths end on learned light* also ends Rhea's learning paths where that table already knows the light. Off by default.
+- **XPU2 RT resolution** (Preview Preferences): *Half, upscaled by OptiX*, realtime at a quarter of the pixels, made full size by OptiX's upscaling model (XPU2's pictures with the denoiser's guides, Rhea's without).
+- **XPU2 takes over** (Preview Preferences): *All at once* or *Progressive*.
+- **Letting go of a drag** keeps the drag's picture until XPU2's first whole pass crossfades in over it; Rhea's raw radiance cache no longer shows in between.
+- **An item you move keeps the light** Rhea learned on it.
+- **Radiance projection** draws no outlines.
+- **MoonLightIPR** follows the scene's bounce settings (up to 64, as MoonRay takes them), where it held them to 8: water drops on a can came out black.
+- Switching **XPU2 RT engine**, or what Rhea learns from, starts XPU2 again with the new choice.
+- **Light Links, Emitters and Volumes** opens on the item selected in Modo.
+
 ## Modo's textures as Modo draws them
 
 - **Enhance: Modo Tiles** are laid by their own **X Repeats and Y Repeats** (24 by 12 to the unit by default), through the object too, and each tile is whole unless **Regions** is on. Before, every tile was five to ten times too large and a random grey. Against Modo's own pictures, 12 of the 31 Tiles now match closely, where 2 did.

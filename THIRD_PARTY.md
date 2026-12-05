@@ -112,3 +112,10 @@ The cascades, the swell and the crest glow (the Ocean Crest node) are this proje
 paper. The crest glow was inspired by Alexander Alekseev's "Seascape" shader (2014,
 https://www.shadertoy.com/view/Ms2SD1, CC BY-NC-SA 3.0), which brightens the water where the waves stand high; the kit
 shares none of that shader's code. Credit and thanks to Alexander Alekseev for the idea.
+
+## Rhea's neural radiance cache: tiny-cuda-nn
+
+XPU2 Rhea's neural radiance cache (`rhea/nrc`, `runtime-xpu2/rhea_nrc.dll`) is built on NVIDIA's tiny-cuda-nn
+(https://github.com/NVlabs/tiny-cuda-nn), copyright 2020-2025 NVIDIA Corporation, under the BSD 3-Clause License, with
+its CUTLASS and fmt dependencies (BSD 3-Clause and MIT). Its license ships beside the DLL as
+`runtime-xpu2/LICENSE-tiny-cuda-nn.txt`.

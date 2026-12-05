@@ -23,3 +23,10 @@ MoonRay/scene_rdl2, Embree, OpenImageIO, NVIDIA CUDA/NVRTC/OptiX, and the Window
 
 `xpu2_bc6h.cc` compiles Intel's ISPC Texture Compressor (Copyright 2017 Intel Corporation, MIT License, `upstream/ISPCTextureCompressor`), and
 `bc6h_core.h` is generated from the BC6H layouts in its `kernel.ispc`. Its whole license is in the kit, in `licenses/ISPCTextureCompressor-LICENSE.txt`.
+
+## Rhea's neural radiance cache: tiny-cuda-nn
+
+XPU2 Rhea's neural radiance cache (`rhea/nrc`, `runtime-xpu2/rhea_nrc.dll`) is built on NVIDIA's tiny-cuda-nn
+(https://github.com/NVlabs/tiny-cuda-nn), copyright 2020-2025 NVIDIA Corporation, under the BSD 3-Clause License, with
+its CUTLASS and fmt dependencies (BSD 3-Clause and MIT). Its license ships beside the DLL as
+`runtime-xpu2/LICENSE-tiny-cuda-nn.txt`.

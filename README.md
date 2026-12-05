@@ -11,9 +11,17 @@ The plugin includes CPU, XPU and XPU2 rendering, a dockable live preview with a 
 
 **Built on MoonRay [2026.29.1](https://github.com/dreamworksanimation/openmoonray/releases/tag/v2026.29.1)** (OpenMoonRay's latest release; MoonRay 18.4), with the plugin's own patches for Windows and the preview.
 
-**Current version: 0.6 — pre-production release.**
+**Current version: 0.6.1 — pre-production release.**
 
-**0.6 is the Pre-Production Checks update:**
+**0.6.1** brings:
+
+- **Rhea neural cache** (experimental, NVIDIA RTX): a small neural network learns the scene's light as XPU2 renders, and fills in what Rhea has not learned yet when the camera moves somewhere new, glossy surfaces with their highlights from the new angle
+- **Rhea learns from every bounce**, so a camera move shows more of what was out of view
+- **XPU2 RT at half size, upscaled by OptiX**: realtime renders a quarter of the pixels, made full size by OptiX's upscaler
+- letting go of a drag keeps the drag's picture until XPU2's takes over, all at once or progressively
+- MoonLightIPR follows the scene's bounce settings: water drops on a can no longer come out black
+
+**0.6 was the Pre-Production Checks update:**
 
 - Every setting the plugin exposes was checked in MoonRay, XPU2 and MoonLightIPR by Parameter Soak Testing, and what the checks found is fixed.
 - Modo's Tiles, Waveforms and 13 more Enhance: Modo textures look as Modo draws them.
@@ -51,7 +59,7 @@ The plugin includes CPU, XPU and XPU2 rendering, a dockable live preview with a 
 
   Install the new runtime with it.
 
-· [Download 0.6: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6)
+· [Download 0.6.1: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6.1)
 
 · [Installation instructions](docs/INSTALLATION.md) 
 
@@ -82,7 +90,7 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 *Cellular automata scheduling in XPU2. Both CPU/GPU contribute asynchronously towards the image. Footage provided by Pixelwerk.*
 
 - **MoonRay XPU2**: a new hybrid renderer for previews. The processor and the graphics card work on the same picture at once, samples go where the picture is still noisy, and its pictures settle to MoonRay's own. Final renders come from MoonRay. *XPU2: Asynchronous Monte Carlo Path Tracer designed by Raphael Tobar. Not affiliated with or endorsed by DreamWorks Animation.* (Core architecture information can be found in [xpu2-foundation](https://github.com/Pbaroque20/xpu2-foundation).)
-- **XPU2 Rhea** (new in 0.5.6): the realtime part of MoonRay XPU2, made to keep XPU2 smooth in any dense scene. Rhea keeps the light XPU2 renders on the scene's surfaces and projects it into each new view, so a camera move starts at once from a biased render and becomes XPU2's unbiased one as its samples come in, without avoiding MoonRay's expensive shaders. With XPU2 RT follows drags (Preview Preferences), every step of a viewport camera drag shows a picture. *XPU2 Rhea: a surface radiance cache projector designed by Raphael Tobar. Not affiliated with or endorsed by DreamWorks Animation.*
+- **XPU2 Rhea** (new in 0.5.6): the realtime part of MoonRay XPU2, made to keep XPU2 smooth in any dense scene. Rhea keeps the light XPU2 renders on the scene's surfaces and projects it into each new view, so a camera move starts at once from a biased render and becomes XPU2's unbiased one as its samples come in, without avoiding MoonRay's expensive shaders. With XPU2 RT follows drags (Preview Preferences), every step of a viewport camera drag shows a picture. From 0.6.1 it can learn from every bounce of XPU2's light, and a small neural network (Rhea neural cache, experimental, NVIDIA RTX) fills in what it has not learned yet and gives glossy surfaces their highlights from each new angle. *XPU2 Rhea: a surface radiance cache projector designed by Raphael Tobar. Not affiliated with or endorsed by DreamWorks Animation.*
 - **Backplate and shadow catchers** (new in 0.5.6.1): an HDRI and the photo shot with it, in one item. The HDRI lights the scene, the photo is seen behind it, in reflections and through glass, and the ground catches the scene's shadows; any mesh can be a shadow catcher. MoonRay, XPU2 and MoonLightIPR alike.
 - **Rhizome: rendering across machines** (MoonRay > Rhizome: Decentralized Rendering): a frame or a range rendered by XPU2 on every machine running a Rhizome node, machine to machine with no render server, and the picture comes out as one machine would render it. The same window starts a node, shows the machines at work and approves new ones. Two ways to set it up: Option 1, the kit installed on every machine; Option 2, head to headless nodes that need only the runtime folder ([Installation](docs/INSTALLATION.md#rendering-across-machines-with-rhizome)). Windows only. Confirmed by a user on 13 November 2026 between two computers: their main workstation (Ryzen 9 7950X, NVIDIA RTX 5090) and an AMD Ryzen Threadripper 1950X with an NVIDIA GTX 1080 Ti. That 1080 Ti is older than XPU2's GPU programs support, so the second machine renders its share on its processor (expected by design; not yet checked in that test's logs).
 - **MoonLightIPR**: the plugin's own GPU preview engine (NVIDIA), which shows an approximation of MoonRay's picture moments after each edit. Since 0.5.4 it also makes final renders with the Render button, with its own AOVs and denoised beauty.
@@ -106,6 +114,28 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 | **The graph editor**, with a MoonRay material | **Modo's Fur material** rendered by MoonRay |
 | ![The compositor](docs/images/compositor-editor.png) | ![Modern Hall, imported from MoonRay's scene files](docs/images/rdl-modern_hall.jpg) |
 | **The compositor**: the beauty graded, vignetted and sharpened | **An imported MoonRay scene**: its own render (left), after the trip through Modo (right). Modern Hall by NewSee2l035, CC BY |
+
+## New in 0.6.1
+
+Rhea's neural cache, realtime at half size, and smoother hand-overs to XPU2.
+
+#### XPU2 and Rhea
+- **Rhea neural cache** (Preview Preferences, experimental, an NVIDIA RTX card): a small neural network learns the scene's light from XPU2's paths as it renders. When the camera moves somewhere new, it fills in what Rhea has not learned yet, where Rhea blended from around it, and gives glossy surfaces (car paint, glass) their highlights from the new angle. Built on NVIDIA's tiny-cuda-nn.
+- **Rhea learns from** (Preview Preferences): *Every bounce* also learns from every surface XPU2's light bounces off, kept on the graphics card, so a camera move shows more of what was out of view; *Every bounce, paths end on learned light* also lets Rhea's learning finish sooner (XPU2's own picture never does). Off by default.
+- **XPU2 RT resolution** (Preview Preferences): *Half, upscaled by OptiX* renders realtime at a quarter of the pixels, each picture made full size and denoised by OptiX's upscaler on the graphics card, Rhea's pictures too. Needs Realtime Denoising and an NVIDIA card; renders stay full size.
+- **XPU2 takes over** (Preview Preferences): *All at once*, XPU2's picture crossfading in once it covers the whole view, or *Progressive*, its samples blending in over Rhea's picture as they come.
+- **Letting go of a drag** keeps the drag's picture on screen until XPU2's takes over, where Rhea's raw radiance cache showed for a moment.
+- **An item you move keeps its light**: what Rhea learned on it moves with it.
+- **Radiance projection** draws no outlines; outlines come with the Vector gradient style.
+
+#### MoonLightIPR
+- Follows the scene's **bounce settings** as MoonRay does, past 8: light caught between surfaces, such as **water drops on a can**, no longer runs out and comes out black.
+
+#### Fixes
+- Switching **XPU2 RT engine** between Rhea and XPU2, or changing what Rhea learns from, starts XPU2 again with the new choice: Rhea chosen after XPU2 RT stayed on XPU2's frames.
+- **Light Links, Emitters and Volumes** opens on the item selected in Modo.
+
+**Install** the new kit and runtime together, and **Compile XPU2 Shaders once more**. More in [What's new in 0.6](docs/WHATS_NEW_06.md#new-in-061).
 
 ## New in 0.6, the Pre-Production Checks update
 
@@ -871,7 +901,7 @@ In each pair, MoonRay's render of the scene from its own files is on the left; o
 - Render outputs: configurable AOVs, Cryptomatte surface categories, buffer switching, deep EXR, texture baking, a compositor over the finished buffers, and denoising (OptiX or Open Image Denoise) that survives a stopped render.
 - Workflow tools: ACES/sRGB/OCIO view transforms and LUTs, animation output and recovery controls, an asset library with MoonRay's example scenes, and RDL scene import.
 
-## Known issues in 0.6
+## Known issues in 0.6.1
 
 The ones you are most likely to meet:
 
@@ -911,7 +941,7 @@ Comparison audit between MoonRay 2026.29.1's source and the current plugin.
 | MoonRay feature | Plugin | Notes |
 |---|:---:|---|
 | CPU rendering (scalar and vector) | ![yes](docs/images/feature-yes.svg) | AVX build |
-| XPU rendering on the graphics card | ![yes](docs/images/feature-yes.svg) | NVIDIA only. XPU2, the plugin's own GPU renderer (new in 0.5), renders previews by default, and Render to a File and animations; new in 0.5.5, it renders deep EXRs and Safe Denoising with Continue itself (deep EXRs of scenes with volumes stay with MoonRay). XPU2 takes about half the graphics card memory it did before 0.5.2.1. XPU2 needs a third of the texture memory, and less of the card; it renders on every NVIDIA card in the machine and every processor, past 64 threads, with each card and processor switched on or off in Preferences > MoonRay > XPU2 > Device Management, and its workers and texture memory placed by NUMA node on two-socket and many-die machines. Compile XPU2 Shaders compiles only the kinds of card that are not up to date, and names a new one. New in 0.5.5.1: Render Animation chooses MoonRay (XPU), MoonRay (XPU2) or MoonLightIPR for its frames, whichever renders the preview; and XPU2 renders scenes with dozens of 4K textures to the end, where they stalled after its first passes and went over to MoonRay XPU, and readies them sooner. With it, Compile XPU2 Shaders once more. New in 0.5.6: XPU2 RT draws a camera move at once with Rhea, from what XPU2 has already rendered, and XPU2's own picture fades in over it (every step of a drag with XPU2 RT follows drags); XPU2 previews start sooner. With it, Compile XPU2 Shaders once more. New in 0.5.6.3: the processor and the graphics card give the same picture, and the same from one render to the next; Compile XPU2 Shaders goes one module at a time by itself where memory is short. With it, Compile XPU2 Shaders once more. New in 0.5.7: XPU2 Rhea keeps its light sparsely, finely only where it changes and as smooth gradients between, faster, also in its cache on disk; XPU2's light fades in over Rhea's picture area by area; Rhea outlines, a preference (on by default), draws black outlines over Rhea's picture. New in 0.5.7.1: on processors without FMA (before 2013), XPU2's processor share about 2.3× faster, its picture matching the graphics card's far more closely; Rhea no longer flashes a coarse picture where it knows the view. With it, Compile XPU2 Shaders once more. |
+| XPU rendering on the graphics card | ![yes](docs/images/feature-yes.svg) | NVIDIA only. XPU2, the plugin's own GPU renderer (new in 0.5), renders previews by default, and Render to a File and animations; new in 0.5.5, it renders deep EXRs and Safe Denoising with Continue itself (deep EXRs of scenes with volumes stay with MoonRay). XPU2 takes about half the graphics card memory it did before 0.5.2.1. XPU2 needs a third of the texture memory, and less of the card; it renders on every NVIDIA card in the machine and every processor, past 64 threads, with each card and processor switched on or off in Preferences > MoonRay > XPU2 > Device Management, and its workers and texture memory placed by NUMA node on two-socket and many-die machines. Compile XPU2 Shaders compiles only the kinds of card that are not up to date, and names a new one. New in 0.5.5.1: Render Animation chooses MoonRay (XPU), MoonRay (XPU2) or MoonLightIPR for its frames, whichever renders the preview; and XPU2 renders scenes with dozens of 4K textures to the end, where they stalled after its first passes and went over to MoonRay XPU, and readies them sooner. With it, Compile XPU2 Shaders once more. New in 0.5.6: XPU2 RT draws a camera move at once with Rhea, from what XPU2 has already rendered, and XPU2's own picture fades in over it (every step of a drag with XPU2 RT follows drags); XPU2 previews start sooner. With it, Compile XPU2 Shaders once more. New in 0.5.6.3: the processor and the graphics card give the same picture, and the same from one render to the next; Compile XPU2 Shaders goes one module at a time by itself where memory is short. With it, Compile XPU2 Shaders once more. New in 0.5.7: XPU2 Rhea keeps its light sparsely, finely only where it changes and as smooth gradients between, faster, also in its cache on disk; XPU2's light fades in over Rhea's picture area by area; Rhea outlines, a preference (on by default), draws black outlines over Rhea's picture. New in 0.5.7.1: on processors without FMA (before 2013), XPU2's processor share about 2.3× faster, its picture matching the graphics card's far more closely; Rhea no longer flashes a coarse picture where it knows the view. With it, Compile XPU2 Shaders once more. New in 0.6.1: XPU2 RT at half size, upscaled by OptiX (XPU2 RT resolution); Rhea learns from every bounce, and its neural cache (experimental, NVIDIA RTX) fills in what it has not learned and glossy surfaces from each new angle; letting go of a drag keeps its picture until XPU2's takes over, all at once or progressively. With it, Compile XPU2 Shaders once more. |
 | Progressive rendering, and region rendering | ![yes](docs/images/feature-yes.svg) | The preview window, and the graph editor's MoonRay Widget. The widget renders under MoonRay LS, which is quicker. The widget renders with XPU2, at 1024 to 4096 samples, with a Scale for the ball. New in 0.5.5.1: a preview of any size shows as it renders (4K ones stayed black until done), its pictures' memory said in the MoonRay Terminal and, when large, among the notices; and MoonLightIPR's realtime can follow a drag of the camera or of items as it happens (Preview Preferences, Follow drags, off by default), each step at one sample a pixel, keyed items in scenes with motion blur among them, the preview saying so when Modo keeps it from following; a preview of any size is shown in the window itself too (a 4K one said "Cannot display buffer"). New in 0.5.5.1: under XPU2, Show Handoff Tiles (the preview window's Options) fills the tiles the GPU handed to the processor (orange) and those holding provisional samples (blue), half see-through, until they are rendered in full. New in 0.5.5.1.1: over renders only, not over realtime. |
 | Cameras: perspective, orthographic, fisheye, spherical, dome | ![yes](docs/images/feature-yes.svg) | MoonRay camera items, or Modo's camera. A Modo camera converted to any of them in its place (animation kept), and changed back to a Modo camera; a Camera Sequence keying cameras to ranges of frames, and MoonRay cameras that are Modo cameras, looked through in the viewport by their lens with Modo's resolution gate. A MoonRay camera sees as near as a Modo camera unless Near is set, and a new one starts where the render camera stands. dw Perspective and Orthographic cameras take the Modo camera's lens, edited in its own tabs. New in 0.5.6: a tilt-shift camera, dw Tilt-Shift Camera, whose lens tilts to lean the plane of focus, to keep a whole receding ground sharp or for the miniature look (a Source Override, on by default). |
 | Stereo cameras | ![yes](docs/images/feature-yes.svg) | Modo's camera Stereo: one eye, or both with a red/cyan picture in Render EXR; MoonLightIPR shows the eye chosen, and the left for both |
