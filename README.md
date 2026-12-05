@@ -1,4 +1,4 @@
-# Dreamworks' MoonRay for Modo
+# MoonRay for Modo
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE) [![Release](https://img.shields.io/github/v/release/Pbaroque20/MoonRayForModo?include_prereleases&label=release)](https://github.com/Pbaroque20/MoonRayForModo/releases/latest)
 
