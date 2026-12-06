@@ -66,6 +66,20 @@ def rounded(width,height,radius,square_bottom=False):
     return path
 
 
+def image_title(kind,value):
+    """A node's header where it has no name of its own: its kind's title, and for an image node the name of the image it
+    reads after it (image · albedo.png), so that a graph of several image nodes says which is which (the user,
+    2026-12-06). A sequence's name as its first frame's file is written."""
+    words=nodes.title(kind)
+    from .node_previews import IMAGE_NODES
+    key=IMAGE_NODES.get(kind)
+    held=((value.get('parameters') or {}).get(key) or '') if key else ''
+    if held:
+        from pathlib import PureWindowsPath
+        words+=' · '+PureWindowsPath(str(held)).name
+    return words
+
+
 def text(parent,words,color,x,y,width,size=-1):
     """A label cut short to fit, with the whole of it as its tooltip."""
     item=QtWidgets.QGraphicsSimpleTextItem(parent)
@@ -189,7 +203,8 @@ class Node(QtWidgets.QGraphicsRectItem):
         badge=None
         if role:
             badge=text(self,role,SOLO_COLOR if self.soloed else TEXT,0,6,90,size=-2);badge.setPos(WIDTH-badge.boundingRect().width()-12,6);badge.setOpacity(1 if self.soloed else .8)
-        title=text(self,value.get('label',nodes.title(kind)),TEXT,10,4,WIDTH-24-(badge.boundingRect().width()+8 if badge else 0))
+        title=text(self,value.get('label') or image_title(kind,value),TEXT,10,4,WIDTH-24-(badge.boundingRect().width()+8 if badge else 0))
+        self.title_item,self.title_width,self.kind=title,WIDTH-24-(badge.boundingRect().width()+8 if badge else 0),kind
         if not title.toolTip():title.setToolTip(kind)
         # What the engine chosen under View > Show Support For does with this node (moonshine_support): a mark on its
         # corner where it does not draw it, or hands the frame to MoonRay.
@@ -274,6 +289,13 @@ class Node(QtWidgets.QGraphicsRectItem):
             QtCore.QTimer.singleShot(0,lambda:editor.choose_node_file(identity,key))
             return
         super().mouseDoubleClickEvent(event)
+    def retitle(self,value):
+        """The header again from the node's values (image_title): an image node's file chosen anew shows in it."""
+        words=value.get('label') or image_title(self.kind,value)
+        font=self.title_item.font()
+        self.title_item.setText(QtGui.QFontMetrics(font).elidedText(words,QtCore.Qt.ElideRight,int(self.title_width)))
+        self.title_item.setToolTip(words if self.title_item.text()!=words else self.kind)
+
     def itemChange(self,change,value):
         # Not while the canvas is made again (rebuild places every node): the properties' filling (busy) does not
         # stop a node's wires following it, or a wire stayed where the node was until the graph was rebuilt.
@@ -951,12 +973,19 @@ class Editor(QtWidgets.QDialog):
                             self.table.itemDelegateForColumn(1).decorate(cell,spec,value)
                         break
                 del blocker
-            self.edges()
+            self.edges();self.retitle(identity)
             # The nodes' pictures follow the value: a Modo procedural's at once, as it is dragged (node_previews.live),
             # MoonRay's render of each once the edits pause.
             self.previews.schedule()
         except (ValueError,TypeError,KeyError,IndexError) as exc:
             self.graph=before;self.info.setText(str(exc))
+
+    def retitle(self,identity):
+        """A node's header made again from its values, where it is drawn (NodeItem.retitle)."""
+        item=getattr(self,'items',{}).get(identity)
+        if item is not None and hasattr(item,'retitle'):
+            try:item.retitle(self.graph['nodes'][identity])
+            except (KeyError,RuntimeError):pass
 
     def solo_changed(self):
         """Something was soloed or the solo ended: the nodes drawn again, the soloed one marked."""
@@ -1865,7 +1894,7 @@ class Editor(QtWidgets.QDialog):
             del blocker
             # Scalar edits do not change the node layout. Keep the active Qt
             # cell editor alive until its delegate has finished committing.
-            self.edges();self.material_preview.graph_changed(self.graph);self.publish_soon()
+            self.edges();self.retitle(identity);self.material_preview.graph_changed(self.graph);self.publish_soon()
         except (ValueError,TypeError) as exc:
             self.graph=old
             # No modal dialog or table destruction inside setModelData: both
