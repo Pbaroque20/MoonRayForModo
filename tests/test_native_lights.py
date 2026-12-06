@@ -2,7 +2,8 @@
 # Copyright 2026 Raphael Tobar
 """MoonRay lights made Modo lights (entities.NATIVE_LIGHTS), as MoonRay cameras are Modo cameras (the user, 2026-12-05):
 each class's Modo kind and package, its size read from the Modo light's channels (modo_light_size) and written back
-(set_modo_light_size), and the forms leaving the MoonRay size out. Checked in Modo by tools/probe_cl_native_lights.py."""
+(set_modo_light_size), its strength, colour and Visible to Camera from Modo's controls for the kinds in MODO_LOOK, an
+area light's Shape picking Rect or Disk, and the forms leaving those out. Checked in Modo by tools/probe_cl_native_lights.py."""
 import math
 import sys
 import unittest
@@ -14,8 +15,13 @@ from moonray_modo import entities  # noqa: E402
 
 
 class FakeItem:
-    def __init__(self):
+    def __init__(self, kind='areaLight'):
         self.values = {}
+        self.type = kind
+        self.material = None if kind == 'lightMaterial' else FakeItem('lightMaterial')
+
+    def children(self):
+        return [self.material] if self.material else []
 
     def channel(self, name):
         item = self
@@ -59,7 +65,7 @@ class NativeLights(unittest.TestCase):
                            ('SphereLight', {'radius': .4}), ('CylinderLight', {'radius': .2, 'height': 6.0}),
                            ('SpotLight', {'outer_cone_angle': 50.0, 'inner_cone_angle': 40.0, 'lens_radius': .05}),
                            ('DistantLight', {'angular_extent': .53}), ('PortalLight', {'width': 1.0, 'height': 2.0})):
-            item = FakeItem()
+            item = FakeItem(entities.NATIVE_LIGHTS[name])
             entities.set_modo_light_size(item, name, held)
             back = entities.modo_light_size(name, lambda channel: item.values.get(channel))
             for key, value in held.items():
@@ -68,13 +74,59 @@ class NativeLights(unittest.TestCase):
         entities.set_modo_light_size(disk, 'DiskLight', {'radius': 1.0})
         self.assertEqual(disk.values['shape'], 'ellipse')
 
-    def test_forms_leave_the_moonray_size_out(self):
-        self.assertEqual(set(entities.native_size_keys('RectLight')), {'width', 'height'})
+    def test_look_from_modo_controls(self):
+        """Radiance, Light Colour and Visible to Camera drive the MoonRay light, as a plain Modo light is rendered
+        (the user, 2026-12-05)."""
+        from moonray_modo.light_units import intensity
+        values = {'radiance': 2.0, 'radius': .1, 'visCam': True, 'material:lightCol.R': 1.0, 'material:lightCol.G': .5,
+                  'material:lightCol.B': .25}
+        sphere = entities.modo_light_values('SphereLight', values.get)
+        self.assertAlmostEqual(sphere['intensity'], intensity('pointLight', 2.0, {}))
+        self.assertEqual(sphere['color'], [1.0, .5, .25])
+        self.assertEqual(sphere['visible_in_camera'], 1)
+        values['visCam'] = False
+        self.assertEqual(entities.modo_light_values('SphereLight', values.get)['visible_in_camera'], 2)  # use default
+        rect = entities.modo_light_values('RectLight', dict(values, width=2.0, height=.5).get)
+        self.assertAlmostEqual(rect['intensity'], intensity('areaLight', 2.0, {'width': 2.0, 'height': .5}))
+        sun = entities.modo_light_values('DistantLight', values.get, physical=([1.0, .9, .8], 3.0))
+        self.assertEqual(sun['color'], [1.0, .9, .8])
+        self.assertAlmostEqual(sun['intensity'], intensity('sunLight', 3.0, {}))
+        # A cylinder, dome, mesh light and portal keep MoonRay's own strength and colour.
+        self.assertNotIn('intensity', entities.modo_light_values('CylinderLight', values.get))
+
+    def test_look_round_trips_through_modo_controls(self):
+        for name, held in (('RectLight', {'width': 2.0, 'height': 1.0}), ('DiskLight', {'radius': .4}), ('SphereLight', {'radius': .1}),
+                           ('SpotLight', {}), ('DistantLight', {})):
+            item = FakeItem(entities.NATIVE_LIGHTS[name])
+            entities.set_modo_light_size(item, name, dict(held, intensity=50.0, color=[1.0, .45, .1], visible_in_camera=1))
+
+            def read(channel):
+                if channel.startswith('material:'):
+                    return item.material.values.get(channel[len('material:'):])
+                return item.values.get(channel)
+            back = entities.modo_light_values(name, read)
+            self.assertAlmostEqual(back['intensity'], 50.0, places=6, msg=name)
+            self.assertEqual(back['color'], [1.0, .45, .1])
+            self.assertEqual(back['visible_in_camera'], 1)
+
+    def test_area_shape_picks_rect_or_disk(self):
+        item = FakeItem('areaLight')
+        item.values['shape'] = 'ellipse'
+        self.assertEqual(entities.area_class('RectLight', item), 'DiskLight')
+        item.values['shape'] = 'rectangle'
+        self.assertEqual(entities.area_class('DiskLight', item), 'RectLight')
+        self.assertEqual(entities.area_class('SphereLight', FakeItem('pointLight')), 'SphereLight')
+
+    def test_forms_leave_the_modo_controls_out(self):
+        self.assertEqual(set(entities.native_size_keys('RectLight')), {'width', 'height', 'intensity', 'color', 'visible_in_camera'})
+        self.assertEqual(set(entities.native_size_keys('CylinderLight')), {'radius', 'height'})
         self.assertEqual(entities.native_size_keys('VdbGeometry'), ())
         text = (ROOT / 'kit/MoonRayForModo/entities.cfg').read_text(encoding='utf-8')
         self.assertIn('item.withPackageIsSelected {moonray.lightKind.RectLight}', text)
         self.assertNotIn('moonray.lightKind.RectLight$mr_width', text)
-        self.assertIn('moonray.lightKind.RectLight$mr_intensity', text)
+        self.assertNotIn('moonray.lightKind.RectLight$mr_intensity', text)
+        self.assertIn('moonray.lightKind.RectLight$mr_exposure', text)
+        self.assertIn('moonray.lightKind.CylinderLight$mr_intensity', text)
 
 
 if __name__ == '__main__':

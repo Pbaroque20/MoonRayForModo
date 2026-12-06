@@ -476,15 +476,29 @@ def collect(scene, warnings):
                         if own.get('bokeh_image') and 'bokeh' in taken:
                             taken['bokeh'] = True
                         held['parameters'] = validate(name, dict(own, **taken))
+                    drawn = name
                     if name in NATIVE_LIGHTS and item.type == NATIVE_LIGHTS[name]:
-                        # A MoonRay light made a Modo light: its size as Modo draws it (modo_light_size), whatever its
-                        # MoonRay size channels held from before.
-                        size = modo_light_size(name, lambda channel: item.channel(channel).get())
-                        held['parameters'] = validate(name, dict(held['parameters'], **size))
+                        # A MoonRay light made a Modo light: its size, and for the kinds in MODO_LOOK its strength,
+                        # colour and Visible to Camera, as the Modo light's own controls have them (modo_light_values).
+                        # An area light's Shape picks Rect or Disk, as Modo draws it (the user, 2026-12-05).
+                        drawn = area_class(name, item)
+                        if drawn != name:
+                            attributes = catalog()[drawn]['attributes']
+                            held['class'] = drawn
+                            held['parameters'] = {k: v for k, v in held['parameters'].items() if k in attributes}
+                        physical = None
+                        if drawn == 'DistantLight':
+                            from .sun import physical as physical_sun, matrix as sun_matrix
+                            physical = physical_sun(item)
+                            if physical is not None:
+                                # A sun placed by date and time stands where Modo puts it, its colour and strength Modo's.
+                                held['matrix'] = sun_matrix(item)
+                        taken = modo_light_values(drawn, modo_light_reader(item), physical)
+                        held['parameters'] = validate(drawn, dict(held['parameters'], **taken))
                     # An uneven scale from a parent, or the scale tool's just put into the light's size.
-                    scaled = SCALED_UNEVENLY.pop(item.id, None) or round_light(name, held['matrix']) is not held['matrix']
-                    if scaled and round_note(item.name, name) not in warnings:
-                        warnings.append(round_note(item.name, name))
+                    scaled = SCALED_UNEVENLY.pop(item.id, None) or round_light(drawn, held['matrix']) is not held['matrix']
+                    if scaled and round_note(item.name, drawn) not in warnings:
+                        warnings.append(round_note(item.name, drawn))
                     # Maps wired into its values, as a MoonRay scene brought in had them (block binds them).
                     bindings = properties.read(item).get('map_bindings')
                     if bindings:
@@ -1094,7 +1108,8 @@ def camera_package(name):
 # The MoonRay lights that are Modo lights, as the cameras are (the user, 2026-12-05: "make them a native type like
 # modo's and not locators"): Modo's own light item of the kind named, with the class's attributes added as a package
 # (light_package), so that Modo draws, selects and sizes it as any light of its kind. Its size is Modo's channels'
-# (modo_light_size), so the viewport shows what renders; its colour, intensity and the rest are MoonRay's.
+# (modo_light_size), so the viewport shows what renders; for the kinds in MODO_LOOK its strength, colour and Visible
+# to Camera are Modo's too (modo_light_values); the rest are MoonRay's.
 NATIVE_LIGHTS = {'RectLight': 'areaLight', 'DiskLight': 'areaLight', 'SphereLight': 'pointLight', 'SpotLight': 'spotLight',
                  'DistantLight': 'sunLight', 'CylinderLight': 'cylinderLight', 'MeshLight': 'meshLight',
                  'EnvLight': 'domeLight', 'PortalLight': 'portal'}
@@ -1168,7 +1183,8 @@ def make_item(scene, name, label):
         item = scene.addItem(native, name=label)
         item.PackageAdd(package_of(name))
         if name in NATIVE_LIGHTS:
-            set_modo_light_size(item, name, defaults(name))
+            # The kit's starting values (a light's size and strength), on the Modo light's own controls.
+            set_modo_light_size(item, name, dict(defaults(name), **starting(name)))
         return item
     return scene.addItem(item_type(name), name=label)
 
@@ -1207,10 +1223,72 @@ def modo_light_size(name, read):
     return {}
 
 
+# The MoonRay lights whose strength, colour and Visible to Camera are the Modo light's own controls (Radiance, the light
+# material's Light Colour, Visible to Camera), as their size is (the user, 2026-12-05): the Modo kinds whose Radiance the
+# kit has a measure for (light_units). A cylinder, dome, mesh light and portal keep MoonRay's Intensity and Color.
+MODO_LOOK = ('RectLight', 'DiskLight', 'SphereLight', 'SpotLight', 'DistantLight')
+LOOK_KEYS = ('intensity', 'color', 'visible_in_camera')
+MATERIAL = 'material:'   # a reader's channel on the light's light material (modo_light_reader)
+
+
+def light_material(item):
+    return next((child for child in item.children() if child.type == 'lightMaterial'), None)
+
+
+def modo_light_reader(item):
+    """read(channel) for modo_light_values: the Modo light's channels, and its light material's as MATERIAL + name."""
+    material = []
+
+    def read(channel):
+        if channel.startswith(MATERIAL):
+            if not material:
+                material.append(light_material(item))
+            return material[0].channel(channel[len(MATERIAL):]).get() if material[0] is not None else None
+        return item.channel(channel).get()
+    return read
+
+
+def area_class(name, item):
+    """An area light's MoonRay class as its Shape has it: Rectangle a RectLight, Ellipse a DiskLight."""
+    if name not in ('RectLight', 'DiskLight') or item.type != 'areaLight':
+        return name
+    try:
+        return 'DiskLight' if str(item.channel('shape').get()) == 'ellipse' else 'RectLight'
+    except Exception:
+        return name
+
+
+def modo_light_values(name, read, physical=None):
+    """What a MoonRay light made a Modo light takes from the Modo light's own controls: its size (modo_light_size) and,
+    for the kinds in MODO_LOOK, its intensity (from Radiance, by light_units, as a plain Modo light is rendered), colour
+    and visible_in_camera (Visible to Camera: 1, force on; off, 2, MoonRay's use default, as a plain Modo light). physical: (colour, radiance) of a sun placed by date and
+    time (sun.physical), which Modo works out itself."""
+    taken = modo_light_size(name, read)
+    if name not in MODO_LOOK:
+        return taken
+
+    def value(channel, otherwise):
+        try:
+            got = read(channel)
+            return float(got) if got is not None else otherwise
+        except Exception:
+            return otherwise
+    from .light_units import intensity
+    colour = [value(MATERIAL + 'lightCol.' + axis, 1.0) for axis in 'RGB']
+    radiance = value('radiance', 1.0)
+    if physical:
+        colour, radiance = list(physical[0]), float(physical[1])
+    shape = 'ellipse' if name == 'DiskLight' else 'rectangle'
+    size = {'width': value('width', 1.0), 'height': value('height', 1.0)}
+    taken.update(intensity=max(0.0, intensity(NATIVE_LIGHTS[name], radiance, size, shape)), color=colour,
+                 visible_in_camera=1 if value('visCam', 0.0) else 2)
+    return taken
+
+
 def native_size_keys(name):
-    """The MoonRay attributes a light made a Modo light takes from the Modo light's channels (modo_light_size): its
+    """The MoonRay attributes a light made a Modo light takes from the Modo light's controls (modo_light_values): its
     form leaves them out. None for any other class."""
-    return tuple(modo_light_size(name, lambda channel: None)) if name in NATIVE_LIGHTS else ()
+    return tuple(modo_light_values(name, lambda channel: None)) if name in NATIVE_LIGHTS else ()
 
 
 def set_modo_light_size(item, name, parameters):
@@ -1245,6 +1323,25 @@ def set_modo_light_size(item, name, parameters):
         put('radius', float(held.get('lens_radius', 1.0)))
     elif name == 'DistantLight':
         put('spread', math.radians(float(held.get('angular_extent', .53))))
+    if name in MODO_LOOK:
+        # Its strength as the Modo Radiance that gives it (light_units is in proportion to Radiance), its colour on the
+        # light material, and Visible to Camera on where MoonRay's forces it on.
+        from .light_units import intensity
+        shape = 'ellipse' if name == 'DiskLight' else 'rectangle'
+        size = {'width': float(item.channel('width').get()) if name in ('RectLight', 'DiskLight') else 1.0,
+                'height': float(item.channel('height').get()) if name in ('RectLight', 'DiskLight') else 1.0}
+        per_radiance = intensity(NATIVE_LIGHTS[name], 1.0, size, shape)
+        if per_radiance > 0:
+            put('radiance', float(held.get('intensity', 1.0)) / per_radiance)
+        put('visCam', 1 if int(held.get('visible_in_camera', 0) or 0) == 1 else 0)
+        material = light_material(item)
+        colour = held.get('color')
+        if material is not None and isinstance(colour, (list, tuple)) and len(colour) == 3:
+            for axis, part in zip('RGB', colour):
+                try:
+                    material.channel('lightCol.' + axis).set(float(part))
+                except Exception:
+                    pass
 
 
 def stand_like(item, camera):

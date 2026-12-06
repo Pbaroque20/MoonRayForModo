@@ -35,8 +35,8 @@ Group 'gaps' (off unless named; what the kit does not convert today, each expect
 lights, a light's Shadow Type None (frames 20 sun, 21/22 spot), and the light material's Affect Diffuse / Specular.
 
 Captures are configured as a render's are (scene_setup.configure: the Render item's settings, its 'production' among
-them, which grid.capture leaves out); path 'form' only. MOONRAY_SOAK_GROUPS: modo,entities,filters,links,sun,
-environment[,gaps]."""
+them, which grid.capture leaves out); path 'form' only. MOONRAY_SOAK_GROUPS: modo,entities,converted,filters,links,sun,
+environment[,gaps]. 'converted': Modo lights made MoonRay lights by Convert to MoonRay Light."""
 import math
 import os
 import pathlib
@@ -51,7 +51,7 @@ import lx  # noqa: E402
 import modo  # noqa: E402
 from PySide2 import QtGui  # noqa: E402
 
-GROUPS = 'modo,entities,filters,links,sun,environment'
+GROUPS = 'modo,entities,converted,filters,links,sun,environment'
 WALL = 2.2                      # wall height; every light and its size stays below it
 SIDE = (-0.45, 1.5, -0.45)      # beside and above the ball: its shadow falls across the tile
 HIGH = (-0.45, 1.65, -0.45)     # a light the camera is to see (radius 0.3, top under the walls)
@@ -123,6 +123,26 @@ FILTER_TOGGLES = [
     ('filter_cookie', 'CookieLightFilter_v2', 'light', {'texture': 'cookie'}, 'SpotLight'),
 ]
 SPOT_FOR_FILTERS = {'outer_cone_angle': 60.0, 'inner_cone_angle': 40.0}
+
+# Modo lights made MoonRay lights by Convert to MoonRay Light (light_convert.convert: the package added to the Modo
+# light itself): name, Modo kind, where, turn, Modo channels, then keyed on the MoonRay side. Toggled by the package's On,
+# so the cell shows the converted light lights as MoonRay's own; a series of the Modo light's own size channel follows.
+CONVERTED_TOGGLES = [
+    ('conv_point', 'pointLight', SIDE, DOWN, {'radiance': 4.0, 'radius': 0.1}, {'on': (False, True)}),
+    ('conv_spot', 'spotLight', TOP, DOWN, {'radiance': 4.0, 'cone': 35.0, 'edge': 5.0}, {'on': (False, True)}),
+    ('conv_area', 'areaLight', TOP, DOWN, {'radiance': 2.0, 'size': 0.8}, {'on': (False, True)}),
+    ('conv_ellipse', 'areaLight', TOP, DOWN, {'radiance': 2.0, 'size': 0.8, 'shape': 'ellipse'}, {'on': (False, True)}),
+    ('conv_cylinder', 'cylinderLight', SIDE, DOWN, {'radiance': 4.0}, {'on': (False, True)}),
+    ('conv_point_exposure', 'pointLight', SIDE, DOWN, {'radiance': 4.0, 'radius': 0.1}, {'exposure': (-2.0, 1.0)}),
+    ('conv_point_colour', 'pointLight', SIDE, DOWN, {'radiance': 4.0, 'radius': 0.1}, {'color': ('white', 'blue')}),
+]
+# Frame 3: a converted light's size from the Modo light's own channels (as MODO_SERIES sets them), after converting.
+CONVERTED_SERIES = [
+    ('conv_point_radius', 'pointLight', SIDE, DOWN, {'radiance': 4.0}, 'radius', [0.02, 0.2, 0.45]),
+    ('conv_area_size', 'areaLight', TOP, DOWN, {'radiance': 2.0}, 'size', [0.3, 0.8, 1.6]),
+    ('conv_spot_cone', 'spotLight', TOP, DOWN, {'radiance': 4.0, 'edge': 0.0}, 'cone', [12.0, 25.0, 45.0]),
+    ('conv_spot_edge', 'spotLight', TOP, DOWN, {'radiance': 4.0, 'cone': 35.0}, 'edge', [0.0, 8.0, 16.0]),
+]
 
 # Series, frame 3: name, light type, where, turn, channels, the channel, values.
 MODO_SERIES = [
@@ -300,6 +320,16 @@ def modo_light(g, c, kind, at, turn, channels):
     return light
 
 
+def converted_light(g, c, kind, at, turn, channels):
+    """A Modo light made a MoonRay light as Convert to MoonRay Light makes it (light_convert.convert)."""
+    from moonray_modo import light_convert
+    light = modo_light(g, c, kind, at, turn, channels)
+    item, failed = light_convert.convert(light)
+    if failed:
+        (c.errors if c else g.report['errors']).append('%s: could not set %s' % (light.name, ', '.join(failed)))
+    return item
+
+
 def key_modo(g, c, light, key, off, on):
     for (item, name, a), (_, _, b) in zip(modo_channels(g, light, key, off), modo_channels(g, light, key, on)):
         if item is None:
@@ -332,19 +362,34 @@ def dw_channels(item, key, value):
     name = entities.CHANNEL_PREFIX + key
     if isinstance(value, str) and value in COLOURS:
         value = COLOURS[value]
+    if key in entities.LOOK_KEYS and entities.class_of(item) in entities.MODO_LOOK:
+        # The light's look is the Modo light's own controls (entities.modo_light_values).
+        if key == 'visible_in_camera':
+            return [(item, 'visCam', 1 if int(value) == 1 else 0)]
+        if key == 'color':
+            return [(entities.light_material(item), 'lightCol.' + axis, float(v)) for axis, v in zip('RGB', value)]
+        raise ValueError('intensity is keyed as the Radiance of the Modo light: not in this suite')
     if isinstance(value, (list, tuple)):
         return [(item, name + suffix, float(v)) for suffix, v in zip(('.R', '.G', '.B'), value)]
     return [(item, name, value)]
 
 
 def dw_item(g, c, name, at, turn, values, label=None):
-    """A MoonRay item (moonray.<name>, entities.item_type) with its attributes (mr_<attribute> channels)."""
+    """A MoonRay item with its attributes (mr_<attribute> channels), made as the menu makes it (entities.make_item): a
+    MoonRay light is the Modo light of its kind with the class's package (entities.NATIVE_LIGHTS), its size on the Modo
+    light's own channels (set_modo_light_size), not on mr_ channels it no longer reads."""
     from moonray_modo import entities
     cx, cz = c.centre if c is not None else (0.0, 0.0)
     errors = c.errors if c is not None else g.report['errors']
-    item = g.scene.addItem(entities.item_type(name), name=label or 'soak_%s_%s' % (c.name if c else 'scene', name))
+    item = entities.make_item(g.scene, name, label or 'soak_%s_%s' % (c.name if c else 'scene', name))
     place(item, (cx + at[0], at[1], cz + at[2]), turn)
+    size_keys = entities.native_size_keys(name)
+    if size_keys:
+        # With the kit's starting values (as the menu makes it) under what the cell gives.
+        entities.set_modo_light_size(item, name, dict(entities.starting(name), **{k: list(COLOURS[v]) if isinstance(v, str) and v in COLOURS else resolve(g, v) for k, v in values.items() if k in size_keys}))
     for key, value in values.items():
+        if key in size_keys:
+            continue
         for target, channel, v in dw_channels(item, key, resolve(g, value)):
             set_value(target, channel, v, errors)
     if c is not None:
@@ -417,6 +462,15 @@ def toggles(g, groups):
             dw_mesh_light(g, c)
         except Exception:
             c.errors.append(traceback.format_exc(limit=3))
+    if 'converted' in groups:
+        for name, kind, at, turn, channels, keyed in CONVERTED_TOGGLES:
+            c = lit_cell(g, name, (1, 2), 'toggle', 'converted light', {'kind': kind, 'keyed': sorted(keyed)})
+            try:
+                light = converted_light(g, c, kind, at, turn, channels)
+                for key, (off, on) in keyed.items():
+                    key_dw(g, c, light, key, off, on)
+            except Exception:
+                c.errors.append(traceback.format_exc(limit=3))
     if 'filters' in groups:
         from moonray_modo import entities
         for name, kind, where, values, light_kind in FILTER_TOGGLES:
@@ -447,6 +501,14 @@ def series(g, groups):
                 dress(g, c)
                 try:
                     dw_light(g, c, kind, at, turn, dict(values, **{key: v}))
+                except Exception:
+                    c.errors.append(traceback.format_exc(limit=3))
+    if 'converted' in groups:
+        for name, kind, at, turn, channels, key, values in CONVERTED_SERIES:
+            for c, v in g.series(name, values, frame=3, group='converted series', meta={'kind': kind, 'key': key}):
+                dress(g, c)
+                try:
+                    converted_light(g, c, kind, at, turn, dict(channels, **{key: v}))
                 except Exception:
                     c.errors.append(traceback.format_exc(limit=3))
 
@@ -542,7 +604,8 @@ def whole_pictures(g, groups):
             distant = dw_item(g, None, 'DistantLight', (0.0, 10.0, 0.0), (-50.0, 30.0, 0.0), {'intensity': 3.0}, 'soak_DistantLight')
             held(distant, 'render', {18: 'on', 19: 'on'}, 'off')
             from moonray_modo import entities
-            held(distant, entities.CHANNEL_PREFIX + 'angular_extent', {19: 8.0}, 0.53)
+            # A MoonRay DistantLight is a Modo sun light: its angular extent is the sun's Spread (radians).
+            held(distant, 'spread', {19: math.radians(8.0)}, math.radians(0.53))
     if 'environment' in groups:
         held(environment, 'radiance', {30: 3.0})
         for axis, v in zip('RGB', (0.45, 0.25, 0.1)):

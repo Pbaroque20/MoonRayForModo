@@ -1354,6 +1354,10 @@ def apply(data, alone=True, progress=None):
                         item.channel(channel).set(float(value))
                 except (TypeError, ValueError, AttributeError, LookupError, RuntimeError) as exc:
                     warnings.append('%s / %s could not be set: %s' % (record['name'], key, exc))
+            if record['class'] in entities.NATIVE_LIGHTS:
+                # A MoonRay light is a Modo light: its size, strength and colour on the Modo light's own controls,
+                # which it is rendered from (entities.modo_light_values).
+                entities.set_modo_light_size(item, record['class'], parameters)
             try:
                 pose(item, record['matrix'], record.get('matrix_close'))
             except ValueError as exc:
