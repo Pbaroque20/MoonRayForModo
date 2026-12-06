@@ -33,7 +33,7 @@ class KeepEnvironment(unittest.TestCase):
 
     def test_the_window_offers_it_and_remembers_it(self):
         dialog = source('output_dialog.py')
-        self.assertIn("QCheckBox('Keep the environment background')", dialog)
+        self.assertIn("QCheckBox('Keep environment background in the beauty')", dialog)
         self.assertIn("'environment':self.environment.isChecked()", dialog)
         values = sequence_plan.window_values({'environment': True, 'folder': 'C:/out'}, {'first': 1, 'last': 2})
         self.assertTrue(values['environment'])

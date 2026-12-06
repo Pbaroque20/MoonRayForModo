@@ -67,9 +67,10 @@ class AnimationDialog(QtWidgets.QDialog):
         self.motion=QtWidgets.QCheckBox('Include motion blur');self.motion.setChecked(bool(values.get('motion',False)));form.addRow(self.motion)
         # Off: the frames premultiplied, the visible environment taken out (black where the alpha is 0, the sky its own
         # layer), as the MoonRay Source Override "Premultiplied OpenEXR alpha" makes them. On: as they render, opaque.
-        self.environment=QtWidgets.QCheckBox('Keep the environment background');self.environment.setChecked(bool(values.get('environment',False)))
-        self.environment.setToolTip('On: each frame is saved as it renders, the environment behind the scene in it and no transparency. '
-                                    'Off: the background is black and transparent (alpha), ready to composite; the environment is kept as its own layer in the EXR.')
+        self.environment=QtWidgets.QCheckBox('Keep environment background in the beauty');self.environment.setChecked(bool(values.get('environment',False)))
+        self.environment.setToolTip('On: the beauty (and its denoised copy and the picture saved beside it) is saved as it renders, the environment '
+                                    'behind the scene in it and no transparency. Off: the beauty\'s background is black and transparent (alpha), ready to '
+                                    'composite; the environment is kept as its own layer in the EXR. The other outputs are saved as MoonRay writes them either way.')
         form.addRow(self.environment)
         self.missing=QtWidgets.QCheckBox('Render missing frames / resume sequence');form.addRow(self.missing)
         self.missing.setToolTip('Keep recognizable EXR frames and render gaps. Use the same scene and render settings as the original sequence.')
