@@ -11,6 +11,9 @@ The plugin includes CPU, XPU and XPU2 rendering, a dockable live preview with a 
 
 **Built on MoonRay [2026.29.1](https://github.com/dreamworksanimation/openmoonray/releases/tag/v2026.29.1)** (OpenMoonRay's latest release; MoonRay 18.4), with the plugin's own patches for Windows and the preview.
 
+<img width="2000" alt="Four P-51 Mustangs over snowy mountains, rendered with MoonLightIPR" src="docs/images/pixelwerk-mustangs.jpg" />
+<p align="right"><i>By Pixelwerk: motion blur, depth of field, metallic and textured surfaces with MoonLightIPR</i></p><br>
+
 **Current version: 0.6 — pre-production release.**
 
 **Coming next, 0.6.1 (re-release):** The first 0.6.1 release introduced regressions: its new XPU2 and XPU2 Rhea features made realtime unworkable in some scenes. It is withdrawn, and the re-release of 0.6.1 will be 0.6 with the fixes below and none of those XPU2 and XPU2 Rhea changes.
