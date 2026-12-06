@@ -169,7 +169,20 @@ def apply_motion(scene, start, end, endpoints, preview=False):
                     else:
                         warning='%s: what it is seen by changes during the shutter; as at the frame.'%(original.get('name') or identity)
                     if warning not in warnings:warnings.append(warning)
-                for key in ('material','face_materials','subdivision','subdivision_level'):
+                # Whether a mesh is subdivided, and how far, cannot be blurred either: a renderer takes one level for the
+                # shutter. A user's mosquito scene (2026-12-05): "Render unavailable: Motion blur cannot change
+                # subdivision_level: mesh016|True|...". As with visibility above, where both ends of the shutter (read now)
+                # agree, theirs are taken (the reading kept for the frame was older); where they do not, the frame's. A
+                # notice either way, the render not refused.
+                for key in ('subdivision','subdivision_level'):
+                    if sample.get(key)==node.get(key):continue
+                    if a.get(key)==b.get(key):
+                        node[key]=a.get(key)
+                        warning='%s: its subdivision read again from the shutter (the reading kept for the frame was older).'%(original.get('name') or identity)
+                    else:
+                        warning='%s: its subdivision changes during the shutter; as at the frame.'%(original.get('name') or identity)
+                    if warning not in warnings:warnings.append(warning)
+                for key in ('material','face_materials'):
                     if key=='face_materials' and reordered and sample.get(key) and node.get(key):
                         # Faces listed in another order: each face's material looked up by the face itself.
                         if face_values(sample,key)!=face_values(node,key):
