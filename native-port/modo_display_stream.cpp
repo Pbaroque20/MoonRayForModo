@@ -12,9 +12,19 @@
 #include <cstdint>
 #include <cstring>
 #include <fcntl.h>
+#include <thread>
 #include <io.h>
 using namespace OIIO;
 static bool readBytes(void* p,size_t n){return bool(std::cin.read(static_cast<char*>(p),n));}
+// [begin, end) of n items on every core, a share each: a drag's pictures come one after another and the processor is
+// free while MoonLightIPR renders on the graphics card.
+template<class F> static void parallelRange(size_t n,F f){
+ const unsigned t=std::max(1u,std::thread::hardware_concurrency());
+ if(n<65536 || t==1){f(size_t(0),n);return;}
+ const size_t chunk=(n+t-1)/t;std::vector<std::thread> threads;
+ for(unsigned k=0;k<t;++k){const size_t a=k*chunk,b=std::min(n,a+chunk);if(a>=b)break;threads.emplace_back([=]{f(a,b);});}
+ for(auto& thread:threads)thread.join();
+}
 int main(int argc,char** argv){
  _setmode(_fileno(stdin),_O_BINARY);_setmode(_fileno(stdout),_O_BINARY);
  if(argc!=12)return 2;
@@ -23,7 +33,7 @@ int main(int argc,char** argv){
  float matrix[9];std::istringstream matrixInput(argv[11]);
  for(float& v:matrix)if(!(matrixInput>>v) || !std::isfinite(v))return 2;
  ColorConfig config(argv[7]);
- attribute("threads",2);
+ attribute("threads",int(std::max(2u,std::thread::hardware_concurrency())));
  for(;;){
   uint32_t header[3];if(!readBytes(header,sizeof(header)))return 0;
   try{
@@ -71,24 +81,30 @@ int main(int argc,char** argv){
     for(unsigned y=0;y<h;++y){if(!readBytes(row.data(),row.size()*4))return 3;
      std::copy(row.begin(),row.end(),rgb.begin()+size_t(h-1-y)*w*3);}
    }
-   for(float& v:rgb)if(!std::isfinite(v))v=0;
    const bool color=!(kind=="cryptomatte" || kind=="normal" || kind=="geometric_normal" || kind=="alpha" || kind=="wireframe" || kind=="depth" || kind=="sample_count" || kind=="time_per_pixel" || kind=="uv" || kind=="motion" || kind=="position");
-   for(size_t i=0;i<rgb.size();i+=3){
-    float* v=rgb.data()+i;
-    if(kind=="alpha" || kind=="wireframe" || kind=="depth" || kind=="sample_count" || kind=="time_per_pixel")v[1]=v[2]=v[0];
-    if(kind=="uv" || kind=="motion")v[2]=0;
-    if(color){
-     // ACEScg pixels go to Rec.709 before a view that expects that: every view but raw, and an OCIO view whose source
-     // is not ACEScg itself, which the host says by naming the space "acescg-ocio".
-     if((space=="acescg" && view!="raw" && view!="ocio") || space=="acescg-ocio"){
-      const float a=v[0],b=v[1],c=v[2];
-      v[0]=matrix[0]*a+matrix[1]*b+matrix[2]*c;
-      v[1]=matrix[3]*a+matrix[4]*b+matrix[5]*c;
-      v[2]=matrix[6]*a+matrix[7]*b+matrix[8]*c;
+   // What each pixel gets, decided once for the picture (it was asked of the kind's name at every pixel).
+   const bool grey=kind=="alpha" || kind=="wireframe" || kind=="depth" || kind=="sample_count" || kind=="time_per_pixel";
+   const bool flat=kind=="uv" || kind=="motion";
+   // ACEScg pixels go to Rec.709 before a view that expects that: every view but raw, and an OCIO view whose source
+   // is not ACEScg itself, which the host says by naming the space "acescg-ocio".
+   const bool toRec709=color && ((space=="acescg" && view!="raw" && view!="ocio") || space=="acescg-ocio");
+   parallelRange(rgb.size()/3,[&](size_t begin,size_t end){
+    for(size_t i=begin*3;i<end*3;i+=3){
+     float* v=rgb.data()+i;
+     for(int c=0;c<3;++c)if(!std::isfinite(v[c]))v[c]=0;
+     if(grey)v[1]=v[2]=v[0];
+     if(flat)v[2]=0;
+     if(color){
+      if(toRec709){
+       const float a=v[0],b=v[1],c=v[2];
+       v[0]=matrix[0]*a+matrix[1]*b+matrix[2]*c;
+       v[1]=matrix[3]*a+matrix[4]*b+matrix[5]*c;
+       v[2]=matrix[6]*a+matrix[7]*b+matrix[8]*c;
+      }
+      for(int c=0;c<3;++c)v[c]*=gain;
      }
-     for(int c=0;c<3;++c)v[c]*=gain;
     }
-   }
+   });
    if(kind=="time_per_pixel"){
     // MoonRay's time per pixel, in seconds, mostly tiny with a few slow pixels far above the rest: shown with the
     // picture's average pixel at a quarter of white, as the plugin's image tool path shows it.
@@ -112,11 +128,16 @@ int main(int argc,char** argv){
     else if(view=="ocio")check(ImageBufAlgo::ociodisplay(source,source,argv[9],argv[10],argv[8],"",false,false,"","",&config));
     if(!lut.empty() && placement=="display")check(ImageBufAlgo::ociofiletransform(source,source,lut,false,false,&config));
    }
-   std::vector<unsigned char> result(size_t(w)*h*4);size_t i=0;
-   for(ImageBuf::ConstIterator<float> p(source);!p.done();++p){
-    for(int c=0;c<3;++c)result[i++]=static_cast<unsigned char>(std::clamp(std::isfinite(p[c])?p[c]:0.f,0.f,1.f)*255.f+.5f);
-    result[i++]=255;
-   }
+   // The picture to 8 bits, read out of the buffer at once and on every core (an iterator went pixel by pixel).
+   std::vector<float> shown(size_t(w)*h*3);
+   if(!source.get_pixels(source.roi(),TypeDesc::FLOAT,shown.data()))throw std::runtime_error(source.geterror());
+   std::vector<unsigned char> result(size_t(w)*h*4);
+   parallelRange(size_t(w)*h,[&](size_t begin,size_t end){
+    for(size_t i=begin;i<end;++i){
+     for(int c=0;c<3;++c){const float v=shown[i*3+c];result[i*4+c]=static_cast<unsigned char>(std::clamp(std::isfinite(v)?v:0.f,0.f,1.f)*255.f+.5f);}
+     result[i*4+3]=255;
+    }
+   });
    uint32_t response[]={1,w,h};std::cout.write(reinterpret_cast<char*>(response),sizeof(response));
    std::cout.write(reinterpret_cast<char*>(result.data()),result.size());std::cout.flush();
   }catch(const std::exception& e){
