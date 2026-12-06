@@ -2725,11 +2725,19 @@ class Panel(Tools, QtWidgets.QWidget):
             # Read with the shutter's ends, the scene sent holds where things stand at them, not at the frame: the reading
             # kept at the frame (_geometry_cache) is the one looked at, and what is out of place in it read again as an
             # edit of it is, the shutter's ends with it.
+            # The camera first, to where the drag's last step sent it (a step's camera stands there at both of the shutter's
+            # ends, move_only): the reading at the frame kept it where the drag began, so every camera drag of a scene with
+            # motion blur found it left behind and read it again as an edit, stalling the preview for seconds after the
+            # release (the user, 2026-12-05, the mosquito scene: 12 s). A last step not sent still differs, and is read.
+            sent=kept.get('camera') or {}
+            held=cache.get('camera') or {}
+            if sent.get('matrix') and held.get('identity') and held.get('identity')==sent.get('identity'):
+                cache['camera']=dict(held,matrix=list(sent['matrix']))
             found=out_of_place(modo.Scene(),cache,loose=cache.get('_loose_items') or ()) if cache.get('meshes') else None
             took=clock.perf_counter()-began
             if found is None:
-                self._drag_settle_said('in place at the frame (with motion blur), looked at in %.0f ms'%(1000*took));return
-            self._drag_settle_said('%d left behind at the frame (with motion blur), read again'%len(found[1]))
+                self._drag_settle_said('in place at the frame (read at both shutter ends), looked at in %.0f ms'%(1000*took));return
+            self._drag_settle_said('%d left behind at the frame (read at both shutter ends), read again'%len(found[1]))
             self.changes.items.update(found[1]);return
         found=out_of_place(modo.Scene(),kept,loose=cache.get('_loose_items') or ())
         took=clock.perf_counter()-began

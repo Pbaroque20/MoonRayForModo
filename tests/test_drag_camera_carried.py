@@ -47,5 +47,15 @@ class StartPlaceNotTaken(unittest.TestCase):
         self.assertIn("self._camera_item=matrix", text)
 
 
+class SettleWithMotionBlur(unittest.TestCase):
+    """A camera drag of a scene with motion blur no longer reads the camera again at its release: the reading at the frame
+    takes the camera where the drag's last step sent it before its settle check (the mosquito scene stalled 12 s)."""
+    def test_camera_brought_to_the_last_step_before_the_check(self):
+        text = PANEL.read_text(encoding='utf-8')
+        branch = text[text.index("if kept.get('motion_steps'):"):]
+        branch = branch[:branch.index("found=out_of_place(modo.Scene(),cache")]
+        self.assertIn("cache['camera']=dict(held,matrix=list(sent['matrix']))", branch)
+
+
 if __name__ == '__main__':
     unittest.main()
