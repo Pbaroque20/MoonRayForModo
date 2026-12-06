@@ -4757,7 +4757,10 @@ int session(const Args& args, const fs::path& directory) {
                         lastDraftDrawn = Clock::now();
                     };
                     const bool progressive = warpOnly && envOn("XPU2_SESSION_RHEA_PROGRESSIVE", true);
-                    double progressivePrior = 8.0;
+                    // Phase one's picture as 2 of XPU2's samples (it was 8): XPU2's first pass already shows, the picture
+                    // sharpening pass by pass after a drag's release, so that the user sees XPU2 at work (the user,
+                    // 2026-12-06: after releasing a camera drag "it seems like it's doing all at once").
+                    double progressivePrior = 2.0;
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_PROGRESSIVE_PRIOR")) progressivePrior = std::max(0.0, std::atof(v));
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_PROGRESSIVE_PART")) rheaView.op.progressivePart = std::max(0.1, std::atof(v));
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_PROGRESSIVE_KEEP")) rheaView.op.progressiveKeep = std::clamp(std::atof(v), 0.0, 1.0);

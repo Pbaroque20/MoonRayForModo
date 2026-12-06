@@ -144,8 +144,10 @@ struct RealtimeOptions {
     // The fade by coverage (the user, 2026-11-28: "the GPU grid doesn't seem to fade in like before"): phase one's samples
     // held up to 1 + progressiveCoverHold times where XPU2 has sampled little of the pixel's neighbourhood (a square
     // progressiveCover pixels from it each way at 1280 wide, scaled with the picture; 0: off), as (1 - its share)^2, so
-    // that XPU2's cells fade in across an area instead of each cell's pixels at once; the area covered, as before.
-    double progressiveCover = 8.0, progressiveCoverHold = 8.0;
+    // that XPU2's cells fade in across an area instead of each cell's pixels at once; the area covered, as before. The hold
+    // 3 (it was 8) with phase one as 2 samples, not 8 (xpu2_session.cc progressivePrior): XPU2's passes show as they come
+    // after a release, still fading in across an area (the user, 2026-12-06).
+    double progressiveCover = 8.0, progressiveCoverHold = 3.0;
     // The probes' screen cells grow with the picture (cell times the square root of its pixels over 320 x 240's): as many
     // probes at 1280 x 720 as at 320 x 240, where 22,000 had taken 0.12 s to place and 0.7 s of the GPU's (DESIGN.md 26).
     bool cellsByPicture = true;
