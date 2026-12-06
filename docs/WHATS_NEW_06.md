@@ -6,7 +6,7 @@
 
 ## What's next in 0.6.1 (re-release)
 
-The first 0.6.1 release introduced regressions: its new XPU2 Rhea features made realtime unworkable in some scenes. It is withdrawn, and this re-release of 0.6.1 is 0.6 with the fixes below and none of those Rhea and XPU2 changes.
+The first 0.6.1 release introduced regressions: its new XPU2 and XPU2 Rhea features made realtime unworkable in some scenes. It is withdrawn, and this re-release of 0.6.1 is 0.6 with the fixes below and none of those XPU2 and XPU2 Rhea changes.
 
 - **MoonLightIPR** follows the scene's bounce settings as MoonRay does, past 8: light caught between surfaces, such as **water drops on a can**, no longer runs out and comes out black.
 - **Light Links, Emitters and Volumes** opens on the item selected in Modo.

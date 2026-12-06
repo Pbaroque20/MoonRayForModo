@@ -13,7 +13,7 @@ The plugin includes CPU, XPU and XPU2 rendering, a dockable live preview with a 
 
 **Current version: 0.6 — pre-production release.**
 
-**Coming next, 0.6.1 (re-release):** The first 0.6.1 release introduced regressions: its new XPU2 Rhea features made realtime unworkable in some scenes. It is withdrawn, and the re-release of 0.6.1 will be 0.6 with the fixes below and none of those Rhea and XPU2 changes.
+**Coming next, 0.6.1 (re-release):** The first 0.6.1 release introduced regressions: its new XPU2 and XPU2 Rhea features made realtime unworkable in some scenes. It is withdrawn, and the re-release of 0.6.1 will be 0.6 with the fixes below and none of those XPU2 and XPU2 Rhea changes.
 
 - MoonLightIPR follows the scene's bounce settings: water drops on a can no longer come out black
 - switching XPU2 RT engine between Rhea and XPU2 takes effect at once
@@ -118,7 +118,7 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 
 ## What's next in 0.6.1 (re-release)
 
-The first 0.6.1 release introduced regressions: its new XPU2 Rhea features made realtime unworkable in some scenes. It is withdrawn, and this re-release of 0.6.1 is 0.6 with the fixes below and none of those Rhea and XPU2 changes.
+The first 0.6.1 release introduced regressions: its new XPU2 and XPU2 Rhea features made realtime unworkable in some scenes. It is withdrawn, and this re-release of 0.6.1 is 0.6 with the fixes below and none of those XPU2 and XPU2 Rhea changes.
 
 - **MoonLightIPR** follows the scene's bounce settings as MoonRay does, past 8: light caught between surfaces, such as **water drops on a can**, no longer runs out and comes out black.
 - **Light Links, Emitters and Volumes** opens on the item selected in Modo.
