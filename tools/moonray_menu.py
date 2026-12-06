@@ -187,11 +187,15 @@ def area_light_entries(text):
     eol = '\r\n' if '\r\n' in text else '\n'
     source = (Path(__file__).resolve().parents[1] / 'kit/MoonRayForModo/layout.cfg').read_bytes().decode('utf-8').replace('\r\n', '\n')
     mesh = '    <!-- Right-clicking a mesh in the Item List'
-    if 'MoonRayAreaLightContext:sheet' not in text and text.count(mesh) == 1:
+    if text.count(mesh) == 1:
+        # Each light kind's sheet (area, point, spot, directional, cylinder, dome, mesh light, portal), each added if missing.
         begin = source.index('    <!-- Right-clicking an area light in the Item List')
-        block = source[begin:source.index(mesh)].replace('\n', eol)
-        at = text.index(mesh)
-        text = text[:at] + block + text[at:]
+        region = source[begin:source.index(mesh)]
+        for block in ['    <!--' + part for part in region.split('    <!--') if part.strip()]:
+            key = block[block.index('key="') + 5:block.index('"', block.index('key="') + 5)]
+            if key not in text:
+                at = text.index(mesh)
+                text = text[:at] + block.replace('\n', eol) + text[at:]
     anchor = '<list type="Control" val="cmd moonray.camera.convert"><atom type="Label">Convert Camera to MoonRay Camera...</atom>'
     if 'MoonRayMenu_convert_area_light' not in text and text.count(anchor) == 1:
         end = text.index('</list>', text.index(anchor)) + len('</list>')
