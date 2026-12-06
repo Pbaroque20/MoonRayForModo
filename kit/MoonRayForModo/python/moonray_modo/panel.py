@@ -1989,6 +1989,17 @@ class Panel(Tools, QtWidgets.QWidget):
         """Whether MoonLightIPR shows motion blur: where the scene asks for it (_motion_wanted)."""
         return self._motion_wanted()
 
+    def _shutter_for_vectors_only(self):
+        """Whether the shutter's ends would be read for MoonLightIPR's motion vectors alone, none of them on screen: its
+        motion blur off and the buffer shown not a motion vector output. An edit then sends the frame's reading as it is."""
+        if self._engine()!='moonlightipr' or self._moonlightipr_blur():return False
+        key=self.buffer.currentData() or ''
+        if key=='motion':return False
+        try:
+            from . import outputs
+            return outputs.display_kind(getattr(self,'_kept_capture',None) or {},key)!='motion'
+        except Exception:return False
+
     def _moonlightipr_vectors(self):
         """Whether the scene is read for MoonLightIPR's motion vectors: always with MoonLightIPR, which gathers every AOV
         with the beauty. Read once, and with the shutter's ends only where something moves during it (shutter_moves),
@@ -2018,6 +2029,9 @@ class Panel(Tools, QtWidgets.QWidget):
         # Not while realtime follows the scene, where each edit would read the shutter's ends too, nor MoonRay LS or a draft.
         still=self.preview_engine.currentData()=='moonray' and not self._following and not self.draft.isChecked() and self._motion_wanted()
         if not still and not self._preview_blurred():return frame if frame is not None else self._capture()
+        # Realtime in MoonLightIPR with blur off and no motion vectors on screen: the frame's reading alone, as an edit
+        # (_live_tick, _shutter_for_vectors_only); the shutter's ends read whole as well held Modo seconds more at RT's start.
+        if not still and self._following and self._shutter_for_vectors_only():return frame if frame is not None else self._capture()
         if not still and not self._following and self._engine()=='moonlightipr' and not self._moonlightipr_blur():
             # A MoonLightIPR Render without blur, read for its motion vectors alone: once, and the shutter's ends asked of
             # where the items stand; where nothing moves, that reading is the scene (no vectors to gather, the meshes not
@@ -3101,7 +3115,11 @@ class Panel(Tools, QtWidgets.QWidget):
                     except Exception:moving=None
                     self.changes.consume()
                     if moving is False:self._live_still=still
-                if blurred and moving is not False and camera_place is None:
+                # MoonLightIPR with motion blur off reads the shutter's ends for its motion vectors alone: on an edit, not
+                # where they are not shown. Read whole twice more, a user's mosquito scene held Modo 12 to 15 s at each
+                # camera drag's release (the user, 2026-12-05: "it still stalls at 12 second intervals"); the frame's
+                # reading just made is the picture, everything held at the frame's moment as it is shown with blur off.
+                if blurred and moving is not False and camera_place is None and not self._shutter_for_vectors_only():
                     from .motion import moves
                     # The scene with its motion, from the reading of this edit just made (first): the shutter's ends asked
                     # of it, the scene not read whole a second time (a tester's driving car, 8-9 s each in Modo).
