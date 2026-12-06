@@ -150,6 +150,52 @@ def take_out_environment(runtime, path, background=None):
     return True
 
 
+def opaque(parts, source, target):
+    """The image tool's arguments that rewrite a render's OpenEXR opaque: in the part that holds the beauty with its alpha
+    (R, G, B and A), its alpha 1 everywhere and its colour as MoonRay wrote it, the visible environment in it, as the
+    render looked while it rendered (Render Animation's Keep the environment background). Every other channel, part,
+    data type, the header and the compression stay as they were. None where there is no alpha to fill."""
+    args, changed, kinds = ['--no-autopremult'], False, []
+    for index, part in enumerate(parts):
+        names = [name for name, _ in part]
+        if not changed and all(name in names for name in BEAUTY + ('A',)):
+            changed = True
+            args += [str(source), '--subimage', str(index), '--ch', ','.join('A=1.0' if name == 'A' else name for name in names)]
+            kinds = [item for name, kind in part for item in ('-d', '%s=%s' % (name, kind))]
+        else:
+            args += [str(source), '--subimage', str(index)]
+        if index:
+            args += ['--siappend']
+    if not changed:
+        return None
+    return args + kinds + ['-o', str(target)]
+
+
+def keep_environment(runtime, path):
+    """A render's OpenEXR saved at path made opaque in place (opaque): the environment kept in its colour, its alpha 1,
+    in place of the premultiplied file (take_out_environment). Returns whether it was changed. Raises RuntimeError where
+    the image tool could not; the file is then left as it was."""
+    import subprocess
+    import uuid
+    from . import native
+    from .composite_output import channel_layout
+    path = Path(path)
+    staged = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp.exr')
+    args = opaque(channel_layout(runtime, path), path, staged)
+    if args is None:
+        return False
+    try:
+        done = subprocess.run([str(Path(runtime) / 'oiiotool.exe')] + args, env=native.environment(runtime), stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=600, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if done.returncode or not staged.is_file():
+            raise RuntimeError(done.stdout.decode('utf-8', errors='replace')[-300:])
+        staged.replace(path)
+    finally:
+        if staged.exists():
+            staged.unlink()
+    return True
+
+
 def background_of(runtime, path):
     """Where a render's OpenEXR holds its Environment background, as (file, part, its three channels), for a copy of it
     that holds none (without_environment's background); None where it has none."""

@@ -345,13 +345,14 @@ class Tools:
                                                   step=dialog.step.value(), prefix=dialog.prefix.text(), width=widest,
                                                   samples=moonlightipr_render_samples(), motion=dialog.motion.isChecked(),
                                                   digits=dialog.digits.value(), export_as=dialog.export_as(), missing=dialog.missing.isChecked(),
-                                                  denoise=denoise)
+                                                  denoise=denoise, keep_environment=dialog.environment.isChecked())
             else:
                 # MoonRay (XPU) or MoonRay (XPU2), chosen in the window.
                 candidate = Sequence(self, directory, dialog.first.value(), dialog.last.value(),
                                      dialog.fps.value(), dialog.motion.isChecked(),
                                      step=dialog.step.value(), prefix=dialog.prefix.text(), missing=dialog.missing.isChecked(),
-                                     export_as=dialog.export_as(), digits=dialog.digits.value(), engine=dialog.engine.currentData())
+                                     export_as=dialog.export_as(), digits=dialog.digits.value(), engine=dialog.engine.currentData(),
+                                     keep_environment=dialog.environment.isChecked())
             self.settings.setValue('output/animation', directory)
             if self.ipr_mode.isChecked():
                 self.ipr_mode.setChecked(False)

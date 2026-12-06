@@ -46,7 +46,7 @@ def window_values(held,scene):
     motion blur stay while the scene's own are what they were then, and follow the scene's own once those change."""
     held=held if isinstance(held,dict) else {}
     values=dict(scene,folder='',prefix='frame',digits=DIGITS,engine='moonray')
-    values.update({key:held[key] for key in ('folder','prefix','digits','engine') if key in held})
+    values.update({key:held[key] for key in ('folder','prefix','digits','engine','environment') if key in held})
     if held.get('scene')==scene:values.update({key:held[key] for key in scene if key in held})
     return values
 

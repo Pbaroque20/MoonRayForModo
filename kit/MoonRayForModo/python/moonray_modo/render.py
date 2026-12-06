@@ -1210,7 +1210,7 @@ class Renderer(QtCore.QObject):
                     # The denoised picture where there is one: the render's own is its noisy original.
                     denoised=denoising.sidecar(destination)
                     convert(self.active['runtime'],asked['type'],denoised if self.phase=='postdone' and denoised.is_file() else destination,target,self.active['snapshot'].get('display'),asked.get('quality',92),
-                            alpha='alpha' in (self.active['snapshot'].get('aovs') or []),background=destination)
+                            alpha='alpha' in (self.active['snapshot'].get('aovs') or []) and not self.active['snapshot'].get('_keep_environment'),background=destination)
                     self.log+='Saved as '+str(target)+'\n'
                 except Exception as exc:
                     self.status.emit('The %s copy was not written: %s'%(asked.get('type'),exc))
@@ -1226,6 +1226,17 @@ class Renderer(QtCore.QObject):
             # Premultiplied, as OpenEXR is read (MoonRay Source Override "Premultiplied OpenEXR alpha"): the sky seen past
             # the surfaces taken out of the beauty's colour, and its denoised copy's, once the composite, the copies and the
             # preview above have what MoonRay wrote. Over a visible sky After Effects showed a halo at soft edges.
+            # Render Animation's Keep the environment background: the frame as it rendered, the sky in it, opaque.
+            if self.active['snapshot'].get('_keep_environment'):
+                try:
+                    from .image_formats import keep_environment
+                    runtime=self.active['runtime'];denoised=denoising.sidecar(destination)
+                    if keep_environment(runtime,destination):self.log+='The environment kept in the beauty: opaque\n'
+                    if denoised.is_file() and keep_environment(runtime,denoised):self.log+='The environment kept in the denoised beauty\n'
+                except Exception as exc:
+                    self.status.emit('The OpenEXR was left with its alpha: '+str(exc))
+                self.finished.emit(str(destination))
+                return
             try:
                 from .image_formats import take_out_environment,background_of
                 runtime=self.active['runtime'];denoised=denoising.sidecar(destination)

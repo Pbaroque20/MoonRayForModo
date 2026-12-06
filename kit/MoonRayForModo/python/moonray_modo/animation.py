@@ -109,8 +109,11 @@ def shutter_moves(snapshot, evaluated=False):
 
 
 class Sequence(QtCore.QObject):
-    def __init__(self, panel, directory, first, last, fps, motion=False, step=1, prefix="frame", missing=False, export_as=None, digits=None, engine=None):
+    def __init__(self, panel, directory, first, last, fps, motion=False, step=1, prefix="frame", missing=False, export_as=None, digits=None, engine=None,
+                 keep_environment=False):
         super().__init__(panel)
+        # Keep the environment background (output_dialog): each frame saved opaque, the sky in it (render.py).
+        self.keep_environment=bool(keep_environment)
         # The Render Animation window's engine: 'xpu' (MoonRay, never XPU2), 'xpu2' (XPU2 by name, render.xpu2_output),
         # or None, as the preferences say.
         self.engine = engine
@@ -202,6 +205,7 @@ class Sequence(QtCore.QObject):
         if self.texture_frames:snapshot['_texture_frames']=self.texture_frames
         snapshot = self.panel._configure_snapshot(snapshot)
         if self.export_as:snapshot['_export_as']=dict(self.export_as)
+        if getattr(self,'keep_environment',False):snapshot['_keep_environment']=True
         # Rendered by XPU2 where it renders the preview (render.xpu2_output); by XPU2 whatever renders the preview with
         # MoonRay (XPU2) as the engine, and by MoonRay with MoonRay (XPU).
         engine=getattr(self,'engine',None)
