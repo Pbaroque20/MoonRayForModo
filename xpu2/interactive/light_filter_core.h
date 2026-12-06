@@ -464,32 +464,89 @@ X2_HD inline V3 filterEvalLeaf(const Filter& f, const FilterPoint& d, const MapF
 }
 
 // A filter, a combine's children each a filter in turn (a combine within a combine: LightFilter_canIlluminate's
-// function pointer).
+// function pointer). Walked with a stack of their own, not by recursion, which OptiX refuses in a GPU program ("call
+// graph recursion"): the same filters in the same order, the same arithmetic. Nesting is at most FilterMaxDepth deep
+// (cpu_scene.h refuses deeper: a cycle).
+constexpr U32 FilterMaxDepth = 16;
 X2_HD inline bool filterCanIlluminate(const Filter* filters, U32 index, const FilterPoint& d) {
-    const Filter& f = filters[index];
-    if (f.kind != FilterCombine) return filterCanIlluminateLeaf(f, d);
-    for (U32 i = 0; i < f.childCount; ++i)
-        if (filterCanIlluminate(filters, f.children[i], d)) return true;
-    return false;
-}
-template <class MapFn>
-X2_HD inline V3 filterEval(const Filter* filters, U32 index, const FilterPoint& d, const MapFn& map) {
-    const Filter& f = filters[index];
-    if (f.kind != FilterCombine) return filterEvalLeaf(f, d, map);
-    V3 v = (f.mode == CombineMax || f.mode == CombineAdd) ? V3{0, 0, 0} : V3{1, 1, 1};
-    for (U32 i = 0; i < f.childCount; ++i) {
-        const V3 c = filterEval(filters, f.children[i], d, map);
-        switch (f.mode) {
-        case CombineMultiply: v = V3{v.x * c.x, v.y * c.y, v.z * c.z}; break;
-        case CombineMin: v = V3{fminf(v.x, c.x), fminf(v.y, c.y), fminf(v.z, c.z)}; break;
-        case CombineMax: v = V3{fmaxf(v.x, c.x), fmaxf(v.y, c.y), fmaxf(v.z, c.z)}; break;
-        case CombineAdd: v = surface::add(v, c); break;
-        default: v = i == 0 ? c : surface::add(v, surface::mul(c, -1.0f)); break;
+    if (filters[index].kind != FilterCombine) return filterCanIlluminateLeaf(filters[index], d);
+    struct Frame { U32 index, next; bool result; };
+    Frame stack[FilterMaxDepth];
+    int top = 0;
+    stack[0] = Frame{index, 0, false};
+    bool child = false, returned = false;  // the last finished child's answer
+    while (top >= 0) {
+        Frame& fr = stack[top];
+        const Filter& f = filters[fr.index];
+        if (returned) {
+            returned = false;
+            if (child) {  // any child that lets the light through is the combine's answer
+                fr.result = true;
+                fr.next = f.childCount;
+            }
         }
+        if (fr.next >= f.childCount || top + 1 >= int(FilterMaxDepth) && filters[f.children[fr.next]].kind == FilterCombine) {
+            child = fr.result;
+            returned = true;
+            --top;
+            continue;
+        }
+        const U32 c = f.children[fr.next++];
+        if (filters[c].kind != FilterCombine) {
+            child = filterCanIlluminateLeaf(filters[c], d);
+            returned = true;
+            continue;
+        }
+        stack[++top] = Frame{c, 0, false};
     }
+    return child;
+}
+X2_HD inline V3 filterCombineStart(const Filter& f) { return (f.mode == CombineMax || f.mode == CombineAdd) ? V3{0, 0, 0} : V3{1, 1, 1}; }
+X2_HD inline V3 filterCombineStep(const Filter& f, V3 v, V3 c, U32 i) {
+    switch (f.mode) {
+    case CombineMultiply: return V3{v.x * c.x, v.y * c.y, v.z * c.z};
+    case CombineMin: return V3{fminf(v.x, c.x), fminf(v.y, c.y), fminf(v.z, c.z)};
+    case CombineMax: return V3{fmaxf(v.x, c.x), fmaxf(v.y, c.y), fmaxf(v.z, c.z)};
+    case CombineAdd: return surface::add(v, c);
+    default: return i == 0 ? c : surface::add(v, surface::mul(c, -1.0f));
+    }
+}
+X2_HD inline V3 filterCombineEnd(const Filter& f, V3 v) {
     if (f.mode == CombineAdd) v = V3{fminf(v.x, 1.0f), fminf(v.y, 1.0f), fminf(v.z, 1.0f)};
     if (f.mode == CombineSubtract) v = V3{fmaxf(v.x, 0.0f), fmaxf(v.y, 0.0f), fmaxf(v.z, 0.0f)};
     return v;
+}
+template <class MapFn>
+X2_HD inline V3 filterEval(const Filter* filters, U32 index, const FilterPoint& d, const MapFn& map) {
+    if (filters[index].kind != FilterCombine) return filterEvalLeaf(filters[index], d, map);
+    struct Frame { U32 index, next; V3 v; };
+    Frame stack[FilterMaxDepth];
+    int top = 0;
+    stack[0] = Frame{index, 0, filterCombineStart(filters[index])};
+    V3 child{1, 1, 1};
+    bool returned = false;  // the last finished child's colour, for the frame below
+    while (top >= 0) {
+        Frame& fr = stack[top];
+        const Filter& f = filters[fr.index];
+        if (returned) {
+            returned = false;
+            fr.v = filterCombineStep(f, fr.v, child, fr.next - 1);
+        }
+        if (fr.next >= f.childCount || top + 1 >= int(FilterMaxDepth) && filters[f.children[fr.next]].kind == FilterCombine) {
+            child = filterCombineEnd(f, fr.v);
+            returned = true;
+            --top;
+            continue;
+        }
+        const U32 c = f.children[fr.next++];
+        if (filters[c].kind != FilterCombine) {
+            child = filterEvalLeaf(filters[c], d, map);
+            returned = true;
+            continue;
+        }
+        stack[++top] = Frame{c, 0, filterCombineStart(filters[c])};
+    }
+    return child;
 }
 // What a light hands its filters (each light's canIlluminate and eval): its radius (CanIlluminateData::lightRadius,
 // each light type's; a mesh light's taken as unbounded) and its render (world) to local transform

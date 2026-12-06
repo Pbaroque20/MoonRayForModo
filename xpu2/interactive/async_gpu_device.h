@@ -293,11 +293,19 @@ struct GpuBackend {
     // Lobe light sets are not on the GPU yet (async_gpu.h leaves a scene with them to the CPU).
     U32 exitLightSet = ~0u;
     __device__ bool inLobeSet(U32, U32) const { return true; }
-    // Light filters are not on the GPU yet (async_gpu.h leaves a scene with them to the CPU).
-    __device__ const lights::Filter* filters() const { return nullptr; }
+    // The light filters (light_filter_core.h), as the CPU lane's (async_cpu.h): a light's list at a mesh's shading
+    // points (null: none). A cookie's map shader (version 1) and a VDB filter are left to the CPU lane (async_gpu.h
+    // cpuOnly), so their lookups here are never reached.
+    __device__ const lights::Filter* filters() const { return params.filters; }
     __device__ surface::V3 filterMap(U32, U32, float, float) const { return surface::V3{1, 1, 1}; }
     __device__ float filterVdb(U32, U32, surface::V3) const { return 1.0f; }
-    __device__ const lights::FilterList* filterList(U32, U32) const { return nullptr; }
+    __device__ const lights::FilterList* filterList(U32 geom, U32 light) const {
+        if (!params.filters || geom >= params.meshFilterCount) return nullptr;
+        const U32 table = params.meshFilterTable[geom];
+        if (table == ~0u) return nullptr;
+        const U32 list = params.filterTables[table + light];
+        return list == ~0u ? nullptr : &params.filterLists[list];
+    }
     __device__ __noinline__ resume::Hit trace(const surface::Ray& ray) {
         const long long from = tick();
         if (params.profile) ++prof[ProfileCountTrace];

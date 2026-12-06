@@ -54,7 +54,7 @@ constexpr uint64_t GpuFamilies = FamilyStructure | FamilyCamera | FamilyTriangle
                                  FamilyInstances | FamilyDwaBase | FamilyLayers | FamilyHair | FamilyGlitter | FamilyToon |
                                  FamilySubsurface | FamilyUsd | FamilySwitch | FamilyMapsProcedural | FamilyMapsImage | FamilyMapsNormal |
                                  FamilyMapsProjection | FamilyLights | FamilyLightTextures | FamilyMeshLights | FamilyVolumes |
-                                 FamilyVolumesMapped | FamilyVdb | FamilyVolumeEmission;  // mapped attenuation baked; mapped colour or emission still deferred
+                                 FamilyVolumesMapped | FamilyVdb | FamilyVolumeEmission | FamilyLightFilters;  // mapped attenuation baked; mapped colour or emission still deferred
 
 struct Class {
     Support support = Support::Fallback;
@@ -128,6 +128,8 @@ inline Class classify(const rdl::SceneObject& o) {
     static const std::set<std::string> filters = {"IntensityLightFilter", "DecayLightFilter", "ColorRampLightFilter", "RodLightFilter",
                                                   "BarnDoorLightFilter", "CookieLightFilter", "CookieLightFilter_v2", "CombineLightFilter",
                                                   "VdbLightFilter"};
+    // A cookie read through a map shader (version 1) and a VDB filter run on the CPU lane alone (async_gpu.h cpuOnly).
+    if (cls == "CookieLightFilter" || cls == "VdbLightFilter") return Class{Support::Cpu, FamilyLightFilters, "xpu2:" + cls};
     if (filters.count(cls)) return both(FamilyLightFilters);
     if (cls == "BaseVolume") {
         uint64_t f = FamilyVolumes;

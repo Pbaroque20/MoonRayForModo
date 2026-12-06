@@ -218,7 +218,12 @@ public:
     // What the GPU programs do not render yet (the session then renders the scene on the CPU alone), or empty.
     static std::string cpuOnly(const cpu::PlanView& plan) {
         if (!plan->lightMotion.empty() && !motionOnGpu()) return "lights in motion";
-        if (!plan->filterLists.empty()) return "light filters";
+        // Light filters run on the card (async_gpu_device.h), all but a cookie read through a map shader (version 1) and a
+        // VDB filter, whose lookups are the CPU lane's alone.
+        for (const auto& f : plan->filters) {
+            if (f.kind == lights::FilterCookie) return "cookie light filters (version 1)";
+            if (f.kind == lights::FilterVdb) return "VDB light filters";
+        }
         if (!plan->shadowLinks.empty()) return "shadow linking";
         if (!plan->lobeLightSetBits.empty()) return "lobe light sets";
         // Emissive volumes light every surface (their emissive regions are light sources, volume_emission.h): a GPU
@@ -1194,6 +1199,45 @@ public:
                 lightTables_[host] = l.image;
             }
             uploadLights(*plan, deviceLights);
+            // The light filters (light_filter_core.h) and their tables, a cookie's texture on the device as a light's
+            // (its arrays, then the Image with device pointers; one a light already took is shared).
+            scene_.filters = scene_.filterLists = scene_.filterTables = scene_.meshFilterTable = nullptr;
+            if (!plan->filterLists.empty()) {
+                std::vector<lights::Filter> deviceFilters = plan->filters;
+                for (auto& f : deviceFilters) {
+                    if (!f.image) continue;
+                    const auto known = lightTables_.find(f.image);
+                    if (known != lightTables_.end()) {
+                        f.image = static_cast<const lights::Image*>(known->second);
+                        continue;
+                    }
+                    auto keep = [&](const void* host, size_t bytes) {
+                        B b = upload(host, bytes);
+                        scene_.keep.push_back(b);
+                        return b->pointer;
+                    };
+                    const lights::ImageData* data = nullptr;
+                    for (const auto& d : plan->filterImages)
+                        if (&d->view == f.image) data = d.get();
+                    for (const auto& d : plan->lightImages)
+                        if (!data && &d->view == f.image) data = d.get();
+                    cpu::need(data != nullptr, "A light filter's texture is not the plan's");
+                    lights::Image view = data->view;
+                    view.pixels = reinterpret_cast<const float*>(keep(data->pixels.data(), data->pixels.size() * sizeof(float)));
+                    view.cdf = reinterpret_cast<const float*>(keep(data->cdf.data(), data->cdf.size() * sizeof(float)));
+                    view.guide = reinterpret_cast<const U32*>(keep(data->guide.data(), data->guide.size() * sizeof(U32)));
+                    view.dists = reinterpret_cast<const lights::Dist1D*>(keep(data->dists.data(), data->dists.size() * sizeof(lights::Dist1D)));
+                    view.levels = reinterpret_cast<const lights::ImageLevel*>(keep(data->levels.data(), data->levels.size() * sizeof(lights::ImageLevel)));
+                    const void* host = f.image;
+                    f.image = reinterpret_cast<const lights::Image*>(keep(&view, sizeof(view)));
+                    lightTables_[host] = f.image;
+                }
+                scene_.filters = upload(deviceFilters.data(), deviceFilters.size() * sizeof(lights::Filter));
+                scene_.filterLists = upload(plan->filterLists.data(), plan->filterLists.size() * sizeof(lights::FilterList));
+                const std::vector<unsigned> tables = plan->filterTables.empty() ? std::vector<unsigned>{~0u} : plan->filterTables;
+                scene_.filterTables = upload(tables.data(), tables.size() * sizeof(unsigned));
+                scene_.meshFilterTable = upload(plan->meshFilterTable.data(), plan->meshFilterTable.size() * sizeof(unsigned));
+            }
             if (!plan->volumes.empty()) {
                 scene_.volumes = upload(plan->volumes.data(), plan->volumes.size() * sizeof(volume::Shader));
                 uploadGrids(*plan);
@@ -3030,7 +3074,7 @@ private:
         B emissiveRegions, emissionPool;  // the glowing volumes' regions (uploadRegions)
         U32 emissiveRegionCount = 0;
         B provSums, provCounts, hostProvSums, hostProvCounts;
-        B geometry, materials, lights, meshLights, lightSetBits, lightTree, lightTreeRoots, lightMotion, lightMoved, volumes, meshVolumes, walkSequences, meshMaterials, meshAttributes, meshMotion, materialPool, scratch, config, maps, textures, sums, odd, counts,
+        B geometry, materials, lights, meshLights, lightSetBits, lightTree, lightTreeRoots, lightMotion, lightMoved, volumes, meshVolumes, filters, filterLists, filterTables, meshFilterTable, walkSequences, meshMaterials, meshAttributes, meshMotion, materialPool, scratch, config, maps, textures, sums, odd, counts,
             hostSums,
             hostOdd, hostCounts, aovTables, geomLabels, aovs, hostAovs, aovClosest, hostAovClosest, hostAovDepths, heat, hostHeat, cryptoHeads,
             cryptoNodes, cryptoNodeCount, deepHeads, deepNodes, deepNodeCount;
@@ -3645,6 +3689,11 @@ private:
         p.emissionPool = scene_.emissionPool ? reinterpret_cast<const float*>(scene_.emissionPool->pointer) : nullptr;
         p.emissiveRegionCount = scene_.emissiveRegions ? scene_.emissiveRegionCount : 0u;
         p.walkSequences = scene_.walkSequences ? reinterpret_cast<const float*>(scene_.walkSequences->pointer) : nullptr;
+        p.filters = scene_.filters ? reinterpret_cast<const lights::Filter*>(scene_.filters->pointer) : nullptr;
+        p.filterLists = scene_.filterLists ? reinterpret_cast<const lights::FilterList*>(scene_.filterLists->pointer) : nullptr;
+        p.filterTables = scene_.filterTables ? reinterpret_cast<const U32*>(scene_.filterTables->pointer) : nullptr;
+        p.meshFilterTable = scene_.meshFilterTable ? reinterpret_cast<const U32*>(scene_.meshFilterTable->pointer) : nullptr;
+        p.meshFilterCount = scene_.meshFilterTable ? U32(plan_->meshFilterTable.size()) : 0u;
         p.meshMaterials = scene_.meshMaterials ? reinterpret_cast<const shade::MaterialRecord*>(scene_.meshMaterials->pointer) : nullptr;
         p.meshAttributes = scene_.meshAttributes ? reinterpret_cast<const shade::MeshAttributes*>(scene_.meshAttributes->pointer) : nullptr;
         p.meshMotion = scene_.meshMotion ? reinterpret_cast<const MeshMotion*>(scene_.meshMotion->pointer) : nullptr;

@@ -258,6 +258,14 @@ struct LaunchParams {
     const surface::Ray* firstHitRays;
     resume::Hit* firstHits;
     U32 firstHitCount, pad4;
+
+    // The light filters (light_filter_core.h, cpu::Plan's filters): the records (a cookie's texture on the device), the
+    // lists, each table's list a light (~0u: none) and each mesh's table (~0u: none) among meshFilterCount; null: none.
+    const lights::Filter* filters;
+    const lights::FilterList* filterLists;
+    const U32* filterTables;
+    const U32* meshFilterTable;
+    U32 meshFilterCount, pad5;
     // And with a copy of Rhea's store on the card (rhea/DESIGN.md 37): each hit's lookup in it (rheaStore: a
     // rheastore::View, rhea_store_core.h) into firstLooks (rheastore::Look a ray). Null: hits alone.
     const void* rheaStore;
