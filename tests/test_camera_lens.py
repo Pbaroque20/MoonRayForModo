@@ -48,7 +48,9 @@ class Lens(unittest.TestCase):
         self.assertNotIn('BakeCamera', entities.VIEWED_CAMERAS)
         # Their attributes are a package on Modo's camera, and the forms name the channels by it.
         self.assertEqual(entities.channel_owner('PerspectiveCamera'), 'moonray.cameraKind.PerspectiveCamera')
-        self.assertEqual(entities.channel_owner('RectLight'), 'moonray.RectLight')
+        # So are a MoonRay light's on Modo's light of its kind (entities.NATIVE_LIGHTS); the rest keep their own type.
+        self.assertEqual(entities.channel_owner('RectLight'), 'moonray.lightKind.RectLight')
+        self.assertEqual(entities.channel_owner('VdbGeometry'), 'moonray.VdbGeometry')
 
 
 if __name__ == '__main__':

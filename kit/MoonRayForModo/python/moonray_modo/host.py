@@ -1538,8 +1538,13 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     if dirty_meshes and reuse_geometry:
         ranks={m['identity']:i for i,m in enumerate(reuse_geometry['meshes'])}
         result['meshes'].sort(key=lambda m:(ranks.get(m['identity'],len(ranks)),m['identity']))
+    from .entities import class_of as moonray_class, NATIVE_LIGHTS
     for item in scene.items('light'):
         if not render_visible(item):
+            continue
+        # A MoonRay light made a Modo light (its package, entities.NATIVE_LIGHTS) is a MoonRay item, read as one
+        # (entities.collect): not again as a Modo light.
+        if moonray_class(item) in NATIVE_LIGHTS:
             continue
         types = {'sunLight': 'DistantLight', 'pointLight': 'SphereLight', 'areaLight': 'RectLight', 'spotLight': 'SpotLight',
                  # A Mesh Light shines from its Prototype mesh's shape (mesh_light_shape), as MoonRay's MeshLight.

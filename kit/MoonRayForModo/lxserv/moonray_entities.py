@@ -733,6 +733,16 @@ def register():
             legacy.pkg_Attach=lambda self:lxu.package.BasicPackageInstance(self.acts)
             legacy.pkg_TestInterface=lambda self,guid:guid==lx.symbol.u_PACKAGEINSTANCE
             lx.bless(legacy,entities.item_type(name),{lx.symbol.sPKG_SUPERTYPE:'camera',lx.symbol.sSRV_USERNAME:entities.display(name)})
+        elif name in entities.NATIVE_LIGHTS:
+            # A MoonRay light is Modo's own light of its kind with this package, its attributes as channels: Modo draws,
+            # selects and sizes it as any light of that kind (the user, 2026-12-05).
+            pkg=package(name)
+            pkg.pkg_Attach=lambda self:lxu.package.BasicPackageInstance(self.acts)
+            pkg.pkg_TestInterface=lambda self,guid:guid==lx.symbol.u_PACKAGEINSTANCE
+            lx.bless(pkg,entities.light_package(name),{lx.symbol.sSRV_USERNAME:entities.display(name)})
+            # Its item type from before stays, a locator as it was, so that scenes saved with one load; each is made a
+            # Modo light with the package as it loads (UpgradeLight, below).
+            lx.bless(package(name),entities.item_type(name),{lx.symbol.sPKG_SUPERTYPE:'locator',lx.symbol.sSRV_USERNAME:entities.display(name)})
         else:
             lx.bless(package(name),entities.item_type(name),{lx.symbol.sPKG_SUPERTYPE:'locator',lx.symbol.sSRV_USERNAME:entities.display(name)})
     try:lens_modifiers()
@@ -777,14 +787,58 @@ def register():
 
     lx.bless(Upgrade,'moonray.camera.upgrade')
 
+    class UpgradeLight(lxu.command.BasicCommand):
+        """A MoonRay light item of the type from before (a locator) made Modo's own light of its kind with the MoonRay
+        package, by Modo's Change Type: its name, place, parent, children and animation are kept, its MoonRay values
+        put on the package's channels and its size on the Modo light's own (entities.set_modo_light_size)."""
+        def __init__(self):
+            super().__init__()
+            self.dyna_Add('item',lx.symbol.sTYPE_STRING)
+        def cmd_Flags(self):return lx.symbol.fCMD_MODEL|lx.symbol.fCMD_UNDO
+        def basic_Execute(self,msg,flags):
+            import modo
+            scene=modo.Scene()
+            try:item=scene.item(self.dyna_String(0))
+            except LookupError:return
+            name=entities.class_of(item)
+            if name not in entities.NATIVE_LIGHTS or not item.type.startswith(entities.TYPE_PREFIX):return
+            values={}
+            for key,channel,kind,default,choices in entities.channels(name):
+                for suffix in ('','.R','.G','.B','.X','.Y','.Z'):
+                    try:values[channel+suffix]=item.channel(channel+suffix).get()
+                    except Exception:pass
+            parameters=entities.from_channels(name,lambda channel:values.get(channel))
+            old=item.id
+            lx.eval('select.item {%s} set'%old)
+            lx.eval('item.setType %s'%entities.NATIVE_LIGHTS[name])
+            made=[i for i in modo.Scene().selected if i.type==entities.NATIVE_LIGHTS[name]]
+            if not made:
+                lx.out('MoonRay: %s could not be made a Modo light.'%item.name);return
+            light=made[-1]
+            light.PackageAdd(entities.light_package(name))
+            for channel,value in values.items():
+                try:light.channel(channel).set(value)
+                except Exception:pass
+            entities.set_modo_light_size(light,name,parameters)
+            from moonray_modo import light_convert
+            light_convert.retarget(old,light.id)
+            lx.out('MoonRay: %s is now a Modo %s with its MoonRay settings.'%(light.name,entities.NATIVE_LIGHTS[name]))
+
+    lx.bless(UpgradeLight,'moonray.light.upgrade')
+
+    light_types={entities.item_type(name) for name in entities.NATIVE_LIGHTS}
+
     def upgrade(identity):
-        try:lx.eval('moonray.camera.upgrade {%s}'%identity)
+        try:
+            import modo
+            command='moonray.light.upgrade' if modo.Scene().item(identity).type in light_types else 'moonray.camera.upgrade'
+            lx.eval('%s {%s}'%(command,identity))
         except Exception:pass
 
-    legacy_types={entities.item_type(name) for name in entities.VIEWED_CAMERAS}
+    legacy_types={entities.item_type(name) for name in entities.VIEWED_CAMERAS}|light_types
 
     def upgrade_all():
-        """Every MoonRay camera of the type from before in the scene made a Modo camera."""
+        """Every MoonRay camera and light of the type from before in the scene made a Modo camera or light."""
         try:
             import modo
             for item in [item for item in modo.Scene().items() if item.type in legacy_types]:
@@ -900,7 +954,8 @@ def register():
                 made=lx.object.Item(item)
                 if is_backplate(made):backplate_viewport_later()
                 kind=lx.service.Scene().ItemTypeName(made.Type())
-                if kind.startswith(entities.TYPE_PREFIX) and kind[len(entities.TYPE_PREFIX):] in entities.VIEWED_CAMERAS:
+                if kind.startswith(entities.TYPE_PREFIX) and (kind[len(entities.TYPE_PREFIX):] in entities.VIEWED_CAMERAS
+                                                             or kind[len(entities.TYPE_PREFIX):] in entities.NATIVE_LIGHTS):
                     from PySide2 import QtCore
                     identity=made.Ident()
                     QtCore.QTimer.singleShot(0,lambda:upgrade(identity))

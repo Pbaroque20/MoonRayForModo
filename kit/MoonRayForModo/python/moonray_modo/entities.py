@@ -476,6 +476,11 @@ def collect(scene, warnings):
                         if own.get('bokeh_image') and 'bokeh' in taken:
                             taken['bokeh'] = True
                         held['parameters'] = validate(name, dict(own, **taken))
+                    if name in NATIVE_LIGHTS and item.type == NATIVE_LIGHTS[name]:
+                        # A MoonRay light made a Modo light: its size as Modo draws it (modo_light_size), whatever its
+                        # MoonRay size channels held from before.
+                        size = modo_light_size(name, lambda channel: item.channel(channel).get())
+                        held['parameters'] = validate(name, dict(held['parameters'], **size))
                     # An uneven scale from a parent, or the scale tool's just put into the light's size.
                     scaled = SCALED_UNEVENLY.pop(item.id, None) or round_light(name, held['matrix']) is not held['matrix']
                     if scaled and round_note(item.name, name) not in warnings:
@@ -1086,55 +1091,160 @@ def camera_package(name):
     return CAMERA_PACKAGE_PREFIX + name
 
 
+# The MoonRay lights that are Modo lights, as the cameras are (the user, 2026-12-05: "make them a native type like
+# modo's and not locators"): Modo's own light item of the kind named, with the class's attributes added as a package
+# (light_package), so that Modo draws, selects and sizes it as any light of its kind. Its size is Modo's channels'
+# (modo_light_size), so the viewport shows what renders; its colour, intensity and the rest are MoonRay's.
+NATIVE_LIGHTS = {'RectLight': 'areaLight', 'DiskLight': 'areaLight', 'SphereLight': 'pointLight', 'SpotLight': 'spotLight',
+                 'DistantLight': 'sunLight', 'CylinderLight': 'cylinderLight', 'MeshLight': 'meshLight',
+                 'EnvLight': 'domeLight', 'PortalLight': 'portal'}
+LIGHT_PACKAGE_PREFIX = 'moonray.lightKind.'
+
+
+def light_package(name):
+    """The package that makes a Modo light a MoonRay light of this class."""
+    return LIGHT_PACKAGE_PREFIX + name
+
+
+def native_type(name):
+    """The Modo item type a MoonRay class is made as (a camera, or a light of the kind its class is), or None where it
+    is an item of its own type."""
+    return 'camera' if name in VIEWED_CAMERAS else NATIVE_LIGHTS.get(name)
+
+
+def package_of(name):
+    """The package that makes a Modo item a MoonRay item of this class, or None."""
+    return camera_package(name) if name in VIEWED_CAMERAS else light_package(name) if name in NATIVE_LIGHTS else None
+
+
 def channel_owner(name):
-    """What a class's channels are named under in item.channel commands (owner$channel): its package for a camera,
-    its item type for the rest."""
-    return camera_package(name) if name in VIEWED_CAMERAS else item_type(name)
+    """What a class's channels are named under in item.channel commands (owner$channel): its package for a camera or
+    a light made a Modo one, its item type for the rest."""
+    return package_of(name) or item_type(name)
 
 
 def class_of(item):
-    """The MoonRay class an item is, or None: by its item type (moonray.<Class>), or, for a Modo camera, by the
-    MoonRay camera package it carries."""
+    """The MoonRay class an item is, or None: by its item type (moonray.<Class>), or, for a Modo camera or light, by
+    the MoonRay package it carries."""
     try:
         kind = item.type
     except Exception:
         return None
     if kind.startswith(TYPE_PREFIX) and kind[len(TYPE_PREFIX):] in catalog():
         return kind[len(TYPE_PREFIX):]
-    if kind == 'camera':
-        for name in VIEWED_CAMERAS:
-            try:
-                if item.PackageTest(camera_package(name)):
-                    return name
-            except Exception:
-                return None
+    for name in VIEWED_CAMERAS + tuple(NATIVE_LIGHTS):
+        if native_type(name) != kind:
+            continue
+        try:
+            if item.PackageTest(package_of(name)):
+                return name
+        except Exception:
+            return None
     return None
 
 
 def items_of(scene, name):
-    """The scene's items of a MoonRay class: of its item type, and for a camera class the Modo cameras that carry its
-    package (and those of its item type from before, until they are made Modo cameras on loading)."""
+    """The scene's items of a MoonRay class: of its item type, and for a camera or light class the Modo items that
+    carry its package (and those of its item type from before, until they are made Modo items on loading)."""
     found = []
     try:
         found += list(scene.items(item_type(name), superType=False))
     except (LookupError, RuntimeError, TypeError):
         pass
-    if name in VIEWED_CAMERAS:
+    native = native_type(name)
+    if native:
         try:
-            found += [item for item in scene.items('camera', superType=False) if class_of(item) == name]
+            found += [item for item in scene.items(native, superType=False) if class_of(item) == name]
         except (LookupError, RuntimeError, TypeError):
             pass
     return found
 
 
 def make_item(scene, name, label):
-    """A new item of a MoonRay class: a Modo camera with the class's package for a camera with a view, otherwise an
-    item of the class's type. Call inside a command."""
-    if name in VIEWED_CAMERAS:
-        item = scene.addItem('camera', name=label)
-        item.PackageAdd(camera_package(name))
+    """A new item of a MoonRay class: a Modo camera or light with the class's package where it is made as one,
+    otherwise an item of the class's type. Call inside a command."""
+    native = native_type(name)
+    if native:
+        item = scene.addItem(native, name=label)
+        item.PackageAdd(package_of(name))
+        if name in NATIVE_LIGHTS:
+            set_modo_light_size(item, name, defaults(name))
         return item
     return scene.addItem(item_type(name), name=label)
+
+
+def defaults(name):
+    """A class's attributes at MoonRay's own defaults (those it has one for)."""
+    return {key: spec['default'] for key, spec in catalog()[name]['attributes'].items() if spec.get('default') is not None}
+
+
+def modo_light_size(name, read):
+    """A MoonRay light made a Modo light: its size as MoonRay takes it, from the Modo light's own channels (read(channel)
+    gives one), so that it renders as Modo draws it. Angles are radians in Modo, degrees in MoonRay."""
+    import math
+
+    def value(channel, otherwise):
+        try:
+            got = read(channel)
+            return float(got) if got is not None else otherwise
+        except Exception:
+            return otherwise
+    if name in ('RectLight', 'PortalLight'):
+        return {'width': max(.001, value('width', 1.0)), 'height': max(.001, value('height', 1.0))}
+    if name == 'DiskLight':
+        # An ellipse's width and height: MoonRay's disk is round, as wide as their mean.
+        return {'radius': max(.001, .25 * (value('width', 2.0) + value('height', 2.0)))}
+    if name == 'SphereLight':
+        return {'radius': max(.001, value('radius', 1.0))}
+    if name == 'CylinderLight':
+        return {'radius': max(.001, value('radius', 1.0)), 'height': max(.001, value('length', 1.0))}
+    if name == 'SpotLight':
+        outer = min(179.0, max(.01, math.degrees(value('cone', math.radians(60.0)))))
+        return {'outer_cone_angle': outer, 'inner_cone_angle': max(0.0, outer - 2.0 * math.degrees(value('edge', 0.0))),
+                'lens_radius': max(.001, value('radius', 1.0))}
+    if name == 'DistantLight':
+        return {'angular_extent': max(.01, math.degrees(value('spread', math.radians(.53))))}
+    return {}
+
+
+def native_size_keys(name):
+    """The MoonRay attributes a light made a Modo light takes from the Modo light's channels (modo_light_size): its
+    form leaves them out. None for any other class."""
+    return tuple(modo_light_size(name, lambda channel: None)) if name in NATIVE_LIGHTS else ()
+
+
+def set_modo_light_size(item, name, parameters):
+    """The other way: a Modo light's size channels set from a MoonRay light's values (a light made, or one of the item
+    type from before made a Modo light as its scene loads). Call inside a command."""
+    import math
+
+    def put(channel, number):
+        try:
+            item.channel(channel).set(number)
+        except Exception:
+            pass
+    held = dict(defaults(name), **{key: held for key, held in (parameters or {}).items() if held is not None})
+    if name in ('RectLight', 'PortalLight'):
+        put('shape', 'rectangle')
+        put('width', float(held.get('width', 1.0)))
+        put('height', float(held.get('height', 1.0)))
+    elif name == 'DiskLight':
+        put('shape', 'ellipse')
+        put('width', 2.0 * float(held.get('radius', 1.0)))
+        put('height', 2.0 * float(held.get('radius', 1.0)))
+    elif name == 'SphereLight':
+        put('radius', float(held.get('radius', 1.0)))
+    elif name == 'CylinderLight':
+        put('radius', float(held.get('radius', 1.0)))
+        put('length', float(held.get('height', 1.0)))
+    elif name == 'SpotLight':
+        outer = float(held.get('outer_cone_angle', 60.0))
+        inner = float(held.get('inner_cone_angle', 30.0))
+        put('cone', math.radians(outer))
+        put('edge', math.radians(max(0.0, (outer - inner) / 2.0)))
+        put('radius', float(held.get('lens_radius', 1.0)))
+    elif name == 'DistantLight':
+        put('spread', math.radians(float(held.get('angular_extent', .53))))
 
 
 def stand_like(item, camera):

@@ -181,16 +181,17 @@ for name in sorted(catalog, key=lambda name: (ORDER.index(catalog[name]['categor
 
 for i, name in enumerate(sorted(catalog)):
     form = sheet('MoonRayEntity%d:sheet' % i, entities.display(name))
-    if name in entities.VIEWED_CAMERAS:
-        # A MoonRay camera with a view is Modo's own camera with the class's package: its form shows for the package.
-        atom(form, 'FilterCommand', 'item.withPackageIsSelected {%s}' % entities.camera_package(name))
+    if entities.package_of(name):
+        # A MoonRay camera with a view, or a MoonRay light, is Modo's own camera or light with the class's package: its
+        # form shows for the package.
+        atom(form, 'FilterCommand', 'item.withPackageIsSelected {%s}' % entities.package_of(name))
     else:
         atom(form, 'FilterCommand', 'item.withTypeIsSelected {%s} testSupertypes:true' % entities.item_type(name))
     # Without this a form shown by a command never becomes the tab in front.
     atom(form, 'FilterCommandPriorityInfluencesTabChoice', 1)
     atom(form, 'Group', 'itemprops')
     ET.SubElement(ET.SubElement(form, 'hash', type='InCategory', key='itemprops:general#head'), 'atom', type='Ordinal').text = '40'
-    if catalog[name]['category'] in PLACED and name not in entities.VIEWED_CAMERAS:
+    if catalog[name]['category'] in PLACED and not entities.native_type(name):
         # Modo shows its Transform section (position, rotation and scale, each as X, Y and Z) only for its own kinds
         # of item; its rows hide themselves for any other. A MoonRay light or camera is given rows of the same
         # commands, which work on the item selected.
@@ -210,6 +211,10 @@ for i, name in enumerate(sorted(catalog)):
         opens = [(k, ramp[0]) for k, ramp in enumerate(entities.RAMPS.get(name, [])) if key == ramp[1]]
         if shown == 'hidden' or (shown == 'ramp' and not opens):
             # Not for typing: a ramp's lists are edited together by one button, and the rest have nothing to choose from.
+            continue
+        if key in entities.native_size_keys(name):
+            # A MoonRay light made a Modo light is sized by the Modo light's own channels (its Width and Height, Radius,
+            # Cone and the rest, on Modo's own tab): its MoonRay size is not shown twice.
             continue
         group = spec.get('group', 'Parameters')
         if group not in groups:

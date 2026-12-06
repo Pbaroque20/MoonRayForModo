@@ -1,31 +1,59 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""A Modo area light made into a MoonRay RectLight item in its place (convert), lighting the scene as it did.
+"""A Modo light made a MoonRay light (convert), lighting the scene as it did, and back (revert).
 
-Modo's Change Type (item.setType) makes it the MoonRay item: it keeps its name, place, parent, children, animation of
-its place, and its Lighting controls. Its size, colour and strength are given to the RectLight as the plugin translates
-the area light when it renders it (host.snapshot, light_units): Modo's radiance is per square metre of the light,
-MoonRay's intensity the whole light's. An ellipse-shaped area light is not converted: a RectLight is a rectangle."""
-import math
+MoonRay lights are Modo's own lights with a MoonRay package (entities.NATIVE_LIGHTS), as MoonRay cameras are Modo
+cameras: converting adds the package of its MoonRay class to the Modo light itself, which keeps its name, place,
+parent, children, animation, size and Lighting controls. Its colour and strength are put on the MoonRay channels as the
+plugin translates the Modo light when it renders it (host.snapshot, light_units): Modo's radiance and MoonRay's
+intensity are different measures. Reverting takes the package off: a Modo light again, its MoonRay values let go."""
 
-KIND = 'RectLight'
+# A Modo light's kind and, for an area light, its shape: the MoonRay class it becomes.
+CLASSES = {'pointLight': 'SphereLight', 'spotLight': 'SpotLight', 'sunLight': 'DistantLight', 'cylinderLight': 'CylinderLight',
+           'meshLight': 'MeshLight', 'domeLight': 'EnvLight', 'portal': 'PortalLight'}
 
 
-def selected_area_lights():
-    """The Modo area lights selected."""
+def moonray_class(light):
+    """The MoonRay class a Modo light becomes, or None."""
+    from .host import channel
+    if light.type == 'areaLight':
+        return 'DiskLight' if str(channel(light, 'shape', 'rectangle')) == 'ellipse' else 'RectLight'
+    return CLASSES.get(light.type)
+
+
+def selected_lights():
+    """The Modo lights selected that may be made MoonRay lights (not MoonRay ones already)."""
     import modo
-    return [item for item in modo.Scene().selected if item.type == 'areaLight']
+    from . import entities
+    return [item for item in modo.Scene().selected if moonray_class(item) and entities.class_of(item) is None]
+
+
+# Kept for the command and tests that name it.
+selected_area_lights = selected_lights
+
+
+def selected_moonray_lights():
+    """The MoonRay lights selected that are Modo lights with a package (to be made plain Modo lights again)."""
+    import modo
+    from . import entities
+    return [item for item in modo.Scene().selected if entities.class_of(item) in entities.NATIVE_LIGHTS
+            and item.type == entities.NATIVE_LIGHTS[entities.class_of(item)]]
 
 
 def values(light):
-    """What the RectLight is given, by MoonRay attribute: its size, colour, intensity, and whether the camera sees it."""
+    """What the MoonRay light is given, by MoonRay attribute: its colour, intensity, and whether the camera sees it. Its
+    size is the Modo light's own channels' (entities.modo_light_size)."""
     from .host import channel, color
     from .light_units import intensity
     material = next((child for child in light.children() if child.type == 'lightMaterial'), None)
-    width, height = float(channel(light, 'width', 1)), float(channel(light, 'height', 1))
-    held = {'width': width, 'height': height,
-            'intensity': intensity('areaLight', float(channel(light, 'radiance', 1)), {'width': width, 'height': height}, 'rectangle'),
-            'color': list(color(material, 'lightCol')) if material is not None else [1.0, 1.0, 1.0]}
+    held = {'color': list(color(material, 'lightCol')) if material is not None else [1.0, 1.0, 1.0]}
+    try:
+        size = {'width': float(channel(light, 'width', 1)), 'height': float(channel(light, 'height', 1)),
+                'radius': max(.001, float(channel(light, 'radius', .05))),
+                'cone': __import__('math').degrees(float(channel(light, 'cone', .785)))}
+        held['intensity'] = intensity(light.type, float(channel(light, 'radiance', 1)), size, str(channel(light, 'shape', 'rectangle')))
+    except (TypeError, ValueError, KeyError, LookupError):
+        pass  # a kind light_units has no measure for (a dome, a portal): MoonRay's own intensity
     if channel(light, 'visCam', 0):
         # Seen where it stands, as Modo's Visible to Camera shows it (MoonRay's visible_in_camera, 1: on).
         held['visible_in_camera'] = 1
@@ -34,16 +62,17 @@ def values(light):
 
 def convertible(light):
     """Why a light cannot be converted, or None."""
-    from .host import channel
-    if light.type != 'areaLight':
-        return '%s is not an area light' % light.name
-    if str(channel(light, 'shape', 'rectangle')) == 'ellipse':
-        return '%s is an ellipse; a MoonRay RectLight is a rectangle' % light.name
+    from . import entities
+    if entities.class_of(light) is not None:
+        return '%s is a MoonRay light already' % light.name
+    if moonray_class(light) is None:
+        return '%s is not a kind of light MoonRay has' % light.name
     return None
 
 
 def retarget(old, new):
-    """The scene's Lighting controls kept for the light (by its identity) given to the item that replaced it."""
+    """The scene's Lighting controls kept for a light (by its identity) given to the item that replaced it: a MoonRay
+    light of the type from before made a Modo light by Change Type (moonray.light.upgrade) may come out another item."""
     import modo
     from . import properties
     if old == new:
@@ -56,7 +85,7 @@ def retarget(old, new):
 
 
 def apply(item, held):
-    """The RectLight's channels set to held (values()). Returns the attributes that could not be set."""
+    """The MoonRay channels set to held (values()). Returns the attributes that could not be set."""
     from . import entities
     failed = []
     for key, value in held.items():
@@ -72,30 +101,23 @@ def apply(item, held):
 
 
 def convert(light):
-    """The area light made a MoonRay RectLight (call inside a command). Returns (the new item, the attributes it could
-    not be given)."""
-    import lx
-    import modo
+    """The Modo light made a MoonRay light of its class (call inside a command): the package added to it. Returns (the
+    light, the attributes it could not be given)."""
     from . import entities
     reason = convertible(light)
     if reason:
         raise ValueError(reason)
     held = values(light)
-    old = light.id
-    material = next((child for child in light.children() if child.type == 'lightMaterial'), None)
-    lx.eval('select.item {%s} set' % old)
-    lx.eval('item.setType {%s}' % entities.item_type(KIND))
-    made = [item for item in modo.Scene().selected if item.type == entities.item_type(KIND)]
-    if not made:
-        raise ValueError('%s could not be made a MoonRay RectLight' % light.name)
-    item = made[-1]
-    failed = apply(item, held)
-    retarget(old, item.id)
-    # The Modo light's own light material is the area light's, not the RectLight's: its colour is in the RectLight now.
-    if material is not None:
-        try:
-            if material.parent is not None and material.parent.id == item.id:
-                modo.Scene().removeItems(material)
-        except (LookupError, RuntimeError, AttributeError):
-            pass
-    return item, failed
+    name = moonray_class(light)
+    light.PackageAdd(entities.light_package(name))
+    return light, apply(light, held)
+
+
+def revert(light):
+    """A MoonRay light made a plain Modo light again (call inside a command): its package taken off."""
+    from . import entities
+    name = entities.class_of(light)
+    if name not in entities.NATIVE_LIGHTS:
+        raise ValueError('%s is not a MoonRay light made a Modo light' % light.name)
+    light.PackageRemove(entities.light_package(name))
+    return light
