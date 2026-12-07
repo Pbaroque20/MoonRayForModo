@@ -24,6 +24,7 @@
 // still wait: @@MODO_DEFERRED_TILES, those it deferred to the CPU lane, and @@MODO_PROVISIONAL_TILES, its provisional
 // samples not yet rendered again in full (the kit fills them orange and blue until they are).
 // Winsock before windows.h (Rhizome, rhizome_session.inc).
+#include <thread>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #undef near  // windows.h's, which the integrator's names would meet
@@ -3255,7 +3256,8 @@ int session(const Args& args, const fs::path& directory) {
     // the next command, whichever is first. Stopped by a command, its launches finish behind it and are harvested after the
     // next step's phase one (as an ahead frame's); stopped by its budget, they are drained and harvested at once. Once a step:
     // its view again would be the same samples. XPU2_SESSION_RHEA_DRAG_LEARN (on), XPU2_SESSION_RHEA_DRAG_LEARN_MS (40).
-    const bool rheaDragLearn = envOn("XPU2_SESSION_RHEA_DRAG_LEARN", true);
+    // Off by default since 2026-12-06 (the user: its overhead during drags); XPU2_SESSION_RHEA_DRAG_LEARN=1 brings it back.
+    const bool rheaDragLearn = envOn("XPU2_SESSION_RHEA_DRAG_LEARN", false);
     const double rheaDragLearnMs = [] {
         const char* v = std::getenv("XPU2_SESSION_RHEA_DRAG_LEARN_MS");
         return v ? std::clamp(std::atof(v), 1.0, 5000.0) : 40.0;
@@ -4374,7 +4376,12 @@ int session(const Args& args, const fs::path& directory) {
                     const void* geometry = scene.plan->meshes.empty() ? nullptr : static_cast<const void*>(scene.plan->meshes.front().data.get());
                     if (geometry != rheaGeometry) rheaView.resetProbes();
                     rheaGeometry = geometry;
-                    rheaView.op.threads = std::max(1u, std::min(8u, unsigned(base.threads)));
+                    // Rhea's CPU work on XPU2's threads but one of the machine's, left free for Modo as low latency leaves it
+                    // (the user, 2026-12-06: "at least one thread could be free"; it was at most 8).
+                    {
+                        const unsigned machine = std::max(1u, std::thread::hardware_concurrency());
+                        rheaView.op.threads = std::max(1u, std::min(unsigned(base.threads), machine > 1 ? machine - 1 : 1u));
+                    }
                     // Investigation switches: phase 1's weight (XPU2_SESSION_RHEA_M0; 0, Rhea's sample map with XPU2's
                     // samples alone), the coverage rule (XPU2_SESSION_RHEA_COVERAGE=1: on), each frame's reconstruction
                     // and masks written into a folder (XPU2_SESSION_RHEA_DEBUG).
