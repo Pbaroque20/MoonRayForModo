@@ -4,14 +4,24 @@
 
 **License change:** from 0.6, MoonRay for Modo, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the **Apache License 2.0** (it was MIT), the license MoonRay itself uses. Releases up to 0.5.7.1 stay under MIT. See LICENSE and NOTICE.
 
-## What's next in 0.6.1 (re-release)
+## New in 0.6.1
 
-The first 0.6.1 release introduced regressions: its new XPU2 and XPU2 Rhea features made realtime unworkable in some scenes. It is withdrawn, and this re-release of 0.6.1 is 0.6 with the fixes below and none of those XPU2 and XPU2 Rhea changes.
+The first 0.6.1 release introduced regressions: its new XPU2 Rhea features (the neural cache, half-resolution realtime, the release hold) made realtime unworkable in some scenes. It was withdrawn. This 0.6.1 is built on 0.6 again, without those features, with the fixes and additions below.
 
+- **MoonRay's lights are Modo's own lights.** Rect and disk area lights, sphere, spot, distant (with Modo's Physical Sun), cylinder, mesh, environment dome and portal lights are Modo light items with MoonRay's settings, driven by the Modo light's own controls: Radiance, Light Colour and Visible to Camera. An area light's Shape makes it a rect or a disk light. Convert to MoonRay Light and Change to Modo Light are on every Modo light's right-click menu.
+- **XPU2 renders light filters on the graphics card.** A scene with IES lights or light filters no longer renders on the processor alone. A cookie read through a map shader and the VDB filter stay on the processor.
+- **XPU2 Rhea after a drag:** XPU2's picture comes in cell by cell from the centre of the view outwards, each cell fading in once done, so you can see XPU2 working. Rhea leaves one processor thread free for Modo, and no longer learns during drags, which made them heavier. After a big orbit around a scene of many subdivision surfaces, Rhea no longer spends 8-11 seconds preparing the scene again before XPU2 starts.
+- **Render Animation: Keep environment background in the beauty.** Saved frames look as they render, the environment in the beauty, where it came out black behind an alpha.
+- **Quicker previews:** the preview's pictures are made ready on every processor core, about 2.7x quicker during drags. MoonLightIPR no longer stalls for seconds after you let go of a drag, nor for up to 12 seconds during drags with motion blur off.
+- **Motion blur** renders a mesh with subdivision, where it refused the render, with a notice.
 - **MoonLightIPR** follows the scene's bounce settings as MoonRay does, past 8: light caught between surfaces, such as **water drops on a can**, no longer runs out and comes out black.
+- **MoonShine:** an image node's header names its image. Shader Tree to MoonShine no longer hangs on a material of many stacked layers. The Bump node is no longer marked as not drawn by MoonLightIPR.
+- **Render Settings:** Light Sampling and Light Quality say that with many lights, Adaptive at quality 0 is much faster.
 - **Light Links, Emitters and Volumes** opens on the item selected in Modo.
-- Switching **XPU2 RT engine** between Rhea and XPU2 starts XPU2 again with the new choice: Rhea chosen after XPU2 RT stayed on XPU2's frames.
+- Switching **XPU2 RT engine** between Rhea and XPU2 starts XPU2 again with the new choice.
 - **Radiance projection** draws no outlines; outlines come with the Vector gradient style.
+
+**Install** the new kit and runtime together, then **Compile XPU2 Shaders** once more (MoonRay > XPU2): XPU2's graphics card programs changed.
 
 ## Modo's textures as Modo draws them
 
