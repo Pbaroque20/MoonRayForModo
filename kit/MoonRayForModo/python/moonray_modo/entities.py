@@ -1235,6 +1235,52 @@ def light_material(item):
     return next((child for child in item.children() if child.type == 'lightMaterial'), None)
 
 
+def give_light_material(item, name, colour=None):
+    """A Modo light's light material, made under it where it has none, its Light Colour the MoonRay colour given (else the
+    one the light carries on its own channel, else white). A light given a type by Change Type (a MoonRay light of the
+    item type from before, made a Modo light as its scene opens) or made by a script has none, and Modo's Light Colour then
+    did nothing to it (the user, 2026-12-07: "this is critical"). Call inside a command. Returns the material."""
+    found = light_material(item)
+    if found is not None:
+        return found
+    if colour is None:
+        held = next((channel for key, channel, _, _, _ in channels(name) if key == 'color'), None) if name in catalog() else None
+        try:
+            colour = [float(item.channel(held + suffix).get()) for suffix in VECTORS['Rgb'][1:]] if held else None
+        except Exception:
+            colour = None
+    import modo
+    material = modo.Scene().addItem('lightMaterial')
+    material.setParent(item)
+    for axis, part in zip('RGB', colour if isinstance(colour, (list, tuple)) and len(colour) == 3 else (1.0, 1.0, 1.0)):
+        try:
+            material.channel('lightCol.' + axis).set(float(part))
+        except Exception:
+            pass
+    return material
+
+
+def lacking_light_material(scene):
+    """The MoonRay lights made Modo lights (by their package) whose colour is the Modo light's (MODO_LOOK) and which have
+    no light material: those to give one (give_light_material) as a scene opens."""
+    found = []
+    for name in MODO_LOOK:
+        try:
+            items = scene.items(NATIVE_LIGHTS[name])
+        except Exception:
+            continue
+        for item in items:
+            try:
+                if class_of(item) in MODO_LOOK and light_material(item) is None:
+                    found.append(item)
+            except Exception:
+                continue
+    unique = {}
+    for item in found:
+        unique.setdefault(item.id, item)
+    return list(unique.values())
+
+
 def modo_light_reader(item):
     """read(channel) for modo_light_values: the Modo light's channels, and its light material's as MATERIAL + name."""
     material = []
@@ -1342,8 +1388,12 @@ def set_modo_light_size(item, name, parameters):
         if per_radiance > 0:
             put('radiance', float(held.get('intensity', 1.0)) / per_radiance)
         put('visCam', 1 if int(held.get('visible_in_camera', 0) or 0) == 1 else 0)
-        material = light_material(item)
         colour = held.get('color')
+        # Made where it has none (Change Type, a script), so that its Light Colour is there to drive it.
+        try:
+            material = give_light_material(item, name, colour if isinstance(colour, (list, tuple)) and len(colour) == 3 else None)
+        except Exception:
+            material = light_material(item)
         if material is not None and isinstance(colour, (list, tuple)) and len(colour) == 3:
             for axis, part in zip('RGB', colour):
                 try:

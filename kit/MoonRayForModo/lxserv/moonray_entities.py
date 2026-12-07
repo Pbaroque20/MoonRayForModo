@@ -838,12 +838,32 @@ def register():
     legacy_types={entities.item_type(name) for name in entities.VIEWED_CAMERAS}|light_types
 
     def upgrade_all():
-        """Every MoonRay camera and light of the type from before in the scene made a Modo camera or light."""
+        """Every MoonRay camera and light of the type from before in the scene made a Modo camera or light; and every
+        MoonRay light made a Modo light without a light material given one (moonray.light.materials)."""
         try:
             import modo
             for item in [item for item in modo.Scene().items() if item.type in legacy_types]:
                 upgrade(item.id)
         except Exception:pass
+        try:
+            import modo
+            if entities.lacking_light_material(modo.Scene()):lx.eval('moonray.light.materials')
+        except Exception:pass
+
+    class LightMaterials(lxu.command.BasicCommand):
+        """Each MoonRay light made a Modo light that has no light material (a scene saved after its MoonRay lights were
+        made Modo lights by Change Type, which gives them none) given one, its Light Colour the MoonRay colour the light
+        carries: Modo's Light Colour then drives it, as on any Modo light (the user, 2026-12-07)."""
+        def cmd_Flags(self):return lx.symbol.fCMD_MODEL|lx.symbol.fCMD_UNDO
+        def basic_Execute(self,msg,flags):
+            import modo
+            for item in entities.lacking_light_material(modo.Scene()):
+                try:
+                    entities.give_light_material(item,entities.class_of(item))
+                    lx.out('MoonRay: %s is given a light material, its Light Colour its MoonRay colour.'%item.name)
+                except Exception as exc:
+                    lx.out('MoonRay: %s could not be given a light material (%s).'%(item.name,exc))
+    lx.bless(LightMaterials,'moonray.light.materials')
 
     # ---- Seas on Modo's own meshes in the viewport (ocean_meshes) ---------------------------------------------------
     # A mesh wearing a material whose graph displaces by an Ocean node carries this package, whose drawing is the points
