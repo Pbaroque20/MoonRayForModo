@@ -4756,7 +4756,9 @@ int session(const Args& args, const fs::path& directory) {
                         if (made && showDraft) showDraft(d, fraction);
                         lastDraftDrawn = Clock::now();
                     };
-                    const bool progressive = warpOnly && envOn("XPU2_SESSION_RHEA_PROGRESSIVE", true);
+                    // The completion fade by default since 2026-12-06 (the user: after a release, each of XPU2's cells should
+                    // fade in once it is done, chosen over the progressive blend): XPU2_SESSION_RHEA_PROGRESSIVE=1 for the blend.
+                    const bool progressive = warpOnly && envOn("XPU2_SESSION_RHEA_PROGRESSIVE", false);
                     // Phase one's picture as 2 of XPU2's samples (it was 8): XPU2's first pass already shows, the picture
                     // sharpening pass by pass after a drag's release, so that the user sees XPU2 at work (the user,
                     // 2026-12-06: after releasing a camera drag "it seems like it's doing all at once").
@@ -4779,7 +4781,7 @@ int session(const Args& args, const fs::path& directory) {
                         std::printf("MoonRay XPU2: Rhea: XPU2's light on %.1f%% of the view at %.2f s\n", share * 100.0, t);
                         std::fflush(stdout);
                     };
-                    double fadeSeconds = 0.2;
+                    double fadeSeconds = 0.5;  // a finished cell fades in over half a second (the user, 2026-12-06; it was 0.2)
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_FADE_SECONDS")) fadeSeconds = std::max(0.0, std::atof(v));
                     // Each region as it finishes, feathered, blended with phase one by the head start (Realtime::headStart):
                     // the user, 2026-11-22, "the fade in should be smarter, filling in batches of areas instead of waiting
