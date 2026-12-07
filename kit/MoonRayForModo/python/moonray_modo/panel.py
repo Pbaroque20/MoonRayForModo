@@ -1420,6 +1420,14 @@ class Panel(Tools, QtWidgets.QWidget):
         chosen=self.preview_engine.currentData()
         return 'moonray' if chosen=='moonray_ls' else chosen
 
+    def _rhea_rt(self):
+        """Whether realtime is XPU2 RT with Rhea (Preferences: XPU2 RT engine)."""
+        if self._engine()!='moonray':return False
+        try:
+            from . import native, xpu2_sampling
+            return bool(xpu2_sampling.active()) and native.xpu2_rt_engine()=='rhea'
+        except Exception:return False
+
     def _sync_engines(self):
         """The engines in the list, as Preferences > MoonRay > XPU2 has it: with XPU2, MoonRay and
         MoonLightIPR; with XPU, MoonRay LS between them. MoonRay LS chosen as XPU2 comes on becomes MoonRay, an engine
@@ -3550,6 +3558,11 @@ class Panel(Tools, QtWidgets.QWidget):
             # that Rhea computes the ocean shader once, not several times, similar to moonlightIPR realtime").
             from . import rdla
             moved=rdla.LAST_CUT_BY_VIEW
+            # XPU2 RT with Rhea: the cut held for as long as the preview follows the scene. Cut anew at rest, XPU2 prepared
+            # every adaptive mesh again (the mosquito scene's 114 subdivision meshes, 8-11 s with nothing rendering, its
+            # frame at rest stopped at about 45%), after any orbit past rested's limits (the user, 2026-12-07: "holding the
+            # cut under Rhea seems to be the efficient route"). Render, or the preview started again, cuts from the view.
+            if moved and self._rhea_rt():moved=False
         refinable=self._engine()=='moonlightipr' and moonlightipr_scene.LAST_REFINABLE
         if not (moved or refinable):return
         self._detail_fine=True;self._detail_recut=moved

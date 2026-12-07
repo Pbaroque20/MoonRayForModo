@@ -277,8 +277,11 @@ def held_sea(camera, mesh):
 
 
 def forget_sea():
-    """The seas cut anew from the next view (held_sea): realtime switched on, or another scene opened."""
+    """The seas cut anew from the next view (held_sea): realtime switched on, or another scene opened. The meshes'
+    dicing camera too (held_dicing): XPU2 RT with Rhea holds it for as long as the preview follows the scene
+    (panel._refine_detail), and realtime switched on again cuts them from the view as it stands."""
     _DICING['sea'] = None
+    _DICING['camera'] = None
 
 
 def _middle(eye, meshes):
