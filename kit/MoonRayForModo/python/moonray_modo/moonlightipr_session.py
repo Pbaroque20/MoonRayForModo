@@ -112,7 +112,18 @@ class Packer(QtCore.QThread):
             self.path.write_bytes(payload)
             self.outcome = (keys, warnings, '')
         except Exception as exc:
-            self.outcome = (None, None, str(exc) or type(exc).__name__)
+            # Said with its kind and where it was raised: a missing key alone read "273" (a report, 2026-12-07), nothing
+            # to tell what was missing where.
+            import traceback
+            frames = traceback.extract_tb(exc.__traceback__)
+            where = ' (%s line %d, %s)' % (frames[-1].filename.replace('\\', '/').rsplit('/', 1)[-1], frames[-1].lineno, frames[-1].name) if frames else ''
+            said = str(exc)
+            self.outcome = (None, None, '%s%s%s' % (type(exc).__name__, ': ' + said if said else '', where))
+            try:
+                import sys
+                print('MoonLightIPR scene not made ready:\n' + ''.join(traceback.format_exception(type(exc), exc, exc.__traceback__)), file=sys.stderr)
+            except Exception:
+                pass
 
 
 class Session(QtCore.QObject):

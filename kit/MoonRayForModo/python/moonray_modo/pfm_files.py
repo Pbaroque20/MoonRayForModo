@@ -54,7 +54,30 @@ def tiff_to_pfm(tiff, pfm):
     if set(tags.get(258, [32])) != {32} or set(tags.get(339, [3])) != {3}:
         raise ValueError('the TIFF does not hold 32-bit floats')
     row = width * channels * 4
-    strips = b''.join(data[start:start + length] for start, length in zip(tags[273], tags[279]))
+    if 273 in tags:
+        strips = b''.join(data[start:start + length] for start, length in zip(tags[273], tags[279]))
+    elif 324 in tags:
+        # Written in tiles (oiiotool keeps a tiled source's tiling, a .tx texture's: the bedroom of MoonRay's examples,
+        # 2026-12-07, "MoonLightIPR cannot preview this scene: 273", tag 273 being the strips this read alone): the
+        # tiles laid out row by row, each cut to the picture where it runs past its right or bottom edge.
+        tile_w, tile_h = tags[322][0], tags[323][0]
+        across = (width + tile_w - 1) // tile_w
+        picture = bytearray(row * height)
+        tile_row = tile_w * channels * 4
+        for index, (start, length) in enumerate(zip(tags[324], tags[325])):
+            if length < tile_row * tile_h:
+                raise ValueError('a tile of the TIFF holds %d bytes, not %d' % (length, tile_row * tile_h))
+            x0, y0 = (index % across) * tile_w, (index // across) * tile_h
+            if y0 >= height:
+                break
+            keep = (min(width, x0 + tile_w) - x0) * channels * 4
+            for y in range(min(tile_h, height - y0)):
+                source = start + y * tile_row
+                place = (y0 + y) * row + x0 * channels * 4
+                picture[place:place + keep] = data[source:source + keep]
+        strips = bytes(picture)
+    else:
+        raise ValueError('the TIFF has neither strips nor tiles')
     if len(strips) < row * height:
         raise ValueError('the TIFF holds %d bytes of a %d x %d picture' % (len(strips), width, height))
     if (e == '<') != (sys.byteorder == 'little'):

@@ -1274,7 +1274,15 @@ def modo_light_values(name, read, physical=None):
         except Exception:
             return otherwise
     from .light_units import intensity
-    colour = [value(MATERIAL + 'lightCol.' + axis, 1.0) for axis in 'RGB']
+    colour = [value(MATERIAL + 'lightCol.' + axis, None) for axis in 'RGB']
+    if any(part is None for part in colour):
+        # No light material (a MoonRay light of the item type from before made a Modo light by Change Type, which gives
+        # it none): the MoonRay colour it still carries on its own channel, else white. Read as white, the coffee maker of
+        # MoonRay's examples, saved with 0.6 and opened again, had its lights of colour 2 at half their strength in every
+        # engine (the user, 2026-12-07: "the lights are darker than before").
+        held = next((channel for key, channel, _, _, _ in channels(name) if key == 'color'), None)
+        own = [value(held + suffix, None) for suffix in VECTORS['Rgb'][1:]] if held else [None] * 3
+        colour = [c if c is not None else (o if o is not None else 1.0) for c, o in zip(colour, own)]
     radiance = value('radiance', 1.0)
     if physical:
         colour, radiance = list(physical[0]), float(physical[1])
