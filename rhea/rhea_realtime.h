@@ -934,8 +934,11 @@ public:
     // the warp is likely worst first. The regions: the picture's cells (cellSize pixels a side, the work grid's), ranked by
     // the warp's doubt over them (a pixel the fill made counts 1; an edge or detail averaged away, up to 1), split into
     // count regions of as many cells each; each 8-pixel tile given its cell's region (tileBatch, the image's tile order).
-    // False where there is no warp.
-    bool warpRegions(unsigned count, unsigned cellSize, std::vector<std::uint16_t>& tileBatch) const {
+    // False where there is no warp. centreOut (the default since 2026-12-06, the user: the cells came in "non-
+    // discriminately"; the doubt is nearly the same everywhere once Rhea knows most of the view, and its ties fell back to
+    // reading order): the cells ranked by their distance from the picture's centre instead (relative to its half width and
+    // half height), the centre first, where the eye goes.
+    bool warpRegions(unsigned count, unsigned cellSize, std::vector<std::uint16_t>& tileBatch, bool centreOut = true) const {
         const size_t n = size_t(W) * H;
         if (!warped.valid || !count || !cellSize || warped.state.size() != n) return false;
         const unsigned cx = (W + cellSize - 1) / cellSize, cy = (H + cellSize - 1) / cellSize;
@@ -949,7 +952,13 @@ public:
                         const size_t p = size_t(y) * W + x;
                         sum += warped.state[p] != 1 ? 1.0 : (warped.doubt.size() == n ? double(warped.doubt[p]) : 0.0);
                     }
-                cells[size_t(j) * cx + i] = {m ? sum / double(m) : 0.0, j * cx + i};
+                if (centreOut) {
+                    const double mx = (std::min(W, (i + 1) * cellSize) + i * cellSize) * 0.5, my = (std::min(H, (j + 1) * cellSize) + j * cellSize) * 0.5;
+                    const double ux = (mx - W * 0.5) / std::max(1.0, W * 0.5), uy = (my - H * 0.5) / std::max(1.0, H * 0.5);
+                    cells[size_t(j) * cx + i] = {-std::sqrt(ux * ux + uy * uy), j * cx + i};  // nearer the centre, higher
+                } else {
+                    cells[size_t(j) * cx + i] = {m ? sum / double(m) : 0.0, j * cx + i};
+                }
             }
         std::stable_sort(cells.begin(), cells.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
         std::vector<std::uint16_t> cellBatch(cells.size());

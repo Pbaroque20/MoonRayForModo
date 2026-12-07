@@ -4808,7 +4808,10 @@ int session(const Args& args, const fs::path& directory) {
                         const unsigned cells = ((width + 63) / 64) * ((height + 63) / 64);
                         unsigned want = std::clamp(cells / 6, 4u, 16u);
                         if (const char* v = std::getenv("XPU2_SESSION_RHEA_REGIONS")) want = unsigned(std::max(1, std::atoi(v)));
-                        if (rheaView.warpRegions(want, 64, fade.tileBatch)) {
+                        // The centre first (the default), or XPU2_SESSION_RHEA_REGION_ORDER=doubt: where Rhea's picture is least sure.
+                        const char* order = std::getenv("XPU2_SESSION_RHEA_REGION_ORDER");
+                        const bool centreOut = !(order && std::string(order) == "doubt");
+                        if (rheaView.warpRegions(want, 64, fade.tileBatch, centreOut)) {
                             for (std::uint16_t b : fade.tileBatch) fade.regions = std::max<unsigned>(fade.regions, b + 1u);
                             fade.tilesX = (width + 7) / 8, fade.tilesY = (height + 7) / 8;
                             fade.doneAt.assign(fade.regions, -1.0);
