@@ -749,6 +749,11 @@ def connect(result, material, lines, path, shader='DwaBaseMaterial'):
     def marked(name):
         return name.startswith(SENTINEL)
 
+    # Whether an object leads to a marker, worked out once each (a stack's layers each reached through the mask and the
+    # background of the one above were walked again for every path, doubling with each layer: the user's Material (3),
+    # 2026-12-07). An object on the way to itself (a cycle) counts as leading nowhere from there.
+    leads = {}
+
     def reaches(value, seen=()):
         if isinstance(value, tuple) and value[0] in ('bind', 'ref'):
             name = value[1]
@@ -756,8 +761,10 @@ def connect(result, material, lines, path, shader='DwaBaseMaterial'):
                 return True
             if name in seen or name not in found:
                 return False
-            return any(reaches(literal(text), seen + (name,)) for text in found[name][1].values()
-                       if not text.startswith('"'))
+            if name not in leads:
+                leads[name] = any(reaches(literal(text), seen + (name,)) for text in found[name][1].values()
+                                  if not text.startswith('"'))
+            return leads[name]
         return False
 
     def copy_of(name):
@@ -1027,9 +1034,14 @@ def _split(text):
     return [part.strip() for part in parts if part.strip()]
 
 
-def evaluate(found, value, seen=()):
+def evaluate(found, value, seen=(), memo=None):
     """A colour of a value: a literal, or a map of constants (ModoTextureMap's blends, OpMap's arithmetic, a RampMap of
-    its input). NotConstant for anything that varies over the surface."""
+    its input). NotConstant for anything that varies over the surface. memo: each object's colour (or why it is not
+    constant) once worked out, for this evaluation: a node that feeds several inputs (a layer's mask and its background
+    in a stack of layers) was worked out again for every path to it, doubling with each layer (the user's Material (3),
+    2026-12-07: Shader Tree -> MoonShine never finished it)."""
+    if memo is None:
+        memo = {}
     if isinstance(value, bool):
         return [float(value)] * 3
     if isinstance(value, (int, float)):
@@ -1040,17 +1052,34 @@ def evaluate(found, value, seen=()):
         name, unit = value[1], value[2]
         if name in seen:
             raise NotConstant('a cycle')
-        colour = sample(found, name, seen + (name,))
+        colour = sample(found, name, seen + (name,), memo)
         unit = rgb(unit) if isinstance(unit, (list, int, float)) else [1.0] * 3
         return [a * b for a, b in zip(colour, unit)]
     raise NotConstant('not a constant')
 
 
-def sample(found, name, seen):
+def sample(found, name, seen, memo=None):
+    memo = {} if memo is None else memo
+    if name in memo:
+        held = memo[name]
+        if isinstance(held, NotConstant):
+            raise NotConstant(str(held))
+        return list(held)
+    try:
+        colour = _sample(found, name, seen, memo)
+    except NotConstant as exc:
+        if str(exc) != 'a cycle':  # a cycle is the path's, not the object's: another path may reach it whole
+            memo[name] = exc
+        raise
+    memo[name] = list(colour)
+    return colour
+
+
+def _sample(found, name, seen, memo):
     if name not in found:
         raise NotConstant('no object ' + name)
     kind, attributes = found[name]
-    get = lambda key, default: evaluate(found, literal(attributes[key]), seen) if key in attributes else rgb(default)
+    get = lambda key, default: evaluate(found, literal(attributes[key]), seen, memo) if key in attributes else rgb(default)
     if kind == 'ModoTextureMap':
         if int(literal(attributes.get('mode', '0'))) != 0:
             raise NotConstant('a ModoTextureMap mode')
