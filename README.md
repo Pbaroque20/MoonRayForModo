@@ -922,6 +922,7 @@ The ones you are most likely to meet:
 - In MoonLightIPR a few glitter flakes seen at a grazing angle come out darker than MoonRay's, and glitter flake textures are drawn as plain flakes.
 - Now and then, a preview with glitter in the GPU (XPU) mode fails on the graphics card; it is rendered on the CPU instead, with a notice.
 
+- MoonRay lights in a scene saved with 0.6 become Modo lights as the scene opens, without a light material: they keep MoonRay's colour, and Modo's Light Colour does not change it. A light added or imported in 0.6.1 has one.
 - Shader Tree to MoonShine leaves displacement layers in the Shader Tree, and leaves a material whole where one of its layers cannot move; the summary names each and says why.
 - Blob and Sprite settings Stretch, Size and Colour by a gradient, Dissolve, Position Offset and Texture Displacement are not followed yet; a notice names them.
 
