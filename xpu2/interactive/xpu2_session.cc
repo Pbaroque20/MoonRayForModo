@@ -5097,7 +5097,10 @@ int session(const Args& args, const fs::path& directory) {
                     // whole pass): Rhea's picture is shown, settling, until every pixel has XPU2's samples; then XPU2's
                     // crossfades in over it in one go (XPU2_SESSION_RHEA_WHOLE_FADE seconds, 0.3) and refines in place.
                     // XPU2_SESSION_RHEA_WHOLE=0: XPU2's samples blended in as they come, as before (progressive).
-                    const bool rheaWhole = progressive && envOn("XPU2_SESSION_RHEA_WHOLE", true);
+                    // XPU2's picture all at once (rhea/DESIGN.md 46): off by default since 2026-12-06 (the user: "upon release
+                    // XPU2 kicks in for progressive updates/fade in"): XPU2's samples blend in pass by pass over Rhea's
+                    // picture (section 41, Realtime::progressive), the frame still ending as XPU2's own picture.
+                    const bool rheaWhole = progressive && envOn("XPU2_SESSION_RHEA_WHOLE", false);
                     const double rheaWholeFade = [] {
                         const char* v = std::getenv("XPU2_SESSION_RHEA_WHOLE_FADE");
                         return v ? std::clamp(std::atof(v), 0.0, 10.0) : 0.3;
