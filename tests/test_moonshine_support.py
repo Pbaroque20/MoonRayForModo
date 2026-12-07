@@ -45,6 +45,20 @@ class Support(unittest.TestCase):
         self.assertIn('does not draw this input', moonshine_support.words('not shown', '', 'moonlightipr', 'input'))
         self.assertIn('MoonRay', moonshine_support.words('falls back', '', 'xpu2', 'node'))
 
+    def test_a_node_drawn_through_its_inputs_is_not_marked(self):
+        """The Bump node (the user, 2026-12-06): with nothing wired it draws nothing in any engine, so its mark as a source
+        alone said MoonLightIPR did not draw it; its height (and a Modo Texture's normal beneath it) reach MoonLightIPR."""
+        entries = [{'key': 'source bump', 'reached': {'moonray': True, 'xpu2': True, 'moonlightipr': False}, 'result': ''},
+                   {'key': 'input bump.height', 'reached': {'moonray': True, 'xpu2': True, 'moonlightipr': True}, 'result': ''},
+                   {'key': 'input bump.normal', 'reached': {'moonray': True, 'xpu2': True, 'moonlightipr': False}, 'result': ''},
+                   {'key': 'source lonely', 'reached': {'moonray': True, 'xpu2': True, 'moonlightipr': False}, 'result': ''}]
+        table = make_moonshine_support.build(entries)
+        self.assertNotIn('bump', table['nodes'])
+        self.assertIn('lonely', table['nodes'])          # no input of its own reaches MoonLightIPR: still marked
+        self.assertIn('Modo Texture', table['inputs']['bump']['normal']['moonlightipr'][1])
+        shipped = moonshine_support.table()
+        self.assertNotIn('bump', shipped['nodes'])
+
     def test_editor_has_the_view(self):
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/node_editor.py').read_text(encoding='utf-8')
         self.assertIn("view_menu.addMenu('Show Support For')", source)

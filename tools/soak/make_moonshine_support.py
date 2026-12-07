@@ -36,8 +36,25 @@ def states(entry):
     return out
 
 
+# Inputs whose mark says what an engine does draw there (the trace wired a plain texture; another source is drawn).
+REASONS = {('bump', 'normal', 'moonlightipr'): 'MoonLightIPR draws a normal map here from a Modo Texture node (a Shader Tree '
+                                                'layer, as Convert to MoonShine makes them), not from other textures'}
+
+
 def build(entries):
     table = {'nodes': {}, 'inputs': {}}
+    # The engines each kind's inputs reach when something is wired into them: a node that only passes on what is wired
+    # into it (a Bump node) draws nothing anywhere with nothing wired, so its mark as a source alone said it was not drawn
+    # where it is (the user, 2026-12-06: the Bump node marked not shown in MoonLightIPR, which draws its height and a
+    # Modo Texture's normal beneath it).
+    reached_by_inputs = {}
+    for entry in entries:
+        role, _, name = entry['key'].partition(' ')
+        if role == 'input':
+            kind = name.partition('.')[0]
+            for engine in ENGINES:
+                if entry.get('reached', {}).get(engine):
+                    reached_by_inputs.setdefault(kind, set()).add(engine)
     for entry in entries:
         role, _, name = entry['key'].partition(' ')
         if name.startswith('modo_environment'):
@@ -46,10 +63,15 @@ def build(entries):
         if not found:
             continue
         if role == 'source':
-            table['nodes'][name] = {e: list(v) for e, v in found.items()}
+            found = {e: v for e, v in found.items() if e not in reached_by_inputs.get(name, set())}
+            if found:
+                table['nodes'][name] = {e: list(v) for e, v in found.items()}
         elif role == 'input':
             kind, _, key = name.partition('.')
-            table['inputs'].setdefault(kind, {})[key] = {e: list(v) for e, v in found.items()}
+            marks = {}
+            for e, (state, reason) in found.items():
+                marks[e] = [state, REASONS.get((kind, key, e), reason)]
+            table['inputs'].setdefault(kind, {})[key] = marks
     return table
 
 

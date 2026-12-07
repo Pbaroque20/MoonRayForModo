@@ -241,42 +241,6 @@
      ""
     ]
    },
-   "iridescence_at_0_incidence": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_at_90_incidence": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_exponent": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_primary_color": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_secondary_color": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_thickness": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
    "metallic_edge_color": {
     "moonlightipr": [
      "not shown",
@@ -459,42 +423,6 @@
      ""
     ]
    },
-   "iridescence_at_0_incidence": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_at_90_incidence": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_exponent": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_primary_color": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_secondary_color": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_thickness": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
    "metallic_edge_color": {
     "moonlightipr": [
      "not shown",
@@ -565,42 +493,6 @@
      ""
     ]
    },
-   "iridescence_at_0_incidence": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_at_90_incidence": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_exponent": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_primary_color": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_secondary_color": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_thickness": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
    "shading_tangent": {
     "moonlightipr": [
      "not shown",
@@ -646,42 +538,6 @@
     ]
    },
    "input_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_at_0_incidence": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_at_90_incidence": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_exponent": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_primary_color": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_secondary_color": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_thickness": {
     "moonlightipr": [
      "not shown",
      ""
@@ -756,42 +612,6 @@
     ]
    },
    "input_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_at_0_incidence": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_at_90_incidence": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_exponent": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_primary_color": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_secondary_color": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "iridescence_thickness": {
     "moonlightipr": [
      "not shown",
      ""
@@ -2534,11 +2354,155 @@
    "normal": {
     "moonlightipr": [
      "not shown",
-     ""
+     "MoonLightIPR draws a normal map here from a Modo Texture node (a Shader Tree layer, as Convert to MoonShine makes them), not from other textures"
     ]
    }
   },
   "modo_procedural": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Process_RegionalHSV": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_BiasGain": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_Fresnel": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_Gamma": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_Gaussian": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_Impulse": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_Noise": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_Ramp": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_Rounded": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_SCurve": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_SawTooth": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_Scallop": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_Sine": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_Smooth": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_SmoothImpulse": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_SmoothStep": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_Waveforms_Staircase": {
+   "input": {
+    "moonlightipr": [
+     "not shown",
+     ""
+    ]
+   }
+  },
+  "modo_procedural_process": {
    "input": {
     "moonlightipr": [
      "not shown",
@@ -2563,12 +2527,6 @@
    ]
   },
   "AxisAngleMap": {
-   "moonlightipr": [
-    "not shown",
-    ""
-   ]
-  },
-  "CombineDisplacement": {
    "moonlightipr": [
     "not shown",
     ""
@@ -2662,10 +2620,6 @@
    "moonlightipr": [
     "not shown",
     ""
-   ],
-   "xpu2": [
-    "falls back",
-    "XPU2 has no OpenVdbMap: the frame is drawn by MoonRay"
    ]
   },
   "ProjectCameraMap": {
@@ -2776,18 +2730,6 @@
     ""
    ]
   },
-  "SwitchDisplacement": {
-   "moonlightipr": [
-    "not shown",
-    ""
-   ]
-  },
-  "SwitchNormalMap": {
-   "moonlightipr": [
-    "not shown",
-    ""
-   ]
-  },
   "ToonMap": {
    "moonlightipr": [
     "not shown",
@@ -2816,108 +2758,44 @@
    "moonlightipr": [
     "not shown",
     ""
-   ],
-   "xpu2": [
-    "falls back",
-    "XPU2 has no UsdPrimvarReader_float: the frame is drawn by MoonRay"
    ]
   },
   "UsdPrimvarReader_float2": {
    "moonlightipr": [
     "not shown",
     ""
-   ],
-   "xpu2": [
-    "falls back",
-    "XPU2 has no UsdPrimvarReader_float2: the frame is drawn by MoonRay"
    ]
   },
   "UsdPrimvarReader_float3": {
    "moonlightipr": [
     "not shown",
     ""
-   ],
-   "xpu2": [
-    "falls back",
-    "XPU2 has no UsdPrimvarReader_float3: the frame is drawn by MoonRay"
    ]
   },
   "UsdPrimvarReader_int": {
    "moonlightipr": [
     "not shown",
     ""
-   ],
-   "xpu2": [
-    "falls back",
-    "XPU2 has no UsdPrimvarReader_int: the frame is drawn by MoonRay"
    ]
   },
   "UsdPrimvarReader_normal": {
    "moonlightipr": [
     "not shown",
     ""
-   ],
-   "xpu2": [
-    "falls back",
-    "XPU2 has no UsdPrimvarReader_normal: the frame is drawn by MoonRay"
    ]
   },
   "UsdPrimvarReader_point": {
    "moonlightipr": [
     "not shown",
     ""
-   ],
-   "xpu2": [
-    "falls back",
-    "XPU2 has no UsdPrimvarReader_point: the frame is drawn by MoonRay"
    ]
   },
   "UsdPrimvarReader_vector": {
    "moonlightipr": [
     "not shown",
     ""
-   ],
-   "xpu2": [
-    "falls back",
-    "XPU2 has no UsdPrimvarReader_vector: the frame is drawn by MoonRay"
-   ]
-  },
-  "WireframeMap": {
-   "moonlightipr": [
-    "not shown",
-    ""
-   ]
-  },
-  "bump": {
-   "moonlightipr": [
-    "not shown",
-    ""
-   ]
-  },
-  "divide": {
-   "moonlightipr": [
-    "not shown",
-    ""
-   ]
-  },
-  "modo_blend": {
-   "moonlightipr": [
-    "not shown",
-    ""
-   ]
-  },
-  "modo_texture": {
-   "moonlightipr": [
-    "not shown",
-    ""
-   ]
-  },
-  "multiply": {
-   "moonlightipr": [
-    "not shown",
-    ""
    ]
   }
  },
- "traced": 1487
+ "traced": 1662
 }
