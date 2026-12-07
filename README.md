@@ -129,6 +129,7 @@ The first 0.6.1 release introduced regressions: its new XPU2 Rhea features (the 
 - **XPU2 Rhea after a drag:** XPU2's picture comes in cell by cell from the centre of the view outwards, each cell fading in once done, so you can see XPU2 working. Rhea leaves one processor thread free for Modo, and no longer learns during drags, which made them heavier. After a big orbit around a scene of many subdivision surfaces, Rhea no longer spends 8-11 seconds preparing the scene again before XPU2 starts.
 - **Render Animation: Keep environment background in the beauty.** Saved frames look as they render, the environment in the beauty, where it came out black behind an alpha.
 - **Quicker previews:** the preview's pictures are made ready on every processor core, about 2.7x quicker during drags. MoonLightIPR no longer stalls for seconds after you let go of a drag, nor for up to 12 seconds during drags with motion blur off.
+- **MoonLightIPR camera drags** no longer flash back to where they began when you let go.
 - **Motion blur** renders a mesh with subdivision, where it refused the render, with a notice.
 - **MoonLightIPR** follows the scene's bounce settings as MoonRay does, past 8: light caught between surfaces, such as **water drops on a can**, no longer runs out and comes out black.
 - **MoonShine:** an image node's header names its image. Shader Tree to MoonShine no longer hangs on a material of many stacked layers. The Bump node is no longer marked as not drawn by MoonLightIPR.

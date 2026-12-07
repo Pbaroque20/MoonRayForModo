@@ -1010,7 +1010,11 @@ class Panel(Tools, QtWidgets.QWidget):
             # A change is shown first in a quick, small picture, and then, once that is up and nothing more has
             # changed, in a fine one.
             self._draft_hasty=True
-            self._draft_submit(scene if scene is not None else self._capture(reuse))
+            if scene is None:
+                scene=self._capture(reuse)
+                # Read the usual way in the middle of a drag: the camera where the drag has brought it (_carry_camera).
+                if held and carried:scene=self._carry_camera(scene,carried)
+            self._draft_submit(scene)
         except Exception as exc:
             self._draft_quiet=False
             self.status.setText('Draft could not follow the scene: '+str(exc))
@@ -2939,10 +2943,58 @@ class Panel(Tools, QtWidgets.QWidget):
         """The camera a held drag has moved so far (polled at a step of it, kept until the mouse is let go), for each of
         its steps to carry where that camera now stands (_camera_place); none once the mouse is up."""
         if not held:
-            self._drag_camera=set()
+            # The camera the drag moved, kept for its release (_carry_release), with where its last step put it and where
+            # Modo's camera item stood as it began: kept apart from _camera_place and _camera_item, which the watch
+            # between drags (_camera_watch) takes again from the camera item as the mouse comes up, before Modo has moved
+            # it, so the release took the drag's start (the user's flash back, 2026-12-07; drag-report.log: steps to
+            # 0.740, the release sent at 3.855, where the drag began).
+            if getattr(self,'_drag_camera',None):
+                self._release_camera=set(self._drag_camera)
+                self._release_place=getattr(self,'_drag_place',None);self._release_began=getattr(self,'_drag_began',None)
+            self._drag_camera=set();self._drag_place=self._drag_began=None
             return set()
-        if polled:self._drag_camera=set(polled)
-        return set(polled) or set(getattr(self,'_drag_camera',()) or ())
+        if polled:
+            if not getattr(self,'_drag_camera',None):
+                began=getattr(self,'_camera_item',None);self._drag_began=list(began) if began else None
+            self._drag_camera=set(polled)
+        carried=set(polled) or set(getattr(self,'_drag_camera',()) or ())
+        if carried and getattr(self,'_camera_place',None):self._drag_place=list(self._camera_place)
+        return carried
+
+    def _carry_release(self,scene):
+        """The scene read at a camera drag's release: its camera where the drag's last step put it (_release_place) while
+        Modo's camera item still stands where the drag began (_release_began, taken at its first step); as read once Modo
+        has moved the item. Once, at the release that follows the drag."""
+        carried=getattr(self,'_release_camera',None) or set()
+        place,began=getattr(self,'_release_place',None),getattr(self,'_release_began',None)
+        self._release_camera=set();self._release_place=self._release_began=None
+        if not carried or not place:return scene
+        try:
+            import modo
+            from .host import world_matrix
+            identity=next(iter(carried))
+            item=world_matrix(modo.Scene().item(identity))
+        except Exception:return scene
+        if began is None or len(item)!=16 or len(began)!=16:return scene
+        if not all(abs(x-y)<=1e-4*max(1.0,abs(y)) for x,y in zip(item,began)):return scene
+        return self._carry_camera(scene,carried,place)
+
+    def _carry_camera(self,scene,carried,place=None):
+        """A scene read the usual way in the middle of a drag, its camera (or the MoonRay camera navigated through) put
+        where the drag has brought it (place, else _camera_place), as move_only puts it for a move alone; as read where
+        that cannot be done. A dicing camera named by the scene stays as read: only the camera rendered through is carried."""
+        place=place or getattr(self,'_camera_place',None)
+        if not scene or not place or not (scene.get('camera') or {}).get('identity'):return scene
+        try:
+            import modo
+            from .incremental import move_only
+            moved=move_only(modo.Scene(),dict(scene,dicing_camera=None),[],camera_moved=True,camera_matrix=place,
+                            loose=(self._geometry_cache or {}).get('_loose_items') or (),watched=next(iter(carried),None))
+        except Exception:return scene
+        if moved is None:return scene
+        moved['dicing_camera']=scene.get('dicing_camera')
+        if moved['dicing_camera'] is None and 'dicing_camera' not in scene:del moved['dicing_camera']
+        return moved
 
     def _camera_watch(self):
         """While the mouse is up (Follow drags on): the camera rendered through, where it stands and the viewports that
@@ -3092,6 +3144,30 @@ class Panel(Tools, QtWidgets.QWidget):
             # (three readings in all). A material edit, or a move of items (the camera among them) none of whose channels is animated, to a scene
             # last found to hold nothing that moves skips that: any other edit may have keyed something to move. While
             # dragging, it is followed sharp, as fast as it can be.
+            # MoonLightIPR's release of a followed drag, as XPU2 RT's (Rhea's) release goes (release_move, below): the
+            # drag's last step sampled to the end, not the scene read again. Told of the camera item (or another move),
+            # where Modo now has it is made new in the scene sent last (move_only); told of nothing yet, the last step
+            # stands as sent. Read again, the camera came from Modo's camera item before Modo had moved it to where the
+            # drag left it, and the release snapped back to where the drag began (the user, 2026-12-07: "can't you just
+            # use the same camera drag code as the Rhea? it's pretty solid"). Not with motion blur on screen, an Ocean
+            # Plane, or any other edit: read the usual way, as before.
+            if (ipr and released and not full and not changed and reuse in (True,'transforms')
+                    and getattr(self,'_drag_scene',None) is not None and getattr(self,'_kept_capture',None) is not None
+                    and (not self._preview_blurred() or self._shutter_for_vectors_only())
+                    and not any(mesh.get('_ocean_plane') for mesh in (self._kept_capture.get('meshes') or []))):
+                if items:
+                    from .incremental import move_only
+                    step=move_only(modo.Scene(),self._kept_capture,list(items),loose=(self._geometry_cache or {}).get('_loose_items') or ())
+                else:step=self._drag_scene
+                if step is not None:
+                    self._drag_count('released as a move alone')
+                    # The settings and moment seen, as below for a scene read (nothing changed: the same).
+                    self._live_settings=settings;self._last_time=time;self._detail_kept=True
+                    self._drag_scene=None;self._drag_held=False;self._live_digest_pending=False
+                    self._submit(step,digest=self._digest(step,timeless=True))
+                    return
+                from .incremental import REFUSED
+                self._drag_count('released, read the usual way: '+(REFUSED[0] if REFUSED else '?'))
             blurred=False;moving=False;first=None
             # The last scene read at the shutter's ends where something moves during it: a move of the camera alone, none
             # of its channels animated, takes it again with the camera where it now stands (a replicator's scene, which
@@ -3179,6 +3255,17 @@ class Panel(Tools, QtWidgets.QWidget):
             if fast is not None:scene=fast
             elif not blurred:
                 scene = self._capture(reuse,items if reuse=='transforms' else None)
+                # A step of a held drag read the usual way (move_only refused it: a dicing camera, something else moved):
+                # its camera read from the camera item, which Modo moves only at the release, so the step went back to
+                # where the drag began and the next came out again (the user, 2026-12-07: "they still snap back in
+                # moonlightIPR"). It carries where the drag has brought the camera, as a move alone does.
+                if held and (ipr or xdrag) and carried:scene=self._carry_camera(scene,carried)
+            # The release of a camera drag, read before Modo has moved the camera item to where the drag left it: the
+            # item still stood where the drag began, and the release, sampled to the end, snapped back there (the user,
+            # 2026-12-07: "it happens on release after camera dragging"). Where the drag left it is carried until Modo
+            # moves the item itself; then the item is read, as before. Whichever way it was read: MoonLightIPR's release
+            # is read at the shutter's ends too (blurred, for its motion vectors), and was missed there.
+            if not held and released and ipr:scene=self._carry_release(scene)
             # The meshes as they were: their cut is kept (_submit).
             self._detail_kept=not full and not changed and (reuse is True or reuse in ('materials','transforms'))
             # The settings and the moment the scene was just read at are those seen, whether it is sent now or held for the
