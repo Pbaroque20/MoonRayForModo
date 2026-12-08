@@ -4,6 +4,19 @@
 
 **License change:** from 0.6, MoonRay for Modo, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the **Apache License 2.0** (it was MIT), the license MoonRay itself uses. Releases up to 0.5.7.1 stay under MIT. See LICENSE and NOTICE.
 
+## New in 0.6.2
+
+- **MoonLightIPR's rough glass** counts each pass through the glass, in and out, as a glossy bounce, as MoonRay does: folded rough glass, such as a glass dragon, is no longer filled with a milky light where MoonRay and XPU2 show it dark.
+- **MoonLightIPR's coats** as MoonRay's: a MoonRay glass or paint with its clearcoat on is dimmed and bent by the coat, so coated glass is no longer a third brighter than in MoonRay, and a coated paint matches too, with Clearcoat Bending on or off.
+- **MoonLightIPR draws more of MoonRay's scene:** an independent clearcoat normal and its dial; a metal's edge colour; RGB to Normal Map; each light's shadow near and far distances, ray termination lights, two-sided and reversed rect and disk lights, and a spot's falloff curve, aspect ratio and focal plane; a spherical camera seen from inside with an offset radius, and a DomeMaster3D interocular distance map. Also drawn now: a light picture's gain, contrast, gamma, offset, saturation and temperature; an EnvLight's picture placement; MoonShine displacement switches and scales; cylindrical and spherical projections; maps on Diffuse Transmission and on a Colour Correct's gain; Layer and Mix material masks; primvar and attribute readers; Curvature Map; USD textures; Switch Normal Map; a MoonRay Box's and Sphere's switches. A camera with depth of field and no aperture renders sharp, where MoonLightIPR refused the scene.
+- **Assign Selected to MoonRay Material Group** (the MoonRay menu, and M where it is given the key; it was Assign MoonShine Material to Mesh): **Assign Material to Selected** puts a material the scene already has on the selected polygons or meshes, as Modo's Polygon Set Material does, without making a new one. It is greyed out unless the name is an existing material group, and naming one shows that material's colour.
+- **Every MoonRay camera's and light's own tab** (dwTiltShiftCamera, dwPerspectiveCamera, the MoonRay lights...) **shows its controls again**, such as the tilt-shift camera's lens tilt and tilt direction. They had gone missing since the cameras and lights became Modo items.
+- **XPU2:** a scene with no meshes no longer goes over to MoonRay XPU; Light and Material Samples go up to 16.
+- **The graph editor** marks the inputs MoonLightIPR does not draw orange, with a restricted sign.
+- **New materials start at roughness 0.**
+
+**Install** the new kit and runtime together, then **Compile XPU2 Shaders** once more (MoonRay > XPU2): XPU2's graphics card programs changed.
+
 ## New in 0.6.1
 
 The first 0.6.1 release introduced regressions: its new XPU2/XPU2 Rhea features (the neural cache, half-resolution realtime, the release hold) made the renderer unstable on some graphics cards. It was withdrawn. This 0.6.1 is built on 0.6 again, without those features, with the fixes and additions below.
