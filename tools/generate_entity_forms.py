@@ -264,6 +264,11 @@ for i, name in enumerate(sorted(catalog)):
                     if side in held:
                         about = catalog[name]['attributes'][side]
                         control(groups['sizes'], 'item.channel %s$%s ?' % (entities.channel_owner(name), held[side]), about.get('label', side), brief(about.get('comment', '')))
+        elif key == 'modo_render_camera' and catalog[name]['category'] == 'camera':
+            # Kept to one camera, as the preview window's camera popup keeps it (moonray.camera.through): set on the
+            # channel itself, two cameras could be on at once and the scene could not be read.
+            control(groups[group], 'moonray.camera.through ?', label,
+                    'Render through this camera. Turning it on turns it off on the other MoonRay cameras; off, the Modo camera renders')
         else:
             control(groups[group], channel_control, label, tip)
 ET.indent(config)

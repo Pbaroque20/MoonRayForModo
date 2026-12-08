@@ -56,6 +56,48 @@ def register():
 
     lx.bless(Camera,'moonray.camera')
 
+    class Watch(lxifc.UIValueHints):
+        """No popup: only the events a checkbox follows."""
+        def __init__(self,notifiers):self._notifiers=notifiers
+        def uiv_Flags(self):return 0
+        def uiv_NotifierCount(self):return len(self._notifiers)
+        def uiv_NotifierByIndex(self,index):return self._notifiers[index]
+
+    def selected_cameras():
+        import modo
+        held={item.id for item in camera_choice.cameras()}
+        return [item for item in modo.Scene().selected if item.id in held]
+
+    class Through(lxu.command.BasicCommand):
+        """A MoonRay camera's "render through this camera" in its own tab, kept to one camera as the preview window's
+        popup keeps it (camera_choice.choose): on, the selected camera is rendered through and every other MoonRay
+        camera is switched off; off, the Modo camera renders again. Set on the channel itself, a second camera turned
+        on left two on, and the scene could not be read: MoonLightIPR's preview went round and round and kept the first
+        camera (2026-12-07)."""
+        def __init__(self):
+            super().__init__()
+            self.dyna_Add('through',lx.symbol.sTYPE_BOOLEAN)
+            self.basic_SetFlags(0,lx.symbol.fCMDARG_QUERY)
+        def cmd_Flags(self):return lx.symbol.fCMD_MODEL|lx.symbol.fCMD_UNDO
+        def basic_Enable(self,msg):
+            try:return bool(selected_cameras())
+            except Exception:return False
+        def arg_UIValueHints(self,index):
+            return _same(Watch,WATCHED)
+        def cmd_Query(self,index,query):
+            values=lx.object.ValueArray(query)
+            for item in selected_cameras():values.AddInt(int(camera_choice.rendering(item)))
+        def basic_Execute(self,msg,flags):
+            chosen=selected_cameras()
+            if not chosen:return
+            if self.dyna_Bool(0):
+                camera_choice.choose(chosen[0].id)
+            elif any(camera_choice.rendering(item) for item in chosen):
+                camera_choice.choose('')
+            property_notifications.notify()
+
+    lx.bless(Through,'moonray.camera.through')
+
     class Dicing(lxu.command.BasicCommand):
         """The camera MoonRay works adaptive tessellation out for: the render camera, or another of the scene's."""
         def __init__(self):
