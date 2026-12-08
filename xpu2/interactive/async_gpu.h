@@ -2958,6 +2958,15 @@ private:
     // visibility, both sides).
     void buildTops(const cpu::Plan& plan) {
         std::vector<B> made;
+        if (instances_.empty()) {
+            // No geometry (an empty scene, or one with only lights and an environment): nothing to build, which OptiX
+            // refuses (error 7001); every ray traced against the empty handle misses and sees the environment and
+            // lights, as MoonRay renders such a scene.
+            scene_.traversable = 0;
+            scene_.volumeTraversable = 0;
+            tops_ = std::move(made);
+            return;
+        }
         auto instanceBuffer = upload(instances_.data(), instances_.size() * sizeof(OptixInstance));
         OptixBuildInput input{};
         input.type = OPTIX_BUILD_INPUT_TYPE_INSTANCES;
