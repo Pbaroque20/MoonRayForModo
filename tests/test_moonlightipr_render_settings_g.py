@@ -48,9 +48,9 @@ def packed(held):
 
 class FormG(unittest.TestCase):
     def test_the_mark_is_g_in_kit_and_session(self):
-        self.assertEqual(moonlightipr_scene.pack(scene(), 320, 180)[0][:4], b'MLSh')
+        self.assertEqual(moonlightipr_scene.pack(scene(), 320, 180)[0][:4], b'MLSi')
         loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
-        self.assertIn('0x68534c4d', loader)
+        self.assertIn('0x69534c4d', loader)
 
     def test_each_frame_has_its_own_noise(self):
         a, b = packed(dict(scene(), frame=1)), packed(dict(scene(), frame=2))

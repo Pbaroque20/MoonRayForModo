@@ -155,6 +155,21 @@ class CoatBending(unittest.TestCase):
         self.assertFalse(bent & materials.MATERIAL_COAT_STRAIGHT)
         self.assertTrue(self.material(clearcoat_bending=False) & materials.MATERIAL_COAT_STRAIGHT)
 
+    def test_a_native_glass_coat_dims_what_it_covers(self):
+        # A MoonRay glass with its clearcoat on, outside a Shader Tree stack, is dimmed and bent by its coat as
+        # MoonRay's ClearcoatAttenuator does: before 2026-12-07 MoonLightIPR only reflected off it, and a smooth coated
+        # glass ball came out 35% brighter than MoonRay's (1.353; 1.001 with the coat).
+        def flags(native, **parameters):
+            glass = dict(refractive_index=1.2, transmission_color=[1, 1, 1], roughness=0.0, **parameters)
+            record = materials.Compiler().material({'shader': 'DwaBaseMaterial', 'color': [1] * 3, 'raw_color': [1] * 3, 'roughness': 0.0,
+                                                    'native_shader': native, 'native_parameters': glass}, 'glass')
+            return struct.unpack_from('<I', record, 46 * 4)[0]
+        for native in ('DwaRefractiveMaterial', 'DwaBaseMaterial'):
+            self.assertTrue(flags(native, show_clearcoat=True) & materials.MATERIAL_COAT_DIMS, native)
+            self.assertFalse(flags(native, show_clearcoat=True) & materials.MATERIAL_COAT_STRAIGHT, native)
+            self.assertFalse(flags(native) & materials.MATERIAL_COAT_DIMS, native)
+            self.assertTrue(flags(native, show_clearcoat=True, clearcoat_bending=False) & materials.MATERIAL_COAT_STRAIGHT, native)
+
     def test_in_step_with_the_gpu(self):
         shared = (ROOT / 'moonlightipr/src/device/shared.h').read_text(encoding='utf-8')
         self.assertIn('MATERIAL_COAT_STRAIGHT = 1u << 17', shared)

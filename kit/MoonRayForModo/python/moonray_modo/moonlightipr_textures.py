@@ -78,29 +78,78 @@ def resolve(choice, preview_width, realtime_side, key=None):
     return realtime_side
 
 
+# Normal and bump maps have a default of their own (texture_default_relief): made smaller, a normal map's slopes are
+# averaged flat and a bump map's are worked out over coarser steps, so they show weaker and blurrier than in a Render,
+# where a colour map only goes soft. They start On demand (the user, 2026-12-07: "normals and bumps").
+RELIEF_EFFECTS = ('normal', 'bump', 'normalCoat', 'coatBump')
+RELIEF_DEFAULT = DEMAND
+
+
+def default_for(settings, relief):
+    """The scene's default choice for colour and other maps (texture_default), or for normal and bump maps."""
+    if relief:
+        return (settings or {}).get('texture_default_relief', RELIEF_DEFAULT)
+    return (settings or {}).get('texture_default', 1024)
+
+
+RELIEF_INPUTS = ('input_normal', 'independent_clearcoat_normal', 'fuzz_normal', 'independent_moisture_normal')
+FILE_KEYS = ('file', 'texture', 'tangent_space_normal_texture')
+
+
+def relief_keys(scene):
+    """The texture keys of the scene's images used as normal or bump maps, for the manager's Normal and bump maps section:
+    a Shader Tree layer's effect, what feeds a MoonShine material's normals or a Bump node's height, and those the
+    realtime scene used so (USED)."""
+    found = {key for key, held in USED.items() if held.get('relief')}
+    for material in ((scene or {}).get('materials') or {}).values():
+        if not isinstance(material, dict):
+            continue
+        for layer in material.get('layers') or []:
+            if isinstance(layer, dict) and layer.get('effect') in RELIEF_EFFECTS and layer.get('path'):
+                found.add(texture_key(layer['path']))
+        graph = material.get('node_graph')
+        if not isinstance(graph, dict) or not isinstance(graph.get('nodes'), dict):
+            continue
+        try:
+            from .graph_bake import feeding
+            nodes_ = graph['nodes']
+            starts = [identity for identity in (nodes_.get(graph.get('root'), {}).get('inputs') or {}).items()]
+            heads = [held for key, held in starts if key in RELIEF_INPUTS]
+            heads += [(node.get('inputs') or {}).get('height') for node in nodes_.values() if node.get('type') == 'bump']
+            for head in [h for h in heads if h in nodes_]:
+                for node in feeding(graph, head).values():
+                    for key in FILE_KEYS:
+                        value = (node.get('parameters') or {}).get(key)
+                        if isinstance(value, str) and value:
+                            found.add(texture_key(value))
+        except Exception:  # noqa: BLE001 - a graph that cannot be followed leaves its images with the others
+            continue
+    return found
+
+
 def chooser(settings, preview_width, realtime_side):
-    """A function from an image's path to the side it is given at, by the scene's settings (moonlightipr's texture_sizes
-    and texture_default) and the preview's width; realtime_side 0 (a Render's) gives every image at its full size."""
+    """A function from an image's path (and whether it is a normal or bump map) to the side it is given at, by the
+    scene's settings (moonlightipr's texture_sizes, texture_default and texture_default_relief) and the preview's width;
+    realtime_side 0 (a Render's) gives every image at its full size."""
     if not realtime_side:
-        return lambda path: 0
+        return lambda path, relief=False: 0
     sizes = dict((settings or {}).get('texture_sizes') or {})
-    default = (settings or {}).get('texture_default', 1024)
     LAST.update(settings=settings, width=preview_width, side=realtime_side)
 
-    def side(path):
+    def side(path, relief=False):
         key = texture_key(path)
         choice = sizes.get(key, DEFAULT)
         if choice == DEFAULT:
-            choice = default
+            choice = default_for(settings, relief)
         return resolve(choice, preview_width, realtime_side, key)
     return side
 
 
 def choice_of(key, settings=None):
-    """A texture's choice by the scene's settings (its own, else the default)."""
+    """A texture's choice by the scene's settings (its own, else its section's default)."""
     settings = LAST['settings'] if settings is None else settings
     choice = dict((settings or {}).get('texture_sizes') or {}).get(key, DEFAULT)
-    return (settings or {}).get('texture_default', 1024) if choice == DEFAULT else choice
+    return default_for(settings, bool((USED.get(key) or {}).get('relief'))) if choice == DEFAULT else choice
 
 
 def slots_reset():
@@ -136,11 +185,14 @@ def take_demand(values):
     return grown
 
 
-def note_used(path, side):
-    held = USED.setdefault(texture_key(path), {'paths': [], 'side': side})
+def note_used(path, side, relief=False):
+    """A texture the realtime scene used, at the side given; relief, where it is a normal or bump map there (in the
+    manager's Normal and bump maps section)."""
+    held = USED.setdefault(texture_key(path), {'paths': [], 'side': side, 'relief': False})
     if str(path) not in held['paths']:
         held['paths'].append(str(path))
     held['side'] = side
+    held['relief'] = bool(held.get('relief')) or bool(relief)
 
 
 def memory_bytes(width, height, side, hdr):

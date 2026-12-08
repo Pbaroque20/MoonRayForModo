@@ -76,12 +76,19 @@ def leaves(graph, identity, source, note, weight=1.0, depth=0, space=None, chang
         # Its input with its colours corrected (applyColorCorrections), as much as its mix.
         on = bool(_value(kind, params, 'on') if _value(kind, params, 'on') is not None else True)
         wired = [k for k in ('mix', 'hue_shift', 'saturation', 'gain', 'TMI') if k in inputs]
-        if wired:
-            note('a texture wired into a Color Correct material\'s %s, shown at its value' % ', '.join(wired))
         change = ('correct', on, float(_value(kind, params, 'mix') or 0.0), float(_value(kind, params, 'hue_shift') or 0.0),
                   float(_value(kind, params, 'saturation') if _value(kind, params, 'saturation') is not None else 1.0),
                   float(_value(kind, params, 'gain') if _value(kind, params, 'gain') is not None else 1.0),
                   bool(_value(kind, params, 'TMI_enabled')), list(_value(kind, params, 'TMI') or [0.0, 0.0, 0.0]))
+        _, _, mix, hue, saturation, gain, tmi_on, _ = change
+        if wired == ['gain'] and on and abs(hue) < 1e-9 and abs(saturation - 1.0) < 1e-9 and not tmi_on:
+            # A map on the gain alone: the colours times the gain times the map (MoonRay's evalFloat), mixed by Mix over
+            # the colours as they were. A multiply layer of the map at the gain, as much as the mix, on each corrected
+            # colour (gain_maps); the node's own correction then changes nothing. Shown at its value up to the wiring
+            # audit, 2026-12-07.
+            change = ('gain_map', identity, gain, min(1.0, max(0.0, mix)))
+        elif wired:
+            note('a texture wired into a Color Correct material\'s %s, shown at its value' % ', '.join(wired))
         child = inputs.get('input_material') or inputs.get('input_hair_material')
         return (leaves(graph, child, source, note, weight, depth + 1, space, tuple(changes) + (change,)) if child else ([], space))
     if kind == 'DwaAdjustMaterial':
@@ -303,10 +310,103 @@ def surface(source, note, native_surface):
     if result is None:
         return None, source
     heaviest = max(((w, i) for s, w, i in made if s is not None))[1]
+    # The Color Correct gain maps over the material that weighs most, laid on as its layers (gain_maps); a lighter
+    # material's are not.
+    maps = [change[1:] for identity, _, changes in found if identity == heaviest for change in changes if change[0] == 'gain_map']
+    if any(change[0] == 'gain_map' for identity, _, changes in found if identity != heaviest for change in changes):
+        note("a texture wired into a Color Correct material's gain over a lighter material, shown at its value")
     others = [i for s, w, i in made if s is not None and i != heaviest and (graph['nodes'][i].get('inputs') or {})]
     if others:
         note('textures wired into the lighter materials of a combining material')
     regraphed = dict(graph, root=heaviest)
     rerooted = dict(source, node_graph=regraphed, native_shader=graph['nodes'][heaviest].get('type'),
                     native_parameters=_parameters(graph, heaviest, source))
+    if maps:
+        rerooted['_gain_maps'] = maps
     return result, rerooted
+
+
+# The channels whose colours a Color Correct material changes (CORRECTED, as MoonLightIPR draws them).
+GAIN_CHANNELS = ('diffCol', 'tranCol', 'subsCol', '_backCol')
+
+
+def gain_maps(source, note, runtime):
+    """The layers of the Color Correct gain maps over source's material (surface's _gain_maps): for each, the map as a
+    multiply layer at the gain, as much as the mix, on each corrected colour."""
+    from .moonlightipr_materials import graph_layers
+    made = []
+    for identity, gain, mix in source.get('_gain_maps') or ():
+        if mix <= 0:
+            continue
+        found = graph_layers(source, note, runtime, displacement=identity, wanted='gain', as_effect='diffCol')
+        if len(found) != 1:
+            if found:
+                note("a Color Correct material's gain made of several maps, shown at its value")
+            continue
+        corrections = dict(found[0].get('corrections') or {})
+        corrections['brightness'] = float(corrections.get('brightness', 1.0)) * gain
+        corrections.setdefault('contrast', 1.0)
+        corrections.setdefault('gamma', 1)
+        for effect in GAIN_CHANNELS:
+            made.append(dict(found[0], effect=effect, blend='multiply', opacity=mix, corrections=corrections,
+                             identity='%s:gain:%s' % (identity, effect)))
+    return made
+
+
+# The notes surface() makes of a mask or mix map that masked_rows draws.
+MASK_NOTES = ("a texture wired into a Layer material's mask, shown at its Mask value",
+              "a texture wired into a Mix material's mix, shown at its Mix value",
+              'textures wired into the lighter materials of a combining material')
+
+
+def masked_rows(source, note, native_surface, runtime):
+    """A DwaLayerMaterial whose mask a map makes (or a DwaMixMaterial of two materials, mixed linearly by a map) as
+    material rows MoonLightIPR blends at each point: its bottom material whole with its own textures, then its top one
+    with its textures in a group masked by the map, at the node's own Mask (MoonRay's evalFloat: the value times the
+    map; blendParameters: lerp(B, A, mask)). Layers for the compiler, or None where this does not apply (no map, a
+    constant one, a colour space other than RGB, a combining material beneath). Up to the wiring audit (2026-12-07) the
+    mask was taken at its value, and only the heavier material's textures were drawn."""
+    from .moonlightipr_materials import expression_average, graph_layers
+    graph = source.get('node_graph') or {}
+    try:
+        root = graph['root']
+        node = graph['nodes'][root]
+    except (KeyError, TypeError):
+        return None
+    kind, inputs = node.get('type'), node.get('inputs') or {}
+    params = _parameters(graph, root, source)
+    if kind == 'DwaLayerMaterial' and inputs.get('mask'):
+        key, bottom, top = 'mask', inputs.get('material_B'), inputs.get('material_A')
+        held = _value(kind, params, 'mask')
+        amount = float(held if held is not None else 1.0)
+    elif kind == 'DwaMixMaterial' and inputs.get('mix'):
+        connected = [v for _, v in sorted((int(k[len('material'):]), v) for k, v in inputs.items()
+                                          if k.startswith('material') and k[len('material'):].isdigit() and v)]
+        if len(connected) != 2 or int(_value(kind, params, 'mix_interpolation') or 0) != 0:
+            return None
+        key, (bottom, top) = 'mix', connected
+        amount = float(_value(kind, params, 'mix') or 0.0)
+    else:
+        return None
+    if int(_value(kind, params, 'blend_color_space') or 0) != 0 or expression_average(graph, inputs[key]) is not None:
+        return None
+    if any(graph['nodes'].get(leaf, {}).get('type') in COMBINING or leaf not in graph['nodes'] for leaf in (bottom, top)):
+        return None
+    mask = graph_layers(source, note, runtime, displacement=root, wanted=key, as_effect='layerMask')
+    if len(mask) != 1:
+        return None
+    group = {'id': '%s:%s' % (root, key), 'blend': 'normal', 'opacity': min(1.0, max(0.0, amount))}
+    made = []
+    for leaf, groups in ((bottom, []), (top, [group])):
+        values = _parameters(graph, leaf, source)
+        drawn = native_surface(graph['nodes'][leaf].get('type'), values, note)
+        if drawn is None:
+            return None
+        if groups:
+            made.append(dict(mask[0], effect='layerMask', mask_target=group['id'], blend='normal', opacity=1.0, groups=[],
+                             identity='%s:%s:mask' % (root, key)))
+        made.append({'kind': 'materialBase', 'identity': '%s:row' % leaf, 'effect': 'diffCol', 'material': drawn, 'opacity': 1.0,
+                     'groups': groups, 'blend': 'normal', 'invert': False})
+        rooted = dict(source, node_graph=dict(graph, root=leaf), native_shader=graph['nodes'][leaf].get('type'), native_parameters=values)
+        made += [dict(layer, groups=groups) for layer in graph_layers(rooted, note, runtime)]
+    return made

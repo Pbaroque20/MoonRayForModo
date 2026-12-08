@@ -64,10 +64,12 @@ class TurnedCameras(unittest.TestCase):
         self.assertEqual(offset['projection_values'], plain['projection_values'])
         self.assertEqual(offset['matrix'], plain['matrix'])
 
-    def test_inside_out_with_an_offset_radius_falls_back(self):
-        # Each ray starts off the middle, which MoonLightIPR's camera cannot: the Modo camera, with a notice.
+    def test_inside_out_with_an_offset_radius_is_drawn(self):
+        # Each ray starts off the middle and is turned back, which MoonLightIPR's camera does since scene form 'i'
+        # (2026-12-07; before it, the Modo camera was drawn with a notice): the view is not turned, its radius given.
         view, _ = self.view('SphericalCamera', {'inside_out': True, 'offset_radius': 1.0})
-        self.assertIsNone(view)
+        self.assertIsNotNone(view)
+        self.assertEqual(view.get('inside_out_radius'), 1.0)
 
     def test_zenith_mode_is_moonrays_zenith(self):
         across, up = 240.0, 150.0

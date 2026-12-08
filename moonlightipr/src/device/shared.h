@@ -31,7 +31,9 @@ const unsigned CHANNEL_COLOR = 0, CHANNEL_COLOR_AMOUNT = 1, CHANNEL_ROUGHNESS = 
                CHANNEL_SLOPE = 29,      // a displaced surface's slope, its height's change along texture u and v (red and
                                         // green): what the mesh's vertices are too far apart to show comes back as the
                                         // shading normal's tilt (an Ocean node's tile)
-               CHANNEL_COUNT = 30;
+               CHANNEL_COAT_NORMAL = 30,  // the clear coat's own normal map, as CHANNEL_NORMAL's colour (MoonRay's
+                                          // independent_clearcoat_normal, with MATERIAL_COAT_NORMAL)
+               CHANNEL_COUNT = 31;
 const unsigned DISPLACE_SLOTS = 4;
 // Rows that are not a channel: the start and end of a group, whose rows are blended as one
 // over what was there before it, and a mask written to a register for a later row to use.
@@ -74,6 +76,13 @@ const unsigned MATERIAL_THIN = 1, MATERIAL_COAT_DIMS = 2, MATERIAL_HAS_PRESENCE 
                MATERIAL_SHADOW_CATCHER = 1u << 18, MATERIAL_CATCHER_MATTE = 1u << 19,
                // MoonRay's DwaTwoSidedMaterial: the back of a face is DeviceMaterial::backMaterial (form 'h').
                MATERIAL_TWO_SIDED = 1u << 21,
+               // A metal's edge colour follows its record (form 'i'; the session reads it into DeviceMaterial::edge).
+               MATERIAL_EDGE_COLOR = 1u << 22,
+               // Its normal channel holds a direction in render space as it is (MoonRay's RgbToNormalMap fed a colour,
+               // form 'i'), which becomes the shading normal; otherwise it is a tangent-space normal map's colour.
+               MATERIAL_WORLD_NORMAL = 1u << 23,
+               // The clear coat reflects about its own normal map (CHANNEL_COAT_NORMAL), not a share of the surface's.
+               MATERIAL_COAT_NORMAL = 1u << 24,
                MATERIAL_MATTE = 1u << 30;
 // What MoonRay's glitter adds is known to FEATURE_IRIDESCENCE's kernels alone (and to the host): a constant here is a
 // global of every kernel's, and the others are left as they were.
@@ -195,6 +204,7 @@ struct DeviceMaterial {
                                 // 16 bits); with MATERIAL_GLITTER, the slot there of its DeviceGlitter (the high 16 bits)
     float catcher;              // with MATERIAL_SHADOW_CATCHER, its strength, 0 to 1
     unsigned backMaterial;      // with MATERIAL_TWO_SIDED, the material the back of a face takes
+    float edge[3];              // a metal's edge colour, its conductor Fresnel's at grazing angles (form 'i'); white by default
 };
 
 // A fog: how much light it stops in a unit of distance, how much of what it stops is scattered on rather than
@@ -388,6 +398,8 @@ struct DeviceDistantLight {
     float seen[3];          // the disc the camera sees, which may differ from the one that lights the scene
     float seenVersine;
     DevicePicture picture;  // how the picture is repeated, turned and moved across the disc
+    // Where its shadow ray starts and stops, from the lit point (MoonRay's min/max_shadow_distance; 0 for no limit).
+    float shadowNear, shadowFar;
 };
 
 // Sphere, rectangle, disc and spot lights, as MoonRay's lights of the same names.
@@ -398,8 +410,16 @@ struct DeviceDistantLight {
 // LIGHT_HIDDEN_SHIFT, the kinds of rays it is hidden from (HIDDEN_FROM_*: MoonRay's visible_diffuse_*, visible_glossy_*
 // and visible_mirror_* off), which neither find it nor are lit by it.
 const unsigned LIGHT_SEEN = 1, LIGHT_ALONE = 2, LIGHT_HIDDEN_SHIFT = 2;
+// Above the hidden bits (scene form 'i'): a two-sided rect or disc, a ray termination light (MoonRay's ray_termination:
+// it lights only where a transmission path has run out of bounces, unblocked), and from LIGHT_FALLOFF_SHIFT a spot's
+// falloff curve (0 none, 1 linear, 2 ease in, 3 ease out, 4 ease in and out). A distant light's hidden word takes
+// LIGHT_TERMINATOR too.
+const unsigned LIGHT_TWO_SIDED = 1u << 8, LIGHT_TERMINATOR = 1u << 9, LIGHT_FALLOFF_SHIFT = 10;
 // HIDDEN_FROM_REFLECTED is a glossy reflection's (visible_glossy_reflection); a mirror's has its own (visible_mirror_reflection).
-const unsigned HIDDEN_FROM_DIFFUSE = 1, HIDDEN_FROM_REFLECTED = 2, HIDDEN_FROM_THROUGH = 4, HIDDEN_FROM_MIRROR = 8;
+// HIDDEN_FROM_THROUGH is a glossy refraction's (visible_glossy_transmission); since scene form 'i' a smooth refraction's
+// (visible_mirror_transmission) and diffuse transmission's (visible_diffuse_transmission) are their own.
+const unsigned HIDDEN_FROM_DIFFUSE = 1, HIDDEN_FROM_REFLECTED = 2, HIDDEN_FROM_THROUGH = 4, HIDDEN_FROM_MIRROR = 8,
+               HIDDEN_FROM_DIFFUSE_THROUGH = 16, HIDDEN_FROM_MIRROR_THROUGH = 32;
 const unsigned LIGHT_SPHERE = 0, LIGHT_RECT = 1, LIGHT_DISK = 2, LIGHT_SPOT = 3, LIGHT_CYLINDER = 4,
                LIGHT_PORTAL = 5, LIGHT_MESH = 6;
 struct DeviceLight {
@@ -428,6 +448,9 @@ struct DeviceLight {
     // in the picture's own coordinates. Points on the light are drawn from it. 0 for none.
     DevicePtr distribution;
     DevicePicture picture;  // how the picture is repeated, turned and moved across the light
+    // Where its shadow ray starts and stops, from the lit point (MoonRay's min/max_shadow_distance; 0 for no limit), and
+    // a spot's lens and focal disc: one over how much taller than wide they are (its aspect_ratio).
+    float shadowNear, shadowFar, rcpAspect, lightPad;
 };
 
 // What a light filter does to the light arriving at a point, as MoonRay's DecayLightFilter, ColorRampLightFilter,
@@ -609,6 +632,15 @@ struct LaunchParams {
     // (negative the left eye), which turns with the ray about the up axis, and the convergence (parallax) distance.
     float cameraNear, cameraFar;
     float domeOffset, domeParallax;
+    // A SphericalCamera's Inside Out with an offset radius (scene form 'i'): with cameraInsideOut, each camera ray starts
+    // cameraOffsetRadius out along its way and is turned back. A DomeMaster3D camera's interocular distance map:
+    // separationSize x separationSize floats, top row first, scaling domeOffset where the pixel falls; 0 for none. And how
+    // many ray termination lights there are (LIGHT_TERMINATOR), 0 sparing the check.
+    float cameraOffsetRadius;
+    unsigned cameraInsideOut;
+    DevicePtr separation;
+    unsigned separationSize;
+    unsigned terminators;
     unsigned region[4];    // the pixels to render: from column, from row, to column, to row; the rest are black
     unsigned draft;         // 0 none, 1 lines outside the region, 2 lines everywhere
     unsigned mixedVisibility;   // some instance is hidden from one kind of ray and not from another

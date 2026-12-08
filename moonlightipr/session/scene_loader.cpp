@@ -390,13 +390,13 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     // "MLS" and a letter for the form of the scene, which changes whenever what is written in it does: "C" since
     // the scene's sample clamp is written in it, "D" since a toon material's ramps are, "E" since a hair toon's highlights are,
     // "F" since the lights' poses at the shutter's close are, "G" since the volume scattering factors are, "H" since the
-    // camera's film offset is, "I" since a material's fuzz is, "J" since the light sets are, "K" since a mesh may be displaced, "L" since by a program of displacement nodes, "M" since a material's clearcoat bump strength is, "N" since whether the camera sees each light is, "O" since the subsurface scatterings a path may have are, "P" since each instance's own number is, "Q" since the roughness clamp is, "R" since what reflections and refractions see of the environment is, "S" since the kinds of rays each light is hidden from are, "T" since a displaced mesh may be split by its distance from the camera, "U" since where each moving instance stands at the frame is, "W" since how each light's picture is repeated, turned and moved across it is, "X" since a material's iridescence is, "Y" since a tilted lens's plane of focus is, "Z" since a material's shadow catcher is, "a" since a mesh's slot map is 32 long, "b" since it is 64 long, "c" since a material's glitter is, "d" since how a fog is lit is, "e" since a displaced mesh's corners' normals as given may be, "f" since the Mirror / Refraction bounces are, "g" since a MoonRay camera's clipping planes and DomeMaster3D eye, and the frame's noise, are, "h" since a material's back material is. A plugin and a session of different versions say so plainly, in
+    // camera's film offset is, "I" since a material's fuzz is, "J" since the light sets are, "K" since a mesh may be displaced, "L" since by a program of displacement nodes, "M" since a material's clearcoat bump strength is, "N" since whether the camera sees each light is, "O" since the subsurface scatterings a path may have are, "P" since each instance's own number is, "Q" since the roughness clamp is, "R" since what reflections and refractions see of the environment is, "S" since the kinds of rays each light is hidden from are, "T" since a displaced mesh may be split by its distance from the camera, "U" since where each moving instance stands at the frame is, "W" since how each light's picture is repeated, turned and moved across it is, "X" since a material's iridescence is, "Y" since a tilted lens's plane of focus is, "Z" since a material's shadow catcher is, "a" since a mesh's slot map is 32 long, "b" since it is 64 long, "c" since a material's glitter is, "d" since how a fog is lit is, "e" since a displaced mesh's corners' normals as given may be, "f" since the Mirror / Refraction bounces are, "g" since a MoonRay camera's clipping planes and DomeMaster3D eye, and the frame's noise, are, "h" since a material's back material is, "i" since each light's extras (shadow distances, ray termination, sidedness, a spot's falloff, aspect and focal plane) and a spherical camera's offset radius and a dome's interocular distance map are. A plugin and a session of different versions say so plainly, in
     // place of reading each other's scenes wrongly.
     const uint32_t mark = in.value<uint32_t>();
     if ((mark & 0x00ffffff) != 0x00534c4d) throw std::runtime_error("Not a MoonLightIPR scene: " + path);
-    if (mark != 0x68534c4d)
+    if (mark != 0x69534c4d)
         throw std::runtime_error("This MoonLightIPR and the plugin are of different versions (the scene is form '" + std::string(1, char(mark >> 24))
-                                 + "', this MoonLightIPR reads 'h'). Install the kit and its runtime from the same release.");
+                                 + "', this MoonLightIPR reads 'i'). Install the kit and its runtime from the same release.");
     ++generation;
     SceneSettings settings;
     settings.width = in.value<uint32_t>();
@@ -446,6 +446,14 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     RenderSettings rendering;
     rendering.noiseSeed = in.value<uint32_t>();
     renderer.setRenderSettings(rendering);
+    // A SphericalCamera's Inside Out with an offset radius (form 'i').
+    camera.offsetRadius = in.value<float>();
+    camera.insideOut = in.value<uint32_t>() != 0;
+    // A DomeMaster3D camera's interocular distance map: its size, then its values, top row first (form 'i'); 0 for none.
+    camera.separationSize = in.value<uint32_t>();
+    if (camera.separationSize > 512) throw std::runtime_error("MoonLightIPR interocular distance map is too large");
+    camera.separation.resize(size_t(camera.separationSize) * camera.separationSize);
+    if (!camera.separation.empty()) in.floats(camera.separation.data(), camera.separation.size());
     // A bokeh image: its size, then its brightnesses, top row first (form 'B'); 0 for none.
     camera.bokehSize = in.value<uint32_t>();
     if (camera.bokehSize > 256) throw std::runtime_error("MoonLightIPR bokeh image is too large");
@@ -771,6 +779,14 @@ SceneSettings SceneLoader::apply(const std::string& path) {
             // MoonRay's DwaTwoSidedMaterial (form 'h'): the material the back of a face takes.
             material.backMaterial = int(in.value<uint32_t>());
         }
+        // Its normal channel a direction in render space (form 'i').
+        material.worldNormal = (materialFlags & (1u << 23)) != 0;
+        material.coatNormal = (materialFlags & (1u << 24)) != 0;
+        if (materialFlags & (1u << 22)) {
+            // A metal's edge colour (form 'i').
+            in.floats(material.edgeColor, 3);
+            for (float& v : material.edgeColor) v = std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 1.0f;
+        }
     }
     std::vector<Layer> layers(in.value<uint32_t>());
     for (Layer& layer : layers) {
@@ -867,13 +883,19 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         // Bit 1: seen by the camera; bits 3 to 5 (form S): hidden from diffuse light, reflections, refractions.
         const uint32_t seen = in.value<uint32_t>();
         light.visibleInCamera = (seen & 1u) != 0;
-        light.hiddenFrom = (seen >> 2) & 15u;
+        light.hiddenFrom = (seen >> 2) & 63u;
         in.floats(light.axisX, 3);
         in.floats(light.axisY, 3);
         light.texture = image(in.value<int32_t>());
         in.floats(light.seenRadiance, 3);
         light.seenExtentDegrees = in.value<float>();
         readPicture(light.picture);
+        // Its extras (form 'i'): shadow distances, then aspect and focal plane (a spot's), then flags.
+        light.shadowNear = in.value<float>();
+        light.shadowFar = in.value<float>();
+        in.value<float>();
+        in.value<float>();
+        light.terminator = (in.value<uint32_t>() & 1u) != 0;
     }
 
     std::vector<Light> localLights(in.value<uint32_t>());
@@ -900,8 +922,18 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         const uint32_t seen = in.value<uint32_t>();
         light.visibleInCamera = (seen & 1u) != 0;
         light.alone = (seen & 2u) != 0;
-        light.hiddenFrom = (seen >> 2) & 15u;
+        light.hiddenFrom = (seen >> 2) & 63u;
         readPicture(light.picture);
+        // Its extras (form 'i'): shadow distances, a spot's aspect ratio and focal plane, then flags (1 ray termination,
+        // 2 two-sided, from bit 2 a spot's falloff curve).
+        light.shadowNear = in.value<float>();
+        light.shadowFar = in.value<float>();
+        light.aspect = in.value<float>();
+        light.focalPlane = in.value<float>();
+        const uint32_t extras = in.value<uint32_t>();
+        light.terminator = (extras & 1u) != 0;
+        light.twoSided = (extras & 2u) != 0;
+        light.falloffType = (extras >> 2) & 7u;
         lightFilters[l].resize(in.value<uint32_t>());
         for (LightFilter& filter : lightFilters[l]) {
             const uint32_t filterKind = in.value<uint32_t>();

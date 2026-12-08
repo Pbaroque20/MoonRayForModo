@@ -21,11 +21,21 @@ def linear(value):
     return value/12.92 if value<=.04045 else ((value+.055)/1.055)**2.4
 
 
-def choose(target='',taken=()):
+def on_screen(value):
+    """A colour the renderer works with as it is shown on screen (linear's inverse)."""
+    value=max(0.0,min(1.0,float(value)))
+    return value*12.92 if value<=.0031308 else 1.055*value**(1/2.4)-.055
+
+
+def choose(target='',taken=(),look=None):
     """Ask what material to assign, as Modo's own Polygon Set Material does: a name, the kind of MoonRay material, a
     colour, and how its polygons are smoothed. Returns {'shader','name','replace','color','smoothing','angle'}, or False
     if the user backs out; replace: the user chose to replace the material of that name. target says in words what the
-    material is going on; taken are names already in use, offered in the name's list."""
+    material is going on; taken are names already in use, offered in the name's list.
+
+    look(name) says what an existing material of that name is ({'shader','color'}, materials.existing_look), None where
+    there is none. Naming one shows its colour, and Assign Material to Selected puts it on the selection as it
+    is, as Modo's Polygon Set Material does with an existing name: then {'existing': name} is returned."""
     from PySide2 import QtGui
     names=sorted(shader_library.catalog())
     dialog=QtWidgets.QDialog();dialog.setWindowTitle('Assign MoonRay Material')
@@ -71,12 +81,33 @@ def choose(target='',taken=()):
     def follow_changed(on):
         smoothing.setEnabled(on);angle.setEnabled(on and smoothing.isChecked())
     follow.toggled.connect(follow_changed);smoothing.toggled.connect(lambda on:angle.setEnabled(on and follow.isChecked()))
+    # An existing material named: its own colour is shown (it was the dialog's starting grey, whatever the material), and
+    # Assign Material to Selected is offered.
+    known=[None]
+    def named(text):
+        found=look(text.strip()) if look and text.strip() else None
+        known[0]=text.strip() if found is not None else None
+        assign.setEnabled(found is not None)
+        if found is None:return
+        if found.get('color'):
+            picked[0]=QtGui.QColor.fromRgbF(*(on_screen(c) for c in found['color'][:3]));show()
     if target:
         note=QtWidgets.QLabel('Goes on '+target+'.');note.setWordWrap(True);form.addRow(note)
     form.addRow('Name',names_list);form.addRow('Type',kind);form.addRow('Color',swatch)
     form.addRow(follow);form.addRow(smoothing);form.addRow('Smoothing angle',angle)
     buttons=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel)
+    assign=buttons.addButton('Assign Material to Selected',QtWidgets.QDialogButtonBox.ActionRole)
+    assign.setToolTip('Put the existing material of this name on the selection, as it is: nothing new is made.\n'
+                      'Available when the name is a material the scene already has.')
+    assign.setEnabled(False)
     chosen=[None,False]
+    existing=[None]
+    def assign_existing():
+        if known[0] is None:return
+        existing[0]=known[0];dialog.accept()
+    assign.clicked.connect(assign_existing)
+    names_list.editTextChanged.connect(named)
+    named(name.text())
     def accept():
         # A name already in use: the user chooses. Replace puts this material in place of that one, on its polygons and
         # meshes and on these; or it takes the next free name of that series (Brick, Brick (2), Brick (3)...); or Cancel
@@ -104,6 +135,7 @@ def choose(target='',taken=()):
     buttons.accepted.connect(accept);buttons.rejected.connect(dialog.reject);form.addRow(buttons)
     name.setFocus()
     if dialog.exec_()!=QtWidgets.QDialog.Accepted:return False
+    if existing[0] is not None:return {'existing':existing[0]}
     shader=kind.currentText()
     return {'shader':shader,'name':chosen[0] or unused(shader),'replace':chosen[1],
             'color':[linear(picked[0].redF()),linear(picked[0].greenF()),linear(picked[0].blueF())] if colour_attribute(shader) else None,

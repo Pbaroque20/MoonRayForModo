@@ -219,6 +219,95 @@ def reason(graph, identity):
     return plan(graph, identity)[0]
 
 
+# ---- Normal maps baked as tangent-space images ----------------------------------------------------------------------
+# A normal map node gives a normal, not a colour: on the bake's square (u along x, v along y, facing z, under a camera
+# not turned) the normal it gives is its tangent-space normal, which NormalToRgbMap makes a colour and an OpMap brings
+# into a normal map image's 0 to 1 (half of it plus a half). MoonLightIPR then reads it as a normal map image. The nodes
+# here work out a normal from the UVs and their inputs alone; one that projects, or lays a noise in space, does not.
+# The user, 2026-12-07: "moonlightIPR needs better support for nodes related to normal maps, like rgbtonormal converters".
+NORMAL_NODES = ('normalmap', 'RgbToNormalMap', 'CombineNormalMap', 'ImageNormalMap', 'RandomNormalMap', 'SwitchNormalMap',
+                'NormalToRgbMap')
+NORMAL_PACK = '__normal_bake_pack'
+NORMAL_COLOUR = '__normal_bake_colour'
+
+
+def normal_graph(graph, identity):
+    """The graph with the normal map node identity turned into a normal map image's colour: (graph, the node to bake)."""
+    made = dict(graph, nodes=dict(graph['nodes']))
+    made['nodes'][NORMAL_COLOUR] = {'type': 'NormalToRgbMap', 'parameters': {}, 'inputs': {'input': identity}}
+    made['nodes'][NORMAL_PACK] = {'type': 'OpMap', 'parameters': {'operation': 0, 'op1_factor': 0.5, 'op2': [0.5, 0.5, 0.5], 'op2_factor': 1.0},
+                                  'inputs': {'op1': NORMAL_COLOUR}}
+    return made, NORMAL_PACK
+
+
+TANGENT_TO_RENDER = 0  # TransformNormalMap's transform: tangent to render
+
+
+def normal_reason(graph, identity):
+    """Why a normal map node cannot be baked as a tangent-space image, in a few words, or None if it can. RgbToNormalMap
+    takes its colour as a normal in render space, as it is: that follows the surface only where the colour is a normal
+    TransformNormalMap has brought from tangent space (the usual way to make one of a colour); any other colour is a
+    direction fixed in the scene, which a tangent-space image cannot hold."""
+    chain = NORMAL_NODES + ('TransformNormalMap',)
+    found = feeding(graph, identity)
+    for key, node in found.items():
+        kind, values = node['type'], node.get('parameters') or {}
+        if kind == 'TransformNormalMap':
+            if int(values.get('transform', TANGENT_TO_RENDER) or 0) != TANGENT_TO_RENDER:
+                return 'a TransformNormalMap from render to tangent space'
+            continue
+        if kind == 'RgbToNormalMap':
+            source = (node.get('inputs') or {}).get('input')
+            held = graph['nodes'].get(source) if source else None
+            if held is None or held['type'] != 'TransformNormalMap':
+                return 'an RgbToNormalMap whose colour is a normal in render space (not brought from tangent space by a TransformNormalMap)'
+            continue
+        if kind not in chain:
+            if nodes.category(kind) == 'normal':
+                return '%s, which does not depend on the UVs alone' % kind
+            continue
+        if kind == 'ImageNormalMap' and int(values.get('texture_coordinates', 0) or 0) != 0:
+            return 'an ImageNormalMap read by other than its UVs'
+    # What feeds the normal nodes (their images, colour maps) is baked as any map is.
+    for key, node in found.items():
+        if node['type'] in chain:
+            continue
+        if any(key in (found[held].get('inputs') or {}).values() for held in found if found[held]['type'] in chain):
+            why = reason(graph, key)
+            if why is not None:
+                return why
+    return None
+
+
+def normal_size(graph, identity, runtime=None):
+    """The side of a normal map's bake: an ImageNormalMap's own image size (at most FINAL_TILE_LIMIT, 8192: a normal map
+    as sharp as its image; one read as it is is not baked at all, moonlightipr_materials.plain_image_normal), else
+    RESOLUTION."""
+    sides = []
+    for node in feeding(graph, identity).values():
+        path = (node.get('parameters') or {}).get('tangent_space_normal_texture') if node['type'] == 'ImageNormalMap' else None
+        if path:
+            try:
+                sides.append(image_side(path, runtime))
+            except Exception:  # noqa: BLE001 - an image that cannot be read is baked at the usual size
+                pass
+    side = max([s for s in sides if s] or [RESOLUTION])
+    return int(min(max(side, RESOLUTION), FINAL_TILE_LIMIT))
+
+
+def bake_normal(graph, identity, runtime):
+    """The path of an EXR holding the normal map node's tangent-space normal as a normal map image (0 to 1), over one unit
+    of UV; made if it is not there yet. Refused (ValueError) where normal_reason gives a reason."""
+    why = normal_reason(graph, identity)
+    if why is not None:
+        raise ValueError(why)
+    made, packed = normal_graph(graph, identity)
+    target, render = prepared(made, packed, runtime, size=normal_size(graph, identity, runtime))
+    if render is not None:
+        render()
+    return target
+
+
 def files(graph, identity):
     """The image files the node reads, with their sizes and times, so that a changed file is baked again."""
     found = []

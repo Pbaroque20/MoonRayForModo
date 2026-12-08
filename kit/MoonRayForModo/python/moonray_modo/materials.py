@@ -143,6 +143,11 @@ def assign(shader=None, kind='advancedMaterial', name=None, color=None, smoothin
         if key:held.update(native_parameters={key:diffuse(material)},diffuse_linked=True)
     if smoothing is not None:
         held.update(smoothing=bool(smoothing),smoothing_angle=max(0.0,min(180.0,float(angle))))
+    # The values a material of this kind starts with where MoonRay's own do not suit (node_defaults.NEW_STARTS: a
+    # Refractive material clear, at roughness 0).
+    from .node_defaults import NEW_STARTS
+    if NEW_STARTS.get(shader):
+        held['native_parameters']=dict(NEW_STARTS[shader],**(held.get('native_parameters') or {}))
     properties.write(material,held)
     if color is not None:
         # Modo's own viewport shows the material by this.
@@ -150,6 +155,18 @@ def assign(shader=None, kind='advancedMaterial', name=None, color=None, smoothin
         except (LookupError,RuntimeError,AttributeError,TypeError):pass
     material.channel('diffAmt').set(1)
     material.channel('rough').set(.35)
+    tag_polygons(meshes,picked,tag)
+    # Named for what it is; the mask above it already says MoonShine. One made by name (M: Assign MoonRay Material) is
+    # dwa_material in its group, whatever its kind (the user, 2026-12-03); the group carries the name.
+    material.name='dwa_material' if name else shader
+    if name and existing is None:mask.name=tag
+    scene.select(material)
+    return material
+
+
+def tag_polygons(meshes,picked,tag):
+    """Tag the picked polygons of each mesh (chosen_polygons), or every polygon of a mesh with none picked, with a
+    material tag."""
     for mesh in meshes:
         if mesh.id in picked:
             # Each picked polygon is found again by its ID and tagged through the mesh's own accessor.
@@ -168,12 +185,61 @@ def assign(shader=None, kind='advancedMaterial', name=None, color=None, smoothin
         if missed:
             with mesh.geometry as geometry:
                 for index in missed:geometry.polygons[index].materialTag=tag
-    # Named for what it is; the mask above it already says MoonShine. One made by name (M: Assign MoonRay Material) is
-    # dwa_material in its group, whatever its kind (the user, 2026-12-03); the group carries the name.
-    material.name='dwa_material' if name else shader
-    if name and existing is None:mask.name=tag
-    scene.select(material)
-    return material
+
+
+def existing_material(scene,name):
+    """The material group of a material the scene already has by this name (its polygon tag or its group's name), and
+    the MoonRay material in it: (mask, material item or None); (None, None) where there is no such material."""
+    mask=material_mask(scene,name) if name else None
+    if mask is None:return None,None
+    try:
+        if mask.channel('ptyp').get()!='Material':return None,None
+    except (LookupError,RuntimeError,AttributeError):
+        return None,None
+    material=None
+    for child in mask.children():
+        if properties.is_material(child):material=child;break
+        if material is None and child.type=='advancedMaterial':material=child
+    return mask,material
+
+
+def existing_look(scene,name):
+    """What the Assign MoonShine Material dialog shows of an existing material: its kind of MoonRay material (None for a
+    plain Modo material) and its main colour, linear; None where the scene has no material of that name."""
+    mask,material=existing_material(scene,name)
+    if mask is None:return None
+    shader,colour=None,None
+    if material is not None:
+        values=properties.read(material) if properties.is_material(material) else {}
+        shader=values.get('native_shader') if values.get('moonshine_override',True) else None
+        from .material_editor import colour_attribute
+        key=colour_attribute(shader) if shader else None
+        found=(values.get('native_parameters') or {}).get(key) if key else None
+        if isinstance(found,(list,tuple)) and len(found)>=3:
+            colour=[float(v) for v in found[:3]]
+        else:
+            # Its colour as Modo shows it in the viewport (a plain Modo material, or one whose colour is a texture).
+            try:colour=[float(v) for v in material.channel('diffCol').get()][:3]
+            except (LookupError,RuntimeError,AttributeError,TypeError):colour=None
+    return {'shader':shader,'color':colour}
+
+
+def assign_existing(name):
+    """Put a material the scene already has on the selected polygons (in polygon mode), or on every polygon of the
+    selected meshes: their polygons take its tag. Nothing is made and the material is not changed."""
+    scene=modo.Scene()
+    mask,_=existing_material(scene,name)
+    if mask is None:
+        raise ValueError('There is no material named "%s".'%name)
+    tag=mask.channel('ptag').get() or name
+    meshes=properties.selected_meshes()
+    if not meshes:
+        raise ValueError('Select one or more meshes first.')
+    picked=chosen_polygons(meshes)
+    if picked:
+        meshes=[mesh for mesh in meshes if mesh.id in picked]
+    tag_polygons(meshes,picked,tag)
+    return mask
 
 
 def import_materialx(path):

@@ -66,11 +66,39 @@ class Displacement(unittest.TestCase):
         self.assertEqual([slot for slot, _, _ in leaves], [0, 1])
         self.assertEqual(steps, [(OP_NORMAL, 0.0, 1.0, 0), (OP_NORMAL, .5, 1.0, 1), (OP_COMBINE, .5, 2.0, 1)])
 
-    def test_switch_takes_its_choice_cycling_through_sixteen(self):
+    def test_switch_takes_its_choice_cycling_through_sixty_four(self):
+        # MoonRay's SwitchDisplacement has 64 inputs (MAX_DISP) and takes choice % 64.
         made = graph('pick', {'a': normal(height_multiplier=1.0), 'b': normal(height_multiplier=2.0),
                               'pick': {'type': 'SwitchDisplacement', 'inputs': {'displacement0': 'a', 'displacement1': 'b'},
-                                       'parameters': {'choice': 17}}})
+                                       'parameters': {'choice': 65}}})
         self.assertEqual(program(made)[1], [(OP_NORMAL, 0.0, 2.0, 0)])
+        made['node_graph']['nodes']['pick']['parameters']['choice'] = 17
+        self.assertEqual(program(made)[1], [(OP_NOTHING, 0.0, 0.0, 0)])
+
+    def test_a_mapped_height_multiplier_multiplies_the_height(self):
+        # MoonRay's evalFloat: the multiplier's value times the map. Laid on as a multiply layer over the height.
+        made = graph('lift', {'lift': {'type': 'NormalDisplacement', 'inputs': {'height': 'heights', 'height_multiplier': 'mult'},
+                                       'parameters': {'height_multiplier': .3}},
+                              'mult': {'type': 'image', 'inputs': {}, 'parameters': {'file': 'mult.png'}}})
+        named = []
+        leaves, steps = materials.displacement_tree(made, named.append)
+        self.assertEqual(steps, [(OP_NORMAL, 0.0, .3, 0)])
+        layers = leaves[0][2]
+        self.assertEqual([layer.get('blend', 'normal') for layer in layers], ['normal', 'multiply'])
+        self.assertTrue(layers[1]['path'].endswith('mult.png'))
+        self.assertEqual({layer['effect'] for layer in layers}, {'_disp0'})
+        self.assertFalse([n for n in named if 'multiplier' in n])
+
+    def test_a_mapped_combine_scale_multiplies_the_leaves_beneath_it(self):
+        made = graph('both', {'one': normal(), 'two': normal(),
+                              'both': {'type': 'CombineDisplacement', 'inputs': {'input_1': 'one', 'input_2': 'two', 'scale_2': 'mult'},
+                                       'parameters': {'scale_2': 2.0}},
+                              'mult': {'type': 'image', 'inputs': {}, 'parameters': {'file': 'mult.png'}}})
+        leaves, steps = materials.displacement_tree(made, lambda what: None)
+        self.assertEqual(steps[-1], (OP_COMBINE, 1.0, 2.0, 0))
+        self.assertEqual([layer.get('blend', 'normal') for layer in leaves[0][2]], ['normal'])
+        self.assertEqual([layer.get('blend', 'normal') for layer in leaves[1][2]], ['normal', 'multiply'])
+        self.assertEqual(leaves[1][2][1]['effect'], '_disp1')
 
     def test_a_missing_input_is_no_displacement(self):
         made = graph('both', {'one': normal(), 'both': {'type': 'CombineDisplacement', 'inputs': {'input_1': 'one'}, 'parameters': {}}})

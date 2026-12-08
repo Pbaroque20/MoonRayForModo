@@ -3288,7 +3288,9 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   int bsdfSamples=get<rdl::Int>(sv,"bsdf_samples"),lightSamples=get<rdl::Int>(sv,"light_samples"),clampDepth=get<rdl::Int>(sv,"sample_clamping_depth");
   float rr=get<rdl::Float>(sv,"russian_roulette_threshold"),clamp=get<rdl::Float>(sv,"sample_clamping_value");
   // MoonRay's bsdf_samples and light_samples are square roots: a lobe takes bsdf_samples squared samples at the first hit.
-  need(bsdfSamples>=1&&bsdfSamples<=8&&lightSamples>=1&&lightSamples<=8,"Sample splitting budget (1..8)");
+  // Up to 16, as the Render Settings give them (8 handed a scene to MoonRay XPU; the user, 2026-12-07): past 8 x 8 a
+  // light's samples draw from a fresh branch every 64 (async_integrator.h), each within its bounce's dimensions.
+  need(bsdfSamples>=1&&bsdfSamples<=16&&lightSamples>=1&&lightSamples<=16,"Sample splitting budget (1..16)");
   need(depth>=0&&depth<=16&&diffuse>=0&&diffuse<=16&&clampDepth>=0&&clampDepth<=16,"Bounce budget");
   need(std::isfinite(rr)&&rr>=0&&rr<=1&&std::isfinite(clamp)&&clamp>=0,"Invalid roulette/clamping");
   {const int mode=get<rdl::Int>(sv,"light_sampling_mode");const float quality=get<rdl::Float>(sv,"light_sampling_quality");
@@ -3659,7 +3661,9 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
  // MoonRay's GeometryManager renders the geometry of the scene's geometry sets (collectPrimitives), shaded by the layer:
  // a mesh of the layer in no set is not rendered.
  if(paths)for(auto it=allGeometry.begin();it!=allGeometry.end();)it=setGeometry.count(*it)?std::next(it):allGeometry.erase(it);
- need(!allGeometry.empty()&&(paths||allGeometry==setGeometry),"Geometry sets must contain exactly the rendered meshes");
+ // A scene with no geometry (an empty Modo scene, or one whose only shapes are mesh lights') renders its environment
+ // and lights, as MoonRay renders it; it was handed to MoonRay XPU (a tester's report, 2026-12-07).
+ need(paths?true:(!allGeometry.empty()&&allGeometry==setGeometry),"Geometry sets must contain exactly the rendered meshes");
  prepLaps().lap("objects (lights, volumes, sets)");
  // Each mesh's LightFilterSet (none: every filter its lights name), for the light filter tables below.
  std::vector<const rdl::LightFilterSet*> meshFilterSets;

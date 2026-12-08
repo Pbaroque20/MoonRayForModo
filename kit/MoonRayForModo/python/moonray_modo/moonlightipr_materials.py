@@ -35,9 +35,11 @@ CHANNELS = {'diffCol': 0, 'diffAmt': 1, 'rough': 2, 'metallic': 3, 'lumiCol': 4,
             '_backCol': 28,
             # A displaced surface's slope along texture u and v (an Ocean node's tile, displacement_tree): the shading
             # normal takes the waves finer than the mesh's vertices are apart.
-            '_slope': 29}
+            '_slope': 29,
+            # The clear coat's own normal map (MoonRay's independent_clearcoat_normal; graph_layers' coat rows).
+            'normalCoat': 30}
 # Channels a material row does not set: the maps, the mask, and values only gradients read.
-UNSET_BY_ROWS = ('normal', 'bump', 'groupMask', 'driverA', 'driverB', 'driverC', 'driverD', 'displace', '_disp0', '_disp1', '_disp2', '_disp3',
+UNSET_BY_ROWS = ('normal', 'normalCoat', 'bump', 'groupMask', 'driverA', 'driverB', 'driverC', 'driverD', 'displace', '_disp0', '_disp1', '_disp2', '_disp3',
                  'stencil', '_backCol', '_slope')
 # Channels whose constant rows can be worked out here instead of on the GPU, with the range the
 # material record keeps a single number in (None for colours, which it keeps whole).
@@ -67,6 +69,13 @@ MATERIAL_GLITTER = 1 << 20
 # MoonRay's DwaTwoSidedMaterial (moonlightipr_layered.two_sided): the back of a face takes another of the scene's
 # materials, whose index follows the record (form 'h').
 MATERIAL_TWO_SIDED = 1 << 21
+# A metal's edge colour (MoonRay's metallic_edge_color, the edge of its Gulbrandsen conductor Fresnel; the GPU ranks,
+# 2026-12-07): its three numbers follow the record. Without it a metal's edge is white, MoonRay's default.
+MATERIAL_EDGE_COLOR = 1 << 22
+# Its normal channel a direction in render space, as MoonRay's RgbToNormalMap fed a colour takes it (form 'i').
+MATERIAL_WORLD_NORMAL = 1 << 23
+# The clear coat reflects about its own normal map (the normalCoat channel), not a share of the surface's (form 'i').
+MATERIAL_COAT_NORMAL = 1 << 24
 TOON_STEPS = 256
 
 
@@ -351,6 +360,18 @@ def displacement_tree(material, note, runtime=None, with_layers=True):
             return None
         leaves, program = [], []
 
+        def scaled(identity, key, slot):
+            """A map wired to a displacement node's number input (a height multiplier, a Combine scale), as one layer
+            multiplying the leaf's slot: MoonRay multiplies the input's value by the map."""
+            if not with_layers:
+                return []
+            found = graph_layers(row, note, runtime, displacement=identity, wanted=key, as_effect='_disp%d' % slot)
+            if len(found) != 1:
+                if found:
+                    note('a %s made of several maps, at its own value' % key.replace('_', ' '))
+                return []
+            return [dict(found[0], blend='multiply', opacity=1.0)]
+
         def visit(identity, depth):
             node = graph['nodes'].get(identity) if identity else None
             if node is None or depth > 32:
@@ -358,17 +379,21 @@ def displacement_tree(material, note, runtime=None, with_layers=True):
                 return
             kind, values, inputs = node.get('type'), node.get('parameters') or {}, node.get('inputs') or {}
             if kind == 'SwitchDisplacement':
-                # MoonRay's choice, cycled through its sixteen inputs; one a map makes is taken at its own value.
+                # MoonRay's choice, cycled through its 64 inputs (MAX_DISP); one a map makes is taken at its own value.
                 if 'choice' in inputs:
                     note('a displacement switch whose choice a map makes, at its own value')
-                choice = int(_number(values, 'choice', 0)) % 16
+                choice = int(_number(values, 'choice', 0)) % 64
                 visit(inputs.get('displacement%d' % choice), depth + 1)
                 return
             if kind == 'CombineDisplacement':
-                if 'scale_1' in inputs or 'scale_2' in inputs:
-                    note('displacement scales a map makes, at their own values')
-                visit(inputs.get('input_1'), depth + 1)
-                visit(inputs.get('input_2'), depth + 1)
+                # A map on a scale multiplies it (MoonRay's evalFloat: the value times the map), laid on every leaf
+                # beneath that input as a multiply layer. They were taken at their own values (the wiring audit, 2026-12-07).
+                for side in ('1', '2'):
+                    first = len(leaves)
+                    visit(inputs.get('input_' + side), depth + 1)
+                    if 'scale_' + side in inputs:
+                        for slot, _, held in leaves[first:]:
+                            held += scaled(identity, 'scale_' + side, slot)
                 program.append((OP_COMBINE, _number(values, 'scale_1', 1.0), _number(values, 'scale_2', 1.0),
                                 max(0, min(2, int(_number(values, 'operation', 0))))))
                 return
@@ -384,8 +409,6 @@ def displacement_tree(material, note, runtime=None, with_layers=True):
             wanted = 'height' if kind == 'NormalDisplacement' else 'vector'
             wired = wanted in inputs
             if kind == 'NormalDisplacement':
-                if 'height_multiplier' in inputs:
-                    note('a displacement height multiplier a map makes, at its own value')
                 own = [0.0 if wired else _number(values, 'height', 1.0)] * 3
                 program.append((OP_NORMAL, _number(values, 'zero_value', 0.0), _number(values, 'height_multiplier', 1.0), slot))
             else:
@@ -395,6 +418,9 @@ def displacement_tree(material, note, runtime=None, with_layers=True):
                 program.append((OP_VECTOR, _number(values, 'factor', 1.0), 0.0, slot | space | style))
             layers = graph_layers(row, note, runtime, displacement=identity, wanted=wanted, as_effect='_disp%d' % slot) \
                 if wired and with_layers else []
+            if kind == 'NormalDisplacement' and 'height_multiplier' in inputs:
+                # A map on the height multiplier multiplies the height by it, as MoonRay's evalFloat does.
+                layers += scaled(identity, 'height_multiplier', slot)
             # An Ocean node's tiles (nodes.expand_ocean): the one, or its cascades joined by adds, each with its slope.
             sloped = []
 
@@ -540,6 +566,7 @@ def native_surface(shader, parameters, note):
     albedo = get('albedo', white) if get('show_diffuse', True) and not glass else black
     # The uber-shader has one colour for the diffuse lobe and the metal's reflection.
     color = [a + (m - a) * metallic for a, m in zip(albedo, get('metallic_color', white))]
+    edge = [min(1.0, max(0.0, float(v))) for v in get('metallic_edge_color', white)][:3] if metallic > 0 else list(white)
     roughness = float(get('roughness', .5))
     transmission = (1.0 if glass else float(get('transmission', 0.0))) if get('show_transmission', True) and shader in (
         'DwaBaseMaterial', 'DwaRefractiveMaterial') else 0.0
@@ -570,7 +597,7 @@ def native_surface(shader, parameters, note):
     kept = [1.0 - v for v in passed] if int(get('diffuse_transmission_blending_behavior', 1)) == 0 else [1.0 - max(passed)] * 3
     return {
         '_toon': toon, '_iridescence': shimmer, '_glitter': flakes,
-        '_back': passed, '_front_keep': kept,
+        '_back': passed, '_front_keep': kept, '_metallic_edge': edge,
         'shader': 'DwaBaseMaterial', 'standard_material': False, 'color': color, 'raw_color': color, 'diffuse_amount': 1.0,
         'roughness': roughness, 'metallic': metallic, 'ior': ior,
         'specular_amount': float(get('specular', 1.0)) if get('show_specular', True) and not velvet else 0.0,
@@ -656,18 +683,66 @@ GRAPH_INPUTS = {'albedo': 'diffCol', 'hair_color': 'diffCol', 'roughness': 'roug
                 'input_normal': 'normal', 'presence': 'dissolve',
                 # Its amount is the map's brightness (wired_layers), as MoonRay multiplies the two.
                 'diffuse_transmission_color': '_backCol',
+                # A map on its amount multiplies it (MoonRay's evalFloat: the amount times the map), laid on after the
+                # colour's layers (graph_layers' amounts). Left out up to the wiring audit, 2026-12-07.
+                'diffuse_transmission': '_backCol',
                 # Rough glass's own roughness, and USD Preview Surface's names for the same channels.
                 'independent_transmission_roughness': 'tranRough',
-                'diffuseColor': 'diffCol', 'emissiveColor': 'lumiCol', 'opacity': 'dissolve', 'clearcoatRoughness': 'coatRough'}
-GRAPH_SWITCHES = {'emission': 'show_emission', 'clearcoat': 'show_clearcoat', 'clearcoat_roughness': 'show_clearcoat',
+                'diffuseColor': 'diffCol', 'emissiveColor': 'lumiCol', 'opacity': 'dissolve', 'clearcoatRoughness': 'coatRough',
+                # USD Preview Surface's normal: a tangent-space direction, its image decoded by its UsdUVTexture's scale 2
+                # and bias -1 (graph_image, decoded). MoonRay reads no occlusion or displacement of it.
+                'normal': 'normal',
+                # DwaBase's clear coat's own normal, read as the surface's normal is and laid on the coat's channel
+                # (graph_layers' coat rows), its Use Independent Clearcoat Normal on.
+                'independent_clearcoat_normal': 'normal'}
+GRAPH_SWITCHES = {'independent_clearcoat_normal': 'use_independent_clearcoat_normal', 'emission': 'show_emission', 'clearcoat': 'show_clearcoat', 'clearcoat_roughness': 'show_clearcoat',
                   'independent_transmission_roughness': 'use_independent_transmission_roughness'}
 GRAPH_WRAP = {'periodic': 'repeat', 'repeat': 'repeat', 'clamp': 'edge', 'mirror': 'mirror', 'black': 'reset'}
 
 
-def graph_image(node, graph=None):
-    """An image node of a material graph as a texture layer, or a word for why it cannot be one."""
+# UsdUVTexture's wrap modes (black, clamp, repeat, mirror, useMetadata) as a layer's.
+USD_WRAP = {0: 'reset', 1: 'edge', 2: 'repeat', 3: 'mirror', 4: 'repeat'}
+
+
+def usd_texture(node, graph, decoded=False):
+    """A UsdUVTexture read by the surface's own UVs (its st from a primvar reader of st or uv) as an image layer: as it
+    is (scale 1, bias 0), or, decoded, a normal map's image (scale 2, bias -1, the tangent-space direction MoonRay's
+    UsdPreviewSurface takes). A word for why not otherwise: it is then baked, as before. Up to the wiring audit
+    (2026-12-07) every UsdUVTexture was baked, at 512 pixels, and a normal wired to USD Preview Surface was left out."""
+    values = node.get('parameters') or {}
+    path = str(values.get('file', '') or '').strip('"')
+    if not path:
+        return 'a USD texture with no file chosen'
+    st = ((graph or {}).get('nodes') or {}).get((node.get('inputs') or {}).get('st'))
+    if not st or st.get('type') != 'UsdPrimvarReader_float2' or str((st.get('parameters') or {}).get('varname', '')).strip('"') not in ('st', 'uv'):
+        return 'a USD texture whose st is worked out by nodes'
+    if int(_number(values, 'output_mode', 0)) != 0:
+        return 'a USD texture read one channel at a time'
+
+    def triple(key, default):
+        held = values.get(key, default)
+        return [float(v) for v in held[:3]] if isinstance(held, (list, tuple)) and len(held) >= 3 else _vector(held) if held else default
+    scale, bias = triple('scale', [1.0] * 3), triple('bias', [0.0] * 3)
+    want = ([2.0] * 3, [-1.0] * 3) if decoded else ([1.0] * 3, [0.0] * 3)
+    if any(abs(a - b) > 1e-6 for a, b in zip(scale + bias, want[0] + want[1])):
+        return 'a USD texture scaled or biased'
+    layer = {'kind': 'imageMap', 'path': path, 'tile_u': USD_WRAP.get(int(_number(values, 'wrapS', 4)), 'repeat'),
+             'tile_v': USD_WRAP.get(int(_number(values, 'wrapT', 4)), 'repeat')}
+    space = int(_number(values, 'sourceColorSpace', 3))
+    if decoded or space == 0:
+        layer.update(srgb=False, color_space='linear')
+    elif space == 1:
+        layer['srgb'] = True
+    return layer
+
+
+def graph_image(node, graph=None, decoded=False):
+    """An image node of a material graph as a texture layer, or a word for why it cannot be one. decoded: it feeds a
+    normal as a direction (a USD Preview Surface's), so a UsdUVTexture must decode its image (usd_texture)."""
     from . import nodes
     values = node.get('parameters', {})
+    if node.get('type') == 'UsdUVTexture':
+        return usd_texture(node, graph, decoded)
     if node['type'] == 'image' and values.get('sequence'):
         # An image sequence: the frame's file (a scene read for a render has named it already).
         from .shader_tree_clips import framed_parameters
@@ -686,13 +761,12 @@ def graph_image(node, graph=None):
         elif graph is not None and graph['nodes'].get(node['inputs']['texcoord'], {}).get('type') == 'modo_projection':
             # A Modo Projection: its coordinates are on the meshes as a Shader Tree layer's (nodes.projection_descriptor).
             layer['coordinate_key'] = nodes.projection_descriptor(graph['nodes'][node['inputs']['texcoord']])['coordinate_key']
-        elif graph is not None and graph['nodes'].get(node['inputs']['texcoord'], {}).get('type') == 'ProjectPlanarMap':
-            # MoonRay's planar projection: on the meshes as the kit's planar projection about its projector
-            # (nodes.project_descriptor); one placed by a projector item is not followed.
-            placed = nodes.project_descriptor(graph['nodes'][node['inputs']['texcoord']])
-            if placed is None:
-                return 'a planar projection placed by a projector item'
-            layer['coordinate_key'] = placed['coordinate_key']
+        elif graph is not None and graph['nodes'].get(node['inputs']['texcoord'], {}).get('type') in nodes.PROJECT_KINDS:
+            # MoonRay's planar, cylindrical or spherical projection: on the meshes as the kit's projection about its
+            # projector (nodes.project_descriptor); one placed by a projector item is not followed.
+            found = projected(graph['nodes'][node['inputs']['texcoord']], layer)
+            if found:
+                return found
         else:
             # UVs that other nodes move, turn or scale are on the meshes too; anything else they do is not followed.
             placed = nodes.wired_descriptor(graph, node) if graph is not None else None
@@ -715,8 +789,78 @@ def graph_image(node, graph=None):
         # 0 reads the file as it is, 1 as sRGB; 2 lets the kind of file decide.
         if values.get('gamma', 2) in (0, 1):
             layer['srgb'] = bool(values.get('gamma'))
+        if int(_number(values, 'texture_coordinates', 0)) == 2:
+            # Its coordinates from what is wired to input_texture_coordinates: a projection node's, as the kit's
+            # projection; anything else is not followed (it was read by the surface's UVs).
+            source = (graph or {}).get('nodes', {}).get((node.get('inputs') or {}).get('input_texture_coordinates'))
+            if source is None or source.get('type') not in nodes.PROJECT_KINDS:
+                return 'an ImageMap whose texture coordinates are worked out by nodes'
+            found = projected(source, layer)
+            if found:
+                return found
         return layer
     return '%s nodes' % node['type']
+
+
+def projected(source, layer):
+    """Lay layer on by a MoonRay projection node's coordinates (nodes.project_descriptor), black outside the projection
+    where the node says so; a word for why it cannot be, else None."""
+    from . import nodes
+    placed = nodes.project_descriptor(source)
+    if placed is None:
+        return 'a %s projection placed by a projector item' % nodes.PROJECT_KINDS[source['type']]
+    layer['coordinate_key'] = placed['coordinate_key']
+    # black_outside_projection (the planar's off, the cylinder's on by default): MoonRay's sentinel coordinates leave
+    # the image black there. Only the cylinder's height can fall outside it; its turn is whole.
+    values = source.get('parameters') or {}
+    kind = source['type']
+    if kind != 'ProjectSphericalMap' and values.get('black_outside_projection', kind == 'ProjectCylindricalMap') not in (False, 'false', 0):
+        layer['tile_v'] = 'reset'
+        if kind == 'ProjectPlanarMap':
+            layer['tile_u'] = 'reset'
+    return None
+
+
+# UsdPrimvarReader varnames MoonRay reads from the surface itself, not a map of the mesh's.
+PRIMVAR_SPECIAL = ('P', 'N', 'Ng', 'dpds', 'dpdt', 'dnds', 'dndt', 'surface_P', 'surface_N', 'velocity', 'st', 'uv')
+PRIMVAR_SINGLE = ('UsdPrimvarReader_float', 'UsdPrimvarReader_int')
+PRIMVAR_TRIPLE = ('UsdPrimvarReader_float3', 'UsdPrimvarReader_normal', 'UsdPrimvarReader_point', 'UsdPrimvarReader_vector')
+
+
+def attribute_layer(node):
+    """A UsdPrimvarReader or an AttributeMap reading a primitive attribute, as the mesh's vertex map of that name, the
+    way a Modo Weight Map Texture (one number) or an RGB Vertex Map (three, colour_map_rows) is drawn; None for anything
+    else. AttributeMap's Color multiplies it. Each was left out up to the wiring audit, 2026-12-07; a value past 0 to 1
+    is held at its end here."""
+    kind, values = node.get('type', ''), node.get('parameters') or {}
+    tint = [1.0, 1.0, 1.0]
+    if kind == 'CurvatureMap':
+        # Worked out at each vertex of the mesh (curvature), drawn as a vertex map of its own.
+        from . import curvature
+        held = curvature.name(values)
+        if curvature.parse(held)[3] == 3:
+            return {'kind': 'gradient', 'gradient': {'input': '@vmapcolor', 'vmap': held, 'label': 'Curvature'}}
+        return {'kind': 'gradient', 'gradient': {'input': '@vmap', 'vmap': held, 'label': 'Curvature', 'positions': [0.0, 1.0],
+                                                 'colors': [[0.0] * 3, [1.0] * 3]}}
+    if kind in PRIMVAR_SINGLE + PRIMVAR_TRIPLE:
+        name, single = str(values.get('varname', '') or ''), kind in PRIMVAR_SINGLE
+    elif kind == 'AttributeMap' and int(_number(values, 'map_type', 0)) == 0:
+        name = str(values.get('primitive_attribute_name', 'Cd') or '')
+        held = int(_number(values, 'primitive_attribute_type', 3))
+        if held not in (0, 2, 3, 4):
+            return None
+        single = held in (0, 4)
+        colour = values.get('color', [1.0, 1.0, 1.0])
+        tint = _vector(colour) if not isinstance(colour, (list, tuple)) else [float(v) for v in colour[:3]]
+    else:
+        return None
+    name = name.strip('"')
+    if not name or name in PRIMVAR_SPECIAL:
+        return None
+    if single:
+        return {'kind': 'gradient', 'gradient': {'input': '@vmap', 'vmap': name, 'label': name, 'positions': [0.0, 1.0],
+                                                 'colors': [[0.0] * 3, tint]}}
+    return {'kind': 'gradient', 'gradient': {'input': '@vmapcolor', 'vmap': name, 'label': name, 'tint': tint}}
 
 
 def solid_layer(node):
@@ -1199,7 +1343,8 @@ def graph_averages(source, note, runtime=None, skip=()):
     for key, identity in (root.get('inputs') or {}).items():
         attribute = spec.get(key) or {}
         kind = attribute.get('type')
-        if key in GRAPH_INPUTS or key in skip or key == 'metallic_color' or kind not in ('Float', 'Rgb', 'Vec3f', 'Int'):
+        # The normal dial is drawn with the normal map's layers, a map wired to it as their mask (normal_dial).
+        if key in GRAPH_INPUTS or key in skip or key in ('metallic_color', 'input_normal_dial') or kind not in ('Float', 'Rgb', 'Vec3f', 'Int'):
             continue
         node = graph['nodes'].get(identity)
         if node is None:
@@ -1239,14 +1384,27 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
     layers = []
     # A metal colour's layers, with how much the surface is metal: laid on after the rest (metallic_tint).
     tints = []
+    # Where the layers of the material's normal input begin and end in layers, for its normal dial (normal_dial, after).
+    normal_span = [None, None]
+    # A diffuse transmission amount's map, multiplying the back colour: laid on after the colour's own layers.
+    amounts = []
+    # The clear coat's own normal map, read as the surface's normal is, then laid on the coat's channel (after).
+    coat_rows = []
     for key, identity in root.get('inputs', {}).items():
+        if key == 'independent_clearcoat_normal' and identity == (root.get('inputs') or {}).get('input_normal'):
+            continue    # the surface's own map: the coat takes it by its dial (graph_coat_bump)
+        if normal_span[0] is not None and normal_span[1] is None:
+            normal_span[1] = len(layers)
+        if key == 'input_normal':
+            normal_span[0] = len(layers)
         node = graph['nodes'].get(identity)
-        # A Switch Normal Map: the input it chooses, as MoonRay takes it (a choice a map makes: at its own value).
+        # A Switch Normal Map: the input it chooses, as MoonRay takes it. One whose choice a map makes is baked whole, as
+        # MoonRay draws it (graph_bake.bake_normal, below); it was taken at its own value up to the wiring audit, 2026-12-07.
         hops = 0
         while node is not None and node.get('type') == 'SwitchNormalMap' and hops < 16:
             if 'choice' in (node.get('inputs') or {}):
-                note('a normal map switch whose choice a map makes, at its own value')
-            choice = int((node.get('parameters') or {}).get('choice', 0))
+                break
+            choice = max(0, int(float((node.get('parameters') or {}).get('choice', 0)))) % 64
             identity = (node.get('inputs') or {}).get('input%d' % choice)
             node = graph['nodes'].get(identity) if identity else None
             hops += 1
@@ -1290,6 +1448,13 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
         if metal is not None:
             out = []
             tints.append((out, metal))
+        if key == 'diffuse_transmission':
+            out = amounts
+        if key == 'independent_clearcoat_normal':
+            out = coat_rows
+            if node.get('type') == 'bump':
+                note("a Bump node wired to the clear coat's own normal")
+                continue
         amplitude = None
         if effect == 'normal' and node['type'] == 'bump' and 'normal' in node.get('inputs', {}):
             # A normal map beneath the bump (Modo Texture Normal layers, shader_tree_transfer): its layers too.
@@ -1331,11 +1496,14 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
                                                         'color2': list(values.get('fill_color', [1.0, 1.0, 1.0])),
                                                         'alpha1': 1.0, 'alpha2': 1.0, 'width': 0.75 * max(0.0, width), 'soft': 0.0}}
         else:
-            layer = graph_image(node, graph)
+            layer = attribute_layer(node) or graph_image(node, graph, decoded=key == 'normal' and root.get('type') == 'UsdPreviewSurface')
         if isinstance(layer, str):
             # Arithmetic between images is shown as layers, at the images' own sharpness.
             stack = graph_expression(graph, identity if effect != 'normal' else root.get('inputs', {}).get(key) and next(
                 (k for k, v in graph['nodes'].items() if v is node), identity), effect)
+            if stack and key == 'diffuse_transmission':
+                # Layers of arithmetic would set the colour, not multiply it: baked to one picture instead (below).
+                stack = None
             if stack:
                 if effect == 'dissolve':
                     stack[-1]['invert'] = True
@@ -1346,6 +1514,52 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
                 continue
             # Not an image: have MoonRay make one of it.
             from . import graph_bake
+            fed = (node.get('inputs') or {}).get('input') if node.get('type') == 'RgbToNormalMap' else None
+            if effect == 'normal' and node.get('type') == 'RgbToNormalMap' and (graph['nodes'].get(fed) or {}).get('type') != 'TransformNormalMap':
+                # MoonRay's RgbToNormalMap fed a colour: the colour as it is, a direction in render space, which MoonRay
+                # normalizes into the shading normal. Drawn as the material's normal channel holding that direction
+                # (world_normal: MATERIAL_WORLD_NORMAL, scene form 'i'); before it, left out (GPU rank 5, 2026-12-07).
+                if fed is None:
+                    colour = (node.get('parameters') or {}).get('input', [1.0, 1.0, 1.0])
+                    colour = _vector(colour) if not isinstance(colour, (list, tuple)) else [float(v) for v in colour[:3]]
+                    out.append({'kind': 'constant', 'value': colour, 'effect': effect, 'blend': 'normal', 'opacity': 1.0,
+                                'identity': identity, 'world_normal': True})
+                    continue
+                picture = graph_image(graph['nodes'][fed], graph) if fed in graph['nodes'] else 'nothing'
+                if isinstance(picture, str):
+                    note('%s fed to an RgbToNormalMap' % picture)
+                    continue
+                out.append(dict(picture, srgb=False, color_space='linear', effect=effect, blend='normal', opacity=1.0, identity=identity,
+                                world_normal=True))
+                continue
+            if effect == 'normal' and normal_source is None and node.get('type') != 'normalmap' and nodes.category(node.get('type', '')) == 'normal':
+                # One of MoonRay's normal map nodes (RgbToNormalMap through TransformNormalMap, CombineNormalMap,
+                # ImageNormalMap, RandomNormalMap): baked by MoonRay as the tangent-space normal map image it comes to
+                # (graph_bake.bake_normal), and read as one. They were left out, said (the user, 2026-12-07).
+                plain = plain_image_normal(node)
+                if plain is not None:
+                    # An ImageNormalMap read as it is (0 to 1, by the surface's UVs, not moved): its image itself, at
+                    # its own size (realtime fits it as any texture; a Render takes it whole), not a bake of it.
+                    if not Path(plain['path']).is_file():
+                        note('the normal map image %s is not found' % plain['path'])
+                        continue
+                    out.append(dict(plain, effect=effect, blend='normal', opacity=1.0, identity=identity))
+                    continue
+                why = graph_bake.normal_reason(graph, identity)
+                if why is None and not runtime:
+                    why = '%s nodes' % node['type']
+                if why is not None:
+                    note('%s wired to %s' % (why, key.replace('_', ' ')))
+                    continue
+                try:
+                    baked = graph_bake.bake_normal(graph, identity, runtime)
+                except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+                    note('a normal map that could not be baked (%s)' % exc)
+                    continue
+                layer = {'kind': 'imageMap', 'path': str(baked), 'srgb': False, 'color_space': 'linear', 'tile_u': 'repeat',
+                         'tile_v': 'repeat', 'effect': effect, 'blend': 'normal', 'opacity': 1.0, 'identity': identity}
+                out.append(layer)
+                continue
             target = graph['nodes'].get(identity) if effect != 'normal' else node
             if effect == 'normal' and normal_source and graph_bake.reason(graph, normal_source) is None:
                 # What a Normal Map node reads, not an image (a checker, a ramp): baked, as MoonRay draws it, and read as
@@ -1384,8 +1598,8 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
                 layer['tile_u'] = layer['tile_v'] = 'edge' if held else 'repeat'
             if region is not None:
                 layer.update(object_projection=graph_bake.solid_frame(region)[3], tile_u='edge', tile_v='edge')
-        layer.update(effect=effect, blend='normal', opacity=1.0, identity=identity)
-        if effect == '_backCol':
+        layer.update(effect=effect, blend='multiply' if key == 'diffuse_transmission' else 'normal', opacity=1.0, identity=identity)
+        if effect == '_backCol' and key != 'diffuse_transmission':
             # The diffuse transmission amount times the colour, as MoonRay takes them (the material's own back).
             amount = (root.get('parameters') or {}).get('diffuse_transmission', switches.get('diffuse_transmission', 1.0))
             try:
@@ -1397,18 +1611,175 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
             layer['invert'] = True
         if amplitude is not None:
             layer['bump_amplitude'] = amplitude
-        if effect in ('normal', 'bump') and key == 'input_normal':
-            # The material's normal dial: how far the mapped normal bends the surface, 0 none, 1 all of it, as the
-            # layer's opacity (MoonRay blends the shading normal towards the map's by the dial).
-            dial = (root.get('parameters') or {}).get('input_normal_dial', switches.get('input_normal_dial', 1.0))
-            try:
-                layer['opacity'] = min(1.0, max(0.0, float(dial)))
-            except (TypeError, ValueError):
-                pass
         out.append(layer)
+    if normal_span[0] is not None:
+        start, end = normal_span[0], normal_span[1] if normal_span[1] is not None else len(layers)
+        layers[start:end] = normal_dial(graph, root, switches, layers[start:end], runtime, note)
     for out, metal in tints:
         layers += metallic_tint(graph, root, switches, out, metal, note)
-    return layers
+    if coat_rows:
+        # The clear coat's own normal (GPU, 2026-12-07; before, the coat was drawn smooth): on its channel, as far as its
+        # Clearcoat Normal Dial says, a number or a map (normal_dial, as the surface's own normal dial).
+        coat = []
+        for row in coat_rows:
+            if row.get('world_normal'):
+                note("an RgbToNormalMap fed a colour wired to the clear coat's own normal")
+                continue
+            coat.append(dict(row, effect='normalCoat'))
+        layers += normal_dial(graph, root, switches, coat, runtime, note, key='clearcoat_normal_dial', effects=('normalCoat',))
+    return layers + amounts
+
+
+# MoonRay's luminance (shading's computeLuminance), which its saturation keeps.
+LUMINANCE = (0.212671, 0.715160, 0.072169)
+
+
+def picture_ops(corrections):
+    """oiiotool steps that apply MoonRay's colour correction of a light's picture (pbr ImageColorCorrect: saturation,
+    Nuke's contrast about 18%, gamma, gain and offset, temperature as TMI, then nothing below 0), from {gamma, contrast,
+    saturation, gain, offset, temperature}; [] where every one is at its default. A value below 0 before a power is taken
+    as 0 there (MoonRay scales it linearly instead), which the clamp at the end mostly hides."""
+    def triple(key, default):
+        value = (corrections or {}).get(key, default)
+        try:
+            value = [float(v) for v in value][:3] if isinstance(value, (list, tuple)) else [float(value)] * 3
+        except (TypeError, ValueError):
+            return list(default)
+        return value if len(value) == 3 and all(math.isfinite(v) for v in value) else list(default)
+    ones, zeros = [1.0, 1.0, 1.0], [0.0, 0.0, 0.0]
+    gamma, contrast, saturation = triple('gamma', ones), triple('contrast', ones), triple('saturation', ones)
+    gain, offset, temperature = triple('gain', ones), triple('offset', zeros), triple('temperature', zeros)
+    text = lambda values: ','.join('%.9g' % v for v in values)
+    ops = []
+    if saturation != ones:
+        # out_c = y + (in_c - y) * s_c, y the luminance: one colour matrix (rows by output channel, as --ccmatrix takes
+        # them transposed: column-major).
+        rows = [[(1.0 - s) * w + (s if i == j else 0.0) for j, w in enumerate(LUMINANCE)] for i, s in enumerate(saturation)]
+        ops += ['--ccmatrix', text([rows[j][i] for i in range(3) for j in range(3)])]
+    if contrast != ones:
+        # Nuke's contrast about 18%: (x / 0.18)^c * 0.18 = x^c * 0.18^(1 - c).
+        ops += ['--clamp:min=0', '--powc', text(contrast), '--mulc', text([0.18 ** (1.0 - c) for c in contrast])]
+    if gamma != ones:
+        ops += ['--clamp:min=0', '--powc', text([1.0 / max(1e-6, g) for g in gamma])]
+    if gain != ones or offset != zeros:
+        ops += ['--mulc', text(gain), '--addc', text(offset)]
+    if temperature != zeros:
+        t, m, i = temperature
+        scale = 2.0 ** i
+        red = (6.0 * scale + 2.0 * m - 3.0 * t) / 6.0
+        green = (3.0 * scale - 2.0 * m) / 3.0
+        ops += ['--mulc', text([red, green, red + t])]
+    if ops:
+        ops += ['--clamp:min=0']
+    return ops
+
+
+def plain_image_normal(node):
+    """An ImageNormalMap as a normal map image layer, where it is used as one is (its normals 0 to 1, read by the
+    surface's UVs, not offset, scaled or turned), else None (graph_bake.bake_normal draws it then)."""
+    if node.get('type') != 'ImageNormalMap' or (node.get('inputs') or {}):
+        return None
+    values = node.get('parameters') or {}
+    path = values.get('tangent_space_normal_texture') or ''
+
+    def pair(key, default):
+        try:
+            return [float(v) for v in values.get(key, default)][:2]
+        except (TypeError, ValueError):
+            return None
+    if (not path or int(values.get('normal_encoding', 0) or 0) != 0 or int(values.get('texture_coordinates', 0) or 0) != 0
+            or pair('offset', (0.0, 0.0)) != [0.0, 0.0] or pair('scale', (1.0, 1.0)) != [1.0, 1.0]
+            or abs(float(values.get('rotation_angle', 0.0) or 0.0)) > 1e-9):
+        return None
+    wrap = 'repeat' if values.get('wrap_around', True) not in (False, 'false', 0) else 'edge'
+    return {'kind': 'imageMap', 'path': str(path), 'srgb': False, 'color_space': 'linear', 'tile_u': wrap, 'tile_v': wrap}
+
+
+def graph_coat_bump(source, note=None):
+    """How much of the bump and normal maps' tilt the clear coat takes (0 a smooth coat, 1 all of it). A Modo material's
+    Clearcoat Bump Strength (1 by default, as in Modo). A MoonShine material as MoonRay draws it (DwaBase's
+    resolveOuterSpecularParams): the coat reflects about the surface's own normal, not its normal map, unless Use
+    Independent Clearcoat Normal gives it one; MoonLightIPR has no normal of the coat's own, so that one is drawn where it
+    is the material's own normal map (at the clearcoat normal dial), else the coat is smooth, with a notice. Up to
+    2026-12-07 a MoonShine material's coat took the whole of its normal map (the user: "adding a normal map in MoonLight
+    it's also affecting the clear coat")."""
+    graph = source.get('node_graph')
+    if not isinstance(graph, dict) or not graph.get('nodes'):
+        return min(1.0, max(0.0, float(source.get('clearcoat_bump', 1.0))))
+    from . import nodes
+    try:
+        graph = nodes.effective(graph)
+        root = graph['nodes'][graph['root']]
+    except (KeyError, TypeError, ValueError):
+        return 0.0
+    values, inputs = root.get('parameters') or {}, root.get('inputs') or {}
+    independent = values.get('use_independent_clearcoat_normal', False)
+    if isinstance(independent, str):
+        independent = independent.strip().lower() in ('1', 'true')
+    if not independent:
+        return 0.0
+    own = inputs.get('independent_clearcoat_normal')
+    if own is None:
+        return 0.0
+    if own == inputs.get('input_normal'):
+        try:
+            return min(1.0, max(0.0, float(values.get('clearcoat_normal_dial', 1.0))))
+        except (TypeError, ValueError):
+            return 1.0
+    # A normal map of its own: drawn on the coat's own channel (graph_layers' coat rows), not by a share of the surface's.
+    return 0.0
+
+
+def normal_dial(graph, root, switches, made, runtime, note, key='input_normal_dial', effects=('normal', 'bump')):
+    """The layers of a material's normal input (made: an image's, arithmetic between images', a bump's and the Modo
+    Texture normal map beneath it) under the material's normal dial: how far the mapped normal bends the surface, 0 none,
+    1 all of it, as MoonRay blends the shading normal towards the map's by it. A number scales each normal and bump
+    layer's opacity; a map wired to it (an image, or a map baked to one, as other maps are) masks each of them, a
+    layerMask over it as a metal colour's is (metallic_tint). Up to 2026-12-07 a dial was followed only on an image's
+    single layer and only as a number: the graph editor marked it not drawn by MoonLightIPR (the wiring audit wires a
+    checker to it). key and effects: another dial and the layers it governs (the clear coat's Clearcoat Normal Dial over
+    its own normal map's normalCoat layers)."""
+    targets = [layer for layer in made if layer.get('effect') in effects]
+    if not targets:
+        return made
+    words = key.replace('_', ' ').replace('input ', '')
+    wired = (root.get('inputs') or {}).get(key)
+    if wired is None:
+        dial = (root.get('parameters') or {}).get(key, switches.get(key, 1.0))
+        try:
+            dial = min(1.0, max(0.0, float(dial)))
+        except (TypeError, ValueError):
+            return made
+        for layer in targets:
+            layer['opacity'] = float(layer.get('opacity', 1.0)) * dial
+        return made
+    node = graph['nodes'].get(wired)
+    mask = graph_image(node, graph) if node is not None else 'nothing'
+    if isinstance(mask, str):
+        from . import graph_bake
+        why = graph_bake.reason(graph, wired) if node is not None else 'nothing'
+        if why is None and not runtime:
+            why = '%s nodes' % node['type']
+        if why is None and (graph_bake.solid(graph, wired) or graph_bake.plan(graph, wired)[1] is not None):
+            why = 'a map laid out in space'
+        if why is not None:
+            note('%s wired to the %s, drawn at full strength' % (why, words))
+            return made
+        try:
+            baked = graph_bake.bake(graph, wired, runtime, graph_bake.single_image(graph, wired))
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            note('a map wired to the %s that could not be baked (%s), drawn at full strength' % (words, exc))
+            return made
+        mask = {'kind': 'imageMap', 'path': str(baked), 'srgb': False, 'color_space': 'linear', 'tile_u': 'repeat', 'tile_v': 'repeat'}
+    result = []
+    for index, layer in enumerate(made):
+        if layer in targets:
+            identity = layer.get('identity') or 'normal:%d' % index
+            layer['identity'] = identity
+            result.append(dict(mask, effect='layerMask', blend='normal', opacity=1.0, identity='%s:%s' % (identity, key),
+                               mask_target=identity))
+        result.append(layer)
+    return result
 
 
 # The Dwa materials with no metal of their own, whose metal colour shows nowhere.
@@ -1486,9 +1857,10 @@ def colour_map_rows(layers):
         if not isinstance(data, dict) or data.get('input') != '@vmapcolor':
             out.append(layer)
             continue
+        tint = data.get('tint') or [1.0, 1.0, 1.0]
         for index in range(3):
             top = [0.0, 0.0, 0.0]
-            top[index] = 1.0
+            top[index] = float(tint[index])
             row = dict(layer, gradient={'input': '@vmap', 'vmap': data.get('vmap', '') + RGB_SUFFIX + str(index),
                                         'label': data.get('label', ''), 'positions': [0.0, 1.0], 'colors': [[0.0] * 3, top]})
             if index:
@@ -1552,14 +1924,21 @@ class Compiler:
         """Convert an image once to a file the session reads directly; return its index."""
         source = Path(source or layer['path'])
         stat = source.stat()
-        hdr = source.suffix.lower() in HDR_SUFFIXES
-        side = self.side_for(source)
+        # Colour corrections made as it is converted (picture_ops: a light's picture as MoonRay corrects it), kept in
+        # floats so that a gain over 1 is not cut off.
+        ops = list(layer.get('picture_ops') or [])
+        hdr = source.suffix.lower() in HDR_SUFFIXES or bool(ops)
+        # A normal or bump map takes the Texture Manager's default for those (moonlightipr_textures.RELIEF_EFFECTS).
+        from .moonlightipr_textures import RELIEF_EFFECTS
+        relief = layer.get('effect') in RELIEF_EFFECTS
+        side = self.side_for(source, relief)
         space, ocio = color_space(source, layer.get('color_space', ''), layer.get('srgb'))
         # A Render's full-size images are named anew ('full-rows'): those made before pfm_files had their bands out of
         # order wherever they were larger than one block of oiiotool's rows. Realtime's, made smaller, were right.
-        digest = hashlib.sha256(repr((str(source.resolve()), stat.st_size, stat.st_mtime_ns, side or 'full-rows', 'moonlightipr-v4', ocio and (space, ocio))).encode()).hexdigest()
+        held = (str(source.resolve()), stat.st_size, stat.st_mtime_ns, side or 'full-rows', 'moonlightipr-v4', ocio and (space, ocio))
+        digest = hashlib.sha256(repr(held + ((tuple(ops),) if ops else ())).encode()).hexdigest()
         target = cache_folder() / (digest + ('.pfm' if hdr else '.tga'))
-        if not ocio and self.plain_pfm(source, side):
+        if not ocio and not ops and self.plain_pfm(source, side):
             # Already what the session reads (an Ocean tile, a new one each frame): no conversion, which ran oiiotool
             # twice for each image of each frame of a playblast.
             target = source
@@ -1567,10 +1946,10 @@ class Compiler:
             # Alongside the scene's other textures, while the scene is packed (moonlightipr_scene.pack).
             from . import conversions
             conversions.run(str(target), (lambda: self.convert_space(source, target, hdr, space, ocio, side)) if ocio
-                            else (lambda: self.convert(source, target, hdr, side=side)))
+                            else (lambda: self.convert(source, target, hdr, side=side, ops=ops)))
         if self.side:
             from .moonlightipr_textures import note_used
-            note_used(source, side)
+            note_used(source, side, relief)
         tile_u = layer.get('tile_u', 'repeat' if layer.get('repeat', True) else 'edge')
         tile_v = layer.get('tile_v', tile_u)
         if wrap:
@@ -1586,11 +1965,15 @@ class Compiler:
             note_slot(index, source)
         return index
 
-    def side_for(self, source):
-        """The longer side this image is given at (0: its full size): the Texture Manager's choice for it, else self.side."""
+    def side_for(self, source, relief=False):
+        """The longer side this image is given at (0: its full size): the Texture Manager's choice for it (by its
+        section's default where it has none of its own: relief, a normal or bump map), else self.side."""
         if self.sides is not None and self.side:
             try:
-                return int(self.sides(source))
+                try:
+                    return int(self.sides(source, relief))
+                except TypeError:  # a chooser of the path alone
+                    return int(self.sides(source))
             except Exception:
                 return self.side
         return self.side
@@ -1619,10 +2002,10 @@ class Compiler:
             raise ValueError('Texture conversion failed for %s: %s' % (name, result.stdout[-600:]))
         return result.stdout
 
-    def convert(self, source, target, hdr, resample=None, encode=False, side=None):
+    def convert(self, source, target, hdr, resample=None, encode=False, side=None, ops=()):
         """Write source as a Targa, or a PFM when hdr; resample replaces the default size limit.
 
-        encode stores linear pixels sRGB encoded.
+        encode stores linear pixels sRGB encoded. ops: oiiotool steps on its colours first (picture_ops).
         """
         found = re.search(r'(\d+)\s*x\s*(\d+),\s*(\d+)\s+channel', self.run(['--info', str(source)], source.name))
         if not found:
@@ -1634,6 +2017,8 @@ class Compiler:
         if not hdr and channels in (2, 4):
             # The session blends with alpha itself, so colours must not arrive already multiplied by it.
             args += ['--unpremult', '--attrib', 'oiio:UnassociatedAlpha', '1']
+        if ops:
+            args += list(ops)
         if encode:
             args += ['--colorconvert', 'linear', 'sRGB']
         if resample is not None:
@@ -1750,10 +2135,18 @@ class Compiler:
             # A native MoonRay material: its own attributes say what it looks like, not the Modo
             # material it rides on.
             from . import moonlightipr_layered
+            rows = None
             if native in moonlightipr_layered.COMBINING and source.get('node_graph'):
+                # A Layer or Mix material whose mask a map makes: its materials as rows blended at each point
+                # (moonlightipr_layered.masked_rows), over the one surface below for what has no channel here.
+                from . import native as _native
+                rows = moonlightipr_layered.masked_rows(source, lambda what: self.note(what, name), native_surface,
+                                                        self.runtime or _native.default_runtime())
                 # DwaLayer, DwaMix and DwaSwitch as MoonRay makes them: their materials blended setting by setting;
                 # the graph read on from the material that weighs most (its textures).
-                surface, source = moonlightipr_layered.surface(source, lambda what: self.note(what, name), native_surface)
+                quiet = (lambda what: None if what in moonlightipr_layered.MASK_NOTES else self.note(what, name)) if rows is not None else \
+                    (lambda what: self.note(what, name))
+                surface, source = moonlightipr_layered.surface(source, quiet, native_surface)
                 native = source.get('native_shader')
             else:
                 parameters = dict(source.get('native_parameters') or {})
@@ -1766,9 +2159,15 @@ class Compiler:
             if surface is None:
                 self.note('%s, shown with the values of the Modo material' % native, name)
             else:
-                if source.get('node_graph'):
+                if rows is not None:
+                    wired = rows
+                elif source.get('node_graph'):
                     from . import native
                     wired = graph_layers(source, lambda what: self.note(what, name), self.runtime or native.default_runtime())
+                    if source.get('_gain_maps'):
+                        # A Color Correct material's gain map over it (moonlightipr_layered.gain_maps).
+                        from .moonlightipr_layered import gain_maps
+                        wired = list(wired) + gain_maps(source, lambda what: self.note(what, name), self.runtime or native.default_runtime())
                 source = dict(source, **surface)
                 # A Bump node's amplitude is the material's Bump Amplitude, as the Shader Tree's.
                 amplitudes = [layer['bump_amplitude'] for layer in wired if 'bump_amplitude' in layer]
@@ -2172,9 +2571,13 @@ class Compiler:
                 ior = 1.0
         # Modo's Blinn and Ashikhmin highlights reflect less than a lobe that keeps all the light.
         weight *= float(source.get('_specular_strength', 1.0))
-        # A stack's coat is DwaBaseMaterial's outer specular, which shades what is beneath it.
-        flags = (MATERIAL_THIN if source.get('thin_geometry') else 0) | (MATERIAL_COAT_DIMS if stack else 0)
-        if stack and source.get('_coat_straight'):
+        # A stack's coat is DwaBaseMaterial's outer specular, which shades what is beneath it: dims it by what it reflects
+        # and bends the view and the light through it (MoonRay's ClearcoatAttenuator). A native MoonShine material's
+        # coat is the same outer specular, and does the same: before 2026-12-07 it only reflected, and what was under
+        # it kept all the light (a coated glass ball 35% brighter than MoonRay's, a coated red ball 7%).
+        coated_native = str(native or '').startswith('Dwa') and float(source.get('clearcoat', 0) or 0) > 0
+        flags = (MATERIAL_THIN if source.get('thin_geometry') else 0) | (MATERIAL_COAT_DIMS if stack or coated_native else 0)
+        if (stack or coated_native) and source.get('_coat_straight'):
             flags |= MATERIAL_COAT_STRAIGHT
         # A metal rendered through DwaBaseMaterial reflects by its own curve, with a white edge.
         if dwa or str(native or '').startswith('Dwa'):
@@ -2248,8 +2651,9 @@ class Compiler:
                   + triple(source.get('_back', [0.0, 0.0, 0.0])) + triple(source.get('_front_keep', [1.0, 1.0, 1.0]))
                   + [min(1.0, max(0.0, float(source.get('fuzz', 0.0))))] + triple(source.get('fuzz_color', [1.0, 1.0, 1.0]))
                   + [min(1.0, max(0.05, float(source.get('fuzz_roughness', 0.3)))), 1.0 if source.get('fuzz_absorbs') else 0.0]
-                  # Clearcoat Bump Strength: how much of the bump and normal maps the coat takes (form 'M').
-                  + [min(1.0, max(0.0, float(source.get('clearcoat_bump', 1.0))))])
+                  # Clearcoat Bump Strength: how much of the bump and normal maps the coat takes (form 'M'); a MoonShine
+                  # material's as MoonRay takes it (graph_coat_bump).
+                  + [graph_coat_bump(source, lambda what: self.note(what, name))])
         if not all(math.isfinite(v) for v in values):
             raise ValueError('Material %s contains a non-finite number' % name)
         fog = material.get('_volume')
@@ -2272,6 +2676,18 @@ class Compiler:
         back = material.get('_back_index') if not source.get('_hair') and not fog else None
         if back is not None:
             flags |= MATERIAL_TWO_SIDED
+        # A metal's edge colour, where it is not MoonRay's white (form 'i').
+        edge = source.get('_metallic_edge') if (flags & MATERIAL_CONDUCTOR) and not source.get('_hair') and not fog else None
+        if edge is not None and [round(float(v), 6) for v in edge] != [1.0, 1.0, 1.0]:
+            flags |= MATERIAL_EDGE_COLOR
+        else:
+            edge = None
+        # Its normal a direction in render space (an RgbToNormalMap fed a colour, graph_layers' world_normal; form 'i').
+        if any(isinstance(layer, dict) and layer.get('world_normal') for layer in layers):
+            flags |= MATERIAL_WORLD_NORMAL
+        # Its clear coat's own normal map (form 'i').
+        if any(isinstance(layer, dict) and layer.get('effect') == 'normalCoat' for layer in layers):
+            flags |= MATERIAL_COAT_NORMAL
         record = struct.pack('<46f4I', *values, flags | (MATERIAL_HAIR if source.get('_hair') else 0) | (MATERIAL_VOLUME if fog else 0), start, len(self.layers) - start,
                              UV_SLOTS if tangent_slot is None else tangent_slot)
         if toon:
@@ -2337,4 +2753,6 @@ class Compiler:
             record += struct.pack('<iII20f', max(0, min(int(flakes['seed']), 2 ** 31 - 1)), int(flakes['space']), switches, *numbers)
         if back is not None:
             record += struct.pack('<I', int(back))
+        if edge is not None:
+            record += struct.pack('<3f', *[min(1.0, max(0.0, float(v))) for v in edge])
         return record

@@ -60,9 +60,12 @@ def configure(scene, values):
     own = values.get('moonlightipr') or {}
     scene['_moonlightipr_clamp_depth'] = int(own.get('clamp_depth', 1))
     # The Texture Manager's sizes for MoonLightIPR's realtime (moonlightipr_textures), where any are set.
-    if own.get('texture_sizes') or own.get('texture_default', 1024) != 1024:
+    # Normal and bump maps have a default of their own (On demand unless set: moonlightipr_textures.RELIEF_DEFAULT).
+    from .moonlightipr_textures import RELIEF_DEFAULT
+    if own.get('texture_sizes') or own.get('texture_default', 1024) != 1024 or own.get('texture_default_relief', RELIEF_DEFAULT) != RELIEF_DEFAULT:
         scene['_moonlightipr_textures'] = {'texture_sizes': dict(own.get('texture_sizes') or {}),
-                                           'texture_default': own.get('texture_default', 1024)}
+                                           'texture_default': own.get('texture_default', 1024),
+                                           'texture_default_relief': own.get('texture_default_relief', RELIEF_DEFAULT)}
     for key, name in (('sample_clamp', 'sample_clamping_value'), ('roughness_clamp', 'roughness_clamping_factor')):
         scene['_moonlightipr_' + key] = float(own.get(key, values['render'].get(name, 0.0)))
     if 'sample_clamp' not in own:

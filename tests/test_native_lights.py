@@ -123,10 +123,16 @@ class NativeLights(unittest.TestCase):
         self.assertEqual(entities.native_size_keys('VdbGeometry'), ())
         text = (ROOT / 'kit/MoonRayForModo/entities.cfg').read_text(encoding='utf-8')
         self.assertIn('item.withPackageIsSelected {moonray.lightKind.RectLight}', text)
-        self.assertNotIn('moonray.lightKind.RectLight$mr_width', text)
-        self.assertNotIn('moonray.lightKind.RectLight$mr_intensity', text)
-        self.assertIn('moonray.lightKind.RectLight$mr_exposure', text)
-        self.assertIn('moonray.lightKind.CylinderLight$mr_intensity', text)
+        # Each form's controls name the channels by the Modo light's type (areaLight$...): Modo does not take the
+        # package's name there, and they were missing from the forms (2026-12-07).
+        def sheets(name):
+            return ''.join(part for part in text.split('<hash type="Sheet" key="') if part.startswith('MoonRayEntity_%s_' % name))
+        rect, cylinder = sheets('RectLight'), sheets('CylinderLight')
+        self.assertNotIn('areaLight$mr_width', rect)
+        self.assertNotIn('areaLight$mr_intensity', rect)
+        self.assertIn('areaLight$mr_exposure', rect)
+        self.assertIn('cylinderLight$mr_intensity', cylinder)
+        self.assertNotIn('moonray.lightKind.', ''.join(line for line in text.splitlines() if 'item.channel' in line))
 
 
 if __name__ == '__main__':

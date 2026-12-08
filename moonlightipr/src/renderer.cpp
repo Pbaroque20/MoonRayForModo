@@ -269,6 +269,9 @@ DeviceMaterial toDevice(const Material& m) {
         d.flags |= MATERIAL_TWO_SIDED;
         d.backMaterial = unsigned(m.backMaterial);
     }
+    std::copy(m.edgeColor, m.edgeColor + 3, d.edge);
+    if (m.worldNormal && !m.volume && !m.hair) d.flags |= MATERIAL_WORLD_NORMAL;
+    if (m.coatNormal && !m.volume && !m.hair) d.flags |= MATERIAL_COAT_NORMAL;
     d.layerStart = m.layerStart;
     d.layerCount = m.layerCount;
     return d;
@@ -353,6 +356,8 @@ struct Renderer::Impl {
     Buffer instanceMotion;  // each instance's transform as the shutter opens and closes, for the motion vectors
     Buffer bokeh;           // the camera's bokeh image as a table to draw lens points by (LaunchParams::bokeh)
     std::vector<float> bokehMade;   // the image it was made from
+    Buffer separation;      // a dome camera's interocular distance map (LaunchParams::separation), and what it was made from
+    std::vector<float> separationMade;
     // Held at one moment of the shutter (setMotionHeld): no blur, the motion kept for the motion vectors.
     bool motionHeld = false;
     float heldMoment = 0.5f;
@@ -942,6 +947,20 @@ struct Renderer::Impl {
         params.cameraFar = positive(camera.farClip);
         params.domeOffset = std::isfinite(camera.domeOffset) ? camera.domeOffset : 0.0f;
         params.domeParallax = positive(camera.domeParallax);
+        // Form 'i': a spherical camera's Inside Out with an offset radius, and a dome's interocular distance map.
+        params.cameraInsideOut = camera.insideOut ? 1u : 0u;
+        params.cameraOffsetRadius = std::isfinite(camera.offsetRadius) ? camera.offsetRadius : 0.0f;
+        const uint32_t across = camera.separationSize;
+        if (!across || camera.separation.size() != size_t(across) * across) {
+            params.separation = 0;
+            params.separationSize = 0;
+            separationMade.clear();
+        } else if (camera.separation != separationMade || !params.separation) {
+            separation.upload(camera.separation);
+            params.separation = separation.ptr;
+            params.separationSize = across;
+            separationMade = camera.separation;
+        }
         params.region[0] = edge(camera.region[0], params.width);
         params.region[2] = edge(camera.region[2], params.width);
         params.region[1] = edge(1.0f - camera.region[3], params.height);
@@ -2100,8 +2119,11 @@ void Renderer::setDistantLights(const DistantLight* lights, size_t count) {
         const float radius = std::clamp(lights[i].angularExtentDegrees, 0.01f, 360.0f) * 3.14159265358979323846f / 360.0f;
         const float sinHalf = std::sin(0.5f * radius);
         table[i].versine = 2.0f * sinHalf * sinHalf;
-        table[i].visible = lights[i].visibleInCamera ? 1.0f : 0.0f;
-        table[i].hidden = lights[i].hiddenFrom & 15u;
+        table[i].visible = lights[i].visibleInCamera && !lights[i].terminator ? 1.0f : 0.0f;
+        table[i].hidden = (lights[i].hiddenFrom & 63u) | (lights[i].terminator ? LIGHT_TERMINATOR : 0u);
+        // Its shadow distances (form 'i'): none below 0, and none at all past what a float holds.
+        table[i].shadowNear = std::isfinite(lights[i].shadowNear) ? std::max(lights[i].shadowNear, 0.0f) : 0.0f;
+        table[i].shadowFar = std::isfinite(lights[i].shadowFar) ? std::max(lights[i].shadowFar, 0.0f) : 0.0f;
         std::copy(lights[i].seenRadiance, lights[i].seenRadiance + 3, table[i].seen);
         const float seenHalf = std::sin(0.5f * std::clamp(lights[i].seenExtentDegrees, 0.01f, 360.0f) * 3.14159265358979323846f / 360.0f);
         table[i].seenVersine = 2.0f * seenHalf * seenHalf;
@@ -2132,6 +2154,10 @@ void Renderer::setDistantLights(const DistantLight* lights, size_t count) {
     impl->distantLights.upload(table);
     impl->params.distantLights = impl->distantLights.ptr;
     impl->params.distantLightCount = unsigned(count);
+    // Bit 1 of params.terminators: some distant light is a ray termination light (form 'i').
+    impl->params.terminators &= ~1u;
+    for (size_t i = 0; i < count; ++i)
+        if (lights[i].terminator) impl->params.terminators |= 1u;
     impl->distantOpen = table;
     impl->lightsMove = false;
     impl->restart();
@@ -2196,8 +2222,14 @@ void Renderer::setLights(const Light* lights, size_t count) {
             filters.push_back(filter);
         }
         // Whether the camera sees the light itself, as MoonRay shows a light whose Visible in Camera is on.
-        out.pad = (light.visibleInCamera && light.kind != Light::Portal ? LIGHT_SEEN : 0u) | (light.alone ? LIGHT_ALONE : 0u)
-                | ((light.hiddenFrom & 15u) << LIGHT_HIDDEN_SHIFT);
+        out.pad = (light.visibleInCamera && light.kind != Light::Portal && !light.terminator ? LIGHT_SEEN : 0u) | (light.alone ? LIGHT_ALONE : 0u)
+                | ((light.hiddenFrom & 63u) << LIGHT_HIDDEN_SHIFT)
+                // Form 'i': a two-sided rect or disc, a ray termination light, a spot's falloff curve.
+                | (light.twoSided && (light.kind == Light::Rect || light.kind == Light::Disk) ? LIGHT_TWO_SIDED : 0u)
+                | (light.terminator ? LIGHT_TERMINATOR : 0u) | ((std::min(light.falloffType, 4u) & 7u) << LIGHT_FALLOFF_SHIFT);
+        out.shadowNear = std::isfinite(light.shadowNear) ? std::max(light.shadowNear, 0.0f) : 0.0f;
+        out.shadowFar = std::isfinite(light.shadowFar) ? std::max(light.shadowFar, 0.0f) : 0.0f;
+        out.rcpAspect = 1.0f;
         if (light.kind == Light::Mesh) {
             // A corner, two edges and the running share of the area, which picks a triangle.
             if (!light.triangles || !light.triangleCount || light.triangleCount > 0xffffffffu)
@@ -2253,12 +2285,15 @@ void Renderer::setLights(const Light* lights, size_t count) {
             out.focalDistance = std::tan(std::clamp(light.outerConeDegrees, 0.01f, 90.0f) * 3.14159265358979323846f / 180.0f);
         }
         if (light.kind == Light::Spot) {
-            // MoonRay's defaults: the falloff is measured on a focal plane far down the axis.
+            // The falloff is measured on its focal plane (focal_plane_distance, MoonRay's default far down the axis), as
+            // MoonRay's SpotLight sets it up; its lens and that disc are taller than wide by its aspect ratio (form 'i').
             const float outer = std::clamp(light.outerConeDegrees, 0.01f, 179.0f);
             const float inner = std::clamp(light.innerConeDegrees, 0.0f, outer);
             const float tanOuter = std::tan(outer * 3.14159265358979323846f / 360.0f);
             const float tanInner = std::tan(inner * 3.14159265358979323846f / 360.0f);
-            out.focalDistance = 1.0e10f;
+            out.focalDistance = std::isfinite(light.focalPlane) ? std::max(light.focalPlane, 0.0001f) : 1.0e10f;
+            out.rcpAspect = std::isfinite(light.aspect) && light.aspect > 0.0f ? 1.0f / light.aspect : 1.0f;
+            out.area *= out.rcpAspect;
             const float focalRadius = tanOuter * out.focalDistance + light.radius;
             out.rcpFocalRadius = 1.0f / focalRadius;
             out.falloffGradient = focalRadius / std::max((tanOuter - tanInner) * out.focalDistance, 1.0e-10f);
@@ -2270,6 +2305,8 @@ void Renderer::setLights(const Light* lights, size_t count) {
     for (DeviceLight& light : table) {
         const float area = light.type == LIGHT_SPHERE ? 4.0f * 3.14159265358979323846f * light.radius * light.radius : light.area;
         light.pick = std::max(1e-6f, (0.2126f * light.radiance[0] + 0.7152f * light.radiance[1] + 0.0722f * light.radiance[2]) * area);
+        // A ray termination light is no light the lights' samples look for (MoonRay leaves it out of them, form 'i').
+        if (light.pad & LIGHT_TERMINATOR) light.pick = 1e-6f;
         total += light.pick;
     }
     float running = 0.0f;
@@ -2288,6 +2325,10 @@ void Renderer::setLights(const Light* lights, size_t count) {
     impl->lights.upload(table);
     impl->params.lights = impl->lights.ptr;
     impl->params.lightCount = unsigned(count);
+    // Bit 2 of params.terminators: some other light is a ray termination light (form 'i').
+    impl->params.terminators &= ~2u;
+    for (size_t i = 0; i < count; ++i)
+        if (lights[i].terminator) impl->params.terminators |= 2u;
     impl->lightsOpen = table;
     impl->lightsMove = false;
     impl->lightCount = count;

@@ -751,13 +751,26 @@ def project_matrix(values):
     return rows[0]+[0]+rows[1]+[0]+rows[2]+[0]+t+[1]
 
 
+# MoonRay's projection nodes as the kit's projections (coordinates.face, axis z: planar x + .5, y + .5; cylindrical
+# u .5 + atan2(x, z) / 2 pi, v y + .5; spherical v .5 + asin(y / |p|) / pi).
+PROJECT_KINDS={'ProjectPlanarMap':'planar','ProjectCylindricalMap':'cylindrical','ProjectSphericalMap':'spherical'}
+# The kit's projector, as rows of MoonRay's, each (its row, its sign): MoonRay's cylinder and sphere start u at the
+# projector's +x, running toward -z (0.5 acos(x / |xz|) / pi, flipped where z >= 0), and its sphere's v is 0 at +y
+# (acos(y / |p|) / pi). The kit's points (z, y, -x) give the cylinder's; (z, -y, -x) the sphere's.
+PROJECT_TURNS={'ProjectCylindricalMap':((2,1),(1,1),(0,-1)),'ProjectSphericalMap':((2,1),(1,-1),(0,-1))}
+
+
 def project_descriptor(node):
-    """Where a MoonRay ProjectPlanarMap puts each point of a surface: its projector's x + .5 and y + .5 (ProjectPlanarMap
-    o2uv), the kit's planar projection about that projector; None where MoonLightIPR does not follow it."""
-    if node.get('type')!='ProjectPlanarMap':return None
+    """Where a MoonRay ProjectPlanarMap, ProjectCylindricalMap or ProjectSphericalMap puts each point of a surface, the
+    kit's planar, cylindrical or spherical projection about that projector (turned as PROJECT_TURNS says); None where
+    MoonLightIPR does not follow it. The cylinder and sphere were left out (the wiring audit, 2026-12-07)."""
+    kind=PROJECT_KINDS.get(node.get('type'))
+    if kind is None:return None
     matrix=project_matrix(node.get('parameters',{}))
     if matrix is None:return None
-    layer={'projection':'planar','axis':'z','locator_matrix':matrix,'uv_map':'','scale':[1,1]}
+    turn=PROJECT_TURNS.get(node['type'])
+    if turn:matrix=[sign*matrix[row*4+k] for row,sign in turn for k in range(4)]+list(matrix[12:16])
+    layer={'projection':kind,'axis':'z','locator_matrix':matrix,'uv_map':'','scale':[1,1]}
     layer['coordinate_key']=coordinates.key(layer)
     return layer
 

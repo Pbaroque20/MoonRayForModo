@@ -53,7 +53,7 @@ def base_scene():
             'meshes': [{'name': 'Triangle', 'identity': 'mesh1', 'vertices': [[-1, -1, 0], [1, -1, 0], [0, 1, 0]],
                         'faces': [[0, 1, 2]], 'matrix': rdla.IDENTITY}],
             'lights': [{'identity': 'key', 'kind': 'DistantLight', 'color': [1, 1, 1], 'intensity': 1, 'matrix': rdla.IDENTITY}],
-            'frame': 1, 'width': 64, 'height': 64}
+            'frame': 1, 'fps': 24.0, 'width': 64, 'height': 64}
 
 
 # What a setting needs on before it can count (its section's own switch), as the controls set it (a choice by its
@@ -287,6 +287,10 @@ def judge_routes(first, now, names):
     return {'routes': routes, 'reached': reached, 'result': verdict}
 
 
+# A light's settings that act on its picture alone (MoonRay's Light texture: its colour corrections).
+TEXTURE_CORRECTIONS = ('gain', 'contrast', 'gamma', 'offset', 'saturation', 'black_level', 'texture_filter')
+
+
 def small_scene():
     """A triangle under a distant light: what the MoonRay items' tracing adds its items to (quick to write and pack)."""
     from moonray_modo import rdla
@@ -295,7 +299,7 @@ def small_scene():
             'meshes': [{'name': 'Triangle', 'identity': 'mesh1', 'vertices': [[-1, -1, 0], [1, -1, 0], [0, 1, 0]],
                         'faces': [[0, 1, 2]], 'matrix': rdla.IDENTITY}],
             'lights': [{'identity': 'key', 'kind': 'DistantLight', 'color': [1, 1, 1], 'intensity': 1, 'matrix': rdla.IDENTITY}],
-            'frame': 1, 'width': 64, 'height': 64}
+            'frame': 1, 'fps': 24.0, 'width': 64, 'height': 64}
 
 
 def entity_value(attribute):
@@ -368,13 +372,20 @@ def moonray_items():
                 rows.append(row)
                 continue
             row.update(default=attribute.get('default'), tried=value)
+            # A light's texture settings, and the colour corrections MoonRay applies to its picture, count only on a light
+            # that has a picture: traced with one (2026-12-07: they read as MoonLightIPR's gaps, which draws them).
+            needs = {'texture': str(IMAGE)} if 'texture' in attributes and IMAGE.is_file() and (
+                name.startswith('texture_') or name in TEXTURE_CORRECTIONS) else {}
             try:
-                now = made(cls, {name: value})
+                base = made(cls, needs) if needs else first
+                now = made(cls, dict(needs, **{name: value}))
             except Exception as e:
                 row['result'] = 'error: %s' % e
                 rows.append(row)
                 continue
-            row.update(judge_routes(first, now, names))
+            if needs:
+                row['needs'] = needs
+            row.update(judge_routes(base, now, names))
             rows.append(row)
             if PROGRESS:
                 PROGRESS.write_text('%s: %d rows, seconds by route %s' % (cls, len(rows), {k: round(v) for k, v in TIMES.items()}))

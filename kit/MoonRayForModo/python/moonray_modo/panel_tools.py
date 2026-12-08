@@ -72,7 +72,11 @@ class Tools:
         from .texture_manager_dialog import TextureManager
         try:
             scene = self._capture()
-            entries = [{'path': name, 'files': list(source_tiles(name).values())} for name in paths(scene)]
+            # Normal and bump maps in a section of their own, with their own default (moonlightipr_textures.relief_keys).
+            from .moonlightipr_textures import relief_keys, texture_key
+            relief = relief_keys(scene)
+            entries = [{'path': name, 'files': list(source_tiles(name).values()), 'relief': texture_key(name) in relief}
+                       for name in paths(scene)]
         except Exception as exc:
             self.status.setText("Cannot read the scene's textures: " + str(exc))
             return
@@ -80,7 +84,7 @@ class Tools:
         width = self.preview.width() * self.preview.devicePixelRatioF() if hasattr(self, 'preview') else 0
         dialog = TextureManager(entries, own, width, self, runtime=getattr(self, 'runtime_path', lambda: None)())
         if dialog.exec_() == QtWidgets.QDialog.Accepted:
-            held = dict(own, texture_sizes=dialog.sizes, texture_default=dialog.default)
+            held = dict(own, texture_sizes=dialog.sizes, texture_default=dialog.default, texture_default_relief=dialog.default_relief)
             if self._store(moonlightipr=held):
                 self.changes.invalidate()
                 self.status.setText('MoonLightIPR texture sizes saved. Realtime reloads the textures it changed.')

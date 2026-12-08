@@ -2131,7 +2131,7 @@ template <class Backend>
 X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 frameIndex, Backend& backend, Radiance& out) {
     using namespace paths;
     using shade::Color;
-    if (pixel >= c.width * c.height || c.bsdfSamples == 0 || c.bsdfSamples > 64 || c.lightSamples == 0 || c.lightSamples > 64)
+    if (pixel >= c.width * c.height || c.bsdfSamples == 0 || c.bsdfSamples > 256 || c.lightSamples == 0 || c.lightSamples > 256)
         return SampleStatus::Error;
     // A pixel sample map gives each pixel its own count: its samples past it are not taken (computeTotalNumSamples).
     const U32 pixelSpp = c.pixelSamples ? c.pixelSamples[pixel] : c.spp;
@@ -2866,6 +2866,13 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
             lid.branch = lightAddress;
             Stream ls(lid, pv.depth, 0);
             for (U32 s = 0; s < nl; ++s) {
+                // Four draws a sample: 64 fill the bounce's DimensionsPerBounce (light_samples 8). Each further 64 (up to
+                // 16 x 16) start a branch of their own, so none reads into the next bounce's numbers; up to 8 x 8 every
+                // draw is as it was.
+                if (s && !(s & 63u)) {
+                    lid.branch = childBranch(lightAddress, s >> 6, 1);
+                    ls = Stream(lid, pv.depth, 0);
+                }
                 float r[3] = {ls.next(), ls.next(), ls.next()};
                 const float u = ls.next();
                 if (split) {

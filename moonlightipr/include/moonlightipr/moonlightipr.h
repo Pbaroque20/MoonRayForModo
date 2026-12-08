@@ -136,6 +136,13 @@ struct Material {
     bool shadowMatte = false;
     // MoonRay's DwaTwoSidedMaterial: the material (an index among the scene's) the back of a face takes, or -1.
     int backMaterial = -1;
+    // A metal's edge colour (MoonRay's metallic_edge_color, form 'i'): the edge its Gulbrandsen conductor Fresnel turns
+    // to at grazing angles. White is MoonRay's default.
+    float edgeColor[3] = {1, 1, 1};
+    // Its normal channel is a direction in render space as it is (MoonRay's RgbToNormalMap fed a colour, form 'i').
+    bool worldNormal = false;
+    // The clear coat reflects about its own normal map (form 'i'; MoonRay's independent_clearcoat_normal).
+    bool coatNormal = false;
     // MoonRay's glitter (DwaBaseMaterial's show_glitter, its metallic flakes), with MoonRay's attributes: the amount
     // (glitter), the space (4 object, 5 reference: the mesh's own points as its rest), the seed, the flakes' orientation
     // randomness, density, jitter and level-of-detail quality, whether a reference space's stretch is compensated, whether
@@ -356,6 +363,14 @@ struct DistantLight {
     PictureTransform picture;           // how that picture is repeated, turned and moved across the disc
     float axisX[3] = {1, 0, 0};
     float axisY[3] = {0, 1, 0};
+    // A MoonRay light's extras (scene form 'i'): its shadow ray starts no nearer the lit point than shadowNear and goes no
+    // farther than shadowFar (min/max_shadow_distance; 0 for no limit); a ray termination light lights nothing but where
+    // a transmission path has run out of bounces, and nothing blocks it there (ray_termination); a two-sided rect or
+    // disc shines from both faces (sidedness 2-sided); a spot's falloff curve (angle_falloff_type: 0 none, 1 linear,
+    // 2 ease in, 3 ease out, 4 ease in and out), its lens and focal disc this much taller than wide (aspect_ratio) and
+    // its falloff measured this far down its axis (focal_plane_distance).
+    float shadowNear = 0.0f, shadowFar = 0.0f;
+    bool terminator = false;
 };
 
 // What a light filter does to a light's radiance on its way to a point, as MoonRay's
@@ -405,6 +420,17 @@ struct Light {
     // The kinds of rays it is hidden from: 1 diffuse, 2 reflections, 4 refractions (MoonRay's visible_* lobes off).
     uint32_t hiddenFrom = 0;
     bool alone = false;                 // mesh: a light that is no surface of the scene, its shape found by camera rays alone
+    // A MoonRay light's extras (scene form 'i'): its shadow ray starts no nearer the lit point than shadowNear and goes no
+    // farther than shadowFar (min/max_shadow_distance; 0 for no limit); a ray termination light lights nothing but where
+    // a transmission path has run out of bounces, and nothing blocks it there (ray_termination); a two-sided rect or
+    // disc shines from both faces (sidedness 2-sided); a spot's falloff curve (angle_falloff_type: 0 none, 1 linear,
+    // 2 ease in, 3 ease out, 4 ease in and out), its lens and focal disc this much taller than wide (aspect_ratio) and
+    // its falloff measured this far down its axis (focal_plane_distance).
+    float shadowNear = 0.0f, shadowFar = 0.0f;
+    bool terminator = false;
+    bool twoSided = false;
+    uint32_t falloffType = 4;
+    float aspect = 1.0f, focalPlane = 1.0e10f;
     const LightFilter* filters = nullptr;
     size_t filterCount = 0;
 };
@@ -451,6 +477,13 @@ struct Camera {
     // left eye, as MoonRay's computeInterocularOffset), which turns with the ray about the up axis, and its convergence
     // distance. 0 for no eye.
     float domeOffset = 0.0f, domeParallax = 0.0f;
+    // A SphericalCamera's Inside Out with an offset radius (form 'i'): each ray starts offsetRadius out along its way and
+    // is turned back. And a DomeMaster3D camera's interocular distance map: separationSize x separationSize values, top
+    // row first, scaling domeOffset by the pixel's place; empty for none.
+    bool insideOut = false;
+    float offsetRadius = 0.0f;
+    uint32_t separationSize = 0;
+    std::vector<float> separation;
 };
 
 // What a frame draws apart from others (Renderer::setRenderSettings).

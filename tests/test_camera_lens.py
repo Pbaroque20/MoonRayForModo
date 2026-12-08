@@ -46,10 +46,11 @@ class Lens(unittest.TestCase):
             self.assertEqual(entities.catalog()[name]['category'], 'camera')
             self.assertTrue(set(entities.lens_inputs(name)) <= set(entities.catalog()[name]['attributes']), name)
         self.assertNotIn('BakeCamera', entities.VIEWED_CAMERAS)
-        # Their attributes are a package on Modo's camera, and the forms name the channels by it.
-        self.assertEqual(entities.channel_owner('PerspectiveCamera'), 'moonray.cameraKind.PerspectiveCamera')
+        # Their attributes are a package on Modo's camera; the forms name the channels by the camera's type (camera$...),
+        # which Modo takes where it does not take the package's name.
+        self.assertEqual(entities.channel_owner('PerspectiveCamera'), 'camera')
         # So are a MoonRay light's on Modo's light of its kind (entities.NATIVE_LIGHTS); the rest keep their own type.
-        self.assertEqual(entities.channel_owner('RectLight'), 'moonray.lightKind.RectLight')
+        self.assertEqual(entities.channel_owner('RectLight'), 'areaLight')
         self.assertEqual(entities.channel_owner('VdbGeometry'), 'moonray.VdbGeometry')
 
 

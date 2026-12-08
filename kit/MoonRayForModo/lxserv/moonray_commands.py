@@ -357,10 +357,14 @@ class AssignMaterial(lxu.command.BasicCommand):
         return bool(properties.selected_meshes())
 
     def basic_Execute(self, msg, flags):
-        from moonray_modo.materials import assign,target,names_in_use
+        import modo
+        from moonray_modo.materials import assign,target,names_in_use,existing_look,assign_existing
         from moonray_modo.material_editor import choose
-        chosen=choose(target(),names_in_use())
-        if chosen is not False:
+        chosen=choose(target(),names_in_use(),lambda name:existing_look(modo.Scene(),name))
+        if chosen is not False and chosen.get('existing'):
+            # Assign Material to Selected: the existing material on the selection, as Modo's Polygon Set Material does.
+            assign_existing(chosen['existing'])
+        elif chosen is not False:
             assign(chosen['shader'],name=chosen['name'],color=chosen['color'],smoothing=chosen['smoothing'],angle=chosen['angle'],
                    replace=chosen.get('replace',False))
 

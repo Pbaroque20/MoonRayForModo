@@ -48,32 +48,6 @@
     ]
    }
   },
-  "CombineNormalMap": {
-   "input_1": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "input_2": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "normal_map_1_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "normal_map_2_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   }
-  },
   "DebugMap": {
    "input_normal": {
     "moonlightipr": [
@@ -187,12 +161,6 @@
      ""
     ]
    },
-   "clearcoat_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
    "clearcoat_thickness": {
     "moonlightipr": [
      "not shown",
@@ -211,12 +179,6 @@
      ""
     ]
    },
-   "diffuse_transmission": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
    "fuzz_normal": {
     "moonlightipr": [
      "not shown",
@@ -224,24 +186,6 @@
     ]
    },
    "fuzz_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "independent_clearcoat_normal": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "input_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "metallic_edge_color": {
     "moonlightipr": [
      "not shown",
      ""
@@ -293,12 +237,6 @@
      ""
     ]
    },
-   "diffuse_transmission": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
    "fabric_diffuse_scattering": {
     "moonlightipr": [
      "not shown",
@@ -312,12 +250,6 @@
     ]
    },
    "fuzz_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "input_normal_dial": {
     "moonlightipr": [
      "not shown",
      ""
@@ -387,12 +319,6 @@
      ""
     ]
    },
-   "clearcoat_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
    "clearcoat_thickness": {
     "moonlightipr": [
      "not shown",
@@ -406,24 +332,6 @@
     ]
    },
    "fuzz_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "independent_clearcoat_normal": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "input_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "metallic_edge_color": {
     "moonlightipr": [
      "not shown",
      ""
@@ -457,12 +365,6 @@
      ""
     ]
    },
-   "clearcoat_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
    "clearcoat_thickness": {
     "moonlightipr": [
      "not shown",
@@ -476,18 +378,6 @@
     ]
    },
    "fuzz_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "independent_clearcoat_normal": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "input_normal_dial": {
     "moonlightipr": [
      "not shown",
      ""
@@ -513,12 +403,6 @@
      ""
     ]
    },
-   "diffuse_transmission": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
    "fuzz_normal": {
     "moonlightipr": [
      "not shown",
@@ -532,12 +416,6 @@
     ]
    },
    "independent_moisture_normal": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "input_normal_dial": {
     "moonlightipr": [
      "not shown",
      ""
@@ -563,12 +441,6 @@
      ""
     ]
    },
-   "clearcoat_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
    "clearcoat_thickness": {
     "moonlightipr": [
      "not shown",
@@ -587,12 +459,6 @@
      ""
     ]
    },
-   "diffuse_transmission": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
    "fuzz_normal": {
     "moonlightipr": [
      "not shown",
@@ -600,18 +466,6 @@
     ]
    },
    "fuzz_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "independent_clearcoat_normal": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "input_normal_dial": {
     "moonlightipr": [
      "not shown",
      ""
@@ -626,12 +480,6 @@
   },
   "DwaToonMaterial": {
    "clearcoat_attenuation_color": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "clearcoat_normal_dial": {
     "moonlightipr": [
      "not shown",
      ""
@@ -662,12 +510,6 @@
     ]
    },
    "diffuse_roughness": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "diffuse_transmission": {
     "moonlightipr": [
      "not shown",
      ""
@@ -757,18 +599,6 @@
      ""
     ]
    },
-   "independent_clearcoat_normal": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "input_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
    "iridescence": {
     "moonlightipr": [
      "not shown",
@@ -806,12 +636,6 @@
     ]
    },
    "iridescence_thickness": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "metallic_edge_color": {
     "moonlightipr": [
      "not shown",
      ""
@@ -963,12 +787,6 @@
      ""
     ]
    },
-   "diffuse_transmission": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
    "fuzz_normal": {
     "moonlightipr": [
      "not shown",
@@ -976,12 +794,6 @@
     ]
    },
    "fuzz_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "input_normal_dial": {
     "moonlightipr": [
      "not shown",
      ""
@@ -1049,12 +861,6 @@
      ""
     ]
    },
-   "input_normal_dial": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
    "scattering_radius": {
     "moonlightipr": [
      "not shown",
@@ -1116,12 +922,6 @@
     ]
    },
    "front_hair_color": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "input_normal_dial": {
     "moonlightipr": [
      "not shown",
      ""
@@ -1656,26 +1456,6 @@
     ]
    }
   },
-  "ImageNormalMap": {
-   "input_texture_coordinates": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "offset": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "scale": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   }
-  },
   "LODMap": {
    "far_value": {
     "moonlightipr": [
@@ -1684,14 +1464,6 @@
     ]
    },
    "near_value": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   }
-  },
-  "NormalDisplacement": {
-   "height_multiplier": {
     "moonlightipr": [
      "not shown",
      ""
@@ -1764,14 +1536,6 @@
     ]
    }
   },
-  "RandomNormalMap": {
-   "input": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   }
-  },
   "RaySwitchMaterial": {
    "indirect_diffuse_ray_material": {
     "moonlightipr": [
@@ -1792,311 +1556,7 @@
     ]
    }
   },
-  "RgbToNormalMap": {
-   "input": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   }
-  },
   "SwitchDisplacement": {
-   "choice": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement16": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement17": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement18": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement19": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement20": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement21": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement22": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement23": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement24": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement25": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement26": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement27": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement28": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement29": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement30": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement31": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement32": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement33": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement34": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement35": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement36": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement37": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement38": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement39": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement40": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement41": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement42": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement43": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement44": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement45": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement46": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement47": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement48": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement49": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement50": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement51": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement52": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement53": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement54": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement55": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement56": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement57": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement58": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement59": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement60": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement61": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement62": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   },
-   "displacement63": {
-    "moonlightipr": [
-     "not shown",
-     ""
-    ]
-   }
-  },
-  "SwitchNormalMap": {
    "choice": {
     "moonlightipr": [
      "not shown",
@@ -2520,25 +1980,7 @@
   }
  },
  "nodes": {
-  "AttributeMap": {
-   "moonlightipr": [
-    "not shown",
-    ""
-   ]
-  },
   "AxisAngleMap": {
-   "moonlightipr": [
-    "not shown",
-    ""
-   ]
-  },
-  "CombineNormalMap": {
-   "moonlightipr": [
-    "not shown",
-    ""
-   ]
-  },
-  "CurvatureMap": {
    "moonlightipr": [
     "not shown",
     ""
@@ -2593,12 +2035,6 @@
    ]
   },
   "HairMap": {
-   "moonlightipr": [
-    "not shown",
-    ""
-   ]
-  },
-  "ImageNormalMap": {
    "moonlightipr": [
     "not shown",
     ""
@@ -2713,18 +2149,6 @@
    ]
   },
   "RandomMap": {
-   "moonlightipr": [
-    "not shown",
-    ""
-   ]
-  },
-  "RandomNormalMap": {
-   "moonlightipr": [
-    "not shown",
-    ""
-   ]
-  },
-  "RgbToNormalMap": {
    "moonlightipr": [
     "not shown",
     ""

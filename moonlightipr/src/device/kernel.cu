@@ -37,6 +37,7 @@ struct Hit {
     float3 back, frontKeep;     // diffuse light passed through to the other side, and what that leaves on this one
     float fuzz, fuzzRoughness, fuzzDims;    // MoonRay's fuzz lobe over the others (DeviceMaterial)
     float3 fuzzColor;
+    float3 edge;                // a metal's edge colour (DeviceMaterial::edge, form 'i')
     float anisotropy, subsurface, absorptionDistance, abbe;
     float specular;             // weight of the dielectric's reflection
     float t;
@@ -175,7 +176,13 @@ ML_INLINE bool reaches(unsigned set, unsigned bit) {
 
 // thin scales what fog stops: MoonRay lets light that has already scattered in fog through more of it (its volume
 // attenuation factor), which stands for the light that would have found its way round.
-ML_INLINE float3 shadow(float3 origin, float3 direction, Seed& seed, float distance = 1e16f, float thin = 1.0f) {
+// from: where the ray starts looking, from origin (a light's min_shadow_distance, scene form 'i'); nothing nearer blocks it.
+ML_INLINE float3 shadow(float3 origin, float3 direction, Seed& seed, float distance = 1e16f, float thin = 1.0f, float from = 0.0f) {
+    if (from >= distance) return vec(1.0f);
+    if (from > 0.0f) {
+        origin = origin + direction * from;
+        distance -= from;
+    }
     // A fog with a grid is not the same all through, so the any-hit test only notes where the ray goes into it and
     // comes out, and which fog it is; what it stops is added up along that stretch below.
     unsigned unoccluded = 0, stream = seed.lcg, d0 = 0, d1 = 0, d2 = 0, e0 = 0, e1 = 0, e2 = 0;
@@ -396,15 +403,23 @@ ML_INLINE float3 sampleDistant(const DeviceDistantLight& light, float u1, float 
 // an object in the scene, so rays find it by hitting that object.
 
 // MoonRay measures a spot's falloff where the line from the lens point through the shaded
-// point meets the focal plane, with its default ease-in-out curve.
+// point meets the focal plane, its disc there taller than wide by the light's aspect ratio, by the curve it is set to
+// (angle_falloff_type, scene form 'i': none, linear, ease in, ease out, ease in and out, MoonRay's FalloffCurve).
 ML_INLINE float spotFalloff(const DeviceLight& light, float3 p, float3 onLens) {
     const float3 n = vec(light.normal), toPoint = p - onLens;
     const float depth = dot(toPoint, n);
     if (depth <= 0.0f) return 0.0f;
     // Only the offset from the axis matters; forming it directly avoids cancelling huge distances.
     const float3 offset = (onLens - vec(light.position)) + (toPoint - n * depth) * (light.focalDistance / depth);
-    const float t = clamp((1.0f - length(offset) * light.rcpFocalRadius) * light.falloffGradient, 0.0f, 1.0f);
-    return t * t * (3.0f - 2.0f * t);
+    const float across = dot(offset, vec(light.u)), up = dot(offset, vec(light.v)) / light.rcpAspect;
+    const float t = clamp((1.0f - sqrtf(across * across + up * up) * light.rcpFocalRadius) * light.falloffGradient, 0.0f, 1.0f);
+    switch ((light.pad >> LIGHT_FALLOFF_SHIFT) & 7u) {
+    case 0u: return t > 0.0f ? 1.0f : 0.0f;
+    case 1u: return t;
+    case 2u: return t * t;
+    case 3u: return t * (2.0f - t);
+    default: return t * t * (3.0f - 2.0f * t);
+    }
 }
 
 // Solid angle of a sphere seen from outside, as 1 - cos of its angular radius.
@@ -503,13 +518,16 @@ ML_INLINE bool sampleLightShape(const DeviceLight& light, float3 p, float u1, fl
     } else if (light.type == LIGHT_RECT || light.type == LIGHT_PORTAL) {
         onLight = centre + vec(light.u) * (2.0f * u1 - 1.0f) + vec(light.v) * (2.0f * u2 - 1.0f);
     } else {
+        // A spot's lens is taller than wide by its aspect ratio (rcpAspect 1 for a disc).
         const float r = light.radius * sqrtf(u1), phi = 2.0f * ML_PI * u2;
-        onLight = centre + (vec(light.u) * cosf(phi) + vec(light.v) * sinf(phi)) * r;
+        onLight = centre + (vec(light.u) * cosf(phi) + vec(light.v) * (sinf(phi) * light.rcpAspect)) * r;
     }
     wi = onLight - p;
     distance = length(wi);
     wi = wi * (1.0f / distance);
-    const float cosine = -dot(wi, vec(light.normal));
+    // A two-sided rect or disc shines from its back as from its front (form 'i').
+    float cosine = -dot(wi, vec(light.normal));
+    if (light.pad & LIGHT_TWO_SIDED) cosine = fabsf(cosine);
     if (cosine <= 1e-6f) return false;
     pdf = density * distance * distance / (spread * cosine);
     if (light.type == LIGHT_SPOT) radiance = radiance * spotFalloff(light, p, onLight);
@@ -566,7 +584,12 @@ ML_INLINE bool hitLightShape(const DeviceLight& light, float3 p, float3 directio
         return true;
     }
     const float3 n = vec(light.normal);
-    const float cosine = -dot(direction, n), height = dot(p - centre, n);
+    float cosine = -dot(direction, n), height = dot(p - centre, n);
+    if ((light.pad & LIGHT_TWO_SIDED) && height < 0.0f) {
+        // From behind a two-sided rect or disc (form 'i'): met as its front is.
+        cosine = -cosine;
+        height = -height;
+    }
     if (cosine <= 1e-6f || height <= 0.0f) return false;
     const float distance = height / cosine;
     // A portal only passes rays that go on to reach the environment.
@@ -575,7 +598,11 @@ ML_INLINE bool hitLightShape(const DeviceLight& light, float3 p, float3 directio
     if (light.type == LIGHT_RECT || light.type == LIGHT_PORTAL) {
         const float3 u = vec(light.u), v = vec(light.v);
         if (fabsf(dot(offset, u)) > dot(u, u) || fabsf(dot(offset, v)) > dot(v, v)) return false;
-    } else if (dot(offset, offset) > light.radius * light.radius) return false;
+    } else {
+        // A disc, or a spot's lens, taller than wide by its aspect ratio.
+        const float across = dot(offset, vec(light.u)), up = dot(offset, vec(light.v)) / light.rcpAspect;
+        if (across * across + up * up > light.radius * light.radius) return false;
+    }
     reached = distance;
     pdf = distance * distance / (light.area * cosine);
     if (light.distribution) {
@@ -876,6 +903,7 @@ struct Surface {
     bool thin;
     bool beckmann;          // the specular lobe's distribution; the coat is always GGX
     bool conductor;         // a metal's reflection follows DwaBaseMaterial's curve
+    float3 edge;            // and turns to this colour at its edge (metallic_edge_color, form 'i')
     bool matte;             // light coming out from beneath the surface: diffuse only
     float roughness;
     float alphaX, alphaY;   // the Beckmann lobe's width along and across the surface tangent
@@ -896,6 +924,10 @@ struct Surface {
     float strandRadius;
     // MoonRay's iridescence over the specular or the coat's reflection (iridescenceTint), or none.
     const DeviceIridescence* iridescence;
+    // specularThrough: the direction evaluated is a sample of the highlight under a bending coat that the coat turned
+    // back on its way out, passed through; specularUnder is that sample as it was drawn beneath the coat.
+    bool specularThrough;
+    float3 specularUnder;
 #if ML_GLITTER_CODE
     // MoonRay's glitter under the coat and over the rest (GlitterLobes), or none. glitterThrough: the direction evaluated is
     // a glitter sample the coat turned back on its way out, passed through, glitterUnder as it was drawn beneath the coat.
@@ -923,9 +955,11 @@ ML_INLINE Surface surfaceFrom(const Hit& hit) {
     s.coatNormal = make_float3(0.0f, 0.0f, 1.0f);
     s.coatDims = (hit.flags & MATERIAL_COAT_DIMS) != 0;
     s.coatBends = s.coatDims && !(hit.flags & MATERIAL_COAT_STRAIGHT);
+    s.specularThrough = false;
     s.thin = (hit.flags & MATERIAL_THIN) != 0;
     s.beckmann = (hit.flags & MATERIAL_BECKMANN) != 0;
     s.conductor = (hit.flags & MATERIAL_CONDUCTOR) != 0;
+    s.edge = hit.edge;
     s.matte = (hit.flags & MATERIAL_MATTE) != 0;
     s.roughness = sqrtf(s.alpha);
     s.alphaX = s.alphaY = s.alpha;
@@ -990,10 +1024,11 @@ ML_INLINE float3 schlick(float3 f0, float cosine) {
     return f0 + (vec(1.0f) - f0) * (m * m * m * m * m);
 }
 // How much a metal reflects at an angle, as MoonRay works it out for DwaBaseMaterial: the colour seen straight on
-// and a white edge are turned into a complex index of refraction (Gulbrandsen, "Artist Friendly Metallic
-// Fresnel"), which then reflects as a real conductor does. It lightens toward the edge sooner than Schlick's curve.
-ML_INLINE float conductorChannel(float reflectance, float cosine) {
-    const float r = clamp(reflectance, 0.0f, 0.999f), edge = 0.999f;
+// and the edge colour (metallic_edge_color, white by default) are turned into a complex index of refraction (Gulbrandsen,
+// "Artist Friendly Metallic Fresnel"), which then reflects as a real conductor does. It lightens toward the edge sooner
+// than Schlick's curve. The edge was white whatever it was set to before scene form 'i'.
+ML_INLINE float conductorChannel(float reflectance, float cosine, float edgeColour = 1.0f) {
+    const float r = clamp(reflectance, 0.0f, 0.999f), edge = clamp(edgeColour, 0.0f, 0.999f);
     const float root = sqrtf(r);
     const float n = edge * (1.0f - r) / (1.0f + r) + (1.0f - edge) * (1.0f + root) / (1.0f - root);
     const float k2 = fmaxf(0.0f, r * (n + 1.0f) * (n + 1.0f) - (n - 1.0f) * (n - 1.0f)) / (1.0f - r);
@@ -1006,8 +1041,9 @@ ML_INLINE float conductorChannel(float reflectance, float cosine) {
     const float t3 = cos2 * both + sin2 * sin2, t4 = t2 * sin2;
     return 0.5f * (across + across * (t3 - t4) / fmaxf(t3 + t4, 1e-12f));
 }
-ML_INLINE float3 conductorFresnel(float3 reflectance, float cosine) {
-    return make_float3(conductorChannel(reflectance.x, cosine), conductorChannel(reflectance.y, cosine), conductorChannel(reflectance.z, cosine));
+ML_INLINE float3 conductorFresnel(float3 reflectance, float cosine, float3 edge = make_float3(1.0f, 1.0f, 1.0f)) {
+    return make_float3(conductorChannel(reflectance.x, cosine, edge.x), conductorChannel(reflectance.y, cosine, edge.y),
+                       conductorChannel(reflectance.z, cosine, edge.z));
 }
 // MoonRay's iridescence for a reflection whose half vector makes this cosine with the view (IridescenceBsdfLobe's
 // tintWithIridescence): its index, |1 - cos|^exponent * thickness wrapped into 0 to 1, reads the colour from the table;
@@ -1025,7 +1061,7 @@ ML_INLINE float3 iridescenceTint(const DeviceIridescence& d, float cosine) {
 // A conductor of the base colour weighted by metallic, over a dielectric.
 ML_INLINE float3 specularFresnel(const Surface& s, float cosine) {
     if (s.metallic <= 0.0f) return vec(s.specular * dielectricFresnel(cosine, s.ior));
-    return lerp(vec(s.specular * dielectricFresnel(cosine, s.ior)), s.conductor ? conductorFresnel(s.albedo, cosine) : schlick(s.albedo, cosine), s.metallic);
+    return lerp(vec(s.specular * dielectricFresnel(cosine, s.ior)), s.conductor ? conductorFresnel(s.albedo, cosine, s.edge) : schlick(s.albedo, cosine), s.metallic);
 }
 // What reaches the lobes under the coat, and comes out of it again. MoonRay's clearcoat bends light (its
 // clearcoat_bending, on unless switched off), and what is under such a coat is dimmed twice: by what the coat reflects
@@ -1038,7 +1074,9 @@ ML_INLINE float3 specularFresnel(const Surface& s, float cosine) {
 ML_INLINE float underCoat(const Surface& s, float3 wo) {
     if (!s.coatDims) return 1.0f;
     const float reflected = dielectricFresnel(wo.z, COAT_IOR);
-    return (1.0f - s.coat * reflected) * (s.coat > 0.0f ? 1.0f - reflected : 1.0f);
+    // A coat that does not bend (clearcoat_bending off) is MoonRay's UnderBsdfLobe: dimmed going in only, with no light
+    // turned back on the way out. Dimmed twice, a coated red paint with bending off was 1.4% darker than MoonRay's.
+    return (1.0f - s.coat * reflected) * (s.coatBends && s.coat > 0.0f ? 1.0f - reflected : 1.0f);
 }
 // MoonRay's clearcoat bending (DwaBaseMaterial's clearcoat_bending, on unless switched off; UnderClearcoatBsdfLobe): what
 // is under a coat is seen through it, the view and the light bent toward the coat's normal on their way in, so that seen
@@ -1061,7 +1099,8 @@ ML_INLINE float3 throughCoat(const Surface& s, float3 w) {
 // The light the coat turns back goes down to what is under it again, and some of that comes out at the next try, and
 // so on: MoonRay adds the series up, by the share of light the lobe beneath sends back.
 ML_INLINE float3 coatBounces(const Surface& s, float3 wo, float3 albedo) {
-    if (!s.coatDims || s.coat <= 0.0f) return vec(1.0f);
+    // Only a coat that bends adds the series up (UnderClearcoatBsdfLobe; UnderBsdfLobe has none).
+    if (!s.coatDims || !coatBends(s)) return vec(1.0f);
     const float reflected = dielectricFresnel(wo.z, COAT_IOR);
     return make_float3(1.0f / fmaxf(1.0f - reflected * albedo.x, 0.01f), 1.0f / fmaxf(1.0f - reflected * albedo.y, 0.01f),
                        1.0f / fmaxf(1.0f - reflected * albedo.z, 0.01f));
@@ -1119,7 +1158,13 @@ ML_INLINE float3 backColor(const Surface& s, float3 wo) {
 }
 // The share of the light that is refracted through the surface rather than scattered at it.
 ML_INLINE float transmitted(const Surface& s, float3 wo) {
-    return entering(s, wo) * s.transmission;
+    // A coat dims what passes into the glass once, by the view's own Fresnel (MoonRay's UnderClearcoatTransmissionBsdfLobe:
+    // computeScaleAndFresnel of the view alone), where a lobe that reflects back out is dimmed going in and coming out
+    // (underCoat, in entering). Dimmed twice, a coated glass ball was 3.8% darker than MoonRay's.
+    const float twice = entering(s, wo) * s.transmission;
+    // A coat that does not bend dims it once in entering already (underCoat).
+    if (!s.coatDims || !coatBends(s)) return twice;
+    return twice / fmaxf(1.0f - dielectricFresnel(wo.z, COAT_IOR), 1e-4f);
 }
 ML_INLINE float ggxD(float alpha, float nh) {
     const float a2 = alpha * alpha, d = nh * nh * (a2 - 1.0f) + 1.0f;
@@ -1814,6 +1859,27 @@ ML_INLINE BsdfEval evalBsdf(const Surface& s, const Lobes& lobes, float3 wo, flo
     }
     if (!s.toonSpecular) {
         const float broad = broadShare(s);
+        if (s.specularThrough && !s.beckmann) {
+            // A sample the coat turned back is passed through as MoonRay's UnderClearcoatBsdfLobe::sample passes it (its
+            // total internal reflection, mPassThroughTIRWhenSampling, on in DwaBaseMaterial): the highlight's value where
+            // it was drawn, beneath the coat, and its density there, both by the coat's change of variables (the cosines
+            // being one, its index squared, over), so that it carries the highlight's own weight. Evaluated as if it had
+            // come in from outside, bent into the coat once more, it carried more than that: a coated red paint 3%
+            // brighter than MoonRay's (1.031) where the same paint without its highlight matched.
+            const float3 under_ = s.specularUnder;
+            const float3 hu = normalize(uo + under_);
+            const float through = 1.0f / (COAT_IOR * COAT_IOR);
+            const float d = ggxD(s.alpha, hu.z), g1o = smithG1(s.alpha, uo.z), g1i = smithG1(s.alpha, under_.z);
+            e.specular = (specularFresnel(s, dot(uo, hu)) * (d * g1o * g1i / (4.0f * uo.z)) + multipleScattering(s, uo, under_))
+                       * shine * (underCoat(s, wo) * through);
+            e.specularPdf = (1.0f - lobes.coat) * (1.0f - broad) * through * g1o * d / (4.0f * uo.z);
+            e.diffuse = e.toon = vec(0.0f);
+            e.diffusePdf = e.toonPdf = 0.0f;
+#if ML_GLITTER_CODE
+            if (s.glitter) { e.specular = e.specular * s.glitter->keep; e.specularPdf *= 1.0f - lobes.glitter; }
+#endif
+            return e;
+        }
         if (under) e.specular += multipleScattering(s, uo, ui) * shine * (underCoat(s, wo) * squeeze);
         e.specularPdf = e.specularPdf * (1.0f - broad) + (1.0f - lobes.coat) * broad * wi.z / ML_PI;
     }
@@ -1988,7 +2054,19 @@ ML_INLINE BsdfEval onlyLobes(BsdfEval e, unsigned only) {
 
 // A light's kinds of rays it is hidden from (HIDDEN_FROM_*), and the lobes its samples may light as onlyLobes takes them
 // (0 all, 1 diffuse, 2 glossy), within those a light pass asks for (only): 3 where none may.
-ML_INLINE unsigned hiddenOf(const DeviceLight& light) { return (light.pad >> LIGHT_HIDDEN_SHIFT) & 15u; }
+// A ray termination light (LIGHT_TERMINATOR, scene form 'i') is hidden from every ray: MoonRay's lights' samples and
+// scattered rays leave it out; it lights only where a transmission path ends (terminatorLight).
+ML_INLINE unsigned hiddenOf(const DeviceLight& light) {
+    return (light.pad & LIGHT_TERMINATOR) ? 63u : (light.pad >> LIGHT_HIDDEN_SHIFT) & 63u;
+}
+ML_INLINE unsigned hiddenOf(const DeviceDistantLight& light) { return (light.hidden & LIGHT_TERMINATOR) ? 63u : light.hidden & 63u; }
+// A light's hidden bits as a light sample from behind the surface takes them (scene form 'i'): its diffuse share is
+// diffuse transmission (visible_diffuse_transmission), its glossy share a rough refraction (visible_glossy_transmission).
+ML_INLINE unsigned behindOf(unsigned hidden, bool behind) {
+    if (!behind) return hidden;
+    return (hidden & ~(HIDDEN_FROM_DIFFUSE | HIDDEN_FROM_REFLECTED)) | ((hidden & HIDDEN_FROM_DIFFUSE_THROUGH) ? HIDDEN_FROM_DIFFUSE : 0u)
+           | ((hidden & HIDDEN_FROM_THROUGH) ? HIDDEN_FROM_REFLECTED : 0u);
+}
 ML_INLINE unsigned visibleLobes(unsigned only, unsigned hidden) {
     const bool diffuse = !(hidden & HIDDEN_FROM_DIFFUSE), glossy = !(hidden & HIDDEN_FROM_REFLECTED);
     if (!diffuse && !glossy) return 3u;
@@ -2001,6 +2079,12 @@ ML_INLINE unsigned visibleLobes(unsigned only, unsigned hidden) {
 // A light's hidden bits as a ray off a mirror lobe meets it: its Visible Mirror Reflection where the glossy share is read
 // (seenBy), for a mirror's bounce is not sharp in that sense (MIS weighs it as a sampled lobe). Before, the glossy switch
 // stood for it and Visible Mirror Reflection did nothing (soak lights, dw_mirror_lobe, 2026-12-01).
+// A light's hidden bits as a refraction through a rough surface meets it (scene form 'i'): its glossy transmission
+// switch, where a smooth refraction's is its mirror transmission switch (seenBy).
+ML_INLINE unsigned offThrough(unsigned hidden, bool rough) {
+    if (!rough) return hidden;
+    return (hidden & ~HIDDEN_FROM_MIRROR_THROUGH) | ((hidden & HIDDEN_FROM_THROUGH) ? HIDDEN_FROM_MIRROR_THROUGH : 0u);
+}
 ML_INLINE unsigned offMirror(unsigned hidden, bool viaMirror) {
     if (!viaMirror) return hidden;
     return (hidden & ~HIDDEN_FROM_REFLECTED) | ((hidden & HIDDEN_FROM_MIRROR) ? HIDDEN_FROM_REFLECTED : 0u);
@@ -2009,7 +2093,8 @@ ML_INLINE float3 seenBy(unsigned hidden, bool sharp, unsigned seen, float3 gloss
     if (!hidden) return make_float3(1.0f, 1.0f, 1.0f);
     if (sharp) {
         // A sharp reflection is a mirror's (visible_mirror_reflection), apart from a glossy one.
-        const unsigned kind = seen == SEEN_REFLECTED ? HIDDEN_FROM_MIRROR : seen == SEEN_THROUGH ? HIDDEN_FROM_THROUGH : HIDDEN_FROM_DIFFUSE;
+        // A smooth refraction's is visible_mirror_transmission (scene form 'i'; before it, the glossy one stood for both).
+        const unsigned kind = seen == SEEN_REFLECTED ? HIDDEN_FROM_MIRROR : seen == SEEN_THROUGH ? HIDDEN_FROM_MIRROR_THROUGH : HIDDEN_FROM_DIFFUSE;
         const float open = (hidden & kind) ? 0.0f : 1.0f;
         return make_float3(open, open, open);
     }
@@ -2047,7 +2132,7 @@ ML_INLINE float3 directLight(const Surface& surface, const Lobes& lobes, float3 
         }
         if (k >= distantEnd && k - distantEnd >= lampCount) break;
         float3 toLight, emitted;
-        float lightPdf, reach = 1e16f;
+        float lightPdf, reach = 1e16f, near = 0.0f;
         unsigned lobesHere;
         // A light no ray off the surface can meet (a Modo Mesh Light's shape, which is no surface: hitLightShape leaves
         // mesh lights to their objects, and it has none) is found by this sample alone, which then counts whole.
@@ -2061,21 +2146,29 @@ ML_INLINE float3 directLight(const Surface& surface, const Lobes& lobes, float3 
             const unsigned i = k - envParts;
             if (!reaches(set, 1 + i)) continue;
             const DeviceDistantLight& light = distantLights[i];
-            lobesHere = visibleLobes(only, light.hidden);
-            if (lobesHere == 3u) continue;
+            if (visibleLobes(only, hiddenOf(light)) == 3u && visibleLobes(only, behindOf(hiddenOf(light), true)) == 3u) continue;
             toLight = sampleDistant(light, rnd(seed), rnd(seed));
             if (!surface.passes && !surface.smoothToon && dot(ng, toLight) <= 0.0f) continue;
+            lobesHere = visibleLobes(only, behindOf(hiddenOf(light), dot(ng, toLight) < 0.0f));
+            if (lobesHere == 3u) continue;
             lightPdf = distantPdf(light, toLight);
+            // Its shadow distances (form 'i').
+            near = light.shadowNear;
+            if (light.shadowFar > 0.0f) reach = fminf(reach, light.shadowFar);
         } else {
             const unsigned i = firstLight + (k - distantEnd);
             if (!reaches(set, 1 + params.distantLightCount + i)) continue;
-            lobesHere = visibleLobes(only, hiddenOf(lights[i]));
-            if (lobesHere == 3u) continue;
+            const unsigned hidden = hiddenOf(lights[i]);
+            if (visibleLobes(only, hidden) == 3u && visibleLobes(only, behindOf(hidden, true)) == 3u) continue;
             float distance;
             if (!sampleLight(lights[i], p, rnd(seed), rnd(seed), toLight, distance, lightPdf, emitted)) continue;
             if (!surface.passes && !surface.smoothToon && dot(ng, toLight) <= 0.0f) continue;
+            lobesHere = visibleLobes(only, behindOf(hidden, dot(ng, toLight) < 0.0f));
+            if (lobesHere == 3u) continue;
             if (params.lightPick) lightPdf *= lights[i].pick;
             reach = distance * 0.999f;
+            near = lights[i].shadowNear;
+            if (lights[i].shadowFar > 0.0f) reach = fminf(reach, lights[i].shadowFar);
             lightOnly = lights[i].type == LIGHT_MESH && (lights[i].pad & LIGHT_ALONE);
         }
         const BsdfEval e = onlyLobes(evalBsdf(surface, lobes, wo, frame.toLocal(toLight)), lobesHere);
@@ -2086,7 +2179,7 @@ ML_INLINE float3 directLight(const Surface& surface, const Lobes& lobes, float3 
             const float3 source = k < envParts ? envRadiance(toLight, k ? reflectedEnv() : diffuseEnv())
                                 : k < distantEnd ? distantRadiance(distantLights[k - envParts], toLight) : emitted;
             const float3 open = weight * found * source;
-            const float3 passed = shadow(shadowFrom(surface, p, lift, ng, frame.n, toLight), toLight, seed, reach);
+            const float3 passed = shadow(shadowFrom(surface, p, lift, ng, frame.n, toLight), toLight, seed, reach, 1.0f, near);
             const float3 c = clampSample(open * passed, lit);
             if (tally) { tally[0] += open; tally[1] += open * passed; }
             radiance += c;
@@ -2138,7 +2231,7 @@ ML_INLINE float3 lightThrough(float alpha, float ior, float3 wo, const Frame& fr
         }
         if (k >= distantEnd && k - distantEnd >= lampCount) break;
         float3 toLight, source;
-        float lightPdf, reach = 1e16f;
+        float lightPdf, reach = 1e16f, near = 0.0f;
         if (k < envParts) {
             const EnvMap map = params.envSplit ? reflectedEnv() : diffuseEnv();
             toLight = sampleEnv(rnd(seed), rnd(seed), lightPdf, map);
@@ -2148,18 +2241,23 @@ ML_INLINE float3 lightThrough(float alpha, float ior, float3 wo, const Frame& fr
             const unsigned i = k - envParts;
             if (!reaches(set, 1 + i)) continue;
             const DeviceDistantLight& light = distantLights[i];
-            if (visibleLobes(0u, light.hidden) == 3u) continue;
+            // A rough refraction's (visible_glossy_transmission, form 'i'; before it, any lobe's).
+            if (hiddenOf(light) & HIDDEN_FROM_THROUGH) continue;
             toLight = sampleDistant(light, rnd(seed), rnd(seed));
             lightPdf = distantPdf(light, toLight);
             source = distantRadiance(light, toLight);
+            near = light.shadowNear;
+            if (light.shadowFar > 0.0f) reach = fminf(reach, light.shadowFar);
         } else {
             const unsigned i = firstLight + (k - distantEnd);
             if (!reaches(set, 1 + params.distantLightCount + i)) continue;
-            if (visibleLobes(0u, hiddenOf(lights[i])) == 3u) continue;
+            if (hiddenOf(lights[i]) & HIDDEN_FROM_THROUGH) continue;
             float distance;
             if (!sampleLight(lights[i], p, rnd(seed), rnd(seed), toLight, distance, lightPdf, source)) continue;
             if (params.lightPick) lightPdf *= lights[i].pick;
             reach = distance * 0.999f;
+            near = lights[i].shadowNear;
+            if (lights[i].shadowFar > 0.0f) reach = fminf(reach, lights[i].shadowFar);
         }
         if (!(lightPdf > 0.0f) || dot(ng, toLight) >= 0.0f) continue;   // out through the face, away from the inside
         const float pdf = throughPdf(alpha, ior, wo, frame.toLocal(toLight));
@@ -2170,7 +2268,7 @@ ML_INLINE float3 lightThrough(float alpha, float ior, float3 wo, const Frame& fr
         // it (the slab's Rect light, 0.0004 of 0.08).
         const float3 open = weight * source * (pdf * (shared ? powerHeuristic(lightPdf, pdf) : 1.0f) / lightPdf);
         if (maxComponent(open) <= 0.0f) continue;
-        radiance += clampSample(open * shadow(offsetOrigin(p, ng, toLight), toLight, seed, reach), lit);
+        radiance += clampSample(open * shadow(offsetOrigin(p, ng, toLight), toLight, seed, reach, 1.0f, near), lit);
     }
     return radiance;
 }
@@ -2197,6 +2295,29 @@ ML_INLINE float3 catcherShare(const Hit& hit, float3 direction, Seed& seed, unsi
     return make_float3(tally[0].x > 0.0f ? clamp(tally[1].x / tally[0].x, 0.0f, 1.0f) : part,
                        tally[0].y > 0.0f ? clamp(tally[1].y / tally[0].y, 0.0f, 1.0f) : part,
                        tally[0].z > 0.0f ? clamp(tally[1].z / tally[0].z, 0.0f, 1.0f) : part);
+}
+
+// The ray termination lights (LIGHT_TERMINATOR, scene form 'i') a ray from p along direction meets, nothing blocking
+// them: what MoonRay fills a transmission path with where its bounces have run out (PathIntegrator: a ray termination
+// light is not occluded, and only a non-hair transmission lobe that may not go on uses it). set is the surface's light set.
+ML_INLINE float3 terminatorLight(float3 p, float3 direction, unsigned set) {
+    const DeviceDistantLight* distantLights = reinterpret_cast<const DeviceDistantLight*>(params.distantLights);
+    const DeviceLight* lights = reinterpret_cast<const DeviceLight*>(params.lights);
+    float3 found = vec(0.0f);
+    for (unsigned i = 0; (params.terminators & 1u) && i < params.distantLightCount; ++i) {
+        const DeviceDistantLight& light = distantLights[i];
+        if (!(light.hidden & LIGHT_TERMINATOR) || !reaches(set, 1 + i)) continue;
+        if (dot(direction, vec(light.direction)) >= 1.0f - light.versine) found += distantRadiance(light, direction);
+    }
+    for (unsigned i = 0; (params.terminators & 2u) && i < params.lightCount; ++i) {
+        if (!(lights[i].pad & LIGHT_TERMINATOR) || lights[i].type == LIGHT_MESH || !reaches(set, 1 + params.distantLightCount + i)) continue;
+        float pdf, reached = 0.0f;
+        float3 emitted;
+        if (!hitLightShape(lights[i], p, direction, 1e30f, pdf, emitted, reached)) continue;
+        if (lights[i].texture || lights[i].filterCount) emitted = emitted * lightTint(lights[i], p, direction, reached);
+        found += emitted;
+    }
+    return found;
 }
 
 // What the camera would see past a matte shadow catcher at p, as MoonRay's (tools/port_shadow_catcher.py,
@@ -2261,7 +2382,7 @@ ML_INLINE float3 catcherPastBackground(float3 p, float3 direction, unsigned seen
     for (unsigned i = 0; i < params.distantLightCount; ++i) {
         if (!reaches(fromSet, 1 + i)) continue;
         const DeviceDistantLight& light = distantLights[i];
-        const float3 open = seenBy(light.hidden, sharp, seen, glossyShare);
+        const float3 open = seenBy(hiddenOf(light), sharp, seen, glossyShare);
         if (maxComponent(open) <= 0.0f) continue;
         if (sharp && light.visible > 0.0f) {
             if (dot(direction, vec(light.direction)) >= 1.0f - light.seenVersine)
@@ -2527,7 +2648,7 @@ ML_INLINE float3 fibreLight(const Fibre& fibre, float3 p, float3 ng, float3 weig
         }
     }
     for (unsigned i = 0; i < params.distantLightCount; ++i) {
-        if (!reaches(set, 1 + i) || (distantLights[i].hidden & HIDDEN_FROM_DIFFUSE)) continue;  // a fibre's rays are diffuse ones
+        if (!reaches(set, 1 + i) || (hiddenOf(distantLights[i]) & HIDDEN_FROM_DIFFUSE)) continue;  // a fibre's rays are diffuse ones
         const DeviceDistantLight& light = distantLights[i];
         const float3 toSun = sampleDistant(light, rnd(seed), rnd(seed));
         const float3 f = fibreEval(fibre, toSun, pdf);
@@ -2683,16 +2804,37 @@ ML_INLINE float3 cameraStart(float sx, float sy) {
 
 // A DomeMaster3D camera's stereo eye (DomeMaster3DCamera::createRayImpl): the eye sits params.domeOffset across from the
 // middle, turned with the ray's longitude about the up axis, and the ray goes from it to where the middle's ray reaches at
-// the convergence distance. Only for a spherical camera that has an eye; sx is the place across the picture.
-ML_INLINE void domeEye(float sx, float3& origin, float3& direction) {
-    if (params.cameraProjection != 2 || params.domeOffset == 0.0f) return;
-    const float longitude = params.cameraProjectionValues[2] * (0.5f * sx + 0.5f) + params.cameraProjectionValues[3];
-    const float3 right = normalize(vec(params.cameraU)), forward = normalize(vec(params.cameraW));
-    // In the camera's own space (x right, z back), the eye is (offset cos phi, 0, offset sin phi).
-    const float3 eye = right * (params.domeOffset * cosf(longitude)) - forward * (params.domeOffset * sinf(longitude));
-    const float reach = params.domeParallax > 0.0f ? params.domeParallax : 1.0f;
-    direction = normalize(direction * reach - eye);
-    origin = origin + eye;
+// the convergence distance. Only for a spherical camera that has an eye; sx and sy are the place on the picture.
+// The offset is scaled by the interocular distance map's red where the pixel falls (params.separation, scene form 'i'),
+// read as MoonRay reads it, by the pixel's place over the picture's size (rows from the picture's foot, the map's top
+// row first). A SphericalCamera's Inside Out with an offset radius (form 'i'): the ray starts that far out along its way
+// and is turned back (SphericalCamera::createRayImpl).
+ML_INLINE void domeEye(float sx, float sy, float3& origin, float3& direction) {
+    if (params.cameraProjection != 2) return;
+    if (params.domeOffset != 0.0f) {
+        float offset = params.domeOffset;
+        if (params.separation && params.separationSize) {
+            const float* table = reinterpret_cast<const float*>(params.separation);
+            const float n = float(params.separationSize);
+            const float x = clamp((0.5f * sx + 0.5f) * n - 0.5f, 0.0f, n - 1.0f), y = clamp((0.5f * sy + 0.5f) * n - 0.5f, 0.0f, n - 1.0f);
+            const unsigned x0 = unsigned(x), y0 = unsigned(y), x1 = min(x0 + 1u, params.separationSize - 1u), y1 = min(y0 + 1u, params.separationSize - 1u);
+            const float fx = x - float(x0), fy = y - float(y0), w = float(params.separationSize);
+            const float top = table[unsigned(y0 * w) + x0] * (1.0f - fx) + table[unsigned(y0 * w) + x1] * fx;
+            const float low = table[unsigned(y1 * w) + x0] * (1.0f - fx) + table[unsigned(y1 * w) + x1] * fx;
+            offset *= top * (1.0f - fy) + low * fy;
+        }
+        const float longitude = params.cameraProjectionValues[2] * (0.5f * sx + 0.5f) + params.cameraProjectionValues[3];
+        const float3 right = normalize(vec(params.cameraU)), forward = normalize(vec(params.cameraW));
+        // In the camera's own space (x right, z back), the eye is (offset cos phi, 0, offset sin phi).
+        const float3 eye = right * (offset * cosf(longitude)) - forward * (offset * sinf(longitude));
+        const float reach = params.domeParallax > 0.0f ? params.domeParallax : 1.0f;
+        direction = normalize(direction * reach - eye);
+        origin = origin + eye;
+    }
+    if (params.cameraInsideOut) {
+        origin = origin + direction * params.cameraOffsetRadius;
+        direction = -direction;
+    }
 }
 
 // A MoonRay camera item's clipping planes (params.cameraNear, cameraFar): the camera ray moved up to the near plane, and
@@ -2895,7 +3037,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
     float3 origin = cameraStart(sx, sy);
     bool outside = false;
     float3 direction = cameraDirection(sx, sy, outside);
-    domeEye(sx, origin, direction);
+    domeEye(sx, sy, origin, direction);
     if (outside) {
         // Beyond the lens's field of view there is no picture.
         const float weight = 1.0f / float(params.sample + 1);
@@ -2955,6 +3097,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
     // The kind of ray being followed, which finds only what is visible to its kind.
     unsigned seen = SEEN_CAMERA;
     bool viaMirror = false;   // the last bounce was a mirror lobe (offMirror)
+    bool roughThrough = false;  // the last refraction was through a rough surface (offThrough)
     // The fog the ray is in, as its entry among the volumes, and how many edges of fog the path has crossed.
     int medium = -1;
     unsigned crossings = 0;
@@ -3242,7 +3385,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             float pdf;
             float3 emitted;
             if (hitLight(lights[i], origin, direction, lightReach, pdf, emitted))
-                radiance += clampSample(throughput * lightWeight * emitted * seenBy(offMirror(hiddenOf(lights[i]), viaMirror), sharp, seen, glossyShare)
+                radiance += clampSample(throughput * lightWeight * emitted * seenBy(offMirror(offThrough(hiddenOf(lights[i]), roughThrough), viaMirror), sharp, seen, glossyShare)
                                         * (sharp ? 1.0f : powerHeuristic(bsdfPdf, params.lightPick ? pdf * lights[i].pick : pdf)), clampFound);
         }
         if (!lightBlocked) {
@@ -3284,7 +3427,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
                 if (!camera && !reaches(fromSet, 1 + i)) continue;
                 const DeviceDistantLight& light = distantLights[i];
                 // A ray of a kind the light is hidden from finds nothing of it (the camera's own switch is visible).
-                const float3 open = camera ? vec(1.0f) : seenBy(offMirror(light.hidden, viaMirror), sharp, seen, glossyShare);
+                const float3 open = camera ? vec(1.0f) : seenBy(offMirror(offThrough(hiddenOf(light), roughThrough), viaMirror), sharp, seen, glossyShare);
                 if (maxComponent(open) <= 0.0f) continue;
                 if (camera || (sharp && light.visible > 0.0f)) {
                     // The camera, and a mirror, see the disc they are told to: for a sun in a physical sky, not the one that
@@ -3344,7 +3487,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             const float cosine = -dot(direction, hit.ng);
             if (cosine > 1e-6f) {
                 const float pdf = hit.t * hit.t / (light.area * cosine);
-                radiance += clampSample(throughput * lightWeight * vec(light.radiance) * seenBy(offMirror(hiddenOf(light), viaMirror), sharp, seen, glossyShare)
+                radiance += clampSample(throughput * lightWeight * vec(light.radiance) * seenBy(offMirror(offThrough(hiddenOf(light), roughThrough), viaMirror), sharp, seen, glossyShare)
                                         * (sharp ? 1.0f : powerHeuristic(bsdfPdf, params.lightPick ? pdf * light.pick : pdf)), clampFound);
             }
         }
@@ -3557,13 +3700,17 @@ extern "C" __global__ void __raygen__moonlightipr() {
             // lights beyond it are sampled first, as MoonRay samples them at every surface, with or without a bounce left
             // (lightThrough); the way out found below is then weighed against those samples.
             const bool roughOut = surface.transmissionAlpha > 0.0f && !(camera && params.aovPass == PASS_DIFFUSE);
+            // Out through a rough face, or back off it, is a glossy bounce as on the way in: Glossy bounces as well as Total.
+            // Counted against Total alone, light went on through a glass dragon's folds where MoonRay's had stopped and
+            // filled them milky (the tester's dragon, 2026-12-07; XPU2's were dark, as MoonRay's).
+            const bool roughLeaves = mayBounce && glossyDepth < params.maxGlossyDepth;
             if (roughOut) {
                 PASS_NOW(PASS_GLOSSY);
                 radiance += lightThrough(surface.transmissionAlpha, surface.transmissionIor, wo, frame, hit.p, ng,
                                          throughput * surface.transmissionColor, roughDepth >= params.sampleClampDepth, seed, fromSet,
-                                         mayBounce);
+                                         roughLeaves);
             }
-            if (!(surface.transmissionAlpha <= 0.0f ? mirrorBounces : mayBounce) || (camera && params.aovPass == PASS_DIFFUSE)) break;
+            if (!(surface.transmissionAlpha <= 0.0f ? mirrorBounces : roughLeaves) || (camera && params.aovPass == PASS_DIFFUSE)) break;
             if (surface.transmissionAlpha <= 0.0f) ++mirrorDepth;
             if (params.roughnessClamp > 0.0f) leastRough = clamp(hit.transmissionRoughness * params.roughnessClamp, leastRough, 1.0f);
             PASS_NOW(PASS_GLOSSY);
@@ -3594,6 +3741,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
                 if (!(bsdfPdf > 0.0f)) sharp = true;   // no facet would have bent it so: as before, whole
             }
             clampFound = roughDepth >= params.sampleClampDepth;
+            if (surface.transmissionAlpha > 0.0f) { ++roughDepth; ++glossyDepth; }
             origin = offsetOrigin(hit.p, ng, direction);
             continue;
         }
@@ -3645,7 +3793,31 @@ extern "C" __global__ void __raygen__moonlightipr() {
         const bool smoothThrough = surface.thin || surface.transmissionAlpha <= 0.0f;
         // Past the limits a smooth crossing is still followed one step, to find light alone (lightOnly).
         const bool lookOnly = smoothThrough && !surface.thin && !mirrorBounces && !(camera && params.aovPass == PASS_DIFFUSE);
-        const float through = ((smoothThrough ? mirrorBounces : mayBounce) || lookOnly) ? transmitted(surface, wo) : 0.0f;
+        // How much enters, and which way it bends, by the surface's own smoothed normal, as MoonRay's transmission lobe
+        // has it: MoonRay bends the normal (above) for its reflection lobes alone. Crossed by the bent one, a glass edge
+        // let almost nothing in and glinted white at its silhouette (a tester's dragon, 2026-12-07; XPU2 had no rim).
+        // The bent normal is kept where the smoothed one faces away from the viewer, or under a coat.
+        const bool ownWay = !surface.thin && surface.coat <= 0.0f && dot(smoothed, toViewer) > 1e-3f && dot(smoothed, ns) < 0.99999f;
+        const Frame crossing = ownWay ? Frame(smoothed) : frame;
+        const float3 woCross = ownWay ? crossing.toLocal(toViewer) : wo;
+        // Through rough glass is a glossy bounce, as MoonRay's transmission lobe is: it takes Glossy bounces as well as Total.
+        // Taken against Total alone, light went on through a glass dragon's folds, where MoonRay's had stopped two
+        // crossings in, and filled them milky (the tester's dragon, 2026-12-07; XPU2's were dark, as MoonRay's).
+        const float through = ((smoothThrough ? mirrorBounces : roughBounces) || lookOnly) ? transmitted(surface, woCross) : 0.0f;
+        if (params.terminators && !(through > 0.0f) && surface.transmission > 0.0f && !(camera && params.aovPass == PASS_DIFFUSE)) {
+            // Its bounces run out here: the ray termination lights its way through would meet, unblocked, take the
+            // place of what lies beyond (MoonRay's ray_termination, scene form 'i'). The way is the smooth one through
+            // the surface's own normal; a thin sheet's straight on.
+            const float share = transmitted(surface, woCross);
+            float3 wiEnd = -woCross;
+            bool goes = share > 0.0f;
+            if (goes && !surface.thin) goes = refractThrough(woCross, make_float3(0.0f, 0.0f, 1.0f), 1.0f, surface.transmissionIor, wiEnd);
+            if (goes) {
+                const float3 out = (surface.thin ? frame : crossing).toWorld(wiEnd);
+                radiance += clampSample(throughput * surface.transmissionColor * share * terminatorLight(offsetOrigin(hit.p, ng, out), out, fromSet),
+                                        roughDepth >= params.sampleClampDepth);
+            }
+        }
         const float u1 = rnd(seed), u2 = rnd(seed);
         if (rnd(seed) < through) {
             if (lookOnly) lightOnly = true;
@@ -3658,20 +3830,26 @@ extern "C" __global__ void __raygen__moonlightipr() {
             float3 tint = vec(1.0f);
             if (!surface.thin) {
                 const float ior = spectralIor(surface.transmissionIor, hit.abbe, rnd(seed), tint);
-                const float3 h = surface.transmissionAlpha > 0.0f ? sampleThroughFacet(surface.transmissionAlpha, wo, u1, u2)
+                // Under a coat that bends (MoonRay's UnderClearcoatTransmissionBsdfLobe), the way into the glass is worked
+                // out from the view as the coat has bent it, as if from air: a coated glass bends light the more going in.
+                // It was refracted from the view itself, and a coated glass ball was 25% brighter than MoonRay's.
+                const float3 woIn = coatBends(surface) ? throughCoat(surface, woCross) : woCross;
+                const float3 h = surface.transmissionAlpha > 0.0f ? sampleThroughFacet(surface.transmissionAlpha, woIn, u1, u2)
                                                                   : make_float3(0.0f, 0.0f, 1.0f);
-                if (!refractThrough(wo, h, 1.0f, ior, wi)) {
-                    wi = reflectAbout(wo, h);
+                if (!refractThrough(woIn, h, 1.0f, ior, wi)) {
+                    wi = reflectAbout(woIn, h);
                     seeThrough = false;
                 }
             }
-            direction = frame.toWorld(wi);
+            direction = (surface.thin ? frame : crossing).toWorld(wi);
             seen = SEEN_THROUGH;
+            roughThrough = !surface.thin && surface.transmissionAlpha > 0.0f;
             viaMirror = false;
             // Chosen in proportion to its share of the light, so only the tint remains.
             lightWeight = bounceWeight = surface.transmissionColor * tint;
             sharp = true;
             clampFound = roughDepth >= params.sampleClampDepth;
+            if (!smoothThrough) { ++roughDepth; ++glossyDepth; }
             bounces = true;
             origin = offsetOrigin(hit.p, ng, direction);
             continue;
@@ -3946,6 +4124,9 @@ extern "C" __global__ void __raygen__moonlightipr() {
 
         const bool glossy = rnd(seed) < lobes.specular;
         float3 wi;
+        // A highlight sample under a bending coat that the coat turns back: passed through (specularUnder, as drawn).
+        bool specularThrough = false;
+        float3 specularUnder = vec(0.0f);
 #if ML_GLITTER_CODE
         // A glitter sample the coat turns back on its way out: passed through (glitterUnder, as drawn under the coat).
         bool glitterThrough = false;
@@ -3983,7 +4164,9 @@ extern "C" __global__ void __raygen__moonlightipr() {
             wi = reflectAbout(uo, surface.beckmann ? sampleBeckmann(surface.alphaX, surface.alphaY, u1, u2) : sampleFacet(surface.alpha, uo, u1, u2));
             if (coatBends(surface)) {
                 bool out;
+                specularUnder = wi;
                 wi = bendAbout(wi, surface.coatNormal, COAT_IOR, out);
+                specularThrough = !out && wi.z > 0.0f && !surface.toonSpecular;
             }
             lobeRough = hit.roughness;
         }
@@ -3997,7 +4180,10 @@ extern "C" __global__ void __raygen__moonlightipr() {
         surface.glitterThrough = glitterThrough;
         surface.glitterUnder = glitterUnder;
 #endif
+        surface.specularThrough = specularThrough;
+        surface.specularUnder = specularUnder;
         const BsdfEval e = onlyLobes(evalBsdf(surface, lobes, wo, wi), camera ? params.aovPass : 0u);
+        surface.specularThrough = false;
         bsdfPdf = lobes.specular * e.specularPdf + (1.0f - lobes.specular) * e.diffusePdf;
         direction = frame.toWorld(wi);
         // A direction through the surface is good only as light passing through it, and one off it only as a reflection.
@@ -4137,7 +4323,7 @@ extern "C" __global__ void __raygen__aovs() {
     bool outside = false;
     float3 direction = cameraDirection(sx, sy, outside);
     if (outside) return;
-    domeEye(sx, origin, direction);
+    domeEye(sx, sy, origin, direction);
     // Through the lens, as the beauty's ray of this sample goes (the same numbers drawn): with depth of field, the
     // alpha and the other AOVs are blurred as the picture is. They were sharp where the picture was not (a report).
     lensRay(origin, direction, seed);
@@ -4448,6 +4634,7 @@ ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMes
     channel[CHANNEL_STENCIL] = vec(0.0f);
     channel[CHANNEL_BACK] = vec(material.back);
     channel[CHANNEL_SLOPE] = vec(0.0f);
+    channel[CHANNEL_COAT_NORMAL] = make_float3(0.5f, 0.5f, 1.0f);
     MappedSlots slots;
     slots.normal = slots.bump = slots.slope = UV_SLOTS;
     slots.solidBump = false;
@@ -4653,7 +4840,9 @@ ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMes
                 if (((layer.flags & LAYER_COVERAGE_U) && (u < 0.0f || u > 1.0f)) || ((layer.flags & LAYER_COVERAGE_V) && (v < 0.0f || v > 1.0f)))
                     mask = 0.0f;
             }
-            if (layer.channel == CHANNEL_NORMAL) slots.normal = layer.uvSlot;
+            // The coat's own normal map reads the surface's frame as a normal map does: by its UVs where the surface's
+            // normal has none of its own.
+            if (layer.channel == CHANNEL_NORMAL || (layer.channel == CHANNEL_COAT_NORMAL && slots.normal == UV_SLOTS)) slots.normal = layer.uvSlot;
             if (layer.channel == CHANNEL_BUMP) {
                 if (layer.flags & LAYER_SOLID) slots.solidBump = true;
                 else slots.bump = layer.uvSlot;
@@ -4897,6 +5086,7 @@ ML_INLINE MappedSlots resolveMaterial(Hit* hit, const DeviceMaterial& material, 
     hit->flags = material.flags;
     hit->hair = material.hair;
     hit->iridescence = material.iridescence;
+    hit->edge = vec(material.edge);
     hit->catcher = material.catcher;
     hit->abbe = material.abbe;
     hit->absorptionDistance = material.absorptionDistance;
@@ -5088,6 +5278,13 @@ extern "C" __global__ void __closesthit__radiance() {
     }
 #endif
 
+    // A normal given as a direction in render space (MATERIAL_WORLD_NORMAL: MoonRay's RgbToNormalMap fed a colour, which
+    // MoonRay takes as it is and normalizes): the shading normal itself, in place of a tangent-space map's.
+    if (material.flags & MATERIAL_WORLD_NORMAL) {
+        const float3 w = channel[CHANNEL_NORMAL];
+        if (dot(w, w) > 1e-12f) hit->ns = normalize(w);
+        channel[CHANNEL_NORMAL] = make_float3(0.5f, 0.5f, 1.0f);
+    }
     // Normal and bump maps tilt the shading normal in the frame the plugin's ModoTextureMap and
     // ModoNormalMap use: the direction texture u runs across the surface, the normal, and their
     // cross product.
@@ -5162,6 +5359,12 @@ extern "C" __global__ void __closesthit__radiance() {
             // The clear coat takes the maps' tilt as far as its Clearcoat Bump Strength says: not at all at 0, a
             // smooth coat over a bumpy surface.
             if (material.coatBump < 1.0f) hit->coatNormal = normalize((t * sx + b * sy) * material.coatBump + n);
+            if (material.flags & MATERIAL_COAT_NORMAL) {
+                // Its own normal map (MoonRay's independent_clearcoat_normal), about the surface's smoothed normal.
+                const float3 coat = channel[CHANNEL_COAT_NORMAL] * 2.0f - vec(1.0f);
+                const float cz = fmaxf(0.001f, coat.z);
+                hit->coatNormal = normalize(t * (coat.x / cz) + b * (coat.y / cz) + n);
+            }
         }
     }
 

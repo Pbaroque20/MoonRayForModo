@@ -112,6 +112,41 @@ def transform(matrix):
 BOKEH_SIZE = 64
 
 
+# The side of the table a DomeMaster3D camera's interocular distance map is read into (form 'i').
+SEPARATION_SIZE = 128
+
+
+def separation_values(path, runtime):
+    """A DomeMaster3D camera's interocular distance map (MoonRay reads its red channel over the picture, by the pixel's
+    place, to scale the eye's offset) as SEPARATION_SIZE x SEPARATION_SIZE values, top row first; made once with the
+    runtime's oiiotool and kept in the cache, named by the image's path, size and time."""
+    import uuid
+    from pathlib import Path
+    from .moonlightipr_materials import Compiler, cache_folder
+    source = Path(path)
+    stat = source.stat()
+    digest = hashlib.sha256(repr((str(source.resolve()), stat.st_size, stat.st_mtime_ns, SEPARATION_SIZE, 'moonlightipr-separation-v1')).encode()).hexdigest()
+    target = cache_folder() / (digest + '.pfm')
+    if not target.is_file() or not target.stat().st_size:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staged = target.with_name(target.stem + '-' + uuid.uuid4().hex + '.pfm')
+        try:
+            Compiler(runtime).run([str(source), '--ch', 'R,R,R', '--resize', '%dx%d!' % (SEPARATION_SIZE, SEPARATION_SIZE), '-d', 'float',
+                                   '-o', str(staged)], source.name)
+            staged.replace(target)
+        finally:
+            if staged.exists():
+                staged.unlink()
+    data = target.read_bytes()
+    head = data.split(b'\n', 3)
+    width, height = (int(v) for v in head[1].split())
+    if (width, height) != (SEPARATION_SIZE, SEPARATION_SIZE):
+        raise ValueError('interocular distance map read at %d x %d' % (width, height))
+    values = struct.unpack(('<' if float(head[2]) < 0 else '>') + '%df' % (width * height * 3), head[3][:width * height * 12])
+    rows = [[values[(y * width + x) * 3] for x in range(width)] for y in range(height)]
+    return [v if math.isfinite(v) else 1.0 for row in reversed(rows) for v in row]
+
+
 def bokeh_values(path, runtime):
     """A camera's bokeh image as BOKEH_SIZE x BOKEH_SIZE brightnesses, top row first: made once with the runtime's oiiotool
     and kept in the cache, named by the image's path, size and time."""
@@ -217,6 +252,10 @@ def environment_section(scene, environment, warnings, runtime):
                     held = held_placement(item)
                     if held:
                         baked, matrix = held[0], finite(held[1])
+                if item['kind'] == 'image' and item.get('moonray_bake'):
+                    # A MoonRay EnvLight's picture placed and colour-corrected by MoonRay (env_light_bake), in linear light.
+                    from .env_light_bake import bake as env_bake
+                    baked = dict(item, path=env_bake(item['path'], item['moonray_bake'], runtime), srgb=False)
                 if item['kind'] == 'image' and not item.get('moonray_light'):
                     # A Modo environment image: half a turn about the vertical in its own space, as MoonRay is given it
                     # (environments.emit), its file laid out as Modo shows it (environment_layout): so turned, Modo's
@@ -336,6 +375,27 @@ def multiplied(records):
         else:
             result.append(record)
     return result
+
+
+# A light's extras flags (scene form 'i', shared.h LIGHT_TERMINATOR and on): a ray termination light, a two-sided rect or
+# disc, and a spot's falloff curve from bit 2 (MoonRay's angle_falloff_type: 0 none, 1 linear, 2 ease in, 3 ease out,
+# 4 ease in and out).
+EXTRA_TERMINATOR, EXTRA_TWO_SIDED, EXTRA_FALLOFF_SHIFT = 1, 2, 2
+
+
+def light_extras(light, kind):
+    """[shadow near, shadow far, aspect ratio, focal plane distance, flags] of a light record (scene form 'i';
+    entities.light_extras gives the keys): 0 and 0 shadow everything, an aspect of 1 and MoonRay's focal plane far away."""
+    def number(key, default):
+        try:
+            held = float(light.get(key, default))
+        except (TypeError, ValueError):
+            return default
+        return held if math.isfinite(held) else default
+    flags = (EXTRA_TERMINATOR if light.get('ray_termination') else 0) | (EXTRA_TWO_SIDED if light.get('two_sided') else 0)
+    flags |= (max(0, min(4, int(light.get('falloff_type', 4)))) & 7) << EXTRA_FALLOFF_SHIFT
+    return [max(0.0, number('shadow_near', 0.0)), max(0.0, number('shadow_far', 0.0)), number('aspect', 1.0) if number('aspect', 1.0) > 0 else 1.0,
+            number('focal_plane', 1.0e10), flags]
 
 
 def picture_transform(light):
@@ -506,8 +566,10 @@ def lights(scene, warnings, environment=0.0, compiler=None, closing=None, named=
         texture = -1
         if light.get('texture') and compiler is not None and kind != 'PortalLight':
             try:
+                from .moonlightipr_materials import picture_ops
                 texture = compiler.texture({'path': light['texture'], 'srgb': False, 'color_space': 'raw',
-                                            'repeat': kind in ('SphereLight', 'CylinderLight')})
+                                            'repeat': kind in ('SphereLight', 'CylinderLight'),
+                                            'picture_ops': picture_ops(light.get('picture_corrections'))})
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 warnings.append('MoonLightIPR shows %s without its texture (%s).' % (light.get('name', ''), exc))
         if filters and (kind == 'DistantLight' or compiler is None):
@@ -522,8 +584,9 @@ def lights(scene, warnings, environment=0.0, compiler=None, closing=None, named=
             # sees is seen as it shines.
             seen = light.get('disc')
             shown = working_color(finite(seen['radiance'])) + [float(seen['angle'])] if seen else [c * scale for c in color] + [angle]
-            distant.append(unit(matrix[8:11]) + [c * scale for c in color] + [angle, (1 if seen or light.get('camera_visible') else 0) | (int(light.get('hidden_from', 0)) & 15) << 2]
-                           + unit(matrix[0:3]) + unit(matrix[4:7]) + [texture] + shown + picture_transform(light if texture >= 0 else {}))
+            distant.append(unit(matrix[8:11]) + [c * scale for c in color] + [angle, (1 if seen or light.get('camera_visible') else 0) | (int(light.get('hidden_from', 0)) & 63) << 2]
+                           + unit(matrix[0:3]) + unit(matrix[4:7]) + [texture] + shown + picture_transform(light if texture >= 0 else {})
+                           + light_extras(light, kind))
             if closing is not None:
                 closing.setdefault('distant', []).append(unit(ending[8:11]) + unit(ending[0:3]) + unit(ending[4:7]))
             if named is not None:
@@ -540,6 +603,9 @@ def lights(scene, warnings, environment=0.0, compiler=None, closing=None, named=
         # A cylinder stands along its local Y axis and emits from its side.
         area = (4 * math.pi * radius ** 2 if kind == 'SphereLight' else width * height if kind in ('RectLight', 'PortalLight')
                 else 2 * math.pi * radius * height if kind == 'CylinderLight' else math.pi * radius ** 2)
+        if kind == 'SpotLight' and light_extras(light, kind)[2] != 1.0:
+            # Its lens is an ellipse, taller than wide by its aspect ratio (form 'i'), as MoonRay's SpotLight's area.
+            area /= light_extras(light, kind)[2]
         cone = float(light.get('cone', 45))
         if kind == 'RectLight':
             # A rect light's cone is MoonRay's Spread, as 90 degrees times it (90: every way, MoonRay's default 1).
@@ -563,11 +629,14 @@ def lights(scene, warnings, environment=0.0, compiler=None, closing=None, named=
             named.setdefault('local', []).append(light.get('identity', str(index)))
         # Seen by the camera where it stands, as MoonRay shows a light whose Visible in Camera is on (a portal never).
         # Bit 1: the camera sees it; bits 3 to 6: the kinds of rays it is hidden from (entities.hidden_bits).
-        seen = (1 if light.get('camera_visible') and kind != 'PortalLight' else 0) | (int(light.get('hidden_from', 0)) & 15) << 2
+        seen = (1 if light.get('camera_visible') and kind != 'PortalLight' else 0) | (int(light.get('hidden_from', 0)) & 63) << 2
+        # A rect or disc set to Reverse shines from its back: its emitting direction turned round (light_extras).
+        facing = 1.0 if light.get('reverse') and kind in ('RectLight', 'DiskLight') else -1.0
         local.append(struct.pack('<I20fiI', LOCAL_LIGHTS[kind], *(matrix[12:15] + unit(matrix[0:3]) + unit(matrix[4:7])
-            + [-v for v in unit(matrix[8:11])] + [width, height, radius] + [c * normalization for c in color]
+            + [facing * v for v in unit(matrix[8:11])] + [width, height, radius] + [c * normalization for c in color]
             + [cone, max(0.0, cone - 2 * float(light.get('soft_edge', 0)))]), texture, seen)
             + struct.pack('<11fI', *picture_transform(light if texture >= 0 else {}))
+            + struct.pack('<4fI', *light_extras(light, kind))
             + (packed_filters(filters, compiler, matrix, warnings) if compiler is not None else struct.pack('<I', 0)))
     return distant, local
 
@@ -616,7 +685,8 @@ def emitter(mesh, settings, warnings):
     shown, surface = mesh_camera(settings) if 'mesh_camera_mode' in settings else (settings.get('light_seen', True), True)
     seen = (1 if shown else 0) | (2 if settings.get('light_alone') or not (shown or surface) else 0) | (int(settings.get('light_hidden', 0)) & 15) << 2
     return (struct.pack('<I20fiI', MESH_LIGHT, *([0.0] * 12 + [1.0, 1.0, 1.0] + [c / (math.pi * cached[1]) for c in color] + [0.0, 0.0]), -1, seen)
-            + struct.pack('<11fI', *picture_transform({})) + struct.pack('<I', 0) + cached[0])
+            + struct.pack('<11fI', *picture_transform({})) + struct.pack('<4fI', *light_extras({}, 'MeshLight'))
+            + struct.pack('<I', 0) + cached[0])
 
 
 def seen_by(item):
@@ -1039,6 +1109,18 @@ def with_weights(mesh, available, slots):
         if not key.startswith('@vmap:'):
             continue
         name = key[len('@vmap:'):]
+        from . import curvature
+        from .shader_tree_masks import RGB_SUFFIX
+        bent_name, _, bent_part = name.rpartition(RGB_SUFFIX)
+        if not bent_name or bent_part not in ('0', '1', '2'):
+            bent_name, bent_part = name, '0'
+        if curvature.parse(bent_name) is not None:
+            # A CurvatureMap, worked out at each vertex (curvature.weights), one channel of its colour.
+            try:
+                available[key] = [(value, 0.0) for value in curvature.weights(mesh, bent_name, int(bent_part))]
+            except (KeyError, IndexError, TypeError, ValueError):
+                pass
+            continue
         corners = (mesh.get('corner_attributes') or {}).get(name)
         points = (mesh.get('point_attributes') or {}).get(name)
         from .shader_tree_masks import RGB_SUFFIX
@@ -1047,7 +1129,8 @@ def with_weights(mesh, available, slots):
             # One channel of a colour map (a graph's RGB Vertex Map node: shader_tree_masks.ipr_rows), as a weight.
             for source in ('corner_attributes', 'point_attributes'):
                 held = (mesh.get(source) or {}).get(base)
-                if held and held.get('kind') == 'color':
+                # A colour map, or any of three numbers (a primvar reader's vector, normal or point).
+                if held and held.get('kind') != 'float' and held.get('values') and len(held['values'][0]) >= 3:
                     taken = {'kind': 'float', 'values': [[float(value[int(part)])] for value in held['values']]}
                     corners, points = (taken, None) if source == 'corner_attributes' else (None, taken)
                     break
@@ -1472,11 +1555,12 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     lens = [0.0, 1.0, 0, 0.0]
     if camera.get('dof'):
         stop, focus = float(camera.get('f_stop', 4)), float(camera.get('focus_distance', 4))
-        if stop <= 0 or focus <= 0:
-            raise ValueError('Depth of field requires positive f-stop and focus distance')
-        blades = int(camera.get('iris_blades', 0))
-        # The lens in units of the scene, a unit being scene_scale metres (ProjectiveCamera.cc).
-        lens = [camera['focal_mm'] / stop / 2000 / scene_scale, focus, blades if blades >= 3 else 0, float(camera.get('iris_rotation', 0))]
+        # Depth of field on with no aperture or focus distance (a MoonRay camera item's dof ticked, its aperture left at
+        # 0): sharp, as MoonRay renders it. MoonLightIPR refused the whole scene for it (the wiring audit, 2026-12-07).
+        if stop > 0 and focus > 0 and math.isfinite(stop) and math.isfinite(focus):
+            blades = int(camera.get('iris_blades', 0))
+            # The lens in units of the scene, a unit being scene_scale metres (ProjectiveCamera.cc).
+            lens = [camera['focal_mm'] / stop / 2000 / scene_scale, focus, blades if blades >= 3 else 0, float(camera.get('iris_rotation', 0))]
     # A perspective camera's film offset moves the middle of the picture, in halves of the film's width, as MoonRay's
     # window does; other cameras keep theirs at the middle.
     film_shift = [0.0, 0.0]
@@ -1542,7 +1626,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     # Form 'g': a MoonRay camera item's clipping planes and a DomeMaster3D camera's eye, and the frame's noise
     # (camera_clip, dome_eye, frame_noise).
     # Form 'h': a material may have a back material, MoonRay's DwaTwoSidedMaterial (moonlightipr_layered.two_sided).
-    parts = [b'MLSh',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
+    parts = [b'MLSi',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
                                   | (SCENE_WORKING_SPACE if working else 0) | (SCENE_MOTION if motion else 0)
                                   # See-through surfaces cast whole shadows unless the scene asks for lighter ones, as in MoonRay.
                                   | (SCENE_PRESENCE_SHADOWS if settings.get('enable_presence_shadows') else 0)
@@ -1568,7 +1652,22 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
              # A MoonRay camera item's clipping planes and a DomeMaster3D camera's stereo eye (form 'g').
              struct.pack('<4f', *camera_clip(camera), *dome_eye(camera)),
              # The frame's noise (form 'g', frame_noise).
-             struct.pack('<I', frame_noise(scene, settings))]
+             struct.pack('<I', frame_noise(scene, settings)),
+             # A SphericalCamera's Inside Out with an offset radius (form 'i'): each ray starts that far out along its way
+             # and is turned back (SphericalCamera::createRayImpl).
+             struct.pack('<fI', float(camera.get('inside_out_radius', 0.0) or 0.0), 1 if camera.get('inside_out_radius') else 0)]
+    # A DomeMaster3D camera's interocular distance map (form 'i'): its size, then its red channel, top row first; 0 none.
+    import subprocess
+    separation = None
+    held = camera.get('dome_stereo') or {}
+    if held.get('separation_map') and dome_eye(camera)[0]:
+        try:
+            separation = separation_values(held['separation_map'], runtime)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            warnings.append('MoonLightIPR draws the eye without its interocular distance map (%s).' % exc)
+    parts.append(struct.pack('<I', SEPARATION_SIZE if separation else 0))
+    if separation:
+        parts.append(struct.pack('<%df' % len(separation), *separation))
     # A bokeh image: its size and its brightnesses, top row first (form 'B'); 0 for none.
     import subprocess
     bokeh = None
@@ -1873,7 +1972,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         warnings.append('MoonLightIPR does not show points.')
     table = light_sets(scene, named, linked, instances, warnings)
     parts.append(struct.pack('<I', len(distant)))
-    parts += [struct.pack('<7fI6fi4f11fI', *light) for light in distant]
+    parts += [struct.pack('<7fI6fi4f11fI4fI', *light) for light in distant]
     parts += [struct.pack('<I', len(local))] + local
     parts += [struct.pack('<I', len(meshes))] + meshes + [struct.pack('<I', len(instances))] + instances
     if motion:

@@ -124,6 +124,29 @@ class Wrappers(unittest.TestCase):
         off = self.wrapped('DwaColorCorrectMaterial', {'gain': 0.0, 'on': False})['color']
         self.assertEqual([round(c, 5) for c in off], [round(c, 5) for c in plain(RED)['color']])
 
+    def test_a_gain_map_is_a_multiply_layer_on_the_corrected_colours(self):
+        # MoonRay: the colour times the gain times the map, mixed by Mix. The wiring audit, 2026-12-07.
+        nodes = {'out': {'type': 'DwaColorCorrectMaterial', 'parameters': {'gain': 2.0, 'mix': 0.5}, 'inputs': {'input_material': 'r', 'gain': 'img'}},
+                 'r': {'type': 'DwaBaseMaterial', 'parameters': dict(RED), 'inputs': {}},
+                 'img': {'type': 'image', 'parameters': {'file': 'C:/nowhere/gain.png'}, 'inputs': {}}}
+        surface, source, notes = made({'version': 1, 'root': 'out', 'nodes': nodes})
+        self.assertFalse([n for n in notes if 'Color Correct' in n], notes)
+        # The node's own gain is not also folded into the colour.
+        self.assertEqual([round(c, 5) for c in surface['color']], [round(c, 5) for c in plain(RED)['color']])
+        made_layers = layered.gain_maps(source, notes.append, None)
+        self.assertEqual(sorted(layer['effect'] for layer in made_layers), sorted(layered.GAIN_CHANNELS))
+        for layer in made_layers:
+            self.assertEqual((layer['blend'], layer['opacity'], layer['corrections']['brightness']), ('multiply', 0.5, 2.0))
+            self.assertTrue(layer['path'].endswith('gain.png'))
+
+    def test_a_gain_map_beside_a_hue_shift_is_named(self):
+        nodes = {'out': {'type': 'DwaColorCorrectMaterial', 'parameters': {'hue_shift': 0.2}, 'inputs': {'input_material': 'r', 'gain': 'img'}},
+                 'r': {'type': 'DwaBaseMaterial', 'parameters': dict(RED), 'inputs': {}},
+                 'img': {'type': 'image', 'parameters': {'file': 'C:/nowhere/gain.png'}, 'inputs': {}}}
+        _, source, notes = made({'version': 1, 'root': 'out', 'nodes': nodes})
+        self.assertTrue([n for n in notes if 'Color Correct' in n], notes)
+        self.assertNotIn('_gain_maps', source)
+
     def test_adjust_turns_the_diffuse_off(self):
         surface = self.wrapped('DwaAdjustMaterial', {'disable_diffuse': True})
         self.assertEqual([round(c, 5) for c in surface['color']], [0.0, 0.0, 0.0])
@@ -167,7 +190,7 @@ class TwoSided(unittest.TestCase):
         self.assertEqual(kernel.count('sidedMaterial(mesh.materialIds'), 2)
         loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
         self.assertIn('material.backMaterial = int(in.value<uint32_t>());', loader)
-        self.assertIn('if (mark != 0x68534c4d)', loader)
+        self.assertIn('if (mark != 0x69534c4d)', loader)
 
 
 class Scene(unittest.TestCase):
@@ -184,6 +207,64 @@ class Scene(unittest.TestCase):
             self.assertFalse(isinstance(made_['moonlightipr'], str) and made_['moonlightipr'].startswith('error'), made_['moonlightipr'])
             packed.append(made_['moonlightipr'])
         self.assertNotEqual(packed[0], packed[1])
+
+
+
+def mask_picture():
+    """A 4 x 4 PFM, black left, white right."""
+    import struct
+    import tempfile
+    path = Path(tempfile.mkdtemp()) / 'mask.pfm'
+    row = [v for x in range(4) for v in ([1.0] * 3 if x >= 2 else [0.0] * 3)]
+    path.write_bytes(b'PF\n4 4\n-1.0\n' + struct.pack('<48f', *(row * 4)))
+    return str(path)
+
+
+class MaskedRows(unittest.TestCase):
+    """A Layer or Mix material whose mask a map makes: its materials as rows blended at each point (masked_rows), not at
+    the node's Mask value. The wiring audit, 2026-12-07."""
+    def layer_graph(self, mask=0.8, **extra):
+        nodes = {'out': {'type': 'DwaLayerMaterial', 'parameters': dict({'mask': mask}, **extra),
+                         'inputs': {'material_A': 'r', 'material_B': 'b', 'mask': 'img'}},
+                 'r': {'type': 'DwaBaseMaterial', 'parameters': dict(RED), 'inputs': {}},
+                 'b': {'type': 'DwaBaseMaterial', 'parameters': dict(BLUE), 'inputs': {}},
+                 'img': {'type': 'image', 'parameters': {'file': mask_picture(), 'srgb': False}, 'inputs': {}}}
+        return {'version': 1, 'root': 'out', 'nodes': nodes}
+
+    def test_bottom_whole_then_top_in_a_masked_group(self):
+        g = self.layer_graph()
+        rows = layered.masked_rows({'node_graph': g, 'native_parameters': {}}, lambda what: None, mm.native_surface, None)
+        kinds = [(row.get('kind'), row.get('effect'), [x['id'] for x in row.get('groups', [])]) for row in rows]
+        self.assertEqual(kinds, [('materialBase', 'diffCol', []), ('imageMap', 'layerMask', []), ('materialBase', 'diffCol', ['out:mask'])])
+        self.assertEqual(rows[1]['mask_target'], 'out:mask')
+        self.assertEqual(rows[2]['groups'][0]['opacity'], 0.8)
+        self.assertEqual([round(c, 5) for c in rows[0]['material']['color']], [round(c, 5) for c in plain(BLUE)['color']])
+        self.assertEqual([round(c, 5) for c in rows[2]['material']['color']], [round(c, 5) for c in plain(RED)['color']])
+
+    def test_compiled_with_a_group_and_no_note(self):
+        g = self.layer_graph()
+        compiler = mm.Compiler()
+        compiler.material({'shader': 'DwaBaseMaterial', 'color': [.5] * 3, 'node_graph': g, 'native_shader': 'DwaLayerMaterial',
+                           'native_parameters': {}}, 'layered')
+        self.assertFalse([w for w in compiler.warnings() if 'mask' in w], compiler.warnings())
+        channels = [struct_channel(layer) for layer in compiler.layers]
+        self.assertIn(mm.LAYER_GROUP_BEGIN, channels)
+        self.assertIn(mm.LAYER_GROUP_END, channels)
+
+    def test_another_colour_space_keeps_the_masks_value(self):
+        g = self.layer_graph(blend_color_space=1)
+        self.assertIsNone(layered.masked_rows({'node_graph': g, 'native_parameters': {}}, lambda what: None, mm.native_surface, None))
+
+    def test_a_two_material_mix(self):
+        g = self.layer_graph()
+        g['nodes']['out'] = {'type': 'DwaMixMaterial', 'parameters': {'mix': 0.5}, 'inputs': {'material0': 'b', 'material1': 'r', 'mix': 'img'}}
+        rows = layered.masked_rows({'node_graph': g, 'native_parameters': {}}, lambda what: None, mm.native_surface, None)
+        self.assertEqual(rows[2]['groups'][0], {'id': 'out:mix', 'blend': 'normal', 'opacity': 0.5})
+
+
+def struct_channel(packed):
+    import struct
+    return struct.unpack_from('<I', packed, 0)[0]
 
 
 if __name__ == '__main__':

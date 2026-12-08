@@ -34,7 +34,7 @@ class FullTexturesForRender(unittest.TestCase):
         # were written in order (pfm_files): the full-size copies made before had their bands out of order.
         # Each image's own side (the Texture Manager's), 1024 unless chosen: its key as it had, full size 'full-rows'.
         self.assertIn("stat.st_mtime_ns, side or 'full-rows', 'moonlightipr-v4'", source)
-        self.assertIn("side = self.side_for(source)", source)
+        self.assertIn("side = self.side_for(source, relief)", source)
         self.assertIn("elif (self.side if side is None else side) and max(width, height) > (self.side if side is None else side):", source)
 
 

@@ -580,6 +580,24 @@ def texture_transform(entity):
             'mirror_v': bool(value(entity, 'texture_mirror_v')), 'border': border if len(border) == 3 else [1.0, 1.0, 1.0]}
 
 
+PICTURE_CORRECTIONS = ('gamma', 'contrast', 'saturation', 'gain', 'offset', 'temperature')
+
+
+def picture_corrections(entity):
+    """A light's colour corrections of its picture, as authored or MoonRay's defaults: {name: [r, g, b]}."""
+    found = {}
+    attributes = catalog()[entity['class']]['attributes']
+    for key in PICTURE_CORRECTIONS:
+        if key not in attributes:
+            continue
+        held = value(entity, key)
+        try:
+            found[key] = [float(v) for v in held][:3] if isinstance(held, (list, tuple)) else [float(held)] * 3
+        except (TypeError, ValueError):
+            continue
+    return found
+
+
 def checked(scene):
     """The scene's entities, validated again: a snapshot may come from a file or another version. A light's own Presence
     Shadows is not written while Automatic Presence Shadows decides them (presence_shadows)."""
@@ -593,6 +611,12 @@ def checked(scene):
         if entity['class'] == 'VdbGeometry':
             parameters = resolve_vdb(parameters, scene)
             if parameters is None:  # a sequence's file, outside its frames, not held
+                continue
+            # A file that is not there (left out where it is read, located, which says so: "File not found"): the shape
+            # left out with it. MoonRay draws nothing for it; XPU2 refused the whole scene and gave it to XPU (a report,
+            # 2026-12-07).
+            model = parameters.get('model') or ''
+            if not model or not Path(str(model)).is_file():
                 continue
         result.append(dict(entity, parameters=parameters))
     return result
@@ -988,7 +1012,7 @@ def mesh_lights(scene, warnings=None):
                               # Its six lobe switches as authored, for MoonRay (lighting.py), and as MoonLightIPR's kinds.
                               light_lobes={'visible_' + lobe: bool(value(entity, 'visible_' + lobe))
                                            for _, pair in LOBE_PAIRS for lobe in pair},
-                              light_hidden=hidden_bits(lobes_seen(entity, label, warnings)),
+                              light_hidden=hidden_bits(lobes_seen(entity, label, warnings, split=True)),
                               light_intensity=float(value(entity, 'intensity')) * 2 ** float(value(entity, 'exposure')))
     production['objects'] = objects
     return dict(scene, production=production, entities=[e for e in scene['entities'] if e['class'] != 'MeshLight'])
@@ -1133,9 +1157,12 @@ def package_of(name):
 
 
 def channel_owner(name):
-    """What a class's channels are named under in item.channel commands (owner$channel): its package for a camera or
-    a light made a Modo one, its item type for the rest."""
-    return package_of(name) or item_type(name)
+    """What a class's channels are named under in item.channel commands (owner$channel): the Modo item type a camera or
+    a light is made as (camera, areaLight...), its own item type for the rest. Not the package: Modo does not take a
+    package's name there ("command argument parsing failed"), and every control of a dw camera's or light's tab that
+    reads a channel was missing from its form, from when they became Modo items (2026-10-18 cameras, 2026-12-05 lights)
+    until 2026-12-07: a dwTiltShiftCamera's tab showed no lens tilt."""
+    return native_type(name) or item_type(name)
 
 
 def class_of(item):
@@ -2052,13 +2079,14 @@ def camera_view(camera, entity, matrix, note):
         eye = int(value(entity, 'stereo_view') or 0)
         if eye in (1, 2):
             # The eye it renders (moonlightipr_scene.dome_eye): off the middle by half the interocular distance, turned
-            # with each ray about the up axis, its rays meeting the middle's at the convergence distance. Its
-            # interocular distance map and head tilt map are not read.
+            # with each ray about the up axis, its rays meeting the middle's at the convergence distance; the distance
+            # scaled at each pixel by its interocular distance map's red (scene form 'i'). Its head tilt map MoonRay
+            # itself does not read (DomeMaster3DCamera.cc keeps it under #if 0).
             view['dome_stereo'] = {'eye': 'left' if eye == 1 else 'right', 'flip_x': bool(value(entity, 'flip_ray_x')),
                                    'interocular': float(value(entity, 'stereo_interocular_distance')),
                                    'convergence': float(value(entity, 'stereo_convergence_distance'))}
             if entity['parameters'].get('interocular_distance_map_file_name'):
-                note('its interocular distance map')
+                view['dome_stereo']['separation_map'] = str(entity['parameters']['interocular_distance_map_file_name'])
         view.update(projection='spherical', projection_values=[up, -up / 2, across, -across / 2])
         if value(entity, 'zenith_mode'):
             # Zenith mode (DomeMaster3DCamera::createDirection): the dome looks up its own up axis. Its ray for a place
@@ -2102,10 +2130,10 @@ def camera_projection(entity):
         middle = (low + high) / 2 + math.radians(float(value(entity, 'latitude_zoom_offset')))
         latitude = [zoom * (high - low), middle + (low - middle) * zoom]
         # Inside Out turns each ray about (camera_view); its offset radius, which MoonRay reads with Inside Out alone,
-        # starts each ray off the middle, which MoonLightIPR's camera cannot.
+        # starts each ray that far out along its way, turned back: MoonLightIPR's camera does both (scene form 'i';
+        # before it, such a camera was not drawn).
         inside_out = bool(value(entity, 'inside_out'))
-        if inside_out and float(value(entity, 'offset_radius') or 0):
-            return None
+        radius = float(value(entity, 'offset_radius') or 0) if inside_out else 0.0
         if [float(value(entity, key)) for key in ('min_latitude', 'max_latitude', 'min_longitude', 'max_longitude')] == [-90.0, 90.0, -180.0, 180.0]:
             # MoonRay keeps its earlier convention for the whole sphere: the view axis is in the
             # middle of the picture.
@@ -2113,6 +2141,9 @@ def camera_projection(entity):
         else:
             low, high = math.radians(float(value(entity, 'min_longitude'))), math.radians(float(value(entity, 'max_longitude')))
         middle = (low + high) / 2 + math.radians(float(value(entity, 'longitude_zoom_offset')))
+        if radius and math.isfinite(radius):
+            return {'projection': 'spherical', 'projection_values': latitude + [zoom * (high - low), middle + (low - middle) * zoom],
+                    'inside_out_radius': radius}
         return {'projection': 'spherical', 'projection_values': latitude + [zoom * (high - low), middle + (low - middle) * zoom],
                 **({'inside_out': True} if inside_out else {})}
     return None
@@ -2130,6 +2161,69 @@ def sphere(radius, segments=48, rings=24):
     faces = [[r * segments + s, r * segments + (s + 1) % segments, (r + 1) * segments + (s + 1) % segments, (r + 1) * segments + s]
              for r in range(rings) for s in range(segments)]
     return vertices, faces
+
+
+def clipped_sphere(radius, zmin=-1.0, zmax=1.0, phi_max=360.0, segments=48, rings=24):
+    """MoonRay's SphereGeometry as a mesh (geom prim Sphere): its pole along z, cut to zmin..zmax (held to the radius)
+    and swept phi_max degrees from +x towards +y; its faces facing out; and its UVs, MoonRay's st (phi / phi max, and
+    theta from the cut at zmin to the one at zmax), at each corner. Returns (vertices, faces, uvs)."""
+    radius = abs(radius) or 1.0
+    low, high = (max(-radius, min(radius, v)) for v in (min(zmin, zmax), max(zmin, zmax)))
+    theta_min, theta_max = math.acos(low / radius), math.acos(high / radius)
+    sweep = math.radians(max(0.0, min(360.0, phi_max)))
+    if sweep <= 0 or theta_min <= theta_max:
+        return [], [], []
+    whole = sweep >= 2 * math.pi - 1e-9
+    columns = max(3, int(round(segments * sweep / (2 * math.pi))))
+    rows = max(1, int(round(rings * (theta_min - theta_max) / math.pi)))
+    across = columns if whole else columns + 1
+    vertices = []
+    for r in range(rows + 1):
+        theta = theta_min + (theta_max - theta_min) * r / rows
+        for c in range(across):
+            phi = sweep * c / columns
+            vertices.append([radius * math.sin(theta) * math.cos(phi), radius * math.sin(theta) * math.sin(phi), radius * math.cos(theta)])
+    faces, uvs = [], []
+    for r in range(rows):
+        for c in range(columns):
+            nxt = (c + 1) % across
+            # From theta_min up towards +z, and round with phi: (r, c), (r, c + 1), (r + 1, c + 1), (r + 1, c) faces out.
+            faces.append([r * across + c, r * across + nxt, (r + 1) * across + nxt, (r + 1) * across + c])
+            uvs += [(c / columns, r / rows), ((c + 1) / columns, r / rows), ((c + 1) / columns, (r + 1) / rows), (c / columns, (r + 1) / rows)]
+    return vertices, faces, uvs
+
+
+# MoonRay's geometry visibility switches as a Modo mesh's (moonlightipr_scene.seen_by): camera, indirect, reflection,
+# refraction, subsurface, shadow, each on where any of MoonRay's switches for it is.
+VISIBILITY = (('visible_in_camera',), ('visible_diffuse_reflection', 'visible_diffuse_transmission'),
+              ('visible_glossy_reflection', 'visible_mirror_reflection'), ('visible_glossy_transmission', 'visible_mirror_transmission'),
+              (), ('visible_shadow',))
+
+
+def shape_settings(entity, mesh, label, warnings):
+    """A Box or Sphere geometry's visibility, reversed normals and sidedness, on its mesh for MoonLightIPR."""
+    params = entity.get('parameters') or {}
+
+    def switch(key):
+        held = params.get(key, True)
+        return held.strip().lower() not in ('0', 'false') if isinstance(held, str) else bool(held)
+    shown = [any(switch(key) for key in keys) if keys else True for keys in VISIBILITY]
+    if not all(shown):
+        mesh['visibility'] = shown
+    if switch('reverse_normals') if 'reverse_normals' in params else False:
+        mesh['faces'] = [list(reversed(face)) for face in mesh['faces']]
+        if mesh.get('uvs'):
+            corners, start, flipped = mesh['uvs'], 0, []
+            for face in mesh['faces']:
+                flipped += list(reversed(corners[start:start + len(face)]))
+                start += len(face)
+            mesh['uvs'] = flipped
+    try:
+        sided = int(float(params.get('side_type', 0)))
+    except (TypeError, ValueError):
+        sided = 0
+    if sided == 1:
+        warnings.append('MoonLightIPR draws %s two-sided (its Side Type is single-sided in MoonRay).' % label)
 
 
 def even_fog(entities, name):
@@ -2175,7 +2269,7 @@ LOBE_PAIRS = (('indirect', ('diffuse_reflection', 'diffuse_transmission')),
               ('refraction', ('glossy_transmission', 'mirror_transmission')))
 
 
-def lobes_seen(entity, label, warnings):
+def lobes_seen(entity, label, warnings, split=False):
     """A MoonRay light's six lobe switches (visible_diffuse_*, visible_glossy_*, visible_mirror_*) by the kinds of rays
     MoonLightIPR tells apart: diffuse light ('indirect'), glossy reflections ('glossy'), mirror reflections ('mirror') and
     refractions ('refraction', glossy and mirror alike); 'reflection' is glossy or mirror, for an environment's reflected
@@ -2183,10 +2277,17 @@ def lobes_seen(entity, label, warnings):
     surfaces use, goes with it, with a notice where it differs); a refraction pair set differently is seen, with a notice.
     Each reflection switch was paired with the other before, so Visible Glossy Reflection or Visible Mirror Reflection
     off alone, and Visible Diffuse Reflection off alone, changed nothing (soak lights, 2026-12-01). A class without the
-    switches is seen by all."""
+    switches is seen by all. split (a light's, from scene form 'i'): diffuse transmission ('diffuse_through'), glossy
+    transmission ('glossy_through') and mirror transmission ('mirror_through') each its own, with no notice."""
     attributes = catalog()[entity['class']]['attributes']
     seen = {lobe: bool(value(entity, 'visible_' + lobe)) if 'visible_' + lobe in attributes else True
             for _, pair in LOBE_PAIRS for lobe in pair}
+    if split:
+        return {'indirect': seen['diffuse_reflection'], 'glossy': seen['glossy_reflection'], 'mirror': seen['mirror_reflection'],
+                'reflection': seen['glossy_reflection'] or seen['mirror_reflection'],
+                'refraction': seen['glossy_transmission'] or seen['mirror_transmission'],
+                'diffuse_through': seen['diffuse_transmission'], 'glossy_through': seen['glossy_transmission'],
+                'mirror_through': seen['mirror_transmission']}
 
     def differ(first, second, how):
         if seen[first] != seen[second]:
@@ -2202,11 +2303,51 @@ def lobes_seen(entity, label, warnings):
 
 def hidden_bits(shown):
     """The engine's bits for the kinds of rays a light is hidden from (shared.h HIDDEN_FROM_*): 1 diffuse light,
-    2 glossy reflections, 4 refractions, 8 mirror reflections. Where the glossy and mirror switches are not told apart,
-    'reflection' stands for both."""
+    2 glossy reflections, 4 glossy refractions, 8 mirror reflections, 16 diffuse transmission, 32 mirror refractions.
+    Where the glossy and mirror switches are not told apart, 'reflection' stands for both, and 'refraction' for both
+    refractions; where diffuse transmission is not told apart, it follows diffuse light. Before scene form 'i' both
+    refractions were bit 4 and diffuse transmission went with diffuse light (the GPU ranks, 2026-12-07)."""
     glossy, mirror = shown.get('glossy', shown.get('reflection', True)), shown.get('mirror', shown.get('reflection', True))
-    return ((0 if shown.get('indirect', True) else 1) | (0 if glossy else 2) | (0 if shown.get('refraction', True) else 4)
-            | (0 if mirror else 8))
+    indirect = shown.get('indirect', True)
+    glossy_through = shown.get('glossy_through', shown.get('refraction', True))
+    mirror_through = shown.get('mirror_through', shown.get('refraction', True))
+    diffuse_through = shown.get('diffuse_through', indirect)
+    return ((0 if indirect else 1) | (0 if glossy else 2) | (0 if glossy_through else 4) | (0 if mirror else 8)
+            | (0 if diffuse_through else 16) | (0 if mirror_through else 32))
+
+
+def light_extras(entity, name, label, warnings):
+    """What scene form 'i' gives MoonLightIPR of a MoonRay light beyond its shape and colour (the GPU ranks, 2026-12-07):
+    its shadow distances (min/max_shadow_distance, from the lit point), whether it is a ray termination light, its
+    sidedness (a rect or disc: reverse shines from its back, 2-sided from both), and a spot's falloff curve, aspect ratio
+    and focal plane. {key: value}, defaults left out."""
+    attributes = catalog()[name]['attributes']
+    out = {}
+    for key, target in (('min_shadow_distance', 'shadow_near'), ('max_shadow_distance', 'shadow_far')):
+        if key in attributes:
+            held = float(value(entity, key) or 0.0)
+            if math.isfinite(held) and held > 0:
+                out[target] = held
+    if 'ray_termination' in attributes and value(entity, 'ray_termination'):
+        out['ray_termination'] = True
+    if 'sidedness' in attributes:
+        sided = int(value(entity, 'sidedness') or 0)
+        if name in ('RectLight', 'DiskLight'):
+            if sided == 1:
+                out['reverse'] = True
+            elif sided == 2:
+                out['two_sided'] = True
+        elif sided:
+            warnings.append('MoonLightIPR shows %s shining outward only: its Sidedness is drawn on rect and disk lights.' % label)
+    if name == 'SpotLight':
+        out['falloff_type'] = max(0, min(4, int(value(entity, 'angle_falloff_type'))))
+        aspect = float(value(entity, 'aspect_ratio') or 1.0)
+        if math.isfinite(aspect) and aspect > 0 and aspect != 1.0:
+            out['aspect'] = aspect
+        focal = float(value(entity, 'focal_plane_distance'))
+        if math.isfinite(focal):
+            out['focal_plane'] = focal
+    return out
 
 
 def preview(scene, warnings):
@@ -2247,9 +2388,13 @@ def preview(scene, warnings):
                         warnings.append('MoonLightIPR shows the image of %s without its colour tint.' % label)
                     # Placed as MoonRay places it (moonray_light): its own matrix, without the half turn a Modo
                     # environment image is given (moonlightipr_scene.environment_section).
+                    # Its picture's placement and colour corrections, made by MoonRay as MoonLightIPR's environment is
+                    # packed (env_light_bake: the light rendered through a latitude-longitude camera).
+                    from .env_light_bake import changes as env_changes
                     environments.append(dict(shown, kind='image', name=label, identity=entity['identity'], path=texture, matrix=matrix,
                                              intensity=intensity * sum(color) / 3, moonray_light=True,
-                                             srgb=Path(texture).suffix.lower() not in ('.exr', '.hdr', '.tx')))
+                                             srgb=Path(texture).suffix.lower() not in ('.exr', '.hdr', '.tx'),
+                                             moonray_bake=env_changes(entity.get('parameters') or {})))
                 else:
                     environments.append(dict(shown, kind='constant', name=label, identity=entity['identity'], zenith=color, nadir=color,
                                              intensity=intensity))
@@ -2260,9 +2405,10 @@ def preview(scene, warnings):
             light = {'kind': name, 'identity': entity['identity'], 'name': label, 'color': color, 'intensity': intensity, 'matrix': matrix,
                      'filters': filters}
             # The kinds of rays it is hidden from, by MoonRay's lobe switches (a portal shows the environment: none).
-            hidden = hidden_bits(lobes_seen(entity, label, warnings)) if name != 'PortalLight' else 0
+            hidden = hidden_bits(lobes_seen(entity, label, warnings, split=True)) if name != 'PortalLight' else 0
             if hidden:
                 light['hidden_from'] = hidden
+            light.update(light_extras(entity, name, label, warnings))
             if entity.get('matrix_close'):
                 light['matrix_close'] = entity['matrix_close']
             # Visible in Camera forced on (1): the camera sees it shining. Left to the scene's default, MoonRay hides it.
@@ -2273,6 +2419,9 @@ def preview(scene, warnings):
                 # How MoonRay lays that picture across the light: its repeats, mirroring, turn, offset, coverage and
                 # the colour past its edge (Light.cc's texture_* attributes, ImageDistribution).
                 light['texture_transform'] = texture_transform(entity)
+                # The colour corrections MoonRay makes to that picture (gamma, contrast, saturation, gain, offset,
+                # temperature: pbr ImageDistribution), made as MoonLightIPR converts it (moonlightipr_materials.picture_ops).
+                light['picture_corrections'] = picture_corrections(entity)
             if filters and name == 'DistantLight':
                 warnings.append('MoonLightIPR applies only intensity filters to distant light %s.' % label)
             light.update({target: float(value(entity, key)) for key, target in PREVIEW_LIGHTS[name].items()})
@@ -2297,9 +2446,19 @@ def preview(scene, warnings):
                 light['soft_edge'] = max(0.0, light['cone'] - float(value(entity, 'inner_cone_angle'))) / 2
             lights.append(light)
         elif name in ('BoxGeometry', 'SphereGeometry'):
-            vertices, faces = box(value(entity, 'size')) if name == 'BoxGeometry' else sphere(float(value(entity, 'radius')))
+            uvs = None
+            if name == 'BoxGeometry' or entity['parameters'].get('modo_volume'):
+                vertices, faces = box(value(entity, 'size')) if name == 'BoxGeometry' else sphere(float(value(entity, 'radius')))
+            else:
+                # As MoonRay makes it: about its z axis, cut to its z range and its sweep, with MoonRay's UVs.
+                vertices, faces, uvs = clipped_sphere(float(value(entity, 'radius')), float(value(entity, 'zmin')),
+                                                      float(value(entity, 'zmax')), float(value(entity, 'phi_max')))
             mesh = {'name': label, 'identity': entity['identity'], 'vertices': vertices, 'faces': faces, 'matrix': matrix,
                     'material': entity['parameters'].get('modo_material', ''), 'smooth': name == 'SphereGeometry'}
+            if uvs is not None:
+                mesh['uvs'] = uvs
+            # Its geometry settings, as a Modo mesh's (the wiring audit, 2026-12-07: they reached MoonRay alone).
+            shape_settings(entity, mesh, label, warnings)
             if entity.get('matrix_close'):
                 mesh['matrix_close'] = entity['matrix_close']
             if entity['parameters'].get('modo_volume'):

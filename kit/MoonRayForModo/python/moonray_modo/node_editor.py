@@ -151,8 +151,19 @@ def port_rows(kind,ports,authored,folded):
 FILL_SLICE=.008
 # A node soloed in the preview (solo.py), apart from the selection's amber.
 SOLO_COLOR='#2ec4b6'
-# View > Show Support For's marks: not drawn by the chosen engine, or drawn by MoonRay in its place.
-SUPPORT_COLORS={'not shown':'#e07a5f','falls back':'#f2cc8f'}
+# View > Show Support For's marks: not drawn by the chosen engine (orange, with a restricted sign: it was red with a
+# cross, which read as an error; the user, 2026-12-07), or drawn by MoonRay in its place.
+SUPPORT_COLORS={'not shown':'#f28c28','falls back':'#f2cc8f'}
+
+
+def restricted_sign(parent,x,y,size,colour):
+    """A restricted sign (a ring crossed by a slash, top left to bottom right) drawn at x, y (its top left), size across,
+    as items of parent: drawn, not a font's glyph, so it looks the same wherever the editor runs."""
+    pen=QtGui.QPen(QtGui.QColor(colour),max(1.2,size*.14));pen.setCapStyle(QtCore.Qt.RoundCap)
+    ring=QtWidgets.QGraphicsEllipseItem(x,y,size,size,parent);ring.setPen(pen);ring.setBrush(QtCore.Qt.NoBrush)
+    inset=size*.15
+    slash=QtWidgets.QGraphicsLineItem(x+inset,y+inset,x+size-inset,y+size-inset,parent);slash.setPen(pen)
+    return ring,slash
 
 
 class Node(QtWidgets.QGraphicsRectItem):
@@ -215,7 +226,10 @@ class Node(QtWidgets.QGraphicsRectItem):
             mark=QtWidgets.QGraphicsEllipseItem(-7,-7,14,14,self);mark.setPos(0,0)
             mark.setBrush(QtGui.QColor(SUPPORT_COLORS[self.support[0]]));mark.setPen(QtGui.QPen(QtGui.QColor(NODE_EDGE),1))
             mark.setToolTip(moonshine_support.words(self.support[0],self.support[1],engine,'node'))
-            sign=text(mark,'✕' if self.support[0]=='not shown' else '↺','#000000',-5,-9,12,size=-2);sign.setToolTip(mark.toolTip())
+            if self.support[0]=='not shown':
+                for item in restricted_sign(mark,-4.5,-4.5,9,'#000000'):item.setToolTip(mark.toolTip())
+            else:
+                sign=text(mark,'↺','#000000',-5,-9,12,size=-2);sign.setToolTip(mark.toolTip())
         self.sockets={None:Socket(editor,identity,None,self)};self.sockets[None].setPos(WIDTH,HEADER/2)
         for index,row in enumerate(rows):
             y=HEADER+4+index*ROW
@@ -227,9 +241,14 @@ class Node(QtWidgets.QGraphicsRectItem):
                 continue
             key=row[1]
             state,reason=moonshine_support.port(kind,key,engine) if engine and not self.support[0] else ('','')
-            label=text(self,nodes.setting_label(kind,key)+(' ✕' if state=='not shown' else ' ↺' if state else ''),
-                       SUPPORT_COLORS[state] if state else TEXT if key in authored else TEXT_PORT,12,y+2,WIDTH-22,size=-1)
+            label=text(self,nodes.setting_label(kind,key)+(' ↺' if state=='falls back' else ''),
+                       SUPPORT_COLORS[state] if state else TEXT if key in authored else TEXT_PORT,12,y+2,WIDTH-22-(14 if state=='not shown' else 0),size=-1)
             label.setToolTip(key+('\n'+moonshine_support.words(state,reason,engine,'input') if state else ''))
+            if state=='not shown':
+                # The restricted sign just after the input's name.
+                box=label.boundingRect();across=min(10.0,box.height()*.6)
+                for item in restricted_sign(self,12+box.width()+3,y+2+(box.height()-across)/2,across,SUPPORT_COLORS[state]):
+                    item.setToolTip(label.toolTip())
             socket=Socket(editor,identity,key,self);socket.setPos(0,y+ROW/2);self.sockets[key]=socket
         if foot:
             words=('+ %d more inputs'%self.hidden_ports) if self.hidden_ports else '- fewer inputs'
