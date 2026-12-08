@@ -27,7 +27,9 @@ class DiffuseTransmissionMap(unittest.TestCase):
         # The ocean's slope came after it (test_ocean).
         self.assertEqual(materials.CHANNELS['_slope'], 29)
         self.assertIn('CHANNEL_SLOPE = 29', source)
-        self.assertIn('CHANNEL_COUNT = 30', source)
+        # And the coat's own normal after that (independent clearcoat normal, 2026-12-07).
+        self.assertIn('CHANNEL_COAT_NORMAL = 30', source)
+        self.assertIn('CHANNEL_COUNT = 31', source)
 
     def test_a_wired_map_is_a_layer_at_the_amount(self):
         notes = []

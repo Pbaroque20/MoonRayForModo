@@ -47,7 +47,7 @@ compiled are kept. After installing a release that changes XPU2's shaders, compi
 - Open **MoonRay > Open Preview**. **Render** starts a MoonRay render. The preview can dock as a Modo custom viewport; it does not populate Modo's built-in Render View slots.
 - Choose the engine in the preview's toolbar: **MoonRay** for the full render, **MoonRay LS** for a quick low-sample one, or **MoonLightIPR** for an approximate GPU preview (NVIDIA GPU required). With MoonLightIPR, press **RT Off** to switch realtime on; it then updates after each edit. Output renders always use MoonRay.
 - Render settings are on the Render item's **MoonRay** tab and under **MoonRay > Render Settings**: sampling, depths, denoising, view transform (ACES by default) and outputs.
-- To give a mesh a MoonRay material, select it and choose **MoonRay > Assign MoonShine Material to Mesh**, or add one from the Shader Tree's **Add Layer** list. Its form has **Open Graph**.
+- To give a mesh a MoonRay material, select it and choose **MoonRay > Assign Selected to MoonRay Material Group**, or add one from the Shader Tree's **Add Layer** list. Its form has **Open Graph**.
 - **MoonRay > Import MaterialX Material...** and **MoonRay > Import MoonRay Scene (RDL)...** bring in materials and whole MoonRay scenes. For a scene kept as `scene.rdlb` and `scene.rdla`, choose either file.
 - **MoonRay > Add MoonRay Item** adds MoonRay's own lights, light filters, cameras, shapes and volumes.
 - **MoonRay > Asset Library** shows saved materials, models and scenes as pictures; double-click one to use it. **Draft** in the preview window shows the scene as outlines until you drag a **Region** to render.
