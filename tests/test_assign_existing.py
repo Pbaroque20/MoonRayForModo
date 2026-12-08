@@ -11,11 +11,12 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
-for name in ('lx', 'modo'):
-    sys.modules.setdefault(name, types.ModuleType(name))
-if 'PySide2' not in sys.modules:
-    sys.modules['PySide2'] = mock.MagicMock()
-from moonray_modo import material_editor, materials  # noqa: E402
+# Stand-ins for Modo's and Qt's modules only while these two are imported: left in sys.modules, a PySide2 stand-in
+# made every later test in the run that looks for PySide2 or Qt take it for the real one.
+_STANDINS = {name: sys.modules.get(name) or types.ModuleType(name) for name in ('lx', 'modo')}
+_STANDINS['PySide2'] = sys.modules.get('PySide2') or mock.MagicMock()
+with mock.patch.dict(sys.modules, _STANDINS):
+    from moonray_modo import material_editor, materials  # noqa: E402
 
 
 class Item:
@@ -41,6 +42,11 @@ class Scene:
 
 class AssignExisting(unittest.TestCase):
     def setUp(self):
+        # existing_look imports the dialog's module as it runs: the stand-ins again, for this test alone.
+        held = mock.patch.dict(sys.modules, dict(_STANDINS, **{'moonray_modo.material_editor': material_editor,
+                                                               'moonray_modo.materials': materials}))
+        held.start()
+        self.addCleanup(held.stop)
         self.material = Item('material.moonrayMoonShine', 'dwa_material', {'diffCol': (0.5, 0.5, 0.5)})
         self.red = Item('mask', 'Red', {'ptyp': 'Material', 'ptag': 'Red'}, [self.material])
         self.part = Item('mask', 'Wheel', {'ptyp': 'Part', 'ptag': 'Wheel'})
