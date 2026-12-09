@@ -709,7 +709,7 @@ class Tools:
         if ink is not None and (image_formats.holds_alpha(kind) or image_formats.find(kind)[2] == 'exr'):
             # A Toon filter's lines alone: the lines in their ink colour, with what they cover as alpha (issue 134).
             return self._run_image_tool(frame, image_formats.lines_with_alpha(kind, source, ink, target, display), target)
-        alpha = self._alpha_of(frame, key)
+        alpha = None if self._keeps_environment(frame) else self._alpha_of(frame, key)
         if alpha and image_formats.holds_alpha(kind):
             # Straight alpha: the colour divided by it, with the visible environment taken out first, as a render's are.
             args = image_formats.with_alpha(kind, source, target, display, background=self._background_of(frame, source),
@@ -722,6 +722,14 @@ class Tools:
         if alpha and image_formats.find(kind)[2] == 'exr':
             self._premultiplied(frame, source, written)
         return written
+
+    @staticmethod
+    def _keeps_environment(frame):
+        """Whether the render was made with Render Animation's Keep environment background in the beauty: its beauty and
+        denoised beauty are then exported as it rendered them, the environment in their colour, opaque, as its own
+        OpenEXR is (render.py), not premultiplied with the environment taken out. The user, 2026-12-09: "the RGB does not
+        output the environment when keep environment is checked on"."""
+        return bool((frame.get('snapshot') or {}).get('_keep_environment'))
 
     def _premultiplied(self, frame, source, target):
         """An OpenEXR saved here with a beauty and its alpha made premultiplied, as a render's is (MoonRay Source Override
@@ -772,7 +780,7 @@ class Tools:
                 beauty = key == 'beauty'
                 colour = names[:3] if key in self.WITH_ALPHA else names
                 layers.append((source, colour, image_formats.layer_names(key, colour, beauty), False))
-                alpha = self._alpha_of(frame, key)
+                alpha = None if self._keeps_environment(frame) else self._alpha_of(frame, key)
                 if alpha:
                     layers.append((alpha[0], [alpha[1]], ['A' if beauty else key + '.A'], False))
             except (OSError, RuntimeError, ValueError, IndexError):
@@ -783,7 +791,7 @@ class Tools:
             written = self._run_image_tool(frame, image_formats.multilayer(kind, layers, target, header), target)
         except RuntimeError:
             return [], [key for key in ordered]
-        if 'beauty' in ordered and 'beauty' not in failed and self._alpha_of(frame, 'beauty'):
+        if 'beauty' in ordered and 'beauty' not in failed and not self._keeps_environment(frame) and self._alpha_of(frame, 'beauty'):
             # Its beauty and alpha premultiplied, as a render's OpenEXR is.
             self._premultiplied(frame, frame['files']['beauty'], written)
         return [str(written)], failed

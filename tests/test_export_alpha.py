@@ -35,6 +35,17 @@ class Alpha(unittest.TestCase):
         # Taken out before the colour is divided by the alpha.
         self.assertLess(taken_out, args.index('--unpremult'))
 
+    def test_a_render_that_kept_the_environment_is_exported_with_it(self):
+        # The user, 2026-12-09: "the RGB does not output the environment when keep environment is checked on". Export
+        # AOVs follows the render's Keep environment background in the beauty: no alpha taken, nothing premultiplied.
+        tools = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel_tools.py').read_text(encoding='utf-8')
+        self.assertIn("return bool((frame.get('snapshot') or {}).get('_keep_environment'))", tools)
+        self.assertEqual(tools.count('alpha = None if self._keeps_environment(frame) else self._alpha_of(frame, key)'), 2)
+        self.assertIn("and not self._keeps_environment(frame) and self._alpha_of(frame, 'beauty'):", tools)
+        # The render sets it on the frame's scene where it is asked for.
+        animation = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/animation.py').read_text(encoding='utf-8')
+        self.assertIn("snapshot['_keep_environment']=True", animation)
+
     def test_an_exr_beauty_gets_an_a_channel(self):
         args = image_formats.exr_with_alpha('exr16', 'beauty.exr', ('alpha.exr', 'R'), 'out.exr')
         self.assertEqual(args, ['beauty.exr', '--ch', '0,1,2', '--chnames', 'R,G,B', 'alpha.exr', '--ch', 'R', '--chnames', 'A', '--chappend',
