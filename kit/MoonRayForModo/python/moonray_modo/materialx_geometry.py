@@ -49,7 +49,7 @@ def lower(document):
             if node.tag in ('nodedef','nodegraph','geompropdef','input','output','implementation'):continue
             definition=select(node,definitions)
             category=definition.get('node',node.tag) if definition is not None else node.tag
-            if category not in ('position','normal','geompropvalue','transformpoint','transformvector','transformnormal','rgbtohsv','hsvtorgb'):continue
+            if category not in ('position','normal','viewdirection','geompropvalue','transformpoint','transformvector','transformnormal','rgbtohsv','hsvtorgb'):continue
             inputs={p.get('name'):copy.deepcopy(p) for p in definition.findall('input')} if definition is not None else {}
             inputs.update({p.get('name'):copy.deepcopy(p) for p in node.findall('input')})
             def constant(name,default):
@@ -57,7 +57,7 @@ def lower(document):
                 if p is None:return default
                 if 'value' not in p.attrib:raise ValueError(category+'.'+name+' must be a uniform literal')
                 return p.get('value')
-            allowed={'position':{'space'},'normal':{'space'},'geompropvalue':{'geomprop','default'},
+            allowed={'position':{'space'},'normal':{'space'},'viewdirection':{'space'},'geompropvalue':{'geomprop','default'},
                      'rgbtohsv':{'in'},'hsvtorgb':{'in'}}.get(category,{'in','fromspace','tospace'})
             if set(inputs)-allowed:raise ValueError('Unsupported '+category+' inputs: '+', '.join(sorted(set(inputs)-allowed)))
             node.attrib.pop('nodedef',None);node.attrib.pop('version',None)
@@ -76,7 +76,14 @@ def lower(document):
                 value.set('name','default_value');node.append(value)
                 port(node,'warn_when_unavailable','boolean','true');continue
             spaces={'object':4,'world':2}
-            if category in ('position','normal'):
+            if category=='viewdirection':
+                # The camera's forward direction (camera space -Z) in the asked space: exact at the view's centre,
+                # off by the angle from it elsewhere (MoonRay has no per-ray view direction map).
+                space=constant('space','world')
+                if space not in spaces:raise ValueError('MaterialX space has no unambiguous Modo mapping: '+space)
+                value=ET.Element('input',name='input',type='vector3',value='0,0,-1')
+                source,target,input_type=1,spaces[space],1
+            elif category in ('position','normal'):
                 space=constant('space','object')
                 if space not in spaces:raise ValueError('MaterialX space has no unambiguous Modo mapping: '+space)
                 raw=ET.SubElement(parent,'moonray_AttributeMap',name=identity(),type='color3')

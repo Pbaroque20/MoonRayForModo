@@ -12,7 +12,9 @@ STANDARD={'base_color':'albedo','metalness':'metallic','diffuse_roughness':'diff
           'coat':'clearcoat','coat_roughness':'clearcoat_roughness','coat_IOR':'clearcoat_refractive_index',
           'emission_color':'emission','normal':'input_normal','thin_walled':'thin_geometry',
           'sheen':'fuzz','sheen_color':'fuzz_albedo','sheen_roughness':'fuzz_roughness',
-          'coat_color':'clearcoat_attenuation_color','coat_normal':'independent_clearcoat_normal'}
+          'coat_color':'clearcoat_attenuation_color','coat_normal':'independent_clearcoat_normal',
+          # A conductor closure's edge colour (materialx_bsdf), which Standard Surface has no input for alone.
+          'moonray_metallic_edge_color':'metallic_edge_color'}
 TYPES={'float':'Float','integer':'Int','boolean':'Bool','color3':'Rgb','vector2':'Vec2f','vector3':'Vec3f','filename':'String','string':'String'}
 
 
@@ -51,6 +53,9 @@ def read(path, material_name=None):
     # An OpenPBR or glTF surface is read as the Standard Surface it comes closest to.
     from .materialx_surfaces import standardize
     left_out=standardize(document)
+    # A surface built from MaterialX's own closures is read as the Standard Surface it comes closest to.
+    from .materialx_bsdf import lower as lower_closures
+    left_out+=lower_closures(document)
     # The surface's own normal and tangent, by name, before they are turned into the nodes that read them.
     geometric={}
     for parent in [document]+list(document.findall('nodegraph')):

@@ -36,8 +36,9 @@ def normalize(document):
 def select(element,definitions):
  explicit=element.get('nodedef')
  if explicit:
-  if explicit not in definitions:raise ValueError('Missing explicit MaterialX NodeDef: '+explicit)
-  return definitions[explicit]
+  if explicit in definitions:return definitions[explicit]
+  # MaterialX's own library (ND_...) is not in the file; its nodes are known by category, as without the name.
+  if not explicit.startswith('ND_'):raise ValueError('Missing explicit MaterialX NodeDef: '+explicit)
  def compatible(definition):
   if definition.get('node')!=element.tag:return False
   outputs=definition.findall('output')

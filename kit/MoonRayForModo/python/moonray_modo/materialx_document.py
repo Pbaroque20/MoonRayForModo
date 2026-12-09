@@ -2,6 +2,7 @@
 # Copyright 2026 Raphael Tobar
 """Bounded local MaterialX library loading with relative asset resolution."""
 import copy
+import re
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -16,7 +17,13 @@ def load(path):
         raw=filename.read_bytes();total[0]+=len(raw)
         if len(raw)>4*1024*1024 or total[0]>32*1024*1024:raise ValueError('MaterialX library size limit exceeded')
         if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():raise ValueError('MaterialX document entities are not supported')
-        root=ET.fromstring(raw)
+        try:root=ET.fromstring(raw)
+        except ET.ParseError:
+            # Exporters write texture tokens unescaped (file="tex.<UDIM>.png"); MaterialX's own reader accepts a
+            # raw '<' in an attribute, strict XML does not, so escape it there and parse again.
+            fixed=re.sub(rb'(=\s*")([^"]*)(")',lambda m:m.group(1)+m.group(2).replace(b'<',b'&lt;')+m.group(3),raw)
+            if fixed==raw:raise
+            root=ET.fromstring(fixed)
         if root.tag!='materialx':raise ValueError('Expected a MaterialX document: '+str(filename))
         dependencies.append(str(filename))
         def asset_prefix(element,inherited,colorspace=None):
