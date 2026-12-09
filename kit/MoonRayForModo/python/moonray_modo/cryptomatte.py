@@ -4,7 +4,21 @@
 import json,struct
 from .rdla import string,number,array
 
+# Each name's hash, kept: a replicator's 133809 instances were hashed one by one at every write, 8 s of each realtime
+# camera move in a tester's jellies (2026-12-08). The hash of a name never changes.
+_HASHES={}
+
+
 def hash32(text):
+    held=_HASHES.get(text)
+    if held is not None:return held
+    held=_hash32(text)
+    if len(_HASHES)>=1<<20:_HASHES.clear()
+    _HASHES[text]=held
+    return held
+
+
+def _hash32(text):
     data=text.encode('utf-8');h=0
     def rot(v,n):return ((v<<n)|(v>>(32-n)))&0xffffffff
     for i in range(0,len(data)-3,4):
@@ -70,9 +84,17 @@ def volumes():
     return crypto_volumes()
 
 
+_OWNER=[]
+
+
 def owner_of(geometry,identity=None):
-    from .lighting import owner
-    return identity or owner(geometry)
+    # lighting.owner, looked up once: imported at each call, through PySide's import hook, it took 4 s of a write over a
+    # replicator's 133809 instances.
+    if identity:return identity
+    if not _OWNER:
+        from .lighting import owner
+        _OWNER.append(owner)
+    return _OWNER[0](geometry)
 
 
 def name(geometry,category='object',scene=None,identity=None):
@@ -97,7 +119,9 @@ def entries(geometry,category='object',scene=None,instances=False):
     for a material, and None for an asset, which has no ID of its own to give."""
     if instances:
         keys=[str(identity) for identity in geometry.get('instance_ids',[])]
-        return [(name(geometry,category,scene,key),value(name(geometry,category,scene,key),category,scene,key),key) for key in keys]
+        # Each instance's name made once (it was made twice), and its ID from it.
+        named=[(name(geometry,category,scene,key),key) for key in keys]
+        return [(label,value(label,category,scene,key),key) for label,key in named]
     if category=='material':
         fog=not geometry.get('material') and (geometry.get('kind')=='vdb' or geometry.get('volume'))
         if not fog:
@@ -122,6 +146,8 @@ def labels(geometry,category='object',scene=None,instances=False):
 
 # A mesh's IDs by its faces' materials (ids), kept while its list of materials and what each is named are the same.
 _IDS={}
+# An instancer's IDs by its list of instances (ids), kept while what they are named by is the same.
+_INSTANCE_IDS={}
 
 
 def ids(geometry,category='object',scene=None,instances=False):
@@ -140,9 +166,24 @@ def ids(geometry,category='object',scene=None,instances=False):
         if len(_IDS)>=4096:_IDS.clear()
         _IDS[key]=(tags,made)
         return made
+    if instances:
+        # An instancer's IDs, kept by its list of instances while what they are named by is the same: the mesh's name,
+        # the category, and the Cryptomatte name, ID and asset label of each item its instances come from. A replicator's
+        # 133809 were named and looked up at every realtime camera move, 3 s of each (a tester's jellies, 2026-12-08).
+        keys=geometry.get('instance_ids') or []
+        owners=sorted({str(identity).split('|')[0] for identity in keys})
+        assets=(scene or {}).get('production',{}).get('objects',{}) if category=='asset' else {}
+        signature=(category,geometry.get('name'),tuple((item,repr(sorted(own(scene,'object',item).items())),
+                                                         (assets.get(item) or {}).get('asset_label')) for item in owners))
+        held=_INSTANCE_IDS.get((id(keys),category))
+        if held is not None and held[0] is keys and held[1]==signature:return held[2]
     found=entries(geometry,category,scene,instances)
     if not found:raise ValueError('Cryptomatte instances require stable identities')
-    return packed('f',(as_float(held) for _,held,_ in found))
+    made=packed('f',(as_float(held) for _,held,_ in found))
+    if instances:
+        if len(_INSTANCE_IDS)>=256:_INSTANCE_IDS.clear()
+        _INSTANCE_IDS[(id(keys),category)]=(keys,signature,made)
+    return made
 
 
 def userdata(geometry,lines,category='object',scene=None,instances=False):

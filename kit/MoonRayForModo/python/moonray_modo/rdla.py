@@ -1086,7 +1086,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                           '    ["references"] = {geometry},',
                           '    ["use_reference_xforms"] = false,',
                           '    ["use_reference_attributes"] = true,',
-                          '    ["xform_list"] = %s,' % array(matrix(m) for m in mesh['instances']),
+                          # Kept by the list itself (serialization.array): a replicator's 133814 placements were written
+                          # anew at every realtime camera move, 2 s of each in a tester's jellies (2026-12-08).
+                          '    ["xform_list"] = %s,' % _kept('instance_xforms', mesh['instances'], lambda: array(matrix(m) for m in mesh['instances'])),
                           *(['    ["velocities"] = %s,'%array(vector(v) for v in mesh['instance_velocities']),
                              '    ["evaluation_frame"] = %s,'%number(mesh['instance_evaluation_frame'])] if 'instance_velocities' in mesh else []),
                           '  }', '  table.insert(geometries, instances)',
