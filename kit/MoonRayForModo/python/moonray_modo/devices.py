@@ -39,7 +39,10 @@ def _get(key, default=''):
 
 def _set(key, value):
     store = _store()
-    if store is not None: store.setValue(key, value)
+    if store is not None:
+        store.setValue(key, value)
+        from .native import settings_forget
+        settings_forget(key)   # read again at once (native.settings_value)
 
 
 def parse(text):

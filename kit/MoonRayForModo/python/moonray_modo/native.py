@@ -304,6 +304,7 @@ def configured_runtime(settings):
         settings.setValue('previous_runtime', settings.value('runtime', ''))
         settings.setValue('runtime', default_runtime())
         settings.setValue('runtime_installation', stamp)
+        settings_forget()
     return find_runtime(str(settings.value('runtime', default_runtime())))
 
 
@@ -315,7 +316,7 @@ def _switch(key, variable):
         from PySide2 import QtCore
     except ImportError:
         return os.environ.get(variable, '1') == '1'
-    value = QtCore.QSettings('MoonRayForModo', settings_name()).value(key, True)
+    value = settings_value(key, True)
     return str(value).lower() in ('true', '1')
 
 
@@ -605,6 +606,48 @@ def drain_tiles():
     return _switch('drain_tiles', 'MOONRAY_MODO_DRAIN')
 
 
+# The preview's settings as last read (settings_value), each kept SETTINGS_FRESH seconds: read from Windows' registry
+# at every call, a read took about 8 ms, and the panel's timers and a scene's writing made hundreds of them, which held
+# a realtime camera move in a scene of heavy replicators back by seconds (2026-12-08). A write through the kit
+# (settings_store) lets go of what is kept at once; one made elsewhere is seen within SETTINGS_FRESH.
+SETTINGS_FRESH = 0.5
+_SETTINGS_HELD = {}
+_MISSING = object()
+
+
+def settings_value(key, default=None):
+    """One of the preview's settings (the store settings_name names), kept for SETTINGS_FRESH seconds."""
+    import time
+    # PySide's QtCore, looked up in sys.modules: imported at each call, through PySide's import hook, it cost 2 ms a read.
+    import sys
+    pyside = sys.modules.get('PySide2')
+    QtCore = getattr(pyside, 'QtCore', None) if pyside is not None else None
+    if QtCore is None:
+        from PySide2 import QtCore
+    name = settings_name()
+    now = time.monotonic()
+    # Kept by the store's kind too: a test's stand-in for QSettings is never answered with what the real one held.
+    place = (id(QtCore.QSettings), name, key)
+    held = _SETTINGS_HELD.get(place)
+    if held is None or now - held[0] >= SETTINGS_FRESH:
+        found = QtCore.QSettings('MoonRayForModo', name).value(key, None)
+        held = (now, _MISSING if found is None else found)
+        if len(_SETTINGS_HELD) >= 4096:
+            _SETTINGS_HELD.clear()
+        _SETTINGS_HELD[place] = held
+    return default if held[1] is _MISSING else held[1]
+
+
+def settings_forget(key=None):
+    """Let go of what is kept of a setting (of all, with no key): it is read again from the store at its next read."""
+    if key is None:
+        _SETTINGS_HELD.clear()
+    else:
+        name = settings_name()
+        for place in [place for place in _SETTINGS_HELD if place[1:] == (name, key)]:
+            _SETTINGS_HELD.pop(place, None)
+
+
 def settings_name():
     """Where the preview's settings are kept. A test copy of Modo is given a name of its own, so that what a test
     sets (its runtime above all) is never what the user's own Modo reads while the test runs."""
@@ -719,10 +762,10 @@ def xpu2_runtime():
 
 def _setting(key, default):
     try:
-        from PySide2 import QtCore
+        from PySide2 import QtCore  # noqa: F401
     except ImportError:
         return default
-    return QtCore.QSettings('MoonRayForModo', settings_name()).value(key, default)
+    return settings_value(key, default)
 
 
 _XPU2_AVAILABLE=[]

@@ -173,10 +173,17 @@ class Preferences:
         for gone in ('preview_motion', 'preview_motion_default', 'xpu2_motion'):
             if self.store.contains(gone):
                 self.store.remove(gone)
+        native.settings_forget()   # what was written here is read again at once (native.settings_value)
 
     def get(self, key):
         default, kind = KEYS[key]
-        value = self.store.value(key, default)
+        # Kept for a moment (native.settings_value): read from the registry at every call, the panel's timers spent
+        # seconds of a realtime camera move here. A store of another kind (a test's) is read as it is.
+        try:
+            real = isinstance(self.store, QtCore.QSettings)
+        except TypeError:
+            real = False
+        value = native.settings_value(key, default) if real else self.store.value(key, default)
         try:
             if kind is bool:
                 return str(value).lower() in ('true', '1')
@@ -215,6 +222,7 @@ class Preferences:
 
     def set(self, key, value):
         self.store.setValue(key, ('true' if value else 'false') if KEYS[key][1] is bool else value)
+        native.settings_forget(key)
 
 
 def moonlightipr_render_samples():

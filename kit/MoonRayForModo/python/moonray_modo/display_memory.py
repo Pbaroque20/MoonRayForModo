@@ -37,6 +37,8 @@ def remember(key, value):
     try:
         store = _store()
         store.setValue('display/' + key, str(value))
+        from .native import settings_forget
+        settings_forget('display/' + key)   # read again at once (native.settings_value)
         held = remembered()
         held[key] = str(value)
         _held = held
