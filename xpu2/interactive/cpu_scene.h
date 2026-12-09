@@ -2620,11 +2620,23 @@ inline void placeInstance(Mesh& e,const rdl::Mat4d& x){
  for(int r=0;r<4;++r)for(int c=0;c<3;++c)e.objectToWorld[3*r+c]=float(x[r][c]);
  double M[3][3];for(int i=0;i<3;++i)for(int j=0;j<3;++j)M[i][j]=x[i][j];
  const double det=M[0][0]*(M[1][1]*M[2][2]-M[1][2]*M[2][1])-M[0][1]*(M[1][0]*M[2][2]-M[1][2]*M[2][0])+M[0][2]*(M[1][0]*M[2][1]-M[1][1]*M[2][0]);
- need(std::isfinite(det)&&std::abs(det)>1e-12,"Singular instance transform");
+ need(std::isfinite(det),"Singular instance transform");
+ // A very small instance is an instance: a replicator's jellies scaled to a ten-thousandth have a determinant under
+ // 1e-12 and invert exactly in double precision, where XPU2 refused the whole scene over them ("Singular instance
+ // transform", a tester's jellies, 2026-12-08: 9 of 133780). Only one scaled to nothing on some axis (a determinant of
+ // exactly 0) has no inverse: MoonRay renders it as it is, a point (nothing to see) or a flat shape. Its normals go
+ // through the cofactors (det x the inverse's transpose), which exist where the inverse does not and point the same
+ // way: across a flattened shape, along the axis it lost. Any other instance keeps the inverse's numbers exactly.
+ const bool singular=!(std::abs(det)>0.0);
  // inv[i][j]: the inverse's; a normal (row vector) goes through its transpose, n' = n inverse^T.
- double inv[3][3];for(int i=0;i<3;++i)for(int j=0;j<3;++j){const int a=(j+1)%3,b=(j+2)%3,cc=(i+1)%3,dd=(i+2)%3;inv[i][j]=(M[a][cc]*M[b][dd]-M[a][dd]*M[b][cc])/det;}
+ double inv[3][3];for(int i=0;i<3;++i)for(int j=0;j<3;++j){const int a=(j+1)%3,b=(j+2)%3,cc=(i+1)%3,dd=(i+2)%3;inv[i][j]=(M[a][cc]*M[b][dd]-M[a][dd]*M[b][cc])/(singular?1.0:det);}
  for(int i=0;i<3;++i)for(int j=0;j<3;++j)e.normalToWorld[3*i+j]=float(inv[j][i]);
  e.instance=det<0?2u:1u;
+ if(singular){
+  // No object space to go back to: the world-to-object rows are left at zero (nothing reads object space off a shape
+  // with no volume but its texture coordinates, which are its own).
+  for(int i=0;i<12;++i)e.worldToObject[i]=0.0f;
+  return;}
  const auto w=x.inverse();const double rows[12]={w[0][0],w[1][0],w[2][0],w[3][0],w[0][1],w[1][1],w[2][1],w[3][1],w[0][2],w[1][2],w[2][2],w[3][2]};
  for(int i=0;i<12;++i)e.worldToObject[i]=float(rows[i]);}
 // Whether instances share their reference's data (XPU2_SESSION_SHARED_INSTANCES=0: each baked into a mesh of its own).

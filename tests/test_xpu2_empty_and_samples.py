@@ -26,6 +26,18 @@ class EmptyScene(unittest.TestCase):
         self.assertIn('return;', body)
 
 
+class SmallInstances(unittest.TestCase):
+    def test_a_very_small_instance_is_not_singular(self):
+        # A replicator's jellies scaled to a ten-thousandth (determinant under 1e-12) refused the whole scene
+        # ("Singular instance transform", 2026-12-08); only a determinant of exactly 0 has no inverse.
+        source = (XPU2 / 'cpu_scene.h').read_text(encoding='utf-8')
+        body = source[source.index('inline void placeInstance(Mesh& e,const rdl::Mat4d& x){'):]
+        body = body[:body.index('const auto w=x.inverse();')]
+        self.assertIn('need(std::isfinite(det),"Singular instance transform");', body)
+        self.assertIn('const bool singular=!(std::abs(det)>0.0);', body)
+        self.assertNotIn('1e-12', body.split('const bool singular')[1])
+
+
 class Samples(unittest.TestCase):
     def test_up_to_16(self):
         scene = (XPU2 / 'cpu_scene.h').read_text(encoding='utf-8')
