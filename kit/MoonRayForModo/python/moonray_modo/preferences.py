@@ -138,9 +138,10 @@ KEYS = {
     'xpu2/follow_drags': (False, bool),
     # Rhea's look (the user, 2026-12-03): its vector gradient (the default, outlines at full strength) or the radiance
     # cache as it is (no outlines).
-    'xpu2/rhea_style': ('vector', str),
+    # Hybrid by default (the user, 2026-12-09); a style chosen before is kept.
+    'xpu2/rhea_style': ('hybrid', str),
 }
-RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance projection', 'vanilla')]
+RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance projection', 'vanilla'), ('Hybrid', 'hybrid')]
 # Realtime with MoonRay XPU: off, on the processor (MoonRay's vector mode), or on the graphics card (XPU).
 XPU_REALTIME_MODES = ('off', 'vector', 'xpu')
 XPU_REALTIME_CHOICES = (('off', 'Off'), ('vector', 'On the processor (vector)'), ('xpu', 'On the graphics card (XPU)'))
@@ -351,7 +352,8 @@ class Dialog(QtWidgets.QDialog):
                            "MoonRay XPU2 RT (Rhea) only. How Rhea draws what it has learned while XPU2's picture comes in. "
                            'Vector gradient: each object as a clean gradient of its own colours, with black outlines (silhouettes, '
                            'edges between objects, creases) at every distance. Radiance projection: the light Rhea has learned, as '
-                           'it is, without outlines. Shows at the next picture')
+                           'it is, without outlines. Hybrid: the radiance projection where Rhea has seen the view, and the vector gradient, '
+                           'without outlines, where it has not yet. Shows at the next picture')
         form.insertRow(at + 2, 'Rhea style', rhea_style)
         # Rhea's radiance cache (rhea/rhea_cache.h): in memory or on disk, and its button beside it, Flush (in memory) or
         # Clear (on disk) Radiance Cache.

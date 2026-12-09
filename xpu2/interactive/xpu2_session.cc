@@ -2971,9 +2971,12 @@ int session(const Args& args, const fs::path& directory) {
             const std::streampos at = in.tellg();
             std::string style;
             in >> style;
-            if (style == "vector" || style == "vanilla")
-                rheaView.objectWarp.op.vector = style == "vector";
-            else
+            // "hybrid" (the user, 2026-12-09): the radiance projection where the store knows the view, the vector gradient
+            // without outlines where it does not (rhea/object_warp.h, Options::hybrid).
+            if (style == "vector" || style == "vanilla" || style == "hybrid") {
+                rheaView.objectWarp.op.vector = style != "vanilla";
+                rheaView.objectWarp.op.hybrid = style == "hybrid";
+            } else
                 in.seekg(at);
         }
         double r[4];

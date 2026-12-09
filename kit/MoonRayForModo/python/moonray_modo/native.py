@@ -837,17 +837,20 @@ def xpu2_rhea_cache():
 
 
 def xpu2_rhea_style():
-    """Rhea's look (Preferences: Rhea style): 'vector', its vector gradient with outlines at full strength (the default),
-    or 'vanilla', the radiance cache as it is, without outlines."""
-    value = str(_setting('xpu2/rhea_style', 'vector')).lower()
-    return value if value in ('vector', 'vanilla') else 'vector'
+    """Rhea's look (Preferences: Rhea style): 'hybrid' (the default since 2026-12-09), the radiance cache where Rhea knows
+    the view and the vector gradient without outlines where it does not; 'vector', its vector gradient with outlines at
+    full strength; or 'vanilla', the radiance cache as it is, without outlines."""
+    value = str(_setting('xpu2/rhea_style', 'hybrid')).lower()
+    return value if value in ('vector', 'vanilla', 'hybrid') else 'hybrid'
 
 
 def xpu2_rhea_outlines():
     """Whether Rhea draws its own outlines over its picture: with the Vector gradient style alone (Preferences: Rhea
     style; the user, 2026-12-05: "outlines were not supposed to be on radiance projection style, only on vector
     gradient"). No switch of their own (the user, 2026-12-03); a Rhea outlines switch left off before is not read."""
-    return xpu2_rhea_style() == 'vector'
+    # The hybrid look (the user, 2026-12-09) is told "on" too: Rhea's lit fills where the store has nothing, which it
+    # draws with the vector look; Rhea itself draws no lines in it (rhea/object_warp.h, Options::hybrid).
+    return xpu2_rhea_style() in ('vector', 'hybrid')
 
 
 def xpu2_follow_drags():

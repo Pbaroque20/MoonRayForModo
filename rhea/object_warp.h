@@ -1168,6 +1168,11 @@ public:
         // where the store has nothing. vectorBands: the gradient stepped (0: smooth); paper: the paper's light;
         // highlightFrom: a highlight shows where the store's colour is this share over the gradient, whole at twice it.
         bool vector = true;
+        // The hybrid look (the user, 2026-12-09: "the unseen aspects of the view is a vector gradient without outlines,
+        // while the seen view is the radiance projection"): with vector on, a node the store knows keeps the store's own
+        // light (the radiance projection), one it does not know takes its object's vector gradient, and one it knows a
+        // little (found, not trusted) a mix by how well (hybridShare). No lines.
+        bool hybrid = false;
         int vectorBands = 0;
         float paper = 1.0f;
         double highlightFrom = 0.3;
@@ -1282,7 +1287,7 @@ public:
         // it (op.trust, op.trustUp), else weighed little in the interpolation. The store empty (realtime's first frame):
         // the first look, the hit's material colour lit from the camera.
         const bool firstLook = op.firstLook && store.empty();
-        if (op.draft) findLines(nv, scene, w, h, threads);
+        if (op.draft && !op.hybrid) findLines(nv, scene, w, h, threads);
         else lines.clear();
         // The card's copy of the store, where it answers this view's lookups (not the albedo composite's finer table).
         bool cardLooks = false;
@@ -1999,7 +2004,7 @@ public:
             validTo = valid;
             ++stages;
             // The finished picture's silhouettes smoothed (the rings before it are on screen for a moment only).
-            if (last && op.draft && lines.size() == n) {
+            if (last && op.draft && !op.hybrid && lines.size() == n) {
                 // The view's median depth (of the pixels on a surface, every 16th), the lines faded beyond it.
                 float near = 0, span = 0;
                 if (op.lineFade > 1 && outDepth.size() == n) {
@@ -2492,6 +2497,15 @@ private:
     }
     // A node's colour in the vector look, from its parts (the same each time it is asked: a node copied from the coarse
     // grid to the fine one is made again from them, not from the colour it was given).
+    // How much of a node is the store's own light in the hybrid look: all of it where the store knows it, none where it
+    // has nothing (a fill, or nothing found), and where it found something it does not trust, that much (its weight, a
+    // quarter of its confidence, made whole). 0 outside the hybrid look.
+    float hybridShare(const Node& o) const {
+        if (!op.hybrid || o.kind != 1) return 0.0f;
+        if (o.fill || (!o.known && o.weight <= 0)) return 0.0f;
+        if (o.known) return 1.0f;
+        return std::clamp(o.weight * 4.0f, 0.0f, 1.0f);
+    }
     void vectorNode(Node& o) const {
         const float paper = op.paper;
         o.gain = 0.0f;
@@ -2582,7 +2596,8 @@ private:
             keep *= float(1 - k);
         }
         // Settling at rest: the vector look giving way to the radiance cache's colours (vectorMix 0 to 1).
-        const float mix = std::clamp(op.vectorMix, 0.0f, 1.0f);
+        // The hybrid look: as far as the store knows the node, its own light (hybridShare).
+        const float mix = std::max(std::clamp(op.vectorMix, 0.0f, 1.0f), hybridShare(o));
         if (mix > 0)
             for (int ch = 0; ch < 3; ++ch) o.rgb[ch] += mix * (cache[ch] - o.rgb[ch]);
         // A pixel between nodes shows the posterized texture's change by this (posterPixel): the albedo times the shade,
@@ -2653,8 +2668,14 @@ private:
         pass(blurTmp_, blurValue_, false);
         parallel(threads, g.gh, [&](size_t j) {
             for (size_t k = j * g.gw; k < (j + 1) * g.gw; ++k)
-                if (blurUse_[k])
-                    for (int ch = 0; ch < 3; ++ch) g.nodes[k].rgb[ch] = std::max(0.0f, blurValue_[k * 3 + ch] * blurMod_[k * 3 + ch]);
+                if (blurUse_[k]) {
+                    // The hybrid look: a node the store knows keeps its light as it is, only its vector share softened.
+                    const float keep = hybridShare(g.nodes[k]);
+                    for (int ch = 0; ch < 3; ++ch) {
+                        const float blurred = std::max(0.0f, blurValue_[k * 3 + ch] * blurMod_[k * 3 + ch]);
+                        g.nodes[k].rgb[ch] = blurred + keep * (g.nodes[k].rgb[ch] - blurred);
+                    }
+                }
         });
     }
     // One line a node of the fine grid (Options::vectorDebug): where it is, what it is, what it was given.

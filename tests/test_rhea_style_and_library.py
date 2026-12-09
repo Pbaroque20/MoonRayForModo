@@ -15,10 +15,12 @@ KIT = ROOT / 'kit/MoonRayForModo/python/moonray_modo'
 class RheaStyle(unittest.TestCase):
     def test_preference_and_reader(self):
         prefs = (KIT / 'preferences.py').read_text(encoding='utf-8')
-        self.assertIn("'xpu2/rhea_style': ('vector', str),", prefs)
-        self.assertIn("RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance projection', 'vanilla')]", prefs)
+        # Hybrid by default since 2026-12-09 (the user): the radiance cache where Rhea knows the view, the vector
+        # gradient without outlines where it does not.
+        self.assertIn("'xpu2/rhea_style': ('hybrid', str),", prefs)
+        self.assertIn("RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance projection', 'vanilla'), ('Hybrid', 'hybrid')]", prefs)
         native = (KIT / 'native.py').read_text(encoding='utf-8')
-        self.assertIn("return value if value in ('vector', 'vanilla') else 'vector'", native)
+        self.assertIn("return value if value in ('vector', 'vanilla', 'hybrid') else 'hybrid'", native)
 
     def test_draft_file_carries_the_style(self):
         # Read as text: importing persistent needs Qt, and its stand-ins would be left to the rest of the suite.
@@ -28,9 +30,14 @@ class RheaStyle(unittest.TestCase):
 
     def test_session_and_lines(self):
         session = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
-        self.assertIn('rheaView.objectWarp.op.vector = style == "vector";', session)
+        self.assertIn('rheaView.objectWarp.op.vector = style != "vanilla";', session)
+        self.assertIn('rheaView.objectWarp.op.hybrid = style == "hybrid";', session)
         warp = (ROOT / 'rhea/object_warp.h').read_text(encoding='utf-8')
         self.assertIn('if (a > 0 && span > 0 && !op.vector && outDepth[i] > near)', warp)
+        # The hybrid look: no lines, and each node the store's light as far as the store knows it.
+        self.assertIn('if (op.draft && !op.hybrid) findLines(nv, scene, w, h, threads);', warp)
+        self.assertIn('if (last && op.draft && !op.hybrid && lines.size() == n) {', warp)
+        self.assertIn('const float mix = std::max(std::clamp(op.vectorMix, 0.0f, 1.0f), hybridShare(o));', warp)
 
 
 class NodeLibraryDocked(unittest.TestCase):

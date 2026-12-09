@@ -20,6 +20,9 @@ class OutlinesVectorOnly(unittest.TestCase):
             self.assertTrue(native.xpu2_rhea_outlines())
         with mock.patch.object(native, 'xpu2_rhea_style', return_value='vanilla'):
             self.assertFalse(native.xpu2_rhea_outlines())
+        # Hybrid is told "on" for Rhea Draft's lit fills; Rhea draws no lines in it (object_warp.h, Options::hybrid).
+        with mock.patch.object(native, 'xpu2_rhea_style', return_value='hybrid'):
+            self.assertTrue(native.xpu2_rhea_outlines())
 
     def test_the_session_reads_off_as_no_draft(self):
         session = ROOT / 'xpu2/interactive/xpu2_session.cc'

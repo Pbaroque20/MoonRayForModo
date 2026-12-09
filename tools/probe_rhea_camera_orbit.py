@@ -159,6 +159,17 @@ def move(count):
             watch(session)
             session._probe_watched = True
         held['sends'] = []
+        # MOONRAY_PROBE_STYLES (e.g. "vector,vanilla,hybrid"): Rhea's style for each move in turn, and the preview's own
+        # picture saved soon after the move (Rhea's, before XPU2's fades in over it), to compare the looks.
+        styles = [v for v in os.environ.get('MOONRAY_PROBE_STYLES', '').split(',') if v]
+        if styles:
+            style = styles[count % len(styles)]
+            panel_widget().preferences.set('xpu2/rhea_style', style)
+            from moonray_modo import persistent
+            persistent.write_outlines(getattr(panel_widget().renderer.session, 'root', None))
+            for after in (2.4, 3.0, 4.0):
+                QtCore.QTimer.singleShot(int(after * 1000), lambda after=after, style=style, count=count:
+                                         panel_widget().preview.grab().save(str(out / ('move%d-%s-%.1fs.png' % (count, style, after)))))
         lx.eval('select.item {%s} set' % held['camera'])
         held['at'] = time.perf_counter()
         held['profile'] = cProfile.Profile()
