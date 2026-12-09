@@ -109,9 +109,18 @@ def without_environment(parts, source, target, background=None):
             changed = True
             sky = [str(source), '--subimage', str(index), '--ch', ','.join(BACKGROUND)] if own else \
                 [str(background[0]), '--subimage', str(background[1]), '--ch', background[2]]
-            rest = [name for name in names if name not in BEAUTY]
-            args += [str(source), '--subimage', str(index), '--ch', ','.join(BEAUTY)] + sky + ['--chnames', ','.join(BEAUTY), '--sub',
-                     '--clamp:min=0', str(source), '--subimage', str(index), '--ch', ','.join(rest), '--chappend', '--ch', ','.join(names)]
+            # Another beauty beside it with its own alpha (Export AOVs' multilayer file: denoised_beauty.R, G, B and A)
+            # has the same sky in it, and is taken out the same (the user, 2026-12-09: with Keep environment background
+            # off, neither the beauty nor the denoised beauty has the background).
+            others = [tuple(prefix + c for c in BEAUTY) for prefix in sorted({name[:-1] for name in names if name.endswith('.A')})
+                      if 'beauty' in prefix.lower() and all(prefix + c in names for c in BEAUTY)]
+            taken = set(BEAUTY).union(*others)
+            rest = [name for name in names if name not in taken]
+            args += [str(source), '--subimage', str(index), '--ch', ','.join(BEAUTY)] + sky + ['--chnames', ','.join(BEAUTY), '--sub', '--clamp:min=0']
+            for layer in others:
+                args += [str(source), '--subimage', str(index), '--ch', ','.join(layer)] + sky + ['--chnames', ','.join(layer), '--sub',
+                         '--clamp:min=0', '--chappend']
+            args += [str(source), '--subimage', str(index), '--ch', ','.join(rest), '--chappend', '--ch', ','.join(names)]
             # The colour's channels as they were: worked out, they would be written as 32-bit float.
             kinds = [item for name, kind in part for item in ('-d', '%s=%s' % (name, kind))]
         else:

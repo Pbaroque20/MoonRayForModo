@@ -60,6 +60,19 @@ class WithoutEnvironment(unittest.TestCase):
         self.assertIn('CryptoObject00.R=float', args)
         self.assertEqual(args[-2:], ['-o', 'out.exr'])
 
+    def test_a_denoised_beauty_layer_beside_it_loses_the_sky_too(self):
+        # The user, 2026-12-09: with Keep environment background off, neither the beauty nor the denoised beauty has the
+        # background (Export AOVs' multilayer file kept it in denoised_beauty).
+        layer = ('denoised_beauty.R', 'denoised_beauty.G', 'denoised_beauty.B', 'denoised_beauty.A')
+        names = ('R', 'G', 'B', 'A') + layer + ('albedo.R', 'albedo.G', 'albedo.B') + tuple(SKY)
+        args = image_formats.without_environment([part(*names, kind='half')], 'render.exr', 'out.exr')
+        self.assertEqual(args.count('--sub'), 2)
+        second = [i for i, a in enumerate(args) if a == '--sub'][1]
+        self.assertEqual(args[second - 2:second], ['--chnames', ','.join(layer[:3])])
+        # The rest (alpha channels, other layers, the sky) appended as they were, then the file's order put back.
+        self.assertIn(','.join(('A', 'denoised_beauty.A', 'albedo.R', 'albedo.G', 'albedo.B') + tuple(SKY)), args)
+        self.assertIn(','.join(names), args)
+
     def test_a_copy_without_the_channels_takes_them_from_the_render(self):
         args = image_formats.without_environment([part('R', 'G', 'B', 'A')], 'denoised.exr', 'out.exr', ('render.exr', 0, ','.join(SKY)))
         taken_out = args.index('--sub')
