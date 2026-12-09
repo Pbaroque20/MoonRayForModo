@@ -102,6 +102,9 @@ struct Look {
     float share = 0;
     float diffuse[3] = {0, 0, 0}, emission[3] = {0, 0, 0}, specular[3] = {0, 0, 0}, reflected[3] = {0, 0, 0};
     float albedo[3] = {0, 0, 0};  // the cells' albedo (the smoothing's demodulation, smoothNodes)
+    // How much its cells have learned: their weight (a pixel of 64 samples or more adds one) between the corners found at
+    // the first size that had any. The hybrid look fades into the vector gradient as this falls (ObjectWarp::hybridShare).
+    float learned = 0;
 };
 
 RHEA_HD inline unsigned long long hashOf(long long x, long long y, long long z, int level, int bin, unsigned obj) {
@@ -151,11 +154,11 @@ RHEA_HD inline void binsOf(const double n[3], unsigned char out[2]) {
 // The table's means at p (ObjectStore::means, without the memo): trilinear between the cells about it at the first size
 // that has any, the coarser sizes filling what the finer leave.
 RHEA_HD inline bool means(const View& s, const double p[3], const unsigned char bins[2], unsigned obj, int first, int levels, double out[NV],
-                          float& confidence, int& up, int nv) {
+                          float& confidence, int& up, int nv, float& learned) {
     double acc[NV];
     for (int q = 0; q < NV; ++q) acc[q] = 0;
     double have = 0;
-    confidence = 0, up = 0;
+    confidence = 0, up = 0, learned = 0;
     for (int k = 0; k < levels; ++k) {
         const int level = first + k;
         const double size = ldexp(1.0, level);
@@ -164,7 +167,7 @@ RHEA_HD inline bool means(const View& s, const double p[3], const unsigned char 
         const double tx = fx - x0, ty = fy - y0, tz = fz - z0;
         double c[NV];
         for (int q = 0; q < NV; ++q) c[q] = 0;
-        double wsum = 0;
+        double wsum = 0, lsum = 0;
         for (int corner = 0; corner < 8; ++corner) {
             const int dx = corner & 1, dy = corner >> 1 & 1, dz = corner >> 2 & 1;
             const Entry* e = find(s.slots, s.mask, x0 + dx, y0 + dy, z0 + dz, level, bins[0], obj);
@@ -187,6 +190,7 @@ RHEA_HD inline bool means(const View& s, const double p[3], const unsigned char 
                 for (int q = NB; q < nv; ++q) c[q] += w * x.v[q - NB];
             }
             wsum += tri;
+            lsum += tri * e->v[VW];
         }
         if (wsum <= 0) continue;
         const double take = (1.0 - have) * (wsum / 0.5 < 1.0 ? wsum / 0.5 : 1.0);
@@ -194,6 +198,7 @@ RHEA_HD inline bool means(const View& s, const double p[3], const unsigned char 
         if (have == 0) {
             confidence = float(wsum < 1.0 ? wsum : 1.0);
             up = k;
+            learned = float(lsum / wsum);
         }
         have += take;
         if (have > 0.999) break;
@@ -239,7 +244,7 @@ RHEA_HD inline void lookupHit(const View& s, const float dir[3], const float poi
     double m[NV];
     const double p[3] = {point[0], point[1], point[2]};
     const unsigned obj = s.byObject ? hitGeom + 1 : 0u;
-    if (!means(s, p, bins, obj, first, levels, m, out.conf, out.up, s.parts && s.extras ? NV : NB)) return;
+    if (!means(s, p, bins, obj, first, levels, m, out.conf, out.up, s.parts && s.extras ? NV : NB, out.learned)) return;
     out.found = 1;
     for (int ch = 0; ch < 3; ++ch) out.rgb[ch] = float(m[ch] > 0 ? m[ch] : 0.0), out.albedo[ch] = float(m[3 + ch] > 0 ? m[3 + ch] : 0.0);
     if (s.parts && s.extras) {

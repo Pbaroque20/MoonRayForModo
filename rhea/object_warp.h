@@ -611,9 +611,10 @@ public:
     // shown climbed every size, up to 16 hash probes each, the most of a drag step's lookups on the user's car.
     // obj: the hit's object (op.byObject: its cells alone). parts: the colour's parts, where wanted.
     bool lookup(const surface::V3& p, const D3& n, const D3& dir, double foot, float rgb[3], float& confidence, int* up = nullptr,
-                int maxUp = -1, std::uint32_t obj = 0, Parts* parts = nullptr) const {
+                int maxUp = -1, std::uint32_t obj = 0, Parts* parts = nullptr, float* learned = nullptr) const {
         confidence = 0;
         if (up) *up = 0;
+        if (learned) *learned = 0;
         if (!light.used) return false;
         if (!op.byObject) obj = 0;
         std::uint8_t bins[2];
@@ -623,7 +624,7 @@ public:
         int sizesUp = 0;
         const int levels = maxUp >= 0 ? std::min(op.levels + 6, maxUp + 1) : op.levels + 6;
         const bool more = parts && !light.extras.empty();
-        if (!means(light, p, bins, obj, first, levels, m, confidence, &sizesUp, more ? NV : NB)) return false;
+        if (!means(light, p, bins, obj, first, levels, m, confidence, &sizesUp, more ? NV : NB, learned)) return false;
         if (up) *up = sizesUp;
         for (int ch = 0; ch < 3; ++ch) rgb[ch] = float(std::max(0.0, m[ch]));
         if (parts && !more) *parts = Parts{}, parts->colour[0] = rgb[0], parts->colour[1] = rgb[1], parts->colour[2] = rgb[2];
@@ -895,9 +896,10 @@ private:
     // Table t's means (v[0..8] over its weight) at p: trilinear between the cells about it at the first size that has
     // any, the coarser sizes filling what the finer leave (a size's share by the cells it has).
     bool means(const Table& t, const surface::V3& p, const std::uint8_t bins[2], std::uint32_t obj, int first, int levels, double out[NV],
-               float& confidence, int* up, int nv = VW + 1) const {
+               float& confidence, int* up, int nv = VW + 1, float* learned = nullptr) const {
         double acc[NV] = {}, have = 0;
         confidence = 0;
+        if (learned) *learned = 0;
         for (int k = 0; k < levels; ++k) {
             const int level = first + k;
             const double size = std::ldexp(1.0, level);
@@ -919,7 +921,7 @@ private:
                 m.store = this, m.table = &t, m.generation = generation, m.level = level, m.bins[0] = bins[0], m.bins[1] = bins[1], m.obj = obj;
                 m.x0 = x0, m.y0 = y0, m.z0 = z0;
             }
-            double c[NV] = {}, wsum = 0;
+            double c[NV] = {}, wsum = 0, lsum = 0;
             for (int corner = 0; corner < 8; ++corner) {
                 const Table::Entry* e = m.e[corner];
                 if (!e) continue;
@@ -942,6 +944,7 @@ private:
                     for (int q = NB; q < nv; ++q) c[q] += k * x.v[q - NB];
                 }
                 wsum += tri;
+                lsum += tri * e->v[VW];
             }
             if (wsum <= 0) continue;
             const double take = (1.0 - have) * std::min(1.0, wsum / 0.5);
@@ -949,6 +952,7 @@ private:
             if (have == 0) {
                 confidence = float(std::min(1.0, wsum));
                 if (up) *up = k;
+                if (learned) *learned = float(lsum / wsum);
             }
             have += take;
             if (have > 0.999) break;
@@ -1173,6 +1177,11 @@ public:
         // light (the radiance projection), one it does not know takes its object's vector gradient, and one it knows a
         // little (found, not trusted) a mix by how well (hybridShare). No lines.
         bool hybrid = false;
+        // The hybrid look's fade (the user, 2026-12-09: "it's not the confidence levels, but just the areas that aren't
+        // learned is vector ... the radiance cache would just get blurred/fade into the vector gradient"): within this
+        // many pixels of the part of its object the store has nothing for, a node's store light eases into the gradient
+        // (hybridFadeGrid). 0: no fade, the store's light whole wherever it has any.
+        float hybridFade = 32.0f;
         int vectorBands = 0;
         float paper = 1.0f;
         double highlightFrom = 0.3;
@@ -1329,12 +1338,12 @@ public:
                     parts.colour[ch] = look->rgb[ch], parts.diffuse[ch] = look->diffuse[ch], parts.emission[ch] = look->emission[ch];
                     parts.specular[ch] = look->specular[ch], parts.reflected[ch] = look->reflected[ch];
                 }
-                o.conf = look->conf, up = look->up, parts.share = look->share;
+                o.conf = look->conf, up = look->up, parts.share = look->share, o.learned = look->learned;
                 for (int ch = 0; ch < 3; ++ch) parts.albedo[ch] = look->albedo[ch];
                 lookedOnCard.fetch_add(1, std::memory_order_relaxed);
             } else
                 found = store.lookup(hit.point, nn, D3{ray.direction.x, ray.direction.y, ray.direction.z}, foot, o.rgb, o.conf, &up, op.lookupUp,
-                                     o.obj, op.specular || op.smooth || op.draft || op.vector ? &parts : nullptr);
+                                     o.obj, op.specular || op.smooth || op.draft || op.vector ? &parts : nullptr, &o.learned);
             o.known = found && (up <= 1 || (up <= op.trustUp && o.conf >= op.trust));
             if (found)
                 for (int ch = 0; ch < 3; ++ch) o.a[ch] = parts.albedo[ch];
@@ -1784,13 +1793,14 @@ public:
                         const double tx = i1 > i0 ? double(i - i0) / (i1 - i0) : 0.0, ty = j1 > j0 ? double(j - j0) / (j1 - j0) : 0.0;
                         const double wt[4] = {(1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty};
                         Node o;
-                        double w = 0, depth = 0, conf = 0, weight = 0, rgb[3] = {0, 0, 0}, alb[3] = {0, 0, 0};
+                        double w = 0, depth = 0, conf = 0, weight = 0, learned = 0, rgb[3] = {0, 0, 0}, alb[3] = {0, 0, 0};
                         for (int q = 0; q < 4; ++q) {
                             for (int ch = 0; ch < 3; ++ch) rgb[ch] += wt[q] * c[q]->rgb[ch], alb[ch] += wt[q] * c[q]->a[ch];
                             w += wt[q] * c[q]->w, depth += wt[q] * c[q]->depth, conf += wt[q] * c[q]->conf, weight += wt[q] * c[q]->weight;
+                            learned += wt[q] * c[q]->learned;
                         }
                         for (int ch = 0; ch < 3; ++ch) o.rgb[ch] = float(rgb[ch]), o.a[ch] = float(alb[ch]);
-                        o.w = w, o.depth = float(depth), o.conf = float(conf), o.weight = float(weight);
+                        o.w = w, o.depth = float(depth), o.conf = float(conf), o.weight = float(weight), o.learned = float(learned);
                         o.kind = c[0]->kind, o.known = known, o.obj = c[0]->obj;
                         for (int ch = 0; ch < 3; ++ch) o.n[ch] = c[0]->n[ch];
                         if (op.vector) {
@@ -2047,6 +2057,12 @@ private:
     struct Node {
         float rgb[3] = {0, 0, 0};
         float conf = 0, depth = 0;
+        // How much the store's cells at it have learned (rheastore::Look::learned; 1: a pixel of full samples); the
+        // hybrid look's share of the store's own light grows with it (hybridShare).
+        float learned = 0;
+        // The hybrid look's share of the store's own light, faded toward what the store has not seen (hybridFadeGrid);
+        // -1: not worked out (a node of its own, off the grid), by whether the store has it alone.
+        float share = -1;
         double w = -1;
         std::uint8_t kind = 0;  // 0 not traced, 1 a surface, 2 the environment, 3 nothing (no ray there)
         bool known = false;     // its colour trusted
@@ -2497,14 +2513,70 @@ private:
     }
     // A node's colour in the vector look, from its parts (the same each time it is asked: a node copied from the coarse
     // grid to the fine one is made again from them, not from the colour it was given).
-    // How much of a node is the store's own light in the hybrid look: all of it where the store knows it, none where it
-    // has nothing (a fill, or nothing found), and where it found something it does not trust, that much (its weight, a
-    // quarter of its confidence, made whole). 0 outside the hybrid look.
+    // How much of a node is the store's own light in the hybrid look (the user, 2026-12-09: "it's not the confidence
+    // levels, but just the areas that aren't learned is vector. so that means non-projected areas, and the radiance cache
+    // would just get blurred/fade into the vector gradient"): all of it wherever the store has anything for it (known, or
+    // found at any weight), none where it has nothing (a fill, or nothing found); near the part of its object the store
+    // has nothing for, eased toward the gradient (Node::share, hybridFadeGrid). 0 outside the hybrid look.
+    static bool hybridSeen(const Node& o) { return o.kind == 1 && !o.fill && (o.known || o.weight > 0); }
     float hybridShare(const Node& o) const {
         if (!op.hybrid || o.kind != 1) return 0.0f;
-        if (o.fill || (!o.known && o.weight <= 0)) return 0.0f;
-        if (o.known) return 1.0f;
-        return std::clamp(o.weight * 4.0f, 0.0f, 1.0f);
+        if (!hybridSeen(o)) return 0.0f;
+        return o.share >= 0 ? o.share : 1.0f;
+    }
+    // The hybrid look's fade over a grid (Options::hybridFade): each node the store has seen, a Gaussian of seen (1) and
+    // not seen (0) over the nodes of its object about its depth, hybridFade pixels across; its share 0 at the border
+    // (where that is a half) and whole a fade inside it, eased. Another object's nodes take no part: where two objects
+    // meet, neither fades.
+    std::vector<float> fadeValue_, fadeTmp_;
+    void hybridFadeGrid(Grid& g, unsigned threads) {
+        const size_t count = g.nodes.size();
+        const double across = op.hybridFade > 0 ? op.hybridFade / std::max(1u, g.step) : 0.0;
+        if (!(across > 0.5)) {
+            for (Node& o : g.nodes) o.share = -1;
+            return;
+        }
+        const double sigma = std::min(across * 0.5, 32.0);
+        const int R = std::max(1, int(std::ceil(2.0 * sigma)));
+        std::vector<float> wt(size_t(R) + 1);
+        for (int k = 0; k <= R; ++k) wt[size_t(k)] = float(std::exp(-0.5 * (k / sigma) * (k / sigma)));
+        fadeValue_.assign(count, 0.0f), fadeTmp_.assign(count, 0.0f);
+        for (size_t k = 0; k < count; ++k) fadeValue_[k] = hybridSeen(g.nodes[k]) ? 1.0f : 0.0f;
+        auto pass = [&](const std::vector<float>& from, std::vector<float>& to, bool sideways) {
+            parallel(threads, g.gh, [&](size_t j) {
+                for (unsigned i = 0; i < g.gw; ++i) {
+                    const size_t k = j * g.gw + i;
+                    const Node& o = g.nodes[k];
+                    if (o.kind != 1 || !o.obj) {
+                        to[k] = from[k];
+                        continue;
+                    }
+                    double sum = 0, total = 0;
+                    for (int d = -R; d <= R; ++d) {
+                        const long ii = sideways ? long(i) + d : long(i), jj = sideways ? long(j) : long(j) + d;
+                        if (ii < 0 || jj < 0 || ii >= long(g.gw) || jj >= long(g.gh)) continue;
+                        const size_t q = size_t(jj) * g.gw + size_t(ii);
+                        const Node& c = g.nodes[q];
+                        if (c.kind != 1 || c.obj != o.obj || std::fabs(c.w - o.w) > 0.1 * o.w) continue;
+                        sum += wt[size_t(std::abs(d))] * from[q], total += wt[size_t(std::abs(d))];
+                    }
+                    to[k] = total > 0 ? float(sum / total) : from[k];
+                }
+            });
+        };
+        pass(fadeValue_, fadeTmp_, true);
+        pass(fadeTmp_, fadeValue_, false);
+        parallel(threads, g.gh, [&](size_t j) {
+            for (size_t k = j * g.gw; k < (j + 1) * g.gw; ++k) {
+                Node& o = g.nodes[k];
+                if (!hybridSeen(o)) {
+                    o.share = 0.0f;
+                    continue;
+                }
+                const float u = std::clamp((fadeValue_[k] - 0.5f) / 0.5f, 0.0f, 1.0f);
+                o.share = u * u * (3.0f - 2.0f * u);
+            }
+        });
     }
     void vectorNode(Node& o) const {
         const float paper = op.paper;
@@ -2707,6 +2779,7 @@ private:
                 vectorNear_ = depths[depths.size() / 2];
             }
         }
+        if (op.hybrid) hybridFadeGrid(g, threads);
         std::vector<Node> before;
         if (!op.vectorDebug.empty() && &g == &fine) before = g.nodes;
         parallel(threads, g.gh, [&](size_t j) {

@@ -2976,6 +2976,9 @@ int session(const Args& args, const fs::path& directory) {
             if (style == "vector" || style == "vanilla" || style == "hybrid") {
                 rheaView.objectWarp.op.vector = style != "vanilla";
                 rheaView.objectWarp.op.hybrid = style == "hybrid";
+                // How many pixels the hybrid look fades the store's light into the gradient toward what it has not seen
+                // (Options::hybridFade), for tuning: XPU2_SESSION_RHEA_HYBRID_FADE.
+                if (const char* v = std::getenv("XPU2_SESSION_RHEA_HYBRID_FADE")) rheaView.objectWarp.op.hybridFade = float(std::atof(v));
             } else
                 in.seekg(at);
         }

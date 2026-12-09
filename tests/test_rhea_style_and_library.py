@@ -39,6 +39,21 @@ class RheaStyle(unittest.TestCase):
         self.assertIn('if (last && op.draft && !op.hybrid && lines.size() == n) {', warp)
         self.assertIn('const float mix = std::max(std::clamp(op.vectorMix, 0.0f, 1.0f), hybridShare(o));', warp)
 
+    def test_hybrid_is_the_cache_where_seen_fading_at_its_border(self):
+        # The user, 2026-12-09: "it's not the confidence levels, but just the areas that aren't learned is vector ... the
+        # radiance cache would just get blurred/fade into the vector gradient". The store's light wherever it has any; none
+        # where it has nothing; eased toward the gradient near what it has not seen, over hybridFade pixels of its object.
+        warp = (ROOT / 'rhea/object_warp.h').read_text(encoding='utf-8')
+        self.assertIn('static bool hybridSeen(const Node& o) { return o.kind == 1 && !o.fill && (o.known || o.weight > 0); }', warp)
+        self.assertIn('return o.share >= 0 ? o.share : 1.0f;', warp)
+        self.assertIn('if (op.hybrid) hybridFadeGrid(g, threads);', warp)
+        self.assertIn('if (c.kind != 1 || c.obj != o.obj || std::fabs(c.w - o.w) > 0.1 * o.w) continue;', warp)
+        self.assertIn('const float u = std::clamp((fadeValue_[k] - 0.5f) / 0.5f, 0.0f, 1.0f);', warp)
+        self.assertIn('float hybridFade = 32.0f;', warp)
+        self.assertNotIn('hybridLearned', warp)
+        session = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
+        self.assertIn('XPU2_SESSION_RHEA_HYBRID_FADE', session)
+
 
 class NodeLibraryDocked(unittest.TestCase):
     def test_shown_by_default_at_a_width(self):
