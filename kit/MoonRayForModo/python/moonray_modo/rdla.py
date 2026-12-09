@@ -1311,7 +1311,8 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         lines += rhea_lines(scene['_rhea_outputs'])
     # XPU2's sampling generations: its render settings in a preview or a render to files it makes, as a UserData that XPU2
     # reads (cpu_scene.h: 1, on, samples, spend exactly, noise target, first generation, most samples, CPU workers,
-    # realtime: the preview following the scene with RT on, panel.py) and MoonRay leaves alone.
+    # realtime: the preview following the scene with RT on, panel.py; path guiding, always on: the user, 2026-12-09, "let's
+    # have path guiding the default on and remove the switch in the UI") and MoonRay leaves alone.
     generation=scene.get('xpu2_generations')
     if generation and (not output_file or scene.get('_xpu2')):
         # On: they are whenever XPU2 renders the preview, and only XPU2 reads them (xpu2_sampling). Form 2: they
@@ -1320,7 +1321,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         xpu2_sampling.CAMERA[0]=xpu2_sampling.camera_kind(entity_camera)
         values=[2,1,xpu2_sampling.budget(generation,samples,bool(scene.get('_realtime'))),1 if generation.get('spend')=='samples' else 0,
                 float(generation.get('noise',0.0)),int(generation.get('seed',0)),xpu2_sampling.most_samples(generation,samples,bool(scene.get('_realtime'))),1 if generation.get('cpu',True) else 0,
-                1 if scene.get('_realtime') else 0]
+                1 if scene.get('_realtime') else 0,1]
         lines += ['UserData("/modo/xpu2/generations") {','  ["float_key"] = "xpu2_generations",',
                   '  ["float_values_0"] = {%s},' % ', '.join('%g' % v for v in values),'}']
     if safe and safe.get('data'):

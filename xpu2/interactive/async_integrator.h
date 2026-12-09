@@ -243,6 +243,11 @@ struct Pending {
     // its presence continuations march no volume, and its hits take direct light alone, no bounce ("we check there's a
     // lobe, to limit indirect lighting on volumes to a single bounce").
     U32 noLobe = 0;
+    // Path guiding (guide_core.h): the cell of the vertex this ray left by a diffuse bounce, its direction's bin there,
+    // and what the light its path gathers is scaled by into that cell's map (one over its throughput's luminance times
+    // its draw's pdf). ~0u: none.
+    U32 guideCell = ~0u, guideBin = 0;
+    float guideScale = 0.0f;
 };
 // The rays the GPU profile counts by kind (XPU2_PROFILE): light samples' shadow rays, BSDF samples' shadow rays, and
 // those a bounce stood for (bounce-ray reuse).
@@ -2227,11 +2232,36 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
     };
     // A light's or a lobe's label in the expressions.
     auto lobeLpeLabel = [&](const shade::Lobe& l) { return shade::labelLpeId(l.label); };
+    // Path guiding (guide_core.h): the lobes it guides (diffuse reflection; no hair), and its learning: each guided
+    // bounce open until all it led to is traced (the stack back below where the bounce lay; as Cryptomatte's credit),
+    // then the light gathered meanwhile goes to its cell's map, along its direction.
+    auto guideLobe = [&](const shade::Lobe& l) {
+        return (l.type & shade::Diffuse) && (l.type & shade::Reflection) && !(l.flags & shade::FlagHair);
+    };
+    const bool guideOn = c.guide.cells != nullptr && c.guide.learn != 0;
+    struct GuideOpen {
+        U32 cell, bin, level;
+        float scale;
+        V3 mark;
+    };
+    constexpr U32 GuideOpenMost = 8;
+    GuideOpen guideOpen[GuideOpenMost];
+    U32 guideOpenCount = 0;
+    auto guideClose = [&]() {
+        const GuideOpen& g = guideOpen[--guideOpenCount];
+        const V3 gathered = radiance - g.mark;
+        guide::learn(c.guide, g.cell, g.bin, fmaxf(0.0f, shade::luminance(gathered)) * g.scale);
+    };
     while (top) {
         cryptoCredit();
         Pending pv = stack[--top];
         cryptoBase = top;
         cryptoOwner = pv.crypto;
+        if (guideOn) {
+            while (guideOpenCount && guideOpen[guideOpenCount - 1].level > top) guideClose();
+            if (pv.guideCell != ~0u && guideOpenCount < GuideOpenMost)
+                guideOpen[guideOpenCount++] = GuideOpen{pv.guideCell, pv.guideBin, top, pv.guideScale, radiance};
+        }
         const bool fromCamera = pv.depth == 0 && pv.presenceDepth == 0;
         // The camera ray keeps its differentials, for the texture footprint of the first hit.
         const surface::Ray ray{pv.origin, pv.dir, fromCamera ? camera.dx : V3{0, 0, 0}, fromCamera ? camera.dy : V3{0, 0, 0},
@@ -2696,6 +2726,23 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
         U32 plannedBounces = 0;
         for (U32 k = 0; k < bsdf.topCount; ++k) plannedBounces += lobeSamples[k];
         const float thinning = bounceThinning(top, plannedBounces);
+        // Path guiding (guide_core.h): this vertex's cell (the side of the surface the path is on), its normal into the
+        // cell's, and the cell's map in use now, the same for every draw and every weight here. Only where a guided lobe
+        // may bounce.
+        U32 guideCell = ~0u;
+        guide::Map guideMap;
+        guideMap.on = false;
+        if (c.guide.cells && doIndirect && !pv.noLobe) {
+            bool any = false;
+            for (U32 k = 0; k < bsdf.topCount; ++k) any = any || guideLobe(shade::topLobe(bsdf, k));
+            if (any) {
+                const V3 gn = shade::dot(st.Ng, st.wo) >= 0.0f ? st.Ng : -st.Ng;
+                const float eye[3] = {cameraPosition.x, cameraPosition.y, cameraPosition.z};
+                guideCell = guide::cellOf(c.guide, guide::keyOf(c.guide, eye, st.P.x, st.P.y, st.P.z, gn.x, gn.y, gn.z), true);
+                if (guideOn) guide::noteNormal(c.guide, guideCell, gn.x, gn.y, gn.z);
+                guide::readMap(c.guide, guideCell, guideMap);
+            }
+        }
         const V3 above = hit.origin, below = hit.below;
         // A curve's rays (PathIntegrator: the hit's epsilon hint): shadow rays skip its epsilon and reach at least twice
         // it; bounces skip the epsilon over the cosine to Ng.
@@ -2923,6 +2970,7 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                     float pdf;
                     const Color f = shade::lobeEval(bsdf, bsdf.top[k], slice, wi, pdf);
                     if (shade::isSampleInvalid(f, pdf)) continue;
+                    if (guideMap.on && guideLobe(lobe)) pdf = (1.0f - guideMap.share) * pdf + guideMap.share * guide::pdf(guideMap, wi.x, wi.y, wi.z);
                     Color tk = factor * f * lights::powerHeuristic(float(nl) * pdfL, float(lobeSamples[k]) * pdf);
                     if (clampHere) tk = smartClamp(tk, c.clampValue);
                     t += tk;
@@ -3143,7 +3191,21 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
 #endif
                 V3 wi;
                 float pdf;
-                const Color f = shade::lobeSample(bsdf, record, slice, r1, r2, wi, pdf);
+                // Path guiding: a guided lobe's sample drawn from its cell's map (guide.share of them) or by the lobe,
+                // and its pdf both together, whichever drew it (guide_core.h).
+                const bool guided = guideMap.on && guideLobe(lobe);
+                Color f;
+                if (guided && bs.next() < guideMap.share) {
+                    float gx, gy, gz;
+                    const float pg = guide::sample(guideMap, r1, r2, gx, gy, gz);
+                    wi = V3{gx, gy, gz};
+                    float pdfLobe = 0.0f;
+                    f = shade::lobeEval(bsdf, record, slice, wi, pdfLobe);
+                    pdf = (1.0f - guideMap.share) * pdfLobe + guideMap.share * pg;
+                } else {
+                    f = shade::lobeSample(bsdf, record, slice, r1, r2, wi, pdf);
+                    if (guided && pdf > 0.0f) pdf = (1.0f - guideMap.share) * pdf + guideMap.share * guide::pdf(guideMap, wi.x, wi.y, wi.z);
+                }
                 if (!shade::isSampleValid(f, pdf) || !shade::finite3(f) || !shade::finite3(wi)) continue;
                 if (!shade::matchesFlags(lobe.type, shade::surfaceFlags(slice, bsdf.spherical, wi))) continue;
                 // The material albedo AOV: the lobe's samples' f / (count pdf).
@@ -3267,6 +3329,11 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                     }
                     if (!catcherHere) radiance += direct;
                 }
+                if (guideOn && guideCell != ~0u && guideLobe(lobe)) {
+                    const float through = shade::luminance(pt);
+                    if (through > 0.0f && pdf > 0.0f)
+                        guide::learn(c.guide, guideCell, guide::binOf(wi.x, wi.y, wi.z), held ? 0.0f : shade::luminance(direct) / (through * pdf));
+                }
                 // LPE: the light the sample reached (addDirectVisibleBsdfLobeSampleContributionBundled; held: when the
                 // bounce is traced).
                 // A matte shadow catcher's lighting is in none (modoCatcherLpe): it shows the background.
@@ -3350,6 +3417,14 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                         const int s = aov::lpeNext(at, child.lpe, aov::LpeExtra, bsdf.extraLabel[i]);
                         if (s >= 0) aov::light(at, aovs, aovDepths, bsdf.extraValue[i] * child.T, nullptr, 0, s);
                     }
+                if (guideOn && guideCell != ~0u && guideLobe(lobe)) {
+                    const float through = shade::luminance(child.T);
+                    if (through > 0.0f && pdf > 0.0f) {
+                        child.guideCell = guideCell;
+                        child.guideBin = guide::binOf(wi.x, wi.y, wi.z);
+                        child.guideScale = 1.0f / (through * pdf);
+                    }
+                }
                 stack[top++] = child;
             }
         }
@@ -3357,6 +3432,7 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
         materialAovs(albedo, ssAov);
     }
     cryptoCredit();
+    while (guideOpenCount) guideClose();
     if (backend.textureMissed()) return SampleStatus::Miss;
     if (backend.deferred()) return SampleStatus::Defer;
     out.rgb[0] = radiance.x;

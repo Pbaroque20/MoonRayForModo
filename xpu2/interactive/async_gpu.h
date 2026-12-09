@@ -311,9 +311,18 @@ public:
     // the bokeh image, pixel sample map and bake camera maps it points to, held in a list of their own: made again alone
     // for a camera-only edit (updateCamera).
     std::vector<gpu::B> configKeep_;
+    // Path guiding's table on this device (guide_core.h), kept from frame to frame and cleared with each configuration:
+    // a camera move moves render space, so what was learned is in the wrong places.
+    gpu::B guideCells_;
     void uploadConfig(const cpu::PlanView& plan) {
         configKeep_.clear();
         auto config = mixed::config(plan);
+        if (config.guide.cells) {
+            const size_t bytes = size_t(config.guide.mask + 1) * sizeof(guide::Cell);
+            if (!guideCells_ || guideCells_->bytes < bytes) guideCells_ = device(bytes);
+            memset32(guideCells_->pointer, 0u, bytes / 4);
+            config.guide.cells = reinterpret_cast<guide::Cell*>(guideCells_->pointer);
+        }
         {
             // The camera's bokeh image and bake camera maps (camera_core.h) with device pointers.
             auto keep = [&](const void* host, size_t bytes) {

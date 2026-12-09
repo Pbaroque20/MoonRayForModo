@@ -28,6 +28,7 @@
 #include "light_tree_build.h"
 #include "aov_plan.h"
 #include "camera_core.h"
+#include "guide_core.h"
 #include "light_filter_core.h"
 #include "xpu2_geom.h"
 #include <functional>
@@ -262,6 +263,9 @@ struct Plan {
     // Rhea's phase 2 (mixed::Config's frameCache ... qmcDepth; rhea/DESIGN.md): none in XPU2's own plans.
     std::shared_ptr<const std::vector<float>> frameCache;float cacheToCamera[12]={};float cacheRaster[8]={};
     float cacheContinue=1.0f,cacheDepthTolerance=0.02f;unsigned qmcDepth=0;
+    // Path guiding (guide_core.h): the CPU's table, shared by the plans made from this one (a camera move's clears it,
+    // Host::forPlan); none: off.
+    std::shared_ptr<guide::Host> guide;
     // Gather tiles (Rhea, rhea/DESIGN.md 9): each 8x8 tile's 64 pixels listed (~0u: none), so that a frame of scattered
     // pixels (probes, or the pixels of one sample count) fills its tiles; empty: the image's own tiles, as always.
     std::vector<unsigned> gather;
@@ -3397,17 +3401,21 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   // = {form (1; 2: they rule, a scene's adaptive sampling left to MoonRay, above), on, samples a pixel on average (0: the scene's), spend (0: uniform's time, 1: exactly the samples), noise
   // target (target_adaptive_error's units; 0: none, or an adaptive scene's own), first generation (0: an eighth, 16
   // at least; adaptive: its minimum), most samples a pixel (0: 16 times the average; adaptive: its maximum), CPU
-  // workers}. Without it, the defaults. XPU2_SESSION_UNIFORM_BUDGET=0 turns generations off (MoonRay's uniform
+  // workers, realtime, path guiding}. Without it, the defaults. XPU2_SESSION_UNIFORM_BUDGET=0 turns generations off (MoonRay's uniform
   // exactly, for the rounds against MoonRay's renders).
-  {struct{bool on=true;unsigned samples=0;bool bySamples=false;float noise=0;unsigned seed=0,most=0;bool cpu=true,realtime=false;}g;
+  {struct{bool on=true;unsigned samples=0;bool bySamples=false;float noise=0;unsigned seed=0,most=0;bool cpu=true,realtime=false,guiding=false;}g;
    const auto found=sorted.find("/modo/xpu2/generations");
    if(found!=sorted.end()&&found->second->getSceneClass().getName()=="UserData"){
     const auto& v=get<rdl::FloatVector>(*found->second,"float_values_0");
     if(v.size()>=8&&(v[0]==1.0f||v[0]==2.0f)){g.on=v[1]!=0;g.samples=unsigned(std::clamp(v[2],0.0f,4096.0f));g.bySamples=v[3]!=0;
      g.noise=std::isfinite(v[4])?std::max(0.0f,v[4]):0.0f;g.seed=unsigned(std::clamp(v[5],0.0f,16384.0f));
-     g.most=unsigned(std::clamp(v[6],0.0f,16384.0f));g.cpu=v[7]!=0;if(v.size()>=9)g.realtime=v[8]!=0;}}
+     g.most=unsigned(std::clamp(v[6],0.0f,16384.0f));g.cpu=v[7]!=0;if(v.size()>=9)g.realtime=v[8]!=0;if(v.size()>=10)g.guiding=v[9]!=0;}}
    const char* off=std::getenv("XPU2_SESSION_UNIFORM_BUDGET");if(off&&off[0]=='0')g.on=false;
    plan->generationsCpu=g.cpu;plan->realtime=g.realtime;
+   // Path guiding (guide_core.h; the user, 2026-12-09): the kit's tenth value (XPU2 Path Guiding), or
+   // XPU2_SESSION_PATH_GUIDING (1 on, 0 off).
+   if(const char* e=std::getenv("XPU2_SESSION_PATH_GUIDING"))g.guiding=e[0]!='0';
+   if(g.guiding&&plan->paths)plan->guide=std::make_shared<guide::Host>(1u<<14);
    const unsigned long long pixels=(unsigned long long)(plan->viewport[2]-plan->viewport[0])*(unsigned long long)(plan->viewport[3]-plan->viewport[1]);
    if(allowAdaptive&&g.on&&plan->pixelSamples.empty()&&plan->camera.type!=surface::CameraBake){
     if(!plan->adaptive){

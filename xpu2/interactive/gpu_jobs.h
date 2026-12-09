@@ -5,6 +5,7 @@
 #include "surface_core.h"
 #include "path_stage.h"
 #include "texture_core.h"
+#include "guide_core.h"
 namespace xpu2::interactive::resume {struct Batch;}
 namespace xpu2::interactive::mixed {
 using sample::U32;using sample::U64;
@@ -72,7 +73,10 @@ struct Config {path::Epoch epoch;surface::Camera camera;surface::V3 sky;U32 widt
     const float* frameCache=nullptr;float cacheToCamera[12]={};float cacheRaster[8]={};float cacheContinue=1.0f,cacheDepthTolerance=0.02f;
     // OpenQMC (built with XPU2_OPENQMC): vertices past the first, nonMirrorDepth in [1, qmcDepth), draw their light and
     // BSDF samples' directions from OpenQMC's Owen-scrambled Sobol sampler; 0, or a build without it: Philox as before.
-    U32 qmcDepth=0;};
+    U32 qmcDepth=0;
+    // Path guiding (guide_core.h): its table (cells none: off), the device's own (GpuLane::uploadConfig) or the plan's
+    // (cpu::Plan::guide).
+    guide::Table guide{};};
 struct Job {path::Epoch epoch{};U64 sequence=0;U32 count=0,first=0,samples=0,fault=0;U64 delay=0;U32 pixels[Capacity]{};};
 struct Pixel {double sum[4]{};U32 count=0,status=0,pixel=0,pad=0;};
 struct Result {path::Epoch epoch{};U64 sequence=0;U32 count=0,pad=0;Pixel pixels[Capacity]{};};

@@ -29,6 +29,8 @@ inline Config config(const cpu::PlanView& p){auto e=p->source->routing->epoch;Co
   c.frameCache=p->frameCache&&!p->frameCache->empty()?p->frameCache->data():nullptr;
   for(int i=0;i<12;++i)c.cacheToCamera[i]=p->cacheToCamera[i];for(int i=0;i<8;++i)c.cacheRaster[i]=p->cacheRaster[i];
   c.cacheContinue=p->cacheContinue;c.cacheDepthTolerance=p->cacheDepthTolerance;c.qmcDepth=p->qmcDepth;
+  // Path guiding: the plan's table (the GPU lane puts its own in its place, async_gpu.h uploadConfig).
+  if(p->guide)c.guide=p->guide->forPlan(p.get());
   c.motionBlur=p->motion.on?1u:0u;c.shutterBias=p->shutterBias;c.lightFilters=p->filterLists.empty()?0u:1u;c.modoSwitches=p->modoSwitches;c.shadows=p->shadows?1u:0u;
   // Bounce-ray reuse: the bounce ray types each mesh is as visible to as to shadow rays (2); none with shadow linking,
   // whose occluders depend on the light.
