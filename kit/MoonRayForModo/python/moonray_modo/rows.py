@@ -447,7 +447,25 @@ def mask_corners(values, width, counts, keep):
     return Rows(out, width, 'masked:' + blake2b(memoryview(out), digest_size=16).hexdigest())
 
 
+# repaired_normals' answers, by the very lists they were made from (held, so that no other list can take their place):
+# a mesh kept from one reading to the next comes back as the same lists, and its normals were looked over again at every
+# write, 0.33 s of a realtime camera move in a tester's jellies (2026-12-08). The newest few hundred are kept.
+_REPAIRED = {}
+
+
 def repaired_normals(values, faces, vertices):
+    key = (id(values), id(faces), id(vertices))
+    held = _REPAIRED.get(key)
+    if held is not None and held[0] is values and held[1] is faces and held[2] is vertices:
+        return held[3]
+    made = _repaired_normals(values, faces, vertices)
+    if len(_REPAIRED) >= 512:
+        _REPAIRED.clear()
+    _REPAIRED[key] = (values, faces, vertices, made)
+    return made
+
+
+def _repaired_normals(values, faces, vertices):
     """A mesh's corner normals with none of no length and none not a number: each such corner's normal taken from a
     good corner of its own polygon, else the polygon's own normal, else straight up (a polygon of no area, which is never
     seen). Smoothing a mesh with polygons of no area made normals of no length at them (a tester's Enterprise, 24 of

@@ -163,17 +163,23 @@ class Preferences:
     def __init__(self):
         self.store = QtCore.QSettings('MoonRayForModo', native.settings_name())
         installation = native.installation_id()
-        if installation and self.store.value('runtime_installation') != installation:
+        wrote = False
+        if installation and native.settings_value('runtime_installation') != installation:
             # A newly installed kit brings its own runtime; the earlier choice is kept aside.
             self.store.setValue('previous_runtime', self.store.value('runtime', ''))
             self.store.setValue('runtime', native.default_runtime())
             self.store.setValue('runtime_installation', installation)
+            wrote = True
         # Motion blur in the preview follows the camera rendered through (panel._motion_wanted) since 0.5.5: the switches
         # it had of its own (MoonLightIPR's, XPU2 realtime's) are let go.
         for gone in ('preview_motion', 'preview_motion_default', 'xpu2_motion'):
-            if self.store.contains(gone):
+            if native.settings_value(gone) is not None:
                 self.store.remove(gone)
-        native.settings_forget()   # what was written here is read again at once (native.settings_value)
+                wrote = True
+        # What was written here is read again at once (native.settings_value). Only then: a Preferences is made at every
+        # tick of the panel, and letting go of everything each time had every setting read from the registry again.
+        if wrote:
+            native.settings_forget()
 
     def get(self, key):
         default, kind = KEYS[key]

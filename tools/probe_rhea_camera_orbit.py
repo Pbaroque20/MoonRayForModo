@@ -114,6 +114,23 @@ def timeline():
     timed(rdla, 'scene_text', 'scene_text')
     timed(scene_delta, 'difference', 'difference (writer)')
     timed(persistent, 'difference', 'difference (persistent)')
+    # The hand-offs between Modo's thread and the writer's.
+    from moonray_modo import render
+    timed(render.Renderer, 'submit', 'renderer submit')
+    timed(render.SceneWriter, 'start', 'writer start')
+    timed(render.Renderer, '_written', 'writer finished, back on Modo thread')
+    timed(persistent.Session, 'submit', 'session submit')
+    # Modo's own thread held up: a 10 ms timer, each gap past 60 ms written down from the move.
+    held['last_tick'] = None
+
+    def tick():
+        now = time.perf_counter()
+        if held['at'] and held['last_tick'] is not None and now - held['last_tick'] > 0.06 and now - held['at'] < 8:
+            result.setdefault('stalls', []).append((round(held['last_tick'] - held['at'], 3), round(now - held['last_tick'], 3)))
+        held['last_tick'] = now
+    held['ticker'] = QtCore.QTimer()
+    held['ticker'].timeout.connect(tick)
+    held['ticker'].start(10)
 
 
 def begin():

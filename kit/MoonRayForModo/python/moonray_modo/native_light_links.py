@@ -58,7 +58,11 @@ def capture(scene,snapshot,warnings):
             if value is not None:shaders[item.id]=(item,value)
         except (ValueError,LookupError,RuntimeError,AttributeError) as exc:warnings.append('Shader links for '+item.name+': '+str(exc))
     materials={};data=snapshot.get('_evaluated_data')
-    if data:
+    if not shaders:
+        # No shader links lights: no surface needs looking at. A replicator's 133809 surfaces were each looked over at
+        # every realtime camera move, 0.3 s of each in a tester's jellies (2026-12-08).
+        pass
+    elif data:
         for surface in data['surfaces']:
             candidates=[identity for identity in surface.get('layers',[]) if identity in shaders]
             if candidates:materials[surface['material']]=shaders[min(candidates,key=lambda v:order[v])][1]

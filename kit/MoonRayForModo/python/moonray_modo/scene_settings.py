@@ -49,8 +49,37 @@ DEFAULTS = {
 }
 
 
+# complete()'s answers, by what they are made from: the scene's stored settings, the working space the preferences name
+# and the display settings last chosen. The panel asked at every tick of a realtime move, 33 times a camera move in a
+# tester's jellies, each a fresh copy of every default and the preferences read (2026-12-08). The newest few are kept.
+_COMPLETE = {}
+
+
 def complete(stored):
     """Every setting, with the default for each one the scene has not set."""
+    import json
+    try:
+        from .preferences import Preferences
+        chosen = Preferences().get('working_space')
+    except Exception:
+        chosen = None
+    try:
+        from . import display_memory
+        last = display_memory.remembered()
+        key = (json.dumps(stored, sort_keys=True, default=str), chosen, json.dumps(last, sort_keys=True, default=str))
+    except (TypeError, ValueError):
+        return _complete(stored)
+    held = _COMPLETE.get(key)
+    if held is None:
+        held = _complete(stored)
+        if len(_COMPLETE) >= 8:
+            _COMPLETE.clear()
+        _COMPLETE[key] = held
+    # A copy: those who ask may change what they are given.
+    return copy.deepcopy(held)
+
+
+def _complete(stored):
     from .display import DEFAULTS as display_defaults
     from .background import DEFAULTS as background_defaults
     result = copy.deepcopy(DEFAULTS)

@@ -3539,8 +3539,16 @@ class Panel(Tools, QtWidgets.QWidget):
         if getattr(self,'_draft_quiet',False):return
         if self.sequence is not None and self.sequence.running:
             label='Frame %d (%d/%d) | %s'%(self.sequence.frame,len(self.sequence.completed)+1,self.sequence.total,label)
-        self.render_progress.setRange(0,0 if value<0 else 100)
-        if value>=0: self.render_progress.setValue(value)
+        # Its range set only when it changes: set at every tick, it repainted the bar, 66 ms each in a heavy scene.
+        top=0 if value<0 else 100
+        if self.render_progress.maximum()!=top or self.render_progress.minimum()!=0:
+            # Changed after what asked has returned: the bar's busy look took 0.2 s to draw, in the middle of handing
+            # a realtime camera move's scene to its writer (2026-12-08). The value follows the range.
+            def ranged(top=top,value=value):
+                self.render_progress.setRange(0,top)
+                if value>=0: self.render_progress.setValue(value)
+            QtCore.QTimer.singleShot(0,ranged)
+        elif value>=0 and self.render_progress.value()!=value: self.render_progress.setValue(value)
         # Under Safe Denoising: how long ago MoonRay last saved, which is what a stop now would keep.
         saved=getattr(self.renderer,'saved_at',None)
         if (self._rendering and saved is not None and getattr(self.renderer,'safe_files',None) and not getattr(self.renderer,'settling',False)

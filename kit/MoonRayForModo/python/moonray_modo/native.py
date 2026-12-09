@@ -2,6 +2,8 @@
 # Copyright 2026 Raphael Tobar
 """Native Windows renderer discovery and subprocess configuration."""
 import os
+import sys
+import time
 import json
 import tempfile
 from pathlib import Path
@@ -146,10 +148,21 @@ def lower_priority(pid):
         return False
 
 
+_DEFAULT_RUNTIME = {}
+
+
 def default_runtime():
     supplied = os.environ.get('MOONRAY_MODO_RUNTIME', '')
     if supplied:
         return supplied
+    # Looked for once: the kit's runtime does not change while Modo runs (a kit is installed with Modo closed), and the
+    # panel asked at every tick, its files looked at on disk each time (2026-12-08).
+    if 'found' not in _DEFAULT_RUNTIME:
+        _DEFAULT_RUNTIME['found'] = _default_runtime()
+    return _DEFAULT_RUNTIME['found']
+
+
+def _default_runtime():
     installed_config = Path(__file__).resolve().parents[2] / 'runtime.json'
     if installed_config.is_file():
         try:
@@ -617,9 +630,8 @@ _MISSING = object()
 
 def settings_value(key, default=None):
     """One of the preview's settings (the store settings_name names), kept for SETTINGS_FRESH seconds."""
-    import time
-    # PySide's QtCore, looked up in sys.modules: imported at each call, through PySide's import hook, it cost 2 ms a read.
-    import sys
+    # PySide's QtCore, looked up in sys.modules, and time and sys imported once with the module: imported at each call,
+    # through PySide's import hook, they cost about 2 ms a read.
     pyside = sys.modules.get('PySide2')
     QtCore = getattr(pyside, 'QtCore', None) if pyside is not None else None
     if QtCore is None:
