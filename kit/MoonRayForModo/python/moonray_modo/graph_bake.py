@@ -19,6 +19,7 @@ or anything else (a projection, a curvature map) has no single picture, and is n
 from .cache_folder import root as cache_root
 import copy
 import hashlib
+import shutil
 import json
 import os
 import subprocess
@@ -40,7 +41,11 @@ READ_UVS = ('image', 'texcoord', 'checker', 'ImageMap', 'CheckerboardMap', 'UVTr
 # Nodes that work on each value alone, wherever it is: a colour correction or arithmetic. Over one image and these, a
 # bake need cover only one repeat of the image, laid on as the image is (single_image).
 POINTWISE = ('multiply', 'add', 'subtract', 'divide', 'clamp', 'convert', 'swizzle', 'lerp', 'constant', 'invert', 'power',
-             'RemapMap', 'ClampMap', 'InvertMap', 'RgbToFloatMap', 'FloatToRgbMap', 'RgbToLabMap', 'LabToRgbMap', 'MultiChannelToFloatMap')
+             'RemapMap', 'ClampMap', 'InvertMap', 'RgbToFloatMap', 'FloatToRgbMap', 'RgbToLabMap', 'LabToRgbMap', 'MultiChannelToFloatMap',
+             # MoonRay's OpMap and the math maps, each worked out pixel by pixel: an image's luminance (an OpMap's dot)
+             # was baked as a map of its own over one unit of UV, its UDIM tiles all tile 1001 (the user, 2026-12-09).
+             'OpMap', 'asin', 'atan2', 'contrast', 'distance', 'exp', 'ifequal', 'ifgreater', 'ifgreatereq', 'luminance', 'range',
+             'rotate2d', 'rotate3d', 'saturate', 'sign', 'smoothstep', 'sqrt', 'tan')
 TILE_RESOLUTION = 2048
 # A map laid out in the object's space, baked over the box its meshes fill: as many pixels across it.
 SOLID_RESOLUTION = 2048
@@ -329,7 +334,7 @@ def folder():
     return root
 
 
-def scene(graph, identity, tile=None, region=None, frame=None):
+def scene(graph, identity, tile=None, region=None, frame=None, offset=None):
     """A scene that is nothing but the node, shown on a square that fills an orthographic view.
 
     The square is one unit across with a corner at the origin, so a point's position is also
@@ -361,10 +366,12 @@ def scene(graph, identity, tile=None, region=None, frame=None):
     material = {'name': 'bake', 'color': [0, 0, 0], 'roughness': 1.0, 'shader': 'DwaBaseMaterial', 'native_shader': 'DwaEmissiveMaterial',
                 'native_parameters': {'show_emission': True}, 'node_graph': baked, 'node_override': True}
     square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+    # With offset (one tile of a UDIM set, bake_udim): the square's UVs are that tile's, so the image reads that tile.
+    uvs = [[u + offset[0], v + offset[1]] for u, v in square] if offset else square
     mesh = {'name': 'Bake', 'identity': 'bake', 'vertices': [[u, v, 0.0] for u, v in square], 'faces': [[0, 1, 2, 3]],
-            'material': 'bake', 'uvs': square, 'smooth': False,
+            'material': 'bake', 'uvs': uvs, 'smooth': False,
             # Image nodes read the UVs under a name of their own; here every such name is the square's.
-            'uv_sets': {layer['coordinate_key']: square for layer in nodes.descriptors(baked) if layer.get('projection', 'uv') == 'uv'}}
+            'uv_sets': {layer['coordinate_key']: uvs for layer in nodes.descriptors(baked) if layer.get('projection', 'uv') == 'uv'}}
     camera = {'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, .5, .5, 5, 1], 'projection': 'ortho', 'ortho_width': 1.0,
               'focal_mm': 50.0, 'film_mm': 36.0}
     if laid:
@@ -380,40 +387,40 @@ def scene(graph, identity, tile=None, region=None, frame=None):
             'meshes': [mesh], 'lights': [], 'environments': [], 'width': size, 'height': size, 'warnings': []}
 
 
-def bake(graph, identity, runtime, tile=None, region=None):
+def bake(graph, identity, runtime, tile=None, region=None, offset=None):
     """The path of an EXR holding the node's output over one unit of UV (with tile, over one repeat of that image);
     made if it is not there yet."""
-    target, render = prepared(graph, identity, runtime, tile, size=final_size(graph, tile, region, runtime), region=region)
+    target, render = prepared(graph, identity, runtime, tile, size=final_size(graph, tile, region, runtime), region=region, offset=offset)
     if render is not None:
         render()
     return target
 
 
-def written(graph, identity, tile=None, size=None, region=None, frame=None):
+def written(graph, identity, tile=None, size=None, region=None, frame=None, offset=None):
     """(the EXR's path, the scene's text that makes it), the text None where the EXR is made already: what prepared
     renders in a MoonRay of its own, and what the graph editor's node previews hand to one kept loaded (node_previews).
     size, where given, is the picture's side in pixels."""
     from . import rdla
-    made = scene(graph, identity, tile, region, frame)
+    made = scene(graph, identity, tile, region, frame, offset)
     if size is not None:
         made['width'] = made['height'] = int(size)
     size = made['width']
     # v3 (2026-10-30): previews kept before then made again once, among them flat ones that were kept as made.
     # A preview's frame goes into its key alone: every other bake keeps the key it had.
     signature = hashlib.sha256(json.dumps(['graph-bake-v3', size, made['materials']['bake']['node_graph'], made['camera'],
-                                           files(graph, identity)] + ([frame] if frame else []), sort_keys=True, default=str).encode()).hexdigest()
+                                           files(graph, identity)] + ([frame] if frame else []) + ([['udim-tile'] + list(offset)] if offset else []) + (['udim-path-2'] if reads_udim(graph, identity) else []), sort_keys=True, default=str).encode()).hexdigest()
     target = folder() / (signature + '.exr')
     if target.is_file() and target.stat().st_size:
         return target, None
     return target, rdla.scene_text(made, size, size, 2, 0.0, str(target))
 
 
-def prepared(graph, identity, runtime, tile=None, size=None, region=None, frame=None):
+def prepared(graph, identity, runtime, tile=None, size=None, region=None, frame=None, offset=None):
     """(the EXR's path, None) where the bake is already made; else (the path it will have, a call that makes it). The
     scene is written here, where Modo may be asked about textures; the call only runs MoonRay, and may be made on
     another thread (the graph editor's node previews). size, where given, is the picture's side in pixels."""
     from . import native
-    target, text = written(graph, identity, tile, size, region, frame)
+    target, text = written(graph, identity, tile, size, region, frame, offset)
     if text is None:
         return target, None
     runtime = native.find_runtime(runtime)
@@ -432,3 +439,42 @@ def prepared(graph, identity, runtime, tile=None, size=None, region=None, frame=
         except OSError:
             pass
     return target, render
+
+
+def reads_udim(graph, identity):
+    """Whether the node reads a UDIM set. Bakes of one made before 2026-12-09 had every tile missing (magenta: rdla.string
+    now writes such a path as MoonRay's Windows port finds its tiles), so these are keyed apart and made again."""
+    return any('<UDIM>' in str((node.get('parameters') or {}).get('file') or '') for node in feeding(graph, identity).values())
+
+
+def udim_tiles(graph, tile):
+    """The tiles of the UDIM set an image node reads, {number: path}; empty where it reads one image."""
+    from .textures import source_tiles
+    path = str((graph['nodes'][tile].get('parameters') or {}).get('file') or '')
+    if '<UDIM>' not in path:
+        return {}
+    return {number: held for number, held in source_tiles(path).items() if 1001 <= number <= 1999}
+
+
+def bake_udim(graph, identity, runtime, tile, region=None):
+    """A node made of one image that is a UDIM set, baked tile by tile: each tile over its own unit of UV (scene's
+    offset), as the image reads it there, and the tiles named as a set beside them. The path, with <UDIM> in it.
+
+    Baked over the first unit of UV alone, as one image is, every tile showed tile 1001's picture (the user,
+    2026-12-09: an albedo_luminance OpMap over a 14-tile set "messing up the texture placement")."""
+    import os
+    tiles = udim_tiles(graph, tile)
+    if not tiles:
+        raise ValueError('no UDIM tiles found')
+    made = {number: bake(graph, identity, runtime, tile, region=region, offset=((number - 1001) % 10, (number - 1001) // 10))
+            for number in sorted(tiles)}
+    name = hashlib.sha256(json.dumps(['graph-bake-udim'] + [[n, str(p)] for n, p in sorted(made.items())]).encode()).hexdigest()
+    for number, source in made.items():
+        target = folder() / ('%s.%d.exr' % (name, number))
+        if target.is_file() and target.stat().st_size:
+            continue
+        try:
+            os.link(source, target)
+        except OSError:
+            shutil.copyfile(source, target)
+    return folder() / ('%s.<UDIM>.exr' % name)

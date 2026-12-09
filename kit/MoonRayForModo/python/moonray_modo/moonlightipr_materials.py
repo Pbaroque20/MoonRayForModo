@@ -1577,7 +1577,11 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
             # (moonlightipr_scene.solid_regions), and read by where each point is in its object.
             region = source.get('_object_region') if graph_bake.solid(graph, identity) else None
             try:
-                baked = graph_bake.bake(graph, identity, runtime, tile, region=region)
+                # Of a UDIM set: each tile baked over its own UVs and laid on as a set (graph_bake.bake_udim).
+                if tile is not None and region is None and graph_bake.udim_tiles(graph, tile):
+                    baked = graph_bake.bake_udim(graph, identity, runtime, tile)
+                else:
+                    baked = graph_bake.bake(graph, identity, runtime, tile, region=region)
             except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
                 note('a node wired to %s that could not be baked (%s)' % (key.replace('_', ' '), exc))
                 continue

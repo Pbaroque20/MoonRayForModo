@@ -2,6 +2,7 @@
 # Copyright 2026 Raphael Tobar
 """Pure Python scene serializer. Does not import or change the Modo scene."""
 import math
+import os
 import re
 from functools import lru_cache
 from . import options, textures, outputs, __version__
@@ -35,7 +36,14 @@ def number(value):
 
 
 def string(value):
-    return _string(value if value.__class__ is str else str(value))
+    value = value if value.__class__ is str else str(value)
+    if '<UDIM>' in value and os.name == 'nt':
+        # MoonRay's Windows port lists a UDIM set's tiles with Windows separators (UdimTexture getUdimFilenames: the
+        # folder joined to each file's name) and finds a tile by comparing that list with the path as written: written
+        # with '/', no tile matched and every tile was missing (magenta). The user, 2026-12-09, a node over a UDIM set
+        # in MoonLightIPR; MoonRay's own renders of a UDIM set were missing their tiles the same way.
+        value = value.replace('/', '\\')
+    return _string(value)
 
 
 @lru_cache(maxsize=1 << 18)   # a scene from Modo can name a hundred thousand objects
