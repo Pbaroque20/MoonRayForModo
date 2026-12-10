@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """Command line: what a Render Boolean item is in Modo (render booleans, booleans/sdf_booleans.h). A new scene; a cube and
 a Render Boolean made; the cube chosen as the boolean's surface (volume.surf); then the boolean's channels (names, types,
 values) and every graph that links it to anything, either way. Writes PROBE_OUT/report.json.
