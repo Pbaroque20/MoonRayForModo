@@ -36,7 +36,7 @@
 - **The graph editor's Save Preset** asks where to save the preset.
 - **Rain Volume's Rainbow Bands:** show both bows, only the lower (the primary), or only the higher (the secondary). A Rain Volume with no sun to make its rainbow says so when you render.
 - **Render booleans' cut faces** take the material the boolean is given, Local Shader and Use Surface included.
-- **XPU2 Rhea's hybrid look**, the new default: Rhea's own colours wherever it has seen the view, fading into the smooth gradient where it has not.
+- **XPU2 Rhea's hybrid look**, the new default. Rhea is what the preview shows while XPU2 is still working, during a camera move and before XPU2's render comes in. It had two styles: its radiance projection, the scene's lighting as XPU2 has already rendered it, close to the final picture but only where XPU2 has seen the view; and the vector gradient, each object a smooth shaded gradient in its own colour, ready anywhere at once. The hybrid look uses both: the lit picture where Rhea has seen the view, the gradient where it has not (a part of the scene just turned into view), the two fading into each other, the lit picture spreading as XPU2 renders more.
 - **Realtime in scenes of heavy replicators:** after a camera orbit, XPU2 gets the update in about 2 seconds, where it took up to 15.
 - **XPU2 renders very small instances**, such as thousands of tiny replicated jellyfish, that it refused as broken before.
 - **MaterialX files built from BSDF closures** import as one MoonRay material each, such as a glazed ceramic with gold and dust.
