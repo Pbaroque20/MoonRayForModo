@@ -17,6 +17,21 @@ The plugin includes CPU, XPU and XPU2 rendering, a dockable live preview with a 
 <img width="2000" alt="Four P-51 Mustangs flying over snowy mountains, animated, rendered with MoonLightIPR" src="docs/images/pixelwerk-mustangs.gif" />
 <p align="right"><i>Also by Pixelwerk: the Mustangs in flight, an animation rendered in MoonLightIPR</i></p><br>
 
+**Coming in 0.6.3:**
+
+- **Rounded edges:** Modo's Rounded Edge Width renders as truly rounded edges in light, shadow and reflections, n-gons included, set per object on its MoonRay tab; where two rounding meshes meet, the crease between them rounds too
+- **Rain Volume:** rain that makes rainbows, the primary bow and the secondary, from the drops' own optics
+- **Dielectric Priority:** overlapping glass and water, such as a drink in a glass, render as one
+- **Render booleans** in every engine; a chosen denoiser applies in every engine
+
+| | |
+|---|---|
+| ![A double rainbow in a rain curtain against a dark sky](docs/images/rainbow-double.png) | ![A rainbow across a daylight sky over the sea](docs/images/rainbow-daylight.png) |
+| ![A rounded cube under a low sun: the plugin's rounded edges beside a cube modelled with rounded edges](docs/images/rounded-edges-virtual-vs-real.jpg) | ![An aluminium profile with 468-sided end caps, sharp and with 1.5 mm rounded edges](docs/images/rounded-edges-ngon.jpg) |
+| ![A post standing in a slab: edge rounding only, and with the crease where they meet rounded too](docs/images/rounded-edges-meshes-meet.jpg) | ![The 468-sided end cap close up, sharp above and rounded below](docs/images/rounded-edges-ngon-cap.jpg) |
+
+More in [What's new in 0.6](docs/WHATS_NEW_06.md#coming-in-063).
+
 **Current version: 0.6.2 — pre-production release.**
 
 - MoonLightIPR's glass and coats as MoonRay's: rough glass no longer milky inside, coated glass and paint as bright as in MoonRay
