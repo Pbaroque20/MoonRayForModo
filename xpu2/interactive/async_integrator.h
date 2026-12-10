@@ -12,6 +12,11 @@
 // device, with the same identity and so the same random numbers (spec ACC-02,
 // ACC-03: a started sample is never dropped).
 #pragma once
+// Path guiding (guide_core.h) out of the build (the user, 2026-12-09: it lengthened the GPU program's compile): its code
+// below stays, behind this switch. 1 puts it back.
+#ifndef XPU2_PATH_GUIDING
+#define XPU2_PATH_GUIDING 0
+#endif
 #include "gpu_jobs.h"
 #include "light_core.h"
 #include "light_filter_core.h"
@@ -24,6 +29,7 @@
 #include "aov_deep.h"
 #include "aov_state.h"
 #include "camera_core.h"
+#include "dielectric_core.h"
 #if defined(XPU2_OPENQMC)
 #include <oqmc/sobol.h>  // OpenQMC (Apache-2.0), vendored in moonlightipr/third_party/openqmc: the Bregman engine's phase 2
 #endif
@@ -248,6 +254,8 @@ struct Pending {
     // its draw's pdf). ~0u: none.
     U32 guideCell = ~0u, guideBin = 0;
     float guideScale = 0.0f;
+    // Overlapping dielectrics (dielectric_core.h): the priority media the path is inside.
+    dielectric::List media{};
 };
 // The rays the GPU profile counts by kind (XPU2_PROFILE): light samples' shadow rays, BSDF samples' shadow rays, and
 // those a bounce stood for (bounce-ray reuse).
@@ -656,7 +664,7 @@ X2_CALL V3 emissiveVolumeIntegral(const mixed::Config& c, Backend& backend, path
 // estimateInScatteringSourceTermDirect: a light sample from a point in a volume, unoccluded, through the volumes
 // on its way (their extinction scaled), times the phase function.
 template <class Backend>
-X2_CALL V3 volumeSourceTerm(const mixed::Config& c, Backend& backend, paths::Stream& s, const lights::Light& L, V3 P, V3 rayDir, float g,
+X2_CALL V3 volumeSourceTerm(const mixed::Config& c, Backend& backend, paths::Stream& s, const lights::Light& L, V3 P, V3 rayDir, const volume::Phase& phase,
                             const float ul[3], float scale) {
     V3 wi;
     lights::Hit lh;
@@ -671,8 +679,9 @@ X2_CALL V3 volumeSourceTerm(const mixed::Config& c, Backend& backend, paths::Str
     const float keep = paths::scalarShadowKeep(c, backend, L, P, wi, near, far, 0, false, s);
     if (keep <= 0.0f) return V3{0, 0, 0};
     const V3 tr = volumeTransmittance(c, backend, s, P, wi, 0.0f, far, scale);
-    const float ph = volume::phaseEval(g, V3{-rayDir.x, -rayDir.y, -rayDir.z}, wi);
-    return volume::scaled(volume::times(tr, Li), ph / pdfL * keep);
+    // Per colour channel: a rain's drops scatter each colour its own way (Rainbows in rain).
+    const V3 ph = phase.eval(V3{-rayDir.x, -rayDir.y, -rayDir.z}, wi);
+    return volume::scaled(volume::times(volume::times(tr, Li), ph), keep / pdfL);
 }
 
 // computeRadianceVolume over [tnear, tfar] of a ray: its homogeneous stretches (decoupledRayMarching), their single
@@ -791,7 +800,7 @@ struct VolumeMarch {
                 const volume::Coefficients k = volume::evalShadersAt(shaders, grids, regions, c.volumeOverlapMode, rnd, surface::add(org, surface::mul(dir, at)),
                                                                      -1.0f, volume::NoGrid, sampleEmission ? emissions : nullptr, &chosen, cutouts);
                 const float delta = at - stepStart;
-                take(volume::Step{k.sigmaT, k.sigmaS, vt, k.g, stepStart, delta, k.lightSet, k.sigmaTh, k.sigmaSh, vth, chosen, k.surfaceThreshold});
+                take(volume::Step{k.sigmaT, k.sigmaS, vt, k.g, stepStart, delta, k.lightSet, k.sigmaTh, k.sigmaSh, vth, chosen, k.surfaceThreshold, k.rainbow, k.rainShare});
                 const V3 te = volume::times(vt, vth);
                 if (sampleEmission) {
                     if (c.volumeOverlapMode == volume::OverlapSum) {
@@ -834,7 +843,7 @@ struct VolumeMarch {
                 U32 chosen = volume::MaxVolumes;
                 const volume::Coefficients k = volume::evalShadersAt(shaders, grids, regions, c.volumeOverlapMode, rnd, org, t1 - t0, volume::NoGrid,
                                                                      sampleEmission ? emissions : nullptr, &chosen, cutouts);
-                take(volume::Step{k.sigmaT, k.sigmaS, vt, k.g, t0, t1 - t0, k.lightSet, k.sigmaTh, k.sigmaSh, vth, chosen, k.surfaceThreshold});
+                take(volume::Step{k.sigmaT, k.sigmaS, vt, k.g, t0, t1 - t0, k.lightSet, k.sigmaTh, k.sigmaSh, vth, chosen, k.surfaceThreshold, k.rainbow, k.rainShare});
                 const V3 tr = volume::expNeg(k.sigmaT, t1 - t0), trh = volume::expNeg(k.sigmaTh, t1 - t0);
                 if (sampleEmission) {
                     // emission * e^(-sigmaT t) over the stretch: (1 - tr) / sigmaT (per channel, none without extinction).
@@ -1047,7 +1056,7 @@ X2_CALL void volumeScatterDirect(Backend& backend, const VolumeSpan<Lookup>& s, 
                                                                                    vp.tStart + vp.delta);
                                 if (volume::finitef(pdfTd)) mis = lights::powerHeuristic(pdfTe, pdfTd);
                                 const V3 Ls =
-                                    volumeSourceTerm(c, backend, ss, L, surface::add(org, surface::mul(dir, tePrime)), dir, vp.g, uel, 1.0f);
+                                    volumeSourceTerm(c, backend, ss, L, surface::add(org, surface::mul(dir, tePrime)), dir, volume::phaseOf(s.grids, vp.g, vp.rainbow, vp.rainShare), uel, 1.0f);
                                 direct = volume::plus(direct, volume::scaled(volume::times(volume::times(T, vp.sigmaS), volume::times(trScatter, Ls)),
                                                                              invN * mis / pdfTe));
                             }
@@ -1070,7 +1079,7 @@ X2_CALL void volumeScatterDirect(Backend& backend, const VolumeSpan<Lookup>& s, 
                         const float pdfTe = volume::pdfEquiAngular(td - offset, D, thetaA, thetaB);
                         if (volume::finitef(pdfTe)) mis = lights::powerHeuristic(pdfTd, pdfTe);
                     }
-                    const V3 Ls = volumeSourceTerm(c, backend, ss, L, surface::add(org, surface::mul(dir, td)), dir, vp.g, udl, 1.0f);
+                    const V3 Ls = volumeSourceTerm(c, backend, ss, L, surface::add(org, surface::mul(dir, td)), dir, volume::phaseOf(s.grids, vp.g, vp.rainbow, vp.rainShare), udl, 1.0f);
                     direct = volume::plus(direct, volume::scaled(volume::times(volume::times(T, vp.sigmaS), volume::times(trScatter, Ls)),
                                                                  invN * mis / pdfTd));
                 }
@@ -1131,9 +1140,9 @@ X2_CALL void volumeScatterRegions(Backend& backend, const VolumeSpan<Lookup>& s,
                 const float pdfWi = volume::regionPdf(R, er.pool, scatterPoint, wi, tEnd);
                 if (pdfWi == 0.0f || !volume::finitef(pdfWi)) continue;
                 const V3 Le = emissiveVolumeIntegral(c, backend, es, scatterPoint, wi, 0.0f, tEnd, R.volume, int(pv.depth) + 1);
-                const float ph = volume::phaseEval(vp.g, V3{-dir.x, -dir.y, -dir.z}, wi);
-                regionLight = volume::plus(regionLight, volume::scaled(volume::times(volume::times(T, vp.sigmaS), volume::times(trScatter, Le)),
-                                                                       invN * ph / (pdfTe * pdfWi)));
+                const V3 ph = volume::phaseOf(s.grids, vp.g, vp.rainbow, vp.rainShare).eval(V3{-dir.x, -dir.y, -dir.z}, wi);
+                regionLight = volume::plus(regionLight, volume::scaled(volume::times(volume::times(volume::times(T, vp.sigmaS), volume::times(trScatter, Le)), ph),
+                                                                       invN / (pdfTe * pdfWi)));
             }
             radiance = volume::plus(radiance, regionLight);
             if (lpe) volumeLpeAdd(lpe, regionLight, aov::lpeNext(*lpe->t, volumeState, aov::LpeEmission, shaders[R.volume].lpeLabel));
@@ -1166,9 +1175,9 @@ X2_CALL void volumeScatterIndirect(Backend& backend, const VolumeSpan<Lookup>& s
         if (pdfTd == 0.0f || !volume::finitef(pdfTd)) continue;
         const V3 wi = shade::sampleSphereUniform(u1, u2);
         const V3 trScatter = volume::times(volume::times(vp.tr, vp.trH), volume::expNeg(volume::plus(vp.sigmaT, vp.sigmaTh), td - t0));
-        const float ph = volume::phaseEval(vp.g, V3{-s.dir.x, -s.dir.y, -s.dir.z}, wi);
+        const V3 ph = volume::phaseOf(s.grids, vp.g, vp.rainbow, vp.rainShare).eval(V3{-s.dir.x, -s.dir.y, -s.dir.z}, wi);
         const float pdfDir = 0.0795774715459476679f;  // sOneOverFourPi
-        V3 T = volume::times(pv.T, volume::scaled(volume::times(vp.sigmaS, trScatter), ph / (float(n) * pdfDir * pdfTd)));
+        V3 T = volume::times(pv.T, volume::scaled(volume::times(volume::times(vp.sigmaS, trScatter), ph), 1.0f / (float(n) * pdfDir * pdfTd)));
         if (volume::black(T) || !volume::finitef(T.x + T.y + T.z)) continue;
         if (top + PendingReserve >= MaxPending) {
             sample::Identity kid = s.root;
@@ -1237,7 +1246,10 @@ X2_CALL void volumeMultipleScatter(Backend& backend, const VolumeSpan<Lookup>& s
             V3 scatterPoint = surface::add(org, surface::mul(dir, td));
             V3 throughput = volume::scaled(volume::times(volume::times(T, vp.sigmaS), trScatter), 1.0f / pdfT);
             const float up0 = ms.next(), up1 = ms.next();
-            V3 scatterDir = volume::phaseSample(vp.g, V3{-dir.x, -dir.y, -dir.z}, up0, up1);
+            const volume::Phase firstPhase = volume::phaseOf(&grids, vp.g, vp.rainbow, vp.rainShare);
+            V3 scatterDir = firstPhase.sample(V3{-dir.x, -dir.y, -dir.z}, up0, up1);
+            // A rain's phase is not sampled perfectly (Rainbows in rain): eval / pdf, per channel.
+            throughput = volume::times(throughput, firstPhase.weight(V3{-dir.x, -dir.y, -dir.z}, scatterDir));
             int scatterState = volumeState;  // a volume event at the first scatter, another at each order's
             for (U32 depth = pv.volumeDepth; depth < c.maxVolumeDepth; ++depth) {
                 if (volume::lum(throughput) < c.volumeTransmittanceThreshold) break;
@@ -1255,7 +1267,7 @@ X2_CALL void volumeMultipleScatter(Backend& backend, const VolumeSpan<Lookup>& s
                 const float rnd = c.volumeOverlapMode == volume::OverlapRnd ? ms.next() : 0.0f;
                 const volume::Coefficients kk =
                     volume::evalShadersAt(shaders, grids, here, c.volumeOverlapMode, rnd, scatterPoint, -1.0f, volume::NoGrid, nullptr, nullptr);
-                const float g = kk.g * ci;
+                const volume::Phase phase = volume::phaseOf(&grids, kk.g * ci, kk.rainbow, kk.rainShare);
                 sigmaT = volume::lum(kk.sigmaT);
                 if (volume::isZero(sigmaT)) break;
                 throughput = volume::scaled(volume::times(throughput, kk.sigmaS), 1.0f / sigmaT);
@@ -1266,7 +1278,7 @@ X2_CALL void volumeMultipleScatter(Backend& backend, const VolumeSpan<Lookup>& s
                 for (U32 li = 0; li < c.lightCount; ++li) {
                     const float usl[3] = {ms.next(), ms.next(), ms.next()};
                     if (!backend.inSet(lightSet, li)) continue;
-                    const V3 Ls = volumeSourceTerm(c, backend, ms, backend.light(li), scatterPoint, rayDir, g, usl, ai);
+                    const V3 Ls = volumeSourceTerm(c, backend, ms, backend.light(li), scatterPoint, rayDir, phase, usl, ai);
                     const V3 contribution = volume::scaled(volume::times(throughput, Ls), invN * bi);
                     radiance = volume::plus(radiance, contribution);
                     if (lpe) volumeLpeAdd(lpe, contribution, aov::lpeNext(*lpe->t, scatterState, aov::LpeLight, backend.light(li).lpeLabel));
@@ -1283,14 +1295,15 @@ X2_CALL void volumeMultipleScatter(Backend& backend, const VolumeSpan<Lookup>& s
                         const V3 wi = volume::regionSample(R, er.pool, scatterPoint, ue0, ue1, ue2, pdfWi, tEnd);
                         if (pdfWi == 0.0f || !volume::finitef(pdfWi)) continue;
                         const V3 Le = emissiveVolumeIntegral(c, backend, ms, scatterPoint, wi, 0.0f, tEnd, R.volume, int(pv.depth) + 1);
-                        const float ph = volume::phaseEval(g, V3{-rayDir.x, -rayDir.y, -rayDir.z}, wi);
-                        const V3 contribution = volume::scaled(volume::times(throughput, Le), invN * bi * ph / pdfWi);
+                        const V3 ph = phase.eval(V3{-rayDir.x, -rayDir.y, -rayDir.z}, wi);
+                        const V3 contribution = volume::scaled(volume::times(volume::times(throughput, Le), ph), invN * bi / pdfWi);
                         radiance = volume::plus(radiance, contribution);
                         if (lpe) volumeLpeAdd(lpe, contribution, aov::lpeNext(*lpe->t, scatterState, aov::LpeEmission, shaders[R.volume].lpeLabel));
                     }
                 }
                 const float uq0 = ms.next(), uq1 = ms.next();
-                scatterDir = volume::phaseSample(g, V3{-rayDir.x, -rayDir.y, -rayDir.z}, uq0, uq1);
+                scatterDir = phase.sample(V3{-rayDir.x, -rayDir.y, -rayDir.z}, uq0, uq1);
+                throughput = volume::times(throughput, phase.weight(V3{-rayDir.x, -rayDir.y, -rayDir.z}, scatterDir));
             }
         }
     }
@@ -1622,6 +1635,7 @@ X2_CALL V3 subsurfaceExitRadiance(const mixed::Config& c, const sample::Identity
             child.subsurfaceDepth = subsurfaceDepth;
             child.accumOpacity = pv.accumOpacity;
             child.lobeType = shade::Diffuse | shade::Reflection;  // the exit's Lambertian lobe
+            child.media = pv.media;
             child.seeThrough = 0;  // scattered beneath the surface (PathIntegratorSubsurface: nextPv.modoSeeThrough = 0)
             inheritLobeSets(child, pv, backend.exitLightSet);
             child.lpe = lpeOn ? lpe->state : -1;
@@ -2232,6 +2246,7 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
     };
     // A light's or a lobe's label in the expressions.
     auto lobeLpeLabel = [&](const shade::Lobe& l) { return shade::labelLpeId(l.label); };
+#if XPU2_PATH_GUIDING
     // Path guiding (guide_core.h): the lobes it guides (diffuse reflection; no hair), and its learning: each guided
     // bounce open until all it led to is traced (the stack back below where the bounce lay; as Cryptomatte's credit),
     // then the light gathered meanwhile goes to its cell's map, along its direction.
@@ -2252,16 +2267,19 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
         const V3 gathered = radiance - g.mark;
         guide::learn(c.guide, g.cell, g.bin, fmaxf(0.0f, shade::luminance(gathered)) * g.scale);
     };
+#endif
     while (top) {
         cryptoCredit();
         Pending pv = stack[--top];
         cryptoBase = top;
         cryptoOwner = pv.crypto;
+#if XPU2_PATH_GUIDING
         if (guideOn) {
             while (guideOpenCount && guideOpen[guideOpenCount - 1].level > top) guideClose();
             if (pv.guideCell != ~0u && guideOpenCount < GuideOpenMost)
                 guideOpen[guideOpenCount++] = GuideOpen{pv.guideCell, pv.guideBin, top, pv.guideScale, radiance};
         }
+#endif
         const bool fromCamera = pv.depth == 0 && pv.presenceDepth == 0;
         // The camera ray keeps its differentials, for the texture footprint of the first hit.
         const surface::Ray ray{pv.origin, pv.dir, fromCamera ? camera.dx : V3{0, 0, 0}, fromCamera ? camera.dy : V3{0, 0, 0},
@@ -2433,9 +2451,34 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
         st.pixelSamples = c.pixelSamples ? pixelSpp : 0;
         float presence = 1.0f;
         shade::reset(bsdf);
-        const U32 status = backend.shade(hit, ray, st, bsdf, presence);
+        U32 status = backend.shade(hit, ray, st, bsdf, presence);
         if (status == tex::Miss) return SampleStatus::Miss;
         if (status != tex::Ready) return SampleStatus::Error;
+        // Overlapping dielectrics (dielectric_core.h, MoonRay's updateMaterialPriorities), in a scene with priorities: a
+        // false hit is no surface (no presence: the ray goes straight on, its throughput whole); inside a priority
+        // medium the surface bends light by that medium's index, so the hit is shaded again with it.
+        bool dielectricHere = false;
+        dielectric::Step dielectricStep;
+        if (c.modoSwitches & 64u) {
+            U32 dielectricId = 0;
+            int dielectricPriority = 0;
+            float dielectricIor = 1.0f;
+            if (backend.dielectricOf(hit.geom, dielectricId, dielectricPriority, dielectricIor) &&
+                (dielectricPriority > 0 || dielectric::highest(pv.media) >= 0)) {
+                dielectricStep = dielectric::step(pv.media, dielectricId, dielectricPriority, dielectricIor, st.entering);
+                dielectricHere = true;
+                if (dielectricStep.falseHit) {
+                    presence = 0.0f;
+                } else if (dielectricStep.mediumIor != st.mediumIor) {
+                    st.mediumIor = dielectricStep.mediumIor;
+                    presence = 1.0f;
+                    shade::reset(bsdf);
+                    status = backend.shade(hit, ray, st, bsdf, presence);
+                    if (status == tex::Miss) return SampleStatus::Miss;
+                    if (status != tex::Ready) return SampleStatus::Error;
+                }
+            }
+        }
         // Deep output: the camera ray's first surface (PathIntegrator's deep primary ray, its hard surface): the distance
         // and the ray's z in render space, the geometric normal, the deep IDs and the sample's place in its pixel.
         if (at.deep && pv.depth == 0 && !out.deep.hit) {
@@ -2542,6 +2585,7 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
         if (presence < 1.0f - lights::Epsilon && top < MaxPending) {
             const float totalPresence = (1.0f - pv.totalPresence) * presence;
             Pending through = pv;
+            if (dielectricHere) through.media = dielectricStep.next;  // straight on through it: past the surface
             through.heldLight = ~0u;  // settled at this hit, where its shadow ray would have stopped (bounce-ray reuse)
             through.origin = hit.below;
             through.nearT = hit.epsilon;  // from a curve: on from the hit, past its epsilon
@@ -2726,6 +2770,7 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
         U32 plannedBounces = 0;
         for (U32 k = 0; k < bsdf.topCount; ++k) plannedBounces += lobeSamples[k];
         const float thinning = bounceThinning(top, plannedBounces);
+#if XPU2_PATH_GUIDING
         // Path guiding (guide_core.h): this vertex's cell (the side of the surface the path is on), its normal into the
         // cell's, and the cell's map in use now, the same for every draw and every weight here. Only where a guided lobe
         // may bounce.
@@ -2743,6 +2788,7 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                 guide::readMap(c.guide, guideCell, guideMap);
             }
         }
+#endif
         const V3 above = hit.origin, below = hit.below;
         // A curve's rays (PathIntegrator: the hit's epsilon hint): shadow rays skip its epsilon and reach at least twice
         // it; bounces skip the epsilon over the cosine to Ng.
@@ -2970,7 +3016,9 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                     float pdf;
                     const Color f = shade::lobeEval(bsdf, bsdf.top[k], slice, wi, pdf);
                     if (shade::isSampleInvalid(f, pdf)) continue;
+#if XPU2_PATH_GUIDING
                     if (guideMap.on && guideLobe(lobe)) pdf = (1.0f - guideMap.share) * pdf + guideMap.share * guide::pdf(guideMap, wi.x, wi.y, wi.z);
+#endif
                     Color tk = factor * f * lights::powerHeuristic(float(nl) * pdfL, float(lobeSamples[k]) * pdf);
                     if (clampHere) tk = smartClamp(tk, c.clampValue);
                     t += tk;
@@ -3191,10 +3239,11 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
 #endif
                 V3 wi;
                 float pdf;
+                Color f;
+#if XPU2_PATH_GUIDING
                 // Path guiding: a guided lobe's sample drawn from its cell's map (guide.share of them) or by the lobe,
                 // and its pdf both together, whichever drew it (guide_core.h).
                 const bool guided = guideMap.on && guideLobe(lobe);
-                Color f;
                 if (guided && bs.next() < guideMap.share) {
                     float gx, gy, gz;
                     const float pg = guide::sample(guideMap, r1, r2, gx, gy, gz);
@@ -3206,6 +3255,9 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                     f = shade::lobeSample(bsdf, record, slice, r1, r2, wi, pdf);
                     if (guided && pdf > 0.0f) pdf = (1.0f - guideMap.share) * pdf + guideMap.share * guide::pdf(guideMap, wi.x, wi.y, wi.z);
                 }
+#else
+                f = shade::lobeSample(bsdf, record, slice, r1, r2, wi, pdf);
+#endif
                 if (!shade::isSampleValid(f, pdf) || !shade::finite3(f) || !shade::finite3(wi)) continue;
                 if (!shade::matchesFlags(lobe.type, shade::surfaceFlags(slice, bsdf.spherical, wi))) continue;
                 // The material albedo AOV: the lobe's samples' f / (count pdf).
@@ -3329,11 +3381,13 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                     }
                     if (!catcherHere) radiance += direct;
                 }
+#if XPU2_PATH_GUIDING
                 if (guideOn && guideCell != ~0u && guideLobe(lobe)) {
                     const float through = shade::luminance(pt);
                     if (through > 0.0f && pdf > 0.0f)
                         guide::learn(c.guide, guideCell, guide::binOf(wi.x, wi.y, wi.z), held ? 0.0f : shade::luminance(direct) / (through * pdf));
                 }
+#endif
                 // LPE: the light the sample reached (addDirectVisibleBsdfLobeSampleContributionBundled; held: when the
                 // bounce is traced).
                 // A matte shadow catcher's lighting is in none (modoCatcherLpe): it shows the background.
@@ -3390,6 +3444,9 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                 child.volumeDepth = pv.volumeDepth + 1;
                 child.accumOpacity = opacity;
                 child.lobeType = lobe.type;
+                // Overlapping dielectrics: a transmission child is past the surface; a reflection child stays where its
+                // parent was (PathIntegratorMultiSampler: setPriorityList).
+                child.media = dielectricHere && (lobe.type & shade::Transmission) ? dielectricStep.next : pv.media;
                 // MOONRAY_MODO_GLASS_ALPHA: still seen through glass alone (a glossy or mirror transmission lobe).
                 child.seeThrough = pv.seeThrough && (lobe.type & shade::Transmission) && (lobe.type & (shade::Glossy | shade::Mirror)) ? 1u : 0u;
                 inheritLobeSets(child, pv, lobe.lightSet);
@@ -3417,6 +3474,7 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                         const int s = aov::lpeNext(at, child.lpe, aov::LpeExtra, bsdf.extraLabel[i]);
                         if (s >= 0) aov::light(at, aovs, aovDepths, bsdf.extraValue[i] * child.T, nullptr, 0, s);
                     }
+#if XPU2_PATH_GUIDING
                 if (guideOn && guideCell != ~0u && guideLobe(lobe)) {
                     const float through = shade::luminance(child.T);
                     if (through > 0.0f && pdf > 0.0f) {
@@ -3425,6 +3483,7 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                         child.guideScale = 1.0f / (through * pdf);
                     }
                 }
+#endif
                 stack[top++] = child;
             }
         }
@@ -3432,7 +3491,9 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
         materialAovs(albedo, ssAov);
     }
     cryptoCredit();
+#if XPU2_PATH_GUIDING
     while (guideOpenCount) guideClose();
+#endif
     if (backend.textureMissed()) return SampleStatus::Miss;
     if (backend.deferred()) return SampleStatus::Defer;
     out.rgb[0] = radiance.x;

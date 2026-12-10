@@ -176,7 +176,7 @@ class BufferCache(QtCore.QObject):
             # Being made: shown when the denoiser is done with it.
             self.notice.emit('Denoising...');return
         if frame is None or (key not in frame['files'] and key not in frame.get('linear',{})):
-            self.notice.emit('Enable a Beauty denoiser and Denoise beauty preview to process the completed pass.' if key=='denoised_beauty'
+            self.notice.emit('Choose a Denoiser in Render Settings to process the completed pass.' if key=='denoised_beauty'
                              else 'The composite is made when a MoonRay render has finished.' if key=='composite'
                              else 'Selected output will be available after a preview with these outputs completes.');return
         # A buffer made after the render is another picture whenever it is made anew.

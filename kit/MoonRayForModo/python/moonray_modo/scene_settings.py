@@ -236,6 +236,7 @@ GROUPS = [
         render_field('dicing_frame', 'Dicing Frame', "The frame the fixed dicing camera is held at. -1: the scene's first frame"),
         render_field('enable_subsurface_scattering', 'Subsurface Scattering', 'Off renders subsurface materials with plain diffuse light, which is quicker'),
         render_field('enable_shadowing', 'Shadows', 'Off casts no shadows anywhere: lights reach everything they face'),
+        render_field('overlapping_dielectrics', 'Overlapping Dielectrics', "Glass, water and other see-through materials that overlap, such as a drink in a glass, are rendered by each object's Dielectric Priority, set on the object's MoonRay tab: where two overlap, the higher priority (the lower number, 1 the highest) is what is there, and the other is left out inside it. Off: priorities are ignored, and overlaps render as they are modelled"),
         render_field('lights_visible_in_camera', 'Lights Seen by the Camera', 'On shows lights to the camera as glowing shapes. Each MoonRay light can say otherwise for itself'),
         render_field('enable_max_geometry_resolution', 'Limit Geometry Resolution', 'Caps how finely subdivision surfaces and displacement are tessellated'),
         render_field('max_geometry_resolution', 'Geometry Resolution Limit', 'The cap, as a tessellation resolution'),
@@ -243,7 +244,6 @@ GROUPS = [
     ]),
     ('Denoising', False, [
         field('denoiser', ('denoising', 'engine'), 'choice', 'Denoiser', '', choices=DENOISERS),
-        field('denoise_preview', ('denoising', 'preview'), 'bool', 'Denoise Preview'),
         field('denoise_final', ('denoising', 'final'), 'bool', 'Save Denoised EXR', 'Written beside the original EXR, which is kept'),
         field('denoise_detail', ('denoising', 'detail'), 'choice', 'Keep Fine Detail', 'Fur, hair and curves are denoised with the rest, and where the render has them a share of their rendered detail goes back over them, so that their strands stay as sharp as they render: Some a quarter, More half, with more of their grain; Off is the denoiser alone', choices=DETAILS),
         field('denoise_flakes', ('denoising', 'flakes'), 'bool', 'Keep Metallic Flakes', 'Metallic paint whose flakes are a pixel or smaller can come out of the denoiser smooth, like plastic. On, the light of the flakes is set aside while the picture is denoised and put back after, half of it as rendered, so the paint keeps its sparkle. For materials with Glitter; denoising takes a little longer. Flakes several pixels wide the denoiser keeps by itself: leave this off for those'),

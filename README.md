@@ -14,6 +14,9 @@ The plugin includes CPU, XPU and XPU2 rendering, a dockable live preview with a 
 <img width="2000" alt="Four P-51 Mustangs over snowy mountains, rendered with MoonLightIPR" src="docs/images/pixelwerk-mustangs.jpg" />
 <p align="right"><i>By Pixelwerk: motion blur, depth of field, VDB volumetrics, metallic and textured surfaces, with an HDRI spherical light, in MoonLightIPR</i></p><br>
 
+<img width="2000" alt="Four P-51 Mustangs flying over snowy mountains, animated, rendered with MoonLightIPR" src="docs/images/pixelwerk-mustangs.gif" />
+<p align="right"><i>Also by Pixelwerk: the Mustangs in flight, an animation rendered in MoonLightIPR</i></p><br>
+
 **Current version: 0.6.2 — pre-production release.**
 
 - MoonLightIPR's glass and coats as MoonRay's: rough glass no longer milky inside, coated glass and paint as bright as in MoonRay
@@ -66,8 +69,6 @@ The plugin includes CPU, XPU and XPU2 rendering, a dockable live preview with a 
   - MoonLightIPR starting in seconds
 
   Install the new runtime with it.
-
-**0.6 was the Pre-Production Checks update.** every setting the plugin exposes was checked in MoonRay, XPU2 and MoonLightIPR by Parameter Soak Testing, and what the checks found is fixed. Modo's Tiles, Waveforms and 13 more Enhance: Modo textures look as Modo draws them; every Modo procedural is a MoonShine node with its own picture; Triplanar projection works in every engine; MoonRay shows the Camera Background. From 0.6 the plugin, MoonLightIPR, XPU2, XPU2 Rhea and Rhizome are under the **Apache License 2.0**. 0.5.7.1 brought **XPU2 Rhea's vector look**, which draws each object as a smooth gradient while the camera moves and settles into Rhea's own colours at rest; glass that renders through where Total bounces ran out, and thin glass that lets light through to its shadow; MoonLightIPR lighting through glass and dark metals as MoonRay does; and XPU2 about 2.3× faster on processors without FMA. 0.5.7 brought every Shader Tree texture into MoonShine, plain Modo materials as MoonShine materials and **MoonShine to Shader Tree** to go back; photometric (IES) lights; and a faster, smoother **XPU2 Rhea** with its own outlines. 0.5.6.3 brought **Shader Tree to MoonShine**, which moves a scene's Shader Tree textures into MoonShine graphs so Modo no longer holds the images, HDRIs and spherical cameras that face as in Modo, adaptive displacement with sharp hard edges, Blobs and Sprites, and XPU2 shaders that compile in half the memory and render faster. 0.5.6.2 brought **glitter to MoonLightIPR**. 0.5.6.1 brought the **Backplate**, an HDRI and the photo shot with it in one item, with **shadow catchers** in every engine. 0.5.6 brought **XPU2 Rhea**, the realtime part of MoonRay XPU2, which keeps XPU2 smooth in dense scenes, from a biased first picture to its unbiased render. The plugin is no longer experimental. 0.5 brought **MoonRay XPU2**, a new GPU renderer for previews in which the processor and the graphics card work on the same picture at once, now the default; realtime that keeps up with heavy scenes and a Scene cache; Modo's procedural textures worked out through the object, 145 of Modo's Enhance textures among them; Modo's light volumetrics and fog; and MoonLightIPR starting in seconds. Install the new runtime with it.
 
 · [Download 0.6.2: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6.2)
 

@@ -120,6 +120,11 @@ struct Material {
     // How such a fog is lit (FOG_NO_SHADOW, FOG_NO_ENVIRONMENT in device/shared.h): a Modo Sprite's casts no shadow,
     // not even on itself, and the environment does not light it.
     uint32_t volumeSwitches = 0;
+    // Rain (Rainbows in rain): its drops by rate (Marshall and Palmer; 0: by radius and spread), and the table of their
+    // optics (rainbow/rainbow_phase.h), which the fog then scatters by, per colour.
+    bool volumeRain = false;
+    float volumeRainRate = 0.0f, volumeDropRadius = 0.5f, volumeDropSpread = 0.3f;
+    std::string volumeRainbowTable;
     // MoonRay's iridescence (DwaBaseMaterial's): the specular reflection, or with iridescenceCoat the clear coat's,
     // multiplied by a colour that depends on the angle. Its index, |1 - cos|^exponent * thickness wrapped into 0 to 1,
     // picks the colour from iridescenceColors (IRIDESCENCE_STEPS colours from index 0 to 1, three numbers each), which
@@ -139,6 +144,9 @@ struct Material {
     // A metal's edge colour (MoonRay's metallic_edge_color, form 'i'): the edge its Gulbrandsen conductor Fresnel turns
     // to at grazing angles. White is MoonRay's default.
     float edgeColor[3] = {1, 1, 1};
+    // Overlapping dielectrics (the kit's Dielectric Priority, MoonRay's material priority): 0 none; where two
+    // overlap the lower number is what is there.
+    int priority = 0;
     // Its normal channel is a direction in render space as it is (MoonRay's RgbToNormalMap fed a colour, form 'i').
     bool worldNormal = false;
     // The clear coat reflects about its own normal map (form 'i'; MoonRay's independent_clearcoat_normal).
@@ -535,6 +543,11 @@ public:
     // Which lights reach which instances: count sets of words each, a bit for the lighting environment, then each
     // distant light and each other light in the order they were set. Set 0 is every light, whatever its words say.
     void setLightSets(const uint32_t* sets, uint32_t words, size_t count);
+    // Render booleans (booleans/sdf_booleans.h): the kit's description, its surfaces named "i" and an instance's index
+    // as setInstances took them; empty for none. A hit a cutter takes away is not there.
+    void setBooleans(const std::string& description);
+    // Rounded edges (rounding/round_core.h's text: each rounding instance's sharp edges, its name "i" and its index).
+    void setRoundEdges(const std::string& description);
     // Displacement. What a mesh's materials' displacement layers give at each of count places on it, each a triangle and
     // a place on it as OptiX's barycentrics (primitive, b1, b2 in turn), by the material of that triangle, or material
     // where the mesh names none per triangle: for each place, its four displacement channels' colours (12 floats). Call

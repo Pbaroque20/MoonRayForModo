@@ -338,13 +338,47 @@ def curve_bases():
 
 lx.bless(object_choice('curve_basis', curve_bases), 'moonray.object.curve_basis')
 lx.bless(object_text('crypto_name'), 'moonray.object.crypto_name')
+
+
+class BooleanHollow(Followed, lxu.command.BasicCommand):
+    """A Render Boolean's Hollow (render_booleans.py): what it cuts is left an empty shell, with no cut face."""
+    # Its checkbox follows the selection and edits, through the notifiers Modo asks Python commands for (Followed).
+    WATCHED = (('select.event', 'item +v'), ('scene.edit', ''))
+
+    def __init__(self):
+        super().__init__()
+        self.dyna_Add('value', lx.symbol.sTYPE_BOOLEAN)
+        self.basic_SetFlags(0, lx.symbol.fCMDARG_QUERY)
+
+    def cmd_Flags(self):
+        return lx.symbol.fCMD_MODEL | lx.symbol.fCMD_UNDO
+
+    def selected(self):
+        return [item for item in modo.Scene().selected if item.type == 'renderBool']
+
+    def basic_Enable(self, msg):
+        return bool(self.selected())
+
+    def basic_Execute(self, msg, flags):
+        from moonray_modo import properties
+        for item in self.selected():
+            properties.write(item, dict(properties.read(item), boolean_hollow=bool(self.dyna_Int(0))))
+
+    def cmd_Query(self, index, query):
+        from moonray_modo import properties
+        values = lx.object.ValueArray(query)
+        for item in self.selected():
+            values.AddInt(int(bool(properties.read(item).get('boolean_hollow'))))
+
+
+lx.bless(BooleanHollow, 'moonray.boolean.hollow')
 lx.bless(PreviewPage, 'moonray.page')
 lx.bless(SaveSceneSettings, 'moonray.sceneSettings')
 lx.bless(SaveObjectSettings, 'moonray.objectSettings')
 for _key in ('override', 'subdivision', 'level', 'smooth', 'normal_override', 'smoothing_angle', 'angular_tessellation', 'tessellation_angle', 'adaptive_error', 'share_instances', 'dynamic_tessellation',
              'curves', 'curve_root_width', 'curve_tip_width', 'curve_envelope', 'curve_samples', 'curve_uv', 'curve_round',
              'hair', 'hair_count', 'hair_width', 'hair_clump', 'hair_length', 'hair_seed', 'hair_guides', 'crypto_id',
-             'shadow_catcher', 'shadow_strength'):
+             'shadow_catcher', 'shadow_strength', 'dielectric_priority', 'round_width', 'round_angle', 'round_same_surface'):
     lx.bless(object_command(_key), 'moonray.object.' + _key)
 
 

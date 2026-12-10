@@ -10,6 +10,7 @@
 // Apache-2.0 (MOONRAY_LICENSE.txt; OpenVDB Copyright Contributors to the OpenVDB Project).
 #pragma once
 #include "surface_core.h"
+#include "../../rainbow/rainbow_phase.h"
 
 // NanoVDB on both lanes: on the GPU its headers come by name from gpu_build.rtc_headers (with nvrtc_limits.h).
 #include <nanovdb/NanoVDB.h>
@@ -43,6 +44,9 @@ struct Grids {
     U32 count = 0;
     const void* maps = nullptr;
     float time = 0.0f;  // the ray's time in the shutter (a moving or advected VDB's)
+    // The rain volumes' tables (Shader::rainbow, rainbow/rainbow_phase.h's View), on the lane's own memory.
+    const rainbow::View* rainbows = nullptr;
+    U32 rainbowCount = 0;
 };
 
 // OpenVDB's Transform::worldToIndex for a linear map: the point times the inverse matrix, in doubles.

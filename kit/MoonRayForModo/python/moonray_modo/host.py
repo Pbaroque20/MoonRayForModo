@@ -453,6 +453,13 @@ def material_values(material, warnings=None):
                                 # Modo's own word on the same, which holds where the MoonRay settings say nothing: its material's
                                 # Smoothing and Smoothing Angle.
                                 'modo_smoothing_angle': math.degrees(float(channel(material, 'smAngle', math.radians(40.0)))) if float(channel(material, 'smooth', 1.0)) > 0 else 0.0,
+                                # Modo's rounded edges (its own material channels; a MoonShine material is a Modo material
+                                # too, and has them): how far from an edge the shading rounds (0, none), the angle beyond
+                                # which faces meeting are rounded, and whether the edges between this material and another
+                                # of the same mesh are left sharp (round_edges.py).
+                                'round_edge_width': max(0.0, float(channel(material, 'rndWidth', 0.0) or 0.0)),
+                                'round_edge_angle': math.degrees(float(channel(material, 'rndAngle', math.radians(40.0)) or 0.0)),
+                                'round_edge_same_surface': bool(int(channel(material, 'rndSame', 0) or 0)),
                                 'diffuse_amount': diffuse_amount,
                                 'raw_color': diffuse,
                                 'raw_specular': color(material, 'specCol'),
@@ -1715,6 +1722,18 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     # from an earlier one included, where the lights and the camera now stand.
     from .volumetrics import capture as capture_volumetrics
     capture_volumetrics(scene,result,warnings)
+    # Render Boolean items: what they cut, and their cut faces as meshes (MoonRay Source Override "Render booleans").
+    from .render_booleans import capture as capture_booleans
+    capture_booleans(scene,result,warnings)
+    # Overlapping dielectrics: each object's Dielectric Priority on its own copy of its materials (dielectrics.py).
+    from . import dielectrics
+    dielectrics.apply(result,warnings)
+    # A rain volume's sun, chosen when it was made: said where it has none, or none that is a directional light.
+    from .entities import rain_sun
+    for entity in result['entities']:
+        if entity.get('class')=='RainVolume':
+            said=rain_sun(entity,result['lights'])[1]
+            if said:warnings.append(said)
     # Modo's Blob and Sprite items, made from their particles at this moment: a mesh and a VDB fog (particles).
     from . import particles
     particles.apply(scene,result,warnings)

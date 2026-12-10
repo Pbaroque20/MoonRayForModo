@@ -141,6 +141,8 @@ def build_session(source, runtime, async_build, out, cpu_test=False):
         proxies.append(source / 'build/native-renderer-avx/bin/ModoProjectionMap.so.proxy')
         # And the kit's tilt-shift camera (tools/port_tilt_shift.py), which no MoonRay of the reference's has.
         proxies.append(source / 'build/native-renderer-avx/bin/TiltShiftCamera.so.proxy')
+        # And the rain volume (Rainbows in rain, native-port/volumes/ModoRain).
+        proxies.append(source / 'build/native-renderer-avx/bin/RainVolume.so.proxy')
         for p in proxies:
             shutil.copyfile(p, rt / p.name)
         # The display filters run as MoonRay's own, from their DSOs (aov_display.h).

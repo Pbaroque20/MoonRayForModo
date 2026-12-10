@@ -5,6 +5,8 @@
 #pragma once
 #include "async_adaptive_core.h"
 #include "async_integrator.h"
+#include "../../booleans/sdf_booleans.h"
+#include "round_xpu2.h"
 #if !defined(__CUDACC_RTC__)
 #include <optix_types.h>
 #endif
@@ -132,6 +134,16 @@ struct LaunchParams {
     const int* meshVolumes;
     const volume::Grid* volumeGrids;  // the volumes' grids, the dense ones on the device (volume_grid.h; NanoVDB ones null)
     U32 volumeGridCount, emissiveRegionCount;
+    const rainbow::View* rainbows;  // the rain volumes' tables (Rainbows in rain; volume_core.h's Phase)
+    U32 rainbowCount, rainbowPad;
+    // Render booleans (booleans/sdf_booleans.h; cpu::Plan's booleans): the cutters, their lists, each mesh's role (null:
+    // no mesh is cut).
+    const sdfb::Cutter* cutters;
+    const U32* cutterList;
+    const sdfb::Role* booleanRoles;
+    U32 booleanRoleCount, booleanPad;
+    // Rounded edges (round_xpu2.h; cpu::Plan's rounds): null grids where no mesh rounds.
+    roundedge::Tables rounds;
     // Glowing volumes as light sources (volume_emission.h): their regions and the regions' distributions' pool.
     const volume::Region* emissiveRegions;
     const float* emissionPool;

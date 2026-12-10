@@ -9,6 +9,7 @@ never silently.
 import hashlib
 import math
 import struct
+import subprocess
 from array import array
 from itertools import chain, accumulate
 from .scene_digest import flat as _digest_flat
@@ -1626,7 +1627,8 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     # Form 'g': a MoonRay camera item's clipping planes and a DomeMaster3D camera's eye, and the frame's noise
     # (camera_clip, dome_eye, frame_noise).
     # Form 'h': a material may have a back material, MoonRay's DwaTwoSidedMaterial (moonlightipr_layered.two_sided).
-    parts = [b'MLSi',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
+    # Form 'k': the render booleans' cuts (render_booleans.description), after the light sets.
+    parts = [b'MLSk',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
                                   | (SCENE_WORKING_SPACE if working else 0) | (SCENE_MOTION if motion else 0)
                                   # See-through surfaces cast whole shadows unless the scene asks for lighter ones, as in MoonRay.
                                   | (SCENE_PRESENCE_SHADOWS if settings.get('enable_presence_shadows') else 0)
@@ -1741,6 +1743,12 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     from .moonlightipr_textures import chooser
     realtime_side = 0 if scene.get('_full_textures') else MAX_TEXTURE_SIDE
     compiler = Compiler(runtime, realtime_side, chooser(scene.get('_moonlightipr_textures'), width, realtime_side))
+    # Overlapping dielectrics (dielectrics.py): the priorities while Render Settings has them on, none otherwise.
+    from . import dielectrics
+    from .native import dielectrics as dielectrics_override
+    if not (dielectrics.on(scene.get('render_settings')) and dielectrics_override()):
+        materials = {tag: ({k: v for k, v in m.items() if k != dielectrics.KEY} if isinstance(m, dict) and m.get(dielectrics.KEY) else m)
+                     for tag, m in materials.items()}
     records = [compiler.material(materials[tag], tag or 'base material') for tag in sorted(materials)]
     # Lights now, since a filter's ramp or a light's picture adds to the images.
     # Where each light is when the shutter closes: lights move as the camera and the meshes do.
@@ -1749,6 +1757,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     distant, local = lights(scene, warnings, environment, compiler, closing, named)
     # Each instance's object and materials, for the lights that reach it (light_sets), by its place among the instances.
     linked = []
+    boolean_names = {}  # render booleans: each mesh's instances by name (form 'k')
     # Images first: the session reads them before the layers and lights that name them.
     parts += [struct.pack('<I', len(compiler.textures))] + list(compiler.textures)
     parts += [struct.pack('<I', len(compiler.grids))] + list(compiler.grids)
@@ -1908,6 +1917,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         if len(variation) != len(opening):
             variation = [0.0] * len(opening)
         for index, (placement, later, number) in enumerate(zip(opening, ending, variation)):
+            boolean_names.setdefault(mesh.get('identity'), []).append('i%d' % len(instances))
             linked.append((len(instances), mesh.get('source_item') or str(mesh.get('identity', '')).split('|')[0],
                            mesh.get('face_materials') or [mesh.get('material', '')]))
             instances.append(struct.pack(INSTANCE, order[key], material, light, seen, float(number), *transform(placement))
@@ -1981,6 +1991,22 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         parts += [struct.pack('<I', len(closing['local']))] + [struct.pack('<12f', *pose) for pose in closing['local']]
     # Form 'J': the light sets, as many words each as the lights need bits.
     parts += [struct.pack('<2I', table[0], len(table[1]))] + [struct.pack('<%dI' % table[0], *words) for words in table[1]]
+    # Form 'k': the render booleans (render_booleans.py), their surfaces the instances, named 'i' and their index; or none.
+    cuts = b''
+    if scene.get('render_booleans'):
+        from . import render_booleans
+        if render_booleans.on():
+            try:
+                cuts = (render_booleans.description(scene, boolean_names) or '').encode('utf-8')
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                warnings.append('Render booleans are not shown in MoonLightIPR: %s' % error)
+    parts += [struct.pack('<I', len(cuts)), cuts]
+    # Form 'k' too: the rounding meshes' sharp edges (round_edges.py), by the same instance names; or none.
+    rounds = b''
+    from . import round_edges
+    if round_edges.on():
+        rounds = (round_edges.description(scene, boolean_names) or '').encode('utf-8')
+    parts += [struct.pack('<I', len(rounds)), rounds]
     # Drop cached triangulations of meshes that have left the scene.
     for identity in [k for k, v in _packed.items() if v[0] not in used]:
         del _packed[identity]

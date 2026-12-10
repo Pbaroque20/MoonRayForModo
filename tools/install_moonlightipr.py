@@ -169,6 +169,10 @@ if grids.is_file() and (kit / 'runtime').is_dir():
 alembic = root / 'build/native-avx/bin/modo_abc_reader.exe'
 if alembic.is_file() and (kit / 'runtime').is_dir():
     shutil.copyfile(alembic, kit / 'runtime' / alembic.name)
+# What bakes a mesh's signed distance field for render booleans (tools/build_sdf_bake.py, render_booleans.baker).
+baker = root / 'build/native-avx/bin/sdf_bake.exe'
+if baker.is_file() and (kit / 'runtime').is_dir():
+    shutil.copyfile(baker, kit / 'runtime' / baker.name)
 # The MoonRay menu: its MoonRay items submenu, dividers between its groups, and plain characters.
 # The installed layout.cfg is edited in place, not replaced, so nothing else in it changes.
 sys.path.insert(0, str(root / 'tools'))

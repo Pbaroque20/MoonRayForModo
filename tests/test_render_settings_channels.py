@@ -54,7 +54,7 @@ class Which(Plain):
         self.assertEqual(render_channels.kind(entry('samples')), 'integer')
         self.assertEqual(render_channels.kind(entry('sample_clamping_value')), 'float')
         self.assertEqual(render_channels.kind(entry('denoiser')), 'integer')
-        self.assertEqual(render_channels.kind(entry('denoise_preview')), 'boolean')
+        self.assertEqual(render_channels.kind(entry('denoise_final')), 'boolean')
         self.assertEqual(render_channels.kind(entry('aov_alpha')), 'boolean')
         self.assertEqual(render_channels.kind(entry('background_color')), 'color')
         self.assertEqual(render_channels.kind(entry('lut')), 'string')
@@ -165,7 +165,7 @@ class Written(Plain):
         self.assertEqual(wanted['denoiser'], 1)
         self.assertEqual(wanted['background_color'], scene_settings.hex_to_rgb('#336699'))
         # What it has not set is left at the channels' defaults, still not set.
-        self.assertNotIn('denoise_preview', wanted)
+        self.assertNotIn('denoise_final', wanted)
         self.assertNotIn('view', wanted)
         self.assertNotIn('moonlightipr_sample_clamp', wanted)
         # And read back, the scene is as it was.

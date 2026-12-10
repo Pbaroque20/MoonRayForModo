@@ -354,6 +354,10 @@ struct MaterialRecord {
     // its strength clamped to 0..1, -1 for a material that is none (or MOONRAY_MODO_SHADOW_CATCHER=0). As MoonRay reads
     // it from the hit's own material (Intersection::mMaterial), the root's: a switch's chosen material's is not read.
     float modoCatcher = -1.0f;
+    // Overlapping dielectrics (dielectric_core.h): the Material's priority (0: none) and its index (Material::ior, a
+    // DwaBase material's refractive_index, 1 for others), for the paths that go into it.
+    int dielectricPriority = 0;
+    float dielectricIor = 1.0f;
 };
 constexpr U32 NoExtraAovs = 0xffffffffu, ExtraAovFloats = 6;
 

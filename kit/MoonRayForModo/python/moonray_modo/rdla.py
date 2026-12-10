@@ -774,6 +774,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
             lines.append('if materials[%s] then materials[%s] { ["modo_shadow_catcher"] = true, ["modo_shadow_strength"] = %s, '
                          '["modo_shadow_matte"] = %s } end' % (string(tag), string(tag), number(float(held.get('strength', 1.0))),
                                                               'true' if held.get('matte') else 'false'))
+    # Overlapping dielectrics (dielectrics.py): MoonRay's priority on the materials of objects given one.
+    from .dielectrics import rdla_lines as dielectric_lines
+    lines += dielectric_lines(materials, string, scene.get('render_settings'))
     # MoonRay's limit to geometry resolution, which it leaves to whatever makes the geometry: here, the plugin, for the
     # resolution it tessellates subdivision surfaces and displacement at.
     held_render = options.render_values(scene.get('render_settings', {}))
@@ -1110,6 +1113,24 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     from .extra_geometry import emit as emit_extra
     emit_extra(scene,materials,lines,crypto)
     entities.emit_geometry(scene,materials,lines,crypto)
+    if scene.get('render_booleans'):
+        # Render Boolean items (render_booleans.py): which meshes each cuts and their cut faces, by their names here (a
+        # mesh may be split into several, each its own name).
+        from . import render_booleans
+        boolean_names = {}
+        for place, mesh in enumerate(render_meshes):
+            identity = str(mesh.get('identity', ''))
+            for key in {identity, identity.split('|')[0]}:
+                boolean_names.setdefault(key, []).append('/modo/mesh/%d' % place)
+        render_booleans.emit(scene, boolean_names, lines)
+    # Rounded edges (round_edges.py): the rounding meshes' sharp edges, by their names here.
+    from . import round_edges
+    round_names = {}
+    for place, mesh in enumerate(render_meshes):
+        identity = str(mesh.get('identity', ''))
+        for key in {identity, identity.split('|')[0]}:
+            round_names.setdefault(key, []).append('/modo/mesh/%d' % place)
+    round_edges.emit(scene, round_names, lines)
     lines += ['GeometrySet("/modo/geometrySet")(geometries)',
               'local layer = Layer("/modo/layer")(assignments)', 'SceneVariables {',
               '  ["camera"] = camera,', '  ["layer"] = layer,', *(['  ["dicing_camera"] = %s,' % dicing] if dicing else []),

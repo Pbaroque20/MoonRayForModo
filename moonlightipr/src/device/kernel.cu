@@ -9,6 +9,13 @@
 #include "vec.h"
 #include "qmc.h"
 #include "velvet_tables.h"
+// Rainbows in rain: a rain fog's drops scatter by a table per colour (rainbow/mie_tables.cpp).
+#include "../../../rainbow/rainbow_phase.h"
+#include "../../../booleans/sdf_booleans.h"
+#include "../../../rounding/round_core.h"
+#ifndef ML_NO_POCKET
+#define ML_NO_POCKET 0  // debugging: 1 leaves sun rays from cut-away corners unblocked
+#endif
 
 using namespace moonlightipr;
 
@@ -49,6 +56,8 @@ struct Hit {
     unsigned hair;              // with MATERIAL_HAIR, the material's entry among the hairs
     unsigned iridescence;       // with MATERIAL_IRIDESCENT, the material's entry among the iridescences
     float catcher;              // with MATERIAL_SHADOW_CATCHER, its strength (DeviceMaterial::catcher)
+    int priority;               // overlapping dielectrics: its material's priority (DeviceMaterial::priority), 0 none
+    unsigned materialId;        // and which material it is, among params.materials
     float curveCos;            // how squarely the ray met the strand: 1 on its middle, 0 at its edge
     float curveAlong, curveChance;  // how far along its strand the hit is, and the strand's own number
     float3 curveTangent;
@@ -114,13 +123,16 @@ ML_INLINE Hit* hitPayload() {
 // seen: the kind of ray this is, which finds only what is visible to its kind.
 // With surfaces, the edges of fog are passed through: only what is there to see is found (HIT_SURFACES_ONLY).
 const int HIT_SURFACES_ONLY = -2;
+// hard: rounded edges' cut-away corners kept (OPTIX_RAY_FLAG_ENFORCE_ANYHIT marks the ray for __anyhit__presence), for
+// the rounding mesh's own surface under a fillet a ray from a cut-away corner enters.
 ML_INLINE void traceRadiance(float3 origin, float3 direction, Hit& hit, float distance = 1e16f, unsigned seen = SEEN_ALL,
-                             bool surfaces = false) {
+                             bool surfaces = false, bool hard = false) {
     const unsigned long long address = reinterpret_cast<unsigned long long>(&hit);
     unsigned p0 = unsigned(address >> 32), p1 = unsigned(address);
     hit.valid = surfaces ? HIT_SURFACES_ONLY : 0;
-    optixTrace(params.traversable, origin, direction, 0.0f, distance, 0.0f, OptixVisibilityMask(seen),
-               params.presence ? OPTIX_RAY_FLAG_NONE : OPTIX_RAY_FLAG_DISABLE_ANYHIT, 0, 1, 0, p0, p1);
+    const unsigned flags = hard ? OPTIX_RAY_FLAG_ENFORCE_ANYHIT
+                                : (params.presence || params.booleanRoles || params.roundGrids) ? OPTIX_RAY_FLAG_NONE : OPTIX_RAY_FLAG_DISABLE_ANYHIT;
+    optixTrace(params.traversable, origin, direction, 0.0f, distance, 0.0f, OptixVisibilityMask(seen), flags, 0, 1, 0, p0, p1);
     if (hit.valid == HIT_SURFACES_ONLY) hit.valid = 0;
 }
 
@@ -183,13 +195,24 @@ ML_INLINE float3 shadow(float3 origin, float3 direction, Seed& seed, float dista
         origin = origin + direction * from;
         distance -= from;
     }
+    // Rounded edges (rounding/round_core.h): a ray that starts in a corner a convex fillet cuts away (the floor under a
+    // rounded bottom edge) is inside the hard mesh already, which says nothing of the fillet between it and the light.
+    if (params.roundGrids && !ML_NO_POCKET) {
+        const float o[3] = {origin.x, origin.y, origin.z}, d[3] = {direction.x, direction.y, direction.z};
+        const float near0 = 1e-5f * (1.0f + fabsf(origin.x) + fabsf(origin.y) + fabsf(origin.z));
+        for (unsigned g = 0; g < params.roundGridCount; ++g)
+            if (rnde::pocketBlocks(reinterpret_cast<const rnde::Grid*>(params.roundGrids)[g], reinterpret_cast<const rnde::Edge*>(params.roundEdges),
+                                   reinterpret_cast<const rnde::Corner*>(params.roundCorners), reinterpret_cast<const unsigned*>(params.roundCells),
+                                   reinterpret_cast<const unsigned*>(params.roundList), o, d, near0, distance))
+                return vec(0.0f);
+    }
     // A fog with a grid is not the same all through, so the any-hit test only notes where the ray goes into it and
     // comes out, and which fog it is; what it stops is added up along that stretch below.
     unsigned unoccluded = 0, stream = seed.lcg, d0 = 0, d1 = 0, d2 = 0, e0 = 0, e1 = 0, e2 = 0;
     unsigned entered = __float_as_uint(0.0f), left = __float_as_uint(1e30f), gridded = 0;
     rnd(seed.lcg);
     optixTrace(params.traversable, origin, direction, 0.0f, distance, 0.0f, OptixVisibilityMask(SEEN_SHADOW),
-               (params.presence ? OPTIX_RAY_FLAG_NONE : OPTIX_RAY_FLAG_DISABLE_ANYHIT)
+               ((params.presence || params.booleanRoles || params.roundGrids) ? OPTIX_RAY_FLAG_NONE : OPTIX_RAY_FLAG_DISABLE_ANYHIT)
                | OPTIX_RAY_FLAG_DISABLE_CLOSESTHIT | OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT,
                0, 1, 1, unoccluded, stream, d0, d1, d2, e0, e1, e2, entered, left, gridded);
     if (!unoccluded) return vec(0.0f);
@@ -936,6 +959,64 @@ struct Surface {
     float3 glitterUnder;
 #endif
 };
+
+// Overlapping dielectrics: MoonRay's material priority (PathIntegratorUtil updateMaterialPriorities, as XPU2's
+// dielectric_core.h has it). A path carries the priority media it is inside: up to four materials, each with how many
+// times it has entered it. A hit of lower priority (a larger number) than the medium it is in, or one of a material it
+// is already inside, is false: no surface, the ray going straight on. Inside a priority medium a surface bends light
+// by its index relative to that medium's.
+struct MediaEntry {
+    unsigned id, count;
+    int priority;
+    float ior;
+};
+struct MediaList {
+    MediaEntry e[4];
+};
+struct MediaStep {
+    MediaList next;
+    float mediumIor;
+    bool falseHit;
+};
+ML_INLINE int mediaHighest(const MediaList& l) {
+    int found = -1;
+    for (int i = 0; i < 4; ++i)
+        if (l.e[i].count && (found < 0 || l.e[i].priority < l.e[found].priority)) found = i;
+    return found;
+}
+ML_INLINE unsigned mediaCount(const MediaList& l, unsigned id) {
+    for (int i = 0; i < 4; ++i)
+        if (l.e[i].count && l.e[i].id == id) return l.e[i].count;
+    return 0u;
+}
+ML_INLINE MediaStep mediaStep(const MediaList& now, unsigned id, int priority, float ior, bool entering) {
+    MediaStep s;
+    s.next = now;
+    s.falseHit = false;
+    const int top = mediaHighest(now);
+    s.mediumIor = top >= 0 ? now.e[top].ior : 1.0f;
+    if (priority <= 0) return s;
+    unsigned count;
+    if (entering) {
+        count = mediaCount(s.next, id);
+        bool added = false;
+        for (int i = 0; i < 4 && !added; ++i)
+            if (s.next.e[i].count && s.next.e[i].id == id) ++s.next.e[i].count, added = true;
+        for (int i = 0; i < 4 && !added; ++i)
+            if (!s.next.e[i].count) s.next.e[i] = MediaEntry{id, 1u, priority, ior}, added = true;
+    } else {
+        for (int i = 0; i < 4; ++i)
+            if (s.next.e[i].count && s.next.e[i].id == id) {
+                --s.next.e[i].count;
+                break;
+            }
+        count = mediaCount(s.next, id);
+        const int after = mediaHighest(s.next);
+        s.mediumIor = after >= 0 ? s.next.e[after].ior : 1.0f;
+    }
+    if (top >= 0 && (priority > now.e[top].priority || count > 0u)) s.falseHit = true;
+    return s;
+}
 
 ML_INLINE Surface surfaceFrom(const Hit& hit) {
     Surface s;
@@ -2682,6 +2763,21 @@ ML_INLINE float phase(float cosine, float g) {
     const float denominator = 1.0f + g * g - 2.0f * g * cosine;
     return (1.0f - g * g) / (4.0f * ML_PI * denominator * sqrtf(fmaxf(denominator, 1e-12f)));
 }
+// How a fog sends light on: by g (Henyey and Greenstein), or, rain, by its drops' table, each colour its own way
+// (Rainbows in rain: rainbow/rainbow_phase.h, as MoonRay's RainVolume).
+struct FogPhase {
+    float g;
+    const rainbow::View* rain;
+};
+ML_INLINE float3 phaseColor(const FogPhase& ph, float cosine) {
+    if (!ph.rain) return vec(phase(cosine, ph.g));
+    float rgb[3];
+    ph.rain->eval(cosine, rgb);
+    return make_float3(rgb[0], rgb[1], rgb[2]);
+}
+ML_INLINE const rainbow::View* fogRain(const DeviceVolume& fog) {
+    return fog.rainbow && fog.rainbow <= params.rainbowCount ? reinterpret_cast<const rainbow::View*>(params.rainbows) + (fog.rainbow - 1) : nullptr;
+}
 // A way for light to go on from a point in fog, drawn as the fog sends it: mostly straight on where g is near 1.
 ML_INLINE float3 samplePhase(float3 forward, float g, float u1, float u2) {
     float cosine;
@@ -2695,7 +2791,7 @@ ML_INLINE float3 samplePhase(float3 forward, float g, float u1, float u2) {
 }
 // The light every lamp sends to a point in fog and on along wo, the way back to the viewer.
 // sky: how much of the fog here the environment lights (FOG_NO_ENVIRONMENT), 0 to 1.
-ML_INLINE float3 fogLight(float3 p, float3 wo, float g, float3 weight, bool lit, Seed& seed, float thin = 1.0f, float sky = 1.0f) {
+ML_INLINE float3 fogLight(float3 p, float3 wo, FogPhase g, float3 weight, bool lit, Seed& seed, float thin = 1.0f, float sky = 1.0f) {
     const DeviceDistantLight* distantLights = reinterpret_cast<const DeviceDistantLight*>(params.distantLights);
     const DeviceLight* lights = reinterpret_cast<const DeviceLight*>(params.lights);
     float3 radiance = vec(0.0f);
@@ -2703,12 +2799,12 @@ ML_INLINE float3 fogLight(float3 p, float3 wo, float g, float3 weight, bool lit,
         float lightPdf;
         const float3 toLight = sampleEnv(rnd(seed), rnd(seed), lightPdf);
         if (lightPdf > 0.0f)
-            radiance += clampSample(weight * sky * envRadiance(toLight) * shadow(p, toLight, seed, 1e16f, thin) * (phase(-dot(wo, toLight), g) / lightPdf), lit);
+            radiance += clampSample(weight * sky * envRadiance(toLight) * shadow(p, toLight, seed, 1e16f, thin) * phaseColor(g, -dot(wo, toLight)) * (1.0f / lightPdf), lit);
     }
     for (unsigned i = 0; i < params.distantLightCount; ++i) {
         const DeviceDistantLight& light = distantLights[i];
         const float3 toSun = sampleDistant(light, rnd(seed), rnd(seed));
-        radiance += clampSample(weight * distantRadiance(light, toSun) * shadow(p, toSun, seed, 1e16f, thin) * (phase(-dot(wo, toSun), g) / distantPdf(light, toSun)), lit);
+        radiance += clampSample(weight * distantRadiance(light, toSun) * shadow(p, toSun, seed, 1e16f, thin) * phaseColor(g, -dot(wo, toSun)) * (1.0f / distantPdf(light, toSun)), lit);
     }
     const unsigned firstLight = params.lightPick ? pickLight(lights, params.lightCount, rnd(seed)) : 0;
     const unsigned lastLight = params.lightPick ? firstLight + 1 : params.lightCount;
@@ -2717,7 +2813,7 @@ ML_INLINE float3 fogLight(float3 p, float3 wo, float g, float3 weight, bool lit,
         float distance, lampPdf;
         if (!sampleLight(lights[i], p, rnd(seed), rnd(seed), toLamp, distance, lampPdf, emitted)) continue;
         if (params.lightPick) lampPdf *= lights[i].pick;
-        radiance += clampSample(weight * emitted * shadow(p, toLamp, seed, distance * 0.999f, thin) * (phase(-dot(wo, toLamp), g) / lampPdf), lit);
+        radiance += clampSample(weight * emitted * shadow(p, toLamp, seed, distance * 0.999f, thin) * phaseColor(g, -dot(wo, toLamp)) * (1.0f / lampPdf), lit);
     }
     return radiance;
 }
@@ -3101,6 +3197,12 @@ extern "C" __global__ void __raygen__moonlightipr() {
     // The fog the ray is in, as its entry among the volumes, and how many edges of fog the path has crossed.
     int medium = -1;
     unsigned crossings = 0;
+    // Overlapping dielectrics (mediaStep): the priority media the path is inside; and, from the surface last left, the
+    // list past it and its face toward where the ray came from, taken up if the ray went on through it.
+    MediaList media = {};
+    MediaList pastSurface = {};
+    float3 pastFace = make_float3(0.0f, 0.0f, 0.0f);
+    bool pastPending = false;
     // Glass in alpha (params.glassAlpha): whether the path has gone only through glossy or mirror transmission (and past
     // cut-outs) so far, and how much of it has left the scene that way (seenThroughGlass).
     bool seeThrough = params.glassAlpha != 0;
@@ -3136,6 +3238,44 @@ extern "C" __global__ void __raygen__moonlightipr() {
             else hit.coneSpread = narrower * ML_PI / float(params.height);
         }
         traceRadiance(origin, direction, hit, firstReach < 1e16f ? fminf(reach, firstReach) : reach, seen);
+        // Rounded edges (rounding/round_core.h): a ray from a corner a convex fillet cuts away (the floor under a rounded
+        // bottom edge) that enters the rounded mesh before what it hit meets the fillet there: from inside the hard mesh
+        // its faces say nothing, and it went on to the sky. Its surface is the rounding mesh's, found by tracing again with
+        // the cut-away corners kept (any of its faces behind the fillet carries the material), at the fillet's place and
+        // normal; it gives back the mesh's colour to the floor under it, as a real rounded edge does.
+        bool pocketed = false;
+        if (params.roundGrids && depth > 0) {
+            const float o[3] = {origin.x, origin.y, origin.z}, d[3] = {direction.x, direction.y, direction.z};
+            const float near0 = 1e-5f * (1.0f + fabsf(origin.x) + fabsf(origin.y) + fabsf(origin.z));
+            const float until = hit.valid ? hit.t : 1e30f;
+            const rnde::Grid* grids = reinterpret_cast<const rnde::Grid*>(params.roundGrids);
+            const rnde::Edge* edges = reinterpret_cast<const rnde::Edge*>(params.roundEdges);
+            const rnde::Corner* corners = reinterpret_cast<const rnde::Corner*>(params.roundCorners);
+            const unsigned* cells = reinterpret_cast<const unsigned*>(params.roundCells);
+            const unsigned* list = reinterpret_cast<const unsigned*>(params.roundList);
+            float tp = -1.0f;
+            int found = -1;
+            for (unsigned g = 0; g < params.roundGridCount; ++g) {
+                const float t = rnde::pocketHit(grids[g], edges, corners, cells, list, o, d, near0, until);
+                if (t > 0.0f && (tp < 0.0f || t < tp)) tp = t, found = int(g);
+            }
+            if (found >= 0) {
+                Hit under;
+                traceRadiance(origin, direction, under, 1e16f, seen, false, true);
+                const bool own = under.valid && !under.curve && under.instance < params.roundInstanceCount &&
+                                 reinterpret_cast<const int*>(params.roundInstanceGrid)[under.instance] == found;
+                if (!own) break;  // no face of its own behind the fillet: stopped there, as before
+                const float3 at = origin + direction * tp;
+                const float q[3] = {at.x, at.y, at.z};
+                float nv[3];
+                if (!rnde::filletNormal(grids[found], edges, corners, cells, list, q, nv)) nv[0] = -d[0], nv[1] = -d[1], nv[2] = -d[2];
+                hit = under;
+                hit.t = tp;
+                hit.p = at;
+                hit.ng = hit.ns = normalize(make_float3(nv[0], nv[1], nv[2]));
+                pocketed = true;
+            }
+        }
         firstReach = 1e16f;
         // A light pass takes nothing of fog before the first surface.
         const bool fogCounts = !(params.aovPass && depth == 0);
@@ -3246,7 +3386,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
                             stops = thick;
                         }
                         if (bounces)
-                            if (fogCounts) radiance += fogLight(here, -way, even, carried * sent, clamped, seed, less, sky);
+                            if (fogCounts) radiance += fogLight(here, -way, FogPhase{even, nullptr}, carried * sent, clamped, seed, less, sky);
                         way = samplePhase(way, even, rnd(seed), rnd(seed));
                     }
                     break;
@@ -3297,9 +3437,21 @@ extern "C" __global__ void __raygen__moonlightipr() {
                         even = fog.anisotropy * powf(params.volumePhaseAttenuation, float(order));
                         clamped = true;
                     }
+                    const rainbow::View* rain = fogRain(fog);
                     if (bounces)
-                        if (fogCounts) radiance += fogLight(here, -way, even, carried * sent, clamped, seed, less, sky);
-                    way = samplePhase(way, even, rnd(seed), rnd(seed));
+                        if (fogCounts) radiance += fogLight(here, -way, FogPhase{even, rain}, carried * sent, clamped, seed, less, sky);
+                    if (rain) {
+                        // Rain's drops: a way drawn from their table; each colour weighed by its phase over the draw's.
+                        const float d[3] = {way.x, way.y, way.z};
+                        float out[3], rgb[3];
+                        rain->sample(d, fminf(rnd(seed), 0.99999994f), rnd(seed), out);
+                        const float3 next = normalize(make_float3(out[0], out[1], out[2]));
+                        const float cosine = dot(way, next), pdf = rain->pdf(cosine);
+                        rain->eval(cosine, rgb);
+                        carried = pdf > 0.0f ? carried * make_float3(rgb[0], rgb[1], rgb[2]) * (1.0f / pdf) : vec(0.0f);
+                        way = next;
+                    } else
+                        way = samplePhase(way, even, rnd(seed), rnd(seed));
                 }
                 break;
             }
@@ -3465,6 +3617,31 @@ extern "C" __global__ void __raygen__moonlightipr() {
                 continue;
             }
         }
+        // Overlapping dielectrics: the surface left went into the list if the ray went through it; a false hit is no
+        // surface, the ray going straight on (as a fog's edge is passed, not a bounce); inside a priority medium the
+        // surface's indices are relative to that medium's (relativeIor, after surfaceFrom).
+        float relativeIor = 1.0f;
+        if (params.dielectrics) {
+            if (pastPending && dot(direction, pastFace) < 0.0f) media = pastSurface;
+            pastPending = false;
+            if (!hit.curve && !(hit.flags & (MATERIAL_HAIR | MATERIAL_VOLUME))) {
+                const bool entering = dot(hit.ng, direction) < 0.0f;
+                const MediaStep stepped = mediaStep(media, hit.materialId, hit.priority, fmaxf(hit.transmissionIor, 1.0001f), entering);
+                if (stepped.falseHit) {
+                    media = stepped.next;
+                    if (++crossings > 64) break;
+                    origin = offsetOrigin(hit.p, hit.ng, direction);
+                    --depth;
+                    continue;
+                }
+                if (stepped.mediumIor != 1.0f) relativeIor = 1.0f / stepped.mediumIor;
+                if (hit.priority > 0) {
+                    pastSurface = stepped.next;
+                    pastFace = entering ? hit.ng : -hit.ng;
+                    pastPending = true;
+                }
+            }
+        }
         // A mesh light is the surface just hit; it emits from its front face.
         const bool lightFront = hit.light >= 0 && dot(direction, hit.ng) < 0.0f;
         if (camera && !emerged && hit.light >= 0 && (lights[hit.light].pad & LIGHT_ALONE) && !(lightFront && (lights[hit.light].pad & LIGHT_SEEN))) {
@@ -3570,6 +3747,12 @@ extern "C" __global__ void __raygen__moonlightipr() {
             hit.transmissionRoughness = fmaxf(hit.transmissionRoughness, leastRough);
         }
         Surface surface = surfaceFrom(hit);
+        if (relativeIor != 1.0f) {
+            // Inside a priority medium: the surface's index relative to the medium's, which the code below, written for
+            // air outside, then bends and reflects by (into the material: medium to it; out: it to the medium).
+            surface.ior = fmaxf(hit.ior, 1.0001f) * relativeIor;
+            surface.transmissionIor = fmaxf(hit.transmissionIor, 1.0001f) * relativeIor;
+        }
         if ((hit.flags & MATERIAL_NO_CAUSTICS) && diffuseDepth > 0) {
             // MoonRay's DwaBaseMaterial leaves its specular, outer specular, metallic and transmission parts out
             // altogether on what it calls a caustic path, one that has already left a diffuse lobe; what is beneath
@@ -3630,6 +3813,30 @@ extern "C" __global__ void __raygen__moonlightipr() {
             continue;
         }
 
+        // Modo's rounded edges (rounding/round_core.h, virtual fillets): a hit on a rounding mesh within the width of a
+        // sharp edge is the fillet there, a cylinder tangent to both faces, at its own place and with its own normal. Hits
+        // a convex fillet cuts away were passed already (__anyhit__presence), for every ray.
+        if (params.roundGrids && !pocketed && !hit.curve && hit.instance < params.roundInstanceCount) {
+            const int grid = reinterpret_cast<const int*>(params.roundInstanceGrid)[hit.instance];
+            if (grid >= 0) {
+                const float o[3] = {origin.x, origin.y, origin.z}, d[3] = {direction.x, direction.y, direction.z};
+                float tv = 0.0f, nv[3];
+                if (rnde::virtualHit(reinterpret_cast<const rnde::Grid*>(params.roundGrids)[grid], reinterpret_cast<const rnde::Edge*>(params.roundEdges), reinterpret_cast<const rnde::Corner*>(params.roundCorners),
+                                     reinterpret_cast<const unsigned*>(params.roundCells), reinterpret_cast<const unsigned*>(params.roundList), o, d,
+                                     hit.t, tv, nv) == rnde::VirtualHit) {
+                    hit.t = tv;
+                    hit.p = origin + direction * tv;
+                    hit.ng = hit.ns = make_float3(nv[0], nv[1], nv[2]);
+                }
+#ifdef ML_DEBUG_ROUND
+                // Debugging only (compiled in by hand): the camera sees a rounding mesh's shading normal as a colour.
+                if (camera) {
+                    radiance = hit.ns * 0.5f + make_float3(0.5f, 0.5f, 0.5f);
+                    break;
+                }
+#endif
+            }
+        }
         // Shade the side the ray arrived on, and keep the shading normal on that side.
         const float3 toViewer = -direction;
         const bool inside = dot(hit.ng, toViewer) < 0.0f;
@@ -4947,6 +5154,34 @@ ML_INLINE unsigned sidedMaterial(unsigned index, const DeviceMesh& mesh, unsigne
 }
 
 extern "C" __global__ void __anyhit__presence() {
+    // Rounded edges (rounding/round_core.h, virtual fillets): a hit in the corner a convex fillet cuts away is not there,
+    // for every ray, shadow rays among them.
+    if (params.roundGrids && optixGetInstanceId() < params.roundInstanceCount && !(optixGetRayFlags() & OPTIX_RAY_FLAG_ENFORCE_ANYHIT)) {
+        const int grid = reinterpret_cast<const int*>(params.roundInstanceGrid)[optixGetInstanceId()];
+        if (grid >= 0) {
+            const float3 from = optixGetWorldRayOrigin(), way = optixGetWorldRayDirection();
+            const float o[3] = {from.x, from.y, from.z}, d[3] = {way.x, way.y, way.z};
+            float tv, nv[3];
+            if (rnde::virtualHit(reinterpret_cast<const rnde::Grid*>(params.roundGrids)[grid], reinterpret_cast<const rnde::Edge*>(params.roundEdges), reinterpret_cast<const rnde::Corner*>(params.roundCorners),
+                                 reinterpret_cast<const unsigned*>(params.roundCells), reinterpret_cast<const unsigned*>(params.roundList), o, d,
+                                 optixGetRayTmax(), tv, nv) == rnde::VirtualPass) {
+                optixIgnoreIntersection();
+                return;
+            }
+        }
+    }
+    // Render booleans (booleans/sdf_booleans.h): a hit a cutter takes away is not there, for every ray.
+    if (params.booleanRoles && optixGetInstanceId() < params.booleanRoleCount) {
+        const sdfb::Role& role = reinterpret_cast<const sdfb::Role*>(params.booleanRoles)[optixGetInstanceId()];
+        if (role.count || role.cap >= 0) {
+            const float3 at = optixGetWorldRayOrigin() + optixGetWorldRayDirection() * optixGetRayTmax();
+            const float p[3] = {at.x, at.y, at.z};
+            if (!sdfb::kept(role, reinterpret_cast<const sdfb::Cutter*>(params.cutters), reinterpret_cast<const unsigned*>(params.cutterList), p)) {
+                optixIgnoreIntersection();
+                return;
+            }
+        }
+    }
     const DeviceInstance& instance = reinterpret_cast<const DeviceInstance*>(params.instances)[optixGetInstanceId()];
     const DeviceMesh& mesh = reinterpret_cast<const DeviceMesh*>(params.meshes)[instance.mesh];
     const unsigned primitive = optixGetPrimitiveIndex();
@@ -5088,6 +5323,8 @@ ML_INLINE MappedSlots resolveMaterial(Hit* hit, const DeviceMaterial& material, 
     hit->iridescence = material.iridescence;
     hit->edge = vec(material.edge);
     hit->catcher = material.catcher;
+    hit->priority = material.priority;
+    hit->materialId = unsigned(&material - reinterpret_cast<const DeviceMaterial*>(params.materials));
     hit->abbe = material.abbe;
     hit->absorptionDistance = material.absorptionDistance;
     slots.normal = slots.bump = slots.slope = UV_SLOTS;

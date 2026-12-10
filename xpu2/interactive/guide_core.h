@@ -23,6 +23,10 @@
 // Both devices: the GPU's table in its memory (GpuLane), the CPU's in the plan's (cpu::Plan::guide). Their sums by
 // atomic adds, so a frame with guiding is the same picture on average, not the same bits, from one run to the next.
 #pragma once
+// Whether path guiding is built (async_integrator.h): off since 2026-12-09.
+#ifndef XPU2_PATH_GUIDING
+#define XPU2_PATH_GUIDING 0
+#endif
 #if !defined(__CUDACC_RTC__)
 #include <math.h>
 #endif

@@ -28,6 +28,7 @@ COOKIE='A light with a cookie filter'
 # renders the scene where chosen, and MoonRay, should XPU2 leave it the scene, does so in scalar (as for COOKIE). A
 # tester's volcano: a 16K diffuse map sent it from XPU2 to MoonRay XPU, whose fire then failed.
 VDB_ITEM='A VDB with an emission grid'
+DIELECTRICS='Overlapping glass and liquids (Dielectric Priority)'
 
 
 def scalar_only(snapshot):
@@ -43,6 +44,10 @@ def scalar_only(snapshot):
     # A Photometric light's IES profile is drawn by cookie filters (ies_lights).
     if any(isinstance(light,dict) and light.get('ies') for light in snapshot.get('lights',[])):
         return COOKIE
+    # Overlapping dielectrics: MoonRay's material priority is its scalar path tracer's alone (dielectrics.py).
+    from . import dielectrics
+    if dielectrics.used(snapshot):
+        return DIELECTRICS
     return None
 
 

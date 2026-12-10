@@ -40,9 +40,10 @@ def capture(graph, chosen=None):
     return {'format': FORMAT, 'kind': SELECTION, 'graph': {'version': graph.get('version', 1), 'nodes': kept}}
 
 
-def save(name, preset):
-    """Keep a preset under this name, replacing one that had it. Written whole or not at all."""
-    path = file_for(name)
+def save(name, preset, path=None):
+    """Keep a preset under this name, replacing one that had it: in the presets folder, or at the path the user chose
+    in the save dialog (node_editor.save_preset). Written whole or not at all."""
+    path = Path(path) if path else file_for(name)
     path.parent.mkdir(parents=True, exist_ok=True)
     staged = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
     try:

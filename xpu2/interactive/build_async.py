@@ -24,10 +24,10 @@ from reference_runtime import sha, verify
 HERE = Path(__file__).resolve().parent
 HEADERS = ('../../native-port/maps/ModoProcedural/modo_patterns.h', 'async_gpu_abi.h', 'points_core.h', 'async_adaptive_core.h', 'async_integrator.h', 'light_core.h', 'light_image.h', 'light_tree.h', 'gpu_jobs.h', 'resume_core.h', 'triangle_hit.h',
            'texture_core.h', 'surface_core.h', 'sample_stream.h', 'path_stage.h', 'shade_math.h', 'shade_tables.h',
-           'shade_fresnel.h', 'shade_color.h', 'shade_lobes.h', 'shade_lobes_eval.h', 'shade_hair.h', 'shade_flakes.h', 'shade_glitter.h', 'shade_glitter_tables.h', 'shade_state.h', 'shade_builder.h',
+           'shade_fresnel.h', 'shade_color.h', 'shade_lobes.h', 'shade_lobes_eval.h', 'shade_hair.h', 'shade_flakes.h', 'shade_glitter.h', 'shade_glitter_tables.h', 'shade_state.h', 'dielectric_core.h', 'shade_builder.h',
            'shade_colorcorrect.h', 'shade_dwabase.h', 'shade_dwalayer.h', 'shade_maps.h', 'shade_noise.h', 'shade_bssrdf.h', 'shade_mapnodes.h', 'shade_mapnodes_more.h', 'curve_core.h', 'curve_embree.h', 'volume_core.h', 'shade_material.h',
            'dwa_admission.h', 'map_admission.h', 'aov_core.h', 'aov_material.h', 'aov_state.h', 'aov_crypto.h', 'aov_deep.h', 'camera_core.h', 'light_filter_core.h', 'volume_grid.h', 'volume_emission.h',
-           'async_gpu_device.h', 'bc6h_core.h', 'nvrtc_limits.h', 'rhea_store_core.h', 'guide_core.h')
+           'async_gpu_device.h', 'bc6h_core.h', 'nvrtc_limits.h', 'rhea_store_core.h', 'guide_core.h', '../../rainbow/rainbow_phase.h', '../../booleans/sdf_booleans.h', '../../rounding/round_core.h', 'round_xpu2.h')
 FAST_FLAGS = ['--std=c++17', '--gpu-architecture=compute_75', '--fmad=false', '--prec-div=true',
               '--prec-sqrt=true', '--ftz=false', '-DXPU2_PATHS_ONLY',
               # NanoVDB (VDB volumes on the GPU, volume_grid.h) leaves some of its small functions unannotated: device ones.
@@ -41,7 +41,9 @@ def build_all(source, runtime, out):
     files = list(HERE.glob('*.h')) + [HERE / n for n in ('async_probe.cc', 'async_gpu.cu', 'async_material.cu', 'async_maps.cu', 'async_lights.cu', 'async_lobes.cu', 'async_volumes.cu', 'async_dwa.cu', 'async_dwalobes.cu', 'async_extras.cu',
                                                          'async_adaptive.cu', 'build_async.py',
                                                          'gpu_build.py', 'native_build.py')]
-    files = list(files) + [HERE / HEADERS[0]]  # the patterns, kept with MoonRay's map in native-port
+    # The headers kept outside this folder: the patterns (with MoonRay's map in native-port) and the rain's table reader
+    # (rainbow/), whose hashes the session's build checks like the rest.
+    files = list(files) + [HERE / n for n in HEADERS if n.startswith('../')]
     held = {str(p): sha(p) for p in files}
     report = {'status': 'incomplete', 'source_hashes': held}
     try:

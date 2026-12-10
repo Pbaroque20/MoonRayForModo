@@ -34,7 +34,7 @@ class OceanPlane(unittest.TestCase):
     def test_the_item_is_in_the_catalog_with_the_ocean_nodes_settings(self):
         held = entities.catalog()['OceanPlaneGeometry']
         self.assertEqual(held['override'], 'ocean')
-        self.assertEqual(entities.display('OceanPlaneGeometry'), 'Ocean Plane')
+        self.assertEqual(entities.display('OceanPlaneGeometry'), 'dwOcean')
         for key in ('wind_speed', 'wave_height', 'choppiness', 'foam_threshold', 'horizon', 'detail', 'tile_size', 'modo_material'):
             self.assertIn(key, held['attributes'])
         self.assertNotIn('fit_to_mesh', held['attributes'])

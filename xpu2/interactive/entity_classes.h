@@ -140,6 +140,8 @@ inline Class classify(const rdl::SceneObject& o) {
         return both(f);
     }
     if (cls == "VdbVolume") return both(FamilyVdb);
+    // A rain volume (Rainbows in rain): an even volume, as a BaseVolume of one value, scattering by its drops' table.
+    if (cls == "RainVolume") return both(FamilyVolumes);
     if (cls == "CutoutVolume") return both(FamilyCutouts);
     static const std::set<std::string> displacements = {"NormalDisplacement", "VectorDisplacement", "CombineDisplacement", "SwitchDisplacement"};
     if (displacements.count(cls)) return both(FamilyDisplacement);

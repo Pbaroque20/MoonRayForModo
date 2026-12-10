@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
+
+#include <scene_rdl2/scene/rdl2/rdl2.h>
+
+RDL2_DSO_ATTR_DECLARE
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrRainRate;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrDensity;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrExtinction;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrDropRadius;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrDropSpread;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::String> attrRainbowTable;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrFallbackAnisotropy;
+
+RDL2_DSO_ATTR_DEFINE(scene_rdl2::rdl2::VolumeShader)
+
+    attrRainRate = sceneClass.declareAttribute<scene_rdl2::rdl2::Float>("rain_rate", 5.0f);
+    sceneClass.setMetadata(attrRainRate, "comment",
+        "How hard it rains, in millimetres an hour (1 light, 5 moderate, 25 heavy): the drops' sizes and how many there "
+        "are, as rain has them (Marshall and Palmer), give the extinction and the bow. 0: by extinction, drop_radius "
+        "and drop_spread instead. Scene units are metres.");
+    attrDensity = sceneClass.declareAttribute<scene_rdl2::rdl2::Float>("density", 1.0f);
+    sceneClass.setMetadata(attrDensity, "comment",
+        "A multiplier on how many drops there are (1: as the rain rate has it).");
+    attrExtinction = sceneClass.declareAttribute<scene_rdl2::rdl2::Float>("extinction", 0.001f);
+    sceneClass.setMetadata(attrExtinction, "comment",
+        "With rain_rate 0: how much of the light passing through the rain its drops take, per unit of distance (each light, colour "
+        "alike): the drops' cross-section times how many there are. Meteorological visibility V is about 3.9 / V.");
+    attrDropRadius = sceneClass.declareAttribute<scene_rdl2::rdl2::Float>("drop_radius", 0.5f);
+    sceneClass.setMetadata(attrDropRadius, "comment",
+        "With rain_rate 0: the drops' mean radius, in millimetres (0.025 to 1). Large drops give a bright bow of pure colours; small "
+        "ones a wider, paler bow, and fog's drops a white fogbow.");
+    attrDropSpread = sceneClass.declareAttribute<scene_rdl2::rdl2::Float>("drop_spread", 0.3f);
+    sceneClass.setMetadata(attrDropSpread, "comment",
+        "With rain_rate 0: how much the drops' sizes vary (the deviation of their natural logarithm): 0 for drops all alike, which "
+        "shows the fainter bows inside the first (supernumerary bows); real rain is about 0.3.");
+    attrRainbowTable = sceneClass.declareAttribute<scene_rdl2::rdl2::String>("rainbow_table", "");
+    sceneClass.setMetadata(attrRainbowTable, "comment",
+        "The drops' scattering, worked out by Mie theory (rainbow/mie_tables.cpp): rainbow_phase.bin. Without it "
+        "the rain scatters by fallback_anisotropy.");
+    attrFallbackAnisotropy = sceneClass.declareAttribute<scene_rdl2::rdl2::Float>("fallback_anisotropy", 0.85f);
+    sceneClass.setMetadata(attrFallbackAnisotropy, "comment",
+        "How forward the rain scatters where it shows no rainbow (MOONRAY_MODO_RAINBOW=0 or no table): MoonRay's "
+        "own Henyey-Greenstein phase.");
+
+    sceneClass.setGroup("Rain", attrRainRate);
+    sceneClass.setGroup("Rain", attrDensity);
+    sceneClass.setGroup("Rain", attrExtinction);
+    sceneClass.setGroup("Rain", attrDropRadius);
+    sceneClass.setGroup("Rain", attrDropSpread);
+    sceneClass.setGroup("Rain", attrRainbowTable);
+    sceneClass.setGroup("Rain", attrFallbackAnisotropy);
+
+RDL2_DSO_ATTR_END

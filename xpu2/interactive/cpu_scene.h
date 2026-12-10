@@ -8,6 +8,8 @@
 #include "shade_material.h"
 #include "curve_core.h"
 #include "volume_core.h"
+#include "../../booleans/sdf_booleans.h"
+#include "round_xpu2.h"
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -227,6 +229,14 @@ struct Plan {
     // VDB grids (volume_grid.h): each read once (shared with the next plan while its file is unchanged), and the
     // integrator's view of them; volume_quality and volume_shadow_quality.
     std::vector<std::shared_ptr<struct VdbGridData>> volumeGrids;std::vector<volume::Grid> volumeGridViews;
+    // The rain volumes' drops' tables mixed (Rainbows in rain, admitRainVolume) and their views (volume::Shader::rainbow - 1).
+    std::vector<std::shared_ptr<rainbow::Mixer>> rainbowMixers;std::vector<rainbow::View> rainbowViews;
+    // Render booleans (MOONRAY_MODO_BOOLEANS; booleans/sdf_booleans.h): the kit's cutters, in world space as the meshes
+    // are, and each mesh's role (by plan mesh; empty: no mesh is cut). A hit a role does not keep is passed through.
+    std::shared_ptr<sdfb::Scene> booleans;std::vector<sdfb::Role> booleanRoles;
+    // Rounded edges (MOONRAY_MODO_ROUND_EDGES; rounding/round_core.h): the kit's sharp edges by mesh, in world space as
+    // the meshes are, and each plan mesh's grid among them (-1: none).
+    std::shared_ptr<rnde::Scene> rounds;std::vector<int> roundMeshGrid;
     // The render space's origin in world space (an empty shading state's P: CookieLightFilter's map evaluation).
     V3 renderOrigin{0,0,0};
     // The mapped volumes' map evaluation (volume_core.h's MapEval, cpu::runVolumeMaps over this plan).
@@ -1791,6 +1801,39 @@ inline bool volumeMapped(const rdl::SceneObject& o){
  for(auto i=o.getSceneClass().beginAttributes();i!=o.getSceneClass().endAttributes();++i){const rdl::Attribute& a=**i;
   if(a.isBindable()&&o.getBinding(a)&&a.getName().find("_depth")==std::string::npos)return true;}
  return false;}
+// A RainVolume (native-port/volumes/ModoRain, MoonRay Source Override "Rainbows in rain"): an even rain as RainVolume.cc
+// makes it. Its extinction by the rain rate (Marshall-Palmer drops) or as set, lowered per channel by the share of the
+// drops' forward diffraction peak; white; its drops' table mixed (rainbow/rainbow_phase.h) into the plan's rainbows,
+// which volume_core.h's Phase reads. With the override off, or no table, it scatters by fallback_anisotropy.
+inline const rainbow::Table* rainbowTable(const std::string& path){
+ static std::mutex lock;static std::map<std::string,std::shared_ptr<rainbow::Table>> tables;
+ std::lock_guard<std::mutex> guard(lock);auto f=tables.find(path);if(f!=tables.end())return f->second.get();
+ auto t=std::make_shared<rainbow::Table>();if(!t->load(path))t.reset();tables[path]=t;return t.get();}
+inline volume::Shader admitRainVolume(const rdl::SceneObject& o,unsigned lightSet,Plan& plan){
+ std::set<std::string> all;for(auto i=o.getSceneClass().beginAttributes();i!=o.getSceneClass().endAttributes();++i)all.insert((*i)->getName());
+ attributes(o,all);
+ auto f1=[&](const char* n){float f=get<rdl::Float>(o,n);need(std::isfinite(f),o.getName()+": invalid "+n);return f;};
+ volume::Shader s{};
+ s.kind=volume::KindBase;s.densityGrid=s.emissionGrid=s.bakedGrid=volume::NoGrid;s.program=shade::NoMapProgram;s.mapped=0;
+ for(unsigned k=0;k<volume::MappedCount;++k)s.regs[k]=shade::MapNoRegister;
+ const float rate=f1("rain_rate"),density=std::max(0.0f,f1("density"));
+ const float sigma=rate>0.0f?float(rainbow::Mixer::marshallPalmerExtinction(rate))*density:std::max(0.0f,f1("extinction"))*density;
+ V3 keep{1,1,1};
+ if(modoSourceOverride("MOONRAY_MODO_RAINBOW")){
+  const std::string path=get<rdl::String>(o,"rainbow_table");
+  if(const rainbow::Table* table=path.empty()?nullptr:rainbowTable(path)){
+   auto mixer=std::make_shared<rainbow::Mixer>();
+   const bool made=rate>0.0f?mixer->makeRain(*table,rate):mixer->make(*table,f1("drop_radius"),std::max(0.0f,f1("drop_spread")));
+   if(made){keep=V3{mixer->keep[0],mixer->keep[1],mixer->keep[2]};plan.rainbowMixers.push_back(mixer);plan.rainbowViews.push_back(mixer->view());
+    s.rainbow=unsigned(plan.rainbowViews.size());}}}
+ s.attenuationColor=keep;s.albedoColor=V3{1,1,1};s.intensity=sigma;s.factor=1.0f;
+ s.g=s.rainbow?0.0f:std::min(std::max(f1("fallback_anisotropy"),-0.99f),0.99f);
+ s.flags=0;s.lightSet=lightSet;
+ {float ip[1]={0};shade::Color oc[1]={shade::Color{1,1,1}};float of[1]={1};unsigned it[1]={0};
+  // BaseVolume's defaults: no colour ramps, and a density ramp of one point at one (density() reads it always).
+  shade::rampInit(s.attenuationRamp,0,ip,oc,it,shade::RampRgb);shade::rampInit(s.albedoRamp,0,ip,oc,it,shade::RampRgb);shade::rampInit(s.densityRamp,1,ip,of,it);}
+ return s;
+}
 inline volume::Shader admitVolume(const rdl::SceneObject& o,unsigned lightSet,bool mapped=false){
  need(o.getSceneClass().getName()=="BaseVolume",o.getName()+": only BaseVolume volume shaders are rendered");
  std::set<std::string> all;for(auto i=o.getSceneClass().beginAttributes();i!=o.getSceneClass().endAttributes();++i)all.insert((*i)->getName());
@@ -3415,7 +3458,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
    // Path guiding (guide_core.h; the user, 2026-12-09): the kit's tenth value (XPU2 Path Guiding), or
    // XPU2_SESSION_PATH_GUIDING (1 on, 0 off).
    if(const char* e=std::getenv("XPU2_SESSION_PATH_GUIDING"))g.guiding=e[0]!='0';
-   if(g.guiding&&plan->paths)plan->guide=std::make_shared<guide::Host>(1u<<14);
+   if(XPU2_PATH_GUIDING&&g.guiding&&plan->paths)plan->guide=std::make_shared<guide::Host>(1u<<14);  // none unless built
    const unsigned long long pixels=(unsigned long long)(plan->viewport[2]-plan->viewport[0])*(unsigned long long)(plan->viewport[3]-plan->viewport[1]);
    if(allowAdaptive&&g.on&&plan->pixelSamples.empty()&&plan->camera.type!=surface::CameraBake){
     if(!plan->adaptive){
@@ -3601,7 +3644,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
    attributes(o,{"file_name","result","channel_format","compression"});int result=get<rdl::Int>(o,"result");need(result==0||result==1,"Unsupported AOV");need(get<rdl::Int>(o,"channel_format")==0,"Only float32 outputs supported");++outputCount;(result?alpha:beauty)=true;
   }else if(paths&&(cls=="PerspectiveCamera"||cls=="OrthographicCamera"||cls=="TiltShiftCamera")){
    // Another camera: a projector, read by the maps that name it (ProjectCameraMap_v2).
-  }else if(paths&&(cls=="BaseVolume"||cls=="VdbVolume"||cls=="CutoutVolume")){
+  }else if(paths&&(cls=="BaseVolume"||cls=="VdbVolume"||cls=="CutoutVolume"||cls=="RainVolume")){
    // Admitted with the assignment that binds it (admitVolume, admitMappedVolume, admitVdbVolume).
   }else if(paths&&(cls=="ShadowSet"||cls=="ShadowReceiverSet")){
    // Read by the layer's assignments (shadow linking).
@@ -3645,6 +3688,15 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
    if(found!=sorted.end()&&found->second->getSceneClass().getName()=="DwaToonMaterial"&&on("MOONRAY_MODO_TOON_TERMINATOR"))rec.flags|=shade::MatModoToonMaterial;}
   plan->modoSwitches=(on("MOONRAY_MODO_TOON_ALBEDO")?1u:0u)|(on("MOONRAY_MODO_FOG_ALPHA")?2u:0u)|(on("MOONRAY_MODO_CRYPTO_VOLUMES")?4u:0u)|(on("MOONRAY_MODO_CAMERA_LIGHT_LPE")?8u:0u)|(on("MOONRAY_MODO_MIRRORED_MESHES")?16u:0u)|
                      (on("MOONRAY_MODO_GLASS_ALPHA")?32u:0u);}  // glass in alpha (tools/port_glass_alpha.py)
+ // Overlapping dielectrics (dielectric_core.h): every Material's priority (rdl2 Material "priority", which the kit sets
+ // from an object's Dielectric Priority) and its index (Material::ior: a DwaBase material's refractive_index, 1 for
+ // others). A scene with any priority turns the integrator's handling on (modoSwitches 64).
+ {bool any=false;
+  for(const auto& [name,index]:materialIds){const auto found=sorted.find(name);if(found==sorted.end())continue;
+   const int priority=aov::attribute<rdl::Int>(*found->second,"priority",0);if(priority<=0)continue;
+   auto& rec=plan->materialRecords[index];rec.dielectricPriority=priority;
+   const float ior=aov::attribute<rdl::Float>(*found->second,"refractive_index",1.0f);rec.dielectricIor=std::isfinite(ior)&&ior>0.0f?ior:1.0f;any=true;}
+  if(any&&modoSourceOverride("MOONRAY_MODO_DIELECTRICS"))plan->modoSwitches|=64u;}  // Source Override "Overlapping dielectrics"
  // The switches' records: copies of their materials' (a switch's switch first; a material not shaded fails the scene).
  {std::map<const rdl::SceneObject*,int> state;
   std::function<void(const rdl::SceneObject*)> fill=[&](const rdl::SceneObject* s){
@@ -3789,6 +3841,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
     plan->volumes.push_back(admitMappedVolume(*volumeInner,plan->meshLights.back(),*plan,textureContext));plan->volumes.back().visibility=geometryVisibility(o)|0x300u;
     const auto w=affine(o).inverse();const double rows[12]={w[0][0],w[1][0],w[2][0],w[3][0],w[0][1],w[1][1],w[2][1],w[3][1],w[0][2],w[1][2],w[2][2],w[3][2]};
     for(int i=0;i<12;++i)plan->volumes.back().worldToGrid[i]=float(rows[i]);}
+   else if(volumeInner->getSceneClass().getName()=="RainVolume"){plan->volumes.push_back(admitRainVolume(*volumeInner,plan->meshLights.back(),*plan));plan->volumes.back().visibility=geometryVisibility(o)|0x300u;}
    else{plan->volumes.push_back(admitVolume(*volumeInner,plan->meshLights.back()));plan->volumes.back().visibility=geometryVisibility(o)|0x300u;}
    if(volumeCutout){plan->volumes.back().cutout=1;plan->volumes.back().flags|=volume::DepthFixed;}
    plan->volumes.back().surfaceOpacityThreshold=get<rdl::Float>(*volumeShader,"surface_opacity_threshold");
@@ -4356,6 +4409,28 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   plan->materialPool.insert(plan->materialPool.end(),entries.begin(),entries.end());}
  // MoonRay's bake camera bakes a mesh the scene renders (its procedural).
  need(!bakeGeometry||plan->cameraMap,camera->getName()+": the bake camera's mesh is not in the layer");
+ // Render booleans (the kit's UserData "/modo/render_booleans", render_booleans.py): its cutters, and each mesh's role by
+ // the name of its geometry. The meshes are in world space, as the kit's cutters are. MOONRAY_MODO_BOOLEANS=0: none.
+ {const char* e=std::getenv("MOONRAY_MODO_BOOLEANS");const auto found=sorted.find("/modo/render_booleans");
+  if(!(e&&e[0]=='0')&&found!=sorted.end()&&found->second->getSceneClass().getName()=="UserData"){
+   const auto& v=get<rdl::StringVector>(*found->second,"string_values");
+   if(!v.empty()){auto b=std::make_shared<sdfb::Scene>();const double identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    if(!b->read(v[0],identity))std::fprintf(stderr,"XPU2: render booleans not read: %s\n",b->error.c_str());
+    else{std::vector<sdfb::Role> roles(plan->meshes.size());bool any=false;
+     for(size_t i=0;i<plan->meshes.size();++i){auto r=b->roles.find(plan->meshes[i].geometry);
+      if(r!=b->roles.end()){roles[i]=r->second;any=true;}}
+     if(any){plan->booleans=std::move(b);plan->booleanRoles=std::move(roles);}}}}}
+ // Rounded edges (the kit's UserData "/modo/round_edges", round_edges.py): each rounding mesh's sharp edges, its grid
+ // by the name of its geometry. MOONRAY_MODO_ROUND_EDGES=0: none.
+ {const auto found=sorted.find("/modo/round_edges");
+  if(modoSourceOverride("MOONRAY_MODO_ROUND_EDGES")&&found!=sorted.end()&&found->second->getSceneClass().getName()=="UserData"){
+   const auto& v=get<rdl::StringVector>(*found->second,"string_values");
+   if(!v.empty()){auto r=std::make_shared<rnde::Scene>();
+    if(!r->read(v[0]))std::fprintf(stderr,"XPU2: rounded edges not read: %s\n",r->error.c_str());
+    else{std::vector<int> grids(plan->meshes.size(),-1);bool any=false;
+     for(size_t i=0;i<plan->meshes.size();++i){auto g=r->byName.find(plan->meshes[i].geometry);
+      if(g!=r->byName.end()){grids[i]=int(g->second);any=true;}}
+     if(any){plan->rounds=std::move(r);plan->roundMeshGrid=std::move(grids);}}}}}
  // The mapped volumes' extinction, and the emissive ones' regions from their maps (computeEmissionDistribution).
  if(!mappedVolumes.empty()){plan->volumeMaps=volume::MapEval{&runVolumeMaps,plan.get()};
   for(const auto& mv:mappedVolumes){

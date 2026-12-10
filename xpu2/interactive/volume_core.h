@@ -13,6 +13,8 @@
 #include "shade_color.h"
 #include "volume_grid.h"
 #include "volume_emission.h"
+// Rainbows in rain (MOONRAY_MODO_RAINBOW, tools/port_rainbow.py): a RainVolume's drops scatter by a table per colour.
+#include "../../rainbow/rainbow_phase.h"
 
 namespace xpu2::interactive::volume {
 using surface::V3;
@@ -97,6 +99,9 @@ struct Shader {
     // Its maps run on the host alone (gpuRenders): they read image textures (a tile not on the card cannot be waited
     // for in the middle of a march), or XPU2_GPU_VOLUME_MAPS_OFF. Otherwise the card runs them too (GpuVolumeMaps).
     U32 mapsOnHost;
+    // A RainVolume (MOONRAY_MODO_RAINBOW): its drops' table in the grids' rainbows, plus one (0: none, it scatters
+    // by g as MoonRay's volumes do).
+    U32 rainbow;
 };
 // GPU_VOLUME_MAPS: mapped volumes on the CUDA lane: their map programs (procedural maps, constants, ramps; no image
 // textures) run at each sample point by the map interpreter built into the volume module (async_gpu_device.h's deviceVolumeMaps), as the host
@@ -160,6 +165,8 @@ struct Step {
     V3 sigmaTh, sigmaSh, trH;  // the holdouts' extinction and scattering, and their transmittance to the step
     U32 volume;                // the volume evalVolumeShaders chose (its volumeIdSampled)
     float surfaceThreshold;    // its surface opacity threshold (1 with no volume)
+    U32 rainbow = 0;           // its rain's table (Shader::rainbow) and the rain's share of its scattering
+    float rainShare = 0.0f;
 };
 X2_HD inline bool homogeneous(const Shader& s) { return s.kind == KindBase; }
 // Whether the GPU's programs render a volume (async_gpu.h, async_gpu_device.h): a homogeneous BaseVolume, a VDB volume
@@ -332,7 +339,28 @@ struct Coefficients {
     U32 lightSet;
     V3 sigmaTh, sigmaSh;  // camera rays' holdouts (cutouts on): a CutoutVolume's extinction and scattering
     float surfaceThreshold;  // the chosen volume's surface opacity threshold (1 with none)
+    // Rainbows in rain (tools/port_rainbow.py's evalVolumeShaders): the rain's table (the one that scatters most) and
+    // its share of the scattering (SUM; MAX and RND the chosen volume's, whole); g is then the other volumes' own.
+    U32 rainbow = 0;
+    float rainShare = 0.0f;
 };
+// The rain's share and the others' anisotropy (tools/port_rainbow.py's modoFinish).
+X2_HD inline void rainFinish(Coefficients& c, V3 anisotropy, float rainScatter, U32 best, bool chosen) {
+    if (!best) return;
+    c.rainbow = best;
+    if (chosen) {
+        c.rainShare = 1.0f;
+        return;
+    }
+    const float all = lum(c.sigmaS);
+    if (!(all > 0.0f)) {
+        c.rainbow = 0;
+        return;
+    }
+    c.rainShare = fminf(1.0f, rainScatter / all);
+    const float rest = all - rainScatter;
+    c.g = rest > 1e-12f ? lum(anisotropy) / rest : 0.0f;
+}
 // At a point of a heterogeneous stretch (pointEval): each volume's extinction and albedo there; its emission into
 // emissions (SUM: each volume's; otherwise the chosen one's, weighted, in emissions[0]), and the chosen volume.
 X2_CALL Coefficients evalShadersAt(const Shader* shaders, const Grids& grids, U32 regions, U32 mode, float rnd, V3 p, float depth,
@@ -340,6 +368,8 @@ X2_CALL Coefficients evalShadersAt(const Shader* shaders, const Grids& grids, U3
     Coefficients c{{0, 0, 0}, {0, 0, 0}, 0.0f, 0, {0, 0, 0}, {0, 0, 0}, 1.0f};
     V3 anisotropy{0, 0, 0}, sigmaTSum{0, 0, 0};
     float maxSigmaTLum = -3.402823466e+38f;
+    float rainScatter = 0.0f, rainBest = -1.0f;
+    U32 rainView = 0;
     U32 first = MaxVolumes, chosen = MaxVolumes;
     Local locals[MaxVolumes];
     for (U32 v = 0; v < MaxVolumes; ++v) {
@@ -356,6 +386,8 @@ X2_CALL Coefficients evalShadersAt(const Shader* shaders, const Grids& grids, U3
                 c.sigmaT = plus(c.sigmaT, sigmaTLocal);
                 c.sigmaS = plus(c.sigmaS, scatter);
                 anisotropy = plus(anisotropy, scaled(scatter, locals[v].g));
+                if (s.rainbow && lum(scatter) > rainBest) rainBest = lum(scatter), rainView = s.rainbow;
+                if (s.rainbow) rainScatter += lum(scatter);
                 if (emissions) emissions[v] = locals[v].emission;
             } else {
                 c.sigmaTh = plus(c.sigmaTh, sigmaTLocal);
@@ -419,6 +451,8 @@ X2_CALL Coefficients evalShadersAt(const Shader* shaders, const Grids& grids, U3
     c.g = lum(anisotropy);
     const float normalization = lum(c.sigmaS);
     if (normalization > 0.0f) c.g /= normalization;
+    if (mode != OverlapSum) rainView = chosen < MaxVolumes && !(cutouts && shaders[chosen].cutout) ? shaders[chosen].rainbow : 0;
+    rainFinish(c, anisotropy, rainScatter, rainView, mode != OverlapSum);
     return c;
 }
 // evalSigmaT at a point (shadow rays): each volume's density by the nearest voxel (evalDensity), combined.
@@ -442,6 +476,8 @@ X2_HD inline Coefficients evalShaders(const Shader* shaders, U32 regions, U32 mo
     Coefficients c{{0, 0, 0}, {0, 0, 0}, 0.0f, 0, {0, 0, 0}, {0, 0, 0}, 1.0f};
     V3 anisotropy{0, 0, 0}, sigmaTSum{0, 0, 0};
     float maxSigmaTLum = -3.402823466e+38f;
+    float rainScatter = 0.0f, rainBest = -1.0f;
+    U32 rainView = 0;
     U32 first = MaxVolumes;
     // RND: the volumes' running sums of extinction (luminance), then the one rnd picks.
     for (U32 v = 0; v < MaxVolumes; ++v) {
@@ -455,6 +491,10 @@ X2_HD inline Coefficients evalShaders(const Shader* shaders, U32 regions, U32 mo
             c.sigmaT = plus(c.sigmaT, sigmaTLocal);
             c.sigmaS = plus(c.sigmaS, scatter);
             anisotropy = plus(anisotropy, scaled(scatter, s.g));
+            if (s.rainbow) {
+                rainScatter += lum(scatter);
+                if (lum(scatter) > rainBest) rainBest = lum(scatter), rainView = s.rainbow;
+            }
             if (l > maxSigmaTLum) {
                 maxSigmaTLum = l;
                 c.lightSet = s.lightSet;
@@ -466,6 +506,7 @@ X2_HD inline Coefficients evalShaders(const Shader* shaders, U32 regions, U32 mo
                 c.sigmaS = scatter;
                 anisotropy = scaled(scatter, s.g);
                 c.lightSet = s.lightSet;
+                rainView = s.rainbow;
             }
         } else {
             sigmaTSum = plus(sigmaTSum, sigmaTLocal);
@@ -498,10 +539,12 @@ X2_HD inline Coefficients evalShaders(const Shader* shaders, U32 regions, U32 mo
         c.sigmaS = scaled(scatter, weight);
         anisotropy = scaled(scaled(scatter, s.g), weight);
         c.lightSet = s.lightSet;
+        rainView = s.rainbow;
     }
     c.g = lum(anisotropy);
     const float normalization = lum(c.sigmaS);
     if (normalization > 0.0f) c.g /= normalization;
+    rainFinish(c, anisotropy, rainScatter, rainView, mode != OverlapSum);
     return c;
 }
 // evalSigmaT: the extinction alone (transmittance).
@@ -562,6 +605,54 @@ X2_HD inline V3 phaseSample(float g, V3 wo, float u1, float u2) {
     const float sinTheta = sqrtf(fmaxf(0.0f, 1.0f - cosTheta * cosTheta));
     const V3 local = shade::localSpherical(cosTheta, sinTheta, lights::TwoPi * u2);
     return shade::localToGlobal(shade::frame(V3{-wo.x, -wo.y, -wo.z}), local);
+}
+
+// The phase a scattering takes (tools/port_rainbow.py's VolumePhase): Henyey-Greenstein by g, mixed with a rain's
+// table (rainbow/rainbow_phase.h) by the rain's share of the scattering, per colour channel. weight() is eval / pdf
+// of a sampled direction: 1 where the lobe alone was sampled, as before.
+struct Phase {
+    float g = 0.0f;
+    const rainbow::View* rain = nullptr;
+    float share = 0.0f;
+    X2_HD V3 eval(V3 wo, V3 wi) const {
+        const float lobe = phaseEval(g, wo, wi);
+        if (!rain) return V3{lobe, lobe, lobe};
+        float rgb[3];
+        rain->eval(-surface::dot(wo, wi), rgb);
+        const float rest = (1.0f - share) * lobe;
+        return V3{rest + share * rgb[0], rest + share * rgb[1], rest + share * rgb[2]};
+    }
+    X2_HD float pdf(V3 wo, V3 wi) const {
+        const float lobe = phaseEval(g, wo, wi);
+        return rain ? (1.0f - share) * lobe + share * rain->pdf(-surface::dot(wo, wi)) : lobe;
+    }
+    X2_HD V3 sample(V3 wo, float u1, float u2) const {
+        if (rain) {
+            if (u1 < share) {
+                const float d[3] = {-wo.x, -wo.y, -wo.z};
+                float out[3];
+                rain->sample(d, fminf(u1 / share, 0.99999994f), u2, out);
+                return V3{out[0], out[1], out[2]};
+            }
+            u1 = fminf((u1 - share) / (1.0f - share), 0.99999994f);
+        }
+        return phaseSample(g, wo, u1, u2);
+    }
+    X2_HD V3 weight(V3 wo, V3 wi) const {
+        if (!rain) return V3{1, 1, 1};
+        const float p = pdf(wo, wi);
+        if (!(p > 0.0f) || !(p - p == 0.0f)) return V3{0, 0, 0};
+        const V3 e = eval(wo, wi);
+        return V3{e.x / p, e.y / p, e.z / p};
+    }
+};
+// A phase from a gathering's g, its rain and the grids' tables (rain: Shader::rainbow, 0 none).
+X2_HD inline Phase phaseOf(const Grids* grids, float g, U32 rain, float share) {
+    Phase ph;
+    ph.g = g;
+    if (rain && share > 0.0f && grids && grids->rainbows && rain <= grids->rainbowCount)
+        ph.rain = &grids->rainbows[rain - 1], ph.share = fminf(1.0f, share);
+    return ph;
 }
 
 // Distance sampling proportional to exp(-sigma t) over [a, b], and equi-angular sampling about a pivot.

@@ -451,12 +451,17 @@ public:
             scene_.meshAttributes = upload(meshAttributesHost_.data(), meshAttributesHost_.size() * sizeof(shade::MeshAttributes));
         }
         uploadLights(*plan, deviceLights);
+        if (plan->booleans.get() != booleansSent_) uploadBooleans(*plan);
+        if (plan->rounds.get() != roundsSent_) uploadRounds(*plan);
         if (scene_.volumes && !plan->volumes.empty()) {
             // A moved volume's record (its grids' transforms, its settings at the render origin), and its baked grid
             // where it was made again.
             scene_.volumes = upload(plan->volumes.data(), plan->volumes.size() * sizeof(volume::Shader));
             bool regrid = plan->volumeGridViews.size() != gridsSent_.size();
             for (size_t k = 0; !regrid && k < gridsSent_.size(); ++k) regrid = gridHeld(plan->volumeGridViews[k]) != gridsSent_[k];
+            // Or another rain table (a rain volume's rate or drops changed).
+            regrid = regrid || plan->rainbowViews.size() != rainbowsSent_.size();
+            for (size_t k = 0; !regrid && k < rainbowsSent_.size(); ++k) regrid = plan->rainbowViews[k].theta != rainbowsSent_[k];
             if (regrid) uploadGrids(*plan);
             uploadRegions(*plan);  // a moved glowing volume's regions where it is
         }
@@ -1247,6 +1252,8 @@ public:
                 scene_.filterTables = upload(tables.data(), tables.size() * sizeof(unsigned));
                 scene_.meshFilterTable = upload(plan->meshFilterTable.data(), plan->meshFilterTable.size() * sizeof(unsigned));
             }
+            uploadBooleans(*plan);
+            uploadRounds(*plan);
             if (!plan->volumes.empty()) {
                 scene_.volumes = upload(plan->volumes.data(), plan->volumes.size() * sizeof(volume::Shader));
                 uploadGrids(*plan);
@@ -2721,10 +2728,15 @@ private:
             desc[3].kind = OPTIX_PROGRAM_GROUP_KIND_HITGROUP;
             desc[3].hitgroup.moduleCH = module;
             desc[3].hitgroup.entryFunctionNameCH = "__closesthit__triangle";
+            // Render booleans' any-hit: run only by rays that force it (a scene with cuts), the surfaces built without.
+            desc[3].hitgroup.moduleAH = module;
+            desc[3].hitgroup.entryFunctionNameAH = "__anyhit__boolean";
             // Curves: their spans' own intersection program, the same closest hit.
             desc[4].kind = OPTIX_PROGRAM_GROUP_KIND_HITGROUP;
             desc[4].hitgroup.moduleCH = module;
             desc[4].hitgroup.entryFunctionNameCH = "__closesthit__triangle";
+            desc[4].hitgroup.moduleAH = module;
+            desc[4].hitgroup.entryFunctionNameAH = "__anyhit__boolean";
             desc[4].hitgroup.moduleIS = module;
             desc[4].hitgroup.entryFunctionNameIS = "__intersection__curve";
             // The volume bounds' traversal (GpuBackend::volumeCrossings): every candidate kept by its any-hit program
@@ -3046,7 +3058,80 @@ private:
         scene_.emissionPool = upload(pool.data(), pool.size() * sizeof(float));
         scene_.emissiveRegionCount = U32(plan.emissiveRegions.size());
     }
+    std::vector<const float*> rainbowsSent_;  // the rain tables uploadGrids sent, by their host arrays
+    // Render booleans (cpu::Plan's booleans, booleans/sdf_booleans.h): the cutters, with their mesh grids' values, the
+    // cutter lists and each mesh's role (with its cut mesh's grid) on the card; none without cuts.
+    const sdfb::Scene* booleansSent_ = nullptr;
+    // Rounded edges (cpu::Plan's rounds, round_xpu2.h): the grids, each mesh's grid, the edges and the cells' lists.
+    const rnde::Scene* roundsSent_ = nullptr;
+    void uploadRounds(const cpu::Plan& plan) {
+        scene_.roundGrids = scene_.roundMeshGrid = scene_.roundEdges = scene_.roundCells = scene_.roundList = scene_.roundCorners = nullptr;
+        roundsSent_ = plan.rounds.get();
+        if (!plan.rounds || plan.roundMeshGrid.empty()) return;
+        gpu::Allocating what("the rounded edges' edges");
+        const rnde::Scene& r = *plan.rounds;
+        const std::vector<unsigned> list = r.list.empty() ? std::vector<unsigned>{0u} : r.list;
+        scene_.roundGrids = upload(r.grids.data(), r.grids.size() * sizeof(rnde::Grid));
+        scene_.roundMeshGrid = upload(plan.roundMeshGrid.data(), plan.roundMeshGrid.size() * sizeof(int));
+        scene_.roundEdges = upload(r.edges.data(), r.edges.size() * sizeof(rnde::Edge));
+        scene_.roundCells = upload(r.cells.data(), r.cells.size() * sizeof(unsigned));
+        scene_.roundList = upload(list.data(), list.size() * sizeof(unsigned));
+        const std::vector<rnde::Corner> corners = r.corners.empty() ? std::vector<rnde::Corner>(1) : r.corners;
+        scene_.roundCorners = upload(corners.data(), corners.size() * sizeof(rnde::Corner));
+        scene_.roundMeshCount = unsigned(plan.roundMeshGrid.size());
+        scene_.roundGridCount = unsigned(r.grids.size());
+    }
+    void uploadBooleans(const cpu::Plan& plan) {
+        scene_.booleanData.clear();
+        scene_.cutters = scene_.cutterList = scene_.booleanRoles = nullptr;
+        scene_.booleanRoleCount = 0;
+        booleansSent_ = plan.booleans.get();
+        if (!plan.booleans || plan.booleanRoles.empty()) return;
+        gpu::Allocating what("the render booleans' cutters");
+        std::map<const float*, const float*> sent;  // a grid's values on the card, by its host array
+        auto grid = [&](sdfb::Grid& g) {
+            if (!g.values) return;
+            auto known = sent.find(g.values);
+            if (known == sent.end()) {
+                B values = upload(g.values, size_t(g.n[0]) * g.n[1] * g.n[2] * sizeof(float));
+                known = sent.emplace(g.values, reinterpret_cast<const float*>(values->pointer)).first;
+                scene_.booleanData.push_back(values);
+            }
+            g.values = known->second;
+        };
+        std::vector<sdfb::Cutter> cutters(plan.booleans->cutters);
+        for (auto& c : cutters) grid(c.grid);
+        std::vector<sdfb::Role> roles(plan.booleanRoles);
+        for (auto& r : roles) grid(r.inside);
+        const std::vector<unsigned> list = plan.booleans->cutterList.empty() ? std::vector<unsigned>{0u} : plan.booleans->cutterList;
+        if (cutters.empty()) cutters.resize(1);
+        scene_.cutters = upload(cutters.data(), cutters.size() * sizeof(sdfb::Cutter));
+        scene_.cutterList = upload(list.data(), list.size() * sizeof(unsigned));
+        scene_.booleanRoles = upload(roles.data(), roles.size() * sizeof(sdfb::Role));
+        scene_.booleanRoleCount = U32(roles.size());
+    }
     void uploadGrids(const cpu::Plan& plan) {
+        // The rain volumes' tables (Rainbows in rain; cpu_scene.h's admitRainVolume): each one's arrays, and its view
+        // on the card's own memory.
+        scene_.rainbowData.clear();
+        scene_.rainbows = nullptr;
+        scene_.rainbowCount = 0;
+        rainbowsSent_.clear();
+        for (const auto& v : plan.rainbowViews) rainbowsSent_.push_back(v.theta);
+        if (!plan.rainbowViews.empty()) {
+            gpu::Allocating what("the rain volumes' rainbow tables");
+            std::vector<rainbow::View> views(plan.rainbowViews);
+            for (auto& v : views) {
+                const size_t n = size_t(v.count);
+                B theta = upload(v.theta, n * sizeof(float)), rgb = upload(v.rgb, n * 3 * sizeof(float)), cdf = upload(v.cdf, n * sizeof(float));
+                v.theta = reinterpret_cast<const float*>(theta->pointer);
+                v.rgb = reinterpret_cast<const float*>(rgb->pointer);
+                v.cdf = reinterpret_cast<const float*>(cdf->pointer);
+                scene_.rainbowData.push_back(theta), scene_.rainbowData.push_back(rgb), scene_.rainbowData.push_back(cdf);
+            }
+            scene_.rainbows = upload(views.data(), views.size() * sizeof(rainbow::View));
+            scene_.rainbowCount = U32(views.size());
+        }
         scene_.gridData.clear();
         scene_.volumeGrids = nullptr;
         scene_.volumeGridCount = 0;
@@ -3089,6 +3174,14 @@ private:
         B volumeGrids;               // the volumes' grids as the device reads them, and the dense grids' data
         std::vector<B> gridData;
         U32 volumeGridCount = 0;
+        B rainbows;                  // the rain volumes' tables (uploadGrids), and their arrays
+        B cutters, cutterList, booleanRoles;  // render booleans (uploadBooleans), and their grids' values
+        B roundGrids, roundMeshGrid, roundEdges, roundCells, roundList, roundCorners;  // rounded edges (uploadRounds)
+        U32 roundMeshCount = 0, roundGridCount = 0;
+        std::vector<B> booleanData;
+        U32 booleanRoleCount = 0;
+        std::vector<B> rainbowData;
+        U32 rainbowCount = 0;
         B emissiveRegions, emissionPool;  // the glowing volumes' regions (uploadRegions)
         U32 emissiveRegionCount = 0;
         B provSums, provCounts, hostProvSums, hostProvCounts;
@@ -3703,6 +3796,20 @@ private:
         p.meshVolumes = scene_.meshVolumes ? reinterpret_cast<const int*>(scene_.meshVolumes->pointer) : nullptr;
         p.volumeGrids = scene_.volumeGrids ? reinterpret_cast<const volume::Grid*>(scene_.volumeGrids->pointer) : nullptr;
         p.volumeGridCount = scene_.volumeGrids ? scene_.volumeGridCount : 0u;
+        p.rainbows = scene_.rainbows ? reinterpret_cast<const rainbow::View*>(scene_.rainbows->pointer) : nullptr;
+        p.rainbowCount = scene_.rainbows ? scene_.rainbowCount : 0u;
+        p.cutters = scene_.cutters ? reinterpret_cast<const sdfb::Cutter*>(scene_.cutters->pointer) : nullptr;
+        p.cutterList = scene_.cutterList ? reinterpret_cast<const U32*>(scene_.cutterList->pointer) : nullptr;
+        p.booleanRoles = scene_.booleanRoles ? reinterpret_cast<const sdfb::Role*>(scene_.booleanRoles->pointer) : nullptr;
+        p.booleanRoleCount = scene_.booleanRoles ? scene_.booleanRoleCount : 0u;
+        p.rounds = scene_.roundGrids ? roundedge::Tables{reinterpret_cast<const rnde::Grid*>(scene_.roundGrids->pointer),
+                                                        reinterpret_cast<const int*>(scene_.roundMeshGrid->pointer),
+                                                        reinterpret_cast<const rnde::Edge*>(scene_.roundEdges->pointer),
+                                                        reinterpret_cast<const rnde::Corner*>(scene_.roundCorners->pointer),
+                                                        reinterpret_cast<const unsigned*>(scene_.roundCells->pointer),
+                                                        reinterpret_cast<const unsigned*>(scene_.roundList->pointer), scene_.roundMeshCount,
+                                                        scene_.roundGridCount}
+                                     : roundedge::Tables{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0u, 0u};
         p.emissiveRegions = scene_.emissiveRegions ? reinterpret_cast<const volume::Region*>(scene_.emissiveRegions->pointer) : nullptr;
         p.emissionPool = scene_.emissionPool ? reinterpret_cast<const float*>(scene_.emissionPool->pointer) : nullptr;
         p.emissiveRegionCount = scene_.emissiveRegions ? scene_.emissiveRegionCount : 0u;

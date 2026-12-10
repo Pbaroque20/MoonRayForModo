@@ -142,15 +142,16 @@ def item_type(name):
 
 def display(name):
     """A class as the user sees it: dwEnvLight, for DreamWorks, as the kit names its other MoonRay things; the kit's own
-    (Ocean Plane) by their own names."""
+    (dwOcean, dwBackplate) named as the others in the MoonRay tab (the user, 2026-12-09)."""
     if catalog().get(name, {}).get('source') == 'kit':
-        return {'OceanPlaneGeometry': 'Ocean Plane', 'BackplateEnvironment': 'Backplate'}.get(name, name)
+        return {'OceanPlaneGeometry': 'dwOcean', 'BackplateEnvironment': 'dwBackplate'}.get(name, name)
     return 'dw' + name
 
 
 # The Source Overrides the kit's own items are part of, by the catalog's "override": the switch and its name in
 # MoonRay Source Overrides.
-OVERRIDES = {'ocean': ('ocean', 'Ocean nodes in MoonShine graphs'), 'backplate': ('backplate', 'Backplate environments')}
+OVERRIDES = {'ocean': ('ocean', 'Ocean nodes in MoonShine graphs'), 'backplate': ('backplate', 'Backplate environments'),
+             'rainbow': ('rainbow', 'Rainbows in rain')}
 
 
 def override_off(name):
@@ -162,6 +163,11 @@ def override_off(name):
     if getattr(native, held[0])():
         return None
     return 'The %s is part of %s: turn it on in MoonRay Source Overrides first.' % (display(name), held[1])
+
+
+def rainbow_table():
+    """The water drops' optics a rain volume scatters by (rainbow/mie_tables.cpp), shipped with the kit."""
+    return (Path(__file__).resolve().parents[2] / 'assets' / 'rainbow_phase.bin').as_posix()
 
 
 def replaces_environment(scene):
@@ -239,7 +245,9 @@ VDB_GRIDS = ('density_grid', 'emission_grid', 'velocity_grid', 'density_grid_nam
 LABELS = ('label', 'shadow_receiver_label')
 # What cannot be chosen from anything in a Modo scene, or is given to MoonRay some other way:
 # a camera inside a medium, a map shader by name, the parts of a mesh light, and shadow exclusion's own syntax.
-UNSHOWN = ('medium_geometry', 'medium_material', 'map_shader', 'texture_map', 'parts', 'shadow_exclusion_mappings')
+UNSHOWN = ('medium_geometry', 'medium_material', 'map_shader', 'texture_map', 'parts', 'shadow_exclusion_mappings',
+           # A rain volume's way of scattering where it shows no rainbow (the override off): MoonRay's own.
+           'fallback_anisotropy')
 
 
 # Image attributes chosen among Modo's images (Clips), a file chosen being loaded there too.
@@ -1092,6 +1100,10 @@ def proxy(name, number):
     if name == 'BoxGeometry':
         x, y, z = (max(number('size.' + axis), 1e-4) / 2 for axis in 'XYZ')
         return [('boxes', [((-x, -y, -z), (x, y, z))])]
+    if name == 'RainVolume':
+        # Its own curtain of rain (rain_curtain).
+        x, y, z = (max(number('modo_size.' + axis), 1e-4) / 2 for axis in 'XYZ')
+        return [('boxes', [((-x, -y, -z), (x, y, z))])]
     if name == 'SphereGeometry':
         r = max(number('radius'), 1e-4)
         return [('circles', [((0, 0, 0), (0, r, 0)), ((0, 0, 0), (0, 0, r))])]
@@ -1494,7 +1506,8 @@ SCALED_SIZES = {'RectLight': {'width': 'x', 'height': 'y'}, 'PortalLight': {'wid
                 'DiskLight': {'radius': 'xy'}, 'SpotLight': {'lens_radius': 'xy'}, 'SphereLight': {'radius': 'xyz'},
                 'CylinderLight': {'radius': 'xz', 'height': 'y'}, 'SphereGeometry': {'radius': 'xyz'},
                 'RodLightFilter': {'width': 'x', 'height': 'y', 'depth': 'z'},
-                'BoxGeometry': {'size.X': 'x', 'size.Y': 'y', 'size.Z': 'z'}}
+                'BoxGeometry': {'size.X': 'x', 'size.Y': 'y', 'size.Z': 'z'},
+                'RainVolume': {'modo_size.X': 'x', 'modo_size.Y': 'y', 'modo_size.Z': 'z'}}
 
 
 def scaled_size(name, values, scale):
@@ -1523,6 +1536,8 @@ def proxy_inputs(name):
     inputs = [(key, CHANNEL_PREFIX + key) for key in wanted]
     if name == 'BoxGeometry':
         inputs = [('size.' + axis, CHANNEL_PREFIX + 'size.' + axis) for axis in 'XYZ']
+    if name == 'RainVolume':
+        inputs = [('modo_size.' + axis, CHANNEL_PREFIX + 'modo_size.' + axis) for axis in 'XYZ']
     return inputs
 
 
@@ -1924,7 +1939,23 @@ def emit_geometry(scene, materials, lines, crypto=False):
     entities = checked(scene)
     for entity in entities:
         if catalog()[entity['class']]['category'] == 'volume':
-            lines += block(entities, entity)[1]
+            # A rain volume reads its drops' optics from the kit's table (Rainbows in rain), wherever it is installed.
+            extra = (('rainbow_table', string(str(rainbow_table()))),) if entity['class'] == 'RainVolume' and 'rainbow_table' not in entity['parameters'] else ()
+            lines += block(entities, entity, extra)[1]
+    for entity in rain_curtains(entities):
+        # A rain volume's own curtain (rain_curtain): a mesh where the item stands, filled with the rain, no surface.
+        from .rdla import node_matrix
+        vertices, faces = rain_curtain(entity)
+        name = 'RdlMeshGeometry(%s)' % string('/modo/entity/%s/curtain' % entity['identity'])
+        lines += [name + ' {', '  ["node_xform"] = %s,' % node_matrix(dict(matrix=entity.get('matrix', IDENTITY), **(
+                      {'matrix_close': entity['matrix_close']} if entity.get('matrix_close') else {}))),
+                  '  ["vertex_list_0"] = {%s},' % ', '.join('Vec3(%r, %r, %r)' % tuple(float(v) for v in vertex) for vertex in vertices),
+                  '  ["vertices_by_index"] = {%s},' % ', '.join(str(index) for face in faces for index in face),
+                  '  ["face_vertex_count"] = {%s},' % ', '.join(str(len(face)) for face in faces),
+                  '  ["is_subd"] = false,', '}',
+                  'table.insert(geometries, %s)' % name,
+                  'table.insert(assignments, {%s, "", (objectLightSets[%s] or lightSet), %s})' % (
+                      name, string(entity['identity']), reference(entities, entity['name'], 'VOLUME', entity['name'] + '.curtain'))]
     for entity in entities:
         if catalog()[entity['class']]['category'] != 'geometry':
             continue
@@ -2230,6 +2261,9 @@ def even_fog(entities, name):
     """The volume of that name as an even fog: what it stops in a unit of distance, what of that it scatters on, what
     it gives off and which way it scatters. None unless it is a BaseVolume with one value all through, without ramps."""
     from .working_space import color as working_color
+    rain = next((e for e in entities if name in (e['name'], e['identity']) and e['class'] == 'RainVolume'), None)
+    if rain is not None:
+        return rain_fog(rain)
     found = next((e for e in entities if name in (e['name'], e['identity']) and e['class'] == 'BaseVolume'), None)
     if found is None or value(found, 'use_attenuation_ramp') or value(found, 'use_diffuse_ramp') or found['parameters'].get('densities'):
         return None
@@ -2242,6 +2276,72 @@ def even_fog(entities, name):
             'albedo': working_color([float(v) for v in (value(found, 'diffuse_color') or white)]),
             'emission': [v * float(value(found, 'emission_intensity')) for v in working_color([float(v) for v in (value(found, 'emission_color') or [0.0] * 3)])],
             'anisotropy': float(value(found, 'anisotropy') or 0.0)}
+
+
+def rain_curtain(entity):
+    """A rain volume's own curtain of rain (the user, 2026-12-09: the box in the entity, and thin): a box of its curtain
+    size about where the item stands, (vertices, faces)."""
+    size = [max(1e-4, float(v)) for v in (value(entity, 'modo_size') or [2000.0, 1000.0, 200.0])]
+    return box(size)
+
+
+def rain_curtains(entities):
+    """The rain volumes that bring their own curtain: all but those a MoonRay box or sphere already holds (scenes made
+    before the curtain, whose rain filled a separate box)."""
+    held = {entity['parameters'].get('modo_volume') for entity in entities
+            if entity['class'] in ('BoxGeometry', 'SphereGeometry') and entity['parameters'].get('modo_volume')}
+    return [entity for entity in entities if entity['class'] == 'RainVolume' and not ({entity['name'], entity['identity']} & held)]
+
+
+def rain_sun(entity, lights):
+    """The light a rain volume names as its sun among lights (each a dict with 'name' and 'kind'), and what is wrong if
+    there is none to use: (light or None, warning or None)."""
+    named = str(entity['parameters'].get('modo_sun') or '')
+    label = entity['name']
+    if not named:
+        return None, '%s has no sun: choose the directional light that is the sun under Rain > Sun.' % label
+    found = next((light for light in lights if light.get('name') == named), None)
+    if found is None:
+        return None, "%s's sun, %s, is not in the scene: choose another under Rain > Sun." % (label, named)
+    if found.get('kind') not in ('sunLight', 'DistantLight', 'distant'):
+        return None, "%s's sun, %s, is not a directional light: the rainbow needs one." % (label, named)
+    return found, None
+
+
+def rain_place(camera_matrix, sun_matrix, size, distance=1500.0):
+    """Where a new rain curtain stands to show its rainbow: distance from the camera, across the ground from the sun,
+    resting on the ground and facing the camera. ((x, y, z), turn about Y in radians), or None for a sun straight
+    overhead. Matrices are Modo's rows (axes, then place); a directional light shines down its -Z."""
+    away = (-float(sun_matrix[8]), -float(sun_matrix[10]))  # the way the light goes, across the ground
+    length = math.hypot(*away)
+    if length < 1e-6:
+        return None
+    ax, az = away[0] / length, away[1] / length
+    x, z = float(camera_matrix[12]) + ax * distance, float(camera_matrix[14]) + az * distance
+    # Its Z (its thin side) toward the camera: a turn about Y takes Z to (sin, 0, cos).
+    return (x, float(size[1]) / 2, z), math.atan2(-ax, -az)
+
+
+def rain_fog(entity):
+    """A RainVolume as an even fog (MoonLightIPR): white, its extinction by its rain rate (Marshall and Palmer, as
+    rainbow/rainbow_phase.h's marshallPalmerExtinction) or as set, and, with Rainbows in rain on, its drops (rain: the
+    rate, drop radius and spread, and the table) for MoonLightIPR to scatter by; it takes the drops' forward peak out of
+    the extinction as MoonRay's RainVolume does. Off: it scatters by its fallback anisotropy."""
+    import math
+    rate, density = float(value(entity, 'rain_rate')), max(0.0, float(value(entity, 'density')))
+    if rate > 0.0:
+        lam = 4.1 * max(1e-3, rate) ** -0.21
+        sigma = 2.0 * 0.25 * math.pi * 8000.0 * 2.0 / lam ** 3 * 1e-6 * density
+    else:
+        sigma = max(0.0, float(value(entity, 'extinction'))) * density
+    fog = {'extinction': [sigma] * 3, 'albedo': [1.0, 1.0, 1.0], 'emission': [0.0, 0.0, 0.0],
+           'anisotropy': float(value(entity, 'fallback_anisotropy'))}
+    from .native import rainbow
+    if rainbow():
+        fog['anisotropy'] = 0.0
+        fog['rain'] = {'rate': rate, 'radius': float(value(entity, 'drop_radius')), 'spread': max(0.0, float(value(entity, 'drop_spread'))),
+                       'table': entity['parameters'].get('rainbow_table') or rainbow_table()}
+    return fog
 
 
 def emitting_area(name, light):
@@ -2367,6 +2467,7 @@ def preview(scene, warnings):
     if replaces_environment(scene):
         # A MoonRay environment light set to replace Modo's leaves only itself and its kind, and the camera background.
         environments = kept_environments(environments)
+    curtains = {entity['identity'] for entity in rain_curtains(entities_checked)}
     for entity in entities_checked:
         name, label, matrix = entity['class'], entity['name'], entity.get('matrix', IDENTITY)
         category = catalog()[name]['category']
@@ -2485,6 +2586,19 @@ def preview(scene, warnings):
                           'emission': sum(float(v) for v in (value(shader, 'incandescence_gain_mult') or [1.0, 1.0, 1.0])) / 3,
                           # Its colour too: an orange incandescence, averaged, glowed white in MoonLightIPR.
                           'emission_color': working_color([float(v) for v in (value(shader, 'incandescence_gain_mult') or [1.0, 1.0, 1.0])])})
+        elif name == 'RainVolume' and entity['identity'] in curtains:
+            # A rain volume's own curtain (rain_curtain), the rain all through it as an even fog.
+            fog = even_fog(entities_checked, entity['identity'])
+            if fog is None:
+                skipped.setdefault('volumes', []).append(label)
+                continue
+            vertices, faces = rain_curtain(entity)
+            mesh = {'name': label, 'identity': entity['identity'] + '/curtain', 'vertices': vertices, 'faces': faces, 'matrix': matrix,
+                    'material': '|volume|' + entity['identity'], 'smooth': False}
+            if entity.get('matrix_close'):
+                mesh['matrix_close'] = entity['matrix_close']
+            materials[mesh['material']] = {'color': [0.0, 0.0, 0.0], 'roughness': 1.0, 'metallic': 0, '_volume': fog}
+            meshes.append(mesh)
         elif category in ('lightfilter', 'volume'):
             # A filter shows through the lights that name it, and a volume in the shape that holds it; what cannot be
             # applied is said there.

@@ -85,6 +85,18 @@ class FileTests(unittest.TestCase):
         self.assertEqual((name, kind, found), ('Worn: metal/rust?', presets.NETWORK, path))
         self.assertEqual(presets.network_of(presets.read(path)), graph())
 
+    def test_saved_where_the_dialog_chose(self):
+        # Save Preset's save dialog (the user, 2026-12-09): a file anywhere, read back from there; not listed unless in the
+        # presets folder.
+        elsewhere = Path(os.environ['APPDATA']) / 'My Looks' / 'Rust.json'
+        path = presets.save('Rust', presets.capture(graph()), elsewhere)
+        self.assertEqual(path, elsewhere)
+        self.assertEqual(presets.network_of(presets.read(path)), graph())
+        self.assertEqual(presets.listed(), [])
+        editor = (Path(presets.__file__).parent / 'node_editor.py').read_text(encoding='utf-8')
+        self.assertIn("QtWidgets.QFileDialog.getSaveFileName(self,'Save Preset',start,'Graph presets (*.json)')", editor)
+        self.assertIn("chosen=self.chosen_preset('Delete Preset',browsing=False)", editor)
+
     def test_listed_by_name_whatever_the_case(self):
         for name in ('beta', 'Alpha', 'gamma'):
             presets.save(name, presets.capture(graph()))

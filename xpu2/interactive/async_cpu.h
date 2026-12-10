@@ -683,6 +683,16 @@ struct CpuBackend {
         h.hit.geomID = RTC_INVALID_GEOMETRY_ID;
         RTCIntersectArguments args;
         rtcInitIntersectArguments(&args);
+        LinkContext cut;
+        if (!s.plan->booleanRoles.empty() || s.plan->rounds) {
+            // Render booleans: a hit a cutter takes away is passed through (booleanFilter); and rounded edges' corners
+            // a fillet cuts away (round_xpu2.h).
+            rtcInitRayQueryContext(&cut.base);
+            cut.backend = this;
+            args.context = &cut.base;
+            args.filter = booleanFilter;
+            args.flags = RTC_RAY_QUERY_FLAG_INVOKE_ARGUMENT_FILTER;
+        }
         rtcIntersect1(s.scene, &h, &args);
         resume::Hit out;
         if (h.hit.geomID == RTC_INVALID_GEOMETRY_ID) return out;
@@ -718,7 +728,19 @@ struct CpuBackend {
         // Shared reconstruction of distance, coordinates and the offset origin.
         if (!resume::geometryHit(out, ray, vertexOf(out.geom, mesh, t.a), vertexOf(out.geom, mesh, t.b), vertexOf(out.geom, mesh, t.c)))
             out.normal = {};
+        // Rounded edges: a hit near a sharp edge of a rounding mesh is on its fillet (round_xpu2.h).
+        else if (s.plan->rounds) {
+            float n[3];
+            roundedge::onFillet(roundTables(), ray, out, n);
+        }
         return out;
+    }
+    // The rounded edges' tables (round_xpu2.h), where the scene has a mesh that rounds.
+    roundedge::Tables roundTables() const {
+        const auto& plan = *s.plan;
+        return roundedge::Tables{plan.rounds->grids.data(), plan.roundMeshGrid.data(), plan.rounds->edges.data(), plan.rounds->corners.data(),
+                                 plan.rounds->cells.data(), plan.rounds->list.data(), unsigned(plan.roundMeshGrid.size()),
+                                 unsigned(plan.rounds->grids.size())};
     }
     unsigned material(const resume::Hit& h, const surface::Ray& ray, surface::Lambert& out) const {
         RTCRayHit hit{};
@@ -735,6 +757,16 @@ struct CpuBackend {
         const auto& plan = *s.plan;
         const U32 m = plan.meshes[geom].material;
         return m < plan.materialRecords.size() ? plan.materialRecords[m].offset : ~0u;
+    }
+    // Overlapping dielectrics (dielectric_core.h): a mesh's material's identity, priority and index.
+    bool dielectricOf(U32 geom, U32& id, int& priority, float& ior) const {
+        const auto& plan = *s.plan;
+        if (geom >= plan.meshes.size()) return false;
+        const U32 m = plan.meshes[geom].material;
+        if (m >= plan.materialRecords.size()) return false;
+        const shade::MaterialRecord& r = plan.materialRecords[m];
+        id = r.offset, priority = r.dielectricPriority, ior = r.dielectricIor;
+        return true;
     }
     // The first hit on a mesh of the given material (MoonRay's subsurface probe rays skip the others).
     resume::Hit traceMaterial(surface::Ray ray, U32 material) const {
@@ -904,6 +936,11 @@ struct CpuBackend {
         if (h.epsilon > 0.0f && debugFailures() && epsilonTold.fetch_add(1) < 4) std::printf("XPU2 debug: mesh hit on %s with epsilon %g\n", data.name.c_str(), h.epsilon);
         const auto& record = plan.materialRecords[mesh.material];
         shade::hitDifferentials(attributes, h.prim, t.a, t.b, t.c, a, b, c, ray, st.pixelSamples ? st.pixelSamples : plan.spp, st);
+        // Modo's rounded edges (round_xpu2.h), where the scene has a mesh that rounds.
+        if (plan.rounds) {
+            const float way[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
+            roundedge::shadeFillet(roundTables(), h.geom, way, st);
+        }
         // Host RAM holds every level of every texture, so the CPU never misses.
         const HostTextures textures{plan.textureImages.data(), unsigned(plan.textureImages.size())};
         const unsigned shaded = shade::shadeMaterial(record, plan.materialPool.data(), st, textures, bsdf, presence, scratch().dwaSlots,
@@ -971,6 +1008,11 @@ struct CpuBackend {
     // Unoccluded between near and far (a shadow ray from a curve skips its epsilon).
     void countRay(U32) const {}  // the GPU profile's ray counts (XPU2_PROFILE): none on the CPU
     bool visible(surface::V3 o, surface::V3 d, float near, float distance) const {
+        // Rounded edges: a ray from a corner a fillet cuts away, blocked by the fillet (round_xpu2.h).
+        if (s.plan->rounds) {
+            const float from[3] = {o.x, o.y, o.z}, way[3] = {d.x, d.y, d.z};
+            if (roundedge::pocketBlocks(roundTables(), from, way, distance)) return false;
+        }
         RTCRay ray{};
         ray.org_x = o.x;
         ray.org_y = o.y;
@@ -990,6 +1032,17 @@ struct CpuBackend {
             link.backend = this;
             args.context = &link.base;
             args.filter = linkFilter;
+            args.flags = RTC_RAY_QUERY_FLAG_INVOKE_ARGUMENT_FILTER;
+        }
+        if (!s.plan->booleanRoles.empty() || s.plan->rounds) {
+            // Render booleans: no shadow from what a cutter takes away (with shadow links, both); nor from a corner a
+            // rounded edge's fillet cuts away.
+            if (s.plan->shadowLinks.empty()) {
+                rtcInitRayQueryContext(&link.base);
+                link.backend = this;
+                args.context = &link.base;
+            }
+            args.filter = s.plan->shadowLinks.empty() ? booleanFilter : linkAndBooleanFilter;
             args.flags = RTC_RAY_QUERY_FLAG_INVOKE_ARGUMENT_FILTER;
         }
         rtcOccluded1(s.scene, &ray, &args);
@@ -1041,6 +1094,41 @@ struct CpuBackend {
         const U32 geom = inst != RTC_INVALID_GEOMETRY_ID ? inst : RTCHitN_geomID(args->hit, args->N, 0);
         if (!ctx->backend->castsShadow(geom, true)) args->valid[0] = 0;
     }
+    // Render booleans (booleans/sdf_booleans.h): a hit on a cut mesh inside a cutter, or on a cut face outside its mesh
+    // or inside another of its mesh's cutters, is not there.
+    bool booleanKept(U32 geom, surface::V3 p) const {
+        const auto& plan = *s.plan;
+        if (geom >= plan.booleanRoles.size()) return true;
+        const sdfb::Role& role = plan.booleanRoles[geom];
+        if (!role.count && role.cap < 0) return true;
+        const float at[3] = {p.x, p.y, p.z};
+        return sdfb::kept(role, plan.booleans->cutters.data(), plan.booleans->cutterList.data(), at);
+    }
+    static void booleanFilter(const RTCFilterFunctionNArguments* args) {
+        if (args->valid[0] == 0) return;
+        const auto* ctx = reinterpret_cast<const LinkContext*>(args->context);
+        const U32 inst = RTCHitN_instID(args->hit, args->N, 0, 0);
+        const U32 geom = inst != RTC_INVALID_GEOMETRY_ID ? inst : RTCHitN_geomID(args->hit, args->N, 0);
+        const float t = RTCRayN_tfar(args->ray, args->N, 0);
+        const surface::V3 p{RTCRayN_org_x(args->ray, args->N, 0) + t * RTCRayN_dir_x(args->ray, args->N, 0),
+                            RTCRayN_org_y(args->ray, args->N, 0) + t * RTCRayN_dir_y(args->ray, args->N, 0),
+                            RTCRayN_org_z(args->ray, args->N, 0) + t * RTCRayN_dir_z(args->ray, args->N, 0)};
+        if (!ctx->backend->booleanKept(geom, p)) {
+            args->valid[0] = 0;
+            return;
+        }
+        // Rounded edges: a hit in the corner a convex fillet cuts away is not there (round_xpu2.h).
+        if (ctx->backend->s.plan->rounds) {
+            const float o[3] = {RTCRayN_org_x(args->ray, args->N, 0), RTCRayN_org_y(args->ray, args->N, 0), RTCRayN_org_z(args->ray, args->N, 0)};
+            const float d[3] = {RTCRayN_dir_x(args->ray, args->N, 0), RTCRayN_dir_y(args->ray, args->N, 0), RTCRayN_dir_z(args->ray, args->N, 0)};
+            float tv, n[3];
+            if (roundedge::fillet(ctx->backend->roundTables(), geom, o, d, t, tv, n) == rnde::VirtualPass) args->valid[0] = 0;
+        }
+    }
+    static void linkAndBooleanFilter(const RTCFilterFunctionNArguments* args) {
+        linkFilter(args);
+        booleanFilter(args);
+    }
     // A lobe light set's lights (the plan's lobe light sets; ~0u: every light), and the subsurface exits' set (their
     // Bssrdf's, set as a hit's subsurface is taken).
     U32 exitLightSet = ~0u;
@@ -1089,7 +1177,7 @@ struct CpuBackend {
     const volume::Shader* volumes() const { return s.plan->volumes.data(); }
     volume::Grids volumeGrids() const {
         return volume::Grids{s.plan->volumeGridViews.data(), U32(s.plan->volumeGridViews.size()), s.plan->volumeMaps.run ? &s.plan->volumeMaps : nullptr,
-                             time};
+                             time, s.plan->rainbowViews.empty() ? nullptr : s.plan->rainbowViews.data(), U32(s.plan->rainbowViews.size())};
     }
     volume::Regions emissiveRegions() const {
         return volume::Regions{s.plan->emissiveRegions.data(), U32(s.plan->emissiveRegions.size()), s.plan->emissionPool.data()};

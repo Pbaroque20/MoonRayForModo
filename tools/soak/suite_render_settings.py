@@ -198,7 +198,7 @@ SKIP = {
     'enable_displacement': 'nothing in the scene is displaced',
     'dicing_frame': 'a fixed dicing camera held at another frame: the camera does not move',
     'denoiser': 'the kit denoises after the render (preview window, Render to File); judge.py renders the raw beauty',
-    'denoise_preview': 'as denoiser', 'denoise_final': 'as denoiser', 'denoise_detail': 'as denoiser',
+    'denoise_final': 'as denoiser', 'denoise_detail': 'as denoiser',
     'denoise_flakes': 'as denoiser', 'smart_render': 'preview window only', 'denoise_safe': 'preview window only',
     'background_rotation': 'the camera looks straight down: the gaps see one direction of the image whatever its turn',
     'view': 'display transform of the preview; EXRs stay linear', 'exposure': 'as view', 'lut': 'as view',

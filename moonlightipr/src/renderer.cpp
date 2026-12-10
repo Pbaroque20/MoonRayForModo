@@ -25,6 +25,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -32,6 +33,11 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+
+// Rainbows in rain: a rain fog's drops' optics (rainbow/mie_tables.cpp), mixed for its rain.
+#include "../../rainbow/rainbow_phase.h"
+#include "../../booleans/sdf_booleans.h"
+#include "../../rounding/round_core.h"
 
 namespace moonlightipr {
 
@@ -270,6 +276,7 @@ DeviceMaterial toDevice(const Material& m) {
         d.backMaterial = unsigned(m.backMaterial);
     }
     std::copy(m.edgeColor, m.edgeColor + 3, d.edge);
+    d.priority = m.priority;
     if (m.worldNormal && !m.volume && !m.hair) d.flags |= MATERIAL_WORLD_NORMAL;
     if (m.coatNormal && !m.volume && !m.hair) d.flags |= MATERIAL_COAT_NORMAL;
     d.layerStart = m.layerStart;
@@ -336,6 +343,14 @@ struct Renderer::Impl {
     // What the camera reads each image at (LaunchParams::textureDemand), a slot an image then one a UDIM set.
     Buffer textureDemand;
     Buffer meshTable, instanceTable, materialTable, layerTable, tileTable, hairTable, volumeTable, toonTable, iridescenceTable, albedoTables, instanceInput, instanceAccel, accelTemp;
+    // The rain fogs' tables (Rainbows in rain): each one's arrays, and their views as the card reads them.
+    std::vector<std::unique_ptr<Buffer>> rainbowArrays;
+    Buffer rainbowTable;
+    Buffer cutterTable, cutterListTable, booleanRoleTable;  // render booleans (setBooleans), and their grids' values
+    Buffer roundGridTable, roundInstanceTable, roundEdgeTable, roundCellTable, roundListTable, roundCornerTable;  // rounded edges
+    std::string rounds;
+    std::vector<std::unique_ptr<Buffer>> booleanGrids;
+    std::string booleans;
     // MoonRay's glitter: each material's tables (glitter::tables), kept by its seed and randomness while materials use them.
     std::vector<std::pair<std::pair<int32_t, float>, std::unique_ptr<Buffer>>> glitterTables;
     Buffer envReflected, envThrough, envReflectedMarginal, envReflectedConditional;
@@ -1836,6 +1851,8 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
     impl->params.iridescences = impl->iridescenceTable.ptr;
     std::vector<DeviceVolume> volumes;
     std::vector<int32_t> usedGrids;
+    std::vector<rainbow::Mixer> rainMixers;
+    std::vector<rainbow::View> rainViews;
     for (size_t i = 0; i < count; ++i) {
         if (!materials[i].volume) continue;
         DeviceVolume fog{};
@@ -1863,10 +1880,52 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
                 usedGrids.push_back(glow);
             }
         }
+        if (materials[i].volumeRain && materials[i].volumeGrid < 0) {
+            // Rain (Rainbows in rain): its drops' table mixed for its rain, as MoonRay's RainVolume mixes it; what of
+            // the drops' scattering is their forward peak goes on as it was, so the fog stops that much less.
+            static std::mutex tablesLock;
+            static std::map<std::string, std::shared_ptr<rainbow::Table>> tables;
+            std::shared_ptr<rainbow::Table> held;
+            {
+                std::lock_guard<std::mutex> guard(tablesLock);
+                auto found = tables.find(materials[i].volumeRainbowTable);
+                if (found == tables.end()) {
+                    auto t = std::make_shared<rainbow::Table>();
+                    if (!t->load(materials[i].volumeRainbowTable)) t.reset();
+                    found = tables.emplace(materials[i].volumeRainbowTable, t).first;
+                }
+                held = found->second;
+            }
+            rainbow::Mixer mixer;
+            const bool made = held && (materials[i].volumeRainRate > 0.0f ? mixer.makeRain(*held, materials[i].volumeRainRate)
+                                                                         : mixer.make(*held, materials[i].volumeDropRadius, materials[i].volumeDropSpread));
+            if (made) {
+                for (int c = 0; c < 3; ++c) fog.extinction[c] *= mixer.keep[c];
+                rainViews.push_back(mixer.view());
+                rainMixers.push_back(std::move(mixer));
+                fog.rainbow = unsigned(rainViews.size());
+            }
+        }
         table[i].flags = (table[i].flags & ~MATERIAL_HAIR) | MATERIAL_VOLUME;
         table[i].hair = unsigned(volumes.size());
         volumes.push_back(fog);
     }
+    // The rain tables on the card: each one's arrays, then the views pointing at them.
+    impl->rainbowArrays.clear();
+    for (size_t k = 0; k < rainMixers.size(); ++k) {
+        const rainbow::Mixer& m = rainMixers[k];
+        for (int a = 0; a < 3; ++a) impl->rainbowArrays.push_back(std::make_unique<Buffer>());
+        Buffer& theta = *impl->rainbowArrays[k * 3];
+        Buffer& rgb = *impl->rainbowArrays[k * 3 + 1];
+        Buffer& cdf = *impl->rainbowArrays[k * 3 + 2];
+        theta.upload(m.theta), rgb.upload(m.rgb), cdf.upload(m.cdf);
+        rainViews[k].theta = reinterpret_cast<const float*>(theta.ptr);
+        rainViews[k].rgb = reinterpret_cast<const float*>(rgb.ptr);
+        rainViews[k].cdf = reinterpret_cast<const float*>(cdf.ptr);
+    }
+    if (!rainViews.empty()) impl->rainbowTable.upload(rainViews);
+    impl->params.rainbows = rainViews.empty() ? 0 : impl->rainbowTable.ptr;
+    impl->params.rainbowCount = unsigned(rainViews.size());
     impl->volumeTable.upload(volumes);
     impl->volumeGrids = std::move(usedGrids);
     impl->params.volumes = impl->volumeTable.ptr;
@@ -1950,6 +2009,10 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
     // A material can be partly absent through its own value or a layer on that channel; only then
     // do rays pay for the any-hit test.
     impl->params.presence = 0;
+    // Overlapping dielectrics: the kernel keeps a path's priority media only where a material has a priority.
+    impl->params.dielectrics = 0;
+    for (const DeviceMaterial& material : table)
+        if (material.priority > 0) impl->params.dielectrics = 1;
     for (DeviceMaterial& material : table) {
         for (unsigned i = 0; i < material.layerCount; ++i)
             if (layerTable[material.layerStart + i].channel == CHANNEL_DISSOLVE || layerTable[material.layerStart + i].channel == CHANNEL_STENCIL)
@@ -2516,6 +2579,85 @@ void Renderer::render() {
         // Often at first, when a simple picture may already be clean, then every 256 samples.
         impl->nextCheck = impl->nextCheck < 256 ? impl->nextCheck * 2 : impl->nextCheck + 256;
     }
+}
+
+void Renderer::setBooleans(const std::string& description) {
+    if (description == impl->booleans && (description.empty() || impl->params.booleanRoleCount == impl->instances.size())) return;
+    impl->booleans = description;
+    impl->params.cutters = impl->params.cutterList = impl->params.booleanRoles = 0;
+    impl->params.booleanRoleCount = 0;
+    impl->booleanGrids.clear();
+    if (description.empty()) return;
+    // Its surfaces are instances, in world space as the cutters are.
+    sdfb::Scene scene;
+    const double identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    if (!scene.read(description, identity)) throw std::runtime_error("MoonLightIPR render booleans: " + scene.error);
+    std::vector<sdfb::Role> roles(impl->instances.size());
+    bool any = false;
+    for (size_t i = 0; i < roles.size(); ++i) {
+        auto found = scene.roles.find("i" + std::to_string(i));
+        if (found != scene.roles.end()) roles[i] = found->second, any = true;
+    }
+    if (!any) return;
+    std::map<const float*, CUdeviceptr> sent;
+    auto grid = [&](sdfb::Grid& g) {
+        if (!g.values) return;
+        auto known = sent.find(g.values);
+        if (known == sent.end()) {
+            impl->booleanGrids.push_back(std::make_unique<Buffer>());
+            impl->booleanGrids.back()->upload(std::vector<float>(g.values, g.values + size_t(g.n[0]) * g.n[1] * g.n[2]));
+            known = sent.emplace(g.values, impl->booleanGrids.back()->ptr).first;
+        }
+        g.values = reinterpret_cast<const float*>(known->second);
+    };
+    std::vector<sdfb::Cutter> cutters(scene.cutters);
+    for (auto& c : cutters) grid(c.grid);
+    for (auto& r : roles) grid(r.inside);
+    if (cutters.empty()) cutters.resize(1);
+    std::vector<unsigned> list(scene.cutterList);
+    if (list.empty()) list.push_back(0u);
+    impl->cutterTable.upload(cutters);
+    impl->cutterListTable.upload(list);
+    impl->booleanRoleTable.upload(roles);
+    impl->params.cutters = impl->cutterTable.ptr;
+    impl->params.cutterList = impl->cutterListTable.ptr;
+    impl->params.booleanRoles = impl->booleanRoleTable.ptr;
+    impl->params.booleanRoleCount = unsigned(roles.size());
+}
+
+void Renderer::setRoundEdges(const std::string& description) {
+    if (description == impl->rounds && (description.empty() || impl->params.roundInstanceCount == impl->instances.size())) return;
+    impl->rounds = description;
+    impl->params.roundGrids = impl->params.roundInstanceGrid = impl->params.roundEdges = impl->params.roundCells = impl->params.roundList =
+        impl->params.roundCorners = 0;
+    impl->params.roundInstanceCount = impl->params.roundGridCount = 0;
+    if (description.empty()) return;
+    // Its meshes are instances, in world space as the edges are.
+    rnde::Scene scene;
+    if (!scene.read(description)) throw std::runtime_error("MoonLightIPR rounded edges: " + scene.error);
+    std::vector<int> grids(impl->instances.size(), -1);
+    bool any = false;
+    for (size_t i = 0; i < grids.size(); ++i) {
+        auto found = scene.byName.find("i" + std::to_string(i));
+        if (found != scene.byName.end()) grids[i] = int(found->second), any = true;
+    }
+    if (!any) return;
+    if (scene.list.empty()) scene.list.push_back(0u);
+    impl->roundGridTable.upload(scene.grids);
+    impl->roundInstanceTable.upload(grids);
+    impl->roundEdgeTable.upload(scene.edges);
+    impl->roundCellTable.upload(scene.cells);
+    impl->roundListTable.upload(scene.list);
+    if (scene.corners.empty()) scene.corners.resize(1);
+    impl->roundCornerTable.upload(scene.corners);
+    impl->params.roundCorners = impl->roundCornerTable.ptr;
+    impl->params.roundGrids = impl->roundGridTable.ptr;
+    impl->params.roundInstanceGrid = impl->roundInstanceTable.ptr;
+    impl->params.roundEdges = impl->roundEdgeTable.ptr;
+    impl->params.roundCells = impl->roundCellTable.ptr;
+    impl->params.roundList = impl->roundListTable.ptr;
+    impl->params.roundInstanceCount = unsigned(grids.size());
+    impl->params.roundGridCount = unsigned(scene.grids.size());
 }
 
 void Renderer::setLightSets(const uint32_t* sets, uint32_t words, size_t count) {

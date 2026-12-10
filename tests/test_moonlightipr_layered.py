@@ -190,7 +190,7 @@ class TwoSided(unittest.TestCase):
         self.assertEqual(kernel.count('sidedMaterial(mesh.materialIds'), 2)
         loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
         self.assertIn('material.backMaterial = int(in.value<uint32_t>());', loader)
-        self.assertIn('if (mark != 0x69534c4d)', loader)
+        self.assertIn('if (mark != 0x6b534c4d)', loader)
 
 
 class Scene(unittest.TestCase):

@@ -338,10 +338,16 @@ struct GpuBackend {
             c = shade::placedPoint(x, c);
         }
     }
+    // Any-hit on or off: on only in a scene with render booleans, whose any-hit program (async_gpu.cu __anyhit__boolean)
+    // drops what a cutter takes away; the surfaces are built without it, so other scenes trace as before.
+    __device__ unsigned anyHitFlag() const {
+        return params.booleanRoles || params.rounds.grids ? OPTIX_RAY_FLAG_ENFORCE_ANYHIT : OPTIX_RAY_FLAG_DISABLE_ANYHIT;
+    }
+    // The nearest surface a ray meets (that render booleans keep).
     __device__ resume::Hit traceSurfaces(const surface::Ray& ray) {
         unsigned instance = ~0u, primitive = 0;
         optixTrace(params.traversable, f3(ray.origin), f3(ray.direction), ray.nearT, ray.farT, time, ray.mask & 0xffu,
-                   OPTIX_RAY_FLAG_DISABLE_ANYHIT | OPTIX_RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0, 1, 0, instance, primitive);
+                   anyHitFlag() | OPTIX_RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0, 1, 0, instance, primitive);
         resume::Hit h;
         if (instance == ~0u || instance >= params.config->meshes) return h;
         h.geom = instance;
@@ -362,6 +368,11 @@ struct GpuBackend {
         surface::V3 a, b, c;
         triangleAt(instance, m, t, a, b, c);
         if (!resume::geometryHit(h, ray, a, b, c)) h.normal = {};
+        // Rounded edges: a hit near a sharp edge of a rounding mesh is on its fillet (round_xpu2.h).
+        else if (params.rounds.grids) {
+            float n[3];
+            roundedge::onFillet(params.rounds, ray, h, n);
+        }
         return h;
     }
     __device__ unsigned material(const resume::Hit& h, const surface::Ray& ray, surface::Lambert& out) {
@@ -393,6 +404,13 @@ struct GpuBackend {
         return tex::Ready;
     }
     __device__ U32 materialId(U32 geom) const { return params.meshMaterials[geom].offset; }
+    // Overlapping dielectrics (dielectric_core.h): a mesh's material's identity, priority and index.
+    __device__ bool dielectricOf(U32 geom, U32& id, int& priority, float& ior) const {
+        if (geom >= params.config->meshes) return false;
+        const shade::MaterialRecord& r = params.meshMaterials[geom];
+        id = r.offset, priority = r.dielectricPriority, ior = r.dielectricIor;
+        return true;
+    }
     __device__ resume::Hit traceMaterial(surface::Ray ray, U32 material) {
         for (int k = 0; k < 64; ++k) {
             const resume::Hit h = trace(ray);
@@ -495,6 +513,11 @@ struct GpuBackend {
         const shade::MaterialRecord& record = params.meshMaterials[h.geom];
         shade::hitDifferentials(attributes, h.prim, t.a, t.b, t.c, a, b, cc, ray, st.pixelSamples ? st.pixelSamples : c.spp,
                                 st);
+        // Modo's rounded edges (round_xpu2.h), where the scene has a mesh that rounds.
+        if (params.rounds.grids) {
+            const float way[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
+            roundedge::shadeFillet(params.rounds, h.geom, way, st);
+        }
         const DeviceTextures textures{params.textures, params.textureCount, threadRegisters(), params.mapRegisters, threadMark()};
         return shadeMaterial(record, st, textures, bsdf, presence);
     }
@@ -532,9 +555,18 @@ struct GpuBackend {
     __device__ bool visible(surface::V3 o, surface::V3 d, float near, float distance) {
         const long long from = tick();
         if (params.profile) ++prof[ProfileCountShadow];
+        // Rounded edges: a ray from a corner a fillet cuts away, blocked by the fillet (round_xpu2.h).
+        if (params.rounds.grids) {
+            const float from3[3] = {o.x, o.y, o.z}, way3[3] = {d.x, d.y, d.z};
+            if (roundedge::pocketBlocks(params.rounds, from3, way3, distance)) {
+                tock(ProfileShadow, from);
+                return false;
+            }
+        }
+        // Render booleans: what a cutter takes away casts no shadow (anyHitFlag).
         unsigned occluded = 1, unused = 0;
         optixTrace(params.traversable, f3(o), f3(d), near, distance, time, 2u,  // SHADOW
-                   OPTIX_RAY_FLAG_DISABLE_ANYHIT | OPTIX_RAY_FLAG_DISABLE_CLOSESTHIT |
+                   anyHitFlag() | OPTIX_RAY_FLAG_DISABLE_CLOSESTHIT |
                        OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT | OPTIX_RAY_FLAG_CULL_BACK_FACING_TRIANGLES,
                    0, 1, 1, occluded, unused);
         // Unoccluded by what the GPU renders: a stand-in on the way could occlude it, so the CPU decides.
@@ -577,7 +609,7 @@ struct GpuBackend {
                                        DeviceTextures{params.textures, params.textureCount, threadRegisters() + 2 * params.mapRegisters,
                                                       params.mapRegisters, nullptr},
                                        params.config->worldToRender};
-        return volume::Grids{params.volumeGrids, params.volumeGridCount, &volumeMaps_, time};
+        return volume::Grids{params.volumeGrids, params.volumeGridCount, &volumeMaps_, time, params.rainbows, params.rainbowCount};
     }
     __device__ volume::Regions emissiveRegions() const { return volume::Regions{params.emissiveRegions, params.emissiveRegionCount, params.emissionPool}; }
     __device__ const float* walkSequences() const { return params.walkSequences; }

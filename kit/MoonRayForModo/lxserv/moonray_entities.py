@@ -316,7 +316,48 @@ def register():
         """The classes of a kind: a category by name, or the classes themselves."""
         # What a display filter takes in may be another display filter, made new from the picker as well.
         if category=='renderoutput':return entities.classes('displayfilter')
+        if category=='sun':return ['DistantLight']
         return entities.classes(category) if isinstance(category,str) else list(category)
+
+    def sun_lights(scene):
+        """The names of the scene's directional lights (Modo's, and MoonRay's Distant Lights, which are Modo's too)."""
+        try:return sorted({item.name for item in scene.items('sunLight',superType=False)})
+        except (LookupError,RuntimeError,TypeError):return []
+
+    def rain_sun(item,scene):
+        """A new rain volume's sun (the user, 2026-12-09: set when it is made): the scene's one directional light, or the
+        one the user picks where there are several, or a new one where there is none; then the curtain stood where its
+        rainbow shows, across the ground from the sun and facing the render camera."""
+        import math,modo
+        prefix=entities.CHANNEL_PREFIX;suns=sun_lights(scene)
+        if not suns:
+            if modo.dialogs.yesNo('Rain Volume','A rainbow needs a sun, and the scene has no directional light. Add one as the sun?')!='yes':
+                return
+            taken={other.name for other in scene.items()};label,count='Sun',1
+            while label in taken:
+                count+=1;label='Sun %d'%count
+            sun=entities.make_item(scene,'DistantLight',label)
+            for key,value in entities.starting('DistantLight').items():
+                try:sun.channel(prefix+key).set(value)
+                except (TypeError,ValueError,AttributeError,LookupError,RuntimeError):pass
+            # Low behind the view, 30 degrees up, so that its bow stands above the ground ahead.
+            modo.LocatorSuperType(sun).rotation.set((math.radians(-30.0),0.0,0.0))
+            suns=[sun.name]
+        if len(suns)>1:
+            modo.dialogs.alert('Rain Volume','The scene has %d directional lights: choose the one that is the sun under Rain > Sun (%s).'
+                               %(len(suns),', '.join(suns)),'info')
+            return
+        item.channel(prefix+'modo_sun').set(suns[0])
+        camera=scene.renderCamera
+        if camera is None:return
+        try:
+            from moonray_modo.host import world_matrix
+            size=[float(item.channel(prefix+'modo_size.'+axis).get()) for axis in 'XYZ']
+            placed=entities.rain_place(world_matrix(camera),world_matrix(scene.item(suns[0])),size)
+            if placed:
+                where,turn=placed;locator=modo.LocatorSuperType(item)
+                locator.position.set(where);locator.rotation.set((0.0,turn,0.0))
+        except (TypeError,ValueError,AttributeError,LookupError,RuntimeError):pass
 
     def candidates(category,excluding=()):
         """The names of the scene's MoonRay items of one kind, for a picker."""
@@ -325,6 +366,9 @@ def register():
         if category=='mesh':
             # A mesh light emits from a real mesh, so these are the scene's Modo meshes.
             return sorted({item.name for item in scene.items('mesh',superType=False)})
+        if category=='sun':
+            # The scene's directional lights: Modo's own and MoonRay's (a Modo directional light with its package).
+            return sun_lights(scene)
         if category=='renderoutput':
             # The render's outputs first, as the Outputs window and the AOV list name them.
             try:
@@ -712,6 +756,8 @@ def register():
             elif category and spec['type']=='SceneObject*':
                 # A portal shows an environment or a distant light, not any light.
                 if (name,key)==('PortalLight','light'):category=('EnvLight','DistantLight')
+                # A rain volume's sun: any of the scene's directional lights, MoonRay's or Modo's own.
+                if (name,key)==('RainVolume','modo_sun'):category='sun'
                 # And only a real mesh can be a mesh light's surface, or a bake camera's subject.
                 if key=='geometry':category="mesh"
                 lx.bless(pick_command(name,channel,category),'moonray.entity.pick%d_%d'%(i,j))
@@ -1185,6 +1231,10 @@ def register():
                 # A VDB volume shows a file through the VDB shape that names it: asked for now, the shape is made too.
                 path=ask_vdb()
                 if path:volume_file(item,path)
+            elif name=='RainVolume':
+                # Its curtain is its own; its sun is asked for now, and it stands where its bow shows.
+                try:rain_sun(item,scene)
+                except RuntimeError:pass
             scene.select(item)
 
     lx.bless(Add,'moonray.entity.add')

@@ -32,7 +32,9 @@ CATEGORIES = {
         'VdbGeometry': dso / 'geometry/Vdb/attributes.cc'}),
     'volume': ('Volumes', [rdl2 / 'VolumeShader.cc'], {
         'BaseVolume': dso / 'volume/Base/attributes.cc', 'VdbVolume': dso / 'volume/Vdb/attributes.cc',
-        'CutoutVolume': dso / 'volume/Cutout/attributes.cc'}),
+        'CutoutVolume': dso / 'volume/Cutout/attributes.cc',
+        # The plugin's own (native-port/volumes/ModoRain, MoonRay Source Override "Rainbows in rain").
+        'RainVolume': root / 'native-port/volumes/ModoRain/attributes.cc'}),
 }
 # Display filters: image operations MoonRay does over its render outputs as it renders. Their declarations are JSON.
 DISPLAY_FILTERS = sorted(list((base / 'moonshine/dso/displayfilter').glob('*/*DisplayFilter.json'))
@@ -278,29 +280,29 @@ _plane = dict(_shared)
 _plane['modo_material'] = {'name': 'modo_material', 'type': 'String', 'default': '', 'group': 'Assignment', 'label': 'material tag',
                            'comment': "The material tag of a Modo material to render the sea with, its Ocean node's settings its own; "
                                       'empty for the sea made from the settings here.'}
-_plane['horizon'] = {'name': 'horizon', 'type': 'Float', 'default': 20000.0, 'min': 100.0, 'group': 'Ocean Plane', 'label': 'horizon',
+_plane['horizon'] = {'name': 'horizon', 'type': 'Float', 'default': 20000.0, 'min': 100.0, 'group': 'Ocean', 'label': 'horizon',
                      'comment': 'How far the sea reaches from the camera, in metres. It follows the camera, so it never ends in view.'}
-_plane['detail'] = {'name': 'detail', 'type': 'Float', 'default': 1.0, 'min': 0.05, 'group': 'Ocean Plane', 'label': 'detail near the camera',
+_plane['detail'] = {'name': 'detail', 'type': 'Float', 'default': 1.0, 'min': 0.05, 'group': 'Ocean', 'label': 'detail near the camera',
                     'comment': "How far apart the plane's points are next to the camera, in metres; farther out they spread with "
                                'the distance. The renderers cut it finer still for the waves.'}
-_plane['tile_size'] = {'name': 'tile_size', 'type': 'Float', 'default': 80.0, 'min': 1.0, 'group': 'Ocean Plane', 'label': 'tile size',
+_plane['tile_size'] = {'name': 'tile_size', 'type': 'Float', 'default': 80.0, 'min': 1.0, 'group': 'Ocean', 'label': 'tile size',
                        'comment': 'How wide one tile of the sea is, in metres: the sea is made at 80 m and scaled whole to this, its '
                                   'waves and their heights with it.'}
-_plane['water_color'] = {'name': 'water_color', 'type': 'Rgb', 'default': [0.004, 0.018, 0.026], 'group': 'Ocean Plane',
+_plane['water_color'] = {'name': 'water_color', 'type': 'Rgb', 'default': [0.004, 0.018, 0.026], 'group': 'Ocean',
                          'label': 'water colour', 'comment': "The water's colour, under its foam."}
-_plane['crest_color'] = {'name': 'crest_color', 'type': 'Rgb', 'default': [0.03, 0.15, 0.12], 'group': 'Ocean Plane',
+_plane['crest_color'] = {'name': 'crest_color', 'type': 'Rgb', 'default': [0.03, 0.15, 0.12], 'group': 'Ocean',
                           'label': 'crest colour', 'comment': "The water's colour where the waves stand highest and the light "
                                                               'shines through them (Crest Start); the water colour for none.'}
-_plane['horizon_fade'] = {'name': 'horizon_fade', 'type': 'Float', 'default': 0.0, 'min': 0.0, 'max': 1.0, 'group': 'Ocean Plane',
+_plane['horizon_fade'] = {'name': 'horizon_fade', 'type': 'Float', 'default': 0.0, 'min': 0.0, 'max': 1.0, 'group': 'Ocean',
                            'label': 'horizon fade', 'comment': 'In MoonRay and XPU2, where the far waves begin to fade into a soft sheen: 0 where '
                                                               'a pixel spans more wave than it can show (where they would turn to dark speckle), '
                                                               '1 at the horizon. Higher keeps the waves further out, with some speckle.'}
-_plane['roughness'] = {'name': 'roughness', 'type': 'Float', 'default': 0.1, 'min': 0.0, 'max': 1.0, 'group': 'Ocean Plane',
+_plane['roughness'] = {'name': 'roughness', 'type': 'Float', 'default': 0.1, 'min': 0.0, 'max': 1.0, 'group': 'Ocean',
                         'label': 'roughness', 'comment': "How rough the water's surface is, 0 to 1: 0 mirrors the sky sharply, "
                                                          'more blurs its reflections and widens the sun\'s glitter.'}
-_plane['foam_roughness'] = {'name': 'foam_roughness', 'type': 'Float', 'default': 0.5, 'min': 0.0, 'max': 1.0, 'group': 'Ocean Plane',
+_plane['foam_roughness'] = {'name': 'foam_roughness', 'type': 'Float', 'default': 0.5, 'min': 0.0, 'max': 1.0, 'group': 'Ocean',
                             'label': 'foam roughness', 'comment': "How rough the foam is, 0 to 1, where the surface folds over."}
-_plane['foam_color'] = {'name': 'foam_color', 'type': 'Rgb', 'default': [0.85, 0.88, 0.9], 'group': 'Ocean Plane',
+_plane['foam_color'] = {'name': 'foam_color', 'type': 'Rgb', 'default': [0.85, 0.88, 0.9], 'group': 'Ocean',
                         'label': 'foam colour', 'comment': "The foam's colour, where the surface folds over (Foam Threshold)."}
 # Its waves in the viewport (ocean_viewport): points where the sea's surface stands, around the viewport's eye.
 _plane['viewport_points'] = {'name': 'viewport_points', 'type': 'Bool', 'default': True, 'group': 'Viewport', 'label': 'waves in the viewport',
@@ -328,6 +330,21 @@ for _key, _value in {'wind_speed': 12.0, 'wind_direction': 30.0, 'choppiness': 1
     _plane[_key]['default'] = _value
 catalog['OceanPlaneGeometry'] = {'category': 'geometry', 'category_label': 'Geometry', 'attributes': _plane, 'placed': True,
                                  'source': 'kit', 'override': 'ocean'}
+# The rain volume is the plugin's own too, part of the Source Override "Rainbows in rain" (entities.OVERRIDES).
+if 'RainVolume' in catalog:
+    catalog['RainVolume']['override'] = 'rainbow'
+    # The rain is its own shape (the user, 2026-12-09: the box in the entity, not separate, and thin): a curtain of rain
+    # where the item stands, wide and tall across its X and Y, thin along its Z. A rainbow needs a long way through
+    # rain, so it is large; Density thickens a smaller one.
+    catalog['RainVolume']['attributes']['modo_size'] = {
+        'name': 'modo_size', 'type': 'Vec3f', 'default': [2000.0, 1000.0, 200.0], 'group': 'Rain', 'label': 'curtain size',
+        'comment': 'The size of the curtain of rain, where this item stands: its width (X), height (Y) and depth (Z). '
+                   'A rainbow needs a long way through rain to show: make the curtain deeper, or raise Density, for a stronger bow.'}
+    # And the light that is its sun, chosen when it is made (the user, 2026-12-09).
+    catalog['RainVolume']['attributes']['modo_sun'] = {
+        'name': 'modo_sun', 'type': 'SceneObject*', 'interface': 'LIGHT', 'group': 'Rain', 'label': 'sun',
+        'comment': 'The directional light that is the sun. The rainbow forms around the point opposite it, 42 degrees out: '
+                   'place the curtain on the far side of the scene from the sun to see it.'}
 target = root / 'kit/MoonRayForModo/python/moonray_modo/entity_catalog.json'
 target.write_text(json.dumps(catalog, sort_keys=True, indent=2) + '\n', encoding='utf-8')
 print('Generated', len(catalog), 'entity schemas,', sum(len(v['attributes']) for v in catalog.values()), 'attributes')

@@ -1265,21 +1265,34 @@ class Editor(QtWidgets.QDialog):
         """Keep the selected nodes, or all of the graph, as a preset of its own for any scene."""
         self.commit_inputs();chosen=None if whole else self.selected_nodes()
         if not whole and not chosen:self.error('Select the nodes to save first.');return
-        name,ok=QtWidgets.QInputDialog.getText(self,'Save Preset','Name')
-        name=name.strip()
-        if not ok or not name:return
-        try:
-            if node_presets.file_for(name).exists() and QtWidgets.QMessageBox.question(self,'Save Preset','Replace the preset '+name+'?')!=QtWidgets.QMessageBox.Yes:return
-            node_presets.save(name,node_presets.capture(self.graph,chosen))
+        # Where it goes, chosen in a save dialog that opens in the presets folder (the user, 2026-12-09: "it's not clear
+        # where the .json files get saved"); its name is the file's. Saved there, it is listed in Load Preset; saved
+        # elsewhere, Load Preset's Browse finds it. The dialog asks before replacing a file.
+        start=str(node_presets.folder()/('Selected Nodes.json' if chosen else 'Network.json'))
+        try:node_presets.folder().mkdir(parents=True,exist_ok=True)
+        except OSError:pass
+        path,_=QtWidgets.QFileDialog.getSaveFileName(self,'Save Preset',start,'Graph presets (*.json)')
+        if not path:return
+        if not path.lower().endswith('.json'):path+='.json'
+        import pathlib
+        name=pathlib.Path(path).stem
+        try:node_presets.save(name,node_presets.capture(self.graph,chosen),path)
         except (OSError,ValueError) as exc:self.error(exc);return
-        self.info.setText('Saved preset '+name)
-    def chosen_preset(self,title):
-        """Ask which preset; (name, path), or None."""
+        self.info.setText('Saved preset %s to %s'%(name,path))
+    def chosen_preset(self,title,browsing=True):
+        """Ask which preset; (name, path), or None. browsing: a file anywhere may be chosen too (Load, not Delete)."""
         rows=node_presets.listed()
-        if not rows:self.info.setText('No presets saved yet. Presets > Save Selected Nodes or Save Whole Network.');return None
-        labels=['%s (%s)'%(name,node_presets.LABELS[kind]) for name,kind,_ in rows]
-        label,ok=QtWidgets.QInputDialog.getItem(self,title,'Preset',labels,0,False)
-        return rows[labels.index(label)][::2] if ok else None
+        if not rows and not browsing:self.info.setText('No presets in %s.'%node_presets.folder());return None
+        browse='Browse for a file...'
+        labels=['%s (%s)'%(name,node_presets.LABELS[kind]) for name,kind,_ in rows]+([browse] if browsing else [])
+        label,ok=QtWidgets.QInputDialog.getItem(self,title,'Preset (from %s)'%node_presets.folder(),labels,0,False)
+        if not ok:return None
+        if label!=browse:return rows[labels.index(label)][::2]
+        # A preset kept anywhere else: chosen in an open dialog, starting in the presets folder.
+        path,_=QtWidgets.QFileDialog.getOpenFileName(self,title,str(node_presets.folder()),'Graph presets (*.json)')
+        if not path:return None
+        import pathlib
+        return pathlib.Path(path).stem,pathlib.Path(path)
     def load_preset(self):
         """Add a preset's nodes where the view is, or with a whole network, put it in the graph's place. One undoable step."""
         chosen=self.chosen_preset('Load Preset')
@@ -1308,7 +1321,7 @@ class Editor(QtWidgets.QDialog):
         if replace:self.frame(everything=True)
         self.info.setText('Loaded preset '+name)
     def delete_preset(self):
-        chosen=self.chosen_preset('Delete Preset')
+        chosen=self.chosen_preset('Delete Preset',browsing=False)
         if chosen is None:return
         name,path=chosen
         if QtWidgets.QMessageBox.question(self,'Delete Preset','Delete the preset '+name+'? This cannot be undone.')!=QtWidgets.QMessageBox.Yes:return

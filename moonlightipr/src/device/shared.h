@@ -205,6 +205,7 @@ struct DeviceMaterial {
     float catcher;              // with MATERIAL_SHADOW_CATCHER, its strength, 0 to 1
     unsigned backMaterial;      // with MATERIAL_TWO_SIDED, the material the back of a face takes
     float edge[3];              // a metal's edge colour, its conductor Fresnel's at grazing angles (form 'i'); white by default
+    int priority;               // overlapping dielectrics (form 'k'): 0 none; where two overlap the lower number is there
 };
 
 // A fog: how much light it stops in a unit of distance, how much of what it stops is scattered on rather than
@@ -225,6 +226,8 @@ struct DeviceVolume {
     float rows[12];             // scene to the grid's unit cube, three rows of (x, y, z, offset)
     unsigned long long glow;    // a 3D texture of how much light the fog gives off, times emission; or 0
     float glowRows[12];         // scene to that grid's own unit cube
+    unsigned rainbow;           // rain (Rainbows in rain): its drops' table in LaunchParams::rainbows, plus one; 0 none
+    unsigned rainbowPad;
 };
 
 // A toon material's ramps, each read from 0 to 1 in TOON_STEPS steps. The diffuse ramp is looked up by how far the
@@ -529,8 +532,17 @@ struct LaunchParams {
     DevicePtr volumes;      // DeviceVolume, likewise
     DevicePtr toons;        // DeviceToon, likewise
     DevicePtr iridescences; // DeviceIridescence, indexed by DeviceMaterial::iridescence
+    DevicePtr rainbows;     // rainbow::View, the rain fogs' tables (DeviceVolume::rainbow)
     unsigned volumeCount;
-    unsigned volumePad;
+    unsigned rainbowCount;
+    // Render booleans (booleans/sdf_booleans.h; Renderer::setBooleans): the cutters, their lists and each instance's role
+    // (sdfb::Role, by instance id); 0 without cuts.
+    DevicePtr cutters, cutterList, booleanRoles;
+    // Rounded edges (rounding/round_core.h): the grids, each instance's grid (int, -1 none), the edges, cells and lists.
+    DevicePtr roundGrids, roundInstanceGrid, roundEdges, roundCells, roundList, roundCorners;
+    unsigned roundInstanceCount, roundGridCount;
+    unsigned booleanRoleCount;
+    unsigned dielectrics;       // overlapping dielectrics: some material has a priority (DeviceMaterial::priority)
 
     // Latitude-longitude environment with a piecewise-constant sampling distribution.
     DevicePtr envPixels;        // float[4], envWidth * envHeight; what lights the scene

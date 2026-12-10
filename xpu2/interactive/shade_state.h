@@ -268,14 +268,15 @@ X2_HD inline V3 adaptNormal(const State& st, V3 Ns) {
 X2_HD inline V3 adaptToonNormal(const State& st, V3 Ns) { return st.useAdaptNormal ? adaptNormal(st, Ns) : Ns; }
 X2_HD inline float minRoughness(const State& st) { return fminf(st.minRoughness[0], st.minRoughness[1]); }
 
-// Ior.isph ShaderIor (ISPC: the medium outside is always 1).
+// Ior.h ShaderIor: the medium outside is the State's (1, air, but where the path is inside an overlapping dielectric of
+// higher priority: dielectric_core.h), as MoonRay's scalar mode has it; the vector mode's is always 1.
 struct ShaderIor {
     float incident, transmitted, ratio;
 };
 X2_HD inline ShaderIor shaderIor(const State& st, float materialIor, bool thin) {
     ShaderIor r;
-    r.incident = (st.entering || thin) ? 1.0f : materialIor;
-    r.transmitted = (st.entering || thin) ? materialIor : 1.0f;
+    r.incident = (st.entering || thin) ? st.mediumIor : materialIor;
+    r.transmitted = (st.entering || thin) ? materialIor : st.mediumIor;
     r.ratio = r.incident / r.transmitted;
     return r;
 }

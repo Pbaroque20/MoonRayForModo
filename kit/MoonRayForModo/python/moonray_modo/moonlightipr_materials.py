@@ -49,6 +49,8 @@ FOLDED = {'diffCol': None, 'diffAmt': (-math.inf, math.inf), 'rough': (0, 1), 'm
 LAYER_GROUP_BEGIN, LAYER_GROUP_END, LAYER_MASK_BASE, MASK_REGISTERS, GROUP_DEPTH = 32, 33, 40, 4, 4
 LAYER_MASKED, LAYER_MASK_SHIFT = 1 << 11, 12
 MATERIAL_THIN, MATERIAL_COAT_DIMS, MATERIAL_BECKMANN, MATERIAL_CONDUCTOR, MATERIAL_HAIR, MATERIAL_VOLUME = 1, 2, 16, 32, 64, 128
+# A fog's switch (form 'j'): rain's drops follow its record (Rainbows in rain).
+FOG_RAIN = 4
 MATERIAL_NO_CAUSTICS = 1024
 MATERIAL_RANDOM_WALK = 2048
 # MoonRay's toon material: its diffuse light banded by a ramp, its highlight by another.
@@ -76,6 +78,8 @@ MATERIAL_EDGE_COLOR = 1 << 22
 MATERIAL_WORLD_NORMAL = 1 << 23
 # The clear coat reflects about its own normal map (the normalCoat channel), not a share of the surface's (form 'i').
 MATERIAL_COAT_NORMAL = 1 << 24
+# Overlapping dielectrics (dielectrics.py, form 'k'): the material's priority, a whole number, follows the record.
+MATERIAL_PRIORITY = 1 << 25
 TOON_STEPS = 256
 
 
@@ -2692,6 +2696,10 @@ class Compiler:
         # Its clear coat's own normal map (form 'i').
         if any(isinstance(layer, dict) and layer.get('effect') == 'normalCoat' for layer in layers):
             flags |= MATERIAL_COAT_NORMAL
+        # Overlapping dielectrics (dielectrics.py): its priority, while Render Settings has them on (moonlightipr_scene).
+        priority = int(material.get('dielectric_priority') or 0) if not source.get('_hair') and not fog else 0
+        if priority > 0:
+            flags |= MATERIAL_PRIORITY
         record = struct.pack('<46f4I', *values, flags | (MATERIAL_HAIR if source.get('_hair') else 0) | (MATERIAL_VOLUME if fog else 0), start, len(self.layers) - start,
                              UV_SLOTS if tangent_slot is None else tangent_slot)
         if toon:
@@ -2728,8 +2736,15 @@ class Compiler:
             if len(glow) != 12 or not all(math.isfinite(v) for v in glow):
                 raise ValueError('Material %s has an invalid volume transform' % name)
             # And how it is lit (form 'd', moonlightipr_volumes.switches): without shadows, without the environment.
+            rain = fog.get('rain') if not fog.get('grid') else None
             record += struct.pack('<10fi12fi12fI', *numbers, self.grid(fog['grid']) if fog.get('grid') else -1, *rows,
-                                  self.grid(fog['glow']) if fog.get('glow') and fog.get('grid') else -1, *glow, int(fog.get('switches', 0)) & 3)
+                                  self.grid(fog['glow']) if fog.get('glow') and fog.get('grid') else -1, *glow,
+                                  (int(fog.get('switches', 0)) & 3) | (FOG_RAIN if rain else 0))
+            if rain:
+                # Rain's drops (form 'j', Rainbows in rain): its rate, drop radius and spread, and the table they are
+                # mixed from (rainbow/rainbow_phase.h, in MoonLightIPR's renderer).
+                table = str(rain['table']).encode('utf-8')
+                record += struct.pack('<3fI', float(rain['rate']), float(rain['radius']), float(rain['spread']), len(table)) + table
         if shimmer:
             # The lobe it tints (0 the specular, 1 the coat), its strength, exponent, thickness and its strength at 0 and
             # 90 degrees, then its colours from index 0 to 1.
@@ -2759,4 +2774,6 @@ class Compiler:
             record += struct.pack('<I', int(back))
         if edge is not None:
             record += struct.pack('<3f', *[min(1.0, max(0.0, float(v))) for v in edge])
+        if priority > 0:
+            record += struct.pack('<I', min(priority, 1000))
         return record

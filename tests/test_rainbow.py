@@ -1,0 +1,165 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""Rainbows in rain (MoonRay Source Override, MOONRAY_MODO_RAINBOW): a RainVolume's drops scatter by Mie theory, per
+colour (rainbow/rainbow_phase.h), in MoonRay (tools/port_rainbow.py, native-port/volumes/ModoRain), XPU2 and
+MoonLightIPR. The user, 2026-12-09: "an entity that generates a physically accurate rainbow, using the directional light
+as the sun ... as a source override", a rain volume, "to make sense in a real environment, like physical daylight"."""
+import math
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+
+for name in ('modo', 'lx', 'lxifc', 'lxu'):
+    sys.modules.setdefault(name, types.ModuleType(name))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
+from moonray_modo import entities, moonlightipr_materials, native  # noqa: E402
+
+TABLE = ROOT / 'kit/MoonRayForModo/assets/rainbow_phase.bin'
+COMPILER = ROOT / 'toolchain/msys64/ucrt64/bin/g++.exe'
+
+
+class Optics(unittest.TestCase):
+    def test_the_kit_ships_the_table(self):
+        data = TABLE.read_bytes()
+        self.assertEqual(data[:8], b'RAINBOW1')
+        radii, angles = struct.unpack_from('<II', data, 8)
+        self.assertEqual((radii, len(data)), (16, 16 + 4 * angles + 4 * radii + 12 * radii + 12 * radii * angles))
+        self.assertEqual(data, (ROOT / 'rainbow/rainbow_phase.bin').read_bytes())
+
+    @unittest.skipUnless(COMPILER.is_file(), 'Native compiler required')
+    def test_the_bows_are_where_rain_puts_them_and_draws_are_unbiased(self):
+        env = dict(os.environ, PATH=str(COMPILER.parent) + os.pathsep + os.environ.get('PATH', ''))
+        with tempfile.TemporaryDirectory() as folder:
+            exe = Path(folder) / 'check.exe'
+            built = subprocess.run([str(COMPILER), '-O2', '-std=c++17', str(ROOT / 'rainbow/rainbow_check.cpp'), '-o', str(exe)],
+                                   env=env, capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(exe), str(TABLE), '0.5', '0.3'], env=env, capture_output=True, text=True, timeout=300)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        got = {line.split()[0]: [float(v) for v in line.split()[1:]] for line in ran.stdout.splitlines()}
+        # Each channel a density, and a drawn direction's weight eval / pdf averaging 1: unbiased.
+        for v in got['mean_weight']:
+            self.assertAlmostEqual(v, 1.0, delta=0.005)
+        self.assertAlmostEqual(got['band_share'][0], got['band_share'][1], delta=0.0005)
+        # The primary bow: red outside, blue inside, about 41 to 42 degrees from the point opposite the sun; the
+        # secondary at 51 to 53 with its colours the other way; Alexander's dark band darker than inside the bow.
+        r, g, b = got['primary']
+        self.assertTrue(41.5 < r < 42.3 and 40.6 < b < 41.2 and r > g > b, got['primary'])
+        r2, g2, b2 = got['secondary']
+        self.assertTrue(50.5 < r2 < 52.0 and r2 < g2 < b2 < 53.5, got['secondary'])
+        inside, band, bow = got['inside_bow_band_bow']
+        self.assertTrue(band < inside / 5 and bow > inside * 4, got['inside_bow_band_bow'])
+        # About half of what big drops scatter is their forward diffraction peak (the extinction paradox).
+        for v in got['keep']:
+            self.assertTrue(0.48 < v < 0.55, got['keep'])
+
+    def test_rain_rate_gives_the_extinction_rain_has(self):
+        # Marshall-Palmer: 5 mm/h, about 1e-3 per metre (a visibility of about 4 km); 25 mm/h about 2.8e-3.
+        for rate, expected in ((5.0, 1.01e-3), (25.0, 2.77e-3)):
+            fog = entities.rain_fog({'class': 'RainVolume', 'identity': 'r', 'name': 'Rain', 'parameters': {'rain_rate': rate}})
+            self.assertAlmostEqual(fog['extinction'][0] / expected, 1.0, delta=0.01)
+            self.assertEqual(fog['albedo'], [1.0, 1.0, 1.0])
+
+
+class Kit(unittest.TestCase):
+    def scene(self):
+        return {'entities': [{'identity': 'r1', 'name': 'Rain', 'class': 'RainVolume', 'parameters': {'rain_rate': 5.0}},
+                             {'identity': 'b1', 'name': 'RainBox', 'class': 'BoxGeometry', 'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+                              'parameters': {'modo_volume': 'Rain', 'size': [3000, 1800, 2000]}}]}
+
+    def test_moonray_reads_its_table_from_the_kit(self):
+        lines = []
+        entities.emit_geometry(self.scene(), {}, lines)
+        text = '\n'.join(lines)
+        self.assertIn('RainVolume("/modo/entity/r1") {', text)
+        self.assertIn('["rainbow_table"] = "%s"' % TABLE.resolve().as_posix(), text)
+        self.assertIn('RainVolume("/modo/entity/r1")})', text)
+
+    def test_the_rain_brings_its_own_thin_curtain(self):
+        # The user, 2026-12-09: the box in the entity, not separate, and thin.
+        size = entities.catalog()['RainVolume']['attributes']['modo_size']['default']
+        self.assertLess(size[2], min(size[0], size[1]) / 4)
+        alone = {'entities': [{'identity': 'r1', 'name': 'Rain', 'class': 'RainVolume', 'matrix': entities.IDENTITY,
+                               'parameters': {'rain_rate': 5.0, 'modo_size': [100.0, 50.0, 10.0]}}]}
+        lines = []
+        entities.emit_geometry(alone, {}, lines)
+        text = '\n'.join(lines)
+        self.assertIn('RdlMeshGeometry("/modo/entity/r1/curtain") {', text)
+        self.assertIn('Vec3(-50.0, -25.0, -5.0)', text)
+        self.assertIn('RainVolume("/modo/entity/r1")})', text)
+        vertices, _ = entities.rain_curtain(alone['entities'][0])
+        self.assertEqual(max(v[2] for v in vertices), 5.0)
+        # A scene from before, whose rain fills a separate box, keeps its box alone.
+        self.assertEqual(entities.rain_curtains(entities.checked(self.scene())), [])
+        self.assertEqual(entities.proxy('RainVolume', lambda key: {'modo_size.X': 4.0, 'modo_size.Y': 2.0, 'modo_size.Z': 1.0}[key]),
+                         [('boxes', [((-2.0, -1.0, -0.5), (2.0, 1.0, 0.5))])])
+
+    def test_the_rain_names_its_sun(self):
+        rain = {'identity': 'r1', 'name': 'Rain', 'class': 'RainVolume', 'parameters': {}}
+        sun = {'name': 'Sun', 'kind': 'DistantLight'}
+        self.assertIn('has no sun', entities.rain_sun(rain, [sun])[1])
+        rain['parameters']['modo_sun'] = 'Sun'
+        self.assertEqual(entities.rain_sun(rain, [sun]), (sun, None))
+        self.assertIn('not a directional light', entities.rain_sun(rain, [{'name': 'Sun', 'kind': 'SphereLight'}])[1])
+        self.assertIn('not in the scene', entities.rain_sun(rain, [])[1])
+        self.assertEqual(entities.catalog()['RainVolume']['attributes']['modo_sun']['interface'], 'LIGHT')
+
+    def test_a_new_curtain_stands_across_from_the_sun(self):
+        # A sun low behind a camera at the origin looking down -Z: its light goes along -Z, so the curtain is ahead.
+        camera = list(entities.IDENTITY)
+        sun = [1, 0, 0, 0, 0, math.cos(math.radians(30)), -math.sin(math.radians(30)), 0,
+               0, math.sin(math.radians(30)), math.cos(math.radians(30)), 0, 0, 10, 0, 1]
+        (x, y, z), turn = entities.rain_place(camera, sun, [2000.0, 1000.0, 200.0], distance=1500.0)
+        self.assertAlmostEqual(x, 0.0)
+        self.assertAlmostEqual(z, -1500.0)
+        self.assertEqual(y, 500.0)  # resting on the ground
+        # Its Z (thin side) toward the camera: (sin, 0, cos) of the turn is +Z.
+        self.assertAlmostEqual(math.sin(turn), 0.0, places=6)
+        self.assertAlmostEqual(math.cos(turn), 1.0, places=6)
+        self.assertIsNone(entities.rain_place(camera, [1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1], [1, 1, 1]))
+
+    def test_the_item_is_part_of_its_override(self):
+        self.assertEqual(entities.catalog()['RainVolume']['override'], 'rainbow')
+        self.assertIn('fallback_anisotropy', entities.UNSHOWN)
+        self.assertIn('rain_rate', entities.catalog()['RainVolume']['attributes'])
+
+    def test_moonlightipr_is_given_the_rain(self):
+        fog = entities.even_fog(entities.checked(self.scene()), 'Rain')
+        self.assertEqual(fog['anisotropy'], 0.0)
+        self.assertEqual((fog['rain']['rate'], fog['rain']['table']), (5.0, TABLE.resolve().as_posix()))
+        self.assertEqual(moonlightipr_materials.FOG_RAIN, 4)
+        loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
+        self.assertIn('if (mark != 0x6b534c4d)', loader)
+        self.assertIn('material.volumeRainbowTable = in.text(in.value<uint32_t>());', loader)
+
+    def test_the_switch_reaches_all_three_engines(self):
+        text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/native.py').read_text(encoding='utf-8')
+        self.assertIn("env['MOONRAY_MODO_RAINBOW'] = '1' if rainbow() else '0'", text)
+        self.assertIn('tilt_shift(), rainbow(), booleans(), dielectrics(), round_edges(), dso_search()', text)
+        self.assertIn('return !value || value[0] != \'0\';', (ROOT / 'native-port/modo_rainbow.cc').read_text(encoding='utf-8'))
+        self.assertIn('modoSourceOverride("MOONRAY_MODO_RAINBOW")', (ROOT / 'xpu2/interactive/cpu_scene.h').read_text(encoding='utf-8'))
+        self.assertIn("cmd moonray.pref.rainbow ?", (ROOT / 'kit/MoonRayForModo/preferences.cfg').read_text(encoding='utf-8'))
+
+
+class Engines(unittest.TestCase):
+    def test_moonray_phase_is_per_channel_and_weighed(self):
+        port = (ROOT / 'tools/port_rainbow.py').read_text(encoding='utf-8')
+        self.assertIn('scene_rdl2::math::Color eval(const scene_rdl2::math::Vec3f& wo, const scene_rdl2::math::Vec3f& wi) const {', port)
+        self.assertIn("text = edit(text, 'VolumePhase(vp.mG)', 'VolumePhase(vp.mG, vp.mModoRainbow, vp.mModoRainbowShare)', count=5, what=what)", port)
+
+    def test_xpu2_and_moonlightipr_share_the_header(self):
+        self.assertIn('#include "../../rainbow/rainbow_phase.h"', (ROOT / 'xpu2/interactive/volume_core.h').read_text(encoding='utf-8'))
+        self.assertIn("'../../rainbow/rainbow_phase.h'", (ROOT / 'xpu2/interactive/build_async.py').read_text(encoding='utf-8'))
+        kernel = (ROOT / 'moonlightipr/src/device/kernel.cu').read_text(encoding='utf-8')
+        self.assertIn('#include "../../../rainbow/rainbow_phase.h"', kernel)
+        self.assertIn('radiance += fogLight(here, -way, FogPhase{even, rain}', kernel)
+
+
+if __name__ == '__main__':
+    unittest.main()

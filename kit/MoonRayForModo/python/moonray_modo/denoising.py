@@ -37,6 +37,10 @@ def settings(value):
     if result['engine']=='off':result['smart']='off'
     # One or the other: a scene saved with both has Smart Render.
     if result['smart']!='off' and result['safe'] is True:result['safe']=False
+    # A denoiser chosen is used wherever there is a picture to denoise, the preview of every engine included (the user,
+    # 2026-12-09: Denoise Preview removed, "upon selection it is expected to be used in all engines"). A scene saved with
+    # it off denoises its preview too.
+    result['preview']=True
     if result['engine'] not in ENGINES or type(result['preview']) is not bool or type(result['final']) is not bool or type(result['safe']) is not bool:
         raise ValueError('Invalid denoising settings')
     return result

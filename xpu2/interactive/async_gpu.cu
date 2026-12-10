@@ -23,6 +23,30 @@ extern "C" __global__ void __closesthit__triangle() {
     optixSetPayload_0(optixGetInstanceId());
     optixSetPayload_1(optixGetPrimitiveIndex());
 }
+// Render booleans (booleans/sdf_booleans.h): a hit a cutter takes away is no hit, the traversal going on past it, as
+// the CPU lane's Embree filter (async_cpu.h booleanFilter) has it. Run only for rays that force any-hit (scenes with
+// cuts); the point is the ray's at the candidate's distance, as there. Every candidate is judged in place, so two cut
+// faces at one place (one cutter's face for each of two meshes) are each kept or not by their own role.
+extern "C" __global__ void __anyhit__boolean() {
+    const U32 geom = optixGetInstanceId();
+    // Rounded edges (round_xpu2.h): a hit in the corner a convex fillet cuts away is not there either, for every ray.
+    if (params.rounds.grids) {
+        const float3 from = optixGetWorldRayOrigin(), way = optixGetWorldRayDirection();
+        const float o[3] = {from.x, from.y, from.z}, d[3] = {way.x, way.y, way.z};
+        float tv, n[3];
+        if (roundedge::fillet(params.rounds, geom, o, d, optixGetRayTmax(), tv, n) == rnde::VirtualPass) {
+            optixIgnoreIntersection();
+            return;
+        }
+    }
+    if (!params.booleanRoles || geom >= params.booleanRoleCount) return;
+    const sdfb::Role& role = params.booleanRoles[geom];
+    if (!role.count && role.cap < 0) return;
+    const float3 o = optixGetWorldRayOrigin(), d = optixGetWorldRayDirection();
+    const float t = optixGetRayTmax();
+    const float p[3] = {o.x + t * d.x, o.y + t * d.y, o.z + t * d.z};
+    if (!sdfb::kept(role, params.cutters, params.cutterList, p)) optixIgnoreIntersection();
+}
 // The volume bounds' traversal (GpuBackend::volumeCrossings): every candidate kept, the traversal let go on.
 extern "C" __global__ void __anyhit__volumeCrossing() {
     auto* kept = reinterpret_cast<VolumeCandidates*>(U64(optixGetPayload_0()) | U64(optixGetPayload_1()) << 32);

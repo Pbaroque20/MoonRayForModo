@@ -280,7 +280,7 @@ class SpriteLighting(unittest.TestCase):
 
     def test_moonlightipr_reads_fog_switches_and_albedo_past_one(self):
         loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
-        self.assertIn('material.volumeSwitches = in.value<uint32_t>();', loader)
+        self.assertIn('material.volumeSwitches = switches & 3u;', loader)  # its other bits: rain (form 'j')
         renderer = (ROOT / 'moonlightipr/src/renderer.cpp').read_text(encoding='utf-8')
         self.assertIn('fog.albedo[c] = std::max(materials[i].volumeAlbedo[c], 0.0f);', renderer)
         self.assertIn('fog.switches = materials[i].volumeSwitches;', renderer)

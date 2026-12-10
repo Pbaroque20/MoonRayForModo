@@ -280,7 +280,7 @@ class Catalog(unittest.TestCase):
     def test_a_kit_class_behind_its_override(self):
         entry = entities.catalog()[backplate.CLASS]
         self.assertEqual((entry['source'], entry['override']), ('kit', 'backplate'))
-        self.assertEqual(entities.display(backplate.CLASS), 'Backplate')
+        self.assertEqual(entities.display(backplate.CLASS), 'dwBackplate')
         self.assertEqual(entry['attributes']['projection']['enum'], dict(zip(backplate.PROJECTIONS, range(6))))
         self.assertEqual(list(entry['attributes']['other_environments']['enum']), list(backplate.OTHERS))
         with mock.patch('moonray_modo.native.backplate', return_value=False):

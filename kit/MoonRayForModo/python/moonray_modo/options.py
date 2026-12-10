@@ -73,15 +73,18 @@ RENDER = {
     'dicing_frame': (-1.0, -1000000.0, 1000000.0, 'Dicing frame (-1 = the first frame)'),
     'enable_subsurface_scattering': (1, 0, 1, 'Subsurface scattering'),
     'enable_shadowing': (1, 0, 1, 'Shadows'),
+    # Overlapping glass and liquids by each object's Dielectric Priority (its MoonRay tab, OBJECT dielectric_priority).
+    'overlapping_dielectrics': (1, 0, 1, 'Overlapping dielectrics'),
     'lights_visible_in_camera': (0, 0, 1, 'Lights seen by the camera'),
     'enable_max_geometry_resolution': (0, 0, 1, 'Limit geometry resolution'),
     'max_geometry_resolution': (1024, 1, 2147483647, 'Geometry resolution limit'),
 }
 # Settings MoonRay holds as on or off; they are kept here as 0 or 1.
 BOOLS = ('enable_presence_shadows', 'cryptomatte_multi_presence', 'disable_optimized_hair_sampling', 'lock_frame_noise', 'important_first', 'enable_displacement', 'enable_subsurface_scattering',
-         'enable_shadowing', 'lights_visible_in_camera', 'enable_max_geometry_resolution')
+         'enable_shadowing', 'lights_visible_in_camera', 'enable_max_geometry_resolution', 'overlapping_dielectrics')
 # Settings that are the kit's own, and are not written into a MoonRay scene by their names.
-OWN = ('batch_tile_order', 'bucket_size', 'important_first', 'displacement_adaptive_error', 'displacement_tessellation', 'dicing_frame')
+OWN = ('batch_tile_order', 'bucket_size', 'important_first', 'displacement_adaptive_error', 'displacement_tessellation', 'dicing_frame',
+       'overlapping_dielectrics')
 ENUMS['volume_overlap_mode'] = [('Add them up', 0), ('The densest', 1), ('One at random', 2)]
 # The first three are MoonRay's own, from its source. The other three are this plugin's additions to MoonRay: filters that
 # never go negative, which is what MoonRay's filter importance sampling needs (it places samples by the filter's shape).
@@ -125,6 +128,15 @@ OBJECT = {
     # A shadow catcher (backplate.catchers): with a Backplate, it wears the photo; without, its shadows alone, in alpha.
     'shadow_catcher': (False, 'Make as shadow catcher'),
     'shadow_strength': (1.0, 'Shadow strength (0 to 1)'),
+    # Overlapping glass and liquids (dielectrics.py): where two transmissive objects overlap, the one with the higher
+    # priority (the lower number, 1 the highest) is what is there; 0 is none, as MoonRay's material priority.
+    'dielectric_priority': (0, 'Dielectric priority (0: none; 1 is the highest)'),
+    # Rounded edges for the whole object (round_edges.py; the user, 2026-12-09: "the rounded edges option should be in the
+    # moonray object tab"): how far from a sharp edge it rounds (0: as its materials say), past what angle faces meeting
+    # round, and whether edges between two materials stay sharp. Over its materials' own (Modo's Rounded Edge Width...).
+    'round_width': (0.0, 'Rounded edge width (0: as the materials say)'),
+    'round_angle': (40.0, 'Rounded edge angle (degrees)'),
+    'round_same_surface': (False, 'Round same surface only'),
 }
 # The largest Cryptomatte ID that can be typed: Modo's whole numbers stop at 2147483647.
 CRYPTO_ID_MAX = 2147483647
@@ -208,7 +220,7 @@ def object_values(values):
 
 def _object_values(values):
     result = {key: values.get(key, default) for key, (default, _) in OBJECT.items()}
-    for key in ('override', 'subdivision', 'smooth', 'normal_override', 'angular_tessellation', 'share_instances', 'dynamic_tessellation', 'curves', 'curve_uv', 'curve_round', 'hair', 'hair_guides'):
+    for key in ('override', 'subdivision', 'smooth', 'normal_override', 'angular_tessellation', 'share_instances', 'dynamic_tessellation', 'curves', 'curve_uv', 'curve_round', 'hair', 'hair_guides', 'round_same_surface'):
         if type(result[key]) is not bool:
             raise ValueError('Invalid object setting: ' + key)
     if type(result['level']) is not int or not 1 <= result['level'] <= 5:
@@ -218,11 +230,11 @@ def _object_values(values):
             raise ValueError('Invalid object setting: ' + key)
     result['crypto_name'] = result['crypto_name'].strip()
     # Numbers past their limits are brought back to them rather than refused.
-    for key, low, high in (('curve_basis', 0, 2), ('hair_mode', 0, 1), ('hair_count', 1, 2000), ('hair_seed', 0, 1000000), ('crypto_id', 0, CRYPTO_ID_MAX)):
+    for key, low, high in (('dielectric_priority', 0, 1000), ('curve_basis', 0, 2), ('hair_mode', 0, 1), ('hair_count', 1, 2000), ('hair_seed', 0, 1000000), ('crypto_id', 0, CRYPTO_ID_MAX)):
         if type(result[key]) is not int:
             raise ValueError('Invalid object setting: ' + key)
         result[key] = min(high, max(low, result[key]))
-    for key, low, high in (('hair_width', 0.0, 100000.0), ('hair_clump', 0.0, 1.0), ('hair_length', 0.0, .95)):
+    for key, low, high in (('hair_width', 0.0, 100000.0), ('hair_clump', 0.0, 1.0), ('hair_length', 0.0, .95), ('round_width', 0.0, 1e6), ('round_angle', 0.0, 180.0)):
         if type(result[key]) not in (float, int) or not math.isfinite(result[key]):
             raise ValueError('Invalid object setting: ' + key)
         result[key] = min(high, max(low, float(result[key])))

@@ -1728,9 +1728,9 @@ class Panel(Tools, QtWidgets.QWidget):
         shown=self.buffer.currentData()
         # An AOV MoonLightIPR gathers stays chosen.
         if shown in MOONLIGHTIPR_AOVS:return
-        # The beauty is what is shown. The denoised picture is for whoever is looking to choose, and stays chosen
-        # for as long as there is one.
-        wanted='denoised_beauty' if denoises and shown=='denoised_beauty' and self._buffer_picked=='denoised_beauty' else 'beauty'
+        # With a denoiser chosen the denoised picture is what is shown, as in the other engines (the user, 2026-12-09:
+        # a denoiser chosen is used in all engines), unless the beauty is chosen by hand; with none, the beauty.
+        wanted='denoised_beauty' if denoises and self._buffer_picked in (None,'denoised_beauty') else 'beauty'
         if shown!=wanted:self.buffer.setCurrentIndex(self.buffer.findData(wanted))
 
     def _denoiser_on(self):
@@ -2429,12 +2429,8 @@ class Panel(Tools, QtWidgets.QWidget):
         if self._following or self._low():return 'off'
         # The Denoiser set to Off in Render Settings is off everywhere: not the preview, not Smart Render, not the
         # denoised beauty chosen in the list.
-        if denoising['engine']=='off':return 'off'
-        if denoising['preview']:return denoising['engine']
-        # Smart Render stops a render for the denoiser to finish.
-        if denoising.get('smart','off')!='off' and self._engine()!='moonlightipr':return denoising['engine']
-        # Denoise Preview off, and the denoised beauty chosen in the list all the same: it is denoised.
-        return denoising['engine'] if self.buffer.currentData()=='denoised_beauty' and self._engine()!='moonlightipr' else 'off'
+        # A denoiser chosen is used in every engine's preview (Denoise Preview removed, 2026-12-09).
+        return denoising['engine']
 
     def _denoising_changed(self,*args):
         if self.disposed:return

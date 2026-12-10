@@ -77,6 +77,14 @@ def environment(directory):
     env['MOONRAY_MODO_THIN_GLASS_SHADOWS'] = '1' if thin_glass_shadows() else '0'
     # A tilt-shift camera's lens tilted, its plane of focus leaning (tilt_shift).
     env['MOONRAY_MODO_TILT_SHIFT'] = '1' if tilt_shift() else '0'
+    # Rain volumes scattering by water drops' optics, which makes rainbows (rainbow).
+    env['MOONRAY_MODO_RAINBOW'] = '1' if rainbow() else '0'
+    # Render Boolean items cut the surfaces they overlap, by signed distance fields (booleans).
+    env['MOONRAY_MODO_BOOLEANS'] = '1' if booleans() else '0'
+    # Overlapping glass and liquids by each object's Dielectric Priority in XPU2 and MoonLightIPR (dielectrics).
+    env['MOONRAY_MODO_DIELECTRICS'] = '1' if dielectrics() else '0'
+    # Modo's rounded edges, from the sharp edges the scene carries for each rounding mesh (round_edges).
+    env['MOONRAY_MODO_ROUND_EDGES'] = '1' if round_edges() else '0'
     # A displaced polygon mesh's hard edges shaded sharp, as in Modo (displaced_hard_edges).
     env['MOONRAY_MODO_DISPLACED_HARD_EDGES'] = '1' if displaced_hard_edges() else '0'
     # A light seen by the camera alone is seen: Camera Background Color and Image (camera_only_lights).
@@ -416,6 +424,39 @@ def tilt_shift():
     return _switch('tilt_shift', 'MOONRAY_MODO_TILT_SHIFT')
 
 
+def rainbow():
+    """Whether MoonRay has rain volumes that make rainbows (tools/port_rainbow.py, native-port/volumes/ModoRain): a
+    RainVolume's drops scatter the light by Mie theory, per colour channel (rainbow/rainbow_phase.h), so that the sun
+    behind the camera shows the bow at 42 degrees, the second at 51 and the dark band between. Off is MoonRay as its
+    source has it: every volume scatters by one Henyey-Greenstein lobe, the same for each colour, and a rain volume is a
+    grey haze. XPU2 and MoonLightIPR follow it."""
+    return _switch('rainbow', 'MOONRAY_MODO_RAINBOW')
+
+
+def booleans():
+    """Whether MoonRay renders Modo's Render Boolean items (tools/port_booleans.py, render_booleans.py): each cuts away
+    the surfaces it overlaps as the scene renders, measured by a signed distance field (a primitive's exact one, or a
+    mesh's baked on a grid), and the cut shows its inside (the cutter's surface, turned inward, where it is within the mesh
+    cut). Off is MoonRay as its source has it, which has no such thing: a Render Boolean cuts nothing."""
+    return _switch('booleans', 'MOONRAY_MODO_BOOLEANS')
+
+
+def dielectrics():
+    """Whether XPU2 and MoonLightIPR render overlapping glass and liquids by each object's Dielectric Priority (kit
+    dielectrics.py, xpu2/interactive/dielectric_core.h, MoonLightIPR's mediaStep): MoonRay's material priority, which
+    MoonRay's own source draws in its scalar mode alone. Off is their source as it has it: priorities are left out, and
+    the overlaps render as they are modelled; MoonRay keeps its own, in scalar mode."""
+    return _switch('dielectrics', 'MOONRAY_MODO_DIELECTRICS')
+
+
+def round_edges():
+    """Whether Modo's rounded edges render (its materials' Rounded Edge Width, Angle and Round Same Surface Only;
+    round_edges.py, rounding/round_core.h, tools/port_round_edges.py): near a sharp edge the shading turns as across a
+    circular fillet between its faces. Off is MoonRay as its source has it: every edge as sharp as the mesh. MoonRay, XPU2
+    and MoonLightIPR."""
+    return _switch('round_edges', 'MOONRAY_MODO_ROUND_EDGES')
+
+
 def displaced_hard_edges():
     """Whether a displaced polygon mesh keeps its hard edges sharp, as Modo shades them (tools/port_displaced_hard_edges.py).
     MoonRay drops a displaced mesh's own normals and shades it smooth all over from the displaced shape, so a box's
@@ -597,7 +638,7 @@ def engine_name(mode):
 
 def source_switches():
     """The MoonRay Source Overrides MoonRay reads as it starts: a session started with others is started again."""
-    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve()) + tuple(
+    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), rainbow(), booleans(), dielectrics(), round_edges(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve()) + tuple(
         globals()[key]() for key in ('usd_specular', 'opaque_alpha', 'transmission_roughness', 'auto_xpu')) + (xpu2(), xpu2_chain(), __import__('moonray_modo.devices', fromlist=['state']).state(),
         # XPU2 started again with another Rhea radiance cache (Preferences), which it reads as it starts.
         xpu2_rhea_cache(),

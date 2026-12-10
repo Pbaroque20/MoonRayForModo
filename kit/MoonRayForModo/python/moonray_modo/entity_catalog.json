@@ -3879,7 +3879,7 @@
           0.15,
           0.12
         ],
-        "group": "Ocean Plane",
+        "group": "Ocean",
         "label": "crest colour",
         "name": "crest_color",
         "type": "Rgb"
@@ -3901,7 +3901,7 @@
       "detail": {
         "comment": "How far apart the plane's points are next to the camera, in metres; farther out they spread with the distance. The renderers cut it finer still for the waves.",
         "default": 1.0,
-        "group": "Ocean Plane",
+        "group": "Ocean",
         "label": "detail near the camera",
         "min": 0.05,
         "name": "detail",
@@ -3919,7 +3919,7 @@
           0.88,
           0.9
         ],
-        "group": "Ocean Plane",
+        "group": "Ocean",
         "label": "foam colour",
         "name": "foam_color",
         "type": "Rgb"
@@ -3927,7 +3927,7 @@
       "foam_roughness": {
         "comment": "How rough the foam is, 0 to 1, where the surface folds over.",
         "default": 0.5,
-        "group": "Ocean Plane",
+        "group": "Ocean",
         "label": "foam roughness",
         "max": 1.0,
         "min": 0.0,
@@ -3944,7 +3944,7 @@
       "horizon": {
         "comment": "How far the sea reaches from the camera, in metres. It follows the camera, so it never ends in view.",
         "default": 20000.0,
-        "group": "Ocean Plane",
+        "group": "Ocean",
         "label": "horizon",
         "min": 100.0,
         "name": "horizon",
@@ -3953,7 +3953,7 @@
       "horizon_fade": {
         "comment": "In MoonRay and XPU2, where the far waves begin to fade into a soft sheen: 0 where a pixel spans more wave than it can show (where they would turn to dark speckle), 1 at the horizon. Higher keeps the waves further out, with some speckle.",
         "default": 0.0,
-        "group": "Ocean Plane",
+        "group": "Ocean",
         "label": "horizon fade",
         "max": 1.0,
         "min": 0.0,
@@ -4021,7 +4021,7 @@
       "roughness": {
         "comment": "How rough the water's surface is, 0 to 1: 0 mirrors the sky sharply, more blurs its reflections and widens the sun's glitter.",
         "default": 0.1,
-        "group": "Ocean Plane",
+        "group": "Ocean",
         "label": "roughness",
         "max": 1.0,
         "min": 0.0,
@@ -4105,7 +4105,7 @@
       "tile_size": {
         "comment": "How wide one tile of the sea is, in metres: the sea is made at 80 m and scaled whole to this, its waves and their heights with it.",
         "default": 80.0,
-        "group": "Ocean Plane",
+        "group": "Ocean",
         "label": "tile size",
         "min": 1.0,
         "name": "tile_size",
@@ -4244,7 +4244,7 @@
           0.018,
           0.026
         ],
-        "group": "Ocean Plane",
+        "group": "Ocean",
         "label": "water colour",
         "name": "water_color",
         "type": "Rgb"
@@ -8290,5 +8290,123 @@
     "placed": true,
     "source": "kit",
     "override": "backplate"
+  },
+  "RainVolume": {
+    "attributes": {
+      "bake_divisions": {
+        "comment": "Divide widest axis by this many divisions",
+        "default": 100,
+        "group": "Volume Baking",
+        "name": "bake_divisions",
+        "type": "Int"
+      },
+      "bake_resolution_mode": {
+        "comment": "Method to specify grid resolution of baked density grid. Choices are: \\t\\t\"default\": For shaders that are bound to vdb volumes, use vdb resolution. \\t\\t\\t\\t\\t\\tFor shaders that are bounds to mesh geometries use 100 divisions \\t\\t\"divisions\": Specify number of divisions. \\t\\t\"voxel size\": Specify voxel size.",
+        "default": 0,
+        "enum": {
+          "default": 0,
+          "divisions": 1,
+          "voxel size": 2
+        },
+        "group": "Volume Baking",
+        "label": "bake resolution mode",
+        "name": "bake_resolution_mode",
+        "type": "Int"
+      },
+      "bake_voxel_size": {
+        "comment": "Size of voxel in world space",
+        "default": 10.0,
+        "group": "Volume Baking",
+        "name": "bake_voxel_size",
+        "type": "Float"
+      },
+      "density": {
+        "comment": "A multiplier on how many drops there are (1: as the rain rate has it).",
+        "default": 1.0,
+        "group": "Rain",
+        "name": "density",
+        "type": "Float"
+      },
+      "drop_radius": {
+        "comment": "With rain_rate 0: the drops' mean radius, in millimetres (0.025 to 1). Large drops give a bright bow of pure colours; small ones a wider, paler bow, and fog's drops a white fogbow.",
+        "default": 0.5,
+        "group": "Rain",
+        "name": "drop_radius",
+        "type": "Float"
+      },
+      "drop_spread": {
+        "comment": "With rain_rate 0: how much the drops' sizes vary (the deviation of their natural logarithm): 0 for drops all alike, which shows the fainter bows inside the first (supernumerary bows); real rain is about 0.3.",
+        "default": 0.3,
+        "group": "Rain",
+        "name": "drop_spread",
+        "type": "Float"
+      },
+      "extinction": {
+        "comment": "With rain_rate 0: how much of the light passing through the rain its drops take, per unit of distance (each light, colour alike): the drops' cross-section times how many there are. Meteorological visibility V is about 3.9 / V.",
+        "default": 0.001,
+        "group": "Rain",
+        "name": "extinction",
+        "type": "Float"
+      },
+      "fallback_anisotropy": {
+        "comment": "How forward the rain scatters where it shows no rainbow (MOONRAY_MODO_RAINBOW=0 or no table): MoonRay's own Henyey-Greenstein phase.",
+        "default": 0.85,
+        "group": "Rain",
+        "name": "fallback_anisotropy",
+        "type": "Float"
+      },
+      "label": {
+        "comment": "label used in light aovs",
+        "default": "",
+        "name": "label",
+        "type": "String"
+      },
+      "modo_size": {
+        "comment": "The size of the curtain of rain, where this item stands: its width (X), height (Y) and depth (Z). A rainbow needs a long way through rain to show: make the curtain deeper, or raise Density, for a stronger bow.",
+        "default": [
+          2000.0,
+          1000.0,
+          200.0
+        ],
+        "group": "Rain",
+        "label": "curtain size",
+        "name": "modo_size",
+        "type": "Vec3f"
+      },
+      "modo_sun": {
+        "comment": "The directional light that is the sun. The rainbow forms around the point opposite it, 42 degrees out: place the curtain on the far side of the scene from the sun to see it.",
+        "group": "Rain",
+        "interface": "LIGHT",
+        "label": "sun",
+        "name": "modo_sun",
+        "type": "SceneObject*"
+      },
+      "rain_rate": {
+        "comment": "How hard it rains, in millimetres an hour (1 light, 5 moderate, 25 heavy): the drops' sizes and how many there are, as rain has them (Marshall and Palmer), give the extinction and the bow. 0: by extinction, drop_radius and drop_spread instead. Scene units are metres.",
+        "default": 5.0,
+        "group": "Rain",
+        "name": "rain_rate",
+        "type": "Float"
+      },
+      "rainbow_table": {
+        "comment": "The drops' scattering, worked out by Mie theory (rainbow/mie_tables.cpp): rainbow_phase.bin. Without it the rain scatters by fallback_anisotropy.",
+        "default": "",
+        "group": "Rain",
+        "name": "rainbow_table",
+        "type": "String"
+      },
+      "surface_opacity_threshold": {
+        "comment": "Accumulated opacity that's considered the 'surface' for computing surface position and Z",
+        "default": 0.5,
+        "group": "Volume",
+        "name": "surface_opacity_threshold",
+        "type": "Float"
+      }
+    },
+    "category": "volume",
+    "category_label": "Volumes",
+    "override": "rainbow",
+    "placed": false,
+    "source": "native-port/volumes/ModoRain/attributes.cc"
   }
 }

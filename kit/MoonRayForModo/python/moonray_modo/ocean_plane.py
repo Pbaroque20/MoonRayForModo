@@ -177,7 +177,7 @@ def apply(result, warnings):
         return result
     result['entities'] = [e for e in result['entities'] if e.get('class') != CLASS]
     if not native.ocean():
-        warnings.append('Ocean Plane is left out: turn on Ocean nodes in MoonShine graphs, in MoonRay Source Overrides.')
+        warnings.append('dwOcean is left out: turn on Ocean nodes in MoonShine graphs, in MoonRay Source Overrides.')
         return result
     camera = (result.get('camera') or {}).get('matrix') or [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
     materials = result.setdefault('materials', {})
@@ -187,12 +187,12 @@ def apply(result, warnings):
         try:
             vertices, faces, uvs = made(entity, camera, value)
         except (TypeError, ValueError, KeyError) as exc:
-            warnings.append('Ocean Plane %s is left out: %s.' % (entity.get('name', ''), exc))
+            warnings.append('dwOcean %s is left out: %s.' % (entity.get('name', ''), exc))
             continue
         tag = str(value('modo_material') or '')
         if not tag or tag not in materials:
             if tag:
-                warnings.append('Ocean Plane %s: no material is tagged %s; it is rendered with the sea its own settings make.'
+                warnings.append('dwOcean %s: no material is tagged %s; it is rendered with the sea its own settings make.'
                                 % (entity.get('name', ''), tag))
             tag = MATERIAL_PREFIX + str(entity.get('identity', ''))
             tile = max(float(value('tile_size')), 1e-3)
