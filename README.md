@@ -31,6 +31,8 @@ https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 | ![A rounded cube under a low sun: the plugin's rounded edges beside a cube modelled with rounded edges](docs/images/rounded-edges-virtual-vs-real.jpg) | ![An aluminium profile with 468-sided end caps, sharp and with 1.5 mm rounded edges](docs/images/rounded-edges-ngon.jpg) |
 | ![A post standing in a slab: edge rounding only, and with the crease where they meet rounded too](docs/images/rounded-edges-meshes-meet.jpg) | ![The 468-sided end cap close up, sharp above and rounded below](docs/images/rounded-edges-ngon-cap.jpg) |
 
+![Render booleans: a sphere with a wedge cut out, a block of cheese with round holes, and a sphere cut by a cylinder, cut at render time](docs/images/render-booleans.webp)
+
 More in [What's new in 0.6](docs/WHATS_NEW_06.md#coming-in-063).
 
 **Current version: 0.6.2 — pre-production release.**

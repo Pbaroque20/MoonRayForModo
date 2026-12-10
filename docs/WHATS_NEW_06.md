@@ -28,6 +28,9 @@
 
 - **Dielectric Priority** (the object's MoonRay tab): overlapping glass and water, such as a drink in a glass, render as one, the higher priority taking the overlap. On with Render Settings > Overlapping Dielectrics.
 - **Render booleans:** a Render Boolean item cuts meshes at render time, in every engine.
+
+  ![Render booleans: a sphere with a wedge cut out, a block of cheese with round holes, and a sphere cut by a cylinder, their cut faces shaded and casting the cut shadows](images/render-booleans.webp)
+
 - **A chosen denoiser applies in every engine**: there is no separate Denoise Preview switch.
 - The Ocean and Backplate items are **dwOcean** and **dwBackplate** on the MoonRay tab.
 - **The graph editor's Save Preset** asks where to save the preset.
