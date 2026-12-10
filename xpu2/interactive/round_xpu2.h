@@ -10,6 +10,10 @@
 #include "../../rounding/round_core.h"
 #include "../../rounding/round_blend.h"
 
+// Compile-time measurement only (2026-12-10, the compile-time refactor; never set in a build that ships): each removes
+// a feature's code from the GPU program, to time what it costs OptiX's compile. XPU2_MEASURE_NO_ROUNDS: rounded edges
+// altogether; XPU2_MEASURE_NO_BLENDS: where rounding meshes meet; XPU2_MEASURE_NO_POCKET: rays from under a rim.
+
 namespace xpu2 { namespace interactive { namespace roundedge {
 
 // The tables: each mesh's grid among grids (-1: its edges do not round), and the grids' edges, corners, cells and lists.
@@ -28,6 +32,9 @@ struct Tables {
 };
 
 X2_HD inline const rnde::Grid* gridOf(const Tables& t, unsigned geom) {
+#ifdef XPU2_MEASURE_NO_ROUNDS
+    return nullptr;
+#endif
     if (!t.grids || geom >= t.meshCount) return nullptr;
     const int g = t.meshGrid[geom];
     return g < 0 ? nullptr : &t.grids[g];
@@ -67,6 +74,9 @@ X2_HD inline bool onFillet(const Tables& t, const Ray& ray, Hit& h, float normal
     const float o[3] = {ray.origin.x, ray.origin.y, ray.origin.z}, d[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
     float tv;
     if (fillet(t, h.geom, o, d, h.t, tv, normal) != rnde::VirtualHit) {
+#if defined(XPU2_MEASURE_NO_ROUNDS) || defined(XPU2_MEASURE_NO_BLENDS)
+        return false;
+#endif
         // Else the filled crease where it meets another rounding mesh, in front of the hit.
         bool met = false;
         for (unsigned b = 0; b < t.blendCount && !met; ++b)
@@ -81,10 +91,14 @@ X2_HD inline bool onFillet(const Tables& t, const Ray& ray, Hit& h, float normal
 // A ray from a corner a convex fillet cuts away (the floor under a rounded bottom edge): where it enters the rounded
 // mesh before until, or a negative distance (rnde::pocketHit over every grid).
 X2_HD inline float pocketDistance(const Tables& t, const float o[3], const float d[3], float until) {
+#if defined(XPU2_MEASURE_NO_ROUNDS) || defined(XPU2_MEASURE_NO_POCKET)
+    return -1.0f;
+#endif
     if (!t.grids) return -1.0f;
     const float near0 = 1e-5f * (1.0f + fabsf(o[0]) + fabsf(o[1]) + fabsf(o[2]));
     float best = -1.0f;
     for (unsigned g = 0; g < t.gridCount; ++g) {
+        if (!rnde::nearRounding(t.grids[g], t.cells, o)) continue;
         const float tp = rnde::pocketHit(t.grids[g], t.edges, t.corners, t.cells, t.list, o, d, near0, until);
         if (tp > 0.0f && (best < 0.0f || tp < best)) best = tp;
     }
@@ -109,10 +123,13 @@ X2_HD inline bool onPocket(const Tables& t, const Ray& ray, Hit& under, float tp
 // A shadow ray that starts in a corner a convex fillet cuts away (the floor under a rounded bottom edge, which the
 // camera sees through it) and meets the fillet before distance: inside the hard mesh already, so its faces say nothing.
 X2_HD inline bool pocketBlocks(const Tables& t, const float o[3], const float d[3], float distance) {
+#if defined(XPU2_MEASURE_NO_ROUNDS) || defined(XPU2_MEASURE_NO_POCKET)
+    return false;
+#endif
     if (!t.grids) return false;
     const float near0 = 1e-5f * (1.0f + fabsf(o[0]) + fabsf(o[1]) + fabsf(o[2]));
     for (unsigned g = 0; g < t.gridCount; ++g)
-        if (rnde::pocketBlocks(t.grids[g], t.edges, t.corners, t.cells, t.list, o, d, near0, distance)) return true;
+        if (rnde::nearRounding(t.grids[g], t.cells, o) && rnde::pocketBlocks(t.grids[g], t.edges, t.corners, t.cells, t.list, o, d, near0, distance)) return true;
     return false;
 }
 
@@ -124,8 +141,10 @@ X2_HD inline void shadeFillet(const Tables& t, unsigned geom, const float rayDir
     const float p[3] = {st.P.x, st.P.y, st.P.z};
     float n[3];
     bool found = g && rnde::filletNormal(*g, t.edges, t.corners, t.cells, t.list, p, n);
+#if !defined(XPU2_MEASURE_NO_ROUNDS) && !defined(XPU2_MEASURE_NO_BLENDS)
     for (unsigned b = 0; b < t.blendCount && !found; ++b)
         if (t.blends[b].first == int(geom) || t.blends[b].second == int(geom)) found = rnde::blendNormal(t.blends[b], p, n);
+#endif
     if (!found) return;
     const bool entering = n[0] * rayDir[0] + n[1] * rayDir[1] + n[2] * rayDir[2] < 0.0f;
     const float s = entering ? 1.0f : -1.0f;

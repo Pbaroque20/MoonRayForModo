@@ -451,8 +451,11 @@ public:
             scene_.meshAttributes = upload(meshAttributesHost_.data(), meshAttributesHost_.size() * sizeof(shade::MeshAttributes));
         }
         uploadLights(*plan, deviceLights);
+        // Other booleans or rounding: their tables, and the surfaces' any-hit flags again (buildTops).
+        const bool reflag = plan->booleans.get() != booleansSent_ || plan->rounds.get() != roundsSent_;
         if (plan->booleans.get() != booleansSent_) uploadBooleans(*plan);
         if (plan->rounds.get() != roundsSent_) uploadRounds(*plan);
+        if (reflag && moved.empty()) buildTops(*plan);
         if (scene_.volumes && !plan->volumes.empty()) {
             // A moved volume's record (its grids' transforms, its settings at the render origin), and its baked grid
             // where it was made again.
@@ -2511,7 +2514,23 @@ private:
     // compile tasks: one thread compiling the shading library took minutes. OptiX's disk cache still serves
     // a module it has compiled before: it hands out tasks all the same, which then finish at once.
     // The program's modules, compiled together: their tasks run on one pool of threads, in parallel.
-    void compileModules(const std::string* const (&sources)[ModuleCount], OptixModule (&modules)[ModuleCount]) {
+    void compileModules(const std::string* const (&given)[ModuleCount], OptixModule (&modules)[ModuleCount]) {
+        // XPU2_COMPILE_MODULES ("0,9"): a developer's measurement, only these modules compiled (the others given no
+        // program), to time one module's compile alone. Unset: every module, as always.
+        static const std::string noProgram;
+        const std::string* sources[ModuleCount];
+        const char* only = std::getenv("XPU2_COMPILE_MODULES");
+        for (int i = 0; i < ModuleCount; ++i) {
+            bool listed = !only;
+            for (const char* at = only; at && *at;) {
+                char* end = nullptr;
+                const long m = std::strtol(at, &end, 10);
+                if (end == at) break;
+                if (m == i) listed = true;
+                at = *end == ',' ? end + 1 : end;
+            }
+            sources[i] = listed ? given[i] : &noProgram;
+        }
         OptixModuleCompileOptions mo{};
         mo.maxRegisterCount = OPTIX_COMPILE_DEFAULT_MAX_REGISTER_COUNT;
         mo.optLevel = OPTIX_COMPILE_OPTIMIZATION_DEFAULT;
@@ -2988,7 +3007,16 @@ private:
             tops_ = std::move(made);
             return;
         }
-        auto instanceBuffer = upload(instances_.data(), instances_.size() * sizeof(OptixInstance));
+        // The any-hit program (async_gpu.cu __anyhit__boolean) only for the surfaces it may change: a rounding mesh's or
+        // one a cutter cuts (a role with cutters or a cut face). The rays leave any-hit to these flags (anyHitFlag), so
+        // every other surface keeps the card's own fast traversal; any-hit kept each of its hits anyway.
+        std::vector<OptixInstance> flagged = instances_;
+        for (size_t i = 0; i < flagged.size(); ++i) {
+            const bool rounds = i < plan.roundMeshGrid.size() && plan.roundMeshGrid[i] >= 0;
+            const bool cut = plan.booleans && i < plan.booleanRoles.size() && (plan.booleanRoles[i].count || plan.booleanRoles[i].cap >= 0);
+            if (rounds || cut) flagged[i].flags |= OPTIX_INSTANCE_FLAG_ENFORCE_ANYHIT;
+        }
+        auto instanceBuffer = upload(flagged.data(), flagged.size() * sizeof(OptixInstance));
         OptixBuildInput input{};
         input.type = OPTIX_BUILD_INPUT_TYPE_INSTANCES;
         input.instanceArray.instances = instanceBuffer->pointer;

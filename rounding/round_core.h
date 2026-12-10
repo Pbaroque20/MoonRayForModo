@@ -240,7 +240,7 @@ RNDE_HD inline bool inCornerZone(const Corner& k, const float p[3]) {
 // cone; each corner's sphere in its cone; each concave edge's cylinder, which stands in front of the faces. Where the hard
 // hit is in one of their zones (the corner a fillet cuts away), the ray meets the nearest piece past it, or none, and
 // passes; a concave piece met before the hard hit is met first.
-RNDE_HD inline int virtualHit(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
+RNDE_HD RNDE_NOINLINE inline int virtualHit(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
                               const float o[3], const float d[3], float tHard, float& tOut, float nOut[3]) {
     if (!g.edgeCount) return VirtualNone;
     const float p[3] = {o[0] + tHard * d[0], o[1] + tHard * d[1], o[2] + tHard * d[2]};
@@ -315,7 +315,7 @@ RNDE_HD inline int virtualHit(const Grid& g, const Edge* edges, const Corner* co
 
 // The rounded surface's outward normal at p, a point on it (virtualHit's hit): the piece p lies on, sphere or cylinder,
 // within a thousandth of the width. false where p is on none (a hit left on the hard mesh).
-RNDE_HD inline bool filletNormal(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
+RNDE_HD RNDE_NOINLINE inline bool filletNormal(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
                                  const float p[3], float nOut[3]) {
     if (!g.edgeCount) return false;
     int c[3];
@@ -360,6 +360,20 @@ RNDE_HD inline bool filletNormal(const Grid& g, const Edge* edges, const Corner*
         for (int a = 0; a < 3; ++a) nOut[a] = n[a];
     }
     return best < 3.402823466e+38f;
+}
+
+// Whether p is in a cell of g that lists edges or corners: where it is not, it is in no cut-away corner (inPocket's own
+// first test). Inline, for the rays that ask before calling pocketHit (most are far from every rounding mesh).
+RNDE_HD inline bool nearRounding(const Grid& g, const unsigned* cells, const float p[3]) {
+    if (!g.edgeCount) return false;
+    int c[3];
+    for (int k = 0; k < 3; ++k) {
+        const float f = (p[k] - g.lo[k]) / g.cell;
+        if (!(f >= 0.0f) || f >= float(g.n[k])) return false;
+        c[k] = int(f);
+    }
+    const unsigned index = g.firstCell + (unsigned(c[2]) * g.n[1] + unsigned(c[1])) * g.n[0] + unsigned(c[0]);
+    return cells[index * 2 + 1] != 0u;
 }
 
 // Whether p lies in the corner a convex fillet cuts away (inside the hard mesh, outside the rounded one), near an edge

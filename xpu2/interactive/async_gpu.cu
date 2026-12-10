@@ -29,6 +29,10 @@ extern "C" __global__ void __closesthit__triangle() {
 // faces at one place (one cutter's face for each of two meshes) are each kept or not by their own role.
 extern "C" __global__ void __anyhit__boolean() {
     const U32 geom = optixGetInstanceId();
+#ifdef XPU2_MEASURE_NO_BOOLEANS
+    // Compile-time measurement only (round_xpu2.h): render booleans' and rounded edges' any-hit work left out.
+    return;
+#endif
     // Rounded edges (round_xpu2.h): a hit in the corner a convex fillet cuts away is not there either, for every ray.
     // A trace that sees only back faces is the retrace from under a rim (traceSurfaces), which keeps them.
     if (params.rounds.grids && !(optixGetRayFlags() & OPTIX_RAY_FLAG_CULL_FRONT_FACING_TRIANGLES)) {
