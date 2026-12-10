@@ -14,7 +14,8 @@ The plugin includes CPU, XPU and XPU2 rendering, a dockable live preview with a 
 <img width="2000" alt="Four P-51 Mustangs over snowy mountains, rendered with MoonLightIPR" src="docs/images/pixelwerk-mustangs.jpg" />
 <p align="right"><i>By Pixelwerk: motion blur, depth of field, VDB volumetrics, metallic and textured surfaces, with an HDRI spherical light, in MoonLightIPR</i></p><br>
 
-<img width="2000" alt="Four P-51 Mustangs flying over snowy mountains, animated, rendered with MoonLightIPR" src="docs/images/pixelwerk-mustangs.gif" />
+<!-- <img width="2000" alt="Four P-51 Mustangs flying over snowy mountains, animated, rendered with MoonLightIPR" src="docs/images/pixelwerk-mustangs.gif" /> -->
+https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 <p align="right"><i>Also by Pixelwerk: the Mustangs in flight, an animation rendered in MoonLightIPR</i></p><br>
 
 **Coming in 0.6.3:**
