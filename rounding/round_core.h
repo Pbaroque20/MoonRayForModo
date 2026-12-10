@@ -23,8 +23,12 @@
 
 #if defined(__CUDACC__)
 #define RNDE_HD __host__ __device__
+// The walks (pocketHit, blendHit): compiled once, not copied into every trace that may call them (a GPU compiler
+// inlines device functions; XPU2's main module took 33 minutes with them inlined).
+#define RNDE_NOINLINE __noinline__
 #else
 #define RNDE_HD
+#define RNDE_NOINLINE
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -433,7 +437,7 @@ RNDE_HD inline bool solidNear(const Grid& g, const Edge* edges, const Corner* co
 // already inside them: a ray from the floor under a rounded bottom edge, which the camera now sees, meets the fillet
 // above it. What is solid decides, not which piece is met: the pieces split a corner between its sphere and its edges'
 // fillets along a cone, and a ray along that seam met neither. Walked over the first few widths, then narrowed down.
-RNDE_HD inline float pocketHit(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
+RNDE_HD RNDE_NOINLINE inline float pocketHit(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
                                const float o[3], const float d[3], float tMin, float tMax) {
     unsigned start, count;
     if (!inPocket(g, edges, corners, cells, list, o, start, count)) return -1.0f;
@@ -478,7 +482,14 @@ RNDE_HD inline bool pocketBlocks(const Grid& g, const Edge* edges, const Corner*
 
 #if !defined(__CUDACC__)
 // The kit's text read, and each mesh's grid built: edges, grids, the cell table and its edge lists, flat for a GPU.
+// Where two rounding meshes meet (round_blend.h): their names, the width, and their fields' files.
+struct BlendLine {
+    std::string first, second, fieldFirst, fieldSecond;
+    float width = 0.0f;
+};
+
 struct Scene {
+    std::vector<BlendLine> blends;
     std::vector<Edge> edges;
     std::vector<Corner> corners;
     std::vector<Grid> grids;
@@ -551,6 +562,13 @@ struct Scene {
                 k.width = v[16] * scale;
                 mineCorners.push_back(k);
                 --left;
+            } else if (word == "blend") {
+                finish();
+                BlendLine b;
+                if (!(in >> b.first >> b.second >> b.width >> b.fieldFirst >> b.fieldSecond) || !(b.width > 0.0f)) return fail("bad blend line");
+                for (std::string* path : {&b.fieldFirst, &b.fieldSecond})
+                    for (size_t at; (at = path->find("%20")) != std::string::npos;) path->replace(at, 3, " ");
+                blends.push_back(b);
             } else {
                 return fail("unknown line '" + word + "'");
             }

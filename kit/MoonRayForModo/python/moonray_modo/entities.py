@@ -2340,7 +2340,8 @@ def rain_fog(entity):
     if rainbow():
         fog['anisotropy'] = 0.0
         fog['rain'] = {'rate': rate, 'radius': float(value(entity, 'drop_radius')), 'spread': max(0.0, float(value(entity, 'drop_spread'))),
-                       'table': entity['parameters'].get('rainbow_table') or rainbow_table()}
+                       'table': entity['parameters'].get('rainbow_table') or rainbow_table(),
+                       'bands': max(0, min(2, int(value(entity, 'rainbow_bands') or 0)))}
     return fog
 
 

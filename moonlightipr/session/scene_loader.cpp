@@ -734,6 +734,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
             material.volumeSwitches = switches & 3u;
             if (switches & 4u) {
                 material.volumeRain = true;
+                material.volumeRainBands = switches & 8u ? 1u : switches & 16u ? 2u : 0u;  // its bows (form 'j')
                 material.volumeRainRate = in.value<float>();
                 material.volumeDropRadius = in.value<float>();
                 material.volumeDropSpread = in.value<float>();

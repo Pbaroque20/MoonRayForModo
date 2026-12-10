@@ -30,7 +30,8 @@ extern "C" __global__ void __closesthit__triangle() {
 extern "C" __global__ void __anyhit__boolean() {
     const U32 geom = optixGetInstanceId();
     // Rounded edges (round_xpu2.h): a hit in the corner a convex fillet cuts away is not there either, for every ray.
-    if (params.rounds.grids) {
+    // A trace that sees only back faces is the retrace from under a rim (traceSurfaces), which keeps them.
+    if (params.rounds.grids && !(optixGetRayFlags() & OPTIX_RAY_FLAG_CULL_FRONT_FACING_TRIANGLES)) {
         const float3 from = optixGetWorldRayOrigin(), way = optixGetWorldRayDirection();
         const float o[3] = {from.x, from.y, from.z}, d[3] = {way.x, way.y, way.z};
         float tv, n[3];

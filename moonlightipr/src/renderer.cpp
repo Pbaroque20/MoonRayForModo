@@ -38,6 +38,7 @@
 #include "../../rainbow/rainbow_phase.h"
 #include "../../booleans/sdf_booleans.h"
 #include "../../rounding/round_core.h"
+#include "../../rounding/round_blend.h"
 
 namespace moonlightipr {
 
@@ -348,6 +349,8 @@ struct Renderer::Impl {
     Buffer rainbowTable;
     Buffer cutterTable, cutterListTable, booleanRoleTable;  // render booleans (setBooleans), and their grids' values
     Buffer roundGridTable, roundInstanceTable, roundEdgeTable, roundCellTable, roundListTable, roundCornerTable;  // rounded edges
+    Buffer roundBlendTable;                              // where rounding meshes meet (rnde::Blend)
+    std::vector<std::unique_ptr<Buffer>> roundBlendFields;  // their fields' values
     std::string rounds;
     std::vector<std::unique_ptr<Buffer>> booleanGrids;
     std::string booleans;
@@ -1897,6 +1900,7 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
                 held = found->second;
             }
             rainbow::Mixer mixer;
+            mixer.bands = int(materials[i].volumeRainBands);
             const bool made = held && (materials[i].volumeRainRate > 0.0f ? mixer.makeRain(*held, materials[i].volumeRainRate)
                                                                          : mixer.make(*held, materials[i].volumeDropRadius, materials[i].volumeDropSpread));
             if (made) {
@@ -2631,17 +2635,76 @@ void Renderer::setRoundEdges(const std::string& description) {
     impl->params.roundGrids = impl->params.roundInstanceGrid = impl->params.roundEdges = impl->params.roundCells = impl->params.roundList =
         impl->params.roundCorners = 0;
     impl->params.roundInstanceCount = impl->params.roundGridCount = 0;
+    impl->params.roundBlends = 0;
+    impl->params.roundBlendCount = 0;
     if (description.empty()) return;
     // Its meshes are instances, in world space as the edges are.
     rnde::Scene scene;
     if (!scene.read(description)) throw std::runtime_error("MoonLightIPR rounded edges: " + scene.error);
+    // Where two rounding meshes meet: their fields uploaded, each blend's two instances by their names (iN); the blends
+    // themselves once the rounding tables are on the card (each points at its meshes' grids there, sendBlends).
+    std::vector<rnde::Blend> kept;
+    std::vector<std::pair<int, int>> keptGrids;  // each kept blend's two meshes' grids (-1: none)
+    auto sendBlends = [&](bool tables) {
+        if (kept.empty()) return;
+        for (size_t i = 0; i < kept.size(); ++i) {
+            rnde::Blend& bl = kept[i];
+            if (!tables) continue;
+            const CUdeviceptr grids = impl->roundGridTable.ptr;
+            bl.roundA = keptGrids[i].first >= 0 ? reinterpret_cast<const rnde::Grid*>(grids) + keptGrids[i].first : nullptr;
+            bl.roundB = keptGrids[i].second >= 0 ? reinterpret_cast<const rnde::Grid*>(grids) + keptGrids[i].second : nullptr;
+            bl.edges = reinterpret_cast<const rnde::Edge*>(impl->roundEdgeTable.ptr);
+            bl.corners = reinterpret_cast<const rnde::Corner*>(impl->roundCornerTable.ptr);
+            bl.cells = reinterpret_cast<const unsigned*>(impl->roundCellTable.ptr);
+            bl.list = reinterpret_cast<const unsigned*>(impl->roundListTable.ptr);
+        }
+        impl->roundBlendTable.upload(kept);
+        impl->params.roundBlends = impl->roundBlendTable.ptr;
+        impl->params.roundBlendCount = unsigned(kept.size());
+    };
+    if (!scene.blends.empty()) {
+        rnde::BlendSet set;
+        if (!set.load(scene.blends)) throw std::runtime_error("MoonLightIPR rounded edges: " + set.error);
+        auto instanceOf = [&](const std::string& name) -> int {
+            if (name.size() < 2 || name[0] != 'i') return -1;
+            const long index = std::strtol(name.c_str() + 1, nullptr, 10);
+            return index >= 0 && size_t(index) < impl->instances.size() ? int(index) : -1;
+        };
+        std::unordered_map<const float*, CUdeviceptr> onDevice;
+        impl->roundBlendFields.clear();
+        auto gridNamed = [&](const std::string& name) -> int {
+            auto found = scene.byName.find(name);
+            return found == scene.byName.end() ? -1 : int(found->second);
+        };
+        for (size_t i = 0; i < set.blends.size(); ++i) {
+            rnde::Blend bl = set.blends[i];
+            bl.first = instanceOf(set.names[i].first);
+            bl.second = instanceOf(set.names[i].second);
+            if (bl.first < 0 || bl.second < 0) continue;
+            for (sdfb::Grid* g : {&bl.a, &bl.b}) {
+                auto found = onDevice.find(g->values);
+                if (found == onDevice.end()) {
+                    auto buffer = std::make_unique<Buffer>();
+                    buffer->upload(g->values, size_t(g->n[0]) * g->n[1] * g->n[2] * sizeof(float));
+                    found = onDevice.emplace(g->values, buffer->ptr).first;
+                    impl->roundBlendFields.push_back(std::move(buffer));
+                }
+                g->values = reinterpret_cast<const float*>(found->second);
+            }
+            kept.push_back(bl);
+            keptGrids.emplace_back(gridNamed(set.names[i].first), gridNamed(set.names[i].second));
+        }
+    }
     std::vector<int> grids(impl->instances.size(), -1);
     bool any = false;
     for (size_t i = 0; i < grids.size(); ++i) {
         auto found = scene.byName.find("i" + std::to_string(i));
         if (found != scene.byName.end()) grids[i] = int(found->second), any = true;
     }
-    if (!any) return;
+    if (!any) {
+        sendBlends(false);
+        return;
+    }
     if (scene.list.empty()) scene.list.push_back(0u);
     impl->roundGridTable.upload(scene.grids);
     impl->roundInstanceTable.upload(grids);
@@ -2658,6 +2721,7 @@ void Renderer::setRoundEdges(const std::string& description) {
     impl->params.roundList = impl->roundListTable.ptr;
     impl->params.roundInstanceCount = unsigned(grids.size());
     impl->params.roundGridCount = unsigned(scene.grids.size());
+    sendBlends(true);
 }
 
 void Renderer::setLightSets(const uint32_t* sets, uint32_t words, size_t count) {

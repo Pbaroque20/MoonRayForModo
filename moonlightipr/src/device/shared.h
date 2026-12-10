@@ -541,6 +541,10 @@ struct LaunchParams {
     // Rounded edges (rounding/round_core.h): the grids, each instance's grid (int, -1 none), the edges, cells and lists.
     DevicePtr roundGrids, roundInstanceGrid, roundEdges, roundCells, roundList, roundCorners;
     unsigned roundInstanceCount, roundGridCount;
+    // Where two rounding meshes meet (rounding/round_blend.h): rnde::Blend each, its fields on the device, its two
+    // surfaces instance ids; 0 without.
+    DevicePtr roundBlends;
+    unsigned roundBlendCount;
     unsigned booleanRoleCount;
     unsigned dielectrics;       // overlapping dielectrics: some material has a priority (DeviceMaterial::priority)
 

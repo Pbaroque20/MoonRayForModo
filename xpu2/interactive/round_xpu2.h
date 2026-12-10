@@ -8,6 +8,7 @@
 // (shadeFillet).
 #pragma once
 #include "../../rounding/round_core.h"
+#include "../../rounding/round_blend.h"
 
 namespace xpu2 { namespace interactive { namespace roundedge {
 
@@ -21,6 +22,9 @@ struct Tables {
     const unsigned* list;
     unsigned meshCount;
     unsigned gridCount;
+    // Where two rounding meshes meet (rounding/round_blend.h): first and second are mesh numbers (geom).
+    const rnde::Blend* blends;
+    unsigned blendCount;
 };
 
 X2_HD inline const rnde::Grid* gridOf(const Tables& t, unsigned geom) {
@@ -37,13 +41,10 @@ X2_HD inline int fillet(const Tables& t, unsigned geom, const float o[3], const 
     return rnde::virtualHit(*g, t.edges, t.corners, t.cells, t.list, o, d, tHard, tOut, nOut);
 }
 
-// A hit moved onto its fillet: its distance and point (resume::Hit's t and point; its origin and below, where the next
-// rays start, off the fillet by the offset the hard hit had). The fillet's outward normal into normal, true where moved.
+// A hit moved to tv along its ray, onto a surface of outward normal there (onFillet, onPocket).
 template <class Hit, class Ray>
-X2_HD inline bool onFillet(const Tables& t, const Ray& ray, Hit& h, float normal[3]) {
-    const float o[3] = {ray.origin.x, ray.origin.y, ray.origin.z}, d[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
-    float tv;
-    if (fillet(t, h.geom, o, d, h.t, tv, normal) != rnde::VirtualHit) return false;
+X2_HD inline void moveOnto(const Ray& ray, Hit& h, float tv, const float normal[3]) {
+    const float d[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
     const float shift = tv - h.t;
     h.t = tv;
     h.point.x += shift * d[0], h.point.y += shift * d[1], h.point.z += shift * d[2];
@@ -57,6 +58,51 @@ X2_HD inline bool onFillet(const Tables& t, const Ray& ray, Hit& h, float normal
     h.normal.x = side * normal[0], h.normal.y = side * normal[1], h.normal.z = side * normal[2];
     h.origin.x = h.point.x + off * h.normal.x, h.origin.y = h.point.y + off * h.normal.y, h.origin.z = h.point.z + off * h.normal.z;
     h.below.x = h.point.x - off * h.normal.x, h.below.y = h.point.y - off * h.normal.y, h.below.z = h.point.z - off * h.normal.z;
+}
+
+// A hit moved onto its fillet: its distance and point (resume::Hit's t and point; its origin and below, where the next
+// rays start, off the fillet by the offset the hard hit had). The fillet's outward normal into normal, true where moved.
+template <class Hit, class Ray>
+X2_HD inline bool onFillet(const Tables& t, const Ray& ray, Hit& h, float normal[3]) {
+    const float o[3] = {ray.origin.x, ray.origin.y, ray.origin.z}, d[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
+    float tv;
+    if (fillet(t, h.geom, o, d, h.t, tv, normal) != rnde::VirtualHit) {
+        // Else the filled crease where it meets another rounding mesh, in front of the hit.
+        bool met = false;
+        for (unsigned b = 0; b < t.blendCount && !met; ++b)
+            if ((t.blends[b].first == int(h.geom) || t.blends[b].second == int(h.geom)))
+                met = rnde::blendHit(t.blends[b], o, d, h.t, tv, normal);
+        if (!met) return false;
+    }
+    moveOnto(ray, h, tv, normal);
+    return true;
+}
+
+// A ray from a corner a convex fillet cuts away (the floor under a rounded bottom edge): where it enters the rounded
+// mesh before until, or a negative distance (rnde::pocketHit over every grid).
+X2_HD inline float pocketDistance(const Tables& t, const float o[3], const float d[3], float until) {
+    if (!t.grids) return -1.0f;
+    const float near0 = 1e-5f * (1.0f + fabsf(o[0]) + fabsf(o[1]) + fabsf(o[2]));
+    float best = -1.0f;
+    for (unsigned g = 0; g < t.gridCount; ++g) {
+        const float tp = rnde::pocketHit(t.grids[g], t.edges, t.corners, t.cells, t.list, o, d, near0, until);
+        if (tp > 0.0f && (best < 0.0f || tp < best)) best = tp;
+    }
+    return best;
+}
+
+// under, the rounding mesh's own face behind the fillet (a trace that keeps the cut-away corners), moved to the fillet at
+// tp where the ray enters it: its surface the mesh's, at the fillet's place and normal. false where under is not a
+// rounding mesh's.
+template <class Hit, class Ray>
+X2_HD inline bool onPocket(const Tables& t, const Ray& ray, Hit& under, float tp) {
+    const rnde::Grid* g = gridOf(t, under.geom);
+    if (!g) return false;
+    const float d[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
+    const float p[3] = {ray.origin.x + tp * d[0], ray.origin.y + tp * d[1], ray.origin.z + tp * d[2]};
+    float normal[3];
+    if (!rnde::filletNormal(*g, t.edges, t.corners, t.cells, t.list, p, normal)) normal[0] = -d[0], normal[1] = -d[1], normal[2] = -d[2];
+    moveOnto(ray, under, tp, normal);
     return true;
 }
 
@@ -75,10 +121,12 @@ X2_HD inline bool pocketBlocks(const Tables& t, const float o[3], const float d[
 template <class State>
 X2_HD inline void shadeFillet(const Tables& t, unsigned geom, const float rayDir[3], State& st) {
     const rnde::Grid* g = gridOf(t, geom);
-    if (!g) return;
     const float p[3] = {st.P.x, st.P.y, st.P.z};
     float n[3];
-    if (!rnde::filletNormal(*g, t.edges, t.corners, t.cells, t.list, p, n)) return;
+    bool found = g && rnde::filletNormal(*g, t.edges, t.corners, t.cells, t.list, p, n);
+    for (unsigned b = 0; b < t.blendCount && !found; ++b)
+        if (t.blends[b].first == int(geom) || t.blends[b].second == int(geom)) found = rnde::blendNormal(t.blends[b], p, n);
+    if (!found) return;
     const bool entering = n[0] * rayDir[0] + n[1] * rayDir[1] + n[2] * rayDir[2] < 0.0f;
     const float s = entering ? 1.0f : -1.0f;
     st.entering = entering;

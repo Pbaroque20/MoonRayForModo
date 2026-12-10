@@ -262,19 +262,21 @@ def cache():
 
 
 def baker():
-    from .native import find_runtime
-    found = Path(find_runtime(None)) / 'sdf_bake.exe'
-    if not found.is_file():
-        raise ValueError('This runtime has no sdf_bake.exe for render booleans')
-    return found
+    # The runtime chosen in Preview Preferences, else the kit's own (native.tool). It was asked of find_runtime(None),
+    # which cannot be: a mesh cutter never baked.
+    from .native import tool
+    try:
+        return tool('sdf_bake.exe')
+    except ValueError:
+        raise ValueError('This runtime has no sdf_bake.exe for render booleans and rounded edges where meshes meet')
 
 
-def bake(points, faces, region=None):
+def bake(points, faces, region=None, cells=CELLS):
     """A mesh's signed distance grid (world space), over its bounds or the region given: its file, made once."""
     tris = [t for f in faces for t in ([(f[0], f[i], f[i + 1]) for i in range(1, len(f) - 1)])]
     body = b'MMSH1' + struct.pack('<II', len(points), len(tris)) + b''.join(struct.pack('<3f', *p) for p in points) + \
         b''.join(struct.pack('<3I', *t) for t in tris)
-    args = [str(CELLS)] + (['%r' % float(v) for v in list(region[0]) + list(region[1])] if region else [])
+    args = [str(int(cells))] + (['%r' % float(v) for v in list(region[0]) + list(region[1])] if region else [])
     key = hashlib.sha256(body + ' '.join(args).encode()).hexdigest()
     target = cache() / (key + '.msdf')
     if target.is_file() and target.stat().st_size:

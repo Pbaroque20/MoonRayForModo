@@ -125,6 +125,7 @@ struct Material {
     bool volumeRain = false;
     float volumeRainRate = 0.0f, volumeDropRadius = 0.5f, volumeDropSpread = 0.3f;
     std::string volumeRainbowTable;
+    unsigned volumeRainBands = 0;  // rainbow::Mixer::bands: 0 both bows, 1 the lower only, 2 the higher only
     // MoonRay's iridescence (DwaBaseMaterial's): the specular reflection, or with iridescenceCoat the clear coat's,
     // multiplied by a colour that depends on the angle. Its index, |1 - cos|^exponent * thickness wrapped into 0 to 1,
     // picks the colour from iridescenceColors (IRIDESCENCE_STEPS colours from index 0 to 1, three numbers each), which

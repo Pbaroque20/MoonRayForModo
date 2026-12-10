@@ -13,6 +13,7 @@
 #include "../../../rainbow/rainbow_phase.h"
 #include "../../../booleans/sdf_booleans.h"
 #include "../../../rounding/round_core.h"
+#include "../../../rounding/round_blend.h"
 #ifndef ML_NO_POCKET
 #define ML_NO_POCKET 0  // debugging: 1 leaves sun rays from cut-away corners unblocked
 #endif
@@ -3835,6 +3836,22 @@ extern "C" __global__ void __raygen__moonlightipr() {
                     break;
                 }
 #endif
+            }
+        }
+        // Where two rounding meshes meet (rounding/round_blend.h): a hit on either near the other may meet the filled
+        // crease between them first, their fields' smooth union, with its normal.
+        if (params.roundBlendCount && !hit.curve) {
+            const rnde::Blend* blends = reinterpret_cast<const rnde::Blend*>(params.roundBlends);
+            const float o[3] = {origin.x, origin.y, origin.z}, d[3] = {direction.x, direction.y, direction.z};
+            for (unsigned b = 0; b < params.roundBlendCount; ++b) {
+                if (int(hit.instance) != blends[b].first && int(hit.instance) != blends[b].second) continue;
+                float tv, nv[3];
+                if (rnde::blendHit(blends[b], o, d, hit.t, tv, nv)) {
+                    hit.t = tv;
+                    hit.p = origin + direction * tv;
+                    hit.ng = hit.ns = make_float3(nv[0], nv[1], nv[2]);
+                    break;
+                }
             }
         }
         // Shade the side the ray arrived on, and keep the shading normal on that side.

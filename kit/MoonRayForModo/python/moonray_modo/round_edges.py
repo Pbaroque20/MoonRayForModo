@@ -13,6 +13,7 @@ each engine reads it and turns the normal at a hit by the edges within the width
 any scale, a record an edge (the user's choice, 2026-12-09: the edges themselves, with small distance fields only where
 rounding meshes cross; those crossings are not done yet)."""
 import math
+import subprocess
 
 # Where MoonRay and XPU2 read the text: a UserData of this name (tools/port_round_edges.py, xpu2 cpu_scene.h).
 NAME = '/modo/round_edges'
@@ -213,6 +214,9 @@ def description(scene, names, local=False):
                       for a, b, n1, n2, width, c, radius, convex in edges]
             lines += ['k %s' % ' '.join('%.7g' % v for v in (*p, *c, radius, *ns[0], *ns[1], *ns[2], width))
                       for p, c, radius, ns, width in corners]
+    # Where two rounding meshes meet, in world space: not for a renderer working in each mesh's own space (local).
+    if not local:
+        lines += blends(scene, names)
     return '\n'.join(lines)
 
 
@@ -226,3 +230,74 @@ def emit(scene, names, lines):
         lines += ['UserData(%s) {' % string(NAME), '  ["string_key"] = "modo_round_edges",',
                   '  ["string_values"] = {%s},' % string(text), '}']
     return text
+
+
+# ---- Where two rounding meshes meet (rounding/round_blend.h) ---------------------------------------------------------
+# Modo fillets the crease where separate meshes touch or cross, whatever their materials. Each pair of rounding meshes
+# whose bounds come within the width of each other has both meshes' signed distance fields baked over where they meet
+# (render_booleans.bake, booleans/sdf_bake.cpp): the baker keeps exact distances within three cells of a surface. At most
+# this many cells
+# along a side (a long meeting is baked coarser). A cell of 1/2.5 of the width: exact distances a little past the width,
+# so the fill fades out to nothing within the grid's exact band.
+BLEND_CELLS = 1024
+
+
+def width_of(mesh, materials):
+    """A mesh's rounding width as it renders: its object's own (MoonRay tab) over its materials' widest; 0 for none."""
+    if mesh.get('subdivision'):
+        return 0.0
+    held = mesh.get('geometry_settings') or {}
+    try:
+        own = float(held.get('round_width') or 0.0)
+    except (TypeError, ValueError):
+        own = 0.0
+    if own > 0.0 and math.isfinite(own):
+        return own
+    tags = set(mesh.get('face_materials') or [mesh.get('material', '')])
+    widths = [settings(materials.get(t) if t in materials else materials.get('')) for t in tags]
+    return max([w[0] for w in widths if w] or [0.0])
+
+
+def _bounds(points):
+    return [min(p[k] for p in points) for k in range(3)], [max(p[k] for p in points) for k in range(3)]
+
+
+def blends(scene, names):
+    """['blend <a> <b> <width> <field a> <field b>'] for each pair of rounding meshes that meet (paths with spaces as
+    %20). Instanced meshes are left out (their fields would be in their own space)."""
+    from . import render_booleans
+    materials = scene.get('materials') or {}
+    found = []
+    for mesh in scene.get('meshes') or []:
+        if mesh.get('instances') or not mesh.get('faces'):
+            continue
+        width = width_of(mesh, materials)
+        if not width > 0.0:
+            continue
+        identity = str(mesh.get('identity', ''))
+        if not names.get(identity):
+            continue
+        points, faces = render_booleans.world_mesh(mesh)
+        if points:
+            found.append((identity, width, points, faces, _bounds(points)))
+    lines = []
+    for i in range(len(found)):
+        for j in range(i + 1, len(found)):
+            a, b = found[i], found[j]
+            k = max(a[1], b[1])
+            pad = 3.0 * k
+            lo = [max(a[4][0][c], b[4][0][c]) - pad for c in range(3)]
+            hi = [min(a[4][1][c], b[4][1][c]) + pad for c in range(3)]
+            if any(h <= l for l, h in zip(lo, hi)):
+                continue  # too far apart to meet
+            longest = max(h - l for l, h in zip(lo, hi))
+            cells = max(8, min(BLEND_CELLS, int(math.ceil(longest / (k / 2.5)))))
+            try:
+                field_a = render_booleans.bake(a[2], a[3], (lo, hi), cells).as_posix().replace(' ', '%20')
+                field_b = render_booleans.bake(b[2], b[3], (lo, hi), cells).as_posix().replace(' ', '%20')
+            except (OSError, ValueError, subprocess.SubprocessError):
+                continue  # no baker, or it failed: the meshes keep their own edges' rounding there
+            for name_a in names[a[0]]:
+                for name_b in names[b[0]]:
+                    lines.append('blend %s %s %.7g %s %s' % (name_a, name_b, k, field_a, field_b))
+    return lines

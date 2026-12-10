@@ -94,6 +94,7 @@ protected:
         std::shared_ptr<const rainbow::Table> table = tableAt(path);
         if (!table) return;
         auto mixer = std::make_unique<rainbow::Mixer>();
+        mixer->bands = get(attrRainbowBands);  // which bows: both, the lower only, the higher only
         const bool made = rate > 0.0f ? mixer->makeRain(*table, rate)
                                       : mixer->make(*table, get(attrDropRadius), max(0.0f, get(attrDropSpread)));
         if (!made) return;

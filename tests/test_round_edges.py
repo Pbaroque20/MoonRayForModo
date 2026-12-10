@@ -132,6 +132,91 @@ class Kit(unittest.TestCase):
         self.assertEqual(len([line for line in text.splitlines() if line.startswith('k ')]), 16)
 
 
+class Meshes(unittest.TestCase):
+    """Rounding where meshes meet (the SDF blend, rounding/round_blend.h), n-gons, and the meshes' own space."""
+    CUBE = [[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+    FACES = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
+
+    def scene(self, second_at):
+        def box(name, x):
+            return {'name': name, 'identity': name, 'vertices': self.CUBE, 'faces': self.FACES, 'material': 'r',
+                    'matrix': [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, x, 0, 0, 1]}
+        return {'materials': {'r': {'round_edge_width': 0.05, 'round_edge_angle': 40.0}},
+                'meshes': [box('a', 0.0), box('b', second_at)]}
+
+    def baked(self):
+        made = []
+        def bake(points, faces, region=None, cells=160):
+            made.append((region, cells))
+            return pathlib.Path('C:/Cache Folder/field%d.msdf' % len(made))
+        return made, bake
+
+    def test_meshes_that_meet_are_blended(self):
+        from moonray_modo import render_booleans
+        made, bake = self.baked()
+        held = render_booleans.bake
+        render_booleans.bake = bake
+        try:
+            lines = round_edges.blends(self.scene(0.8), {'a': ['/modo/mesh/1'], 'b': ['/modo/mesh/2']})
+        finally:
+            render_booleans.bake = held
+        self.assertEqual(len(lines), 1)
+        word, first, second, width, field_a, field_b = lines[0].split()
+        self.assertEqual((word, first, second, float(width)), ('blend', '/modo/mesh/1', '/modo/mesh/2', 0.05))
+        self.assertEqual(field_a, 'C:/Cache%20Folder/field1.msdf')  # spaces kept apart from the line's own
+        # Both fields over where they meet (the overlap, three widths around), a cell 1/2.5 of the width along its
+        # longest side (1.3: the boxes' whole height).
+        (lo, hi), cells = made[0]
+        self.assertAlmostEqual(lo[0], 0.3 - 0.15)
+        self.assertAlmostEqual(hi[0], 0.5 + 0.15)
+        self.assertEqual(cells, 65)
+
+    def test_meshes_apart_are_not(self):
+        from moonray_modo import render_booleans
+        made, bake = self.baked()
+        held = render_booleans.bake
+        render_booleans.bake = bake
+        try:
+            self.assertEqual(round_edges.blends(self.scene(3.0), {'a': ['m1'], 'b': ['m2']}), [])
+        finally:
+            render_booleans.bake = held
+        self.assertEqual(made, [])
+
+    def test_no_baker_leaves_the_edges(self):
+        from moonray_modo import render_booleans
+        held = render_booleans.bake
+        def broken(*args, **kwargs):
+            raise ValueError('This runtime has no sdf_bake.exe')
+        render_booleans.bake = broken
+        try:
+            self.assertEqual(round_edges.blends(self.scene(0.8), {'a': ['m1'], 'b': ['m2']}), [])
+        finally:
+            render_booleans.bake = held
+
+    def test_a_concave_ngon_rounds_its_notch_inward(self):
+        # An L-shaped prism: its caps are concave hexagons, their centroids outside the notch's edges. The notch's
+        # vertical edge is concave, every other convex.
+        ring = [(0, 0), (2, 0), (2, 1), (1, 1), (1, 2), (0, 2)]
+        vertices = [[x, 0, z] for x, z in ring] + [[x, 1, z] for x, z in ring]
+        # Wound outward, as Modo winds a closed mesh.
+        faces = [[0, 1, 2, 3, 4, 5], [11, 10, 9, 8, 7, 6]] + [[6 + i, 6 + (i + 1) % 6, (i + 1) % 6, i] for i in range(6)]
+        mesh = {'vertices': vertices, 'faces': faces, 'material': 'r'}
+        edges, _ = round_edges.rounded(mesh, {'r': {'round_edge_width': 0.1, 'round_edge_angle': 40.0}})
+        concave = [e for e in edges if not e[7]]
+        self.assertEqual(len(edges), 18)
+        self.assertEqual(len(concave), 1)  # the notch's vertical edge: its cap edges are convex
+        notch = [e for e in concave if abs(e[0][0] - 1) < 1e-9 and abs(e[0][2] - 1) < 1e-9 and abs(e[1][0] - 1) < 1e-9 and abs(e[1][2] - 1) < 1e-9]
+        self.assertEqual(len(notch), 1)
+
+    def test_own_space_writes_each_mesh_once(self):
+        mesh = {'name': 'a', 'identity': 'a', 'vertices': self.CUBE, 'faces': self.FACES, 'material': 'r',
+                'instances': [[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1] for x in (0, 3, 6)]}
+        scene = {'materials': {'r': {'round_edge_width': 0.05, 'round_edge_angle': 40.0}}, 'meshes': [mesh]}
+        self.assertEqual(round_edges.description(scene, {'a': ['i0', 'i1', 'i2']}), '')  # world space: instances wait
+        text = round_edges.description(scene, {'a': ['i0', 'i1', 'i2']}, local=True)
+        self.assertEqual([l for l in text.splitlines() if not l.startswith(('e ', 'k '))], ['mesh i0 20', 'same i1 i0', 'same i2 i0'])
+
+
 class Engines(unittest.TestCase):
     @unittest.skipUnless(COMPILER.is_file(), 'Native compiler required')
     def test_rays_meet_the_virtual_fillet(self):
@@ -157,7 +242,7 @@ class Engines(unittest.TestCase):
         self.assertIn('roundedge::onFillet(roundTables(), ray, out, n);', read('xpu2/interactive/async_cpu.h'))
         # MoonRay: the Embree filter and the hit moved where it is made ready for shading.
         self.assertIn('modoRoundFilter', read('tools/port_round_edges.py'))
-        self.assertIn("'../../rounding/round_core.h', 'round_xpu2.h'", read('xpu2/interactive/build_async.py'))
+        self.assertIn("'../../rounding/round_core.h', '../../rounding/round_blend.h', 'round_xpu2.h'", read('xpu2/interactive/build_async.py'))
         self.assertIn('renderer.setRoundEdges(rounds);', read('moonlightipr/session/scene_loader.cpp'))
         self.assertIn('rnde::virtualHit(', read('moonlightipr/src/device/kernel.cu'))
 

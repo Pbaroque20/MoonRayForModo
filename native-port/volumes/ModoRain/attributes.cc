@@ -11,6 +11,7 @@ RDL2_DSO_ATTR_DECLARE
     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrDropSpread;
     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::String> attrRainbowTable;
     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrFallbackAnisotropy;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Int>    attrRainbowBands;
 
 RDL2_DSO_ATTR_DEFINE(scene_rdl2::rdl2::VolumeShader)
 
@@ -43,6 +44,16 @@ RDL2_DSO_ATTR_DEFINE(scene_rdl2::rdl2::VolumeShader)
         "How forward the rain scatters where it shows no rainbow (MOONRAY_MODO_RAINBOW=0 or no table): MoonRay's "
         "own Henyey-Greenstein phase.");
 
+    attrRainbowBands = sceneClass.declareAttribute<scene_rdl2::rdl2::Int>("rainbow_bands", 0, scene_rdl2::rdl2::FLAGS_ENUMERABLE);
+    sceneClass.setEnumValue(attrRainbowBands, 0, "both");
+    sceneClass.setEnumValue(attrRainbowBands, 1, "lower only");
+    sceneClass.setEnumValue(attrRainbowBands, 2, "higher only");
+    sceneClass.setMetadata(attrRainbowBands, "label", "rainbow bands");
+    sceneClass.setMetadata(attrRainbowBands, "comment",
+        "Which bows the rain shows: both; the lower (the primary, inner and brighter, with the brighter sky inside it) only; "
+        "or the higher (the secondary, outer, its colours reversed) only. The other's light is taken out of the rain "
+        "(rainbow/rainbow_phase.h Mixer::bands).");
+
     sceneClass.setGroup("Rain", attrRainRate);
     sceneClass.setGroup("Rain", attrDensity);
     sceneClass.setGroup("Rain", attrExtinction);
@@ -50,5 +61,6 @@ RDL2_DSO_ATTR_DEFINE(scene_rdl2::rdl2::VolumeShader)
     sceneClass.setGroup("Rain", attrDropSpread);
     sceneClass.setGroup("Rain", attrRainbowTable);
     sceneClass.setGroup("Rain", attrFallbackAnisotropy);
+    sceneClass.setGroup("Rain", attrRainbowBands);
 
 RDL2_DSO_ATTR_END

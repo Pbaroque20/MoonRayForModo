@@ -3066,18 +3066,54 @@ private:
     const rnde::Scene* roundsSent_ = nullptr;
     void uploadRounds(const cpu::Plan& plan) {
         scene_.roundGrids = scene_.roundMeshGrid = scene_.roundEdges = scene_.roundCells = scene_.roundList = scene_.roundCorners = nullptr;
+        scene_.roundBlends = nullptr;
+        scene_.roundBlendData.clear();
+        scene_.roundBlendCount = 0;
         roundsSent_ = plan.rounds.get();
         if (!plan.rounds || plan.roundMeshGrid.empty()) return;
         gpu::Allocating what("the rounded edges' edges");
         const rnde::Scene& r = *plan.rounds;
         const std::vector<unsigned> list = r.list.empty() ? std::vector<unsigned>{0u} : r.list;
-        scene_.roundGrids = upload(r.grids.data(), r.grids.size() * sizeof(rnde::Grid));
+        const std::vector<rnde::Grid> grids = r.grids.empty() ? std::vector<rnde::Grid>(1) : r.grids;
+        scene_.roundGrids = upload(grids.data(), grids.size() * sizeof(rnde::Grid));
         scene_.roundMeshGrid = upload(plan.roundMeshGrid.data(), plan.roundMeshGrid.size() * sizeof(int));
-        scene_.roundEdges = upload(r.edges.data(), r.edges.size() * sizeof(rnde::Edge));
-        scene_.roundCells = upload(r.cells.data(), r.cells.size() * sizeof(unsigned));
+        const std::vector<rnde::Edge> edges = r.edges.empty() ? std::vector<rnde::Edge>(1) : r.edges;
+        const std::vector<unsigned> cells = r.cells.empty() ? std::vector<unsigned>(2, 0u) : r.cells;
+        scene_.roundEdges = upload(edges.data(), edges.size() * sizeof(rnde::Edge));
+        scene_.roundCells = upload(cells.data(), cells.size() * sizeof(unsigned));
         scene_.roundList = upload(list.data(), list.size() * sizeof(unsigned));
         const std::vector<rnde::Corner> corners = r.corners.empty() ? std::vector<rnde::Corner>(1) : r.corners;
         scene_.roundCorners = upload(corners.data(), corners.size() * sizeof(rnde::Corner));
+        // Where two rounding meshes meet (round_blend.h): their fields' values on the card, by their host arrays.
+        if (!plan.roundBlends.empty()) {
+            std::map<const float*, const float*> sent;
+            std::vector<rnde::Blend> blends(plan.roundBlends);
+            // Each blend's meshes' rounding on the card: the same places in the tables just sent.
+            const auto onCard = [](const auto* host, const auto* hostBase, const B& sent) {
+                using T = std::remove_cv_t<std::remove_pointer_t<decltype(host)>>;
+                return host ? reinterpret_cast<const T*>(sent->pointer) + (host - hostBase) : nullptr;
+            };
+            for (auto& bl : blends) {
+                bl.roundA = onCard(bl.roundA, r.grids.data(), scene_.roundGrids);
+                bl.roundB = onCard(bl.roundB, r.grids.data(), scene_.roundGrids);
+                bl.edges = reinterpret_cast<const rnde::Edge*>(scene_.roundEdges->pointer);
+                bl.corners = reinterpret_cast<const rnde::Corner*>(scene_.roundCorners->pointer);
+                bl.cells = reinterpret_cast<const unsigned*>(scene_.roundCells->pointer);
+                bl.list = reinterpret_cast<const unsigned*>(scene_.roundList->pointer);
+            }
+            for (auto& bl : blends)
+                for (sdfb::Grid* g : {&bl.a, &bl.b}) {
+                    auto known = sent.find(g->values);
+                    if (known == sent.end()) {
+                        B values = upload(g->values, size_t(g->n[0]) * g->n[1] * g->n[2] * sizeof(float));
+                        known = sent.emplace(g->values, reinterpret_cast<const float*>(values->pointer)).first;
+                        scene_.roundBlendData.push_back(values);
+                    }
+                    g->values = known->second;
+                }
+            scene_.roundBlends = upload(blends.data(), blends.size() * sizeof(rnde::Blend));
+            scene_.roundBlendCount = unsigned(blends.size());
+        }
         scene_.roundMeshCount = unsigned(plan.roundMeshGrid.size());
         scene_.roundGridCount = unsigned(r.grids.size());
     }
@@ -3177,6 +3213,9 @@ private:
         B rainbows;                  // the rain volumes' tables (uploadGrids), and their arrays
         B cutters, cutterList, booleanRoles;  // render booleans (uploadBooleans), and their grids' values
         B roundGrids, roundMeshGrid, roundEdges, roundCells, roundList, roundCorners;  // rounded edges (uploadRounds)
+        B roundBlends;                   // where rounding meshes meet (rnde::Blend)
+        std::vector<B> roundBlendData;   // their fields' values
+        unsigned roundBlendCount = 0;
         U32 roundMeshCount = 0, roundGridCount = 0;
         std::vector<B> booleanData;
         U32 booleanRoleCount = 0;
@@ -3808,8 +3847,10 @@ private:
                                                         reinterpret_cast<const rnde::Corner*>(scene_.roundCorners->pointer),
                                                         reinterpret_cast<const unsigned*>(scene_.roundCells->pointer),
                                                         reinterpret_cast<const unsigned*>(scene_.roundList->pointer), scene_.roundMeshCount,
-                                                        scene_.roundGridCount}
-                                     : roundedge::Tables{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0u, 0u};
+                                                        scene_.roundGridCount,
+                                                        scene_.roundBlends ? reinterpret_cast<const rnde::Blend*>(scene_.roundBlends->pointer) : nullptr,
+                                                        scene_.roundBlends ? scene_.roundBlendCount : 0u}
+                                     : roundedge::Tables{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0u, 0u, nullptr, 0u};
         p.emissiveRegions = scene_.emissiveRegions ? reinterpret_cast<const volume::Region*>(scene_.emissiveRegions->pointer) : nullptr;
         p.emissionPool = scene_.emissionPool ? reinterpret_cast<const float*>(scene_.emissionPool->pointer) : nullptr;
         p.emissiveRegionCount = scene_.emissiveRegions ? scene_.emissiveRegionCount : 0u;

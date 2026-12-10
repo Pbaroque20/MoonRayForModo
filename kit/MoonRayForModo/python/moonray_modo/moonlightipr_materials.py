@@ -51,6 +51,8 @@ LAYER_MASKED, LAYER_MASK_SHIFT = 1 << 11, 12
 MATERIAL_THIN, MATERIAL_COAT_DIMS, MATERIAL_BECKMANN, MATERIAL_CONDUCTOR, MATERIAL_HAIR, MATERIAL_VOLUME = 1, 2, 16, 32, 64, 128
 # A fog's switch (form 'j'): rain's drops follow its record (Rainbows in rain).
 FOG_RAIN = 4
+# Its bows (the Rain Volume's Rainbow Bands): the higher (secondary) taken out, or the lower (primary).
+FOG_RAIN_LOWER_ONLY, FOG_RAIN_HIGHER_ONLY = 8, 16
 MATERIAL_NO_CAUSTICS = 1024
 MATERIAL_RANDOM_WALK = 2048
 # MoonRay's toon material: its diffuse light banded by a ramp, its highlight by another.
@@ -2739,7 +2741,8 @@ class Compiler:
             rain = fog.get('rain') if not fog.get('grid') else None
             record += struct.pack('<10fi12fi12fI', *numbers, self.grid(fog['grid']) if fog.get('grid') else -1, *rows,
                                   self.grid(fog['glow']) if fog.get('glow') and fog.get('grid') else -1, *glow,
-                                  (int(fog.get('switches', 0)) & 3) | (FOG_RAIN if rain else 0))
+                                  (int(fog.get('switches', 0)) & 3) | (FOG_RAIN if rain else 0)
+                                  | ({1: FOG_RAIN_LOWER_ONLY, 2: FOG_RAIN_HIGHER_ONLY}.get(int(rain.get('bands', 0)), 0) if rain else 0))
             if rain:
                 # Rain's drops (form 'j', Rainbows in rain): its rate, drop radius and spread, and the table they are
                 # mixed from (rainbow/rainbow_phase.h, in MoonLightIPR's renderer).

@@ -237,6 +237,8 @@ struct Plan {
     // Rounded edges (MOONRAY_MODO_ROUND_EDGES; rounding/round_core.h): the kit's sharp edges by mesh, in world space as
     // the meshes are, and each plan mesh's grid among them (-1: none).
     std::shared_ptr<rnde::Scene> rounds;std::vector<int> roundMeshGrid;
+    // Where two rounding meshes meet (rounding/round_blend.h): their fields, and each blend with its two meshes' numbers.
+    std::shared_ptr<rnde::BlendSet> roundFields;std::vector<rnde::Blend> roundBlends;
     // The render space's origin in world space (an empty shading state's P: CookieLightFilter's map evaluation).
     V3 renderOrigin{0,0,0};
     // The mapped volumes' map evaluation (volume_core.h's MapEval, cpu::runVolumeMaps over this plan).
@@ -1823,6 +1825,8 @@ inline volume::Shader admitRainVolume(const rdl::SceneObject& o,unsigned lightSe
   const std::string path=get<rdl::String>(o,"rainbow_table");
   if(const rainbow::Table* table=path.empty()?nullptr:rainbowTable(path)){
    auto mixer=std::make_shared<rainbow::Mixer>();
+   // Which bows (Rainbow Bands): both, the lower only, the higher only.
+   if(all.count("rainbow_bands"))mixer->bands=get<rdl::Int>(o,"rainbow_bands");
    const bool made=rate>0.0f?mixer->makeRain(*table,rate):mixer->make(*table,f1("drop_radius"),std::max(0.0f,f1("drop_spread")));
    if(made){keep=V3{mixer->keep[0],mixer->keep[1],mixer->keep[2]};plan.rainbowMixers.push_back(mixer);plan.rainbowViews.push_back(mixer->view());
     s.rainbow=unsigned(plan.rainbowViews.size());}}}
@@ -4430,7 +4434,21 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
     else{std::vector<int> grids(plan->meshes.size(),-1);bool any=false;
      for(size_t i=0;i<plan->meshes.size();++i){auto g=r->byName.find(plan->meshes[i].geometry);
       if(g!=r->byName.end()){grids[i]=int(g->second);any=true;}}
-     if(any){plan->rounds=std::move(r);plan->roundMeshGrid=std::move(grids);}}}}}
+     // Where two rounding meshes meet: their fields (world space, XPU2's), each blend's meshes by their names.
+     std::vector<rnde::Blend> blends;std::shared_ptr<rnde::BlendSet> fields;
+     if(!r->blends.empty()){fields=std::make_shared<rnde::BlendSet>();
+      if(!fields->load(r->blends))std::fprintf(stderr,"XPU2: rounded edges where meshes meet not read: %s\n",fields->error.c_str());
+      else for(size_t b=0;b<fields->blends.size();++b){rnde::Blend bl=fields->blends[b];
+       for(size_t i=0;i<plan->meshes.size();++i){if(plan->meshes[i].geometry==fields->names[b].first)bl.first=int(i);
+        if(plan->meshes[i].geometry==fields->names[b].second)bl.second=int(i);}
+       if(bl.first<0||bl.second<0)continue;
+       // Each mesh's own rounding (round_blend.h roundedDistance), in the scene's arrays.
+       auto ga=r->byName.find(fields->names[b].first),gb=r->byName.find(fields->names[b].second);
+       bl.roundA=ga!=r->byName.end()?&r->grids[ga->second]:nullptr;bl.roundB=gb!=r->byName.end()?&r->grids[gb->second]:nullptr;
+       bl.edges=r->edges.data();bl.corners=r->corners.data();bl.cells=r->cells.data();bl.list=r->list.data();
+       blends.push_back(bl);}}
+     if(any||!blends.empty()){plan->rounds=std::move(r);plan->roundMeshGrid=std::move(grids);
+      plan->roundFields=std::move(fields);plan->roundBlends=std::move(blends);}}}}}
  // The mapped volumes' extinction, and the emissive ones' regions from their maps (computeEmissionDistribution).
  if(!mappedVolumes.empty()){plan->volumeMaps=volume::MapEval{&runVolumeMaps,plan.get()};
   for(const auto& mv:mappedVolumes){

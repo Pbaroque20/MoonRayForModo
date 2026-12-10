@@ -343,11 +343,28 @@ struct GpuBackend {
     __device__ unsigned anyHitFlag() const {
         return params.booleanRoles || params.rounds.grids ? OPTIX_RAY_FLAG_ENFORCE_ANYHIT : OPTIX_RAY_FLAG_DISABLE_ANYHIT;
     }
-    // The nearest surface a ray meets (that render booleans keep).
+    // The nearest surface a ray meets (that render booleans keep). Rounded edges: a ray from a corner a convex fillet cuts
+    // away (the floor under a rounded bottom edge) that enters the rounded mesh before what it met is on the fillet
+    // there, the mesh's own surface: traced again keeping the cut-away corners and seeing only back faces (from inside
+    // the hard mesh, its faces are back faces), which __anyhit__boolean reads as that trace (round_xpu2.h onPocket).
     __device__ resume::Hit traceSurfaces(const surface::Ray& ray) {
+        resume::Hit out = traceSurfacesOnce(ray, false);
+        if (params.rounds.grids && params.rounds.gridCount) {
+            const float o[3] = {ray.origin.x, ray.origin.y, ray.origin.z}, d[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
+            const float tp = roundedge::pocketDistance(params.rounds, o, d, out.geom != ~0u ? out.t : ray.farT);
+            if (tp > 0.0f) {
+                resume::Hit under = traceSurfacesOnce(ray, true);
+                if (under.geom != ~0u && under.t >= tp && roundedge::onPocket(params.rounds, ray, under, tp)) return under;
+            }
+        }
+        return out;
+    }
+    __device__ resume::Hit traceSurfacesOnce(const surface::Ray& ray, bool hard) {
         unsigned instance = ~0u, primitive = 0;
         optixTrace(params.traversable, f3(ray.origin), f3(ray.direction), ray.nearT, ray.farT, time, ray.mask & 0xffu,
-                   anyHitFlag() | OPTIX_RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0, 1, 0, instance, primitive);
+                   hard ? OPTIX_RAY_FLAG_ENFORCE_ANYHIT | OPTIX_RAY_FLAG_CULL_FRONT_FACING_TRIANGLES
+                        : anyHitFlag() | OPTIX_RAY_FLAG_CULL_BACK_FACING_TRIANGLES,
+                   0, 1, 0, instance, primitive);
         resume::Hit h;
         if (instance == ~0u || instance >= params.config->meshes) return h;
         h.geom = instance;

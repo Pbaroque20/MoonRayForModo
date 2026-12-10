@@ -145,6 +145,11 @@ struct Table {
 struct Mixer {
     std::vector<float> theta, rgb, cdf;
     float keep[3] = {1, 1, 1};  // the share of scattering past the forward peak, per channel
+    // Which bows (the Rain Volume's Rainbow Bands): 0 both; 1 the lower only (the secondary's ridge, just outside
+    // Alexander's dark band, flattened to the sky beside it); 2 the higher only (all inside the dark band, the primary
+    // and the brighter sky it lights inside itself, down to the dark band's level). Set before make; the light taken out
+    // is lost, not given to the rest (no renormalising), as where the bow is not.
+    int bands = 0;
 
     // Rain of rateMMh millimetres an hour, its drops as rain has them (Marshall & Palmer 1948): diameters D (mm)
     // numbering N0 exp(-lambda D) per cubic metre and millimetre of D, lambda = 4.1 rateMMh^-0.21 per mm. Over the
@@ -225,6 +230,7 @@ struct Mixer {
             if (!(whole > 0)) return false;
             for (size_t a = 0; a < A; ++a) rgb[a * 3 + size_t(c)] = float(rgb[a * 3 + size_t(c)] / whole);
         }
+        cull();
         // The sampling density: the channels' mean, its cumulative share step by step.
         double run = 0.0;
         cdf[0] = 0.0f;
@@ -237,6 +243,43 @@ struct Mixer {
         for (size_t a = 0; a < A; ++a) cdf[a] = float(sum[a] / run);
         cdf[A - 1] = 1.0f;
         return true;
+    }
+
+    // The dark band: the channels' mean at its least between the bows (125 to 140 degrees).
+    size_t darkBand() const {
+        const double lo = 125.0 * 3.14159265358979323846 / 180.0, hi = 140.0 * 3.14159265358979323846 / 180.0;
+        size_t best = 0;
+        double least = 1e300;
+        for (size_t a = 0; a < theta.size(); ++a) {
+            if (theta[a] < lo || theta[a] > hi) continue;
+            const double m = rgb[a * 3] + rgb[a * 3 + 1] + rgb[a * 3 + 2];
+            if (m < least) least = m, best = a;
+        }
+        return best;
+    }
+    void cull() {
+        if (bands != 1 && bands != 2) return;
+        const size_t A = theta.size(), dark = darkBand();
+        if (!dark) return;
+        if (bands == 2) {
+            // The lower bow out: everything past the dark band down to its level.
+            for (size_t a = dark + 1; a < A; ++a)
+                for (int c = 0; c < 3; ++c) rgb[a * 3 + c] = std::min(rgb[a * 3 + c], rgb[dark * 3 + c]);
+            return;
+        }
+        // The higher bow out: its ridge, from 14 degrees short of the dark band to it, a straight line between the two.
+        const double from = theta[dark] - 14.0 * 3.14159265358979323846 / 180.0;
+        size_t start = dark;
+        while (start > 0 && theta[start - 1] >= from) --start;
+        if (start == dark) return;
+        const double t0 = theta[start], t1 = theta[dark];
+        for (size_t a = start + 1; a < dark; ++a) {
+            const double f = (theta[a] - t0) / (t1 - t0);
+            for (int c = 0; c < 3; ++c) {
+                const double line = rgb[start * 3 + c] + f * (rgb[dark * 3 + c] - rgb[start * 3 + c]);
+                rgb[a * 3 + c] = float(std::min<double>(rgb[a * 3 + c], line));
+            }
+        }
     }
 
     View view() const {

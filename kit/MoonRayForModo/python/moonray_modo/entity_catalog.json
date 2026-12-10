@@ -8388,6 +8388,19 @@
         "name": "rain_rate",
         "type": "Float"
       },
+      "rainbow_bands": {
+        "comment": "Which bows the rain shows: both; the lower (the primary, inner and brighter, with the brighter sky inside it) only; or the higher (the secondary, outer, its colours reversed) only. The other's light is taken out of the rain (rainbow/rainbow_phase.h Mixer::bands).",
+        "default": 0,
+        "enum": {
+          "both": 0,
+          "lower only": 1,
+          "higher only": 2
+        },
+        "group": "Rain",
+        "label": "rainbow bands",
+        "name": "rainbow_bands",
+        "type": "Int"
+      },
       "rainbow_table": {
         "comment": "The drops' scattering, worked out by Mie theory (rainbow/mie_tables.cpp): rainbow_phase.bin. Without it the rain scatters by fallback_anisotropy.",
         "default": "",
