@@ -45,6 +45,9 @@
 - **Every MoonRay camera's and light's own tab** (dwTiltShiftCamera, dwPerspectiveCamera, the MoonRay lights...) **shows its controls again**, such as the tilt-shift camera's lens tilt and tilt direction. They had gone missing since the cameras and lights became Modo items.
 - **XPU2:** a scene with no meshes no longer goes over to MoonRay XPU; Light and Material Samples go up to 16.
 - **The graph editor** marks the inputs MoonLightIPR does not draw orange, with a restricted sign.
+
+  ![A MoonShine material's inputs in the graph editor, those MoonLightIPR does not draw in orange with a restricted sign](images/graph-editor-not-drawn.png)
+
 - **New materials start at roughness 0.**
 
 **Install** the new kit and runtime together, then **Compile XPU2 Shaders** once more (MoonRay > XPU2): XPU2's graphics card programs changed.
