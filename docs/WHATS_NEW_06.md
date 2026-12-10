@@ -16,15 +16,7 @@
 
   ![A rounded cube under a low sun: the plugin's rounded edges (left) beside a cube modelled with rounded edges (right)](images/rounded-edges-virtual-vs-real.jpg)
 
-  N-gons round as well as quads: an aluminium profile whose end caps are single 468-sided polygons, sharp and with 1.5 mm rounded edges, and its end cap close up.
-
-  ![An aluminium profile with 468-sided end caps, sharp (left) and with 1.5 mm rounded edges (right)](images/rounded-edges-ngon.jpg)
-
-  ![The 468-sided end cap close up, sharp above and rounded below](images/rounded-edges-ngon-cap.jpg)
-
   Where two rounding meshes meet or cross, the crease between them is rounded too, as Modo rounds it: each mesh's shape near the meeting is baked once into the cache folder, and the renderers fill the crease with a fillet of the rounding width that follows each mesh's own rounded edges.
-
-  ![A post standing in a slab: edge rounding only (left), and with the crease where they meet rounded too (right)](images/rounded-edges-meshes-meet.jpg)
 
 - **Dielectric Priority** (the object's MoonRay tab): overlapping glass and water, such as a drink in a glass, render as one, the higher priority taking the overlap. On with Render Settings > Overlapping Dielectrics.
 - **Render booleans:** a Render Boolean item cuts meshes at render time, in every engine.
