@@ -34,6 +34,14 @@
 - **A chosen denoiser applies in every engine**: there is no separate Denoise Preview switch.
 - The Ocean and Backplate items are **dwOcean** and **dwBackplate** on the MoonRay tab.
 - **The graph editor's Save Preset** asks where to save the preset.
+- **Rain Volume's Rainbow Bands:** show both bows, only the lower (the primary), or only the higher (the secondary). A Rain Volume with no sun to make its rainbow says so when you render.
+- **Render booleans' cut faces** take the material the boolean is given, Local Shader and Use Surface included.
+- **XPU2 Rhea's hybrid look**, the new default: Rhea's own colours wherever it has seen the view, fading into the smooth gradient where it has not.
+- **Realtime in scenes of heavy replicators:** after a camera orbit, XPU2 gets the update in about 2 seconds, where it took up to 15.
+- **XPU2 renders very small instances**, such as thousands of tiny replicated jellyfish, that it refused as broken before.
+- **MaterialX files built from BSDF closures** import as one MoonRay material each, such as a glazed ceramic with gold and dust.
+- **UDIM texture sets render on Windows**, and MoonLightIPR draws node textures over them tile by tile.
+- **Export AOVs** keeps the environment in the beauty when the render kept it, in the denoised beauty of a multilayer EXR too.
 
 ## New in 0.6.2
 

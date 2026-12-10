@@ -24,6 +24,8 @@ https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 - **Rain Volume:** rain that makes rainbows, the primary bow and the secondary, from the drops' own optics
 - **Dielectric Priority:** overlapping glass and water, such as a drink in a glass, render as one
 - **Render booleans** in every engine; a chosen denoiser applies in every engine
+- **XPU2 Rhea's hybrid look** by default; realtime orbits in heavy replicator scenes reach XPU2 in about 2 seconds
+- MaterialX files built from BSDF closures import; UDIM sets render on Windows; Export AOVs keeps the environment in the beauty
 
 | | |
 |---|---|
