@@ -21,7 +21,7 @@ https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 **Coming in 0.6.3:**
 
 - **Rounded edges:** Modo's Rounded Edge Width renders as truly rounded edges in light, shadow and reflections, n-gons included, set per object on its MoonRay tab; where two rounding meshes meet, the crease between them rounds too
-- **Rain Volume:** rain that makes rainbows, the primary bow and the secondary, from the drops' own optics
+- **Rain Volume:** rain that makes rainbows, the primary bow and the secondary, from the drops' own optics; its curtain can be endless, like part of the sky (Infinite Depth), show the bows alone without the rain (Hide Drops), and fade out softly at its edges (Feather)
 - **Dielectric Priority:** overlapping glass and water, such as a drink in a glass, render as one
 - **Render booleans** in every engine; a chosen denoiser applies in every engine
 - **XPU2 Rhea's hybrid look** by default: while XPU2 works, the preview shows the lighting it has already rendered where it has seen the view, and a smooth shaded gradient where it has not, the two fading together
@@ -32,6 +32,8 @@ https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 |---|---|
 | ![A double rainbow in a rain curtain against a dark sky](docs/images/rainbow-double.png) | ![A rainbow across a daylight sky over the sea](docs/images/rainbow-daylight.png) |
 | ![A rounded cube under a low sun: the plugin's rounded edges beside a cube modelled with rounded edges](docs/images/rounded-edges-virtual-vs-real.jpg) | ![Render booleans: a sphere with a wedge cut out, a block of cheese with round holes, and a sphere cut by a cylinder, cut at render time](docs/images/render-booleans.webp) |
+
+![The Rain Volume's curtain six ways: rain with its rainbow; feathered at its edges; with Infinite Depth; with Hide Drops, the bows alone; Hide Drops feathered; and Infinite Depth with Hide Drops](docs/images/rain-curtain-modes.png)
 
 More in [What's new in 0.6](docs/WHATS_NEW_06.md#coming-in-063).
 
