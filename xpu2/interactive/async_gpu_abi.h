@@ -136,6 +136,8 @@ struct LaunchParams {
     U32 volumeGridCount, emissiveRegionCount;
     const rainbow::View* rainbows;  // the rain volumes' tables (Rainbows in rain; volume_core.h's Phase)
     U32 rainbowCount, rainbowPad;
+    const void* rainOverlays;  // the rain curtains drawn as overlays (volume_core.h RainOverlay)
+    U32 rainOverlayCount, rainOverlayPad;
     // Render booleans (booleans/sdf_booleans.h; cpu::Plan's booleans): the cutters, their lists, each mesh's role (null:
     // no mesh is cut).
     const sdfb::Cutter* cutters;

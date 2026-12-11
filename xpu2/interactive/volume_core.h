@@ -14,7 +14,7 @@
 #include "volume_grid.h"
 #include "volume_emission.h"
 // Rainbows in rain (MOONRAY_MODO_RAINBOW, tools/port_rainbow.py): a RainVolume's drops scatter by a table per colour.
-#include "../../rainbow/rainbow_phase.h"
+#include "../../rainbow/rain_overlay.h"
 
 namespace xpu2::interactive::volume {
 using surface::V3;
@@ -102,7 +102,31 @@ struct Shader {
     // A RainVolume (MOONRAY_MODO_RAINBOW): its drops' table in the grids' rainbows, plus one (0: none, it scatters
     // by g as MoonRay's volumes do).
     U32 rainbow;
+    // A RainVolume feathered toward its curtain's sides (feather, rainbow/rain_overlay.h featherAt): no longer even, its
+    // extinction times the fade at each point (render space to the curtain's own, made again as the camera moves).
+    float rainFeather;
+    float rainToLocal[12];   // render space to the curtain's
+    float rainWorld[12];     // world to the curtain's (kept, to make rainToLocal again)
+    float rainHalf[3];
+    U32 rainOverlay;  // an overlay's place among the plan's rain overlays, plus one (0: none)
 };
+// A rain curtain drawn as an overlay (Infinite Depth, Hide Drops; rainbow/rain_overlay.h): its curtain in world space and
+// its phase among the grids' rainbows (the index, not plus one).
+struct RainOverlay {
+    rainbow::Curtain curtain;
+    U32 view;
+};
+// The fade of a feathered rain at render point p (1 where it is not feathered).
+X2_HD inline float rainFade(const Shader& s, V3 p) {
+    if (!(s.rainFeather > 0.0f)) return 1.0f;
+    const float* m = s.rainToLocal;
+    const float q[3] = {m[0] * p.x + m[1] * p.y + m[2] * p.z + m[3], m[4] * p.x + m[5] * p.y + m[6] * p.z + m[7],
+                        m[8] * p.x + m[9] * p.y + m[10] * p.z + m[11]};
+    rainbow::Curtain c;
+    c.half[0] = s.rainHalf[0], c.half[1] = s.rainHalf[1], c.half[2] = s.rainHalf[2];
+    c.feather = s.rainFeather;
+    return rainbow::featherAt(c, q);
+}
 // GPU_VOLUME_MAPS: mapped volumes on the CUDA lane: their map programs (procedural maps, constants, ramps; no image
 // textures) run at each sample point by the map interpreter built into the volume module (async_gpu_device.h's deviceVolumeMaps), as the host
 // runs them, so a glowing volume whose maps give its emission no longer leaves the whole scene to the CPU. Off: their
@@ -168,7 +192,8 @@ struct Step {
     U32 rainbow = 0;           // its rain's table (Shader::rainbow) and the rain's share of its scattering
     float rainShare = 0.0f;
 };
-X2_HD inline bool homogeneous(const Shader& s) { return s.kind == KindBase; }
+// A feathered rain is not even (its extinction falls toward its curtain's sides): marched as an uneven volume.
+X2_HD inline bool homogeneous(const Shader& s) { return s.kind == KindBase && !(s.rainFeather > 0.0f); }
 // Whether the GPU's programs render a volume (async_gpu.h, async_gpu_device.h): a homogeneous BaseVolume, a VDB volume
 // whose grids are on the card, or a mapped one whose maps give its attenuation alone (baked into a dense grid the GPU
 // holds, or taken at the render origin unbaked); glowing or not (GpuEmission: their emissive regions are on the card
@@ -329,7 +354,8 @@ X2_HD inline Local localAt(const Shader& s, const Grids& grids, V3 p, float dept
         const V3 emission = cmax0(scaled(m.emissionColor, m.emissionIntensity));
         return Local{sigmaT, cmax0(times(V3{d, d, d}, color)), emission, fminf(fmaxf(m.anisotropy, -1.0f), 1.0f)};
     }
-    return Local{extinction(s, depth), albedo(s, depth), cmax0(s.emission), s.g};
+    // A feathered rain: its extinction times the fade there (RainVolume::extinct).
+    return Local{scaled(extinction(s, depth), rainFade(s, p)), albedo(s, depth), cmax0(s.emission), s.g};
 }
 // evalVolumeShaders over the volumes a stretch is in (a bit each), as the overlap mode combines them: extinction,
 // scattering, the anisotropy (scattering-weighted) and the light set of the chosen volume (the thickest for SUM).

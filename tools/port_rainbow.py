@@ -326,6 +326,39 @@ if 'modoRainbowShare' not in text:
             volumeDepth++;''', what=what)
     write(VOLUME, text)
 
+# ---- The rain as an overlay (Infinite Depth, Hide Drops: rainbow/rain_overlay.h) ----------------------------------
+# A RainVolume drawn as an overlay is no medium; every ray crossing its curtain gains the bow's light, once, here, where
+# each ray's volumes are integrated (scalar and vectorised alike), with the path's throughput: camera rays and
+# reflections show it, and the volume's early return for a ray through no medium does not skip it.
+overlay_text = VOLUME.read_text(encoding='utf-8')
+if 'modo_rainbow::addOverlays' not in overlay_text:
+    overlay_text = edit(overlay_text, '''    // Set the proper ray mask. If lobeType is 0,
+''', '''    // Modo: rain curtains drawn as overlays (tools/port_rainbow.py, rainbow/rain_overlay.h). A ray given their light
+    // counts as one that met a volume, or a ray that goes on to a surface would leave it out.
+    bool modoOverlaid = false;
+    if (shading::modo_rainbow::enabled()) {
+        const float modoO[3] = {ray.org.x, ray.org.y, ray.org.z}, modoD[3] = {ray.dir.x, ray.dir.y, ray.dir.z};
+        float modoBow[3] = {0.0f, 0.0f, 0.0f};
+        if (shading::modo_rainbow::addOverlays(modoO, modoD, ray.tfar, modoBow)) {
+            radiance += pv.pathThroughput * scene_rdl2::math::Color(modoBow[0], modoBow[1], modoBow[2]);
+            modoOverlaid = true;
+        }
+    }
+
+    // Set the proper ray mask. If lobeType is 0,
+''', what='overlay')
+    overlay_text = edit(overlay_text, '''        volumeRayState.getCurrentVolumeRegions().isVacuum()) {
+        return false;
+    }''', '''        volumeRayState.getCurrentVolumeRegions().isVacuum()) {
+        return modoOverlaid;
+    }''', what='overlay')
+    overlay_text = edit(overlay_text, '''    if (marchingStepsCount == 0) {
+        return false;
+    }''', '''    if (marchingStepsCount == 0) {
+        return modoOverlaid;
+    }''', what='overlay')
+    write(VOLUME, overlay_text)
+
 for path in CHANGED:
     print('changed', path.relative_to(ROOT))
 if not CHANGED:

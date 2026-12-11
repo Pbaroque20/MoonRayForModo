@@ -204,6 +204,10 @@ struct CpuScene {
     aov::Tables aovTables;               // the render outputs' AOV schema (aov_plan.h), none when they have none
     // Shared instances' data (cpu::Mesh::instance): one Embree scene of each, which its instances' geometries instance.
     std::map<const cpu::MeshData*, RTCScene> shared;
+    // Held, so an address names no other mesh while its scene is kept: without it an animation's frame could make a mesh
+    // at the address of one freed since, and take its scene, the old triangles; a hit on one past the new mesh's read
+    // beyond it (the user, 2026-12-10: XPU2 "ended unexpectedly (0xC0000005)" on frame 24 of an animation).
+    std::vector<std::shared_ptr<const cpu::MeshData>> sharedData;
     // Two levels (cpuTwoLevels): each triangle mesh's own scene, by its data and sidedness (the back faces' filter is
     // its geometry's), made once and kept across moves.
     std::map<std::pair<const cpu::MeshData*, bool>, RTCScene> own;
@@ -245,6 +249,7 @@ struct CpuScene {
     }
     void add(unsigned i) {
         const auto& m = *plan->meshes[i].data;
+        cpu::openSurface(m);  // worked out here, with the scene, so a hit only reads it
         if (ownScene(i)) {
             RTCScene& inner = own[{&m, plan->meshes[i].singleSided}];
             if (!inner) {
@@ -290,6 +295,7 @@ struct CpuScene {
             // instance's transform (rows vx, vy, vz, p: Embree's 3x4 column-major), masked by its visibility.
             RTCScene& inner = shared[&m];
             if (!inner) {
+                sharedData.push_back(plan->meshes[i].data);
                 inner = rtcNewScene(device->handle);
                 cpu::need(inner, "Embree scene failure");
                 rtcSetSceneFlags(inner, cpuSceneFlags(*plan));
@@ -460,6 +466,7 @@ struct CpuScene {
         previous.scene = previous.volumes = nullptr;
         shared = std::move(previous.shared);
         previous.shared.clear();
+        sharedData = std::move(previous.sharedData);
         own = std::move(previous.own);
         previous.own.clear();
         volumeOwn = std::move(previous.volumeOwn);
@@ -540,6 +547,18 @@ struct CpuScene {
                 k = volumeOwn.erase(k);
             }
         ownData.erase(std::remove_if(ownData.begin(), ownData.end(), [&](const auto& d) { return !held.count(d.get()); }), ownData.end());
+        // Shared instances' scenes no mesh of the plan instances any more, and their data, let go.
+        std::set<const cpu::MeshData*> sharedUsed;
+        for (const auto& e : plan->meshes)
+            if (e.instance) sharedUsed.insert(e.data.get());
+        for (auto k = shared.begin(); k != shared.end();)
+            if (sharedUsed.count(k->first)) {
+                ++k;
+            } else {
+                rtcReleaseScene(k->second);
+                k = shared.erase(k);
+            }
+        sharedData.erase(std::remove_if(sharedData.begin(), sharedData.end(), [&](const auto& d) { return !shared.count(d.get()); }), sharedData.end());
     }
     // The meshes whose geometries differ between two plans' Embree scenes, where nothing else does (the scenes' flags,
     // their count) and none of them bounds a volume (the volumes' scene is made whole): false otherwise.
@@ -714,7 +733,10 @@ struct CpuBackend {
         if (h.hit.geomID == RTC_INVALID_GEOMETRY_ID) return out;
         out.geom = h.hit.instID[0] != RTC_INVALID_GEOMETRY_ID ? h.hit.instID[0] : h.hit.geomID;
         out.prim = h.hit.primID;
+        // A hit the plan has no mesh or triangle for (a structure out of step with its plan) missed, not read past its end.
+        if (out.geom >= s.plan->meshes.size() || !s.plan->meshes[out.geom].data) return resume::Hit{};
         const auto& mesh = *s.plan->meshes[out.geom].data;
+        if (!mesh.points && !mesh.curveBasis && out.prim >= mesh.triangles.size()) return resume::Hit{};
         if (mesh.points) {
             // The sphere again, from the ray (Points::postIntersect's P on it, Ng from the centre); new rays leave
             // just off it.
@@ -826,6 +848,7 @@ struct CpuBackend {
         attributes.uvs = data.uvs.empty() ? nullptr : data.uvs.data();
         attributes.normalRate = data.normalRate;
         attributes.uvRate = data.uvRate;
+        attributes.openSurface = cpu::openSurface(data);
         attributes.dpds = data.dpds.empty() ? nullptr : data.dpds.data();
         attributes.dpdt = data.dpdt.empty() ? nullptr : data.dpdt.data();
         motion(data, attributes);
@@ -869,6 +892,7 @@ struct CpuBackend {
             attributes.uvs = data.uvs.empty() ? nullptr : data.uvs.data();
             attributes.normalRate = data.normalRate;
             attributes.uvRate = data.uvRate;
+            attributes.openSurface = cpu::openSurface(data);
             attributes.dpds = data.dpds.empty() ? nullptr : data.dpds.data();
             attributes.dpdt = data.dpdt.empty() ? nullptr : data.dpdt.data();
             for (int k = 0; k < 12; ++k) attributes.worldToObject[k] = data.worldToObject[k];
@@ -924,6 +948,7 @@ struct CpuBackend {
         attributes.uvs = data.uvs.empty() ? nullptr : data.uvs.data();
         attributes.normalRate = data.normalRate;
         attributes.uvRate = data.uvRate;
+        attributes.openSurface = cpu::openSurface(data);
         attributes.dpds = data.dpds.empty() ? nullptr : data.dpds.data();
         attributes.dpdt = data.dpdt.empty() ? nullptr : data.dpdt.data();
         for (int k = 0; k < 12; ++k) attributes.worldToObject[k] = data.worldToObject[k];
@@ -1194,7 +1219,8 @@ struct CpuBackend {
     const volume::Shader* volumes() const { return s.plan->volumes.data(); }
     volume::Grids volumeGrids() const {
         return volume::Grids{s.plan->volumeGridViews.data(), U32(s.plan->volumeGridViews.size()), s.plan->volumeMaps.run ? &s.plan->volumeMaps : nullptr,
-                             time, s.plan->rainbowViews.empty() ? nullptr : s.plan->rainbowViews.data(), U32(s.plan->rainbowViews.size())};
+                             time, s.plan->rainbowViews.empty() ? nullptr : s.plan->rainbowViews.data(), U32(s.plan->rainbowViews.size()),
+                             s.plan->rainOverlays.empty() ? nullptr : s.plan->rainOverlays.data(), U32(s.plan->rainOverlays.size())};
     }
     volume::Regions emissiveRegions() const {
         return volume::Regions{s.plan->emissiveRegions.data(), U32(s.plan->emissiveRegions.size()), s.plan->emissionPool.data()};

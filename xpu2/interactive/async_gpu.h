@@ -376,6 +376,7 @@ public:
         // The volumes' records again: a mapped one's settings at the render origin, where the camera now is.
         if (scene_.volumes && !plan->volumes.empty()) {
             scene_.volumes = upload(plan->volumes.data(), plan->volumes.size() * sizeof(volume::Shader));
+            uploadRainOverlays(*plan);  // the rain curtains drawn as overlays, moved with them
             uploadRegions(*plan);
         }
         uploadConfig(plan);
@@ -460,6 +461,7 @@ public:
             // A moved volume's record (its grids' transforms, its settings at the render origin), and its baked grid
             // where it was made again.
             scene_.volumes = upload(plan->volumes.data(), plan->volumes.size() * sizeof(volume::Shader));
+            uploadRainOverlays(*plan);  // the rain curtains drawn as overlays, moved with them
             bool regrid = plan->volumeGridViews.size() != gridsSent_.size();
             for (size_t k = 0; !regrid && k < gridsSent_.size(); ++k) regrid = gridHeld(plan->volumeGridViews[k]) != gridsSent_[k];
             // Or another rain table (a rain volume's rate or drops changed).
@@ -1062,6 +1064,7 @@ public:
             geometry.push_back(entry.geometry);
             shade::MeshAttributes attributes;
             for (int k = 0; k < 12; ++k) attributes.worldToObject[k] = m.worldToObject[k];
+            attributes.openSurface = cpu::openSurface(m);
             if (!m.prims.empty()) {
                 auto prims = upload(m.prims.data(), m.prims.size() * sizeof(shade::PrimAttr));
                 auto data = upload(m.primData.data(), std::max<size_t>(m.primData.size(), 1) * sizeof(float));
@@ -1259,6 +1262,7 @@ public:
             uploadRounds(*plan);
             if (!plan->volumes.empty()) {
                 scene_.volumes = upload(plan->volumes.data(), plan->volumes.size() * sizeof(volume::Shader));
+                uploadRainOverlays(*plan);  // the rain curtains drawn as overlays, moved with them
                 uploadGrids(*plan);
                 uploadRegions(*plan);
                 std::vector<int> meshVolumes;
@@ -3086,18 +3090,35 @@ private:
         scene_.emissionPool = upload(pool.data(), pool.size() * sizeof(float));
         scene_.emissiveRegionCount = U32(plan.emissiveRegions.size());
     }
-    std::vector<const float*> rainbowsSent_;  // the rain tables uploadGrids sent, by their host arrays
+    std::vector<const float*> rainbowsSent_;
+    // The rain curtains drawn as overlays (cpu::Plan's rainOverlays, volume_core.h RainOverlay): their curtains, each
+    // phase an index among the rainbows uploadGrids sent.
+    void uploadRainOverlays(const cpu::Plan& plan) {
+        scene_.rainOverlays = nullptr;
+        scene_.rainOverlayCount = 0;
+        if (plan.rainOverlays.empty()) return;
+        scene_.rainOverlays = upload(plan.rainOverlays.data(), plan.rainOverlays.size() * sizeof(volume::RainOverlay));
+        scene_.rainOverlayCount = U32(plan.rainOverlays.size());
+    }  // the rain tables uploadGrids sent, by their host arrays
     // Render booleans (cpu::Plan's booleans, booleans/sdf_booleans.h): the cutters, with their mesh grids' values, the
     // cutter lists and each mesh's role (with its cut mesh's grid) on the card; none without cuts.
     const sdfb::Scene* booleansSent_ = nullptr;
     // Rounded edges (cpu::Plan's rounds, round_xpu2.h): the grids, each mesh's grid, the edges and the cells' lists.
     const rnde::Scene* roundsSent_ = nullptr;
+    // What was uploaded, held while its address is compared with the next plan's (roundsSent_, booleansSent_,
+    // rainbowsSent_, gridsSent_): freed, a later plan's could be made at the same address and taken for it, its new
+    // data never sent (the CPU lane's Embree scenes had the same trap: the user's animation crashed on frame 24).
+    std::shared_ptr<const rnde::Scene> roundsHeld_;
+    std::shared_ptr<const sdfb::Scene> booleansHeld_;
+    std::vector<std::shared_ptr<rainbow::Mixer>> rainbowsHeld_;
+    std::vector<std::shared_ptr<struct cpu::VdbGridData>> gridsHeld_;
     void uploadRounds(const cpu::Plan& plan) {
         scene_.roundGrids = scene_.roundMeshGrid = scene_.roundEdges = scene_.roundCells = scene_.roundList = scene_.roundCorners = nullptr;
         scene_.roundBlends = nullptr;
         scene_.roundBlendData.clear();
         scene_.roundBlendCount = 0;
         roundsSent_ = plan.rounds.get();
+        roundsHeld_ = plan.rounds;
         if (!plan.rounds || plan.roundMeshGrid.empty()) return;
         gpu::Allocating what("the rounded edges' edges");
         const rnde::Scene& r = *plan.rounds;
@@ -3150,6 +3171,7 @@ private:
         scene_.cutters = scene_.cutterList = scene_.booleanRoles = nullptr;
         scene_.booleanRoleCount = 0;
         booleansSent_ = plan.booleans.get();
+        booleansHeld_ = plan.booleans;
         if (!plan.booleans || plan.booleanRoles.empty()) return;
         gpu::Allocating what("the render booleans' cutters");
         std::map<const float*, const float*> sent;  // a grid's values on the card, by its host array
@@ -3182,6 +3204,7 @@ private:
         scene_.rainbowCount = 0;
         rainbowsSent_.clear();
         for (const auto& v : plan.rainbowViews) rainbowsSent_.push_back(v.theta);
+        rainbowsHeld_ = plan.rainbowMixers;
         if (!plan.rainbowViews.empty()) {
             gpu::Allocating what("the rain volumes' rainbow tables");
             std::vector<rainbow::View> views(plan.rainbowViews);
@@ -3200,6 +3223,7 @@ private:
         scene_.volumeGrids = nullptr;
         scene_.volumeGridCount = 0;
         gridsSent_.clear();
+        gridsHeld_ = plan.volumeGrids;
         if (plan.volumeGridViews.empty()) return;
         std::vector<volume::Grid> views(plan.volumeGridViews.begin(), plan.volumeGridViews.end());
         for (auto& g : views) {
@@ -3239,6 +3263,8 @@ private:
         std::vector<B> gridData;
         U32 volumeGridCount = 0;
         B rainbows;                  // the rain volumes' tables (uploadGrids), and their arrays
+        B rainOverlays;              // the rain curtains drawn as overlays (uploadRainOverlays)
+        U32 rainOverlayCount = 0;
         B cutters, cutterList, booleanRoles;  // render booleans (uploadBooleans), and their grids' values
         B roundGrids, roundMeshGrid, roundEdges, roundCells, roundList, roundCorners;  // rounded edges (uploadRounds)
         B roundBlends;                   // where rounding meshes meet (rnde::Blend)
@@ -3645,6 +3671,10 @@ private:
         return std::min(most, left / 4);
     }
     void commitTiles() {
+        // A commit takes a launch parameter slot (its load's launch): one is always left for the next sample launch, or
+        // the scheduler, having found the card ready, could find no slot when it queued its launch ("GPU launch
+        // backpressure"; an ocean's tiles in a realtime preview, 2026-12-10). The tiles stay asked for until the next.
+        if (freeParamSlots() < 2) return;
         prefetchTiles();
         if (fine_.pending.empty()) return;
         // A tile asked for that is resident meanwhile (loaded ahead while a launch already in flight asked for it) is not
@@ -3865,6 +3895,8 @@ private:
         p.volumeGridCount = scene_.volumeGrids ? scene_.volumeGridCount : 0u;
         p.rainbows = scene_.rainbows ? reinterpret_cast<const rainbow::View*>(scene_.rainbows->pointer) : nullptr;
         p.rainbowCount = scene_.rainbows ? scene_.rainbowCount : 0u;
+        p.rainOverlays = scene_.rainOverlays ? reinterpret_cast<const void*>(scene_.rainOverlays->pointer) : nullptr;
+        p.rainOverlayCount = scene_.rainOverlays ? scene_.rainOverlayCount : 0u;
         p.cutters = scene_.cutters ? reinterpret_cast<const sdfb::Cutter*>(scene_.cutters->pointer) : nullptr;
         p.cutterList = scene_.cutterList ? reinterpret_cast<const U32*>(scene_.cutterList->pointer) : nullptr;
         p.booleanRoles = scene_.booleanRoles ? reinterpret_cast<const sdfb::Role*>(scene_.booleanRoles->pointer) : nullptr;
@@ -3975,20 +4007,35 @@ private:
         }
         return p;
     }
+    // The launch parameter slots free now (their last launch done).
+    unsigned freeParamSlots() const {
+        unsigned free = 0;
+        for (auto& p : params_)
+            if (!p.done || p.done->ready()) ++free;
+        return free;
+    }
     bool paramsFree() const {
         for (auto& p : params_)
             if (!p.done || p.done->ready()) return true;
         return false;
     }
+    // Every slot busy (an HD frame's many small launches, after the frame's tiles took theirs: the user's animation left
+    // XPU2 so on frame 31): waits for the earliest to finish rather than giving up, as each launch ends by itself; only a
+    // card that has not finished one in 30 s is given up on.
     ParamSlot& takeParams(const LaunchParams& p) {
-        for (auto& slot : params_)
-            if (!slot.done || slot.done->ready()) {
-                std::memcpy(slot.host->host(), &p, sizeof(p));
-                copyIn(slot.device, slot.host->host(), sizeof(p));
-                slot.done.reset();
-                return slot;
-            }
-        throw std::runtime_error("No free launch parameter slot");
+        const auto start = std::chrono::steady_clock::now();
+        for (;;) {
+            for (auto& slot : params_)
+                if (!slot.done || slot.done->ready()) {
+                    std::memcpy(slot.host->host(), &p, sizeof(p));
+                    copyIn(slot.device, slot.host->host(), sizeof(p));
+                    slot.done.reset();
+                    return slot;
+                }
+            if (std::chrono::steady_clock::now() - start > std::chrono::seconds(30))
+                throw std::runtime_error("No free launch parameter slot");
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
     }
     // The parked queue for this frame. Only a texture's missing tile parks a sample, so a scene without textures holds no
     // real queue; with them, each of the frame's samples may wait on the queue and run again, twice over at most, up to

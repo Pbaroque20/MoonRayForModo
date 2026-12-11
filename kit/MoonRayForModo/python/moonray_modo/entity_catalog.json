@@ -8381,6 +8381,29 @@
         "name": "modo_sun",
         "type": "SceneObject*"
       },
+      "feather": {
+        "comment": "How softly the rain and its rainbow fade out toward the curtain's sides, top and bottom: the fade's share of the curtain's half width and half height (0: hard edges, 1: from the middle).",
+        "default": 0.0,
+        "group": "Rain",
+        "name": "feather",
+        "type": "Float"
+      },
+      "hide_drops": {
+        "comment": "The raindrops unseen: only the bows' colours show, with no haze, no white light inside the bow, and nothing behind dimmed.",
+        "default": false,
+        "group": "Rain",
+        "label": "hide drops",
+        "name": "hide_drops",
+        "type": "Bool"
+      },
+      "infinite_depth": {
+        "comment": "The curtain has no back: its rainbow shows as an endless curtain's would, whatever its depth, like part of the environment. The rain then neither dims nor hazes what is behind it.",
+        "default": false,
+        "group": "Rain",
+        "label": "infinite depth",
+        "name": "infinite_depth",
+        "type": "Bool"
+      },
       "rain_rate": {
         "comment": "How hard it rains, in millimetres an hour (1 light, 5 moderate, 25 heavy): the drops' sizes and how many there are, as rain has them (Marshall and Palmer), give the extinction and the bow. 0: by extinction, drop_radius and drop_spread instead. Scene units are metres.",
         "default": 5.0,

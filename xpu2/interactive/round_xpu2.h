@@ -140,7 +140,8 @@ X2_HD inline void shadeFillet(const Tables& t, unsigned geom, const float rayDir
     const rnde::Grid* g = gridOf(t, geom);
     const float p[3] = {st.P.x, st.P.y, st.P.z};
     float n[3];
-    bool found = g && rnde::filletNormal(*g, t.edges, t.corners, t.cells, t.list, p, n);
+    int edge = -1;
+    bool found = g && rnde::filletNormal(*g, t.edges, t.corners, t.cells, t.list, p, n, &edge);
 #if !defined(XPU2_MEASURE_NO_ROUNDS) && !defined(XPU2_MEASURE_NO_BLENDS)
     for (unsigned b = 0; b < t.blendCount && !found; ++b)
         if (t.blends[b].first == int(geom) || t.blends[b].second == int(geom)) found = rnde::blendNormal(t.blends[b], p, n);
@@ -149,7 +150,19 @@ X2_HD inline void shadeFillet(const Tables& t, unsigned geom, const float rayDir
     const bool entering = n[0] * rayDir[0] + n[1] * rayDir[1] + n[2] * rayDir[2] < 0.0f;
     const float s = entering ? 1.0f : -1.0f;
     st.entering = entering;
-    st.N.x = st.Ng.x = s * n[0], st.N.y = st.Ng.y = s * n[1], st.N.z = st.Ng.z = s * n[2];
+    // A smoothed face's shading normal at the hit (its geometric and shading normals as the triangle gave them, before
+    // they are the fillet's): its smoothing carried across the fillet (rnde::smoothedFillet), so it meets each face's
+    // shading normal at its tangent line.
+    float shading[3] = {s * n[0], s * n[1], s * n[2]};
+    if (edge >= 0) {
+        float ng[3] = {st.Ng.x, st.Ng.y, st.Ng.z}, ns[3] = {st.N.x, st.N.y, st.N.z};
+        if (ns[0] * ng[0] + ns[1] * ng[1] + ns[2] * ng[2] < 0.0f) ns[0] = -ns[0], ns[1] = -ns[1], ns[2] = -ns[2];
+        float dev[3] = {ns[0] - ng[0], ns[1] - ng[1], ns[2] - ng[2]};
+        if (ng[0] * shading[0] + ng[1] * shading[1] + ng[2] * shading[2] < 0.0f) dev[0] = -dev[0], dev[1] = -dev[1], dev[2] = -dev[2];
+        rnde::smoothedFillet(t.edges[edge], n, s, ng, dev, shading);
+    }
+    st.Ng.x = s * n[0], st.Ng.y = s * n[1], st.Ng.z = s * n[2];
+    st.N.x = shading[0], st.N.y = shading[1], st.N.z = shading[2];
 }
 
 }}}  // namespace xpu2::interactive::roundedge

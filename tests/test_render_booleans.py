@@ -37,6 +37,31 @@ class Placing(unittest.TestCase):
         self.assertEqual(len(face), 1)
         self.assertEqual(face[0]['material'], 'blue')
 
+    def test_surface_clipping_off_leaves_a_mesh_whole(self):
+        # The user, 2026-12-10: "enable surface clipping" support. Modo's material Clipping section, on by default:
+        # off, Render Booleans leave what wears it whole; the topmost stacked material decides.
+        def scene_with(materials):
+            return {'meshes': [cube_mesh(), dict(cube_mesh('kept', (0.5, 0, 0)), material='red')], 'materials': materials,
+                    'render_booleans': [cutter((1, 1, 1))]}
+        scene = scene_with({'blue': {}, 'red': {'surface_clipping': False}})
+        render_booleans.place(scene, [])
+        self.assertEqual(scene['render_booleans'][0]['cuts'], ['cube'])
+        self.assertEqual(len([m for m in scene['meshes'] if m.get('boolean_face')]), 1)
+        stacked = scene_with({'blue': {}, 'red': {'material_stack': [{'surface_clipping': True}, {'surface_clipping': False}]}})
+        render_booleans.place(stacked, [])
+        self.assertEqual(stacked['render_booleans'][0]['cuts'], ['cube'])
+        # A mesh wearing both: cut whole (per mesh), and said.
+        mixed = scene_with({'blue': {}, 'red': {'surface_clipping': False}})
+        mixed['meshes'][1]['face_materials'] = ['red', 'blue', 'red', 'red', 'red', 'red']
+        warnings = []
+        render_booleans.place(mixed, warnings)
+        self.assertEqual(mixed['render_booleans'][0]['cuts'], ['cube', 'kept'])
+        self.assertTrue(any('Enable Surface Clipping' in w for w in warnings))
+        # No materials known (older scenes): cut, as before.
+        plain = scene_with({})
+        render_booleans.place(plain, [])
+        self.assertEqual(plain['render_booleans'][0]['cuts'], ['cube', 'kept'])
+
     def test_local_shader_faces_wear_the_booleans_own_material(self):
         # Local Shader: the material of the group masked to the Render Boolean item (capture's local_material).
         held = dict(cutter((1, 1, 1)), local_shader=True, face_material='renderbool|b')

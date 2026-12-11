@@ -10,7 +10,7 @@
 #include "qmc.h"
 #include "velvet_tables.h"
 // Rainbows in rain: a rain fog's drops scatter by a table per colour (rainbow/mie_tables.cpp).
-#include "../../../rainbow/rainbow_phase.h"
+#include "../../../rainbow/rain_overlay.h"
 #include "../../../booleans/sdf_booleans.h"
 #include "../../../rounding/round_core.h"
 #include "../../../rounding/round_blend.h"
@@ -51,6 +51,7 @@ struct Hit {
     float t;
     unsigned flags;
     unsigned instance;
+    unsigned openSurface;       // on an open mesh (DeviceMesh::openSurface): refracts as thin geometry from either side
     int light;                  // the mesh light this surface belongs to, or -1
     int valid;
     int curve;                  // the hit is on a curve, which curveTangent runs along
@@ -3278,6 +3279,19 @@ extern "C" __global__ void __raygen__moonlightipr() {
             }
         }
         firstReach = 1e16f;
+        // Rain curtains drawn as overlays (Infinite Depth, Hide Drops: rainbow/rain_overlay.h; MoonRay's in
+        // computeRadianceVolume): the bow each adds along this ray before what it meets, light found along the ray.
+        if (ML_HAS(FEATURE_FOG) && params.rainOverlayCount && params.rainbows && !probing && !(params.aovPass && params.aovPass != PASS_EMISSION)) {
+            const rainbow::Overlay* overlays = reinterpret_cast<const rainbow::Overlay*>(params.rainOverlays);
+            const rainbow::View* views = reinterpret_cast<const rainbow::View*>(params.rainbows);
+            const float o3[3] = {origin.x, origin.y, origin.z}, d3[3] = {direction.x, direction.y, direction.z};
+            float bow[3] = {0.0f, 0.0f, 0.0f};
+            bool any = false;
+            for (unsigned k = 0; k < params.rainOverlayCount; ++k)
+                if (overlays[k].view < params.rainbowCount)
+                    any = rainbow::overlay(overlays[k].curtain, views[overlays[k].view], o3, d3, hit.valid ? hit.t : 1e30f, bow) || any;
+            if (any) radiance += throughput * lightWeight * make_float3(bow[0], bow[1], bow[2]);
+        }
         // A light pass takes nothing of fog before the first surface.
         const bool fogCounts = !(params.aovPass && depth == 0);
         if (ML_HAS(FEATURE_FOG) && params.volumeCount && !probing) {
@@ -3825,9 +3839,25 @@ extern "C" __global__ void __raygen__moonlightipr() {
                 if (rnde::virtualHit(reinterpret_cast<const rnde::Grid*>(params.roundGrids)[grid], reinterpret_cast<const rnde::Edge*>(params.roundEdges), reinterpret_cast<const rnde::Corner*>(params.roundCorners),
                                      reinterpret_cast<const unsigned*>(params.roundCells), reinterpret_cast<const unsigned*>(params.roundList), o, d,
                                      hit.t, tv, nv) == rnde::VirtualHit) {
+                    // The face's smoothing at the hit (its shading normal less its geometric one), carried across the
+                    // fillet so it meets each face's shading normal at its tangent line (rnde::smoothedFillet).
+                    float ng0[3] = {hit.ng.x, hit.ng.y, hit.ng.z}, ns0[3] = {hit.ns.x, hit.ns.y, hit.ns.z};
                     hit.t = tv;
                     hit.p = origin + direction * tv;
                     hit.ng = hit.ns = make_float3(nv[0], nv[1], nv[2]);
+                    const float q[3] = {hit.p.x, hit.p.y, hit.p.z};
+                    float nf[3];
+                    int edge = -1;
+                    if (rnde::filletNormal(reinterpret_cast<const rnde::Grid*>(params.roundGrids)[grid], reinterpret_cast<const rnde::Edge*>(params.roundEdges),
+                                           reinterpret_cast<const rnde::Corner*>(params.roundCorners), reinterpret_cast<const unsigned*>(params.roundCells),
+                                           reinterpret_cast<const unsigned*>(params.roundList), q, nf, &edge) && edge >= 0) {
+                        if (ns0[0] * ng0[0] + ns0[1] * ng0[1] + ns0[2] * ng0[2] < 0.0f) ns0[0] = -ns0[0], ns0[1] = -ns0[1], ns0[2] = -ns0[2];
+                        const float side = ng0[0] * nv[0] + ng0[1] * nv[1] + ng0[2] * nv[2] >= 0.0f ? 1.0f : -1.0f;
+                        const float dev[3] = {ns0[0] - ng0[0], ns0[1] - ng0[1], ns0[2] - ng0[2]};
+                        float out[3];
+                        rnde::smoothedFillet(reinterpret_cast<const rnde::Edge*>(params.roundEdges)[edge], nv, side, ng0, dev, out);
+                        hit.ns = make_float3(side * out[0], side * out[1], side * out[2]);
+                    }
                 }
 #ifdef ML_DEBUG_ROUND
                 // Debugging only (compiled in by hand): the camera sees a rounding mesh's shading normal as a colour.
@@ -3911,7 +3941,9 @@ extern "C" __global__ void __raygen__moonlightipr() {
         // may be followed while the ray's depth is under max_depth and its own kind's count under its own limit).
         const bool mirrorBounces = (mayBounce && mirrorDepth < params.maxMirrorDepth) || mirrorPast;
 
-        if (inside && surface.transmission > 0.0f && !surface.thin) {
+        // An open mesh (a plane, a wing) closes no solid: from behind it refracts as thin geometry does, from its front
+        // (DeviceMesh::openSurface; MoonRay's Source Override, tools/port_open_mesh_refraction.py).
+        if (inside && surface.transmission > 0.0f && !surface.thin && !hit.openSurface) {
             // The solid absorbs along the stretch just crossed: its transmission colour is what
             // is left after absorptionDistance.
             if (hit.absorptionDistance > 0.0f) {
@@ -5459,6 +5491,7 @@ extern "C" __global__ void __closesthit__radiance() {
     hit->light = instance.light;
     hit->valid = 1;
     hit->curve = 0;
+    hit->openSurface = mesh.openSurface;
 
     const unsigned materialIndex = sidedMaterial(mesh.materialIds ? reinterpret_cast<const unsigned*>(mesh.materialIds)[primitive] : instance.material,
                                                  mesh, primitive);
@@ -5699,6 +5732,7 @@ extern "C" __global__ void __closesthit__curve() {
     hit->light = -1;
     hit->valid = 1;
     hit->curve = 1;
+    hit->openSurface = 0;
     hit->curveTangent = tangent;
 
     const DeviceMaterial& material = reinterpret_cast<const DeviceMaterial*>(params.materials)[instance.material];

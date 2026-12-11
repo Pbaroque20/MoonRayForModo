@@ -1628,7 +1628,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     # (camera_clip, dome_eye, frame_noise).
     # Form 'h': a material may have a back material, MoonRay's DwaTwoSidedMaterial (moonlightipr_layered.two_sided).
     # Form 'k': the render booleans' cuts (render_booleans.description), after the light sets.
-    parts = [b'MLSk',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
+    parts = [b'MLSl',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
                                   | (SCENE_WORKING_SPACE if working else 0) | (SCENE_MOTION if motion else 0)
                                   # See-through surfaces cast whole shadows unless the scene asks for lighter ones, as in MoonRay.
                                   | (SCENE_PRESENCE_SHADOWS if settings.get('enable_presence_shadows') else 0)

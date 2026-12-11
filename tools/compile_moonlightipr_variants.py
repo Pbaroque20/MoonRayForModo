@@ -27,6 +27,9 @@ def main():
     # The procedural patterns the kernel shares with MoonRay's ModoProceduralMap count among its sources too.
     sources = [source] + sorted(source.parent.glob('*.h')) + [ROOT / 'tools/compile_moonlightipr_ptx.py', ROOT / 'native-port/maps/ModoProcedural/modo_patterns.h']
     sources += sorted((ROOT / 'moonlightipr/third_party/openqmc/include/oqmc').glob('*.h')) + sorted((ROOT / 'moonlightipr/third_party/nvrtc-std').glob('*'))
+    # And the headers it shares with XPU2 and MoonRay (rainbows, rounded edges, render booleans): a change there alone
+    # left the variants as they were.
+    sources += [path for folder in ('rainbow', 'rounding', 'booleans') for path in sorted((ROOT / folder).glob('*.h'))]
     newest = max(path.stat().st_mtime for path in sources)
     wanted = [features for features in range(ALL) if not (folder / ('MoonLightIPRKernel_f%02d.ptx' % features)).is_file()
               or (folder / ('MoonLightIPRKernel_f%02d.ptx' % features)).stat().st_mtime < newest]

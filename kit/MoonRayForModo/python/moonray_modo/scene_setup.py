@@ -4,6 +4,24 @@
 display, environment and light multipliers and surfaces. Shared by the preview window and Export as MoonRay Scene,
 which needs no preview window open."""
 
+# An object's rounded edges (its MoonRay tab; round_edges.py), which need no object overrides.
+ROUND_KEYS = ('round_width', 'round_angle', 'round_same_surface')
+
+
+def without_override(settings):
+    """An object's MoonRay tab settings with its object overrides off: none, so dormant settings leave the scene as it
+    was, but its rounded edges where its Rounded Edge Width is set (they need no overrides; they were dropped here, so
+    the tab's rounding never reached a renderer)."""
+    held = settings or {}
+    kept = {'override': False}
+    try:
+        width = float(held.get('round_width') or 0.0)
+    except (TypeError, ValueError):
+        width = 0.0
+    if width > 0.0:
+        kept.update({key: held[key] for key in ROUND_KEYS if key in held})
+    return kept
+
 
 def values():
     """The scene's MoonRay settings, complete, as the preview window reads them (the beauty as the buffer shown)."""
@@ -94,8 +112,9 @@ def configure(scene, values):
     for mesh in scene['meshes']:
         if mesh.get('object_override'):
             continue
-        # Dormant UI settings must not change the rendered-scene digest.
-        if 'geometry_settings' in mesh:mesh['geometry_settings']={'override':False}
+        # Dormant UI settings must not change the rendered-scene digest. The object's rounded edges need no object
+        # overrides (round_edges.py reads them after this): kept where its Rounded Edge Width is set.
+        if 'geometry_settings' in mesh:mesh['geometry_settings']=without_override(mesh['geometry_settings'])
         if values['surface'] == 1:
             mesh['subdivision'] = True
         mesh['subdivision_level'] = values['subdivision_level']

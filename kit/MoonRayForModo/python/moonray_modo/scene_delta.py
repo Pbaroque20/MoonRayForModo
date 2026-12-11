@@ -14,6 +14,10 @@ LITERALS = {'true','false','Rgb','Rgba','Vec2','Vec3','Vec4','Mat4','blur'}
 STRUCTURAL = {'"image_width"','"image_height"','"vertices_by_index"',
               '"face_vertex_count"','"part_list"','"part_face_count_list"',
               '"part_face_indices"','"is_subd"','"sub_viewport"','"curves_vertex_count"','"curve_type"'}
+# Read by the renderers when their acceleration structures are built (MoonRay's EmbreeAccelerator on a full rebuild,
+# XPU2's prepare): a change to them as a value alone left the old rounding and cuts in place (the user, 2026-12-10:
+# a material's Rounded Edge Width changed in a running preview did nothing, in every engine). A full load instead.
+WHOLE = {'UserData("/modo/round_edges")', 'UserData("/modo/render_booleans")'}
 
 
 def difference(previous, current, heavy=None, why=None):
@@ -46,6 +50,8 @@ def difference(previous, current, heavy=None, why=None):
             value=heavy(owner,right.group(1)[1:-1])
             if value is None:return no('%s %s (in the binary file) could not be read'%(owner,right.group(1)))
             changes.setdefault(owner,[]).append('  [%s] = %s,'%(right.group(1),value))
+        elif old!=new and owner in WHOLE:
+            return no('%s changed (read as structures are built)'%owner)
         elif old!=new:
             left,right=ATTRIBUTE.match(old),ATTRIBUTE.match(new)
             if owner is None or not left or not right or left.group(1)!=right.group(1):return no('%s: a line that is not a value changed'%(owner or 'the scene'),new)

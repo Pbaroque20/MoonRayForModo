@@ -150,6 +150,10 @@ struct Mixer {
     // and the brighter sky it lights inside itself, down to the dark band's level). Set before make; the light taken out
     // is lost, not given to the rest (no renormalising), as where the bow is not.
     int bands = 0;
+    // The drops hidden (rain_overlay.h): the bows' colours alone, each angle's light less its colourless part (the least
+    // of its channels), over the bows' angles (124 to 143 degrees, fading to 118 and 150; the haze, the white light inside the bow and the
+    // glory opposite the sun go). Set before make; for an overlay's eval, not a medium's sampling.
+    bool bowOnly = false;
 
     // Rain of rateMMh millimetres an hour, its drops as rain has them (Marshall & Palmer 1948): diameters D (mm)
     // numbering N0 exp(-lambda D) per cubic metre and millimetre of D, lambda = 4.1 rateMMh^-0.21 per mm. Over the
@@ -231,6 +235,7 @@ struct Mixer {
             for (size_t a = 0; a < A; ++a) rgb[a * 3 + size_t(c)] = float(rgb[a * 3 + size_t(c)] / whole);
         }
         cull();
+        if (bowOnly) hideDrops();
         // The sampling density: the channels' mean, its cumulative share step by step.
         double run = 0.0;
         cdf[0] = 0.0f;
@@ -280,6 +285,67 @@ struct Mixer {
                 rgb[a * 3 + c] = float(std::min<double>(rgb[a * 3 + c], line));
             }
         }
+    }
+
+    // The bows alone (bowOnly): each channel less a smooth floor that follows its haze and the white light inside the
+    // bow but cannot rise into the bows, which are a degree or two wide (an opening: the least within 2.5 degrees, then
+    // the most of those, then smoothed); what stands above it, lightly smoothed (the table's own grain), over the bows'
+    // span (124 to 143 degrees, faded out to 118 and 150).
+    void hideDrops() {
+        const size_t A = theta.size();
+        if (A < 3) return;
+        const double degree = 3.14159265358979323846 / 180.0;
+        auto window = [&](size_t a, double reach, size_t& lo, size_t& hi) {
+            lo = a, hi = a;
+            while (lo > 0 && theta[a] - theta[lo - 1] <= reach) --lo;
+            while (hi + 1 < A && theta[hi + 1] - theta[a] <= reach) ++hi;
+        };
+        std::vector<float> out(A * 3, 0.0f), floorMin(A), floorOpen(A), floorSmooth(A), above(A);
+        for (int c = 0; c < 3; ++c) {
+            for (size_t a = 0; a < A; ++a) {
+                size_t lo, hi;
+                window(a, 2.5 * degree, lo, hi);
+                float m = rgb[lo * 3 + c];
+                for (size_t k = lo + 1; k <= hi; ++k) m = std::min(m, rgb[k * 3 + c]);
+                floorMin[a] = m;
+            }
+            for (size_t a = 0; a < A; ++a) {
+                size_t lo, hi;
+                window(a, 2.5 * degree, lo, hi);
+                float m = floorMin[lo];
+                for (size_t k = lo + 1; k <= hi; ++k) m = std::max(m, floorMin[k]);
+                floorOpen[a] = m;
+            }
+            for (size_t a = 0; a < A; ++a) {
+                size_t lo, hi;
+                window(a, 1.0 * degree, lo, hi);
+                double s = 0.0;
+                for (size_t k = lo; k <= hi; ++k) s += floorOpen[k];
+                floorSmooth[a] = float(s / double(hi - lo + 1));
+            }
+            for (size_t a = 0; a < A; ++a) above[a] = std::max(0.0f, rgb[a * 3 + c] - floorSmooth[a]);
+            for (size_t a = 0; a < A; ++a) {
+                // The bows' own span: the secondary from about 124 degrees, the primary and the supernumerary bands just
+                // inside it to about 143. Faded out past them (to 118 outside, 150 inside): deeper in, what stood above
+                // the floor was the table's grain, faint rings with dark gaps between them (the user, 2026-12-10: "dark
+                // streaks" with Infinite Depth and Hide Drops).
+                const double t = theta[a] / degree;
+                const double fade = t < 124.0 ? (t - 118.0) / 6.0 : t > 143.0 ? (150.0 - t) / 7.0 : 1.0;
+                if (!(fade > 0.0)) continue;
+                const double f = std::min(1.0, fade), smooth = f * f * (3.0 - 2.0 * f);
+                size_t lo, hi;
+                window(a, 0.25 * degree, lo, hi);
+                double s = 0.0;
+                for (size_t k = lo; k <= hi; ++k) s += above[k];
+                out[a * 3 + c] = float(smooth * s / double(hi - lo + 1));
+            }
+        }
+        // What white is left (where the light inside the bow falls faster than the floor follows): the least channel.
+        for (size_t a = 0; a < A; ++a) {
+            const float least = std::min({out[a * 3], out[a * 3 + 1], out[a * 3 + 2]});
+            for (int c = 0; c < 3; ++c) out[a * 3 + c] -= least;
+        }
+        rgb.swap(out);
     }
 
     View view() const {

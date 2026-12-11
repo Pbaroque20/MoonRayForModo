@@ -353,6 +353,9 @@ struct DeviceMesh {
     unsigned triangleCount;
     unsigned curves;        // curves rather than triangles: 1 round cubic B-spline segments, 2 round straight ones;
                             // with 4 added they are lit as flat ribbons facing the ray, MoonRay's default
+    // 1: an open mesh (an edge one triangle alone borders), with MOONRAY_MODO_OPEN_MESH_REFRACTION on: it closes no solid,
+    // so a hit on its back refracts as thin geometry, not as light leaving glass (tools/port_open_mesh_refraction.py).
+    unsigned openSurface;
     DevicePtr motion;       // for a mesh that changes shape during the shutter, float[3] per vertex: how far it moves from
                             // the shutter's opening to its closing, in the mesh's own space (the motion vectors); else 0
     // Which of this mesh's sets serves each scene-wide slot, or -1. Last, as it is long (UV_SLOTS): the fields every hit
@@ -535,6 +538,8 @@ struct LaunchParams {
     DevicePtr rainbows;     // rainbow::View, the rain fogs' tables (DeviceVolume::rainbow)
     unsigned volumeCount;
     unsigned rainbowCount;
+    DevicePtr rainOverlays;  // rainbow::Overlay, the rain curtains drawn as overlays (form 'l'); rainOverlayCount of them
+    unsigned rainOverlayCount;
     // Render booleans (booleans/sdf_booleans.h; Renderer::setBooleans): the cutters, their lists and each instance's role
     // (sdfb::Role, by instance id); 0 without cuts.
     DevicePtr cutters, cutterList, booleanRoles;

@@ -54,6 +54,48 @@ void set(const void* shader, const ::rainbow::View* view)
     if (slot >= used) sUsed.store(slot + 1, std::memory_order_release);
 }
 
+namespace {
+std::atomic<const void*> sOverlayKeys[Slots];
+::rainbow::Curtain sCurtains[Slots];
+::rainbow::View sOverlayViews[Slots];
+std::atomic<int> sOverlaysUsed{0};
+}  // namespace
+
+void setOverlay(const void* shader, const ::rainbow::Curtain* curtain, const ::rainbow::View* view)
+{
+    if (!shader) return;
+    std::lock_guard<std::mutex> lock(sWrite);
+    const int used = sOverlaysUsed.load(std::memory_order_relaxed);
+    int slot = -1, free = -1;
+    for (int i = 0; i < used; ++i) {
+        const void* key = sOverlayKeys[i].load(std::memory_order_relaxed);
+        if (key == shader) slot = i;
+        else if (!key && free < 0) free = i;
+    }
+    const bool shown = curtain && view && view->valid();
+    if (slot < 0) {
+        if (!shown) return;
+        slot = free >= 0 ? free : used;
+        if (slot >= Slots) return;
+    }
+    sOverlayKeys[slot].store(nullptr, std::memory_order_release);
+    if (shown) {
+        sCurtains[slot] = *curtain;
+        sOverlayViews[slot] = *view;
+        sOverlayKeys[slot].store(shader, std::memory_order_release);
+    }
+    if (slot >= used) sOverlaysUsed.store(slot + 1, std::memory_order_release);
+}
+
+bool addOverlays(const float o[3], const float d[3], float tHit, float out[3])
+{
+    const int used = sOverlaysUsed.load(std::memory_order_acquire);
+    bool any = false;
+    for (int i = 0; i < used; ++i)
+        if (sOverlayKeys[i].load(std::memory_order_acquire)) any = ::rainbow::overlay(sCurtains[i], sOverlayViews[i], o, d, tHit, out) || any;
+    return any;
+}
+
 bool enabled()
 {
     static const bool on = [] {

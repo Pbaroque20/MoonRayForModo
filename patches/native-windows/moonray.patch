@@ -719,6 +719,19 @@ index 672cc4b..d1a6f49 100644
  
  };
  
+diff --git a/lib/rendering/geom/IntersectionInit.cc b/lib/rendering/geom/IntersectionInit.cc
+index 1eca9cd..d6ab647 100644
+--- a/lib/rendering/geom/IntersectionInit.cc
++++ b/lib/rendering/geom/IntersectionInit.cc
+@@ -115,6 +115,8 @@ void initIntersectionPhase1(shading::Intersection &isect,
+         isect.setNg(-isect.getNg());
+         isect.setIsEntering(false);
+     }
++    // Modo: an open mesh refracts as thin geometry from either side (tools/port_open_mesh_refraction.py).
++    isect.setModoOpenSurface(primPtr->mModoOpenSurface);
+ }
+ 
+ void initIntersectionPhase2(shading::Intersection &isect,
 diff --git a/lib/rendering/geom/prim/LineSegments.cc b/lib/rendering/geom/prim/LineSegments.cc
 index 3b216fa..0cdcc13 100644
 --- a/lib/rendering/geom/prim/LineSegments.cc
@@ -1108,6 +1121,20 @@ index e49b7e5..10ef4c4 100644
      bool mFixInvalid;
  };
  
+diff --git a/lib/rendering/geom/prim/Primitive.h b/lib/rendering/geom/prim/Primitive.h
+index 2ad4f0b..a0aa7d5 100644
+--- a/lib/rendering/geom/prim/Primitive.h
++++ b/lib/rendering/geom/prim/Primitive.h
+@@ -387,6 +387,9 @@ public:
+     void* mEmbreeUserData;
+     unsigned int mEmbreeGeomID;
+ 
++    // Modo: an open mesh, entered from either side (tools/port_open_mesh_refraction.py, ModoOpenSurface.h).
++    bool mModoOpenSurface = false;
++
+ protected:
+     std::unique_ptr<BVHHandle> mBVHHandle;
+     const scene_rdl2::rdl2::Geometry* mRdlGeometry;
 diff --git a/lib/rendering/geom/prim/QuadMesh.cc b/lib/rendering/geom/prim/QuadMesh.cc
 index f083739..4cbdbeb 100644
 --- a/lib/rendering/geom/prim/QuadMesh.cc
@@ -2102,7 +2129,7 @@ index 2e41df1..d3fb52d 100644
  
  #define RAY_STATE_MEMBERS                                                   \
 diff --git a/lib/rendering/pbr/core/Scene.cc b/lib/rendering/pbr/core/Scene.cc
-index 78e5d50..2984d2b 100644
+index 78e5d50..8771ba2 100644
 --- a/lib/rendering/pbr/core/Scene.cc
 +++ b/lib/rendering/pbr/core/Scene.cc
 @@ -9,6 +9,7 @@
@@ -2131,7 +2158,17 @@ index 78e5d50..2984d2b 100644
      } else {
          MNRY_ASSERT(!"Should not get here");
          throw std::runtime_error("No valid camera type specified");
-@@ -995,8 +1000,9 @@ Scene::intersectVisibleLight(const mcrt_common::Ray &ray, float maxDistance,
+@@ -233,6 +238,9 @@ Scene::preFrame(const LightAovs &lightAovs, mcrt_common::ExecutionMode execution
+ {
+     const rdl2::SceneVariables &vars = mRdlSceneContext->getSceneVariables();
+ 
++    // Modo: the rounding meshes' sharp edges this frame (tools/port_round_edges.py).
++    modoRoundEdgesUpdate(mRdlSceneContext, mRdlLayer);
++
+     mPropagateVisibilityBounceType = vars.get(
+             rdl2::SceneVariables::sPropagateVisibilityBounceType);
+ 
+@@ -995,8 +1003,9 @@ Scene::intersectVisibleLight(const mcrt_common::Ray &ray, float maxDistance,
      // (which aren't fired from a material and thus lobe lightsets are not applicable) and for vector mode
      // light calculations (where lobe lightsets have not yet been implemented).  This function will need
      // to be updated for the vector mode implementation.
@@ -2142,7 +2179,7 @@ index 78e5d50..2984d2b 100644
          /* lightset */ nullptr, Rdl2LightSetList());
      if (lightIdx == -1) {
          return nullptr;
-@@ -1014,7 +1020,8 @@ Scene::pickVisibleLights(const mcrt_common::Ray &ray, float maxDistance, std::ve
+@@ -1014,7 +1023,8 @@ Scene::pickVisibleLights(const mcrt_common::Ray &ray, float maxDistance, std::ve
          LightIntersection currentIsect;
          const Light* light = mVisibleLightSet.getLight(l);
  
@@ -2152,6 +2189,99 @@ index 78e5d50..2984d2b 100644
              // skip light if it is masked
              continue;
          }
+diff --git a/lib/rendering/pbr/core/VolumePhase.h b/lib/rendering/pbr/core/VolumePhase.h
+index ede384c..5fa0e28 100644
+--- a/lib/rendering/pbr/core/VolumePhase.h
++++ b/lib/rendering/pbr/core/VolumePhase.h
+@@ -9,6 +9,10 @@
+ #include <scene_rdl2/common/math/Math.h>
+ #include <scene_rdl2/common/math/ReferenceFrame.h>
+ #include <scene_rdl2/common/math/Vec3.h>
++#include <scene_rdl2/common/math/Color.h>
++
++// Modo: rainbows in rain (tools/port_rainbow.py, MOONRAY_MODO_RAINBOW).
++#include "modo_rainbow.h"
+ 
+ #pragma once
+ 
+@@ -21,9 +25,37 @@ namespace pbr {
+ class VolumePhase
+ {
+ public:
+-    explicit VolumePhase(float g): mG(g) {}
++    // Modo: with a rain's table (rainbow/rainbow_phase.h) and its share of the scattering, the phase is the lobe
++    // mixed with the table by that share, per colour channel (tools/port_rainbow.py).
++    explicit VolumePhase(float g, const ::rainbow::View* rainbow = nullptr, float rainbowShare = 0.0f):
++        mG(g),
++        mRainbow(rainbow && rainbowShare > 0.0f ? rainbow : nullptr),
++        mShare(mRainbow ? scene_rdl2::math::min(1.0f, rainbowShare) : 0.0f) {}
++
++    // The phase per colour channel.
++    scene_rdl2::math::Color eval(const scene_rdl2::math::Vec3f& wo, const scene_rdl2::math::Vec3f& wi) const {
++        const float lobe = evalLobe(wo, wi);
++        if (!mRainbow) {
++            return scene_rdl2::math::Color(lobe);
++        }
++        float rgb[3];
++        mRainbow->eval(-scene_rdl2::math::dot(wo, wi), rgb);
++        const float rest = (1.0f - mShare) * lobe;
++        return scene_rdl2::math::Color(rest + mShare * rgb[0], rest + mShare * rgb[1], rest + mShare * rgb[2]);
++    }
+ 
+-    float eval(const scene_rdl2::math::Vec3f& wo, const scene_rdl2::math::Vec3f& wi) const {
++    // A sampled direction's weight, eval / pdf: 1 where the lobe alone was sampled (MoonRay's phase is sampled
++    // perfectly), the table's colour over the mixture's density where there is rain.
++    scene_rdl2::math::Color weight(const scene_rdl2::math::Vec3f& wo, const scene_rdl2::math::Vec3f& wi) const {
++        if (!mRainbow) {
++            return scene_rdl2::math::Color(1.0f);
++        }
++        const float p = pdf(wo, wi);
++        return p > 0.0f && scene_rdl2::math::isfinite(p) ? eval(wo, wi) / p : scene_rdl2::math::Color(0.0f);
++    }
++
++private:
++    float evalLobe(const scene_rdl2::math::Vec3f& wo, const scene_rdl2::math::Vec3f& wi) const {
+         if (scene_rdl2::math::abs(mG) <= 1e-3f) {
+             return scene_rdl2::math::sOneOverFourPi;
+         } else {
+@@ -34,7 +66,18 @@ public:
+         }
+     }
+ 
++public:
+     scene_rdl2::math::Vec3f sample(const scene_rdl2::math::Vec3f& wo, float u1, float u2) const {
++        if (mRainbow) {
++            // The table by the rain's share, around the direction the light travels (-wo); else the lobe.
++            if (u1 < mShare) {
++                const float d[3] = {-wo.x, -wo.y, -wo.z};
++                float out[3];
++                mRainbow->sample(d, scene_rdl2::math::min(u1 / mShare, 0.99999994f), u2, out);
++                return scene_rdl2::math::Vec3f(out[0], out[1], out[2]);
++            }
++            u1 = scene_rdl2::math::min((u1 - mShare) / (1.0f - mShare), 0.99999994f);
++        }
+         if (scene_rdl2::math::abs(mG) <= 1e-3f) {
+             // isotropic case
+             return shading::sampleSphereUniform(u1, u2);
+@@ -56,11 +99,17 @@ public:
+     }
+ 
+     float pdf(const scene_rdl2::math::Vec3f& wo, const scene_rdl2::math::Vec3f& wi) const {
+-        return eval(wo, wi);
++        const float lobe = evalLobe(wo, wi);
++        if (!mRainbow) {
++            return lobe;
++        }
++        return (1.0f - mShare) * lobe + mShare * mRainbow->pdf(-scene_rdl2::math::dot(wo, wi));
+     }
+ 
+ private:
+     float mG;
++    const ::rainbow::View* mRainbow;
++    float mShare;
+ };
+ 
+ } // namespace pbr
 diff --git a/lib/rendering/pbr/handlers/RayHandlerUtils.cc b/lib/rendering/pbr/handlers/RayHandlerUtils.cc
 index c376a2e..2955a67 100644
 --- a/lib/rendering/pbr/handlers/RayHandlerUtils.cc
@@ -2260,7 +2390,7 @@ index a031d6d..5449ad0 100644
                      if (lpeStateId >= 0) {
                          // accumulate results. As this has to do with directly hitting a light, we don't have
 diff --git a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
-index 0b0687c..abd7308 100644
+index 0b0687c..132d915 100644
 --- a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
 +++ b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
 @@ -4,6 +4,7 @@
@@ -2271,7 +2401,16 @@ index 0b0687c..abd7308 100644
  #include <moonray/rendering/pbr/core/Constants.h>
  
  #include <moonray/rendering/shading/AttributeKey.h>
-@@ -253,6 +254,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+@@ -185,6 +186,8 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                                    -ray->getDirection());
+ 
+         shading::Intersection *isect = &isectMemory[i];
++        // Modo: a hit near a rounding mesh's sharp edge is on its fillet (tools/port_round_edges.py).
++        modoRoundEdges(tls, scene, *isect, *ray);
+ 
+         // early termination if intersection doesn't provide all the
+         // required primitive attributes shader request
+@@ -253,6 +256,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
                          isect->getAttribute(shading::StandardAttributes::sP0));
                  }
  
@@ -2279,7 +2418,7 @@ index 0b0687c..abd7308 100644
                  // Retrieve the first deep id (if present) for this intersection from the primitive attrs.
                  // At the request of production, cryptomatte currently only supports one deep id associated
                  // with each layer, rather than a generalized vector of ids. So here we are only interested
-@@ -315,6 +317,14 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+@@ -315,6 +319,14 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
                                   *isect,
                                   pv.pathPixelWeight,
                                   aovs);
@@ -2294,7 +2433,7 @@ index 0b0687c..abd7308 100644
                  aovAddToBundledQueue(pbrTls,
                                       *fs.mAovSchema,
                                       *isect,
-@@ -560,6 +570,11 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+@@ -560,6 +572,11 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
                          presenceRay->mPathVertex.pathThroughput *= (1.f - presences[i]);
                          presenceRay->mPathVertex.presenceDepth++;
                          presenceRay->mPathVertex.totalPresence = totalPresence;
@@ -2306,7 +2445,7 @@ index 0b0687c..abd7308 100644
                          presenceRay->mRay.geomID = -1;
                          presenceRay->mRay.primID = -1;
                          presenceRay->mRay.instID = -1;
-@@ -592,7 +607,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+@@ -592,7 +609,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
                              if (cryptomatteData->mCryptomatteBuffer != nullptr && rs->mPathVertex.pathPixelWeight > 0.01f) {
                                  scene_rdl2::math::Color4 beauty(0.f, 0.f, 0.f, presences[i]);
                                  cryptomatteData->mCryptomatteBuffer->addSampleVector(px, py, cryptomatteData->mId, 
@@ -2315,7 +2454,7 @@ index 0b0687c..abd7308 100644
                                                                                      cryptomatteData->mPosition,
                                                                                      cryptomatteData->mNormal, 
                                                                                      beauty,
-@@ -600,7 +615,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+@@ -600,7 +617,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
                                                                                      rs->mCryptoP0,
                                                                                      rs->mCryptoRefN,
                                                                                      rs->mCryptoUV,
@@ -2324,7 +2463,7 @@ index 0b0687c..abd7308 100644
                              }
                              // update cryptomatte info for current presence ray
                              cryptomatteData->mPrevPresence = 1;
-@@ -612,6 +627,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+@@ -612,6 +629,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
                              cryptomatteDataNext->mPrevPresence = 1;
                              cryptomatteDataNext->mPathPixelWeight = rs->mPathVertex.pathPixelWeight;
                              cryptomatteDataNext->mCryptomatteBuffer = cryptomatteData->mCryptomatteBuffer;
@@ -2332,7 +2471,7 @@ index 0b0687c..abd7308 100644
                          }
  
                          // LPE
-@@ -638,7 +654,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+@@ -638,7 +656,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
                          if (cryptomatteData->mCryptomatteBuffer != nullptr && rs->mPathVertex.pathPixelWeight > 0.01f) {
                              scene_rdl2::math::Color4 beauty(0.f, 0.f, 0.f, presences[i]);
                              cryptomatteData->mCryptomatteBuffer->addSampleVector(px, py, cryptomatteData->mId, 
@@ -2341,7 +2480,7 @@ index 0b0687c..abd7308 100644
                                                                                  cryptomatteData->mPosition,
                                                                                  cryptomatteData->mNormal, 
                                                                                  beauty, 
-@@ -646,7 +662,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+@@ -646,7 +664,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
                                                                                  rs->mCryptoP0,
                                                                                  rs->mCryptoRefN,
                                                                                  rs->mCryptoUV,
@@ -2445,7 +2584,7 @@ index 1cc70f8..0888812 100644
                      if (lpeStateId >= 0) {
                          // accumulate results. As this has to do with directly hitting a light, we don't have
 diff --git a/lib/rendering/pbr/integrator/PathIntegrator.cc b/lib/rendering/pbr/integrator/PathIntegrator.cc
-index 227c68e..6ed0e13 100644
+index 227c68e..21a6163 100644
 --- a/lib/rendering/pbr/integrator/PathIntegrator.cc
 +++ b/lib/rendering/pbr/integrator/PathIntegrator.cc
 @@ -16,6 +16,11 @@
@@ -2477,7 +2616,16 @@ index 227c68e..6ed0e13 100644
  
      //---------------------------------------------------------------------
      // Add contribution from light hit by the primary ray
-@@ -739,10 +747,71 @@ PathIntegrator::computeRadianceRecurse0(pbr::TLState *pbrTls, mcrt_common::RayDi
+@@ -479,6 +487,8 @@ PathIntegrator::computeRadianceRecurse0(pbr::TLState *pbrTls, mcrt_common::RayDi
+                                  isSubsurfaceAllowed(pv.subsurfaceDepth),
+                                  pv.minRoughness,
+                                  -ray.getDirection());
++    // Modo: a hit near a rounding mesh's sharp edge is on its fillet (tools/port_round_edges.py).
++    modoRoundEdges(pbrTls->mTopLevelTls, scene, isect, ray);
+ 
+     // Save the t value of the intersection point since we're about to relocate the ray origin there.
+     // (Note that Embree uses tfar to signal the t value of the intersection point.)
+@@ -739,10 +749,71 @@ PathIntegrator::computeRadianceRecurse0(pbr::TLState *pbrTls, mcrt_common::RayDi
  
      //---------------------------------------------------------------------
      // Do bsdf sampling and light sampling
@@ -2549,7 +2697,7 @@ index 227c68e..6ed0e13 100644
  
      // -------------------------------------------------------------------
      // Cryptomatte handling
-@@ -763,7 +832,7 @@ PathIntegrator::computeRadianceRecurse0(pbr::TLState *pbrTls, mcrt_common::RayDi
+@@ -763,7 +834,7 @@ PathIntegrator::computeRadianceRecurse0(pbr::TLState *pbrTls, mcrt_common::RayDi
              float reciprocalWeight = 1.0f / scene_rdl2::math::max(pv.pathPixelWeight, 0.01f);
              scene_rdl2::math::Color beauty = (radiance - presenceRadiance) * reciprocalWeight;
  
@@ -2558,7 +2706,7 @@ index 227c68e..6ed0e13 100644
                                                                            cryptomatteResults,
                                                                            beauty,
                                                                            pv.presenceDepth,
-@@ -851,6 +920,10 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
+@@ -851,6 +922,10 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
              aovAccumBackgroundExtraAovs(pbrTls, fs, pv, aovs);
          }
          transparency = reduceTransparency(vt.mTransmittanceAlpha);
@@ -2569,7 +2717,16 @@ index 227c68e..6ed0e13 100644
          return radiance;
      }
  
-@@ -1037,12 +1110,24 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
+@@ -873,6 +948,8 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
+                                  isSubsurfaceAllowed(pv.subsurfaceDepth),
+                                  pv.minRoughness,
+                                  -ray.getDirection());
++    // Modo: a hit near a rounding mesh's sharp edge is on its fillet (tools/port_round_edges.py).
++    modoRoundEdges(pbrTls->mTopLevelTls, scene, isect, ray);
+ 
+     //---------------------------------------------------------------------
+     // Transfer the ray to its intersection before we run shaders. This is
+@@ -1037,12 +1114,24 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
      // determined by comparing the various depths to their max allowed values.
      // Note: hair lobes are also glossy lobes. So their max depth is max(mMaxGlossyDepth, mMaxHairDepth).
      // Also note we check there's a lobe, to limit indirect lighting on volumes to a single bounce
@@ -2594,7 +2751,7 @@ index 227c68e..6ed0e13 100644
      }
      bool doIndirect = (indirectFlags != shading::BsdfLobe::Type::NONE);
  
-@@ -1102,6 +1187,75 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
+@@ -1102,6 +1191,75 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
  
      //---------------------------------------------------------------------
      // Do bsdf sampling and light sampling
@@ -2670,7 +2827,7 @@ index 227c68e..6ed0e13 100644
      radiance += computeRadianceBsdfMultiSampler(pbrTls, sp, pv, ray, isect, *bsdf, slice,
          doIndirect, indirectFlags, newPriorityList, newPriorityListCount, activeLightSet, normalPtr,
          rayEpsilon, shadowRayEpsilon, ssAov, sequenceID, aovs, cryptomatteFlags,
-@@ -1184,6 +1338,9 @@ PathIntegrator::initPrimaryRay(pbr::TLState *pbrTls,
+@@ -1184,6 +1342,9 @@ PathIntegrator::initPrimaryRay(pbr::TLState *pbrTls,
      pv.hairDepth = 0;
      pv.volumeDepth = 0;
      pv.accumOpacity = 0;
@@ -2680,7 +2837,7 @@ index 227c68e..6ed0e13 100644
      pv.lpeStateId = 0;
      pv.lobeType = 0;
  
-@@ -1326,6 +1483,7 @@ PathIntegrator::computeRadiance(pbr::TLState *pbrTls, int pixelX, int pixelY,
+@@ -1326,6 +1487,7 @@ PathIntegrator::computeRadiance(pbr::TLState *pbrTls, int pixelX, int pixelY,
      VolumeTransmittance vt;
  
      sp.mCryptomatteBuffer = (void *)cryptomatteBuffer;
@@ -2688,7 +2845,7 @@ index 227c68e..6ed0e13 100644
      CryptomatteResults cryptomatteResultsArray[NUM_CRYPTOMATTE_TYPES];
      sp.mCryptomatteResultsArray = (void *)cryptomatteResultsArray;
  
-@@ -1437,6 +1595,7 @@ PathIntegrator::computeRadiance(pbr::TLState *pbrTls, int pixelX, int pixelY,
+@@ -1437,6 +1599,7 @@ PathIntegrator::computeRadiance(pbr::TLState *pbrTls, int pixelX, int pixelY,
  
          // not deep render
          float transparency;
@@ -2696,7 +2853,7 @@ index 227c68e..6ed0e13 100644
          radiance = computeRadianceRecurse0(pbrTls, ray, sp, pv, /* lobe = */ nullptr,
                                             transparency, vt,
                                             sequenceID, aovs, depth,
-@@ -1444,6 +1603,10 @@ PathIntegrator::computeRadiance(pbr::TLState *pbrTls, int pixelX, int pixelY,
+@@ -1444,6 +1607,10 @@ PathIntegrator::computeRadiance(pbr::TLState *pbrTls, int pixelX, int pixelY,
                                             Rdl2LightSetList());
  
          alpha = 1.f - transparency;
@@ -2707,7 +2864,7 @@ index 227c68e..6ed0e13 100644
          pathPixelWeight = pv.pathPixelWeight;
  
          if (checkForNanSimple(radiance, "Path integrator", sp)) {
-@@ -1559,7 +1722,10 @@ PathIntegrator::computeRadiancePresence(pbr::TLState *pbrTls, mcrt_common::RayDi
+@@ -1559,7 +1726,10 @@ PathIntegrator::computeRadiancePresence(pbr::TLState *pbrTls, mcrt_common::RayDi
      }
  
      vt.mTransmittanceE *= vtPresence.mTransmittanceE;
@@ -3526,10 +3683,26 @@ index 5a7870c..b302490 100644
      nextPv.pathPixelWeight = 0.0f;
      // Use previous path pixel weight for aovPathPixelWeight as there's existing logic
 diff --git a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
-index 642a901..a7a3019 100644
+index 642a901..630279e 100644
 --- a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
 +++ b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
-@@ -19,6 +19,7 @@
+@@ -3,6 +3,15 @@
+ 
+ 
+ #include "PathIntegratorUtil.h"
++#include <scene_rdl2/scene/rdl2/Geometry.h>
++#include <scene_rdl2/scene/rdl2/Layer.h>
++#include <scene_rdl2/scene/rdl2/SceneContext.h>
++#include <scene_rdl2/scene/rdl2/UserData.h>
++#include "round_core.h"
++#include "round_blend.h"
++#include <cstdio>
++#include <cstdlib>
++#include <memory>
+ 
+ #include <moonray/rendering/shading/Intersection.h>
+ #include <moonray/rendering/geom/IntersectionInit.h>
+@@ -19,6 +28,7 @@
  #include <moonray/rendering/rt/rt.h>
  #include <moonray/rendering/shading/bssrdf/VolumeSubsurface.h>
  #include <moonray/rendering/shading/EvalShader.h>
@@ -3537,7 +3710,7 @@ index 642a901..a7a3019 100644
  
  #define DEBUG_BSDF_SAMPLES 0
  #if DEBUG_BSDF_SAMPLES
-@@ -32,6 +33,11 @@
+@@ -32,9 +42,167 @@
  // using namespace scene_rdl2::math; // can't use this as it breaks openvdb in clang.
  using namespace moonray::shading;
  
@@ -3549,7 +3722,163 @@ index 642a901..a7a3019 100644
  namespace moonray {
  namespace pbr {
  
-@@ -677,6 +683,206 @@ stochasticPresence(Subpixel &sp, const PathVertex &pv, unsigned &sequenceID, flo
++//----------------------------------------------------------------------------
++// Modo: rounded edges (tools/port_round_edges.py, rounding/round_core.h).
++
++namespace {
++
++// The scene's rounding meshes' sharp edges, in render space: read before each frame, read while it renders. And
++// where two rounding meshes meet (rounding/round_blend.h): their fields, measured in render space.
++std::unique_ptr<rnde::Scene> sModoRoundEdges;
++std::unique_ptr<rnde::BlendSet> sModoRoundBlends;
++
++bool
++modoRoundEdgesOn()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_ROUND_EDGES");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++std::unique_ptr<rnde::Scene>
++modoRoundEdgesRead(const scene_rdl2::rdl2::SceneContext *context)
++{
++    const std::string name("/modo/round_edges");
++    if (!context->sceneObjectExists(name)) {
++        return nullptr;
++    }
++    const scene_rdl2::rdl2::UserData *data = context->getSceneObject(name)->asA<scene_rdl2::rdl2::UserData>();
++    if (!data || !data->hasStringData() || data->getStringValues().empty()) {
++        return nullptr;
++    }
++    const scene_rdl2::math::Mat4d w = context->getRender2World()->inverse();
++    const float rows[12] = {float(w.vx.x), float(w.vy.x), float(w.vz.x), float(w.vw.x),
++                            float(w.vx.y), float(w.vy.y), float(w.vz.y), float(w.vw.y),
++                            float(w.vx.z), float(w.vy.z), float(w.vz.z), float(w.vw.z)};
++    auto scene = std::make_unique<rnde::Scene>();
++    if (!scene->read(data->getStringValues()[0], rows)) {
++        std::fprintf(stderr, "Rounded edges: %s\n", scene->error.c_str());
++        return nullptr;
++    }
++    return scene;
++}
++
++} // namespace
++
++void
++modoRoundEdgesUpdate(const scene_rdl2::rdl2::SceneContext *context, const scene_rdl2::rdl2::Layer *)
++{
++    sModoRoundEdges.reset();
++    sModoRoundBlends.reset();
++    if (modoRoundEdgesOn() && context) {
++        sModoRoundEdges = modoRoundEdgesRead(context);
++    }
++    if (sModoRoundEdges && !sModoRoundEdges->blends.empty()) {
++        // Render to world (row vectors: world = (p, 1) * M), as three rows of (x, y, z, offset).
++        const scene_rdl2::math::Mat4d &w = *context->getRender2World();
++        const float toWorld[12] = {float(w.vx.x), float(w.vy.x), float(w.vz.x), float(w.vw.x),
++                                   float(w.vx.y), float(w.vy.y), float(w.vz.y), float(w.vw.y),
++                                   float(w.vx.z), float(w.vy.z), float(w.vz.z), float(w.vw.z)};
++        auto blends = std::make_unique<rnde::BlendSet>();
++        if (blends->load(sModoRoundEdges->blends, toWorld)) {
++            // Each mesh's own rounding (round_blend.h roundedDistance), in the edges' arrays.
++            const rnde::Scene &edges = *sModoRoundEdges;
++            for (size_t i = 0; i < blends->blends.size(); ++i) {
++                rnde::Blend &bl = blends->blends[i];
++                const auto a = edges.byName.find(blends->names[i].first), b = edges.byName.find(blends->names[i].second);
++                bl.roundA = a != edges.byName.end() ? &edges.grids[a->second] : nullptr;
++                bl.roundB = b != edges.byName.end() ? &edges.grids[b->second] : nullptr;
++                bl.edges = edges.edges.data();
++                bl.corners = edges.corners.data();
++                bl.cells = edges.cells.data();
++                bl.list = edges.list.data();
++            }
++            sModoRoundBlends = std::move(blends);
++        } else {
++            std::fprintf(stderr, "Rounded edges where meshes meet: %s\n", blends->error.c_str());
++        }
++    }
++}
++
++void
++modoRoundEdges(mcrt_common::ThreadLocalState *, const Scene *, shading::Intersection &isect, const mcrt_common::Ray &ray)
++{
++    if (!sModoRoundEdges) {
++        return;
++    }
++    const scene_rdl2::rdl2::Geometry *geometry = isect.getGeometryObject();
++    if (!geometry) {
++        return;
++    }
++    const std::string &name = geometry->getName();
++    const auto found = sModoRoundEdges->byName.find(name);
++    const scene_rdl2::math::Vec3f &O = ray.getOrigin();
++    const scene_rdl2::math::Vec3f D = scene_rdl2::math::normalize(ray.getDirection());
++    const float scale = scene_rdl2::math::length(ray.getDirection());
++    const float o[3] = {O.x, O.y, O.z}, d[3] = {D.x, D.y, D.z};
++    const rnde::Scene &edges = *sModoRoundEdges;
++    float t, n[3];
++    bool moved = found != sModoRoundEdges->byName.end() &&
++                 rnde::virtualHit(edges.grids[found->second], edges.edges.data(), edges.corners.data(), edges.cells.data(),
++                                  edges.list.data(), o, d, ray.getEnd() * scale, t, n) == rnde::VirtualHit;
++    // Else a hit EmbreeAccelerator::intersect left where a ray from a cut-away corner enters the fillet: on it already.
++    if (!moved && found != sModoRoundEdges->byName.end()) {
++        t = ray.getEnd() * scale;
++        const float p[3] = {o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]};
++        moved = rnde::filletNormal(edges.grids[found->second], edges.edges.data(), edges.corners.data(), edges.cells.data(),
++                                   edges.list.data(), p, n);
++    }
++    // Else the filled crease where it meets another rounding mesh, in front of the hit (rounding/round_blend.h).
++    if (!moved && sModoRoundBlends) {
++        for (size_t i = 0; i < sModoRoundBlends->blends.size() && !moved; ++i) {
++            if (sModoRoundBlends->names[i].first == name || sModoRoundBlends->names[i].second == name) {
++                moved = rnde::blendHit(sModoRoundBlends->blends[i], o, d, ray.getEnd() * scale, t, n);
++            }
++        }
++    }
++    if (!moved) {
++        return;
++    }
++    // On the fillet: its point and normal; the normals toward the ray where it meets the fillet from behind, as
++    // initIntersectionPhase1 turns a face's.
++    const scene_rdl2::math::Vec3f N(n[0], n[1], n[2]);
++    const bool entering = scene_rdl2::math::dot(N, D) < 0.0f;
++    // A smoothed face's shading normal at the hit (the triangle's, before they are the fillet's): its smoothing carried
++    // across the fillet, so it meets each face's shading normal at its tangent line (rnde::smoothedFillet).
++    scene_rdl2::math::Vec3f shading = entering ? N : -N;
++    if (found != sModoRoundEdges->byName.end()) {
++        const scene_rdl2::math::Vec3f at = O + D * t;
++        const float q[3] = {at.x, at.y, at.z};
++        float nf[3];
++        int edge = -1;
++        if (rnde::filletNormal(edges.grids[found->second], edges.edges.data(), edges.corners.data(), edges.cells.data(),
++                               edges.list.data(), q, nf, &edge) && edge >= 0) {
++            const scene_rdl2::math::Vec3f ng0 = isect.getNg();
++            scene_rdl2::math::Vec3f ns0 = isect.getN();
++            if (scene_rdl2::math::dot(ns0, ng0) < 0.0f) ns0 = -ns0;
++            const float side = entering ? 1.0f : -1.0f;
++            float dev[3] = {ns0.x - ng0.x, ns0.y - ng0.y, ns0.z - ng0.z};
++            const float s3[3] = {side * n[0], side * n[1], side * n[2]};
++            if (ng0.x * s3[0] + ng0.y * s3[1] + ng0.z * s3[2] < 0.0f) dev[0] = -dev[0], dev[1] = -dev[1], dev[2] = -dev[2];
++            const float g3[3] = {ng0.x, ng0.y, ng0.z};
++            float out[3];
++            rnde::smoothedFillet(edges.edges[size_t(edge)], n, side, g3, dev, out);
++            shading = scene_rdl2::math::Vec3f(out[0], out[1], out[2]);
++        }
++    }
++    isect.setP(O + D * t);
++    isect.setIsEntering(entering);
++    isect.setNg(entering ? N : -N);
++    isect.setN(shading);
++}
++
++
+ // ----------------------------------------------------------------------------
+ 
+ float updateMaterialPriorities(mcrt_common::RayDifferential& ray, const Scene* scene, 
+@@ -677,6 +845,206 @@ stochasticPresence(Subpixel &sp, const PathVertex &pv, unsigned &sequenceID, flo
      return (prSample < presence) ? 1.f : 0.f;
  }
  
@@ -3756,7 +4085,7 @@ index 642a901..a7a3019 100644
  void
  accumulateRayPresence(pbr::TLState *pbrTls,
                        const Light* light,
-@@ -721,6 +927,10 @@ accumulateRayPresence(pbr::TLState *pbrTls,
+@@ -721,6 +1089,10 @@ accumulateRayPresence(pbr::TLState *pbrTls,
              const scene_rdl2::rdl2::Material* material = isect.getMaterial()->asA<scene_rdl2::rdl2::Material>();
              MNRY_ASSERT(material != nullptr);
              float presence = shading::presence(material, shadingTls, shading::State(&isect));
@@ -3767,7 +4096,7 @@ index 642a901..a7a3019 100644
  
              if (allowStochasticPresence) {
                  SequenceIDIntegrator sid( pixel,
-@@ -1425,6 +1635,35 @@ CPP_applyVolumeTransmittance(const PathIntegrator *pathIntegrator,
+@@ -1425,6 +1797,35 @@ CPP_applyVolumeTransmittance(const PathIntegrator *pathIntegrator,
  
  // -----------------------------------------------------------------
  
@@ -3804,10 +4133,33 @@ index 642a901..a7a3019 100644
  } // namespace moonray
  
 diff --git a/lib/rendering/pbr/integrator/PathIntegratorUtil.h b/lib/rendering/pbr/integrator/PathIntegratorUtil.h
-index 0f4e294..b5e5447 100644
+index 0f4e294..700d934 100644
 --- a/lib/rendering/pbr/integrator/PathIntegratorUtil.h
 +++ b/lib/rendering/pbr/integrator/PathIntegratorUtil.h
-@@ -346,6 +346,14 @@ extern "C"
+@@ -18,6 +18,8 @@
+ #include <scene_rdl2/common/math/ReferenceFrame.h>
+ #include <scene_rdl2/common/math/Vec3.h>
+ #include <scene_rdl2/scene/rdl2/Material.h>
++#include <scene_rdl2/scene/rdl2/Layer.h>
++#include <scene_rdl2/scene/rdl2/SceneContext.h>
+ #include <scene_rdl2/scene/rdl2/VisibilityFlags.h>
+ 
+ namespace moonray {
+@@ -33,6 +35,13 @@ namespace pbr {
+ 
+ //----------------------------------------------------------------------------
+ 
++// Modo: rounded edges (tools/port_round_edges.py). modoRoundEdgesUpdate reads, before each frame, the sharp edges the
++// scene's /modo/round_edges UserData holds; modoRoundEdges moves a hit near one of them onto its fillet. Both do
++// nothing where MoonRay was started with MOONRAY_MODO_ROUND_EDGES=0.
++void modoRoundEdgesUpdate(const scene_rdl2::rdl2::SceneContext *context, const scene_rdl2::rdl2::Layer *layer);
++void modoRoundEdges(mcrt_common::ThreadLocalState *tls, const Scene *scene, shading::Intersection &isect,
++                    const mcrt_common::Ray &ray);
++
+ /// This converts a lobe type to the corresponding embree compatible ray mask.
+ /// Compute the proper ray mask value by shift left the lobe category bit by
+ /// the surface side category bit - 1 position (0 or 1 left shift). Note that
+@@ -346,6 +355,14 @@ extern "C"
  
  bool CPP_isIntegratorAccumulatorRunning(pbr::TLState *pbrTls);
  
@@ -3823,7 +4175,7 @@ index 0f4e294..b5e5447 100644
  
  void CPP_computeRadianceSubsurface(const PathIntegrator * pathIntegrator,
 diff --git a/lib/rendering/pbr/integrator/PathIntegratorVolume.cc b/lib/rendering/pbr/integrator/PathIntegratorVolume.cc
-index 2626266..65ebf17 100644
+index 2626266..33b392d 100644
 --- a/lib/rendering/pbr/integrator/PathIntegratorVolume.cc
 +++ b/lib/rendering/pbr/integrator/PathIntegratorVolume.cc
 @@ -15,6 +15,8 @@
@@ -3835,7 +4187,40 @@ index 2626266..65ebf17 100644
  #include <moonray/rendering/pbr/core/DeepBuffer.h>
  #include <moonray/rendering/pbr/core/PbrTLState.h>
  #include <moonray/rendering/pbr/core/RayState.h>
-@@ -496,6 +498,7 @@ PathIntegrator::integrateVolumeScatteringIndirect(pbr::TLState *pbrTls, const mc
+@@ -162,7 +164,7 @@ PathIntegrator::estimateInScatteringSourceTermDirect(pbr::TLState *pbrTls, const
+                 scene_rdl2::math::Color trToLight =
+                     transmittance(pbrTls, trRay,
+                                   sp.mPixel, sp.mSubpixelIndex, sequenceID, light, scaleFactor, true);
+-                float ph = phaseFunction.eval(-ray.dir, lWi);
++                const scene_rdl2::math::Color ph = phaseFunction.eval(-ray.dir, lWi);
+                 Ls += (1.0f - presence) * trToLight * ph * Li /
+                     pdfLight;
+             }
+@@ -224,7 +226,7 @@ PathIntegrator::equiAngularVolumeScattering(pbr::TLState *pbrTls,
+         }
+     }
+     scene_rdl2::math::Color Ls = estimateInScatteringSourceTermDirect(pbrTls, ray, scatterPoint,
+-        light, vp.mAssignmentId, VolumePhase(vp.mG), ul, ulFilter, sp, pv, sequenceID);
++        light, vp.mAssignmentId, VolumePhase(vp.mG, vp.mModoRainbow, vp.mModoRainbowShare), ul, ulFilter, sp, pv, sequenceID);
+     return misWeight * vp.mSigmaS * trScatter * Ls / pdfTe;
+ }
+ 
+@@ -279,7 +281,7 @@ PathIntegrator::distanceVolumeScatteringDirect(pbr::TLState *pbrTls,
+         }
+     }
+     scene_rdl2::math::Color Ls = estimateInScatteringSourceTermDirect(pbrTls, ray, scatterPoint,
+-        light, vp.mAssignmentId, VolumePhase(vp.mG), ul, ulFilter, sp, pv, sequenceID);
++        light, vp.mAssignmentId, VolumePhase(vp.mG, vp.mModoRainbow, vp.mModoRainbowShare), ul, ulFilter, sp, pv, sequenceID);
+ 
+     // For deep volume support, we need to extract the t distance, radiance,
+     //  and transmittance.
+@@ -491,11 +493,12 @@ PathIntegrator::integrateVolumeScatteringIndirect(pbr::TLState *pbrTls, const mc
+     
+         scene_rdl2::math::Color trToScatterPoint = vp.mTransmittance * vp.mTransmittanceH
+                                                                      * exp((vp.mSigmaT + vp.mSigmaTh) * (t0 - td));
+-        float ph = VolumePhase(vp.mG).eval(-ray.dir, scatterDir);
++        const scene_rdl2::math::Color ph = VolumePhase(vp.mG, vp.mModoRainbow, vp.mModoRainbowShare).eval(-ray.dir, scatterDir);
+         const float pdfDir = scene_rdl2::math::sOneOverFourPi;
          scene_rdl2::math::Color multiplier = (ph / (mVolumeIndirectSamples * pdfDir * pdfTd))
                                                      * vp.mSigmaS * trToScatterPoint;
          PathVertex newPv = pv;
@@ -3843,7 +4228,171 @@ index 2626266..65ebf17 100644
          newPv.pathThroughput *= multiplier;
          newPv.pathPixelWeight = 0.0f;
          newPv.pathDistance += td;
-@@ -1408,6 +1411,97 @@ PathIntegrator::approximateVolumeMultipleScattering(pbr::TLState *pbrTls,
+@@ -654,7 +657,8 @@ evalVolumeShaders(pbr::TLState *pbrTls, int volumeRegionsCount, int* volumeIds,
+         float t, float time, bool enableCutouts,
+         scene_rdl2::math::Color* sigmaT, scene_rdl2::math::Color* sigmaS, scene_rdl2::math::Color* sigmaTh,
+         scene_rdl2::math::Color* sigmaSh, float* surfaceOpacityThreshold, float* g,
+-        scene_rdl2::math::Color* emission, int* volumeIdSampled, float rayVolumeDepth)
++        scene_rdl2::math::Color* emission, int* volumeIdSampled, float rayVolumeDepth,
++        const ::rainbow::View** modoRainbow = nullptr, float* modoRainbowShare = nullptr)
+ {
+     MNRY_ASSERT(volumeRegionsCount > 0);
+     const bool highQuality = true;
+@@ -697,11 +701,48 @@ evalVolumeShaders(pbr::TLState *pbrTls, int volumeRegionsCount, int* volumeIds,
+ 
+     float maxSigmaTLum = scene_rdl2::math::neg_inf;
+ 
++    // Modo: rainbows in rain (tools/port_rainbow.py). The rain volumes' tables (RainVolume, modo_rainbow.h): the one
++    // that scatters most of them, and their scattering; the volume chosen (MAX, RND) takes its own.
++    const ::rainbow::View* modoRbView = nullptr;
++    float modoRbScatter = 0.0f, modoRbBest = -1.0f;
++    const ::rainbow::View** modoRbs = nullptr;
++    if (modoRainbow && overlapMode == VolumeOverlapMode::RND) {
++        modoRbs = arena->allocArray<const ::rainbow::View*>(volumeRegionsCount);
++    }
++    auto modoFinish = [&](bool chosen) {
++        if (!modoRainbow) {
++            return;
++        }
++        *modoRainbow = nullptr;
++        *modoRainbowShare = 0.0f;
++        if (!modoRbView) {
++            return;
++        }
++        if (chosen) {
++            *modoRainbow = modoRbView;
++            *modoRainbowShare = 1.0f;
++            return;
++        }
++        const float all = scene_rdl2::math::luminance(*sigmaS);
++        if (!(all > 0.0f)) {
++            return;
++        }
++        *modoRainbow = modoRbView;
++        *modoRainbowShare = scene_rdl2::math::min(1.0f, modoRbScatter / all);
++        // The others' lobe: their anisotropy over their own scattering (a rain volume gives none).
++        const float rest = all - modoRbScatter;
++        *g = rest > 1e-12f ? scene_rdl2::math::luminance(anisotropy) / rest : 0.0f;
++    };
++
+     for (int i = 0; i < volumeRegionsCount; ++i) {
+         const geom::internal::VolumeSampleInfo& sampleInfo =
+             volumeSampleInfo[volumeIds[i]];
+         const scene_rdl2::rdl2::VolumeShader* volumeShader = sampleInfo.getShader();
+         bool isCutout = enableCutouts && volumeShader->isCutout();
++        const ::rainbow::View* modoRb = modoRainbow && !isCutout ? shading::modo_rainbow::of(volumeShader) : nullptr;
++        if (modoRbs) {
++            modoRbs[i] = modoRb;
++        }
+         scene_rdl2::math::Vec3f p = sampleInfo.getSamplePosition(t);
+         scene_rdl2::math::Color extinction, albedo;
+         scene_rdl2::math::Color temperature(0.0f);
+@@ -768,7 +809,9 @@ evalVolumeShaders(pbr::TLState *pbrTls, int volumeRegionsCount, int* volumeIds,
+                             *emission = volumeShader->emission(shadingTls, state, temperature);
+                         }
+                         anisotropy = scatter * volumeShader->anisotropy(shadingTls, state);
++                        modoRbView = modoRb;
+                     } else {
++                        modoRbView = nullptr;
+                         *sigmaT = scene_rdl2::math::Color(0.f);
+                         *sigmaTh = sigmaTLocal;
+                         *sigmaS = scene_rdl2::math::Color(0.f);
+@@ -795,6 +838,14 @@ evalVolumeShaders(pbr::TLState *pbrTls, int volumeRegionsCount, int* volumeIds,
+                         emission[volumeIds[i]] = volumeShader->emission(shadingTls, state, temperature);
+                     }
+                     anisotropy += scatter * volumeShader->anisotropy(shadingTls, state);
++                    if (modoRb) {
++                        const float modoL = scene_rdl2::math::luminance(scatter);
++                        modoRbScatter += modoL;
++                        if (modoL > modoRbBest) {
++                            modoRbBest = modoL;
++                            modoRbView = modoRb;
++                        }
++                    }
+                 } else {
+                     *sigmaTh += sigmaTLocal;
+                     *sigmaSh += scatter;
+@@ -832,6 +883,8 @@ evalVolumeShaders(pbr::TLState *pbrTls, int volumeRegionsCount, int* volumeIds,
+             if (normalization > 0.0f) {
+                 *g /= normalization;
+             }
++            modoRbView = modoRbs ? modoRbs[0] : nullptr;
++            modoFinish(true);
+             return;
+         }
+ 
+@@ -864,6 +917,7 @@ evalVolumeShaders(pbr::TLState *pbrTls, int volumeRegionsCount, int* volumeIds,
+         }
+         *surfaceOpacityThreshold = surfaceOpacityThresholds[volIdx];
+         *volumeIdSampled = volumeIds[volIdx];
++        modoRbView = modoRbs ? modoRbs[volIdx] : nullptr;
+     }
+ 
+     *g = scene_rdl2::math::luminance(anisotropy);
+@@ -871,6 +925,7 @@ evalVolumeShaders(pbr::TLState *pbrTls, int volumeRegionsCount, int* volumeIds,
+     if (normalization > 0.0f) {
+         *g /= normalization;
+     }
++    modoFinish(overlapMode != VolumeOverlapMode::SUM);
+ }
+ 
+ static scene_rdl2::math::Color
+@@ -1104,7 +1159,14 @@ PathIntegrator::approximateVolumeMultipleScattering(pbr::TLState *pbrTls,
+         // throughput *= phase(theta) / pdf(phase(theta))
+         // but since our current phase model is perfect sampled
+         // the phase eval is equal to pdf and we can get just skip it
+-        scene_rdl2::math::Vec3f scatterDir = VolumePhase(vp.mG).sample(-ray.dir, up[0], up[1]);
++        const VolumePhase modoFirst(vp.mG, vp.mModoRainbow, vp.mModoRainbowShare);
++        scene_rdl2::math::Vec3f scatterDir = modoFirst.sample(-ray.dir, up[0], up[1]);
++        {
++            // Modo: a rain's phase is not sampled perfectly (tools/port_rainbow.py): eval / pdf, per channel.
++            const scene_rdl2::math::Color modoWeight = modoFirst.weight(-ray.dir, scatterDir);
++            throughput *= modoWeight;
++            deepThroughput *= modoWeight;
++        }
+ 
+         // TODO computeRadianceRecurse
+         int primaryRayDepth = ray.getDepth();
+@@ -1224,13 +1286,15 @@ PathIntegrator::approximateVolumeMultipleScattering(pbr::TLState *pbrTls,
+             if (mVolumeOverlapMode == VolumeOverlapMode::RND) {
+                 freePathSamples2.getSample(&rndVar, 0);
+             }
++            const ::rainbow::View* modoNewRainbow = nullptr;  // Modo: this step's rain (tools/port_rainbow.py)
++            float modoNewShare = 0.0f;
+ 
+             evalVolumeShaders(pbrTls, volumeRegionsCount, volumeIds,
+                 mVolumeOverlapMode, rndVar, volumeSampleInfo,
+                 tFreePath, time, false,
+                 &newSigmaT, &newSigmaS, &newSigmaTh, &newSigmaSh,
+-                &newSurfaceTransmittance, &newG, nullptr, &volumeIdSampled, -1);
+-            VolumePhase phase(newG * ci);
++                &newSurfaceTransmittance, &newG, nullptr, &volumeIdSampled, -1, &modoNewRainbow, &modoNewShare);
++            VolumePhase phase(newG * ci, modoNewRainbow, modoNewShare);
+             sigmaT = luminance(newSigmaT);
+             if (scene_rdl2::math::isZero(sigmaT)) {
+                 break;
+@@ -1344,7 +1408,7 @@ PathIntegrator::approximateVolumeMultipleScattering(pbr::TLState *pbrTls,
+ 
+                 scene_rdl2::math::Color LVe = computeEmissiveVolumeIntegral(pbrTls, wiRay,
+                     emissiveVolumeId, sp, sequenceID);
+-                float ph = phase.eval(-scatterRay.dir, wi);
++                const scene_rdl2::math::Color ph = phase.eval(-scatterRay.dir, wi);
+                 scene_rdl2::math::Color contribution = invN * throughput * bi * ph * LVe / pdfWi;
+                 lMultiScatter += contribution;
+                 if (deepParams) {
+@@ -1402,12 +1466,109 @@ PathIntegrator::approximateVolumeMultipleScattering(pbr::TLState *pbrTls,
+             // scatter event
+             phaseSamples.getSample(up, pv.nonMirrorDepth);
+             scatterDir = phase.sample(-scatterRay.dir, up[0], up[1]);
++            {
++                // Modo: a rain's phase is not sampled perfectly (tools/port_rainbow.py).
++                const scene_rdl2::math::Color modoWeight = phase.weight(-scatterRay.dir, scatterDir);
++                throughput *= modoWeight;
++                deepThroughput *= modoWeight;
++            }
+             volumeDepth++;
+         }
+     }
      return lMultiScatter;
  }
  
@@ -3941,15 +4490,45 @@ index 2626266..65ebf17 100644
  bool
  PathIntegrator::computeRadianceVolume(pbr::TLState *pbrTls, const mcrt_common::Ray& ray,
          Subpixel& sp, PathVertex& pv, const int lobeType,
-@@ -1418,6 +1512,7 @@ PathIntegrator::computeRadianceVolume(pbr::TLState *pbrTls, const mcrt_common::R
+@@ -1418,6 +1579,19 @@ PathIntegrator::computeRadianceVolume(pbr::TLState *pbrTls, const mcrt_common::R
      EXCL_ACCUMULATOR_PROFILE(pbrTls, EXCL_ACCUM_VOL_INTEGRATION);
  
      vt.reset();
 +    const scene_rdl2::math::Color modoRadianceBefore = radiance;
++
++    // Modo: rain curtains drawn as overlays (tools/port_rainbow.py, rainbow/rain_overlay.h). A ray given their light
++    // counts as one that met a volume, or a ray that goes on to a surface would leave it out.
++    bool modoOverlaid = false;
++    if (shading::modo_rainbow::enabled()) {
++        const float modoO[3] = {ray.org.x, ray.org.y, ray.org.z}, modoD[3] = {ray.dir.x, ray.dir.y, ray.dir.z};
++        float modoBow[3] = {0.0f, 0.0f, 0.0f};
++        if (shading::modo_rainbow::addOverlays(modoO, modoD, ray.tfar, modoBow)) {
++            radiance += pv.pathThroughput * scene_rdl2::math::Color(modoBow[0], modoBow[1], modoBow[2]);
++            modoOverlaid = true;
++        }
++    }
  
      // Set the proper ray mask. If lobeType is 0,
      // it's a primary ray from camera.
-@@ -1629,6 +1724,11 @@ PathIntegrator::computeRadianceVolume(pbr::TLState *pbrTls, const mcrt_common::R
+@@ -1434,7 +1608,7 @@ PathIntegrator::computeRadianceVolume(pbr::TLState *pbrTls, const mcrt_common::R
+     // vacuum case, no participating media contribution and full transmission
+     if (intervalCount == 0 &&
+         volumeRayState.getCurrentVolumeRegions().isVacuum()) {
+-        return false;
++        return modoOverlaid;
+     }
+     scene_rdl2::alloc::Arena* arena = &(tls->mArena);
+     SCOPED_MEM(arena);
+@@ -1505,7 +1679,7 @@ PathIntegrator::computeRadianceVolume(pbr::TLState *pbrTls, const mcrt_common::R
+     }
+ 
+     if (marchingStepsCount == 0) {
+-        return false;
++        return modoOverlaid;
+     }
+ 
+     if (deepParams) {
+@@ -1629,6 +1803,11 @@ PathIntegrator::computeRadianceVolume(pbr::TLState *pbrTls, const mcrt_common::R
          }
      }
  
@@ -3961,6 +4540,114 @@ index 2626266..65ebf17 100644
      return true;
  }
  
+@@ -2384,7 +2563,7 @@ PathIntegrator::computeRadianceEmissiveRegionsVolumes(pbr::TLState *pbrTls,
+                     ray.getDepth() + 1);
+                 scene_rdl2::math::Color contribution = computeEmissiveVolumeIntegral(pbrTls, wiRay,
+                     emissiveVolumeId, sp, sequenceID);
+-                float ph = VolumePhase(vp.mG).eval(wo, wi);
++                const scene_rdl2::math::Color ph = VolumePhase(vp.mG, vp.mModoRainbow, vp.mModoRainbowShare).eval(wo, wi);
+                 contribution *= invN * pv.pathThroughput *
+                     vp.mSigmaS * trScatter * ph / (pdfTe * pdfWi);
+                 emissionContribution += contribution;
+@@ -2646,6 +2825,8 @@ PathIntegrator::decoupledRayMarching(pbr::TLState *pbrTls,
+         scene_rdl2::math::Color sigmaTh, sigmaSh;
+         float surfaceOpacityThreshold;
+         float g;
++        const ::rainbow::View* modoRainbow = nullptr;  // Modo: the step's rain (tools/port_rainbow.py)
++        float modoRainbowShare = 0.0f;
+         int volumeIdSampled;
+         float rndVal = 0.f;
+         if (mVolumeOverlapMode == VolumeOverlapMode::RND) {
+@@ -2655,11 +2836,13 @@ PathIntegrator::decoupledRayMarching(pbr::TLState *pbrTls,
+         evalVolumeShaders(pbrTls, volumeRegionsCount, volumeIds, mVolumeOverlapMode, rndVal,
+             volumeSampleInfo, t0, time, (depth == 0),
+             &sigmaT, &sigmaS, &sigmaTh, &sigmaSh,
+-            &surfaceOpacityThreshold, &g, emissions, &volumeIdSampled, rayVolumeDepth);
++            &surfaceOpacityThreshold, &g, emissions, &volumeIdSampled, rayVolumeDepth, &modoRainbow, &modoRainbowShare);
+         int assignmentId = volumeRayState.getAssignmentId(volumeIdSampled);
+         volumeProperties[marchingStepsCount++] = VolumeProperties(
+             sigmaT, sigmaS, sigmaTh, sigmaSh, vt.mTransmittanceE, vt.mTransmittanceH,
+             surfaceOpacityThreshold, g, t0, t1 - t0, assignmentId);
++        volumeProperties[marchingStepsCount - 1].mModoRainbow = modoRainbow;
++        volumeProperties[marchingStepsCount - 1].mModoRainbowShare = modoRainbowShare;
+ 
+         scene_rdl2::math::Color tr = exp(-sigmaT * (t1 - t0));
+         scene_rdl2::math::Color trh = exp(-sigmaTh * (t1 - t0));
+@@ -2704,6 +2887,8 @@ PathIntegrator::decoupledRayMarching(pbr::TLState *pbrTls,
+             scene_rdl2::math::Color sigmaTh, sigmaSh;
+             float surfaceOpacityThreshold;
+             float g;
++            const ::rainbow::View* modoRainbow = nullptr;  // Modo: the step's rain (tools/port_rainbow.py)
++            float modoRainbowShare = 0.0f;
+             int volumeIdSampled;
+             float rndVal = 0.f;
+             if (mVolumeOverlapMode == VolumeOverlapMode::RND) {
+@@ -2712,12 +2897,14 @@ PathIntegrator::decoupledRayMarching(pbr::TLState *pbrTls,
+             evalVolumeShaders(pbrTls, volumeRegionsCount, volumeIds, mVolumeOverlapMode, rndVal,
+                 volumeSampleInfo, t, time, (depth == 0),
+                 &sigmaT, &sigmaS, &sigmaTh, &sigmaSh,
+-                &surfaceOpacityThreshold, &g, emissions, &volumeIdSampled, -1);
++                &surfaceOpacityThreshold, &g, emissions, &volumeIdSampled, -1, &modoRainbow, &modoRainbowShare);
+             float delta = t - tStart;
+             int assignmentId = volumeRayState.getAssignmentId(volumeIdSampled);
+             volumeProperties[marchingStepsCount++] = VolumeProperties(
+                 sigmaT, sigmaS, sigmaTh, sigmaSh, vt.mTransmittanceE, vt.mTransmittanceH,
+                 surfaceOpacityThreshold, g, tStart, delta, assignmentId);
++            volumeProperties[marchingStepsCount - 1].mModoRainbow = modoRainbow;
++            volumeProperties[marchingStepsCount - 1].mModoRainbowShare = modoRainbowShare;
+             if (sampleEmission) {
+                 if (mVolumeOverlapMode == VolumeOverlapMode::SUM) {
+                     for (int i = 0; i < volumeRegionsCount; ++i) {
+@@ -2778,6 +2965,8 @@ PathIntegrator::decoupledRayMarching(pbr::TLState *pbrTls,
+             scene_rdl2::math::Color sigmaTh, sigmaSh;
+             float surfaceOpacityThreshold;
+             float g;
++            const ::rainbow::View* modoRainbow = nullptr;  // Modo: the step's rain (tools/port_rainbow.py)
++            float modoRainbowShare = 0.0f;
+             int volumeIdSampled;
+             float rndVal = 0.f;
+             if (mVolumeOverlapMode == VolumeOverlapMode::RND) {
+@@ -2786,7 +2975,7 @@ PathIntegrator::decoupledRayMarching(pbr::TLState *pbrTls,
+             evalVolumeShaders(pbrTls, volumeRegionsCount, volumeIds, mVolumeOverlapMode, rndVal,
+                 volumeSampleInfo, t1, time, (depth == 0),
+                 &sigmaT, &sigmaS, &sigmaTh, &sigmaSh,
+-                &surfaceOpacityThreshold, &g, emissions, &volumeIdSampled, -1);
++                &surfaceOpacityThreshold, &g, emissions, &volumeIdSampled, -1, &modoRainbow, &modoRainbowShare);
+             float delta = t1 - tStart;
+             if (sampleEmission) {
+                 if (mVolumeOverlapMode == VolumeOverlapMode::SUM) {
+@@ -2826,6 +3015,8 @@ PathIntegrator::decoupledRayMarching(pbr::TLState *pbrTls,
+             volumeProperties[marchingStepsCount++] = VolumeProperties(
+                 sigmaT, sigmaS, sigmaTh, sigmaSh, vt.mTransmittanceE, vt.mTransmittanceH,
+                 surfaceOpacityThreshold, g, tStart, delta, assignmentId);
++            volumeProperties[marchingStepsCount - 1].mModoRainbow = modoRainbow;
++            volumeProperties[marchingStepsCount - 1].mModoRainbowShare = modoRainbowShare;
+ 
+             scene_rdl2::math::Color tr = exp(-sigmaT * delta);
+             scene_rdl2::math::Color trh = exp(-sigmaTh * delta);
+diff --git a/lib/rendering/pbr/integrator/VolumeProperties.h b/lib/rendering/pbr/integrator/VolumeProperties.h
+index 4713765..e8bb35b 100644
+--- a/lib/rendering/pbr/integrator/VolumeProperties.h
++++ b/lib/rendering/pbr/integrator/VolumeProperties.h
+@@ -11,6 +11,8 @@
+ 
+ #include <scene_rdl2/common/math/Color.h>
+ 
++namespace rainbow { struct View; }
++
+ namespace moonray {
+ namespace pbr {
+ 
+@@ -43,6 +45,9 @@ public:
+     scene_rdl2::math::Color mTransmittanceH;  // transmittance due to cutouts (holdouts)
+     float mSurfaceOpacityThreshold;    // the total accumulated opacity that's considered to be a "surface"
+     float mG;
++    // Modo: the step's rain table and the rain's share of its scattering (tools/port_rainbow.py).
++    const ::rainbow::View* mModoRainbow = nullptr;
++    float mModoRainbowShare = 0.0f;
+     float mTStart;
+     float mDelta;
+     int mAssignmentId;
 diff --git a/lib/rendering/pbr/light/LightTree.cc b/lib/rendering/pbr/light/LightTree.cc
 index 392ca34..ade8c56 100644
 --- a/lib/rendering/pbr/light/LightTree.cc
@@ -5620,6 +6307,300 @@ index da45928..67dc945 100644
 +    target_link_libraries(rendering_rt INTERFACE rendering_pbr)
 +    install(TARGETS rendering_rt EXPORT ${exportGroup})
 +endif()
+diff --git a/lib/rendering/rt/EmbreeAccelerator.cc b/lib/rendering/rt/EmbreeAccelerator.cc
+index 7b55ade..0d5b128 100644
+--- a/lib/rendering/rt/EmbreeAccelerator.cc
++++ b/lib/rendering/rt/EmbreeAccelerator.cc
+@@ -17,6 +17,7 @@
+ #include <moonray/rendering/geom/prim/GeomTLState.h>
+ #include <moonray/rendering/geom/prim/Instance.h>
+ #include <moonray/rendering/geom/prim/Mesh.h>
++#include <moonray/rendering/geom/prim/ModoOpenSurface.h>
+ #include <moonray/rendering/geom/prim/OpenSubdivMesh.h>
+ #include <moonray/rendering/geom/prim/Points.h>
+ #include <moonray/rendering/geom/prim/PolyMesh.h>
+@@ -31,6 +32,15 @@
+ 
+ #include <tbb/concurrent_unordered_map.h>
+ 
++// Modo: render booleans by signed distance fields (tools/port_booleans.py, MOONRAY_MODO_BOOLEANS).
++#include "sdf_booleans.h"
++#include <optional>
++#include "round_core.h"
++#include <cstdio>
++#include <cstdlib>
++#include <memory>
++#include <unordered_map>
++
+ namespace scene_rdl2 {
+ using namespace math;
+ using namespace util;
+@@ -39,6 +49,142 @@ using namespace util;
+ namespace moonray {
+ namespace rt {
+ 
++// Modo: rounded edges (tools/port_round_edges.py). The rounding meshes' sharp edges, read as the acceleration structure
++// is built, and each filtered mesh's grid by its Embree user data: a hit in the corner a convex fillet cuts away is no hit.
++namespace {
++std::unique_ptr<rnde::Scene> sModoRoundEdges;
++std::unordered_map<const void*, unsigned> sModoRoundGrids;
++
++std::unique_ptr<rnde::Scene> modoRoundEdgesRead(const scene_rdl2::rdl2::SceneContext* context)
++{
++    const std::string name("/modo/round_edges");
++    if (!context->sceneObjectExists(name)) {
++        return nullptr;
++    }
++    const scene_rdl2::rdl2::UserData *data = context->getSceneObject(name)->asA<scene_rdl2::rdl2::UserData>();
++    if (!data || !data->hasStringData() || data->getStringValues().empty()) {
++        return nullptr;
++    }
++    const scene_rdl2::math::Mat4d w = context->getRender2World()->inverse();
++    const float rows[12] = {float(w.vx.x), float(w.vy.x), float(w.vz.x), float(w.vw.x),
++                            float(w.vx.y), float(w.vy.y), float(w.vz.y), float(w.vw.y),
++                            float(w.vx.z), float(w.vy.z), float(w.vz.z), float(w.vw.z)};
++    auto scene = std::make_unique<rnde::Scene>();
++    if (!scene->read(data->getStringValues()[0], rows)) {
++        std::fprintf(stderr, "Rounded edges: %s\n", scene->error.c_str());
++        return nullptr;
++    }
++    return scene;
++}
++
++void modoRoundEdgesLoad(const scene_rdl2::rdl2::Layer* layer)
++{
++    sModoRoundGrids.clear();
++    sModoRoundEdges.reset();
++    const char* value = std::getenv("MOONRAY_MODO_ROUND_EDGES");
++    if ((value && value[0] == '0') || !layer) return;
++    sModoRoundEdges = modoRoundEdgesRead(layer->getSceneClass().getSceneContext());
++}
++
++int modoRoundGrid(const scene_rdl2::rdl2::Geometry* geometry)
++{
++    if (!sModoRoundEdges || !geometry) return -1;
++    auto found = sModoRoundEdges->byName.find(geometry->getName());
++    return found == sModoRoundEdges->byName.end() ? -1 : int(found->second);
++}
++
++// Set while intersect traces again keeping the cut-away corners (a ray from under a rounded rim, in intersect).
++thread_local bool sModoRoundHard = false;
++
++void modoRoundFilter(const RTCFilterFunctionNArguments* args)
++{
++    if (sModoRoundHard) return;
++    auto found = sModoRoundGrids.find(args->geometryUserPtr);
++    if (found == sModoRoundGrids.end() || !sModoRoundEdges) return;
++    const rnde::Scene& edges = *sModoRoundEdges;
++    const rnde::Grid& grid = edges.grids[found->second];
++    int* valid = args->valid;
++    RTCRayN* rays = args->ray;
++    const unsigned N = args->N;
++    for (unsigned i = 0; i < N; ++i) {
++        if (valid[i] == 0) continue;
++        float d[3] = {RTCRayN_dir_x(rays, N, i), RTCRayN_dir_y(rays, N, i), RTCRayN_dir_z(rays, N, i)};
++        const float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
++        if (!(l > 0.0f)) continue;
++        for (float& v : d) v /= l;
++        const float o[3] = {RTCRayN_org_x(rays, N, i), RTCRayN_org_y(rays, N, i), RTCRayN_org_z(rays, N, i)};
++        float t, n[3];
++        if (rnde::virtualHit(grid, edges.edges.data(), edges.corners.data(), edges.cells.data(), edges.list.data(), o, d,
++                             RTCRayN_tfar(rays, N, i) * l, t, n) == rnde::VirtualPass) valid[i] = 0;
++    }
++}
++}  // namespace
++
++// Modo: render booleans (tools/port_booleans.py). The kit's description, read as the scene's acceleration structure is
++// built, and each filtered surface's role by its Embree user data. Written while building, read while rendering.
++namespace {
++std::unique_ptr<sdfb::Scene> sModoBooleans;
++std::unordered_map<const void*, const sdfb::Role*> sModoBooleanRoles;
++
++bool modoBooleansOn()
++{
++    static const bool on = [] {
++        const char* value = std::getenv("MOONRAY_MODO_BOOLEANS");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++void modoBooleansRead(const scene_rdl2::rdl2::Layer* layer)
++{
++    sModoBooleanRoles.clear();
++    sModoBooleans.reset();
++    if (!modoBooleansOn() || !layer) return;
++    const scene_rdl2::rdl2::SceneContext* context = layer->getSceneClass().getSceneContext();
++    const std::string name = "/modo/render_booleans";
++    if (!context->sceneObjectExists(name)) return;
++    const scene_rdl2::rdl2::UserData* data = context->getSceneObject(name)->asA<scene_rdl2::rdl2::UserData>();
++    if (!data || !data->hasStringData() || data->getStringValues().empty()) return;
++    const scene_rdl2::math::Mat4d& m = *context->getRender2World();
++    const double r2w[16] = {m.vx.x, m.vx.y, m.vx.z, m.vx.w, m.vy.x, m.vy.y, m.vy.z, m.vy.w,
++                            m.vz.x, m.vz.y, m.vz.z, m.vz.w, m.vw.x, m.vw.y, m.vw.z, m.vw.w};
++    auto scene = std::make_unique<sdfb::Scene>();
++    if (!scene->read(data->getStringValues()[0], r2w)) {
++        std::fprintf(stderr, "Render booleans: %s\n", scene->error.c_str());
++        return;
++    }
++    sModoBooleans = std::move(scene);
++}
++
++const sdfb::Role* modoBooleanRole(const scene_rdl2::rdl2::Geometry* geometry)
++{
++    if (!sModoBooleans || !geometry) return nullptr;
++    auto found = sModoBooleans->roles.find(geometry->getName());
++    return found == sModoBooleans->roles.end() ? nullptr : &found->second;
++}
++
++// A candidate hit turned away where the cutters say the point is not there (sdf_booleans.h's kept).
++void modoBooleanFilter(const RTCFilterFunctionNArguments* args)
++{
++    auto found = sModoBooleanRoles.find(args->geometryUserPtr);
++    if (found == sModoBooleanRoles.end() || !sModoBooleans) return;
++    const sdfb::Role& role = *found->second;
++    const sdfb::Cutter* cutters = sModoBooleans->cutters.data();
++    const unsigned* list = sModoBooleans->cutterList.data();
++    int* valid = args->valid;
++    RTCRayN* rays = args->ray;
++    const unsigned N = args->N;
++    for (unsigned i = 0; i < N; ++i) {
++        if (valid[i] == 0) continue;
++        const float t = RTCRayN_tfar(rays, N, i);
++        const float p[3] = {RTCRayN_org_x(rays, N, i) + t * RTCRayN_dir_x(rays, N, i),
++                            RTCRayN_org_y(rays, N, i) + t * RTCRayN_dir_y(rays, N, i),
++                            RTCRayN_org_z(rays, N, i) + t * RTCRayN_dir_z(rays, N, i)};
++        if (!sdfb::kept(role, cutters, list, p)) valid[i] = 0;
++    }
++}
++}  // namespace
++
+ 
+ typedef tbb::concurrent_unordered_map<std::shared_ptr<geom::SharedPrimitive>,
+         std::shared_ptr<std::atomic<bool>>, geom::SharedPtrHash> SharedSceneMap;
+@@ -257,6 +403,8 @@ private:
+ 
+         geom::internal::Mesh::TessellatedMesh mesh;
+         geomMesh.getTessellatedMesh(mesh);
++        // Modo: whether it is open, entered from either side (tools/port_open_mesh_refraction.py).
++        geomMesh.mModoOpenSurface = geom::internal::modoOpenSurface(mesh);
+ 
+         RTCGeometry rtcGeom;
+         RTCFormat indexBufferFormat;
+@@ -314,6 +462,18 @@ private:
+         }
+ 
+         filterManager->addOcclusionFilter(&skipOcclusionFilter);
++        // Modo: a mesh render booleans cut, or a cut face (tools/port_booleans.py).
++        // Modo: a rounding mesh's cut-away corners (tools/port_round_edges.py).
++        const int modoRound = modoRoundGrid(mGeometry);
++        if (modoRound >= 0) {
++            filterManager->addIntersectionFilter(&modoRoundFilter);
++            filterManager->addOcclusionFilter(&modoRoundFilter);
++        }
++        const sdfb::Role* modoRole = modoBooleanRole(mGeometry);
++        if (modoRole) {
++            filterManager->addIntersectionFilter(&modoBooleanFilter);
++            filterManager->addOcclusionFilter(&modoBooleanFilter);
++        }
+         installFilterCallbacks(rtcGeom, filterManager);
+ 
+         // set user data
+@@ -322,6 +482,8 @@ private:
+         mBVHUserData.emplace_back(userData);
+         rtcSetGeometryUserData(rtcGeom, (void*)userData);
+         geomMesh.mEmbreeUserData = (void*)userData;
++        if (modoRole) sModoBooleanRoles[(const void*)userData] = modoRole;
++        if (modoRound >= 0) sModoRoundGrids[(const void*)userData] = unsigned(modoRound);
+ 
+         uint32_t geomID = rtcAttachGeometry(mParentScene, rtcGeom);
+         geomMesh.mEmbreeGeomID = geomID;
+@@ -748,6 +910,12 @@ EmbreeAccelerator::build(OptimizationTarget accelMode, ChangeFlag changeFlag,
+     }
+     scene_rdl2::rec_time::RecTime recTime;
+ 
++    // Modo: render booleans (tools/port_booleans.py): the kit's description, read afresh when the whole structure is
++    // built again (a partial update keeps the meshes it does not rebuild, and their roles).
++    if (changeFlag == ChangeFlag::ALL) modoBooleansRead(layer);
++    // Modo: the rounding meshes' sharp edges (tools/port_round_edges.py), read afresh with them.
++    if (changeFlag == ChangeFlag::ALL) modoRoundEdgesLoad(layer);
++
+     recTime.start();
+     SharedSceneMap visitedBVHScene;
+     std::unordered_set<scene_rdl2::rdl2::Geometry*> visitedGeometry;
+@@ -801,8 +969,49 @@ EmbreeAccelerator::intersect(mcrt_common::Ray& ray) const
+     rtcInitIntersectArguments(&args);
+     args.context = &context.mRtcContext;
+ 
++    // Modo: a ray from a corner a rounded edge's fillet cuts away (the floor under a rounded rim) that enters the rounded
++    // mesh before what it met is on the fillet there (tools/port_round_edges.py, modoRoundPocketBounce): traced again
++    // keeping the cut-away corners, its hit is the mesh's own face behind the fillet, left at the fillet's distance for
++    // modoRoundEdges to take its point and normal. From inside the hard mesh its faces say nothing, and it went on.
++    const bool modoRounds = sModoRoundEdges && !sModoRoundEdges->grids.empty();
++    std::optional<mcrt_common::Ray> modoBefore;
++    if (modoRounds) modoBefore.emplace(ray);
++
+     rtcIntersect1(mRootScene, (RTCRayHit*)&ray, &args);
+ 
++    if (modoRounds) {
++        const float length = scene_rdl2::math::length(ray.dir);
++        if (length > 0.0f) {
++            const float d[3] = {ray.dir.x / length, ray.dir.y / length, ray.dir.z / length};
++            const float o[3] = {ray.org.x + ray.dir.x * ray.tnear, ray.org.y + ray.dir.y * ray.tnear, ray.org.z + ray.dir.z * ray.tnear};
++            const float reach = (ray.tfar - ray.tnear) * length;
++            const float near0 = 1e-5f * (1.0f + std::fabs(o[0]) + std::fabs(o[1]) + std::fabs(o[2]));
++            const rnde::Scene& edges = *sModoRoundEdges;
++            float best = -1.0f;
++            for (const rnde::Grid& grid : edges.grids) {
++                const float tp = rnde::pocketHit(grid, edges.edges.data(), edges.corners.data(), edges.cells.data(), edges.list.data(),
++                                                 o, d, near0, reach);
++                if (tp > 0.0f && (best < 0.0f || tp < best)) best = tp;
++            }
++            if (best > 0.0f) {
++                mcrt_common::Ray again = *modoBefore;
++                mcrt_common::IntersectContext hardContext;
++                hardContext.mRayExtension = &again.ext;
++                RTCIntersectArguments hardArgs;
++                rtcInitIntersectArguments(&hardArgs);
++                hardArgs.context = &hardContext.mRtcContext;
++                sModoRoundHard = true;
++                rtcIntersect1(mRootScene, (RTCRayHit*)&again, &hardArgs);
++                sModoRoundHard = false;
++                const float at = ray.tnear + best / length;
++                if (again.geomID != RTC_INVALID_GEOMETRY_ID && again.tfar >= at) {
++                    again.tfar = at;
++                    ray = again;
++                }
++            }
++        }
++    }
++
+     if (ray.geomID != RTC_INVALID_GEOMETRY_ID &&
+         ray.instID == RTC_INVALID_GEOMETRY_ID) {
+         // intersect a regular primitive (if the intersection is an instance,
+@@ -826,6 +1035,22 @@ EmbreeAccelerator::occluded(mcrt_common::Ray& ray) const
+     // IntersectContext in the intersection filters and instance intersect/occluded
+     // functions, which then lets us access the RayExtension.
+ 
++    // Modo: a ray from a corner a rounded edge's fillet cuts away, blocked by the fillet (tools/port_round_edges.py,
++    // modoRoundPocket).
++    if (sModoRoundEdges) {
++        const float length = scene_rdl2::math::length(ray.dir);
++        if (length > 0.0f) {
++            const float d[3] = {ray.dir.x / length, ray.dir.y / length, ray.dir.z / length};
++            const float o[3] = {ray.org.x + ray.dir.x * ray.tnear, ray.org.y + ray.dir.y * ray.tnear, ray.org.z + ray.dir.z * ray.tnear};
++            const float reach = (ray.tfar - ray.tnear) * length;
++            const float near0 = 1e-5f * (1.0f + std::fabs(o[0]) + std::fabs(o[1]) + std::fabs(o[2]));
++            const rnde::Scene& edges = *sModoRoundEdges;
++            for (const rnde::Grid& grid : edges.grids)
++                if (rnde::pocketBlocks(grid, edges.edges.data(), edges.corners.data(), edges.cells.data(), edges.list.data(), o, d, near0, reach))
++                    return true;
++        }
++    }
++
+     ray.id = 0;
+     mcrt_common::IntersectContext context;
+     context.mRayExtension = &ray.ext;
 diff --git a/lib/rendering/rt/GeometryManager.cc b/lib/rendering/rt/GeometryManager.cc
 index d45bb68..8740ee0 100644
 --- a/lib/rendering/rt/GeometryManager.cc
@@ -5887,7 +6868,7 @@ index fb5d5cb..ccc9a25 100644
 +    target_link_libraries(rendering_shading PUBLIC ${PROJECT_NAME}::shading_eval_ispc ${PROJECT_NAME}::shading_ispc)
 +endif()
 diff --git a/lib/rendering/shading/Intersection.h b/lib/rendering/shading/Intersection.h
-index 0df2162..a9ab93c 100644
+index 0df2162..a102d08 100644
 --- a/lib/rendering/shading/Intersection.h
 +++ b/lib/rendering/shading/Intersection.h
 @@ -14,11 +14,13 @@
@@ -5904,7 +6885,19 @@ index 0df2162..a9ab93c 100644
  #include <scene_rdl2/scene/rdl2/Types.h>
  
  namespace moonray {
-@@ -137,6 +139,27 @@ public:
+@@ -50,7 +52,10 @@ public:
+         // Determines whether or not we'll test the normal 
+         // for geometry with explicit attributes such as points
+         // rendered as oriented disks
+-        HasExplicitAttributes   = 1 << 11
++        HasExplicitAttributes   = 1 << 11,
++
++        // Modo: on an open mesh, whose index of refraction is thin geometry's (tools/port_open_mesh_refraction.py).
++        ModoOpenSurface         = 1 << 12
+     };
+ 
+ 
+@@ -137,6 +142,27 @@ public:
          mShadowEpsilonHint = value;
      }
  
@@ -5932,6 +6925,63 @@ index 0df2162..a9ab93c 100644
      finline void setDifferentialGeometry(const scene_rdl2::math::Vec3f &Ng, const scene_rdl2::math::Vec3f &N,
              const scene_rdl2::math::Vec2f &St, const scene_rdl2::math::Vec3f &dPds, const scene_rdl2::math::Vec3f &dPdt,
              bool hasDerivatives, bool hasExplicitAttributes=false)
+@@ -570,6 +596,10 @@ public:
+     finline bool isEntering() const        { return mFlags.get(Entering); }
+     finline void setIsEntering(bool entering) { mFlags.set(Entering, entering); }
+ 
++    /// Modo: is the hit surface an open mesh (tools/port_open_mesh_refraction.py) ?
++    finline bool isModoOpenSurface() const { return mFlags.get(ModoOpenSurface); }
++    finline void setModoOpenSurface(bool open) { mFlags.set(ModoOpenSurface, open); }
++
+     /// Is this on a caustic path ?
+     finline bool isCausticPath() const   { return mFlags.get(CausticPath); }
+ 
+diff --git a/lib/rendering/shading/Ior.h b/lib/rendering/shading/Ior.h
+index ddb7f70..ffe20a7 100644
+--- a/lib/rendering/shading/Ior.h
++++ b/lib/rendering/shading/Ior.h
+@@ -27,6 +27,8 @@ public:
+         // the state as 'entering' regardless of what state.isEntering() reports. There can never be
+         // a case where the ray origin is "inside" the geometry because it is infinitely thin, so we treat the
+         // observer as always "outside" the thin geometry.
++        // Modo: an open mesh is such geometry (tools/port_open_mesh_refraction.py).
++        isThinGeometry = isThinGeometry || state.isModoOpenSurface();
+         mIncident = (state.isEntering() || isThinGeometry) ? state.getMediumIor() : materialIor;
+         mTransmitted = (state.isEntering() || isThinGeometry) ? materialIor : state.getMediumIor();
+ 
+@@ -39,6 +41,8 @@ public:
+     /// very rarely be used.
+     ShaderIor(const shading::State &state, const float mediumIor, const float materialIor, bool isThinGeometry = false)
+     {
++        // Modo: an open mesh is thin geometry (tools/port_open_mesh_refraction.py).
++        isThinGeometry = isThinGeometry || state.isModoOpenSurface();
+         mIncident = state.isEntering() ? mediumIor : isThinGeometry ? mediumIor : materialIor;
+         mTransmitted = state.isEntering() ? materialIor : isThinGeometry ? materialIor : mediumIor;
+         mRatio = mIncident / mTransmitted;
+diff --git a/lib/rendering/shading/State.cc b/lib/rendering/shading/State.cc
+index 436e246..27a6b41 100644
+--- a/lib/rendering/shading/State.cc
++++ b/lib/rendering/shading/State.cc
+@@ -37,6 +37,7 @@ bool State::isdtProvided(shading::AttributeKey key) const { return mIntersection
+ 
+ bool State::isDisplacement()      const { return mIntersection->isDisplacement();      }
+ bool State::isEntering()          const { return mIntersection->isEntering();          }
++bool State::isModoOpenSurface()   const { return mIntersection->isModoOpenSurface();   }
+ bool State::isCausticPath()       const { return mIntersection->isCausticPath();       }
+ bool State::isSubsurfaceAllowed() const { return mIntersection->isSubsurfaceAllowed(); }
+ bool State::isDirect()            const { return mIntersection->isDirect();            }
+diff --git a/lib/rendering/shading/State.h b/lib/rendering/shading/State.h
+index 04977ab..a539764 100644
+--- a/lib/rendering/shading/State.h
++++ b/lib/rendering/shading/State.h
+@@ -77,6 +77,7 @@ public:
+ 
+     bool isDisplacement()       const;
+     bool isEntering()           const;
++    bool isModoOpenSurface()    const;  // Modo: tools/port_open_mesh_refraction.py
+     bool isCausticPath()        const;
+     bool isSubsurfaceAllowed()  const;
+     bool isDirect()             const;
 diff --git a/lib/rendering/shading/ThreadLocalObjectState.h b/lib/rendering/shading/ThreadLocalObjectState.h
 index 26d6e7b..2be3ae0 100644
 --- a/lib/rendering/shading/ThreadLocalObjectState.h
@@ -6527,6 +7577,39 @@ index d3b890c..40b2705 100644
      HVD_END_VALIDATION
  
  
+diff --git a/lib/rendering/shading/ispc/Intersection.isph b/lib/rendering/shading/ispc/Intersection.isph
+index bc5f5eb..8aa146a 100644
+--- a/lib/rendering/shading/ispc/Intersection.isph
++++ b/lib/rendering/shading/ispc/Intersection.isph
+@@ -37,7 +37,10 @@ enum IntersectionFlags {
+     // Determines whether or not we'll test the normal 
+     // for geometry with explicit attributes such as points
+     // rendered as oriented disks
+-    INTERSECTION_FLAGS_HAS_EXPLICIT_ATTRIBUTES     = 1 <<11
++    INTERSECTION_FLAGS_HAS_EXPLICIT_ATTRIBUTES     = 1 <<11,
++
++    // Modo: on an open mesh, whose index of refraction is thin geometry's (tools/port_open_mesh_refraction.py).
++    INTERSECTION_FLAGS_MODO_OPEN_SURFACE           = 1 <<12
+ };
+ 
+ // Ispc compiler bug (?) doesn't let us initialize using the IntersectionFlags
+diff --git a/lib/rendering/shading/ispc/Ior.isph b/lib/rendering/shading/ispc/Ior.isph
+index 320083e..6207d98 100644
+--- a/lib/rendering/shading/ispc/Ior.isph
++++ b/lib/rendering/shading/ispc/Ior.isph
+@@ -52,8 +52,10 @@ ShaderIor_init(const varying State &state,
+ {
+     // TODO: Query the renderer for what is the incident transmitted medium
+     // ior that is not the material (a.k.a. handling overlapping dielectrics).
+-    shaderIor->mIncident =      (isEntering(state) || isThinGeometry) ? 1.0f : materialIor;
+-    shaderIor->mTransmitted =   (isEntering(state) || isThinGeometry) ? materialIor : 1.0f;
++    // Modo: an open mesh is thin geometry (tools/port_open_mesh_refraction.py).
++    const varying bool thin = isThinGeometry || Flags_get(state.mFlags, INTERSECTION_FLAGS_MODO_OPEN_SURFACE);
++    shaderIor->mIncident =      (isEntering(state) || thin) ? 1.0f : materialIor;
++    shaderIor->mTransmitted =   (isEntering(state) || thin) ? materialIor : 1.0f;
+     shaderIor->mRatio = shaderIor->mIncident / shaderIor->mTransmitted;
+ }
+ 
 diff --git a/lib/rendering/shading/ispc/State.isph b/lib/rendering/shading/ispc/State.isph
 index e9ae811..21829a5 100644
 --- a/lib/rendering/shading/ispc/State.isph
@@ -7116,7 +8199,9 @@ diff --git a/lib/rendering/geom/prim/ModoHardEdges.h b/lib/rendering/geom/prim/M
 new file mode 100644
 --- /dev/null
 +++ b/lib/rendering/geom/prim/ModoHardEdges.h
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,149 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright 2026 Raphael Tobar
 +// Displaced hard edges (MOONRAY_MODO_DISPLACED_HARD_EDGES, tools/port_displaced_hard_edges.py).
 +//
 +// MoonRay's PolyMesh drops a displaced polygon mesh's own normals: it displaces each point once along the smooth normal
@@ -7264,6 +8349,135 @@ new file mode 100644
 +}
 +
 +} // namespace modo_hard_edges
+diff --git a/lib/rendering/geom/prim/ModoOpenSurface.h b/lib/rendering/geom/prim/ModoOpenSurface.h
+new file mode 100644
+--- /dev/null
++++ b/lib/rendering/geom/prim/ModoOpenSurface.h
+@@ -0,0 +1,124 @@
++// Modo: open meshes refract alike from both sides (tools/port_open_mesh_refraction.py).
++#pragma once
++
++#include "Mesh.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <unordered_map>
++#include <vector>
++
++namespace moonray {
++namespace geom {
++namespace internal {
++
++/// True unless MoonRay was started with MOONRAY_MODO_OPEN_MESH_REFRACTION=0. Read once.
++inline bool modoOpenMeshRefraction()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_OPEN_MESH_REFRACTION");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++/// Whether a tessellated mesh is an open sheet: an edge that one face alone borders, its vertices told apart by place
++/// (the first motion step's), so that vertices split at a seam do not open it, and next to nothing enclosed.
++inline bool modoOpenSurface(const Mesh::TessellatedMesh &mesh)
++{
++    if (!modoOpenMeshRefraction() || mesh.mVertexBufferDesc.empty() || !mesh.mIndexBufferDesc.mData ||
++        mesh.mFaceCount == 0 || mesh.mVertexCount == 0) {
++        return false;
++    }
++    struct Key {
++        uint32_t x, y, z;
++        bool operator==(const Key &o) const { return x == o.x && y == o.y && z == o.z; }
++    };
++    struct Hash {
++        size_t operator()(const Key &k) const
++        {
++            return size_t(k.x) * 0x9E3779B97F4A7C15ull ^ size_t(k.y) * 0xC2B2AE3D27D4EB4Full ^
++                   size_t(k.z) * 0x165667B19E3779F9ull;
++        }
++    };
++    const BufferDesc &vertices = mesh.mVertexBufferDesc[0];
++    const char *vertexBase = static_cast<const char *>(vertices.mData) + vertices.mOffset;
++    const size_t vertexStride = vertices.mStride ? vertices.mStride : 3 * sizeof(float);
++    std::unordered_map<Key, uint32_t, Hash> places;
++    places.reserve(mesh.mVertexCount);
++    std::vector<uint32_t> canon(mesh.mVertexCount);
++    for (size_t i = 0; i < mesh.mVertexCount; ++i) {
++        Key k;
++        std::memcpy(&k, vertexBase + i * vertexStride, sizeof(k));
++        canon[i] = places.emplace(k, uint32_t(places.size())).first->second;
++    }
++    const size_t corners = mesh.mIndexBufferType == MeshIndexType::QUAD ? 4 : 3;
++    const char *indexBase = static_cast<const char *>(mesh.mIndexBufferDesc.mData) + mesh.mIndexBufferDesc.mOffset;
++    const size_t indexStride = mesh.mIndexBufferDesc.mStride ? mesh.mIndexBufferDesc.mStride : corners * sizeof(uint32_t);
++    std::unordered_map<uint64_t, uint32_t> edges;
++    edges.reserve(mesh.mFaceCount * 2);
++    for (size_t f = 0; f < mesh.mFaceCount; ++f) {
++        uint32_t raw[4];
++        std::memcpy(raw, indexBase + f * indexStride, corners * sizeof(uint32_t));
++        // The face's corners by place, a corner repeated (a triangle in a quad buffer) taken once.
++        uint32_t v[4];
++        size_t n = 0;
++        bool bad = false;
++        for (size_t c = 0; c < corners; ++c) {
++            if (raw[c] >= canon.size()) { bad = true; break; }
++            const uint32_t p = canon[raw[c]];
++            if (n == 0 || v[n - 1] != p) v[n++] = p;
++        }
++        if (bad) continue;
++        if (n > 1 && v[n - 1] == v[0]) --n;
++        if (n < 3) continue;  // degenerate: no edge of the surface
++        for (size_t e = 0; e < n; ++e) {
++            const uint32_t a = v[e], b = v[(e + 1) % n];
++            if (a == b) continue;
++            ++edges[(uint64_t(std::min(a, b)) << 32) | std::max(a, b)];
++        }
++    }
++    bool open = false;
++    for (const auto &e : edges) {
++        if (e.second == 1) { open = true; break; }
++    }
++    if (!open) return false;
++    // A sheet, not a solid with a hole (a glass ball open at its poles, a room missing a wall): what it encloses about its
++    // vertices' middle, against its area^1.5, under 0.04 (a flat sheet 0, a strip curved 30 degrees 0.02, a ball 0.094).
++    double c[3] = {0, 0, 0};
++    for (size_t i = 0; i < mesh.mVertexCount; ++i) {
++        float p[3];
++        std::memcpy(p, vertexBase + i * vertexStride, sizeof(p));
++        for (int k = 0; k < 3; ++k) c[k] += p[k];
++    }
++    for (double &x : c) x /= double(mesh.mVertexCount);
++    double volume = 0, area = 0;
++    for (size_t f = 0; f < mesh.mFaceCount; ++f) {
++        uint32_t raw[4];
++        std::memcpy(raw, indexBase + f * indexStride, corners * sizeof(uint32_t));
++        bool bad = false;
++        for (size_t k = 0; k < corners; ++k) bad = bad || raw[k] >= mesh.mVertexCount;
++        if (bad) continue;
++        double q[4][3];
++        for (size_t k = 0; k < corners; ++k) {
++            float p[3];
++            std::memcpy(p, vertexBase + raw[k] * vertexStride, sizeof(p));
++            for (int j = 0; j < 3; ++j) q[k][j] = p[j] - c[j];
++        }
++        for (size_t k = 1; k + 1 < corners; ++k) {
++            const double *a = q[0], *b = q[k], *d = q[k + 1];
++            volume += (a[0] * (b[1] * d[2] - b[2] * d[1]) + a[1] * (b[2] * d[0] - b[0] * d[2]) + a[2] * (b[0] * d[1] - b[1] * d[0])) / 6.0;
++            const double e[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, g[3] = {d[0] - a[0], d[1] - a[1], d[2] - a[2]};
++            const double x = e[1] * g[2] - e[2] * g[1], y = e[2] * g[0] - e[0] * g[2], z = e[0] * g[1] - e[1] * g[0];
++            area += 0.5 * std::sqrt(x * x + y * y + z * z);
++        }
++    }
++    return area > 0 && std::fabs(volume) < 0.04 * area * std::sqrt(area);
++}
++
++} // namespace internal
++} // namespace geom
++} // namespace moonray
 diff --git a/lib/rendering/pbr/camera/TiltShiftCamera.cc b/lib/rendering/pbr/camera/TiltShiftCamera.cc
 new file mode 100644
 --- /dev/null

@@ -64,6 +64,9 @@ struct State {
     U32 pixelSamples = 0;
     float u = 0, v = 0;                      // barycentrics of the hit triangle
     bool entering = true, causticPath = false, subsurfaceAllowed = true, useAdaptNormal = true;
+    // On an open mesh (MeshAttributes::openSurface): its index of refraction is thin geometry's from either side
+    // (shaderIor), MoonRay's Intersection flag ModoOpenSurface (tools/port_open_mesh_refraction.py).
+    bool openSurface = false;
     bool displacement = false;  // a displacement shader's state (Intersection::initDisplacement)
     // Shading spaces (3x4 row-major, null for identity): MoonRay's render space is the camera's space
     // at the first motion step; object space is the hit geometry's.
@@ -275,6 +278,7 @@ struct ShaderIor {
 };
 X2_HD inline ShaderIor shaderIor(const State& st, float materialIor, bool thin) {
     ShaderIor r;
+    thin = thin || st.openSurface;  // MoonRay's Ior.h, with its Source Override (tools/port_open_mesh_refraction.py)
     r.incident = (st.entering || thin) ? st.mediumIor : materialIor;
     r.transmitted = (st.entering || thin) ? materialIor : st.mediumIor;
     r.ratio = r.incident / r.transmitted;

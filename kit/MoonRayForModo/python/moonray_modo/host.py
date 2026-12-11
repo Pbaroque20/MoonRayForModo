@@ -460,6 +460,9 @@ def material_values(material, warnings=None):
                                 'round_edge_width': max(0.0, float(channel(material, 'rndWidth', 0.0) or 0.0)),
                                 'round_edge_angle': math.degrees(float(channel(material, 'rndAngle', math.radians(40.0)) or 0.0)),
                                 'round_edge_same_surface': bool(int(channel(material, 'rndSame', 0) or 0)),
+                                # Modo's Enable Surface Clipping (its Clipping section, on by default): whether Render
+                                # Booleans cut what wears this material (render_booleans.py).
+                                'surface_clipping': bool(int(channel(material, 'clipEnable', 1) or 0)),
                                 'diffuse_amount': diffuse_amount,
                                 'raw_color': diffuse,
                                 'raw_specular': color(material, 'specCol'),

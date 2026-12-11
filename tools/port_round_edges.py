@@ -174,10 +174,33 @@ modoRoundEdges(mcrt_common::ThreadLocalState *, const Scene *, shading::Intersec
     // initIntersectionPhase1 turns a face's.
     const scene_rdl2::math::Vec3f N(n[0], n[1], n[2]);
     const bool entering = scene_rdl2::math::dot(N, D) < 0.0f;
+    // A smoothed face's shading normal at the hit (the triangle's, before they are the fillet's): its smoothing carried
+    // across the fillet, so it meets each face's shading normal at its tangent line (rnde::smoothedFillet).
+    scene_rdl2::math::Vec3f shading = entering ? N : -N;
+    if (found != sModoRoundEdges->byName.end()) {
+        const scene_rdl2::math::Vec3f at = O + D * t;
+        const float q[3] = {at.x, at.y, at.z};
+        float nf[3];
+        int edge = -1;
+        if (rnde::filletNormal(edges.grids[found->second], edges.edges.data(), edges.corners.data(), edges.cells.data(),
+                               edges.list.data(), q, nf, &edge) && edge >= 0) {
+            const scene_rdl2::math::Vec3f ng0 = isect.getNg();
+            scene_rdl2::math::Vec3f ns0 = isect.getN();
+            if (scene_rdl2::math::dot(ns0, ng0) < 0.0f) ns0 = -ns0;
+            const float side = entering ? 1.0f : -1.0f;
+            float dev[3] = {ns0.x - ng0.x, ns0.y - ng0.y, ns0.z - ng0.z};
+            const float s3[3] = {side * n[0], side * n[1], side * n[2]};
+            if (ng0.x * s3[0] + ng0.y * s3[1] + ng0.z * s3[2] < 0.0f) dev[0] = -dev[0], dev[1] = -dev[1], dev[2] = -dev[2];
+            const float g3[3] = {ng0.x, ng0.y, ng0.z};
+            float out[3];
+            rnde::smoothedFillet(edges.edges[size_t(edge)], n, side, g3, dev, out);
+            shading = scene_rdl2::math::Vec3f(out[0], out[1], out[2]);
+        }
+    }
     isect.setP(O + D * t);
     isect.setIsEntering(entering);
     isect.setNg(entering ? N : -N);
-    isect.setN(entering ? N : -N);
+    isect.setN(shading);
 }
 
 '''

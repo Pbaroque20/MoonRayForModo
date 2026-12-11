@@ -2748,6 +2748,17 @@ class Compiler:
                 # mixed from (rainbow/rainbow_phase.h, in MoonLightIPR's renderer).
                 table = str(rain['table']).encode('utf-8')
                 record += struct.pack('<3fI', float(rain['rate']), float(rain['radius']), float(rain['spread']), len(table)) + table
+                # Its curtain (form 'l', rainbow/rain_overlay.h): 1 Infinite Depth, 2 Hide Drops (only where it is its own
+                # curtain), its fade, world to its own frame, half sizes, and its sun's direction and irradiance.
+                curtain = rain.get('curtain')
+                flags = ((1 if rain.get('infinite') else 0) | (2 if rain.get('hide') else 0)) if curtain else 0
+                curtain = curtain or {'curtain_to_local': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], 'curtain_half': [1, 1, 1],
+                                      'sun_direction': [0, 1, 0], 'sun_irradiance': [0, 0, 0]}
+                numbers = [float(rain.get('feather') or 0.0)] + [float(v) for key in ('curtain_to_local', 'curtain_half', 'sun_direction', 'sun_irradiance')
+                                                               for v in curtain[key]]
+                if not all(math.isfinite(v) for v in numbers):
+                    raise ValueError('Material %s has a rain curtain that cannot be read' % name)
+                record += struct.pack('<I22f', flags, *numbers)
         if shimmer:
             # The lobe it tints (0 the specular, 1 the coat), its strength, exponent, thickness and its strength at 0 and
             # 90 degrees, then its colours from index 0 to 1.

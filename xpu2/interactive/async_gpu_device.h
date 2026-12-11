@@ -630,7 +630,7 @@ struct GpuBackend {
                                        DeviceTextures{params.textures, params.textureCount, threadRegisters() + 2 * params.mapRegisters,
                                                       params.mapRegisters, nullptr},
                                        params.config->worldToRender};
-        return volume::Grids{params.volumeGrids, params.volumeGridCount, &volumeMaps_, time, params.rainbows, params.rainbowCount};
+        return volume::Grids{params.volumeGrids, params.volumeGridCount, &volumeMaps_, time, params.rainbows, params.rainbowCount, params.rainOverlays, params.rainOverlayCount};
     }
     __device__ volume::Regions emissiveRegions() const { return volume::Regions{params.emissiveRegions, params.emissiveRegionCount, params.emissionPool}; }
     __device__ const float* walkSequences() const { return params.walkSequences; }

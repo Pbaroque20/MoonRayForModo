@@ -110,6 +110,34 @@ class Kit(unittest.TestCase):
         self.assertIn('not in the scene', entities.rain_sun(rain, [])[1])
         self.assertEqual(entities.catalog()['RainVolume']['attributes']['modo_sun']['interface'], 'LIGHT')
 
+    def test_the_curtain_and_sun_reach_the_overlay(self):
+        # The user, 2026-12-10: Infinite Depth, Hide Drops and Feather (rainbow/rain_overlay.h), which need the
+        # curtain's frame and its sun.
+        attributes = entities.catalog()['RainVolume']['attributes']
+        self.assertEqual({k: attributes[k]['type'] for k in ('infinite_depth', 'hide_drops', 'feather')},
+                         {'infinite_depth': 'Bool', 'hide_drops': 'Bool', 'feather': 'Float'})
+        for kit_only in ('curtain_to_local', 'curtain_half', 'sun_direction', 'sun_irradiance'):
+            self.assertNotIn(kit_only, attributes)
+        # The curtain 100 along X, turned a quarter about Y (its X along the world's -Z); the sun up and behind.
+        c, s = 0.0, 1.0
+        rain = {'identity': 'r1', 'name': 'Rain', 'class': 'RainVolume', 'parameters': {'modo_sun': 'Sun', 'modo_size': [40.0, 20.0, 4.0]},
+                'matrix': [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 100.0, 0, 0, 1]}
+        sun = {'name': 'Sun', 'kind': 'sunLight', 'intensity': 3.0, 'color': [1.0, 1.0, 1.0],
+               'matrix': [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1]}  # its +Z straight up
+        held = entities.rain_overlay(rain, [sun])
+        m = held['curtain_to_local']
+        local = lambda p: [m[4 * r] * p[0] + m[4 * r + 1] * p[1] + m[4 * r + 2] * p[2] + m[4 * r + 3] for r in range(3)]
+        self.assertEqual([round(v, 9) for v in local((100.0, 0.0, 0.0))], [0.0, 0.0, 0.0])
+        self.assertEqual([round(v, 9) for v in local((100.0, 0.0, -1.0))], [1.0, 0.0, 0.0])  # its X along -Z
+        self.assertEqual(held['curtain_half'], [20.0, 10.0, 2.0])
+        self.assertEqual([round(v, 9) for v in held['sun_direction']], [0.0, 1.0, 0.0])
+        self.assertAlmostEqual(sum(held['sun_irradiance']) / 3.0, 3.0, places=5)
+        lines = []
+        entities.emit_geometry({'entities': [rain], 'lights': [sun]}, {}, lines)
+        text = '\n'.join(lines)
+        for key in ('curtain_to_local', 'curtain_half', 'sun_direction', 'sun_irradiance'):
+            self.assertIn('["%s"]' % key, text)
+
     def test_a_new_curtain_stands_across_from_the_sun(self):
         # A sun low behind a camera at the origin looking down -Z: its light goes along -Z, so the curtain is ahead.
         camera = list(entities.IDENTITY)
@@ -135,7 +163,7 @@ class Kit(unittest.TestCase):
         self.assertEqual((fog['rain']['rate'], fog['rain']['table']), (5.0, TABLE.resolve().as_posix()))
         self.assertEqual(moonlightipr_materials.FOG_RAIN, 4)
         loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
-        self.assertIn('if (mark != 0x6b534c4d)', loader)
+        self.assertIn('if (mark != 0x6c534c4d)', loader)
         self.assertIn('material.volumeRainbowTable = in.text(in.value<uint32_t>());', loader)
 
     def test_the_switch_reaches_all_three_engines(self):
@@ -154,10 +182,14 @@ class Engines(unittest.TestCase):
         self.assertIn("text = edit(text, 'VolumePhase(vp.mG)', 'VolumePhase(vp.mG, vp.mModoRainbow, vp.mModoRainbowShare)', count=5, what=what)", port)
 
     def test_xpu2_and_moonlightipr_share_the_header(self):
-        self.assertIn('#include "../../rainbow/rainbow_phase.h"', (ROOT / 'xpu2/interactive/volume_core.h').read_text(encoding='utf-8'))
-        self.assertIn("'../../rainbow/rainbow_phase.h'", (ROOT / 'xpu2/interactive/build_async.py').read_text(encoding='utf-8'))
+        # Through rain_overlay.h, which includes it (the curtain as an overlay, 2026-12-10), and NVRTC is given both.
+        self.assertIn('#include "rainbow_phase.h"', (ROOT / 'rainbow/rain_overlay.h').read_text(encoding='utf-8'))
+        self.assertIn('#include "../../rainbow/rain_overlay.h"', (ROOT / 'xpu2/interactive/volume_core.h').read_text(encoding='utf-8'))
+        build = (ROOT / 'xpu2/interactive/build_async.py').read_text(encoding='utf-8')
+        self.assertIn("'../../rainbow/rainbow_phase.h'", build)
+        self.assertIn("'../../rainbow/rain_overlay.h'", build)
         kernel = (ROOT / 'moonlightipr/src/device/kernel.cu').read_text(encoding='utf-8')
-        self.assertIn('#include "../../../rainbow/rainbow_phase.h"', kernel)
+        self.assertIn('#include "../../../rainbow/rain_overlay.h"', kernel)
         self.assertIn('radiance += fogLight(here, -way, FogPhase{even, rain}', kernel)
 
 

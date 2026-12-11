@@ -73,6 +73,8 @@ def environment(directory):
     env['MOONRAY_MODO_FLAKE_CACHES'] = '1' if flake_caches() else '0'
     # Glass and mirrors limited by Mirror / Refraction bounces alone, not by Total (mirror_outside_total).
     env['MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL'] = '1' if mirror_outside_total() else '0'
+    # Open meshes (a plane, a wing) refract the same from both sides (open_mesh_refraction).
+    env['MOONRAY_MODO_OPEN_MESH_REFRACTION'] = '1' if open_mesh_refraction() else '0'
     # Thin glass lets light through to its shadows (thin_glass_shadows).
     env['MOONRAY_MODO_THIN_GLASS_SHADOWS'] = '1' if thin_glass_shadows() else '0'
     # A tilt-shift camera's lens tilted, its plane of focus leaning (tilt_shift).
@@ -95,6 +97,8 @@ def environment(directory):
     env['MOONRAY_MODO_WIREFRAME_PRESENCE'] = '1' if wireframe_presence() else '0'
     # An 8-bit texture turned linear by the sRGB curve, as Modo does, not a power of 2.2 (srgb_curve).
     env['MOONRAY_MODO_SRGB_CURVE'] = '1' if srgb_curve() else '0'
+    # XPU2's samples past the first hit from OpenQMC (openqmc): off unless switched on.
+    env['MOONRAY_MODO_OPENQMC'] = '1' if openqmc() else '0'
     # PATH entries that are not folders passed over as MoonRay looks for itself (dso_search).
     env['MOONRAY_MODO_DSO_SEARCH'] = '1' if dso_search() else '0'
     # The four overrides of tools/port_source_switches.py, each read by MoonRay as it starts.
@@ -502,6 +506,18 @@ def surface_projections():
         return False
 
 
+def openqmc():
+    """Whether XPU2 draws its light and BSDF samples past the first hit from OpenQMC's Owen-scrambled Sobol sequence
+    (native-port/modo_openqmc.h; xpu2 cpu_scene.h qmcDepth), spread across a pixel's samples: less noise at the same
+    samples, the same picture converged. XPU2 only, and off unless switched on in the preferences (the user, 2026-12-10).
+    Outside Modo, from MOONRAY_MODO_OPENQMC as it stands, off when that is not set."""
+    try:
+        from PySide2 import QtCore  # noqa: F401
+    except ImportError:
+        return os.environ.get('MOONRAY_MODO_OPENQMC', '0') == '1'
+    return str(settings_value('openqmc', False)).lower() in ('true', '1')
+
+
 def srgb_curve():
     """Whether MoonRay turns an 8-bit texture linear by the sRGB curve, as Modo and MoonLightIPR do
     (tools/port_srgb_curve.py). MoonRay's Image Map raises it to a power of 2.2: 9% darker at 60/255, and a gradient over
@@ -638,7 +654,7 @@ def engine_name(mode):
 
 def source_switches():
     """The MoonRay Source Overrides MoonRay reads as it starts: a session started with others is started again."""
-    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), rainbow(), booleans(), dielectrics(), round_edges(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve()) + tuple(
+    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), rainbow(), booleans(), dielectrics(), round_edges(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows(), open_mesh_refraction()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve(), openqmc()) + tuple(
         globals()[key]() for key in ('usd_specular', 'opaque_alpha', 'transmission_roughness', 'auto_xpu')) + (xpu2(), xpu2_chain(), __import__('moonray_modo.devices', fromlist=['state']).state(),
         # XPU2 started again with another Rhea radiance cache (Preferences), which it reads as it starts.
         xpu2_rhea_cache(),
@@ -739,6 +755,15 @@ def mirror_outside_total():
     MoonRay stops them at Total, which (4 unless changed) ended rays inside thick or layered glass, black; off, it does
     so again. MoonRay and XPU2 (MoonLightIPR counts its bounces its own way)."""
     return _switch('mirror_outside_total', 'MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL')
+
+
+def open_mesh_refraction():
+    """Whether a single open sheet (a mesh with an open edge that encloses next to nothing: a plane, a wing) refracts the
+    same from both sides, as thin geometry's index of refraction has it (tools/port_open_mesh_refraction.py). MoonRay
+    takes a hit on a surface's back as light leaving the solid it bounds, which a sheet has not: hit from behind it bent
+    and reflected otherwise, and past about 40 degrees reflected everything, dark. Closed and nearly closed meshes are
+    as before. MoonRay, XPU2 and MoonLightIPR."""
+    return _switch('open_mesh_refraction', 'MOONRAY_MODO_OPEN_MESH_REFRACTION')
 
 
 def thin_glass_shadows():

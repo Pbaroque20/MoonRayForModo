@@ -120,6 +120,33 @@ class Kit(unittest.TestCase):
         layout = (ROOT / 'kit/MoonRayForModo/layout.cfg').read_text(encoding='utf-8')
         self.assertIn('cmd moonray.object.round_width ?', layout)
 
+    def test_the_object_tab_survives_the_scene_setup(self):
+        # The user, 2026-12-10: "the moonray tab for rounded edge width/angle, and round same surface only don't work".
+        # scene_setup cleared every object's tab settings without object overrides, the rounding with them, before
+        # round_edges read them; they need no overrides, so they are kept where the width is set, and nothing else is.
+        from moonray_modo import options, scene_setup
+        scene = fixture.snapshot()
+        cube = next(m for m in scene['meshes'] if m['identity'] == 'cube')
+        tab = options.object_values({'round_width': 0.04, 'round_angle': 30.0, 'round_same_surface': True, 'subdivision': True})
+        kept = scene_setup.without_override(tab)
+        self.assertEqual(kept, {'override': False, 'round_width': 0.04, 'round_angle': 30.0, 'round_same_surface': True})
+        self.assertEqual(len(round_edges.rounded(dict(cube, geometry_settings=kept), scene['materials'])[0]), 4)
+        # No width: as before, nothing but the override (the scene's digest unchanged for every other object).
+        self.assertEqual(scene_setup.without_override(options.object_values({'round_angle': 30.0})), {'override': False})
+        self.assertEqual(scene_setup.without_override(None), {'override': False})
+
+    def test_a_rounding_change_loads_the_scene_whole(self):
+        # The user, 2026-12-10: a material's Rounded Edge Width changed while a preview ran did nothing, in every
+        # engine; they read the rounding as they build their structures, which a value-only update does not do.
+        from moonray_modo import scene_delta
+        before = 'UserData("/modo/round_edges") {\n  ["string_key"] = "modo_round_edges",\n  ["string_values"] = {"mesh /a 1\\010e 1"},\n}\n'
+        after = before.replace('e 1"', 'e 2"')
+        why = []
+        self.assertIsNone(scene_delta.difference(before, after, why=why))
+        self.assertIn('read as structures are built', why[0])
+        other = before.replace('/modo/round_edges', '/modo/other')
+        self.assertIsNotNone(scene_delta.difference(other, other.replace('e 1"', 'e 2"')))
+
     def test_no_rounding_material_no_edges(self):
         scene = fixture.snapshot()
         self.assertEqual(round_edges.description(scene, {'cube': ['/modo/mesh/2']}), '')

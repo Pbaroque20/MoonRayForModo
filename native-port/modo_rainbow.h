@@ -10,7 +10,7 @@
 // count without a lock, each slot's view written before its key.
 #pragma once
 
-#include "rainbow_phase.h"
+#include "rain_overlay.h"
 
 namespace moonray {
 namespace shading {
@@ -23,6 +23,12 @@ const ::rainbow::View* of(const void* shader);
 void set(const void* shader, const ::rainbow::View* view);
 // Whether the override is on: MOONRAY_MODO_RAINBOW unset or anything but 0.
 bool enabled();
+
+// A rain volume drawn as an overlay (rainbow/rain_overlay.h: Infinite Depth or Hide Drops): its curtain and phase under
+// its address (curtain nullptr: none). Kept as set, copies, the view's arrays the caller's as for set().
+void setOverlay(const void* shader, const ::rainbow::Curtain* curtain, const ::rainbow::View* view);
+// Every overlay's light along a ray (o, d unit) before tHit, added to out (rgb). false where there are none.
+bool addOverlays(const float o[3], const float d[3], float tHit, float out[3]);
 
 }  // namespace modo_rainbow
 }  // namespace shading

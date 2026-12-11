@@ -182,7 +182,8 @@ class Session(QtCore.QObject):
         # The toon and glass-in-alpha switches are read by MoonLightIPR only as it starts: it starts again.
         if self.running() and (request['directory'] != self.directory or native.toon_terminator() != self.toon
                                or native.glass_alpha() != self.glass or native.thin_glass_shadows() != self.thin_glass
-                               or native.mirror_outside_total() != self.mirror_past):
+                               or native.mirror_outside_total() != self.mirror_past
+                               or native.open_mesh_refraction() != self.open_refraction):
             self.stopping = True; self.process.kill(); return
         if self.stopping: return
         if not self.running(): self._launch()
@@ -196,6 +197,7 @@ class Session(QtCore.QObject):
         self.glass = native.glass_alpha()
         self.thin_glass = native.thin_glass_shadows()
         self.mirror_past = native.mirror_outside_total()
+        self.open_refraction = native.open_mesh_refraction()
         # A scene made ready for the process before this one left out what that one held.
         self._abandon()
         env = QtCore.QProcessEnvironment.systemEnvironment()
@@ -210,6 +212,8 @@ class Session(QtCore.QObject):
         env.insert('MOONRAY_MODO_THIN_GLASS_SHADOWS', '1' if self.thin_glass else '0')
         # Smooth glass past Total bounces (native.mirror_outside_total, tools/port_mirror_outside_total.py).
         env.insert('MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL', '1' if self.mirror_past else '0')
+        # Open meshes refract alike from both sides (native.open_mesh_refraction, tools/port_open_mesh_refraction.py).
+        env.insert('MOONRAY_MODO_OPEN_MESH_REFRACTION', '1' if self.open_refraction else '0')
         self.process.setProcessEnvironment(env); self.process.setWorkingDirectory(str(self.root))
         self.process.setProgram(str(self.directory / EXECUTABLE))
         self.process.setArguments([str(self.directory / PROGRAM)])

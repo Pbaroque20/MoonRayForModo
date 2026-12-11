@@ -197,6 +197,20 @@ def capture(scene, result, warnings):
     place(result, warnings)
 
 
+def clipped(mesh, materials):
+    """Whether Render Booleans cut a mesh: its materials' Enable Surface Clipping (Modo's Clipping section, on by
+    default; the topmost of a tag's stacked materials decides, as for rounded edges). True where any material it wears
+    allows it (a cutter cuts whole meshes: one wearing both is cut, and the warning says so)."""
+    tags = set(mesh.get('face_materials') or []) or {mesh.get('material', '')}
+    allowed = []
+    for tag in tags:
+        material = materials.get(tag) if tag in materials else materials.get('')
+        if isinstance(material, dict) and material.get('material_stack'):
+            material = material['material_stack'][-1]
+        allowed.append(not isinstance(material, dict) or material.get('surface_clipping', True) is not False)
+    return any(allowed), (any(allowed) and not all(allowed))
+
+
 def place(result, warnings):
     """Each cutter's reach, the meshes it overlaps, and a cut face for each (the cutter's surface turned inward, with
     the mesh's material). Remove Surface takes a cutter's own mesh out."""
@@ -234,6 +248,13 @@ def place(result, warnings):
             world, _ = world_mesh(mesh)
             if not world or not overlap(reach, bounds(world)):
                 continue
+            # Its materials' Enable Surface Clipping off: left whole (Modo's own say on what a boolean cuts).
+            cut, mixed = clipped(mesh, result.get('materials') or {})
+            if not cut:
+                continue
+            if mixed:
+                warnings.append('The Render Boolean %s cuts all of %s: some of its materials have Enable Surface Clipping off, '
+                                'which MoonRay keeps per mesh, not per polygon.' % (cutter['name'], mesh.get('name')))
             cutter['cuts'].append(mesh['identity'])
             if cutter.get('hollow'):
                 continue

@@ -1941,6 +1941,13 @@ def emit_geometry(scene, materials, lines, crypto=False):
         if catalog()[entity['class']]['category'] == 'volume':
             # A rain volume reads its drops' optics from the kit's table (Rainbows in rain), wherever it is installed.
             extra = (('rainbow_table', string(str(rainbow_table()))),) if entity['class'] == 'RainVolume' and 'rainbow_table' not in entity['parameters'] else ()
+            if entity['class'] == 'RainVolume':
+                # Its curtain and sun, for Infinite Depth, Hide Drops and Feather (rain_overlay).
+                from .rdla import vector
+                held = rain_overlay(entity, scene.get('lights') or [])
+                extra += (('curtain_to_local', '{%s}' % ', '.join('%r' % float(v) for v in held['curtain_to_local'])),
+                          ('curtain_half', vector(held['curtain_half'])), ('sun_direction', vector(held['sun_direction'])),
+                          ('sun_irradiance', vector(held['sun_irradiance'], 'Rgb')))
             lines += block(entities, entity, extra)[1]
     for entity in rain_curtains(entities):
         # A rain volume's own curtain (rain_curtain): a mesh where the item stands, filled with the rain, no surface.
@@ -2285,6 +2292,34 @@ def rain_curtain(entity):
     return box(size)
 
 
+def rain_overlay(entity, lights):
+    """What a rain volume's curtain needs beyond its own settings (rainbow/rain_overlay.h; the user, 2026-12-10: Infinite
+    Depth, Hide Drops and Feather): render space to the curtain's own (12 numbers, 3x4 rows, p' = R p + t), its half
+    sizes, and toward its sun with the sun's irradiance (a MoonRay light is normalised: colour times intensity), the
+    sun's colour in the working space. None for the sun where it has none (its overlay then shows nothing)."""
+    from .render_booleans import inverse
+    from .working_space import color as working_color
+    matrix = [float(v) for v in (entity.get('matrix') or IDENTITY)]
+    try:
+        n = inverse(matrix)
+    except ValueError:
+        n = list(IDENTITY)
+    # The kit's matrices take row vectors (p' = p M); the curtain's frame for a column vector is the inverse's transpose.
+    to_local = [n[0], n[4], n[8], n[12], n[1], n[5], n[9], n[13], n[2], n[6], n[10], n[14]]
+    size = [max(1e-4, float(v)) for v in (value(entity, 'modo_size') or [2000.0, 1000.0, 200.0])]
+    sun, _ = rain_sun(entity, lights)
+    direction, irradiance = (0.0, 1.0, 0.0), (0.0, 0.0, 0.0)
+    if sun is not None:
+        m = [float(v) for v in (sun.get('matrix') or IDENTITY)]
+        z = (m[8], m[9], m[10])  # a directional light shines down its -Z: its +Z is toward the sun
+        length = math.sqrt(sum(v * v for v in z)) or 1.0
+        direction = tuple(v / length for v in z)
+        intensity = float(sun.get('intensity', 1.0))
+        irradiance = tuple(float(c) * intensity for c in working_color(sun.get('color', (1.0, 1.0, 1.0))))
+    return {'curtain_to_local': to_local, 'curtain_half': [v / 2.0 for v in size], 'sun_direction': list(direction),
+            'sun_irradiance': list(irradiance)}
+
+
 def rain_curtains(entities):
     """The rain volumes that bring their own curtain: all but those a MoonRay box or sphere already holds (scenes made
     before the curtain, whose rain filled a separate box)."""
@@ -2341,7 +2376,11 @@ def rain_fog(entity):
         fog['anisotropy'] = 0.0
         fog['rain'] = {'rate': rate, 'radius': float(value(entity, 'drop_radius')), 'spread': max(0.0, float(value(entity, 'drop_spread'))),
                        'table': entity['parameters'].get('rainbow_table') or rainbow_table(),
-                       'bands': max(0, min(2, int(value(entity, 'rainbow_bands') or 0)))}
+                       'bands': max(0, min(2, int(value(entity, 'rainbow_bands') or 0))),
+                       # Infinite Depth, Hide Drops and Feather (rainbow/rain_overlay.h); its curtain is added where it is
+                       # its own (preview: rain_overlay).
+                       'infinite': bool(value(entity, 'infinite_depth')), 'hide': bool(value(entity, 'hide_drops')),
+                       'feather': min(1.0, max(0.0, float(value(entity, 'feather') or 0.0)))}
     return fog
 
 
@@ -2594,6 +2633,12 @@ def preview(scene, warnings):
                 skipped.setdefault('volumes', []).append(label)
                 continue
             vertices, faces = rain_curtain(entity)
+            if fog.get('rain'):
+                # Its curtain and sun (rainbow/rain_overlay.h): an overlay's, or a feathered rain's fade.
+                fog['rain']['curtain'] = rain_overlay(entity, scene.get('lights') or [])
+                if fog['rain'].get('feather') and not (fog['rain'].get('infinite') or fog['rain'].get('hide')):
+                    warnings.append('MoonLightIPR shows %s with hard edges: its Feather shows there with Infinite Depth or Hide Drops on; '
+                                    'MoonRay and XPU2 feather the rain itself.' % label)
             mesh = {'name': label, 'identity': entity['identity'] + '/curtain', 'vertices': vertices, 'faces': faces, 'matrix': matrix,
                     'material': '|volume|' + entity['identity'], 'smooth': False}
             if entity.get('matrix_close'):

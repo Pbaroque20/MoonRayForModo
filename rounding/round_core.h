@@ -328,7 +328,8 @@ RNDE_HD RNDE_NOINLINE inline int virtualHit(const Grid& g, const Edge* edges, co
 // The rounded surface's outward normal at p, a point on it (virtualHit's hit): the piece p lies on, sphere or cylinder,
 // within a thousandth of the width. false where p is on none (a hit left on the hard mesh).
 RNDE_HD RNDE_NOINLINE inline bool filletNormal(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
-                                 const float p[3], float nOut[3]) {
+                                 const float p[3], float nOut[3], int* edgeOut = nullptr) {
+    if (edgeOut) *edgeOut = -1;  // the edge whose fillet p is on (-1: a corner's sphere, or none)
     if (!g.edgeCount) return false;
     int c[3];
     for (int k = 0; k < 3; ++k) {
@@ -349,6 +350,7 @@ RNDE_HD RNDE_NOINLINE inline bool filletNormal(const Grid& g, const Edge* edges,
             if (err < 1e-3f * k.width && err < best && l > 0.0f && inCone(k, q)) {
                 best = err;
                 for (int a = 0; a < 3; ++a) nOut[a] = q[a] / l;
+                if (edgeOut) *edgeOut = -1;
             }
             continue;
         }
@@ -370,8 +372,45 @@ RNDE_HD RNDE_NOINLINE inline bool filletNormal(const Grid& g, const Edge* edges,
         if (dot3(n, e.n1) < cosPhi - 1e-4f || dot3(n, e.n2) < cosPhi - 1e-4f) continue;
         best = err;
         for (int a = 0; a < 3; ++a) nOut[a] = n[a];
+        if (edgeOut) *edgeOut = int(entry);
     }
     return best < 3.402823466e+38f;
+}
+
+// A fillet's shading normal where its mesh is smoothed (the user, 2026-12-10: "the fillets don't match the normals of
+// its tangents"): a smoothed face's shading normal is not its flat one near an edge its smoothing angle takes in, while
+// the fillet met it with the flat one, a crease at each tangent line. The face's smoothing there, dev (its shading normal
+// less its geometric one at the hit, both on the side the ray is on, as faceNg), is added to the fillet's own normal:
+// all of it at the hit face's tangent, turning across the fillet into the other face's, taken as its mirror across the
+// edge's bisecting plane (a smoothed edge bends both faces' normals toward each other alike). n: the fillet's outward
+// normal (filletNormal), side: 1 or -1 for the side the ray is on. out: the shading normal on that side, unit.
+RNDE_HD inline void smoothedFillet(const Edge& e, const float n[3], float side, const float faceNg[3], const float dev[3], float out[3]) {
+    // An unsmoothed face (its shading normal its flat one): the fillet's own normal, as it was, to the last bit.
+    if (dev[0] == 0.0f && dev[1] == 0.0f && dev[2] == 0.0f) {
+        for (int a = 0; a < 3; ++a) out[a] = side * n[a];
+        return;
+    }
+    const bool firstIsHit = fabsf(dot3(faceNg, e.n1)) >= fabsf(dot3(faceNg, e.n2));
+    const float* nA = firstIsHit ? e.n1 : e.n2;
+    const float* nB = firstIsHit ? e.n2 : e.n1;
+    const float total = acosf(fminf(1.0f, fmaxf(-1.0f, dot3(nA, nB))));
+    // How far across the fillet from the hit face's tangent (0) to the other's (1), by its normal's turn.
+    const float w = total > 1e-4f ? fminf(1.0f, fmaxf(0.0f, acosf(fminf(1.0f, fmaxf(-1.0f, dot3(n, nA)))) / total)) : 0.0f;
+    float m[3] = {nA[0] - nB[0], nA[1] - nB[1], nA[2] - nB[2]};
+    const float ml = sqrtf(dot3(m, m));
+    float devB[3] = {dev[0], dev[1], dev[2]};
+    if (ml > 1e-6f) {
+        for (int a = 0; a < 3; ++a) m[a] /= ml;
+        const float k = 2.0f * dot3(dev, m);
+        for (int a = 0; a < 3; ++a) devB[a] = dev[a] - k * m[a];
+    }
+    for (int a = 0; a < 3; ++a) out[a] = side * n[a] + (1.0f - w) * dev[a] + w * devB[a];
+    const float l = sqrtf(dot3(out, out));
+    if (!(l > 0.0f)) {
+        for (int a = 0; a < 3; ++a) out[a] = side * n[a];
+        return;
+    }
+    for (int a = 0; a < 3; ++a) out[a] /= l;
 }
 
 // Whether p is in a cell of g that lists edges or corners: where it is not, it is in no cut-away corner (inPocket's own

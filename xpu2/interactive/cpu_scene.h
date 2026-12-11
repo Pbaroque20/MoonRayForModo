@@ -24,6 +24,8 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <unordered_map>
+#include <mutex>
 #include <array>
 #include "light_image_build.h"
 #include "light_mesh_build.h"
@@ -99,7 +101,47 @@ struct MeshData {std::string name;std::vector<V3> positions;std::vector<Tri> tri
  // Curves under motion blur: the control points at the later time steps, and pointers to them (curves::Set).
  std::vector<std::vector<float>> curveSteps;std::vector<const float*> curveStepPointers;
  // Made for the coarse first pass (coarse_geometry.h): rendered for pictures only, never taken over by a later plan.
- bool coarse=false;};
+ bool coarse=false;
+ // Whether the surface is open (an edge with one triangle on it), worked out once (openSurface): -1 not yet.
+ mutable signed char openCached=-1;};
+// Whether a mesh is an open surface: an edge that borders one triangle alone, its vertices told apart by place (so a
+// vertex split at a UV seam or a hard edge does not open it). Such a mesh has no inside: its refraction is the same from
+// either side, as thin geometry's (shade_material.h hitState; MoonRay's Source Override in IntersectionInit.cc), where a
+// closed mesh's back faces bend light out of it. The user, 2026-12-11: a flipped plane refracted otherwise than its
+// twin, and a mosquito wing was dark on one side.
+inline bool openSurface(const MeshData& m){
+ if(m.openCached>=0)return m.openCached!=0;  // made when the scene was (CpuScene, the card's upload): a read at each hit
+ static std::mutex held;std::lock_guard<std::mutex> lock(held);
+ if(m.openCached>=0)return m.openCached!=0;
+ bool open=false;
+ // MoonRay's Source Override, MOONRAY_MODO_OPEN_MESH_REFRACTION (tools/port_open_mesh_refraction.py): off, as MoonRay.
+ static const bool on=modoSourceOverride("MOONRAY_MODO_OPEN_MESH_REFRACTION");
+ if(on&&!m.points&&!m.curveBasis&&!m.triangles.empty()&&!m.positions.empty()){
+  struct Key{uint32_t x,y,z;bool operator==(const Key& o)const{return x==o.x&&y==o.y&&z==o.z;}};
+  struct Hash{size_t operator()(const Key& k)const{return size_t(k.x)*0x9E3779B97F4A7C15ull^size_t(k.y)*0xC2B2AE3D27D4EB4Full^size_t(k.z)*0x165667B19E3779F9ull;}};
+  std::unordered_map<Key,uint32_t,Hash> places;places.reserve(m.positions.size());
+  std::vector<uint32_t> canon(m.positions.size());
+  for(size_t i=0;i<m.positions.size();++i){Key k;std::memcpy(&k.x,&m.positions[i].x,4);std::memcpy(&k.y,&m.positions[i].y,4);std::memcpy(&k.z,&m.positions[i].z,4);
+   canon[i]=places.emplace(k,uint32_t(places.size())).first->second;}
+  std::unordered_map<uint64_t,uint32_t> edges;edges.reserve(m.triangles.size()*2);
+  for(const auto& t:m.triangles){
+   if(t.a>=canon.size()||t.b>=canon.size()||t.c>=canon.size())continue;
+   const uint32_t v[3]={canon[t.a],canon[t.b],canon[t.c]};
+   if(v[0]==v[1]||v[1]==v[2]||v[0]==v[2])continue;  // degenerate: no edge of the surface
+   for(int e=0;e<3;++e){const uint32_t a=v[e],b=v[(e+1)%3];++edges[(uint64_t(std::min(a,b))<<32)|std::max(a,b)];}}
+  for(const auto& e:edges)if(e.second==1){open=true;break;}
+  // A sheet, not a solid with a hole (a glass ball open at its poles, a room missing a wall): what it encloses about its
+  // vertices' middle, against its area^1.5, under 0.04 (a flat sheet 0, a strip curved 30 degrees 0.02, a ball 0.094).
+  if(open){double c[3]={0,0,0};for(const auto& p:m.positions){c[0]+=p.x;c[1]+=p.y;c[2]+=p.z;}
+   for(double& x:c)x/=double(m.positions.size());double volume=0,area=0;
+   for(const auto& t:m.triangles){if(t.a>=m.positions.size()||t.b>=m.positions.size()||t.c>=m.positions.size())continue;
+    const V3&A=m.positions[t.a];const V3&B=m.positions[t.b];const V3&C=m.positions[t.c];
+    const double a[3]={A.x-c[0],A.y-c[1],A.z-c[2]},b[3]={B.x-c[0],B.y-c[1],B.z-c[2]},d[3]={C.x-c[0],C.y-c[1],C.z-c[2]};
+    volume+=(a[0]*(b[1]*d[2]-b[2]*d[1])+a[1]*(b[2]*d[0]-b[0]*d[2])+a[2]*(b[0]*d[1]-b[1]*d[0]))/6.0;
+    const double e[3]={b[0]-a[0],b[1]-a[1],b[2]-a[2]},f[3]={d[0]-a[0],d[1]-a[1],d[2]-a[2]};
+    const double x=e[1]*f[2]-e[2]*f[1],y=e[2]*f[0]-e[0]*f[2],z=e[0]*f[1]-e[1]*f[0];area+=0.5*std::sqrt(x*x+y*y+z*z);}
+   open=area>0&&std::fabs(volume)<0.04*area*std::sqrt(area);}}
+ m.openCached=open?1:0;return open;}
 // A vertex at a time in the shutter: between the two time steps about it, as Embree interpolates them.
 inline V3 positionAt(const MeshData& m,unsigned i,float time){
  if(m.steps.empty())return m.positions[i];
@@ -231,6 +273,8 @@ struct Plan {
     std::vector<std::shared_ptr<struct VdbGridData>> volumeGrids;std::vector<volume::Grid> volumeGridViews;
     // The rain volumes' drops' tables mixed (Rainbows in rain, admitRainVolume) and their views (volume::Shader::rainbow - 1).
     std::vector<std::shared_ptr<rainbow::Mixer>> rainbowMixers;std::vector<rainbow::View> rainbowViews;
+    // The rain curtains drawn as overlays (Infinite Depth, Hide Drops: rainbow/rain_overlay.h), their curtains in world space, each phase among rainbowViews.
+    std::vector<volume::RainOverlay> rainOverlays;
     // Render booleans (MOONRAY_MODO_BOOLEANS; booleans/sdf_booleans.h): the kit's cutters, in world space as the meshes
     // are, and each mesh's role (by plan mesh; empty: no mesh is cut). A hit a role does not keep is passed through.
     std::shared_ptr<sdfb::Scene> booleans;std::vector<sdfb::Role> booleanRoles;
@@ -272,7 +316,7 @@ struct Plan {
     float textureDiffScale=1;
     // The camera's pixel sample map (uniform sampling): each pixel's sample count, rows from the bottom; empty: none.
     std::vector<unsigned> pixelSamples;
-    // Rhea's phase 2 (mixed::Config's frameCache ... qmcDepth; rhea/DESIGN.md): none in XPU2's own plans.
+    // Rhea's phase 2 (mixed::Config's frameCache ... qmcDepth; rhea/DESIGN.md); qmcDepth also XPU2's OpenQMC sampling (prepare).
     std::shared_ptr<const std::vector<float>> frameCache;float cacheToCamera[12]={};float cacheRaster[8]={};
     float cacheContinue=1.0f,cacheDepthTolerance=0.02f;unsigned qmcDepth=0;
     // Path guiding (guide_core.h): the CPU's table, shared by the plans made from this one (a camera move's clears it,
@@ -1811,6 +1855,13 @@ inline const rainbow::Table* rainbowTable(const std::string& path){
  static std::mutex lock;static std::map<std::string,std::shared_ptr<rainbow::Table>> tables;
  std::lock_guard<std::mutex> guard(lock);auto f=tables.find(path);if(f!=tables.end())return f->second.get();
  auto t=std::make_shared<rainbow::Table>();if(!t->load(path))t.reset();tables[path]=t;return t.get();}
+// A feathered rain's render space to its curtain's: its world one after render to world (worldToRender is rigid, its
+// inverse the transpose).
+inline void rainToRender(volume::Shader& s,const float* w2r){
+ if(!(s.rainFeather>0.0f))return;
+ float r2w[12];for(int i=0;i<3;++i){for(int j=0;j<3;++j)r2w[4*i+j]=w2r[4*j+i];r2w[4*i+3]=-(w2r[i]*w2r[3]+w2r[4+i]*w2r[7]+w2r[8+i]*w2r[11]);}
+ for(int i=0;i<3;++i){for(int j=0;j<3;++j)s.rainToLocal[4*i+j]=s.rainWorld[4*i]*r2w[j]+s.rainWorld[4*i+1]*r2w[4+j]+s.rainWorld[4*i+2]*r2w[8+j];
+  s.rainToLocal[4*i+3]=s.rainWorld[4*i]*r2w[3]+s.rainWorld[4*i+1]*r2w[7]+s.rainWorld[4*i+2]*r2w[11]+s.rainWorld[4*i+3];}}
 inline volume::Shader admitRainVolume(const rdl::SceneObject& o,unsigned lightSet,Plan& plan){
  std::set<std::string> all;for(auto i=o.getSceneClass().beginAttributes();i!=o.getSceneClass().endAttributes();++i)all.insert((*i)->getName());
  attributes(o,all);
@@ -1821,16 +1872,40 @@ inline volume::Shader admitRainVolume(const rdl::SceneObject& o,unsigned lightSe
  const float rate=f1("rain_rate"),density=std::max(0.0f,f1("density"));
  const float sigma=rate>0.0f?float(rainbow::Mixer::marshallPalmerExtinction(rate))*density:std::max(0.0f,f1("extinction"))*density;
  V3 keep{1,1,1};
+ // Its curtain (set by the kit: rainbow/rain_overlay.h): world to its own frame, half sizes, fade, and its sun.
+ rainbow::Curtain curtain;
+ if(all.count("curtain_to_local")){const auto& m=get<rdl::FloatVector>(o,"curtain_to_local");if(m.size()==12)for(int k=0;k<12;++k)curtain.toLocal[k]=m[k];}
+ if(all.count("curtain_half")){const auto h=get<rdl::Vec3f>(o,"curtain_half");curtain.half[0]=std::max(1e-6f,h.x);curtain.half[1]=std::max(1e-6f,h.y);curtain.half[2]=std::max(1e-6f,h.z);}
+ if(all.count("sun_direction")){const auto d=get<rdl::Vec3f>(o,"sun_direction");const float l=std::sqrt(d.x*d.x+d.y*d.y+d.z*d.z);
+  if(l>0.0f){curtain.sunDirection[0]=d.x/l;curtain.sunDirection[1]=d.y/l;curtain.sunDirection[2]=d.z/l;}}
+ if(all.count("sun_irradiance")){const auto e=get<rdl::Rgb>(o,"sun_irradiance");curtain.sun[0]=e.r;curtain.sun[1]=e.g;curtain.sun[2]=e.b;}
+ curtain.feather=all.count("feather")?std::min(std::max(f1("feather"),0.0f),1.0f):0.0f;
+ curtain.infinite=all.count("infinite_depth")&&get<rdl::Bool>(o,"infinite_depth")?1:0;
+ const bool hide=all.count("hide_drops")&&get<rdl::Bool>(o,"hide_drops");
+ bool overlay=false;
  if(modoSourceOverride("MOONRAY_MODO_RAINBOW")){
   const std::string path=get<rdl::String>(o,"rainbow_table");
   if(const rainbow::Table* table=path.empty()?nullptr:rainbowTable(path)){
    auto mixer=std::make_shared<rainbow::Mixer>();
    // Which bows (Rainbow Bands): both, the lower only, the higher only.
    if(all.count("rainbow_bands"))mixer->bands=get<rdl::Int>(o,"rainbow_bands");
+   mixer->bowOnly=hide;  // the drops unseen: the bows' colours alone
    const bool made=rate>0.0f?mixer->makeRain(*table,rate):mixer->make(*table,f1("drop_radius"),std::max(0.0f,f1("drop_spread")));
-   if(made){keep=V3{mixer->keep[0],mixer->keep[1],mixer->keep[2]};plan.rainbowMixers.push_back(mixer);plan.rainbowViews.push_back(mixer->view());
-    s.rainbow=unsigned(plan.rainbowViews.size());}}}
- s.attenuationColor=keep;s.albedoColor=V3{1,1,1};s.intensity=sigma;s.factor=1.0f;
+   if(made){plan.rainbowMixers.push_back(mixer);plan.rainbowViews.push_back(mixer->view());
+    if(curtain.infinite||hide){
+     // An overlay (RainVolume.cc): no medium, the bow added to each ray crossing the curtain (async_integrator.h).
+     curtain.sigma=sigma*(mixer->keep[0]+mixer->keep[1]+mixer->keep[2])/3.0f;
+     plan.rainOverlays.push_back(volume::RainOverlay{curtain,unsigned(plan.rainbowViews.size()-1)});overlay=true;
+     s.rainOverlay=unsigned(plan.rainOverlays.size());}
+    else{keep=V3{mixer->keep[0],mixer->keep[1],mixer->keep[2]};s.rainbow=unsigned(plan.rainbowViews.size());}}}}
+ s.attenuationColor=keep;s.albedoColor=V3{1,1,1};s.intensity=overlay?0.0f:sigma;s.factor=1.0f;
+ // Feathered (and a medium): uneven, its extinction times the fade (volume_core.h rainFade), marched in steps of a
+ // tenth of the fade's narrowest reach.
+ if(!overlay&&curtain.feather>0.0f&&all.count("curtain_to_local")&&get<rdl::FloatVector>(o,"curtain_to_local").size()==12){
+  s.rainFeather=curtain.feather;for(int k=0;k<12;++k)s.rainWorld[k]=s.rainToLocal[k]=curtain.toLocal[k];
+  for(int k=0;k<3;++k)s.rainHalf[k]=curtain.half[k];
+  s.featureSize=std::max(1e-3f,0.1f*curtain.feather*std::min(curtain.half[0],curtain.half[1]));
+  rainToRender(s,plan.worldToRender);}
  s.g=s.rainbow?0.0f:std::min(std::max(f1("fallback_anisotropy"),-0.99f),0.99f);
  s.flags=0;s.lightSet=lightSet;
  {float ip[1]={0};shade::Color oc[1]={shade::Color{1,1,1}};float of[1]={1};unsigned it[1]={0};
@@ -2958,6 +3033,7 @@ inline bool updateCamera(Plan& plan,const rdl::SceneContext& context,std::string
  // A volume whose settings are mapped (a texture, a map) holds them as at the render origin, the camera's place
  // (originAttenuation, mappedAt): made again where the camera now is (the card's copy goes again, GpuLane::updateCamera).
  // An unmapped one's are its constants. A car's mapped glass had every move of the camera prepare the whole scene.
+ for(auto& s:plan.volumes)rainToRender(s,plan.worldToRender);  // a feathered rain's frame where the camera now is
  for(auto& s:plan.volumes)if(s.mapped){
   const volume::Mapped m=mappedAt(plan,s,plan.renderOrigin);
   s.originAttenuation=(s.flags&volume::MatchAlbedo)?m.albedoColor:m.attenuationColor;s.originIntensity=m.attenuationIntensity;s.originFactor=m.attenuationFactor;}
@@ -3023,6 +3099,9 @@ inline bool placeVolume(Plan& plan,int volumeIndex,const rdl::Mat4d& was,const r
  auto toRows=[](const rdl::Mat4d& m,float* r){for(int i=0;i<3;++i){for(int c=0;c<3;++c)r[4*i+c]=float(m[c][i]);r[4*i+3]=float(m[3][i]);}};
  toRows(di*fromRows(s.worldToGrid),s.worldToGrid);toRows(di*fromRows(s.worldToGrid1),s.worldToGrid1);
  toRows(fromRows(s.gridToWorld)*d,s.gridToWorld);toRows(fromRows(s.gridToWorld1)*d,s.gridToWorld1);
+ // A rain's curtain moved with it: its feathering's frame, and its overlay's.
+ if(s.rainFeather>0.0f){toRows(di*fromRows(s.rainWorld),s.rainWorld);rainToRender(s,plan.worldToRender);}
+ if(s.rainOverlay&&s.rainOverlay<=plan.rainOverlays.size()){float* m=plan.rainOverlays[s.rainOverlay-1].curtain.toLocal;toRows(di*fromRows(m),m);}
  // An emissive region's maps (four rows of three, row vectors).
  auto from43=[](const float* r){rdl::Mat4d m(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1);for(int i=0;i<4;++i)for(int j=0;j<3;++j)m[i][j]=r[3*i+j];return m;};
  auto to43=[](const rdl::Mat4d& m,float* r){for(int i=0;i<4;++i)for(int j=0;j<3;++j)r[3*i+j]=float(m[i][j]);};
@@ -3382,6 +3461,10 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   plan->enableSss=get<rdl::Bool>(sv,"enable_subsurface_scattering")?1u:0u;
   plan->mirrorOutsideTotal=modoSourceOverride("MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL")?1u:0u;
   plan->wireframePresence=modoSourceOverride("MOONRAY_MODO_WIREFRAME_PRESENCE")?1u:0u;
+  // OpenQMC sampling in XPU2 (its preference, off by default; MOONRAY_MODO_OPENQMC set to 1 by the kit): every vertex past
+  // the first draws its light and BSDF pairs from OpenQMC's Owen-scrambled Sobol sequence, spread across the pixel's
+  // samples (async_integrator.h qmcPair). Unset or 0: Philox, as MoonRay's source draws past its first bounces.
+  {const char* q=std::getenv("MOONRAY_MODO_OPENQMC");plan->qmcDepth=q&&q[0]=='1'?4096u:0u;}
   // The volume settings (RenderContext's integrator parameters): the transmittance threshold from the opacity one, the
   // factors clamped to [0, 1]. Volume quality only steps heterogeneous volumes (none are admitted).
   int maxVolumeDepth=get<rdl::Int>(sv,"max_volume_depth"),illumination=get<rdl::Int>(sv,"volume_illumination_samples"),overlap=get<rdl::Int>(sv,"volume_overlap_mode");

@@ -126,6 +126,14 @@ struct Material {
     float volumeRainRate = 0.0f, volumeDropRadius = 0.5f, volumeDropSpread = 0.3f;
     std::string volumeRainbowTable;
     unsigned volumeRainBands = 0;  // rainbow::Mixer::bands: 0 both bows, 1 the lower only, 2 the higher only
+    // Its curtain as an overlay (form 'l', rainbow/rain_overlay.h): 1 Infinite Depth, 2 Hide Drops (either: no medium,
+    // the bow added along each ray crossing it); its fade, world to its own frame, half sizes, and its sun.
+    unsigned volumeRainOverlay = 0;
+    float volumeRainFeather = 0.0f;
+    float volumeRainToLocal[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    float volumeRainHalf[3] = {1, 1, 1};
+    float volumeRainSunDirection[3] = {0, 1, 0};
+    float volumeRainSun[3] = {0, 0, 0};
     // MoonRay's iridescence (DwaBaseMaterial's): the specular reflection, or with iridescenceCoat the clear coat's,
     // multiplied by a colour that depends on the angle. Its index, |1 - cos|^exponent * thickness wrapped into 0 to 1,
     // picks the colour from iridescenceColors (IRIDESCENCE_STEPS colours from index 0 to 1, three numbers each), which

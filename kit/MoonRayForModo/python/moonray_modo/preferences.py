@@ -90,6 +90,8 @@ KEYS = {
     'mirror_outside_total': (True, bool),
     # Thin glass lets light through to its shadows (native.thin_glass_shadows).
     'thin_glass_shadows': (True, bool),
+    # Open meshes refract the same from both sides (native.open_mesh_refraction).
+    'open_mesh_refraction': (True, bool),
     # A light seen by the camera alone is seen: Camera Background Color and Image (native.camera_only_lights).
     'camera_only_lights': (True, bool),
     # A cookie filter or IES profile with no blur lights as it should, not NaN (native.cookie_unblurred).
@@ -98,6 +100,8 @@ KEYS = {
     'wireframe_presence': (True, bool),
     # An 8-bit texture turned linear by the sRGB curve in MoonRay, not a power of 2.2 (native.srgb_curve).
     'srgb_curve': (True, bool),
+    # XPU2 draws its samples past the first hit from OpenQMC's Owen-scrambled Sobol sequence (native.openqmc); off by default.
+    'openqmc': (False, bool),
     # MoonRay given an ocean's shorter waves as a normal map (native.ocean_split).
     'ocean_split': (True, bool),
     # VDB fire coloured by its temperature (native.vdb_blackbody).
