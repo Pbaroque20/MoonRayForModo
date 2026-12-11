@@ -48,6 +48,16 @@ class SmallInstances(unittest.TestCase):
         self.assertIn('if(!std::isfinite(det))det=0.0;', body)
 
 
+class ManyTextures(unittest.TestCase):
+    def test_past_256_textures(self):
+        # The user's attic scene went over to MoonRay XPU at "At most 256 textures" (2026-12-11). The limit is a sanity
+        # one now; xpu2/interactive/many_textures_test.py renders 300 textures on each lane (0.6.3's XPU2 refuses it).
+        source = (XPU2 / 'map_admission.h').read_text(encoding='utf-8')
+        self.assertNotIn('table.size() < 256', source)
+        self.assertIn('need(table.size() < 65536, "At most 65536 textures");', source)
+        self.assertIn("p.add_argument('--count', type=int, default=300)", (XPU2 / 'many_textures_test.py').read_text(encoding='utf-8'))
+
+
 class Samples(unittest.TestCase):
     def test_up_to_16(self):
         scene = (XPU2 / 'cpu_scene.h').read_text(encoding='utf-8')
