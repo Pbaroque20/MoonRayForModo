@@ -45,7 +45,10 @@
 - **Rounded edges:** the rounding follows the surface's smoothing, so where a rounded edge meets smooth-shaded faces there is no visible seam. The width, angle and Same Surface Only set on an object's MoonRay tab take effect, and changing a material's Rounded Edge Width updates the preview at once.
 - **Render booleans** leave alone a mesh whose material has Enable Surface Clipping off, as Modo's clipping does.
 - **Compile XPU2 Shaders** takes about half as long.
-- **OpenQMC sampling (XPU2)**, in Preferences, off by default: XPU2 draws its light and bounce samples from OpenQMC's sequence, which leaves less noise at the same samples.
+- **OpenQMC sampling (XPU2)**, in Preferences, off by default: XPU2 draws its light and bounce samples from OpenQMC's sequence, which leaves less noise at the same samples. With it, Generation Samples 8 looks nearly the same as 16 in about half the time.
+
+  ![Four P-51 Mustangs over the sea in XPU2 with OpenQMC: Generation Samples 16 in 39 seconds, 12 in 32 seconds and 8 in 21 seconds, all but the same](images/xpu2-openqmc-generations-16-12-8.jpg)
+
 
 **Install** the new kit and runtime together, then **Compile XPU2 Shaders** once more (MoonRay > XPU2): XPU2's graphics card programs changed.
 

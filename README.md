@@ -155,6 +155,10 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 - **Render booleans:** a Render Boolean item cuts meshes at render time, in every engine; the cut faces take the boolean's material, and a material with Enable Surface Clipping off is not cut.
 - **Open sheets refract alike from both sides** (a Source Override, on by default): a glass plane, a leaf or an insect's wing made of one sheet looks the same from either side, where its back used to bend light as if leaving solid glass and show dark at glancing angles.
 - **XPU2:** animations render to the end at any size, where a long one could stop partway and hand the rest to MoonRay XPU; Compile XPU2 Shaders takes about half as long; Rhea's hybrid look is the default; realtime orbits in heavy replicator scenes reach XPU2 in about 2 seconds; very small instances render. OpenQMC sampling (Preferences, off by default) leaves less noise at the same samples.
+
+  ![Four P-51 Mustangs over the sea in XPU2 with OpenQMC: Generation Samples 16 in 39 seconds, 12 in 32 seconds and 8 in 21 seconds, all but the same](docs/images/xpu2-openqmc-generations-16-12-8.jpg)
+  <p align="right"><i>XPU2 with OpenQMC: Generation Samples 16 (39 s), 12 (32 s) and 8 (21 s)</i></p>
+
 - **A chosen denoiser applies in every engine**; MaterialX files built from BSDF closures import; UDIM sets render on Windows; Export AOVs keeps the environment in the beauty.
 
 Install the new kit and runtime together, then **Compile XPU2 Shaders** once more (MoonRay > XPU2).
