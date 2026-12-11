@@ -252,15 +252,28 @@ RNDE_HD RNDE_NOINLINE inline int virtualHit(const Grid& g, const Edge* edges, co
     }
     const unsigned index = g.firstCell + (unsigned(c[2]) * g.n[1] + unsigned(c[1])) * g.n[0] + unsigned(c[0]);
     const unsigned start = cells[index * 2], count = cells[index * 2 + 1];
+    // First the cheap part: whether the hit is in a fillet's zone, and whether a concave edge is near. Where neither, the
+    // answer is the hit as it is whatever the pieces' intersections (only a concave piece is met before the hard hit, and
+    // a convex one only matters in a zone): most hits on a rounding mesh, its faces away from their edges.
+    bool zone = false, concave = false;
+    for (unsigned i = 0; i < count && !(zone && concave); ++i) {
+        const unsigned entry = list[start + i];
+        if (entry & CornerBit) {
+            if (!zone && inCornerZone(corners[entry & ~CornerBit], p)) zone = true;
+            continue;
+        }
+        const Edge& e = edges[entry];
+        if (!(e.convex > 0.5f)) concave = true;
+        if (!zone && inEdgeZone(e, p)) zone = true;
+    }
+    if (!zone && !concave) return VirtualNone;
     const float slack = 1e-6f * (1.0f + fabsf(tHard));
-    bool zone = false;
     float closest = 3.402823466e+38f, front = -1.0f;  // the nearest piece past the hard hit; the nearest concave one before it
     float closestN[3] = {0, 0, 0}, frontN[3] = {0, 0, 0};
     for (unsigned i = 0; i < count; ++i) {
         const unsigned entry = list[start + i];
         if (entry & CornerBit) {
             const Corner& k = corners[entry & ~CornerBit];
-            if (inCornerZone(k, p)) zone = true;
             const float oc[3] = {o[0] - k.c[0], o[1] - k.c[1], o[2] - k.c[2]};
             const float A = dot3(d, d), B = 2.0f * dot3(oc, d), C = dot3(oc, oc) - k.radius * k.radius;
             const float disc = B * B - 4.0f * A * C;
@@ -277,7 +290,6 @@ RNDE_HD RNDE_NOINLINE inline int virtualHit(const Grid& g, const Edge* edges, co
             continue;
         }
         const Edge& e = edges[entry];
-        if (inEdgeZone(e, p)) zone = true;
         float ts[2], ns[6];
         const int hits = cylinderHits(e, o, d, ts, ns);
         for (int h = 0; h < hits; ++h) {
