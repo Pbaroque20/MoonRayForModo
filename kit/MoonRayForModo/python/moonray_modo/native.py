@@ -509,13 +509,14 @@ def surface_projections():
 def openqmc():
     """Whether XPU2 draws its light and BSDF samples past the first hit from OpenQMC's Owen-scrambled Sobol sequence
     (native-port/modo_openqmc.h; xpu2 cpu_scene.h qmcDepth), spread across a pixel's samples: less noise at the same
-    samples, the same picture converged. XPU2 only, and off unless switched on in the preferences (the user, 2026-12-10).
+    samples, the same picture converged. XPU2 only; on by default since 2026-12-11 (the user, with Generation Samples 8),
+    off where switched off in the preferences.
     Outside Modo, from MOONRAY_MODO_OPENQMC as it stands, off when that is not set."""
     try:
         from PySide2 import QtCore  # noqa: F401
     except ImportError:
         return os.environ.get('MOONRAY_MODO_OPENQMC', '0') == '1'
-    return str(settings_value('openqmc', False)).lower() in ('true', '1')
+    return str(settings_value('openqmc', True)).lower() in ('true', '1')
 
 
 def srgb_curve():

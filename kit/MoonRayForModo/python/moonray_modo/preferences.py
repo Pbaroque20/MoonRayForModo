@@ -101,7 +101,7 @@ KEYS = {
     # An 8-bit texture turned linear by the sRGB curve in MoonRay, not a power of 2.2 (native.srgb_curve).
     'srgb_curve': (True, bool),
     # XPU2 draws its samples past the first hit from OpenQMC's Owen-scrambled Sobol sequence (native.openqmc); off by default.
-    'openqmc': (False, bool),
+    'openqmc': (True, bool),
     # MoonRay given an ocean's shorter waves as a normal map (native.ocean_split).
     'ocean_split': (True, bool),
     # VDB fire coloured by its temperature (native.vdb_blackbody).

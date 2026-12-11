@@ -99,6 +99,17 @@ def start():
     panel.preview_engine.setCurrentIndex(panel.preview_engine.findData(engine))
     panel.start.click()
     held['began'] = time.monotonic()
+    if os.environ.get('PROBE_TRACE'):
+        # Every change of the status line, timed, to see what restarts a render.
+        trace = result.setdefault('trace', [])
+
+        def look():
+            text = panel.status.text()
+            if not trace or trace[-1][1] != text:
+                trace.append((round(time.monotonic() - held['began'], 2), text))
+            if not result.get('done'):
+                QtCore.QTimer.singleShot(250, look)
+        look()
     later(int(seconds * 1000), grab)
 
 
