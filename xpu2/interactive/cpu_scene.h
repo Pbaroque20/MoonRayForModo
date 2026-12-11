@@ -2742,11 +2742,16 @@ inline void instanceValues(const rdl::SceneObject& inst,int instance,size_t coun
 inline void instanceAttributes(const rdl::SceneObject& inst,int instance,size_t count,MeshData& m){instanceValues(inst,instance,count,m.prims,m.primData);}
 // An instance of shared data placed (Mesh::instance): its transform, the inverse's transpose, whether reflected, and its
 // worldToObject (the inverse's rows, as a mesh's own).
-inline void placeInstance(Mesh& e,const rdl::Mat4d& x){
+inline void placeInstance(Mesh& e,const rdl::Mat4d& given){
+ // An instance whose transform is not a number on some entry (a replicator's placement or scale texture giving one, the
+ // user's scene, 2026-12-11) has nowhere to be drawn: it is placed as nothing (scaled to zero at the origin, the
+ // singular case below), where XPU2 refused the whole scene over it ("Singular instance transform").
+ bool finite=true;for(int r=0;r<4;++r)for(int c=0;c<4;++c)finite=finite&&std::isfinite(given[r][c]);
+ const rdl::Mat4d x=finite?given:rdl::Mat4d(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1);
  for(int r=0;r<4;++r)for(int c=0;c<3;++c)e.objectToWorld[3*r+c]=float(x[r][c]);
  double M[3][3];for(int i=0;i<3;++i)for(int j=0;j<3;++j)M[i][j]=x[i][j];
- const double det=M[0][0]*(M[1][1]*M[2][2]-M[1][2]*M[2][1])-M[0][1]*(M[1][0]*M[2][2]-M[1][2]*M[2][0])+M[0][2]*(M[1][0]*M[2][1]-M[1][1]*M[2][0]);
- need(std::isfinite(det),"Singular instance transform");
+ double det=M[0][0]*(M[1][1]*M[2][2]-M[1][2]*M[2][1])-M[0][1]*(M[1][0]*M[2][2]-M[1][2]*M[2][0])+M[0][2]*(M[1][0]*M[2][1]-M[1][1]*M[2][0]);
+ if(!std::isfinite(det))det=0.0;  // finite entries whose product overflows: as good as nothing on some axis
  // A very small instance is an instance: a replicator's jellies scaled to a ten-thousandth have a determinant under
  // 1e-12 and invert exactly in double precision, where XPU2 refused the whole scene over them ("Singular instance
  // transform", a tester's jellies, 2026-12-08: 9 of 133780). Only one scaled to nothing on some axis (a determinant of

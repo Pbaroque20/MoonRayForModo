@@ -341,7 +341,9 @@ struct MapProgramBuilder {
             if (!*textures.system) *textures.system = texture::system();
             file = std::make_shared<texture::File>(fs::path(path), textures.assetRoot, *textures.system, alphaLookup);
         }
-        need(table.size() < 256, "At most 256 textures");
+        // A sanity limit, not a table's size: textures are held one file each, their memory by the texture budgets. It
+        // was 256 from XPU2's first texture work, and the user's attic scene (2026-12-11) went over to MoonRay XPU at it.
+        need(table.size() < 65536, "At most 65536 textures");
         table.push_back(file);
         return unsigned(table.size() - 1);
     }

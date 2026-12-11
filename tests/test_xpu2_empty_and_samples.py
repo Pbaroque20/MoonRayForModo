@@ -31,11 +31,21 @@ class SmallInstances(unittest.TestCase):
         # A replicator's jellies scaled to a ten-thousandth (determinant under 1e-12) refused the whole scene
         # ("Singular instance transform", 2026-12-08); only a determinant of exactly 0 has no inverse.
         source = (XPU2 / 'cpu_scene.h').read_text(encoding='utf-8')
-        body = source[source.index('inline void placeInstance(Mesh& e,const rdl::Mat4d& x){'):]
+        body = source[source.index('inline void placeInstance(Mesh& e,const rdl::Mat4d& given){'):]
         body = body[:body.index('const auto w=x.inverse();')]
-        self.assertIn('need(std::isfinite(det),"Singular instance transform");', body)
         self.assertIn('const bool singular=!(std::abs(det)>0.0);', body)
         self.assertNotIn('1e-12', body.split('const bool singular')[1])
+
+    def test_an_instance_not_a_number_is_left_out_not_the_scene(self):
+        # A replicator's texture giving a transform that is not a number on some entry: that instance is placed as
+        # nothing (scaled to zero), where XPU2 refused the whole scene ("Singular instance transform", 2026-12-11).
+        source = (XPU2 / 'cpu_scene.h').read_text(encoding='utf-8')
+        self.assertNotIn('need(std::isfinite(det),"Singular instance transform")', source)
+        body = source[source.index('inline void placeInstance(Mesh& e,const rdl::Mat4d& given){'):]
+        body = body[:body.index('const auto w=x.inverse();')]
+        self.assertIn('finite=finite&&std::isfinite(given[r][c]);', body)
+        self.assertIn('const rdl::Mat4d x=finite?given:rdl::Mat4d(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1);', body)
+        self.assertIn('if(!std::isfinite(det))det=0.0;', body)
 
 
 class Samples(unittest.TestCase):

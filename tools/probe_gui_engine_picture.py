@@ -97,6 +97,28 @@ def start():
         result.setdefault('switched_off', []).append(name)
     panel = held['panel'] = next(w for w in QtWidgets.QApplication.allWidgets() if isinstance(w, Panel))
     panel.preview_engine.setCurrentIndex(panel.preview_engine.findData(engine))
+    if os.environ.get('PROBE_RT') == '1' and not panel.rt.isChecked():
+        panel.rt.click()  # realtime on (XPU2 RT), as an artist leaves it
+        result['rt'] = True
+    if os.environ.get('PROBE_TRACE'):
+        # What the renderer says, timed (renderer-said.txt).
+        said_path = out / ('renderer-said%s.txt' % os.environ.get('PROBE_TAG', ''))
+        said_path.write_text('', encoding='utf-8')
+
+        def said(text):
+            with said_path.open('a', encoding='utf-8', errors='replace') as stream:
+                for line in str(text).splitlines():
+                    if line.strip() and not line.startswith(('@@MODO_TILES', '@@MODO_WORKERS', '@@MODO_GPU_WORKERS', '@@MODO_SHARED', '@@MODO_PROGRESS', '@@MODO_BUCKET', '@@MODO_PROVISIONAL')):
+                        stream.write('%.2f %s\n' % (time.monotonic() - held.get('began', time.monotonic()), line[:300]))
+
+        def hook():
+            session = getattr(getattr(panel, 'renderer', None), 'session', None)
+            if session is not None and not held.get('hooked'):
+                session.output.connect(said)
+                held['hooked'] = True
+            elif not held.get('hooked') and not result.get('done'):
+                QtCore.QTimer.singleShot(100, hook)
+        hook()
     panel.start.click()
     held['began'] = time.monotonic()
     if os.environ.get('PROBE_TRACE'):
@@ -107,6 +129,12 @@ def start():
             text = panel.status.text()
             if not trace or trace[-1][1] != text:
                 trace.append((round(time.monotonic() - held['began'], 2), text))
+            # And the picture every 2 s (PROBE_TRACE=frames), to tell a restart from a pass that refines it.
+            if os.environ.get('PROBE_TRACE') == 'frames':
+                n = int((time.monotonic() - held['began']) / 2.0)
+                if n not in held.setdefault('shots', set()):
+                    held['shots'].add(n)
+                    panel.preview.image.save(str(out / ('trace-%03d.png' % n)))
             if not result.get('done'):
                 QtCore.QTimer.singleShot(250, look)
         look()

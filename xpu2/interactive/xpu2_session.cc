@@ -1153,7 +1153,10 @@ struct Scene {
             cpu::Limits limits;
             limits.bytes = geometryBudget();
             limits.gpuBytes = gpuGeometryBudget();
-            limits.coarse = coarseFirst && (!realtimeAsked() || !plan) && heavyTessellation();
+            // Realtime's first picture alone: a render (Render, to a file, an animation's frames) waits for the full
+            // geometry, where its coarse pass rendered nearly to the end and then started again (the user's mosquito,
+            // 2026-12-11: "restarts from coarse to fine", the coarse pass at 83% when the full plan came).
+            limits.coarse = coarseFirst && realtimeAsked() && !plan && heavyTessellation();
             if (alongside) {
                 // The plan, and the CPU's scene where there is none to take over, on a worker from the canonical replica (as
                 // the full plan behind a coarse first pass is: refine), while this thread does its own work. The canonical
