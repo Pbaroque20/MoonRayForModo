@@ -87,10 +87,11 @@ class Wiring(unittest.TestCase):
 
     def test_kit_switch_is_off_by_default(self):
         kit = ROOT / 'kit/MoonRayForModo'
-        self.assertIn("    'openqmc': (False, bool),", (kit / 'python/moonray_modo/preferences.py').read_text(encoding='utf-8'))
+        # On by default since 2026-12-11 (the user: Generation Samples 8 with OpenQMC as the default).
+        self.assertIn("    'openqmc': (True, bool),", (kit / 'python/moonray_modo/preferences.py').read_text(encoding='utf-8'))
         source = (kit / 'python/moonray_modo/native.py').read_text(encoding='utf-8')
         self.assertIn("env['MOONRAY_MODO_OPENQMC'] = '1' if openqmc() else '0'", source)
-        self.assertIn("settings_value('openqmc', False)", source)
+        self.assertIn("settings_value('openqmc', True)", source)
         self.assertIn("os.environ.get('MOONRAY_MODO_OPENQMC', '0') == '1'", source)
         self.assertIn('srgb_curve(), openqmc())', source)      # a change starts XPU2 again
         cfg = (kit / 'preferences.cfg').read_text(encoding='utf-8')

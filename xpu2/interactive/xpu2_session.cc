@@ -858,6 +858,8 @@ struct Scene {
     // has cut its geometry already, but a heavy scene's tessellation still kept its first picture back, and after it an
     // edit keeps what it can (a coarse pass again would make every mesh twice).
     bool coarseFirst = true, coarse = false;
+    // Final renders from a coarse picture too (XPU2_SESSION_COARSE_RENDERS=1; the kit's preference, off by default).
+    bool coarseRenders = false;
     // The camera moved since the coarse plan's frame, before its full plan came: that plan, made from the frame, has the
     // camera as it was (the frame's picture would end there, whatever the view had come to).
     bool coarseCamera = false;
@@ -1153,7 +1155,11 @@ struct Scene {
             cpu::Limits limits;
             limits.bytes = geometryBudget();
             limits.gpuBytes = gpuGeometryBudget();
-            limits.coarse = coarseFirst && (!realtimeAsked() || !plan) && heavyTessellation();
+            // Realtime's first picture; a render (Render, to a file, an animation's frames) only where the kit asks
+            // (XPU2_SESSION_COARSE_RENDERS=1, Preferences: Coarse first picture in renders), else it waits for the full
+            // geometry, where its coarse pass rendered nearly to the end and then started again (the user's mosquito,
+            // 2026-12-11: "restarts from coarse to fine", the coarse pass at 83% when the full plan came).
+            limits.coarse = coarseFirst && (realtimeAsked() ? !plan : coarseRenders) && heavyTessellation();
             if (alongside) {
                 // The plan, and the CPU's scene where there is none to take over, on a worker from the canonical replica (as
                 // the full plan behind a coarse first pass is: refine), while this thread does its own work. The canonical
@@ -2752,6 +2758,7 @@ int session(const Args& args, const fs::path& directory) {
     Scene scene;
     // A render on its own (moonray_xpu2 render) has no one to show a coarse first pass to.
     scene.coarseFirst = envOn("XPU2_SESSION_COARSE_FIRST", true) && !standalone().on;
+    scene.coarseRenders = envOn("XPU2_SESSION_COARSE_RENDERS", false);
     scene.dso = folder;
     scene.staging = directory / "xpu2";
     std::error_code ignored;
