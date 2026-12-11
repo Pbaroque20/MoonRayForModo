@@ -197,6 +197,20 @@ def capture(scene, result, warnings):
     place(result, warnings)
 
 
+def clipped(mesh, materials):
+    """Whether Render Booleans cut a mesh: its materials' Enable Surface Clipping (Modo's Clipping section, on by
+    default; the topmost of a tag's stacked materials decides, as for rounded edges). True where any material it wears
+    allows it (a cutter cuts whole meshes: one wearing both is cut, and the warning says so)."""
+    tags = set(mesh.get('face_materials') or []) or {mesh.get('material', '')}
+    allowed = []
+    for tag in tags:
+        material = materials.get(tag) if tag in materials else materials.get('')
+        if isinstance(material, dict) and material.get('material_stack'):
+            material = material['material_stack'][-1]
+        allowed.append(not isinstance(material, dict) or material.get('surface_clipping', True) is not False)
+    return any(allowed), (any(allowed) and not all(allowed))
+
+
 def place(result, warnings):
     """Each cutter's reach, the meshes it overlaps, and a cut face for each (the cutter's surface turned inward, with
     the mesh's material). Remove Surface takes a cutter's own mesh out."""
@@ -234,6 +248,13 @@ def place(result, warnings):
             world, _ = world_mesh(mesh)
             if not world or not overlap(reach, bounds(world)):
                 continue
+            # Its materials' Enable Surface Clipping off: left whole (Modo's own say on what a boolean cuts).
+            cut, mixed = clipped(mesh, result.get('materials') or {})
+            if not cut:
+                continue
+            if mixed:
+                warnings.append('The Render Boolean %s cuts all of %s: some of its materials have Enable Surface Clipping off, '
+                                'which MoonRay keeps per mesh, not per polygon.' % (cutter['name'], mesh.get('name')))
             cutter['cuts'].append(mesh['identity'])
             if cutter.get('hollow'):
                 continue
@@ -262,19 +283,21 @@ def cache():
 
 
 def baker():
-    from .native import find_runtime
-    found = Path(find_runtime(None)) / 'sdf_bake.exe'
-    if not found.is_file():
-        raise ValueError('This runtime has no sdf_bake.exe for render booleans')
-    return found
+    # The runtime chosen in Preview Preferences, else the kit's own (native.tool). It was asked of find_runtime(None),
+    # which cannot be: a mesh cutter never baked.
+    from .native import tool
+    try:
+        return tool('sdf_bake.exe')
+    except ValueError:
+        raise ValueError('This runtime has no sdf_bake.exe for render booleans and rounded edges where meshes meet')
 
 
-def bake(points, faces, region=None):
+def bake(points, faces, region=None, cells=CELLS):
     """A mesh's signed distance grid (world space), over its bounds or the region given: its file, made once."""
     tris = [t for f in faces for t in ([(f[0], f[i], f[i + 1]) for i in range(1, len(f) - 1)])]
     body = b'MMSH1' + struct.pack('<II', len(points), len(tris)) + b''.join(struct.pack('<3f', *p) for p in points) + \
         b''.join(struct.pack('<3I', *t) for t in tris)
-    args = [str(CELLS)] + (['%r' % float(v) for v in list(region[0]) + list(region[1])] if region else [])
+    args = [str(int(cells))] + (['%r' % float(v) for v in list(region[0]) + list(region[1])] if region else [])
     key = hashlib.sha256(body + ' '.join(args).encode()).hexdigest()
     target = cache() / (key + '.msdf')
     if target.is_file() and target.stat().st_size:

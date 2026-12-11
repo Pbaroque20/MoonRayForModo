@@ -25,7 +25,7 @@ SWITCHES = ('TOON_TERMINATOR', 'TOON_ALBEDO', 'DENOISE_CLEAN_GUIDES', 'CRYPTO_VO
             'CAMERA_LIGHT_LPE', 'MIRRORED_MESHES', 'SCALAR_EMISSION', 'DSO_SEARCH', 'USD_SPECULAR', 'OPAQUE_ALPHA',
             'TRANSMISSION_ROUGHNESS', 'AUTO_XPU', 'TILT_SHIFT', 'SHADOW_CATCHER', 'GLASS_ALPHA', 'FLAKE_CACHES',
             'DISPLACED_HARD_EDGES', 'MIRROR_OUTSIDE_TOTAL', 'THIN_GLASS_SHADOWS', 'CAMERA_ONLY_LIGHTS', 'COOKIE_UNBLURRED',
-            'WIREFRAME_PRESENCE', 'SRGB_CURVE')
+            'WIREFRAME_PRESENCE', 'SRGB_CURVE', 'BOOLEANS', 'ROUND_EDGES', 'OPEN_MESH_REFRACTION')
 VARIABLE = '(MOONRAY_MODO_(?:%s))' % '|'.join(SWITCHES)
 
 # Where MoonRay reads each switch, and how many times.
@@ -55,7 +55,13 @@ READS = {
     'moonray/lib/rendering/pbr/core/ModoWireframePresence.h': 1,
     # 8-bit textures by the sRGB curve (tools/port_srgb_curve.py), likewise.
     'moonray/lib/rendering/shading/ModoSrgbCurve.h': 1,
-    'moonray/lib/rendering/pbr/integrator/PathIntegratorUtil.cc': 1,
+    # Rounded edges (tools/port_round_edges.py: PathIntegratorUtil.cc's second), render booleans
+    # (tools/port_booleans.py: EmbreeAccelerator.cc) and open sheets refracting alike from both sides
+    # (tools/port_open_mesh_refraction.py: ModoOpenSurface.h), written with the new reading from the start. (Rounded
+    # edges' read in EmbreeAccelerator.cc, an early return where it is 0, is the same rule in another form.)
+    'moonray/lib/rendering/pbr/integrator/PathIntegratorUtil.cc': 2,
+    'moonray/lib/rendering/rt/EmbreeAccelerator.cc': 1,
+    'moonray/lib/rendering/geom/prim/ModoOpenSurface.h': 1,
     # The kit's tilt-shift camera (tools/port_tilt_shift.py), written with the new reading from the start.
     'moonray/lib/rendering/pbr/camera/TiltShiftCamera.cc': 1,
     'moonray/lib/rendering/pbr/handlers/RayHandlers.cc': 1,

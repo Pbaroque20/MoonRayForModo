@@ -39,6 +39,7 @@ INCLUDES = '''#include <scene_rdl2/scene/rdl2/Geometry.h>
 #include <scene_rdl2/scene/rdl2/SceneContext.h>
 #include <scene_rdl2/scene/rdl2/UserData.h>
 #include "round_core.h"
+#include "round_blend.h"
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -73,8 +74,10 @@ DEFINITIONS = '''
 
 namespace {
 
-// The scene's rounding meshes' sharp edges, in render space: read before each frame, read while it renders.
+// The scene's rounding meshes' sharp edges, in render space: read before each frame, read while it renders. And
+// where two rounding meshes meet (rounding/round_blend.h): their fields, measured in render space.
 std::unique_ptr<rnde::Scene> sModoRoundEdges;
+std::unique_ptr<rnde::BlendSet> sModoRoundBlends;
 
 bool
 modoRoundEdgesOn()
@@ -97,8 +100,34 @@ void
 modoRoundEdgesUpdate(const scene_rdl2::rdl2::SceneContext *context, const scene_rdl2::rdl2::Layer *)
 {
     sModoRoundEdges.reset();
+    sModoRoundBlends.reset();
     if (modoRoundEdgesOn() && context) {
         sModoRoundEdges = modoRoundEdgesRead(context);
+    }
+    if (sModoRoundEdges && !sModoRoundEdges->blends.empty()) {
+        // Render to world (row vectors: world = (p, 1) * M), as three rows of (x, y, z, offset).
+        const scene_rdl2::math::Mat4d &w = *context->getRender2World();
+        const float toWorld[12] = {float(w.vx.x), float(w.vy.x), float(w.vz.x), float(w.vw.x),
+                                   float(w.vx.y), float(w.vy.y), float(w.vz.y), float(w.vw.y),
+                                   float(w.vx.z), float(w.vy.z), float(w.vz.z), float(w.vw.z)};
+        auto blends = std::make_unique<rnde::BlendSet>();
+        if (blends->load(sModoRoundEdges->blends, toWorld)) {
+            // Each mesh's own rounding (round_blend.h roundedDistance), in the edges' arrays.
+            const rnde::Scene &edges = *sModoRoundEdges;
+            for (size_t i = 0; i < blends->blends.size(); ++i) {
+                rnde::Blend &bl = blends->blends[i];
+                const auto a = edges.byName.find(blends->names[i].first), b = edges.byName.find(blends->names[i].second);
+                bl.roundA = a != edges.byName.end() ? &edges.grids[a->second] : nullptr;
+                bl.roundB = b != edges.byName.end() ? &edges.grids[b->second] : nullptr;
+                bl.edges = edges.edges.data();
+                bl.corners = edges.corners.data();
+                bl.cells = edges.cells.data();
+                bl.list = edges.list.data();
+            }
+            sModoRoundBlends = std::move(blends);
+        } else {
+            std::fprintf(stderr, "Rounded edges where meshes meet: %s\\n", blends->error.c_str());
+        }
     }
 }
 
@@ -112,28 +141,66 @@ modoRoundEdges(mcrt_common::ThreadLocalState *, const Scene *, shading::Intersec
     if (!geometry) {
         return;
     }
-    const auto found = sModoRoundEdges->byName.find(geometry->getName());
-    if (found == sModoRoundEdges->byName.end()) {
-        return;
-    }
+    const std::string &name = geometry->getName();
+    const auto found = sModoRoundEdges->byName.find(name);
     const scene_rdl2::math::Vec3f &O = ray.getOrigin();
     const scene_rdl2::math::Vec3f D = scene_rdl2::math::normalize(ray.getDirection());
     const float scale = scene_rdl2::math::length(ray.getDirection());
     const float o[3] = {O.x, O.y, O.z}, d[3] = {D.x, D.y, D.z};
     const rnde::Scene &edges = *sModoRoundEdges;
     float t, n[3];
-    if (rnde::virtualHit(edges.grids[found->second], edges.edges.data(), edges.corners.data(), edges.cells.data(), edges.list.data(),
-                         o, d, ray.getEnd() * scale, t, n) != rnde::VirtualHit) {
+    bool moved = found != sModoRoundEdges->byName.end() &&
+                 rnde::virtualHit(edges.grids[found->second], edges.edges.data(), edges.corners.data(), edges.cells.data(),
+                                  edges.list.data(), o, d, ray.getEnd() * scale, t, n) == rnde::VirtualHit;
+    // Else a hit EmbreeAccelerator::intersect left where a ray from a cut-away corner enters the fillet: on it already.
+    if (!moved && found != sModoRoundEdges->byName.end()) {
+        t = ray.getEnd() * scale;
+        const float p[3] = {o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]};
+        moved = rnde::filletNormal(edges.grids[found->second], edges.edges.data(), edges.corners.data(), edges.cells.data(),
+                                   edges.list.data(), p, n);
+    }
+    // Else the filled crease where it meets another rounding mesh, in front of the hit (rounding/round_blend.h).
+    if (!moved && sModoRoundBlends) {
+        for (size_t i = 0; i < sModoRoundBlends->blends.size() && !moved; ++i) {
+            if (sModoRoundBlends->names[i].first == name || sModoRoundBlends->names[i].second == name) {
+                moved = rnde::blendHit(sModoRoundBlends->blends[i], o, d, ray.getEnd() * scale, t, n);
+            }
+        }
+    }
+    if (!moved) {
         return;
     }
     // On the fillet: its point and normal; the normals toward the ray where it meets the fillet from behind, as
     // initIntersectionPhase1 turns a face's.
     const scene_rdl2::math::Vec3f N(n[0], n[1], n[2]);
     const bool entering = scene_rdl2::math::dot(N, D) < 0.0f;
+    // A smoothed face's shading normal at the hit (the triangle's, before they are the fillet's): its smoothing carried
+    // across the fillet, so it meets each face's shading normal at its tangent line (rnde::smoothedFillet).
+    scene_rdl2::math::Vec3f shading = entering ? N : -N;
+    if (found != sModoRoundEdges->byName.end()) {
+        const scene_rdl2::math::Vec3f at = O + D * t;
+        const float q[3] = {at.x, at.y, at.z};
+        float nf[3];
+        int edge = -1;
+        if (rnde::filletNormal(edges.grids[found->second], edges.edges.data(), edges.corners.data(), edges.cells.data(),
+                               edges.list.data(), q, nf, &edge) && edge >= 0) {
+            const scene_rdl2::math::Vec3f ng0 = isect.getNg();
+            scene_rdl2::math::Vec3f ns0 = isect.getN();
+            if (scene_rdl2::math::dot(ns0, ng0) < 0.0f) ns0 = -ns0;
+            const float side = entering ? 1.0f : -1.0f;
+            float dev[3] = {ns0.x - ng0.x, ns0.y - ng0.y, ns0.z - ng0.z};
+            const float s3[3] = {side * n[0], side * n[1], side * n[2]};
+            if (ng0.x * s3[0] + ng0.y * s3[1] + ng0.z * s3[2] < 0.0f) dev[0] = -dev[0], dev[1] = -dev[1], dev[2] = -dev[2];
+            const float g3[3] = {ng0.x, ng0.y, ng0.z};
+            float out[3];
+            rnde::smoothedFillet(edges.edges[size_t(edge)], n, side, g3, dev, out);
+            shading = scene_rdl2::math::Vec3f(out[0], out[1], out[2]);
+        }
+    }
     isect.setP(O + D * t);
     isect.setIsEntering(entering);
     isect.setNg(entering ? N : -N);
-    isect.setN(entering ? N : -N);
+    isect.setN(shading);
 }
 
 '''
@@ -197,8 +264,12 @@ int modoRoundGrid(const scene_rdl2::rdl2::Geometry* geometry)
     return found == sModoRoundEdges->byName.end() ? -1 : int(found->second);
 }
 
+// Set while intersect traces again keeping the cut-away corners (a ray from under a rounded rim, in intersect).
+thread_local bool sModoRoundHard = false;
+
 void modoRoundFilter(const RTCFilterFunctionNArguments* args)
 {
+    if (sModoRoundHard) return;
     auto found = sModoRoundGrids.find(args->geometryUserPtr);
     if (found == sModoRoundGrids.end() || !sModoRoundEdges) return;
     const rnde::Scene& edges = *sModoRoundEdges;
@@ -318,6 +389,32 @@ def patch_occluded():
     print('patched', path.name, OCCLUDED_MARK)
 
 
+
+# A ray from a corner a convex fillet cuts away (the floor under a rounded rim) that enters the rounded mesh before what
+# it met: traced again keeping the cut-away corners, left at the fillet for modoRoundEdges (EmbreeAccelerator::intersect).
+BOUNCE_MARK = 'modoRoundPocketBounce'
+INTERSECT_OLD = '    rtcIntersect1(mRootScene, (RTCRayHit*)&ray, &args);\n\n    if (ray.geomID != RTC_INVALID_GEOMETRY_ID &&\n        ray.instID == RTC_INVALID_GEOMETRY_ID) {'
+INTERSECT_NEW = "    // Modo: a ray from a corner a rounded edge's fillet cuts away (the floor under a rounded rim) that enters the rounded\n    // mesh before what it met is on the fillet there (tools/port_round_edges.py, modoRoundPocketBounce): traced again\n    // keeping the cut-away corners, its hit is the mesh's own face behind the fillet, left at the fillet's distance for\n    // modoRoundEdges to take its point and normal. From inside the hard mesh its faces say nothing, and it went on.\n    const bool modoRounds = sModoRoundEdges && !sModoRoundEdges->grids.empty();\n    std::optional<mcrt_common::Ray> modoBefore;\n    if (modoRounds) modoBefore.emplace(ray);\n\n    rtcIntersect1(mRootScene, (RTCRayHit*)&ray, &args);\n\n    if (modoRounds) {\n        const float length = scene_rdl2::math::length(ray.dir);\n        if (length > 0.0f) {\n            const float d[3] = {ray.dir.x / length, ray.dir.y / length, ray.dir.z / length};\n            const float o[3] = {ray.org.x + ray.dir.x * ray.tnear, ray.org.y + ray.dir.y * ray.tnear, ray.org.z + ray.dir.z * ray.tnear};\n            const float reach = (ray.tfar - ray.tnear) * length;\n            const float near0 = 1e-5f * (1.0f + std::fabs(o[0]) + std::fabs(o[1]) + std::fabs(o[2]));\n            const rnde::Scene& edges = *sModoRoundEdges;\n            float best = -1.0f;\n            for (const rnde::Grid& grid : edges.grids) {\n                const float tp = rnde::pocketHit(grid, edges.edges.data(), edges.corners.data(), edges.cells.data(), edges.list.data(),\n                                                 o, d, near0, reach);\n                if (tp > 0.0f && (best < 0.0f || tp < best)) best = tp;\n            }\n            if (best > 0.0f) {\n                mcrt_common::Ray again = *modoBefore;\n                mcrt_common::IntersectContext hardContext;\n                hardContext.mRayExtension = &again.ext;\n                RTCIntersectArguments hardArgs;\n                rtcInitIntersectArguments(&hardArgs);\n                hardArgs.context = &hardContext.mRtcContext;\n                sModoRoundHard = true;\n                rtcIntersect1(mRootScene, (RTCRayHit*)&again, &hardArgs);\n                sModoRoundHard = false;\n                const float at = ray.tnear + best / length;\n                if (again.geomID != RTC_INVALID_GEOMETRY_ID && again.tfar >= at) {\n                    again.tfar = at;\n                    ray = again;\n                }\n            }\n        }\n    }\n\n    if (ray.geomID != RTC_INVALID_GEOMETRY_ID &&\n        ray.instID == RTC_INVALID_GEOMETRY_ID) {"
+
+
+def patch_bounce():
+    path = RENDERING / 'rt/EmbreeAccelerator.cc'
+    raw = path.read_bytes().decode('utf-8')
+    crlf = '\r\n' in raw
+    text = raw.replace('\r\n', '\n')
+    if BOUNCE_MARK in text:
+        print('already applied', path.name, BOUNCE_MARK)
+        return
+    at = text.index('EmbreeAccelerator::intersect(mcrt_common::Ray& ray) const')
+    found = text.index(INTERSECT_OLD, at)
+    text = text[:found] + INTERSECT_NEW + text[found + len(INTERSECT_OLD):]
+    if '#include <optional>' not in text:
+        text = text.replace('#include "sdf_booleans.h"\n', '#include "sdf_booleans.h"\n#include <optional>\n', 1)
+    path.write_bytes((text.replace('\n', '\r\n') if crlf else text).encode('utf-8'))
+    print('patched', path.name, BOUNCE_MARK)
+
+
 if __name__ == '__main__':
     main()
     patch_occluded()
+    patch_bounce()

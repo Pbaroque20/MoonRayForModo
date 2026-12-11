@@ -338,16 +338,37 @@ struct GpuBackend {
             c = shade::placedPoint(x, c);
         }
     }
-    // Any-hit on or off: on only in a scene with render booleans, whose any-hit program (async_gpu.cu __anyhit__boolean)
-    // drops what a cutter takes away; the surfaces are built without it, so other scenes trace as before.
+    // Any-hit on or off: off in a scene with no render booleans and no rounded edges. In one with them, left to each
+    // surface (async_gpu.h buildTops): on for the rounding meshes and the cut ones, whose any-hit program
+    // (async_gpu.cu __anyhit__boolean) drops what a cutter or a fillet takes away, off for the rest.
     __device__ unsigned anyHitFlag() const {
-        return params.booleanRoles || params.rounds.grids ? OPTIX_RAY_FLAG_ENFORCE_ANYHIT : OPTIX_RAY_FLAG_DISABLE_ANYHIT;
+        return params.booleanRoles || params.rounds.grids ? OPTIX_RAY_FLAG_NONE : OPTIX_RAY_FLAG_DISABLE_ANYHIT;
     }
-    // The nearest surface a ray meets (that render booleans keep).
+    // The nearest surface a ray meets (that render booleans keep). Rounded edges: a ray from a corner a convex fillet cuts
+    // away (the floor under a rounded bottom edge) that enters the rounded mesh before what it met is on the fillet
+    // there, the mesh's own surface: traced again keeping the cut-away corners and seeing only back faces (from inside
+    // the hard mesh, its faces are back faces), which __anyhit__boolean reads as that trace (round_xpu2.h onPocket).
+    // The retrace is a second call of one function (traceSurfacesOnce, compiled once): written out twice, or as a loop
+    // around one trace, OptiX compiled the trace and all that follows it (curves, points, fillets, blends) again, which
+    // took minutes in each module that traces (2026-12-10).
     __device__ resume::Hit traceSurfaces(const surface::Ray& ray) {
+        resume::Hit out = traceSurfacesOnce(ray, false);
+        if (params.rounds.grids && params.rounds.gridCount) {
+            const float o[3] = {ray.origin.x, ray.origin.y, ray.origin.z}, d[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
+            const float tp = roundedge::pocketDistance(params.rounds, o, d, out.geom != ~0u ? out.t : ray.farT);
+            if (tp > 0.0f) {
+                resume::Hit under = traceSurfacesOnce(ray, true);
+                if (under.geom != ~0u && under.t >= tp && roundedge::onPocket(params.rounds, ray, under, tp)) return under;
+            }
+        }
+        return out;
+    }
+    __device__ __noinline__ resume::Hit traceSurfacesOnce(const surface::Ray& ray, bool hard) {
         unsigned instance = ~0u, primitive = 0;
         optixTrace(params.traversable, f3(ray.origin), f3(ray.direction), ray.nearT, ray.farT, time, ray.mask & 0xffu,
-                   anyHitFlag() | OPTIX_RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0, 1, 0, instance, primitive);
+                   hard ? OPTIX_RAY_FLAG_ENFORCE_ANYHIT | OPTIX_RAY_FLAG_CULL_FRONT_FACING_TRIANGLES
+                        : anyHitFlag() | OPTIX_RAY_FLAG_CULL_BACK_FACING_TRIANGLES,
+                   0, 1, 0, instance, primitive);
         resume::Hit h;
         if (instance == ~0u || instance >= params.config->meshes) return h;
         h.geom = instance;
@@ -609,7 +630,7 @@ struct GpuBackend {
                                        DeviceTextures{params.textures, params.textureCount, threadRegisters() + 2 * params.mapRegisters,
                                                       params.mapRegisters, nullptr},
                                        params.config->worldToRender};
-        return volume::Grids{params.volumeGrids, params.volumeGridCount, &volumeMaps_, time, params.rainbows, params.rainbowCount};
+        return volume::Grids{params.volumeGrids, params.volumeGridCount, &volumeMaps_, time, params.rainbows, params.rainbowCount, params.rainOverlays, params.rainOverlayCount};
     }
     __device__ volume::Regions emissiveRegions() const { return volume::Regions{params.emissiveRegions, params.emissiveRegionCount, params.emissionPool}; }
     __device__ const float* walkSequences() const { return params.walkSequences; }

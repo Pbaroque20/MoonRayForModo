@@ -936,3 +936,38 @@ below 0. With `MOONRAY_MODO_SRGB_CURVE=0` they raise it to 2.2 as before. XPU2 d
 
 `tests/test_srgb_curve.py` for the port and XPU2's matching code; the processing soak's EasyGrad cells against Modo's
 own render (round 49).
+
+## `moonray.patch`: open meshes refract alike from both sides (`MOONRAY_MODO_OPEN_MESH_REFRACTION`)
+
+Applied by `tools/port_open_mesh_refraction.py`, behind a switch of its own (the plugin's preference, on by default).
+
+### What MoonRay does
+
+`initIntersectionPhase1` (`geom/IntersectionInit.cc`) takes a ray that meets a surface's geometric normal head on as entering
+the solid the surface closes, and one that meets its back as leaving it; a refractive material then takes its index of
+refraction the other way round (`Ior.h`: from glass to air). Right for a closed mesh. An open mesh (a single plane, an
+insect's wing, a leaf) closes nothing: seen from behind it bent and reflected light otherwise than from its front, and past
+about 40 degrees reflected everything (total internal reflection), dark. Two planes, one flipped, refracted differently, and a
+mosquito's wing was dark from one side (the user, 2026-12-11).
+
+### The fix
+
+As a mesh's intersection structure is made (`rt/EmbreeAccelerator.cc createPolyMeshInBVH`), it is looked at once: an edge
+one face alone borders, its vertices told apart by place (the first motion step's), so a vertex split at a UV seam or a hard
+edge opens nothing, makes it open, if it is a sheet: what it encloses about its vertices' middle is under 0.04 x its
+area^1.5 (a flat sheet 0, a strip curved 30 degrees 0.02; a glass ball open at its poles 0.094 and a room missing a wall
+0.07 stay solids, as an early version that took any open edge turned such a ball's back into an entry and drew it wrong)
+(`geom/prim/ModoOpenSurface.h`, a flag on `Primitive`). Each hit on it carries a new
+intersection flag, `ModoOpenSurface` (bit 12, in `Intersection.h` and `Intersection.isph`), and the index of refraction
+(`ShaderIor` in `Ior.h`, `ShaderIor_init` in `Ior.isph`) takes such a surface as thin geometry, from either side: MoonRay's
+own comment there calls thin geometry "non-manifold, not water-tight". Whether the hit is entering is left as MoonRay has
+it, so a Two Sided map, fuzz, an outer specular coat, render booleans and subsurface still tell the back from the front.
+Closed meshes are as MoonRay has them. XPU2 (`cpu::openSurface`, `State::openSurface` read in `shaderIor`) and MoonLightIPR
+(`openSurfaceOf`; `kernel.cu` takes no hit on an open mesh's back as light leaving glass) do the same.
+
+Two glass panels of one quad each, the right one's face flipped, before red stripes (`tools/probe_gui_engine_picture.py`,
+`PROBE_SCENE=flipped_planes`): off, the stripes seen through the flipped panel bend otherwise than through the other; on,
+the two panels look the same in MoonRay and XPU2, and the unflipped panel is as before (MoonRay on against off: mean
+difference 0.000003). A first version (never released) made such hits entering outright, which also turned a Two Sided
+map's back colour into its front one and changed render booleans; `tools/port_open_mesh_refraction.py` takes it back out.
+Off, MoonRay is as its source has it.

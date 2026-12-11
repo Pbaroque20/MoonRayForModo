@@ -204,6 +204,10 @@ struct CpuScene {
     aov::Tables aovTables;               // the render outputs' AOV schema (aov_plan.h), none when they have none
     // Shared instances' data (cpu::Mesh::instance): one Embree scene of each, which its instances' geometries instance.
     std::map<const cpu::MeshData*, RTCScene> shared;
+    // Held, so an address names no other mesh while its scene is kept: without it an animation's frame could make a mesh
+    // at the address of one freed since, and take its scene, the old triangles; a hit on one past the new mesh's read
+    // beyond it (the user, 2026-12-10: XPU2 "ended unexpectedly (0xC0000005)" on frame 24 of an animation).
+    std::vector<std::shared_ptr<const cpu::MeshData>> sharedData;
     // Two levels (cpuTwoLevels): each triangle mesh's own scene, by its data and sidedness (the back faces' filter is
     // its geometry's), made once and kept across moves.
     std::map<std::pair<const cpu::MeshData*, bool>, RTCScene> own;
@@ -245,6 +249,7 @@ struct CpuScene {
     }
     void add(unsigned i) {
         const auto& m = *plan->meshes[i].data;
+        cpu::openSurface(m);  // worked out here, with the scene, so a hit only reads it
         if (ownScene(i)) {
             RTCScene& inner = own[{&m, plan->meshes[i].singleSided}];
             if (!inner) {
@@ -290,6 +295,7 @@ struct CpuScene {
             // instance's transform (rows vx, vy, vz, p: Embree's 3x4 column-major), masked by its visibility.
             RTCScene& inner = shared[&m];
             if (!inner) {
+                sharedData.push_back(plan->meshes[i].data);
                 inner = rtcNewScene(device->handle);
                 cpu::need(inner, "Embree scene failure");
                 rtcSetSceneFlags(inner, cpuSceneFlags(*plan));
@@ -460,6 +466,7 @@ struct CpuScene {
         previous.scene = previous.volumes = nullptr;
         shared = std::move(previous.shared);
         previous.shared.clear();
+        sharedData = std::move(previous.sharedData);
         own = std::move(previous.own);
         previous.own.clear();
         volumeOwn = std::move(previous.volumeOwn);
@@ -540,6 +547,18 @@ struct CpuScene {
                 k = volumeOwn.erase(k);
             }
         ownData.erase(std::remove_if(ownData.begin(), ownData.end(), [&](const auto& d) { return !held.count(d.get()); }), ownData.end());
+        // Shared instances' scenes no mesh of the plan instances any more, and their data, let go.
+        std::set<const cpu::MeshData*> sharedUsed;
+        for (const auto& e : plan->meshes)
+            if (e.instance) sharedUsed.insert(e.data.get());
+        for (auto k = shared.begin(); k != shared.end();)
+            if (sharedUsed.count(k->first)) {
+                ++k;
+            } else {
+                rtcReleaseScene(k->second);
+                k = shared.erase(k);
+            }
+        sharedData.erase(std::remove_if(sharedData.begin(), sharedData.end(), [&](const auto& d) { return !shared.count(d.get()); }), sharedData.end());
     }
     // The meshes whose geometries differ between two plans' Embree scenes, where nothing else does (the scenes' flags,
     // their count) and none of them bounds a volume (the volumes' scene is made whole): false otherwise.
@@ -668,7 +687,22 @@ struct CpuBackend {
         a.normals1 = m.normals1.empty() ? nullptr : m.normals1.data();
         a.time = time;
     }
+    // Rounded edges: a ray from a corner a convex fillet cuts away (the floor under a rounded bottom edge) that enters the
+    // rounded mesh before what it met is on the fillet there, the mesh's own surface (traced again with the cut-away
+    // corners kept): from inside the hard mesh its faces say nothing, and it went on to the sky (round_xpu2.h onPocket).
     resume::Hit trace(const surface::Ray& ray) const {
+        resume::Hit out = traceOnce(ray, false);
+        if (s.plan->rounds && !s.plan->rounds->grids.empty()) {
+            const float o[3] = {ray.origin.x, ray.origin.y, ray.origin.z}, d[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
+            const float tp = roundedge::pocketDistance(roundTables(), o, d, out.geom != ~0u ? out.t : ray.farT);
+            if (tp > 0.0f) {
+                resume::Hit under = traceOnce(ray, true);
+                if (under.geom != ~0u && under.t >= tp && roundedge::onPocket(roundTables(), ray, under, tp)) return under;
+            }
+        }
+        return out;
+    }
+    resume::Hit traceOnce(const surface::Ray& ray, bool hard) const {
         RTCRayHit h{};
         h.ray.org_x = ray.origin.x;
         h.ray.org_y = ray.origin.y;
@@ -689,6 +723,7 @@ struct CpuBackend {
             // a fillet cuts away (round_xpu2.h).
             rtcInitRayQueryContext(&cut.base);
             cut.backend = this;
+            cut.hard = hard;
             args.context = &cut.base;
             args.filter = booleanFilter;
             args.flags = RTC_RAY_QUERY_FLAG_INVOKE_ARGUMENT_FILTER;
@@ -698,7 +733,10 @@ struct CpuBackend {
         if (h.hit.geomID == RTC_INVALID_GEOMETRY_ID) return out;
         out.geom = h.hit.instID[0] != RTC_INVALID_GEOMETRY_ID ? h.hit.instID[0] : h.hit.geomID;
         out.prim = h.hit.primID;
+        // A hit the plan has no mesh or triangle for (a structure out of step with its plan) missed, not read past its end.
+        if (out.geom >= s.plan->meshes.size() || !s.plan->meshes[out.geom].data) return resume::Hit{};
         const auto& mesh = *s.plan->meshes[out.geom].data;
+        if (!mesh.points && !mesh.curveBasis && out.prim >= mesh.triangles.size()) return resume::Hit{};
         if (mesh.points) {
             // The sphere again, from the ray (Points::postIntersect's P on it, Ng from the centre); new rays leave
             // just off it.
@@ -740,7 +778,7 @@ struct CpuBackend {
         const auto& plan = *s.plan;
         return roundedge::Tables{plan.rounds->grids.data(), plan.roundMeshGrid.data(), plan.rounds->edges.data(), plan.rounds->corners.data(),
                                  plan.rounds->cells.data(), plan.rounds->list.data(), unsigned(plan.roundMeshGrid.size()),
-                                 unsigned(plan.rounds->grids.size())};
+                                 unsigned(plan.rounds->grids.size()), plan.roundBlends.data(), unsigned(plan.roundBlends.size())};
     }
     unsigned material(const resume::Hit& h, const surface::Ray& ray, surface::Lambert& out) const {
         RTCRayHit hit{};
@@ -810,6 +848,7 @@ struct CpuBackend {
         attributes.uvs = data.uvs.empty() ? nullptr : data.uvs.data();
         attributes.normalRate = data.normalRate;
         attributes.uvRate = data.uvRate;
+        attributes.openSurface = cpu::openSurface(data);
         attributes.dpds = data.dpds.empty() ? nullptr : data.dpds.data();
         attributes.dpdt = data.dpdt.empty() ? nullptr : data.dpdt.data();
         motion(data, attributes);
@@ -853,6 +892,7 @@ struct CpuBackend {
             attributes.uvs = data.uvs.empty() ? nullptr : data.uvs.data();
             attributes.normalRate = data.normalRate;
             attributes.uvRate = data.uvRate;
+            attributes.openSurface = cpu::openSurface(data);
             attributes.dpds = data.dpds.empty() ? nullptr : data.dpds.data();
             attributes.dpdt = data.dpdt.empty() ? nullptr : data.dpdt.data();
             for (int k = 0; k < 12; ++k) attributes.worldToObject[k] = data.worldToObject[k];
@@ -908,6 +948,7 @@ struct CpuBackend {
         attributes.uvs = data.uvs.empty() ? nullptr : data.uvs.data();
         attributes.normalRate = data.normalRate;
         attributes.uvRate = data.uvRate;
+        attributes.openSurface = cpu::openSurface(data);
         attributes.dpds = data.dpds.empty() ? nullptr : data.dpds.data();
         attributes.dpdt = data.dpdt.empty() ? nullptr : data.dpdt.data();
         for (int k = 0; k < 12; ++k) attributes.worldToObject[k] = data.worldToObject[k];
@@ -1085,6 +1126,7 @@ struct CpuBackend {
     struct LinkContext {
         RTCRayQueryContext base;
         const CpuBackend* backend;
+        bool hard = false;  // rounded edges' cut-away corners kept (trace's retrace from under a rim)
     };
     static void linkFilter(const RTCFilterFunctionNArguments* args) {
         if (args->valid[0] == 0) return;
@@ -1117,8 +1159,8 @@ struct CpuBackend {
             args->valid[0] = 0;
             return;
         }
-        // Rounded edges: a hit in the corner a convex fillet cuts away is not there (round_xpu2.h).
-        if (ctx->backend->s.plan->rounds) {
+        // Rounded edges: a hit in the corner a convex fillet cuts away is not there (round_xpu2.h); kept for a hard trace.
+        if (ctx->backend->s.plan->rounds && !ctx->hard) {
             const float o[3] = {RTCRayN_org_x(args->ray, args->N, 0), RTCRayN_org_y(args->ray, args->N, 0), RTCRayN_org_z(args->ray, args->N, 0)};
             const float d[3] = {RTCRayN_dir_x(args->ray, args->N, 0), RTCRayN_dir_y(args->ray, args->N, 0), RTCRayN_dir_z(args->ray, args->N, 0)};
             float tv, n[3];
@@ -1177,7 +1219,8 @@ struct CpuBackend {
     const volume::Shader* volumes() const { return s.plan->volumes.data(); }
     volume::Grids volumeGrids() const {
         return volume::Grids{s.plan->volumeGridViews.data(), U32(s.plan->volumeGridViews.size()), s.plan->volumeMaps.run ? &s.plan->volumeMaps : nullptr,
-                             time, s.plan->rainbowViews.empty() ? nullptr : s.plan->rainbowViews.data(), U32(s.plan->rainbowViews.size())};
+                             time, s.plan->rainbowViews.empty() ? nullptr : s.plan->rainbowViews.data(), U32(s.plan->rainbowViews.size()),
+                             s.plan->rainOverlays.empty() ? nullptr : s.plan->rainOverlays.data(), U32(s.plan->rainOverlays.size())};
     }
     volume::Regions emissiveRegions() const {
         return volume::Regions{s.plan->emissiveRegions.data(), U32(s.plan->emissiveRegions.size()), s.plan->emissionPool.data()};

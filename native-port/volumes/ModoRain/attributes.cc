@@ -11,6 +11,14 @@ RDL2_DSO_ATTR_DECLARE
     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrDropSpread;
     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::String> attrRainbowTable;
     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrFallbackAnisotropy;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Int>    attrRainbowBands;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Bool>   attrInfiniteDepth;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Bool>   attrHideDrops;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrFeather;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::FloatVector> attrCurtainToLocal;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Vec3f>  attrCurtainHalf;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Vec3f>  attrSunDirection;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Rgb>    attrSunIrradiance;
 
 RDL2_DSO_ATTR_DEFINE(scene_rdl2::rdl2::VolumeShader)
 
@@ -43,6 +51,47 @@ RDL2_DSO_ATTR_DEFINE(scene_rdl2::rdl2::VolumeShader)
         "How forward the rain scatters where it shows no rainbow (MOONRAY_MODO_RAINBOW=0 or no table): MoonRay's "
         "own Henyey-Greenstein phase.");
 
+    attrRainbowBands = sceneClass.declareAttribute<scene_rdl2::rdl2::Int>("rainbow_bands", 0, scene_rdl2::rdl2::FLAGS_ENUMERABLE);
+    sceneClass.setEnumValue(attrRainbowBands, 0, "both");
+    sceneClass.setEnumValue(attrRainbowBands, 1, "lower only");
+    sceneClass.setEnumValue(attrRainbowBands, 2, "higher only");
+    sceneClass.setMetadata(attrRainbowBands, "label", "rainbow bands");
+    sceneClass.setMetadata(attrRainbowBands, "comment",
+        "Which bows the rain shows: both; the lower (the primary, inner and brighter, with the brighter sky inside it) only; "
+        "or the higher (the secondary, outer, its colours reversed) only. The other's light is taken out of the rain "
+        "(rainbow/rainbow_phase.h Mixer::bands).");
+
+    attrInfiniteDepth = sceneClass.declareAttribute<scene_rdl2::rdl2::Bool>("infinite_depth", false);
+    sceneClass.setMetadata(attrInfiniteDepth, "label", "infinite depth");
+    sceneClass.setMetadata(attrInfiniteDepth, "comment",
+        "The curtain has no back: its rainbow shows as an endless curtain's would, whatever its depth, like part of the "
+        "environment. The rain then neither dims nor hazes what is behind it (rainbow/rain_overlay.h).");
+    attrHideDrops = sceneClass.declareAttribute<scene_rdl2::rdl2::Bool>("hide_drops", false);
+    sceneClass.setMetadata(attrHideDrops, "label", "hide drops");
+    sceneClass.setMetadata(attrHideDrops, "comment",
+        "The raindrops unseen: only the bows' colours show, with no haze, no white light inside the bow, and nothing "
+        "behind dimmed.");
+    attrFeather = sceneClass.declareAttribute<scene_rdl2::rdl2::Float>("feather", 0.0f);
+    sceneClass.setMetadata(attrFeather, "comment",
+        "How softly the rain fades out toward the curtain's sides, top and bottom: the fade's share of the curtain's half "
+        "width and half height (0: hard edges, 1: from the middle).");
+    attrCurtainToLocal = sceneClass.declareAttribute<scene_rdl2::rdl2::FloatVector>("curtain_to_local", {});
+    sceneClass.setMetadata(attrCurtainToLocal, "comment",
+        "Set by the plugin: render space to the curtain's own, 12 numbers (3x4 rows), for the feathering and the overlay.");
+    attrCurtainHalf = sceneClass.declareAttribute<scene_rdl2::rdl2::Vec3f>("curtain_half", scene_rdl2::rdl2::Vec3f(1.0f, 1.0f, 1.0f));
+    sceneClass.setMetadata(attrCurtainHalf, "comment", "Set by the plugin: the curtain box's half sizes in its own space.");
+    attrSunDirection = sceneClass.declareAttribute<scene_rdl2::rdl2::Vec3f>("sun_direction", scene_rdl2::rdl2::Vec3f(0.0f, 1.0f, 0.0f));
+    sceneClass.setMetadata(attrSunDirection, "comment", "Set by the plugin: toward the rain's sun (render space), for the overlay.");
+    attrSunIrradiance = sceneClass.declareAttribute<scene_rdl2::rdl2::Rgb>("sun_irradiance", scene_rdl2::rdl2::Rgb(0.0f));
+    sceneClass.setMetadata(attrSunIrradiance, "comment", "Set by the plugin: the rain's sun's irradiance, for the overlay.");
+
+    sceneClass.setGroup("Rain", attrInfiniteDepth);
+    sceneClass.setGroup("Rain", attrHideDrops);
+    sceneClass.setGroup("Rain", attrFeather);
+    sceneClass.setGroup("Curtain", attrCurtainToLocal);
+    sceneClass.setGroup("Curtain", attrCurtainHalf);
+    sceneClass.setGroup("Curtain", attrSunDirection);
+    sceneClass.setGroup("Curtain", attrSunIrradiance);
     sceneClass.setGroup("Rain", attrRainRate);
     sceneClass.setGroup("Rain", attrDensity);
     sceneClass.setGroup("Rain", attrExtinction);
@@ -50,5 +99,6 @@ RDL2_DSO_ATTR_DEFINE(scene_rdl2::rdl2::VolumeShader)
     sceneClass.setGroup("Rain", attrDropSpread);
     sceneClass.setGroup("Rain", attrRainbowTable);
     sceneClass.setGroup("Rain", attrFallbackAnisotropy);
+    sceneClass.setGroup("Rain", attrRainbowBands);
 
 RDL2_DSO_ATTR_END

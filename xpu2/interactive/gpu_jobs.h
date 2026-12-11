@@ -71,7 +71,7 @@ struct Config {path::Epoch epoch;surface::Camera camera;surface::V3 sky;U32 widt
     // cache holds. cacheToCamera (3x4 rows) and cacheRaster (o.x, o.y, o.z, ex.x, ex.y, ey.x, ey.y, the determinant) lift
     // a point onto the frame (bregman/bvd.h's Frame).
     const float* frameCache=nullptr;float cacheToCamera[12]={};float cacheRaster[8]={};float cacheContinue=1.0f,cacheDepthTolerance=0.02f;
-    // OpenQMC (built with XPU2_OPENQMC): vertices past the first, nonMirrorDepth in [1, qmcDepth), draw their light and
+    // OpenQMC (XPU2_MODO_OPENQMC, and Rhea's phase 2; native-port/modo_openqmc.h): vertices past the first, nonMirrorDepth in [1, qmcDepth), draw their light and
     // BSDF samples' directions from OpenQMC's Owen-scrambled Sobol sampler; 0, or a build without it: Philox as before.
     U32 qmcDepth=0;
     // Path guiding (guide_core.h): its table (cells none: off), the device's own (GpuLane::uploadConfig) or the plan's

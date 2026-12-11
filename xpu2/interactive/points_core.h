@@ -64,6 +64,7 @@ X2_HD inline bool state(const shade::MeshAttributes& m, U32 prim, V3 Ng, V3 P, V
     st.P = P;
     st.wo = -rayDir;
     st.entering = dot(st.Ng, rayDir) < 0.0f;
+    st.openSurface = false;
     if (!st.entering) st.Ng = -st.Ng;
     st.N = st.Ng;
     st.pa = st.pb = st.pc = st.pd = P;

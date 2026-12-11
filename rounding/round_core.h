@@ -23,8 +23,12 @@
 
 #if defined(__CUDACC__)
 #define RNDE_HD __host__ __device__
+// The walks (pocketHit, blendHit): compiled once, not copied into every trace that may call them (a GPU compiler
+// inlines device functions; XPU2's main module took 33 minutes with them inlined).
+#define RNDE_NOINLINE __noinline__
 #else
 #define RNDE_HD
+#define RNDE_NOINLINE
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -236,7 +240,7 @@ RNDE_HD inline bool inCornerZone(const Corner& k, const float p[3]) {
 // cone; each corner's sphere in its cone; each concave edge's cylinder, which stands in front of the faces. Where the hard
 // hit is in one of their zones (the corner a fillet cuts away), the ray meets the nearest piece past it, or none, and
 // passes; a concave piece met before the hard hit is met first.
-RNDE_HD inline int virtualHit(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
+RNDE_HD RNDE_NOINLINE inline int virtualHit(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
                               const float o[3], const float d[3], float tHard, float& tOut, float nOut[3]) {
     if (!g.edgeCount) return VirtualNone;
     const float p[3] = {o[0] + tHard * d[0], o[1] + tHard * d[1], o[2] + tHard * d[2]};
@@ -248,15 +252,28 @@ RNDE_HD inline int virtualHit(const Grid& g, const Edge* edges, const Corner* co
     }
     const unsigned index = g.firstCell + (unsigned(c[2]) * g.n[1] + unsigned(c[1])) * g.n[0] + unsigned(c[0]);
     const unsigned start = cells[index * 2], count = cells[index * 2 + 1];
+    // First the cheap part: whether the hit is in a fillet's zone, and whether a concave edge is near. Where neither, the
+    // answer is the hit as it is whatever the pieces' intersections (only a concave piece is met before the hard hit, and
+    // a convex one only matters in a zone): most hits on a rounding mesh, its faces away from their edges.
+    bool zone = false, concave = false;
+    for (unsigned i = 0; i < count && !(zone && concave); ++i) {
+        const unsigned entry = list[start + i];
+        if (entry & CornerBit) {
+            if (!zone && inCornerZone(corners[entry & ~CornerBit], p)) zone = true;
+            continue;
+        }
+        const Edge& e = edges[entry];
+        if (!(e.convex > 0.5f)) concave = true;
+        if (!zone && inEdgeZone(e, p)) zone = true;
+    }
+    if (!zone && !concave) return VirtualNone;
     const float slack = 1e-6f * (1.0f + fabsf(tHard));
-    bool zone = false;
     float closest = 3.402823466e+38f, front = -1.0f;  // the nearest piece past the hard hit; the nearest concave one before it
     float closestN[3] = {0, 0, 0}, frontN[3] = {0, 0, 0};
     for (unsigned i = 0; i < count; ++i) {
         const unsigned entry = list[start + i];
         if (entry & CornerBit) {
             const Corner& k = corners[entry & ~CornerBit];
-            if (inCornerZone(k, p)) zone = true;
             const float oc[3] = {o[0] - k.c[0], o[1] - k.c[1], o[2] - k.c[2]};
             const float A = dot3(d, d), B = 2.0f * dot3(oc, d), C = dot3(oc, oc) - k.radius * k.radius;
             const float disc = B * B - 4.0f * A * C;
@@ -273,7 +290,6 @@ RNDE_HD inline int virtualHit(const Grid& g, const Edge* edges, const Corner* co
             continue;
         }
         const Edge& e = edges[entry];
-        if (inEdgeZone(e, p)) zone = true;
         float ts[2], ns[6];
         const int hits = cylinderHits(e, o, d, ts, ns);
         for (int h = 0; h < hits; ++h) {
@@ -311,8 +327,9 @@ RNDE_HD inline int virtualHit(const Grid& g, const Edge* edges, const Corner* co
 
 // The rounded surface's outward normal at p, a point on it (virtualHit's hit): the piece p lies on, sphere or cylinder,
 // within a thousandth of the width. false where p is on none (a hit left on the hard mesh).
-RNDE_HD inline bool filletNormal(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
-                                 const float p[3], float nOut[3]) {
+RNDE_HD RNDE_NOINLINE inline bool filletNormal(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
+                                 const float p[3], float nOut[3], int* edgeOut = nullptr) {
+    if (edgeOut) *edgeOut = -1;  // the edge whose fillet p is on (-1: a corner's sphere, or none)
     if (!g.edgeCount) return false;
     int c[3];
     for (int k = 0; k < 3; ++k) {
@@ -333,6 +350,7 @@ RNDE_HD inline bool filletNormal(const Grid& g, const Edge* edges, const Corner*
             if (err < 1e-3f * k.width && err < best && l > 0.0f && inCone(k, q)) {
                 best = err;
                 for (int a = 0; a < 3; ++a) nOut[a] = q[a] / l;
+                if (edgeOut) *edgeOut = -1;
             }
             continue;
         }
@@ -354,8 +372,59 @@ RNDE_HD inline bool filletNormal(const Grid& g, const Edge* edges, const Corner*
         if (dot3(n, e.n1) < cosPhi - 1e-4f || dot3(n, e.n2) < cosPhi - 1e-4f) continue;
         best = err;
         for (int a = 0; a < 3; ++a) nOut[a] = n[a];
+        if (edgeOut) *edgeOut = int(entry);
     }
     return best < 3.402823466e+38f;
+}
+
+// A fillet's shading normal where its mesh is smoothed (the user, 2026-12-10: "the fillets don't match the normals of
+// its tangents"): a smoothed face's shading normal is not its flat one near an edge its smoothing angle takes in, while
+// the fillet met it with the flat one, a crease at each tangent line. The face's smoothing there, dev (its shading normal
+// less its geometric one at the hit, both on the side the ray is on, as faceNg), is added to the fillet's own normal:
+// all of it at the hit face's tangent, turning across the fillet into the other face's, taken as its mirror across the
+// edge's bisecting plane (a smoothed edge bends both faces' normals toward each other alike). n: the fillet's outward
+// normal (filletNormal), side: 1 or -1 for the side the ray is on. out: the shading normal on that side, unit.
+RNDE_HD inline void smoothedFillet(const Edge& e, const float n[3], float side, const float faceNg[3], const float dev[3], float out[3]) {
+    // An unsmoothed face (its shading normal its flat one): the fillet's own normal, as it was, to the last bit.
+    if (dev[0] == 0.0f && dev[1] == 0.0f && dev[2] == 0.0f) {
+        for (int a = 0; a < 3; ++a) out[a] = side * n[a];
+        return;
+    }
+    const bool firstIsHit = fabsf(dot3(faceNg, e.n1)) >= fabsf(dot3(faceNg, e.n2));
+    const float* nA = firstIsHit ? e.n1 : e.n2;
+    const float* nB = firstIsHit ? e.n2 : e.n1;
+    const float total = acosf(fminf(1.0f, fmaxf(-1.0f, dot3(nA, nB))));
+    // How far across the fillet from the hit face's tangent (0) to the other's (1), by its normal's turn.
+    const float w = total > 1e-4f ? fminf(1.0f, fmaxf(0.0f, acosf(fminf(1.0f, fmaxf(-1.0f, dot3(n, nA)))) / total)) : 0.0f;
+    float m[3] = {nA[0] - nB[0], nA[1] - nB[1], nA[2] - nB[2]};
+    const float ml = sqrtf(dot3(m, m));
+    float devB[3] = {dev[0], dev[1], dev[2]};
+    if (ml > 1e-6f) {
+        for (int a = 0; a < 3; ++a) m[a] /= ml;
+        const float k = 2.0f * dot3(dev, m);
+        for (int a = 0; a < 3; ++a) devB[a] = dev[a] - k * m[a];
+    }
+    for (int a = 0; a < 3; ++a) out[a] = side * n[a] + (1.0f - w) * dev[a] + w * devB[a];
+    const float l = sqrtf(dot3(out, out));
+    if (!(l > 0.0f)) {
+        for (int a = 0; a < 3; ++a) out[a] = side * n[a];
+        return;
+    }
+    for (int a = 0; a < 3; ++a) out[a] /= l;
+}
+
+// Whether p is in a cell of g that lists edges or corners: where it is not, it is in no cut-away corner (inPocket's own
+// first test). Inline, for the rays that ask before calling pocketHit (most are far from every rounding mesh).
+RNDE_HD inline bool nearRounding(const Grid& g, const unsigned* cells, const float p[3]) {
+    if (!g.edgeCount) return false;
+    int c[3];
+    for (int k = 0; k < 3; ++k) {
+        const float f = (p[k] - g.lo[k]) / g.cell;
+        if (!(f >= 0.0f) || f >= float(g.n[k])) return false;
+        c[k] = int(f);
+    }
+    const unsigned index = g.firstCell + (unsigned(c[2]) * g.n[1] + unsigned(c[1])) * g.n[0] + unsigned(c[0]);
+    return cells[index * 2 + 1] != 0u;
 }
 
 // Whether p lies in the corner a convex fillet cuts away (inside the hard mesh, outside the rounded one), near an edge
@@ -433,7 +502,7 @@ RNDE_HD inline bool solidNear(const Grid& g, const Edge* edges, const Corner* co
 // already inside them: a ray from the floor under a rounded bottom edge, which the camera now sees, meets the fillet
 // above it. What is solid decides, not which piece is met: the pieces split a corner between its sphere and its edges'
 // fillets along a cone, and a ray along that seam met neither. Walked over the first few widths, then narrowed down.
-RNDE_HD inline float pocketHit(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
+RNDE_HD RNDE_NOINLINE inline float pocketHit(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
                                const float o[3], const float d[3], float tMin, float tMax) {
     unsigned start, count;
     if (!inPocket(g, edges, corners, cells, list, o, start, count)) return -1.0f;
@@ -478,7 +547,14 @@ RNDE_HD inline bool pocketBlocks(const Grid& g, const Edge* edges, const Corner*
 
 #if !defined(__CUDACC__)
 // The kit's text read, and each mesh's grid built: edges, grids, the cell table and its edge lists, flat for a GPU.
+// Where two rounding meshes meet (round_blend.h): their names, the width, and their fields' files.
+struct BlendLine {
+    std::string first, second, fieldFirst, fieldSecond;
+    float width = 0.0f;
+};
+
 struct Scene {
+    std::vector<BlendLine> blends;
     std::vector<Edge> edges;
     std::vector<Corner> corners;
     std::vector<Grid> grids;
@@ -551,6 +627,13 @@ struct Scene {
                 k.width = v[16] * scale;
                 mineCorners.push_back(k);
                 --left;
+            } else if (word == "blend") {
+                finish();
+                BlendLine b;
+                if (!(in >> b.first >> b.second >> b.width >> b.fieldFirst >> b.fieldSecond) || !(b.width > 0.0f)) return fail("bad blend line");
+                for (std::string* path : {&b.fieldFirst, &b.fieldSecond})
+                    for (size_t at; (at = path->find("%20")) != std::string::npos;) path->replace(at, 3, " ");
+                blends.push_back(b);
             } else {
                 return fail("unknown line '" + word + "'");
             }

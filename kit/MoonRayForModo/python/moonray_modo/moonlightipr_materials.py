@@ -51,6 +51,8 @@ LAYER_MASKED, LAYER_MASK_SHIFT = 1 << 11, 12
 MATERIAL_THIN, MATERIAL_COAT_DIMS, MATERIAL_BECKMANN, MATERIAL_CONDUCTOR, MATERIAL_HAIR, MATERIAL_VOLUME = 1, 2, 16, 32, 64, 128
 # A fog's switch (form 'j'): rain's drops follow its record (Rainbows in rain).
 FOG_RAIN = 4
+# Its bows (the Rain Volume's Rainbow Bands): the higher (secondary) taken out, or the lower (primary).
+FOG_RAIN_LOWER_ONLY, FOG_RAIN_HIGHER_ONLY = 8, 16
 MATERIAL_NO_CAUSTICS = 1024
 MATERIAL_RANDOM_WALK = 2048
 # MoonRay's toon material: its diffuse light banded by a ramp, its highlight by another.
@@ -2739,12 +2741,24 @@ class Compiler:
             rain = fog.get('rain') if not fog.get('grid') else None
             record += struct.pack('<10fi12fi12fI', *numbers, self.grid(fog['grid']) if fog.get('grid') else -1, *rows,
                                   self.grid(fog['glow']) if fog.get('glow') and fog.get('grid') else -1, *glow,
-                                  (int(fog.get('switches', 0)) & 3) | (FOG_RAIN if rain else 0))
+                                  (int(fog.get('switches', 0)) & 3) | (FOG_RAIN if rain else 0)
+                                  | ({1: FOG_RAIN_LOWER_ONLY, 2: FOG_RAIN_HIGHER_ONLY}.get(int(rain.get('bands', 0)), 0) if rain else 0))
             if rain:
                 # Rain's drops (form 'j', Rainbows in rain): its rate, drop radius and spread, and the table they are
                 # mixed from (rainbow/rainbow_phase.h, in MoonLightIPR's renderer).
                 table = str(rain['table']).encode('utf-8')
                 record += struct.pack('<3fI', float(rain['rate']), float(rain['radius']), float(rain['spread']), len(table)) + table
+                # Its curtain (form 'l', rainbow/rain_overlay.h): 1 Infinite Depth, 2 Hide Drops (only where it is its own
+                # curtain), its fade, world to its own frame, half sizes, and its sun's direction and irradiance.
+                curtain = rain.get('curtain')
+                flags = ((1 if rain.get('infinite') else 0) | (2 if rain.get('hide') else 0)) if curtain else 0
+                curtain = curtain or {'curtain_to_local': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], 'curtain_half': [1, 1, 1],
+                                      'sun_direction': [0, 1, 0], 'sun_irradiance': [0, 0, 0]}
+                numbers = [float(rain.get('feather') or 0.0)] + [float(v) for key in ('curtain_to_local', 'curtain_half', 'sun_direction', 'sun_irradiance')
+                                                               for v in curtain[key]]
+                if not all(math.isfinite(v) for v in numbers):
+                    raise ValueError('Material %s has a rain curtain that cannot be read' % name)
+                record += struct.pack('<I22f', flags, *numbers)
         if shimmer:
             # The lobe it tints (0 the specular, 1 the coat), its strength, exponent, thickness and its strength at 0 and
             # 90 degrees, then its colours from index 0 to 1.

@@ -30,9 +30,9 @@
 #include "aov_state.h"
 #include "camera_core.h"
 #include "dielectric_core.h"
-#if defined(XPU2_OPENQMC)
-#include <oqmc/sobol.h>  // OpenQMC (Apache-2.0), vendored in moonlightipr/third_party/openqmc: the Bregman engine's phase 2
-#endif
+// OpenQMC (Apache-2.0) as plain integer arithmetic (native-port/modo_openqmc.h): XPU2's OpenQMC sampling (its preference,
+// XPU2_MODO_OPENQMC; off by default) and Rhea's phase 2, the same numbers on both lanes.
+#include "../../native-port/modo_openqmc.h"
 
 namespace xpu2::interactive::async {
 
@@ -331,19 +331,18 @@ X2_HD inline bool frameCacheAt(const mixed::Config& c, V3 P, V3 N, V3& C) {
     C = V3{v[0], v[1], v[2]};
     return true;
 }
-#if defined(XPU2_OPENQMC)
-// OpenQMC's Owen-scrambled Sobol sampler for a vertex past the first: a pixel's samples (index) stratified over one
-// domain a branch and bounce. The branch is a deterministic tree address (childBranch), so the same choice in every
-// sample of the pixel draws from the same domain, as MoonLightIPR's qmc.h keys its domains by the part of a bounce.
+// OpenQMC's Owen-scrambled Sobol sequence for a vertex past the first (the plan's qmcDepth: XPU2's OpenQMC sampling, and
+// Rhea's phase 2): a pixel's samples (index) stratified over one domain a branch and bounce. The branch is a
+// deterministic tree address (childBranch), so the same choice in every sample of the pixel draws from the same domain,
+// as MoonLightIPR's qmc.h keys its domains by the part of a bounce.
 X2_HD inline void qmcPair(const mixed::Config& c, U32 pixel, U64 index, U64 branch, U32 depth, float& a, float& b) {
-    const oqmc::SobolSampler s(int(pixel % c.width), int(pixel / c.width), int(c.seed), int(U32(index)), nullptr);
-    const U64 k = (branch ^ (U64(depth) << 48)) * 0x9e3779b97f4a7c15ull;
+    U64 k = (branch ^ (U64(depth) << 48) ^ (U64(pixel) << 20) ^ U64(c.seed)) * 0x9e3779b97f4a7c15ull;
+    k ^= k >> 29;
     float v[2];
-    s.newDomain(int(U32(k ^ (k >> 32)) & 0x7fffffffu)).drawSample<2>(v);
-    a = fminf(fmaxf(v[0], 0.0f), 0x1.fffffep-1f);
-    b = fminf(fmaxf(v[1], 0.0f), 0x1.fffffep-1f);
+    modoOqmcDraw(U32(k ^ (k >> 32)), U32(index), 2, v);
+    a = v[0];
+    b = v[1];
 }
-#endif
 }  // namespace paths
 
 
@@ -1323,6 +1322,27 @@ X2_CALL V3 volumeRadiance(const mixed::Config& c, const sample::Identity& root, 
     const U32 rayMask = paths::rayMask(pv.lobeType);
     const U32 n = volumeIntervals(backend, org, dir, tnear, x, regions, rayMask);
     if (backend.deferred()) return radiance;  // a volume the GPU does not render: the CPU lane renders the sample (its data is not here)
+    {
+        // Rain curtains drawn as overlays (Infinite Depth, Hide Drops: rainbow/rain_overlay.h; MoonRay's in
+        // computeRadianceVolume, tools/port_rainbow.py): the bow each adds to this ray before tfar, through the path. The
+        // curtains are in world space: the ray taken back there (worldToRender is rigid, its inverse the transpose).
+        const volume::Grids og = backend.volumeGrids();
+        if (og.rainOverlayCount && og.rainbows) {
+            const float* m = c.worldToRender;
+            const float rel[3] = {org.x - m[3], org.y - m[7], org.z - m[11]};
+            float wo[3], wd[3];
+            for (int i = 0; i < 3; ++i) {
+                wo[i] = m[i] * rel[0] + m[4 + i] * rel[1] + m[8 + i] * rel[2];
+                wd[i] = m[i] * dir.x + m[4 + i] * dir.y + m[8 + i] * dir.z;
+            }
+            float bow[3] = {0.0f, 0.0f, 0.0f};
+            bool any = false;
+            const volume::RainOverlay* overlays = static_cast<const volume::RainOverlay*>(og.rainOverlays);
+            for (U32 k = 0; k < og.rainOverlayCount; ++k)
+                if (overlays[k].view < og.rainbowCount) any = rainbow::overlay(overlays[k].curtain, og.rainbows[overlays[k].view], wo, wd, tfar, bow) || any;
+            if (any) radiance = volume::plus(radiance, volume::times(pv.T, V3{bow[0], bow[1], bow[2]}));
+        }
+    }
     if (n == 0 && regions == 0) return radiance;
     const volume::Shader* shaders = backend.volumes();
     const U64 volumeBranch = childBranch(pv.branch, 0xfffc, pv.volumeDepth);
@@ -2974,10 +2994,8 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                     r[0] = sample::draw(strat, sample::CameraDimensions + 2, c.sampling);
                     r[1] = sample::draw(strat, sample::CameraDimensions + 3, c.sampling);
                 }
-#if defined(XPU2_OPENQMC)
-                // Past the first hit, in the Bregman engine's phase 2: OpenQMC's stratified pair for this light here.
+                // Past the first hit, with OpenQMC sampling (and in Rhea's phase 2): OpenQMC's stratified pair for this light.
                 else if (pv.nonMirrorDepth < c.qmcDepth) qmcPair(c, pixel, U64(index) * nl + s, lightAddress, pv.depth, r[0], r[1]);
-#endif
                 V3 wi;
                 lights::Hit lh;
                 if (!lights::sample(L, st.P, cullN, r, wi, lh, footprint)) {
@@ -3233,10 +3251,8 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                     r1 = sample::draw(strat, sample::CameraDimensions, c.sampling);
                     r2 = sample::draw(strat, sample::CameraDimensions + 1, c.sampling);
                 }
-#if defined(XPU2_OPENQMC)
-                // Past the first hit, in the Bregman engine's phase 2: OpenQMC's stratified pair for this lobe here.
+                // Past the first hit, with OpenQMC sampling (and in Rhea's phase 2): OpenQMC's stratified pair for this lobe.
                 else if (!mirror && pv.nonMirrorDepth < c.qmcDepth) qmcPair(c, pixel, U64(index) * nk + i, lobeBranch, pv.depth, r1, r2);
-#endif
                 V3 wi;
                 float pdf;
                 Color f;

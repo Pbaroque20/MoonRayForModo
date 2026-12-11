@@ -47,6 +47,9 @@ struct Grids {
     // The rain volumes' tables (Shader::rainbow, rainbow/rainbow_phase.h's View), on the lane's own memory.
     const rainbow::View* rainbows = nullptr;
     U32 rainbowCount = 0;
+    // The rain curtains drawn as overlays (volume_core.h RainOverlay), on the lane's own memory.
+    const void* rainOverlays = nullptr;
+    U32 rainOverlayCount = 0;
 };
 
 // OpenVDB's Transform::worldToIndex for a linear map: the point times the inverse matrix, in doubles.

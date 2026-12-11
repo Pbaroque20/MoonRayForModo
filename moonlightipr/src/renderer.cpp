@@ -26,6 +26,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -35,9 +36,10 @@
 #include <vector>
 
 // Rainbows in rain: a rain fog's drops' optics (rainbow/mie_tables.cpp), mixed for its rain.
-#include "../../rainbow/rainbow_phase.h"
+#include "../../rainbow/rain_overlay.h"
 #include "../../booleans/sdf_booleans.h"
 #include "../../rounding/round_core.h"
+#include "../../rounding/round_blend.h"
 
 namespace moonlightipr {
 
@@ -110,6 +112,7 @@ struct Mesh {
     bool curves = false;    // round curve segments: positions, widths and each segment's first point
     bool linear = false;    // those segments are straight, not cubic B-splines
     bool ribbon = false;    // and they are lit as flat ribbons facing the ray
+    bool openSurface = false;  // an edge one triangle alone borders (openSurfaceOf; DeviceMesh::openSurface)
     OptixTraversableHandle handle = 0;
     uint32_t triangleCount = 0;
     uint32_t uvSetCount = 0;
@@ -346,8 +349,11 @@ struct Renderer::Impl {
     // The rain fogs' tables (Rainbows in rain): each one's arrays, and their views as the card reads them.
     std::vector<std::unique_ptr<Buffer>> rainbowArrays;
     Buffer rainbowTable;
+    Buffer rainOverlayTable;  // the rain curtains drawn as overlays (rainbow::Overlay)
     Buffer cutterTable, cutterListTable, booleanRoleTable;  // render booleans (setBooleans), and their grids' values
     Buffer roundGridTable, roundInstanceTable, roundEdgeTable, roundCellTable, roundListTable, roundCornerTable;  // rounded edges
+    Buffer roundBlendTable;                              // where rounding meshes meet (rnde::Blend)
+    std::vector<std::unique_ptr<Buffer>> roundBlendFields;  // their fields' values
     std::string rounds;
     std::vector<std::unique_ptr<Buffer>> booleanGrids;
     std::string booleans;
@@ -749,6 +755,7 @@ struct Renderer::Impl {
                 entry.motion = mesh->close.empty() || mesh->curves ? 0 : mesh->motion.ptr;
                 entry.triangleCount = mesh->triangleCount;
                 entry.curves = mesh->curves ? (mesh->linear ? 2 : 1) | (mesh->ribbon ? 4 : 0) : 0;
+                entry.openSurface = mesh->openSurface ? 1u : 0u;
                 // A slot may only name a set this mesh has; the kernel does not check.
                 for (unsigned slot = 0; slot < UV_SLOTS; ++slot)
                     entry.uvSet[slot] = mesh->uvSlots[slot] >= 0 && uint32_t(mesh->uvSlots[slot]) < mesh->uvSetCount ? mesh->uvSlots[slot] : -1;
@@ -1328,6 +1335,66 @@ Renderer::Renderer(const std::string& ptxPath) : impl(new Impl) {
 
 Renderer::~Renderer() = default;
 
+// Whether a mesh is open: an edge that one triangle alone borders, its vertices told apart by place (a vertex split at a
+// UV seam or a hard edge opens nothing). With MOONRAY_MODO_OPEN_MESH_REFRACTION on (unset is on), as MoonRay's Source
+// Override (tools/port_open_mesh_refraction.py) and XPU2 (cpu::openSurface) have it.
+static bool openSurfaceOf(const float* positions, size_t vertexCount, const uint32_t* indices, size_t triangleCount) {
+    static const bool on = [] {
+        const char* value = std::getenv("MOONRAY_MODO_OPEN_MESH_REFRACTION");
+        return !value || value[0] != '0';
+    }();
+    if (!on || !positions || !indices) return false;
+    struct Key {
+        uint32_t x, y, z;
+        bool operator==(const Key& o) const { return x == o.x && y == o.y && z == o.z; }
+    };
+    struct Hash {
+        size_t operator()(const Key& k) const {
+            return size_t(k.x) * 0x9E3779B97F4A7C15ull ^ size_t(k.y) * 0xC2B2AE3D27D4EB4Full ^ size_t(k.z) * 0x165667B19E3779F9ull;
+        }
+    };
+    std::unordered_map<Key, uint32_t, Hash> places;
+    places.reserve(vertexCount);
+    std::vector<uint32_t> canon(vertexCount);
+    for (size_t i = 0; i < vertexCount; ++i) {
+        Key k;
+        std::memcpy(&k, positions + 3 * i, sizeof(k));
+        canon[i] = places.emplace(k, uint32_t(places.size())).first->second;
+    }
+    std::unordered_map<uint64_t, uint32_t> edges;
+    edges.reserve(triangleCount * 2);
+    for (size_t t = 0; t < triangleCount; ++t) {
+        const uint32_t v[3] = {canon[indices[3 * t]], canon[indices[3 * t + 1]], canon[indices[3 * t + 2]]};
+        if (v[0] == v[1] || v[1] == v[2] || v[0] == v[2]) continue;  // degenerate: no edge of the surface
+        for (int e = 0; e < 3; ++e) {
+            const uint32_t a = v[e], b = v[(e + 1) % 3];
+            ++edges[(uint64_t(std::min(a, b)) << 32) | std::max(a, b)];
+        }
+    }
+    bool open = false;
+    for (const auto& e : edges)
+        if (e.second == 1) { open = true; break; }
+    if (!open) return false;
+    // A sheet, not a solid with a hole (a glass ball open at its poles, a room missing a wall): what it encloses about its
+    // vertices' middle, against its area^1.5, under 0.04 (a flat sheet 0, a strip curved 30 degrees 0.02, a ball 0.094).
+    double c[3] = {0, 0, 0};
+    for (size_t i = 0; i < vertexCount; ++i)
+        for (int k = 0; k < 3; ++k) c[k] += positions[3 * i + k];
+    for (double& x : c) x /= double(vertexCount);
+    double volume = 0, area = 0;
+    for (size_t t = 0; t < triangleCount; ++t) {
+        double q[3][3];
+        for (int k = 0; k < 3; ++k)
+            for (int j = 0; j < 3; ++j) q[k][j] = positions[3 * indices[3 * t + k] + j] - c[j];
+        const double *a = q[0], *b = q[1], *d = q[2];
+        volume += (a[0] * (b[1] * d[2] - b[2] * d[1]) + a[1] * (b[2] * d[0] - b[0] * d[2]) + a[2] * (b[0] * d[1] - b[1] * d[0])) / 6.0;
+        const double e[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, g[3] = {d[0] - a[0], d[1] - a[1], d[2] - a[2]};
+        const double x = e[1] * g[2] - e[2] * g[1], y = e[2] * g[0] - e[0] * g[2], z = e[0] * g[1] - e[1] * g[0];
+        area += 0.5 * std::sqrt(x * x + y * y + z * z);
+    }
+    return area > 0 && std::fabs(volume) < 0.04 * area * std::sqrt(area);
+}
+
 uint32_t Renderer::addMesh(const MeshDesc& desc) {
     if (!desc.positions || !desc.indices || !desc.vertexCount || !desc.triangleCount)
         throw std::runtime_error("MoonLightIPR mesh needs positions and triangle indices");
@@ -1340,6 +1407,7 @@ uint32_t Renderer::addMesh(const MeshDesc& desc) {
     mesh->positions.upload(desc.positions, desc.vertexCount * 3 * sizeof(float));
     if (desc.restPositions) mesh->rest.upload(desc.restPositions, desc.vertexCount * 3 * sizeof(float));
     mesh->indices.upload(desc.indices, desc.triangleCount * 3 * sizeof(uint32_t));
+    mesh->openSurface = openSurfaceOf(desc.positions, desc.vertexCount, desc.indices, desc.triangleCount);
     if (desc.normals) mesh->normals.upload(desc.normals, desc.vertexCount * 3 * sizeof(float));
     if (desc.materialIds) {
         mesh->materialIds.upload(desc.materialIds, desc.triangleCount * sizeof(uint32_t));
@@ -1853,6 +1921,7 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
     std::vector<int32_t> usedGrids;
     std::vector<rainbow::Mixer> rainMixers;
     std::vector<rainbow::View> rainViews;
+    std::vector<rainbow::Overlay> rainOverlays;
     for (size_t i = 0; i < count; ++i) {
         if (!materials[i].volume) continue;
         DeviceVolume fog{};
@@ -1897,9 +1966,27 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
                 held = found->second;
             }
             rainbow::Mixer mixer;
+            mixer.bands = int(materials[i].volumeRainBands);
+            mixer.bowOnly = (materials[i].volumeRainOverlay & 2u) != 0;  // Hide Drops: the bows' colours alone
             const bool made = held && (materials[i].volumeRainRate > 0.0f ? mixer.makeRain(*held, materials[i].volumeRainRate)
                                                                          : mixer.make(*held, materials[i].volumeDropRadius, materials[i].volumeDropSpread));
-            if (made) {
+            if (made && materials[i].volumeRainOverlay) {
+                // An overlay (Infinite Depth, Hide Drops: rainbow/rain_overlay.h): no medium, the bow added along each
+                // ray crossing the curtain (kernel.cu).
+                rainbow::Overlay o;
+                std::copy(materials[i].volumeRainToLocal, materials[i].volumeRainToLocal + 12, o.curtain.toLocal);
+                std::copy(materials[i].volumeRainHalf, materials[i].volumeRainHalf + 3, o.curtain.half);
+                std::copy(materials[i].volumeRainSunDirection, materials[i].volumeRainSunDirection + 3, o.curtain.sunDirection);
+                std::copy(materials[i].volumeRainSun, materials[i].volumeRainSun + 3, o.curtain.sun);
+                o.curtain.feather = std::clamp(materials[i].volumeRainFeather, 0.0f, 1.0f);
+                o.curtain.infinite = (materials[i].volumeRainOverlay & 1u) ? 1 : 0;
+                o.curtain.sigma = (fog.extinction[0] * mixer.keep[0] + fog.extinction[1] * mixer.keep[1] + fog.extinction[2] * mixer.keep[2]) / 3.0f;
+                for (int c = 0; c < 3; ++c) fog.extinction[c] = 0.0f, fog.albedo[c] = 0.0f;
+                o.view = unsigned(rainViews.size());
+                rainViews.push_back(mixer.view());
+                rainMixers.push_back(std::move(mixer));
+                rainOverlays.push_back(o);
+            } else if (made) {
                 for (int c = 0; c < 3; ++c) fog.extinction[c] *= mixer.keep[c];
                 rainViews.push_back(mixer.view());
                 rainMixers.push_back(std::move(mixer));
@@ -1926,6 +2013,9 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
     if (!rainViews.empty()) impl->rainbowTable.upload(rainViews);
     impl->params.rainbows = rainViews.empty() ? 0 : impl->rainbowTable.ptr;
     impl->params.rainbowCount = unsigned(rainViews.size());
+    if (!rainOverlays.empty()) impl->rainOverlayTable.upload(rainOverlays);
+    impl->params.rainOverlays = rainOverlays.empty() ? 0 : impl->rainOverlayTable.ptr;
+    impl->params.rainOverlayCount = unsigned(rainOverlays.size());
     impl->volumeTable.upload(volumes);
     impl->volumeGrids = std::move(usedGrids);
     impl->params.volumes = impl->volumeTable.ptr;
@@ -2631,17 +2721,76 @@ void Renderer::setRoundEdges(const std::string& description) {
     impl->params.roundGrids = impl->params.roundInstanceGrid = impl->params.roundEdges = impl->params.roundCells = impl->params.roundList =
         impl->params.roundCorners = 0;
     impl->params.roundInstanceCount = impl->params.roundGridCount = 0;
+    impl->params.roundBlends = 0;
+    impl->params.roundBlendCount = 0;
     if (description.empty()) return;
     // Its meshes are instances, in world space as the edges are.
     rnde::Scene scene;
     if (!scene.read(description)) throw std::runtime_error("MoonLightIPR rounded edges: " + scene.error);
+    // Where two rounding meshes meet: their fields uploaded, each blend's two instances by their names (iN); the blends
+    // themselves once the rounding tables are on the card (each points at its meshes' grids there, sendBlends).
+    std::vector<rnde::Blend> kept;
+    std::vector<std::pair<int, int>> keptGrids;  // each kept blend's two meshes' grids (-1: none)
+    auto sendBlends = [&](bool tables) {
+        if (kept.empty()) return;
+        for (size_t i = 0; i < kept.size(); ++i) {
+            rnde::Blend& bl = kept[i];
+            if (!tables) continue;
+            const CUdeviceptr grids = impl->roundGridTable.ptr;
+            bl.roundA = keptGrids[i].first >= 0 ? reinterpret_cast<const rnde::Grid*>(grids) + keptGrids[i].first : nullptr;
+            bl.roundB = keptGrids[i].second >= 0 ? reinterpret_cast<const rnde::Grid*>(grids) + keptGrids[i].second : nullptr;
+            bl.edges = reinterpret_cast<const rnde::Edge*>(impl->roundEdgeTable.ptr);
+            bl.corners = reinterpret_cast<const rnde::Corner*>(impl->roundCornerTable.ptr);
+            bl.cells = reinterpret_cast<const unsigned*>(impl->roundCellTable.ptr);
+            bl.list = reinterpret_cast<const unsigned*>(impl->roundListTable.ptr);
+        }
+        impl->roundBlendTable.upload(kept);
+        impl->params.roundBlends = impl->roundBlendTable.ptr;
+        impl->params.roundBlendCount = unsigned(kept.size());
+    };
+    if (!scene.blends.empty()) {
+        rnde::BlendSet set;
+        if (!set.load(scene.blends)) throw std::runtime_error("MoonLightIPR rounded edges: " + set.error);
+        auto instanceOf = [&](const std::string& name) -> int {
+            if (name.size() < 2 || name[0] != 'i') return -1;
+            const long index = std::strtol(name.c_str() + 1, nullptr, 10);
+            return index >= 0 && size_t(index) < impl->instances.size() ? int(index) : -1;
+        };
+        std::unordered_map<const float*, CUdeviceptr> onDevice;
+        impl->roundBlendFields.clear();
+        auto gridNamed = [&](const std::string& name) -> int {
+            auto found = scene.byName.find(name);
+            return found == scene.byName.end() ? -1 : int(found->second);
+        };
+        for (size_t i = 0; i < set.blends.size(); ++i) {
+            rnde::Blend bl = set.blends[i];
+            bl.first = instanceOf(set.names[i].first);
+            bl.second = instanceOf(set.names[i].second);
+            if (bl.first < 0 || bl.second < 0) continue;
+            for (sdfb::Grid* g : {&bl.a, &bl.b}) {
+                auto found = onDevice.find(g->values);
+                if (found == onDevice.end()) {
+                    auto buffer = std::make_unique<Buffer>();
+                    buffer->upload(g->values, size_t(g->n[0]) * g->n[1] * g->n[2] * sizeof(float));
+                    found = onDevice.emplace(g->values, buffer->ptr).first;
+                    impl->roundBlendFields.push_back(std::move(buffer));
+                }
+                g->values = reinterpret_cast<const float*>(found->second);
+            }
+            kept.push_back(bl);
+            keptGrids.emplace_back(gridNamed(set.names[i].first), gridNamed(set.names[i].second));
+        }
+    }
     std::vector<int> grids(impl->instances.size(), -1);
     bool any = false;
     for (size_t i = 0; i < grids.size(); ++i) {
         auto found = scene.byName.find("i" + std::to_string(i));
         if (found != scene.byName.end()) grids[i] = int(found->second), any = true;
     }
-    if (!any) return;
+    if (!any) {
+        sendBlends(false);
+        return;
+    }
     if (scene.list.empty()) scene.list.push_back(0u);
     impl->roundGridTable.upload(scene.grids);
     impl->roundInstanceTable.upload(grids);
@@ -2658,6 +2807,7 @@ void Renderer::setRoundEdges(const std::string& description) {
     impl->params.roundList = impl->roundListTable.ptr;
     impl->params.roundInstanceCount = unsigned(grids.size());
     impl->params.roundGridCount = unsigned(scene.grids.size());
+    sendBlends(true);
 }
 
 void Renderer::setLightSets(const uint32_t* sets, uint32_t words, size_t count) {

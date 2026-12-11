@@ -56,6 +56,9 @@ struct MeshAttributes {
     // A toon material's mesh under MOONRAY_MODO_TOON_TERMINATOR (not an instance): its hits record the smooth surface's
     // offset (State::modoSmoothOffset).
     bool toonOffset = false;
+    // An open surface (cpu::openSurface: an edge with one triangle on it): its index of refraction is thin geometry's from
+    // either side (State::openSurface, shaderIor), as MoonRay's Source Override has it (tools/port_open_mesh_refraction.py).
+    bool openSurface = false;
     // A static instance of shared geometry (MoonRay's instance hits: IntersectionInit takes the reference's normal,
     // derivatives and shading normals through the instance's transform). Its arrays are the reference's, in the
     // reference's own space, its vertices placed as they are fetched (placed). objectToWorld is the transform, four rows
@@ -306,6 +309,7 @@ X2_CALL bool hitState(const MeshAttributes& m, U32 prim, U32 ia, U32 ib, U32 ic,
     st.P = P;
     st.wo = -rayDir;
     st.entering = dot(st.Ng, rayDir) < 0.0f;
+    st.openSurface = m.openSurface;
     if (!st.entering) {
         N = -N;
         st.Ng = -st.Ng;
@@ -688,6 +692,7 @@ X2_CALL bool curveState(const MeshAttributes& m, U32 span, float u, float v, V3 
     st.wo = -rayDir;
     // initIntersectionPhase1: N and Ng flipped to face the viewer when the ray leaves the surface.
     st.entering = dot(N, rayDir) < 0.0f;
+    st.openSurface = false;
     if (!st.entering) N = -N;
     st.N = N;
     st.Ng = N;

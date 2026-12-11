@@ -60,14 +60,14 @@ class Camera(unittest.TestCase):
 class Session(unittest.TestCase):
     def test_the_loader_and_kernel_read_form_i(self):
         loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
-        self.assertIn('0x6b534c4d', loader)
+        self.assertIn('0x6c534c4d', loader)
         self.assertIn('light.twoSided = (extras & 2u) != 0;', loader)
         self.assertIn('camera.offsetRadius = in.value<float>();', loader)
         kernel = (ROOT / 'moonlightipr/src/device/kernel.cu').read_text(encoding='utf-8')
         for word in ('LIGHT_TWO_SIDED', 'terminatorLight(', 'params.cameraInsideOut', 'params.separation', 'light.rcpAspect',
                      'HIDDEN_FROM_MIRROR_THROUGH', 'shadowNear'):
             self.assertIn(word, kernel)
-        self.assertIn(b'MLSk', (ROOT / 'kit/MoonRayForModo/python/moonray_modo/moonlightipr_scene.py').read_bytes())
+        self.assertIn(b'MLSl', (ROOT / 'kit/MoonRayForModo/python/moonray_modo/moonlightipr_scene.py').read_bytes())
 
 
 class Materials(unittest.TestCase):
