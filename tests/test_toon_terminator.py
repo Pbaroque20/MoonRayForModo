@@ -119,8 +119,8 @@ class ToonTerminator(unittest.TestCase):
         # (xpu2_rhea_cache), the Camera Background in MoonRay (camera_only_lights) and cookie filters without blur
         # (cookie_unblurred), the Wireframe through Dissolve (wireframe_presence) and 8-bit textures by the sRGB curve
         # (srgb_curve), XPU2 RT's engine (xpu2_rt_engine), XPU2's OpenQMC sampling (openqmc) and open sheets refracting alike
-        # from both sides (open_mesh_refraction).
-        self.assertEqual(len(native.source_switches()), 35)
+        # from both sides (open_mesh_refraction), and XPU2's coarse first picture in renders (xpu2_coarse_renders).
+        self.assertEqual(len(native.source_switches()), 36)
 
     def test_on_the_preferences_page(self):
         page = (KIT / 'preferences.cfg').read_text(encoding='utf-8')

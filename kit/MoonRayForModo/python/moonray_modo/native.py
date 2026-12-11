@@ -656,7 +656,7 @@ def engine_name(mode):
 def source_switches():
     """The MoonRay Source Overrides MoonRay reads as it starts: a session started with others is started again."""
     return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), rainbow(), booleans(), dielectrics(), round_edges(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows(), open_mesh_refraction()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve(), openqmc()) + tuple(
-        globals()[key]() for key in ('usd_specular', 'opaque_alpha', 'transmission_roughness', 'auto_xpu')) + (xpu2(), xpu2_chain(), __import__('moonray_modo.devices', fromlist=['state']).state(),
+        globals()[key]() for key in ('usd_specular', 'opaque_alpha', 'transmission_roughness', 'auto_xpu')) + (xpu2(), xpu2_chain(), xpu2_coarse_renders(), __import__('moonray_modo.devices', fromlist=['state']).state(),
         # XPU2 started again with another Rhea radiance cache (Preferences), which it reads as it starts.
         xpu2_rhea_cache(),
         # And with another XPU2 RT engine, read as it starts too: without it, Rhea chosen after XPU2 RT left the session on
@@ -875,6 +875,14 @@ def xpu2_chain():
     return str(_setting('xpu2/adaptive_chain', 'true')).lower() in ('true', '1')
 
 
+def xpu2_coarse_renders():
+    """Whether XPU2's final renders (Render, to a file, an animation's frames) start from a coarse picture of a heavy
+    scene, its subdivision made lighter, and render again once the full scene is ready: the first picture sooner, the
+    render restarting once. Off by default since 0.6.3.1 (the user's mosquito restarted at 83%): a render starts with the
+    full scene. Realtime's first picture is coarse either way."""
+    return str(_setting('xpu2/coarse_renders', 'false')).lower() in ('true', '1')
+
+
 def xpu2_devices():
     """Which devices XPU2 renders with: 'both' (the processor and the graphics cards, the default), 'gpu' or 'cpu', by
     the devices switched on in Preferences > MoonRay > XPU2 > Device Management (devices.py)."""
@@ -932,6 +940,8 @@ def xpu2_environment(runtime):
     return {'PATH': str(root) + os.pathsep + environment(runtime)['PATH'], 'RDL2_DSO_PATH': str(root),
             'REZ_MOONRAY_ROOT': str(root), 'MOONRAY_XPU2_MOONRAY': str(Path(runtime) / 'moonray.exe'),
             'XPU2_SESSION_CHAIN': '1' if xpu2_chain() else '0',
+            # Final renders from a coarse picture first (Preferences: Coarse first picture in renders), off by default.
+            'XPU2_SESSION_COARSE_RENDERS': '1' if xpu2_coarse_renders() else '0',
             # XPU2 RT's engine: Rhea's frames where the scene lets them (rhea/rhea_realtime.h), else XPU2's.
             'XPU2_SESSION_RT_ENGINE': xpu2_rt_engine(),
             # Rhea's outlines and style (Preferences: Rhea style) are told as each frame begins (persistent.write_outlines,

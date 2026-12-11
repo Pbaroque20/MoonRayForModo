@@ -4,6 +4,15 @@
 
 **License change:** from 0.6, MoonRay for Modo, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the **Apache License 2.0** (it was MIT), the license MoonRay itself uses. Releases up to 0.5.7.1 stay under MIT. See LICENSE and NOTICE.
 
+## New in 0.6.3.1
+
+- **XPU2 renders about twice as fast by default:** OpenQMC sampling (Preferences) is on, and Generation Samples (Render Settings > XPU2 Sampling) starts at 8 instead of 16: with OpenQMC, 8 looks nearly the same as 16 in about half the time (pictured under 0.6.3 below). Scenes saved with their own Generation Samples keep them.
+- **XPU2's final renders no longer restart:** Render, renders to a file and animation frames start with the full scene, where XPU2 rendered a coarse picture almost to the end and then started again. Realtime keeps its quick first picture. For the quicker first picture in renders, with the restart, turn on **Coarse first picture in renders** (Preferences > MoonRay > XPU2).
+- **XPU2 renders scenes with more than 256 textures**, where it left them to MoonRay XPU.
+- **Texture-driven replicators:** a copy whose placement comes out undefined is left out, where XPU2 left the whole scene to MoonRay XPU ("Singular instance transform").
+
+Install the new kit and runtime together. XPU2's graphics card programs did not change: there is no need to compile XPU2 shaders again after 0.6.3.
+
 ## New in 0.6.3
 
 - **Rain Volume:** rain that makes **rainbows**, the primary bow and the fainter secondary with its colours reversed, from the drops' own optics. It comes as a thin rain curtain facing the sun it picks, or makes, when you create it. Rendered in MoonRay and XPU2.

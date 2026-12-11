@@ -48,6 +48,19 @@ class SmallInstances(unittest.TestCase):
         self.assertIn('if(!std::isfinite(det))det=0.0;', body)
 
 
+class CoarseRenders(unittest.TestCase):
+    def test_a_switch_off_by_default(self):
+        # A final render starts with the full scene unless Coarse first picture in renders is on (the user, 2026-12-11:
+        # the coarse pass restarted the mosquito at 83%; then "make it a switch", the first pixel later without it).
+        session = (XPU2 / 'xpu2_session.cc').read_text(encoding='utf-8')
+        self.assertIn('limits.coarse = coarseFirst && (realtimeAsked() ? !plan : coarseRenders) && heavyTessellation();', session)
+        self.assertIn('scene.coarseRenders = envOn("XPU2_SESSION_COARSE_RENDERS", false);', session)
+        kit = ROOT / 'kit/MoonRayForModo'
+        self.assertIn("'xpu2/coarse_renders': (False, bool)", (kit / 'python/moonray_modo/preferences.py').read_text(encoding='utf-8'))
+        self.assertIn("'XPU2_SESSION_COARSE_RENDERS': '1' if xpu2_coarse_renders() else '0',", (kit / 'python/moonray_modo/native.py').read_text(encoding='utf-8'))
+        self.assertIn('cmd moonray.pref.xpu2CoarseRenders ?', (kit / 'preferences.cfg').read_text(encoding='utf-8'))
+
+
 class ManyTextures(unittest.TestCase):
     def test_past_256_textures(self):
         # The user's attic scene went over to MoonRay XPU at "At most 256 textures" (2026-12-11). The limit is a sanity
