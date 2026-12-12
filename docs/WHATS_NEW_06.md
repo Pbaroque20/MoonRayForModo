@@ -4,9 +4,33 @@
 
 **License change:** from 0.6, MoonRay for Modo, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the **Apache License 2.0** (it was MIT), the license MoonRay itself uses. Releases up to 0.5.7.1 stay under MIT. See LICENSE and NOTICE.
 
+## New in 0.6.3.2
+
+- **Rounded Edge Overhaul:** an object's rounded edges are now drawn in its shading, in every engine, for CAD models above all: each edge catches the light as a fillet does and a corner as a ball, lights past the edge reach it and its reflections wrap around it, while the mesh, its textures and its outline stay as modelled. Gone are the dark bands along rounded edges (in MoonRay's graphics card mode, XPU, along every one), and the notches and streaks at the tight corners of n-gons, where the rounding is wider than their little edges. MoonRay renders rounded edges in XPU mode as on the processor.
+
+  ![A cube rounded by its MoonRay tab beside a cube modelled with rounded edges, under a low sun](images/rounded-edges-shading-vs-real.jpg)
+  <p align="right"><i>Rounded Edge Width on the MoonRay tab (left) and a mesh modelled with fillets (right)</i></p>
+
+  ![A block whose caps are n-gons with tiny rounded corners: rounded, and sharp](images/rounded-edges-ngons.jpg)
+  <p align="right"><i>n-gon caps with corners tighter than the rounding: rounded (left), sharp (right)</i></p>
+
+- **Transfer Modo Rounded Edges Values to MoonRay Meshes** (MoonRay menu): Modo's Rounded Edge Width, Angle and Same Surface Only, set on materials, written to the MoonRay tab of every mesh they are on, or taken off the MoonRay tab again; for the selected meshes or all of them. A mesh whose materials round differently takes the widest. Modo's materials are left as they are, and Ctrl+Z undoes it.
+- **Highlights Only** (Rounded Edges on an object's MoonRay tab): the rounded edges show in the highlights only. Each edge catches the light in its reflections as a fillet does, while its diffuse shading keeps the face's own normal, so the edges never darken toward a face in shadow; for CAD models in studio light. Off, an edge shades as a fillet in light and shade alike.
+
+  ![The same rounded cube with Highlights Only off and on](images/rounded-edges-highlights-only.jpg)
+  <p align="right"><i>Highlights Only off (left) and on (right): on, the edges catch the light without darkening toward the shadowed side</i></p>
+
+- **XPU2's final renders always start with the full scene:** the switch Coarse first picture in renders (Preferences > MoonRay > XPU2) is gone. Realtime keeps its quick first picture.
+- **Rounded edges come from the MoonRay tab alone:** an object's edges round only where its MoonRay tab's Rounded Edge Width is set. Modo's own Rounded Edge Width on materials is no longer read, so scenes whose materials carry it (often imported ones) no longer round edges that nobody asked for.
+- **Car windows and other glass modelled as two surfaces render as glass again**, where they showed as mirrors. The switch **Open sheets refract alike from both sides** (Preferences > MoonRay), new in 0.6.3, is now off by default, for everyone, whatever 0.6.3 had stored: turn it on only for glass made of a single sheet, such as a pane, a leaf or an insect's wing. For one object alone, tick Thin Geometry on its material (MoonShine - Modo Controls) and leave the switch off.
+- **Rounded edges need nothing prepared:** nothing is baked or kept in the cache for them, so a scene with many rounding meshes starts at once. The crease where two separate meshes meet is no longer rounded (0.6.3 baked a fillet there); model one where it is wanted.
+- **XPU2 holds larger scenes:** big meshes go to the graphics card in pieces, and textures are made smaller only when they are what ran out of room, where XPU2 shrank them four times over and could leave the scene to MoonRay XPU.
+
+Install the new kit and runtime together, then **Compile XPU2 Shaders** once more (MoonRay > XPU2): XPU2's graphics card programs changed with the rounded edges.
+
 ## New in 0.6.3.1
 
-- **XPU2 renders about twice as fast by default:** OpenQMC sampling (Preferences) is on, and Generation Samples (Render Settings > XPU2 Sampling) starts at 8 instead of 16: with OpenQMC, 8 looks nearly the same as 16 in about half the time (pictured under 0.6.3 below). Scenes saved with their own Generation Samples keep them.
+- **XPU2 renders about twice as fast by default:** [OpenQMC](https://github.com/AcademySoftwareFoundation/openqmc) sampling (Preferences) is on, and Generation Samples (Render Settings > XPU2 Sampling) starts at 8 instead of 16: with OpenQMC, 8 looks nearly the same as 16 in about half the time (pictured under 0.6.3 below). Scenes saved with their own Generation Samples keep them.
 - **XPU2's final renders no longer restart:** Render, renders to a file and animation frames start with the full scene, where XPU2 rendered a coarse picture almost to the end and then started again. Realtime keeps its quick first picture. This is the switch **Coarse first picture in renders** (Preferences > MoonRay > XPU2), off by default: leave it off and renders do not restart. Turn it on only if you want a quicker first picture and don't mind the render starting over once.
 - **XPU2 renders scenes with more than 256 textures**, where it left them to MoonRay XPU.
 - **Texture-driven replicators:** a copy whose placement comes out undefined is left out, where XPU2 left the whole scene to MoonRay XPU ("Singular instance transform").
