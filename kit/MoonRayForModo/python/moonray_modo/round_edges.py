@@ -280,7 +280,9 @@ def blends(scene, names):
         points, faces = render_booleans.world_mesh(mesh)
         if points:
             found.append((identity, width, points, faces, _bounds(points)))
-    lines = []
+    # Every pair that may meet, then their fields baked at once (render_booleans.bake_many: one run of the baker, side by
+    # side on every thread, where each was a program of its own).
+    pairs = []
     for i in range(len(found)):
         for j in range(i + 1, len(found)):
             a, b = found[i], found[j]
@@ -292,12 +294,28 @@ def blends(scene, names):
                 continue  # too far apart to meet
             longest = max(h - l for l, h in zip(lo, hi))
             cells = max(8, min(BLEND_CELLS, int(math.ceil(longest / (k / 2.5)))))
-            try:
-                field_a = render_booleans.bake(a[2], a[3], (lo, hi), cells).as_posix().replace(' ', '%20')
-                field_b = render_booleans.bake(b[2], b[3], (lo, hi), cells).as_posix().replace(' ', '%20')
-            except (OSError, ValueError, subprocess.SubprocessError):
-                continue  # no baker, or it failed: the meshes keep their own edges' rounding there
-            for name_a in names[a[0]]:
-                for name_b in names[b[0]]:
-                    lines.append('blend %s %s %.7g %s %s' % (name_a, name_b, k, field_a, field_b))
+            pairs.append((a, b, k, lo, hi, cells))
+    lines = []
+    if not pairs:
+        return lines
+    try:
+        fields = render_booleans.bake_many([(m[2], m[3], (lo, hi), cells) for a, b, k, lo, hi, cells in pairs for m in (a, b)])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # No baker, or it failed: each pair alone, so that one failure leaves the others (and that pair keeps its own
+        # edges' rounding).
+        fields = []
+        for a, b, k, lo, hi, cells in pairs:
+            for m in (a, b):
+                try:
+                    fields.append(render_booleans.bake(m[2], m[3], (lo, hi), cells))
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    fields.append(None)
+    for n, (a, b, k, lo, hi, cells) in enumerate(pairs):
+        field_a, field_b = fields[2 * n], fields[2 * n + 1]
+        if field_a is None or field_b is None:
+            continue
+        field_a, field_b = field_a.as_posix().replace(' ', '%20'), field_b.as_posix().replace(' ', '%20')
+        for name_a in names[a[0]]:
+            for name_b in names[b[0]]:
+                lines.append('blend %s %s %.7g %s %s' % (name_a, name_b, k, field_a, field_b))
     return lines

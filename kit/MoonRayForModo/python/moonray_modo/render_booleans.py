@@ -315,6 +315,43 @@ def bake(points, faces, region=None, cells=CELLS):
     return target
 
 
+def bake_many(requests):
+    """Several meshes' signed distance grids at once: requests are (points, faces, region, cells); their files, in the
+    same order, each made once. Those not made yet go to one sdf_bake run (--batch), side by side on every processor
+    thread within half the free memory, where each was a program of its own one after another (the user's Hyundai,
+    2026-12-11: about a hundred bakes, three minutes). A file the batch could not make raises, as bake() does."""
+    import tempfile
+    targets, missing = [], []
+    for points, faces, region, cells in requests:
+        tris = [t for f in faces for t in ([(f[0], f[i], f[i + 1]) for i in range(1, len(f) - 1)])]
+        body = b'MMSH1' + struct.pack('<II', len(points), len(tris)) + b''.join(struct.pack('<3f', *p) for p in points) + \
+            b''.join(struct.pack('<3I', *t) for t in tris)
+        args = [str(int(cells))] + (['%r' % float(v) for v in list(region[0]) + list(region[1])] if region else [])
+        key = hashlib.sha256(body + ' '.join(args).encode()).hexdigest()
+        target = cache() / (key + '.msdf')
+        targets.append(target)
+        if not (target.is_file() and target.stat().st_size) and target not in [m[1] for m in missing]:
+            mesh = cache() / (key + '.mmsh')
+            mesh.write_bytes(body)
+            missing.append((mesh, target, args))
+    if missing:
+        with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False, dir=str(cache()), encoding='utf-8') as jobs:
+            jobs.write(''.join('\t'.join([str(m), str(t)] + a) + '\n' for m, t, a in missing))
+        try:
+            subprocess.run([str(baker()), '--batch', jobs.name], check=False, capture_output=True, timeout=3600,
+                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        finally:
+            for path in [Path(jobs.name)] + [m for m, _, _ in missing]:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+    for target in targets:
+        if not (target.is_file() and target.stat().st_size):
+            raise ValueError('sdf_bake made no ' + target.name)
+    return targets
+
+
 def description(scene, names):
     """The description sdf_booleans.h's Scene reads: names is {mesh identity: its MoonRay names}. None with nothing to cut."""
     lines, rest = [], []

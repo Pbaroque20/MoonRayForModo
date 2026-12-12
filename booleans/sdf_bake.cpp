@@ -5,6 +5,12 @@
 // Boolean's own mesh (Use Surface), and of each mesh a cutter cuts over the cutter's reach (its cut faces' inside).
 //
 //   sdf_bake <mesh.mmsh> <out.msdf> <cells along the longest side> [minx miny minz maxx maxy maxz]
+//   sdf_bake --batch <jobs.txt>
+//
+// A batch: one bake a line, its arguments as above separated by tabs (paths may hold spaces), baked side by side on
+// every processor thread, as many at once as half the free memory holds by each grid's size (rounded edges where
+// meshes meet asked for a hundred bakes one program at a time in the user's Hyundai, 2026-12-11, three minutes).
+// Prints each line's result: "ok <line>" or "failed <line>".
 //
 // The mesh: "MMSH1", vertex and triangle counts (uint32), the vertices (3 floats each, world space), the triangles (3
 // uint32 each). The region: the mesh's bounds with three cells around them, or the box given. Inside or out by the
@@ -18,6 +24,17 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include <atomic>
+#include <condition_variable>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <omp.h>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 struct V {
     double x, y, z;
@@ -62,7 +79,7 @@ static double distance2(V p, V a, V b, V c) {
     return dot(d, d);
 }
 
-int main(int argc, char** argv) {
+static int bakeOne(int argc, char** argv) {
     if (argc < 4) {
         std::fprintf(stderr, "usage: sdf_bake mesh.mmsh out.msdf cells [minx miny minz maxx maxy maxz]\n");
         return 2;
@@ -154,4 +171,83 @@ int main(int argc, char** argv) {
     std::fclose(o);
     std::printf("%d %d %d\n", n[0], n[1], n[2]);
     return 0;
+}
+
+// What a bake's grid will take, in bytes: from its region and cells where given, else its cells on every side (an
+// upper bound: a mesh's own bounds, three cells about them).
+static double gridBytes(const std::vector<std::string>& a) {
+    const int cells = a.size() > 2 ? std::max(4, std::min(1024, std::atoi(a[2].c_str()))) : 1024;
+    if (a.size() < 9) return 4.0 * std::pow(cells + 7.0, 3.0);
+    double e[3];
+    for (int k = 0; k < 3; ++k) e[k] = std::fabs(std::atof(a[6 + k].c_str()) - std::atof(a[3 + k].c_str()));
+    const double longest = std::max({e[0], e[1], e[2], 1e-9}), h = longest / cells;
+    return 4.0 * (e[0] / h + 2) * (e[1] / h + 2) * (e[2] / h + 2);
+}
+
+static double freeBytes() {
+#if defined(_WIN32)
+    MEMORYSTATUSEX m{};
+    m.dwLength = sizeof(m);
+    if (GlobalMemoryStatusEx(&m)) return double(m.ullAvailPhys);
+#endif
+    return 8.0 * (1ull << 30);
+}
+
+int main(int argc, char** argv) {
+    if (argc < 3 || std::strcmp(argv[1], "--batch") != 0) return bakeOne(argc, argv);
+    std::ifstream in(argv[2]);
+    if (!in) return 1;
+    std::vector<std::vector<std::string>> jobs;
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        std::vector<std::string> fields;
+        size_t at = 0;
+        for (size_t tab; (tab = line.find('\t', at)) != std::string::npos; at = tab + 1) fields.push_back(line.substr(at, tab - at));
+        fields.push_back(line.substr(at));
+        jobs.push_back(fields);
+    }
+    // The biggest first, so that the last to finish are small; at most half the free memory in grids at once.
+    std::vector<size_t> order(jobs.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::vector<double> bytes(jobs.size());
+    for (size_t i = 0; i < jobs.size(); ++i) bytes[i] = gridBytes(jobs[i]);
+    std::sort(order.begin(), order.end(), [&](size_t x, size_t y) { return bytes[x] > bytes[y]; });
+    const double budget = std::max(256.0 * (1 << 20), 0.5 * freeBytes());
+    const unsigned workers = std::max(1u, std::min<unsigned>(std::thread::hardware_concurrency(), unsigned(jobs.size())));
+    std::mutex lock;
+    std::condition_variable room;
+    double inUse = 0.0;
+    std::atomic<size_t> next{0};
+    std::vector<int> result(jobs.size(), 1);
+    auto work = [&]() {
+        omp_set_num_threads(1);  // the threads are the batch's; a bake alone uses them all (bakeOne's own loop)
+        for (size_t k; (k = next++) < order.size();) {
+            const size_t i = order[k];
+            const double need = std::min(bytes[i], budget);
+            {
+                std::unique_lock<std::mutex> held(lock);
+                room.wait(held, [&] { return inUse == 0.0 || inUse + need <= budget; });
+                inUse += need;
+            }
+            std::vector<char*> args;
+            args.push_back(argv[0]);
+            for (auto& f : jobs[i]) args.push_back(const_cast<char*>(f.c_str()));
+            result[i] = bakeOne(int(args.size()), args.data());
+            {
+                std::lock_guard<std::mutex> held(lock);
+                inUse -= need;
+            }
+            room.notify_all();
+        }
+    };
+    std::vector<std::thread> threads;
+    for (unsigned w = 0; w < workers; ++w) threads.emplace_back(work);
+    for (auto& t : threads) t.join();
+    int failed = 0;
+    for (size_t i = 0; i < jobs.size(); ++i) {
+        std::printf("%s %zu\n", result[i] == 0 ? "ok" : "failed", i);
+        failed += result[i] != 0;
+    }
+    return failed ? 3 : 0;
 }

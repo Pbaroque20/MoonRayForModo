@@ -3342,10 +3342,29 @@ private:
         if (words) gpu::Driver::check(driver.cuMemsetD32Async_p(p, value, words, stream_));
     }
     B upload(const void* data, size_t bytes) {
+        if (bytes > StagingChunk) return uploadLarge(data, bytes);
         auto h = pinned(std::max<size_t>(bytes, 4)), d = device(std::max<size_t>(bytes, 4));
         std::memcpy(h->host(), data, bytes);
         copyIn(d, h->host(), bytes);
         uploads_.push_back(h);
+        return d;
+    }
+    // A large array (the rounded edges' blend grids where meshes meet, gigabytes in the user's Hyundai, 2026-12-11) sent
+    // through one reused pinned buffer of StagingChunk, a piece at a time, each piece landed before the next is copied in:
+    // pinned RAM (XPU2's budget, 8 GB) never holds the whole array. Every upload staged whole, held until the scene was
+    // ready, filled it; XPU2 then took it for too many textures, shrank them four times over and gave the scene to MoonRay.
+    static constexpr size_t StagingChunk = size_t(64) << 20;
+    B uploadLarge(const void* data, size_t bytes) {
+        auto d = device(bytes);
+        if (!staging_) staging_ = pinned(StagingChunk);
+        const char* from = static_cast<const char*>(data);
+        for (size_t at = 0; at < bytes; at += StagingChunk) {
+            const size_t piece = std::min(StagingChunk, bytes - at);
+            gpu::Driver::check(driver.cuCtxSynchronize_p());  // the buffer's last piece has landed
+            std::memcpy(staging_->host(), from + at, piece);
+            gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(d->pointer + at, staging_->host(), piece, stream_));
+        }
+        gpu::Driver::check(driver.cuCtxSynchronize_p());
         return d;
     }
     // An acceleration structure, compacted (OptiX's compaction), its temporary memory and the uploads it read let go as
@@ -4075,6 +4094,7 @@ private:
         inFlight_.clear();
         retire_.clear();
         uploads_.clear();
+        staging_.reset();
         scene_ = {};
         tops_.clear();
         lightKeep_.clear();
@@ -4152,6 +4172,7 @@ private:
     std::array<Readback, 4> readbacks_;
     std::array<B, 4> staging_;
     std::vector<B> uploads_;
+    B staging_;  // uploadLarge's reused pinned buffer
     std::deque<std::pair<std::shared_ptr<gpu::Event>, std::vector<B>>> retire_;
     std::deque<Flight> inFlight_;
     cpu::PlanView plan_;
