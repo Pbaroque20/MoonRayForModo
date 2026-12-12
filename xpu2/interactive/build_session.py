@@ -161,7 +161,8 @@ def build_session(source, runtime, async_build, out, cpu_test=False):
         # RenderOutput's cryptomatte_id_channel), so it read a scene setting them with a warning and dropped them, and
         # XPU2 rendered a shadow catcher as a plain emissive surface. The same exports, a superset of the reference's.
         shutil.copyfile(source / 'build/native-renderer-avx/bin/libscene_rdl2.dll', rt / 'libscene_rdl2.dll')
-        for name in ('MOONRAY_LICENSE.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'RANDOM123_LICENSE.txt', 'ISPC_MATH_LICENSE.txt'):
+        for name in ('MOONRAY_LICENSE.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'RANDOM123_LICENSE.txt', 'ISPC_MATH_LICENSE.txt',
+                     'OPENQMC_LICENSE.txt', 'OPENQMC_LICENSE_NVIDIA.txt'):
             if (HERE / name).is_file():
                 shutil.copyfile(HERE / name, rt / name)
         if any(sha(Path(k)) != v for k, v in held.items()):
