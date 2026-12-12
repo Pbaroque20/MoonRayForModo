@@ -171,6 +171,37 @@ class Kit(unittest.TestCase):
         self.assertEqual(len([line for line in text.splitlines() if line.startswith('k ')]), 16)
 
 
+class ZeroWidth(unittest.TestCase):
+    def test_a_width_of_0_rounds_nothing_with_object_overrides_on_or_off(self):
+        # The user, 2026-12-11: "make sure the kit understands that rounded edge width to 0 means that it shouldn't
+        # calculate rounded edges even if there is an object override". Whatever else the tab and Modo's materials say.
+        from moonray_modo import options, render_booleans, scene_setup
+        held = round_edges.on, render_booleans.fillet_many, render_booleans.meet_many, render_booleans.bake_many
+        round_edges.on = lambda: True
+        def never(*args, **kwargs):
+            raise AssertionError('nothing to prepare at width 0')
+        render_booleans.fillet_many = render_booleans.meet_many = render_booleans.bake_many = never
+        try:
+            for override in (True, False):
+                scene = fixture.snapshot()
+                for tag in scene['materials']:  # Modo's own material width: not read either
+                    scene['materials'][tag] = dict(scene['materials'][tag], round_edge_width=0.05, round_edge_angle=10.0)
+                for mesh in scene['meshes']:
+                    tab = options.object_values({'override': override, 'subdivision': False, 'round_width': 0.0,
+                                                 'round_angle': 10.0, 'round_same_surface': True})
+                    mesh['geometry_settings'] = tab if override else scene_setup.without_override(tab)
+                cube = next(m for m in scene['meshes'] if m['identity'] == 'cube')
+                self.assertEqual(round_edges.rounded(cube, scene['materials']), ([], []), override)
+                self.assertEqual(round_edges.width_of(cube, scene['materials']), 0.0, override)
+                self.assertEqual(round_edges.description(scene, {'cube': ['/modo/mesh/2']}), '', override)
+                self.assertIsNone(round_edges.moonray_cpu_only(scene), override)  # MoonRay XPU stays XPU
+                round_edges.add_fillets(scene)
+                self.assertEqual([m for m in scene['meshes'] if m.get('round_fillet')], [], override)
+                self.assertEqual(round_edges.blends(scene, {'cube': ['/modo/mesh/2']}), [], override)
+        finally:
+            round_edges.on, render_booleans.fillet_many, render_booleans.meet_many, render_booleans.bake_many = held
+
+
 class MoonRayMode(unittest.TestCase):
     def test_rounded_edges_render_in_moonrays_vector_mode(self):
         # The user, 2026-12-11: "fix the black bands in moonray rounding". MoonRay XPU traces rays on the graphics card,
