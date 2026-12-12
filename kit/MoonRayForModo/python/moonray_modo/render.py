@@ -602,7 +602,11 @@ class Renderer(QtCore.QObject):
         directory=moonlightipr_directory(request['runtime'])
         if not moonlightipr_supported(directory):
             self.failed.emit('This runtime has no MoonLightIPR GPU preview (expected in '+str(directory)+'). Choose MoonRay as the preview engine.');return
-        self.status.emit('Rendering · '+self.backend_status)
+        # While its GPU program compiles (_moonlightipr_compiling), the line keeps saying so: a render handed over again
+        # meanwhile waits behind the same compile, and "Rendering" between the compile's ticks made the two take turns
+        # (the user's video, 2026-12-12). "Rendering" comes once the compile is done.
+        if getattr(self,'moonlightipr_compile',None) is not None:self._moonlightipr_compile_status()
+        else:self.status.emit('Rendering · '+self.backend_status)
         self.moonlightipr_serial+=1
         # MoonLightIPR denoises when its denoised beauty was the buffer chosen as the render was asked for, and then
         # has both pictures: the denoised one and the beauty as it is rendered. Which is shown is the buffer chosen.
