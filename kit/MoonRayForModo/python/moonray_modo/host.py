@@ -1726,6 +1726,9 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     # Overlapping dielectrics: each object's Dielectric Priority on its own copy of its materials (dielectrics.py).
     from . import dielectrics
     dielectrics.apply(result,warnings)
+    # Geometric fillets where rounding meshes cross (round_edges.add_fillets), after the materials are final.
+    from .round_edges import add_fillets
+    add_fillets(result)
     # A fog volume renders as the rain volume of its droplets (entities.fog_as_rain).
     from .entities import fog_as_rain
     for entity in result['entities']:

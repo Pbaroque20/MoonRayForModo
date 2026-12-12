@@ -171,6 +171,33 @@ class Kit(unittest.TestCase):
         self.assertEqual(len([line for line in text.splitlines() if line.startswith('k ')]), 16)
 
 
+class ObjectTab(unittest.TestCase):
+    def test_the_object_tab_is_in_folding_sections(self):
+        # The user, 2026-12-11: "we need to organize the MoonRay Object tab. it needs separation of topics by collapsible
+        # sections". Modo folds what follows a labelled divider down to the next one; StartCollapsed sets how it opens.
+        import xml.etree.ElementTree as ET
+        root = ET.parse(ROOT / 'kit/MoonRayForModo/layout.cfg').getroot()
+        sheet = next(h for h in root.iter('hash') if h.get('key') == 'MoonRayMeshProperties:sheet')
+        sections, current = [], None
+        for control in sheet.findall('list'):
+            if control.get('val') == 'div ':
+                label = control.find("atom[@type='Label']").text
+                folded = control.find("atom[@type='StartCollapsed']").text
+                current = (label, folded, [])
+                sections.append(current)
+            else:
+                self.assertIsNotNone(current, 'a control before the first section: ' + control.get('val'))
+                current[2].append(control.get('val').split()[1].split('.')[-1])
+        self.assertEqual([(label, folded) for label, folded, _ in sections],
+                         [('Shadow Catcher', '1'), ('Rounded Edges', '0'), ('Glass', '0'), ('Subdivision and Shading', '0'),
+                          ('Curves', '1'), ('Hair', '1')])
+        held = {label: keys for label, _, keys in sections}
+        self.assertEqual(held['Rounded Edges'], ['round_width', 'round_angle', 'round_same_surface'])
+        self.assertEqual(held['Glass'], ['dielectric_priority'])
+        self.assertTrue(all(k.startswith('curve') for k in held['Curves']))
+        self.assertTrue(all(k.startswith('hair') for k in held['Hair']))
+
+
 class Meshes(unittest.TestCase):
     """Rounding where meshes meet (the SDF blend, rounding/round_blend.h), n-gons, and the meshes' own space."""
     CUBE = [[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
@@ -266,6 +293,61 @@ class Meshes(unittest.TestCase):
         self.assertGreaterEqual(lo[0], -0.5 - 1e-6)  # not the whole of either box along x: about x = 0.3..0.5
         self.assertLessEqual(hi[0], 1.3 + 1e-6)
         self.assertEqual(sorted(p.name for p in folder.iterdir() if p.suffix == '.mmsh'), [])  # mesh files removed
+
+    def crossing_cubes(self, inside_out=False):
+        """Two cubes of 1 crossing (the second moved 0.8 along x and 0.3 up), rounding 0.05 on their MoonRay tabs, their
+        materials ra and rb; the baker the repo's own, its cache a folder of the test's."""
+        import tempfile
+        from moonray_modo import render_booleans
+        exe = pathlib.Path(__file__).resolve().parents[1] / 'build/native-avx/bin/sdf_bake.exe'
+        if not exe.is_file():
+            self.skipTest('sdf_bake.exe is not built')
+        folder = pathlib.Path(tempfile.mkdtemp())
+        held = render_booleans.baker, render_booleans.cache, round_edges.on
+        render_booleans.baker, render_booleans.cache, round_edges.on = (lambda: exe), (lambda: folder), (lambda: True)
+        self.addCleanup(lambda: (setattr(render_booleans, 'baker', held[0]), setattr(render_booleans, 'cache', held[1]),
+                                 setattr(round_edges, 'on', held[2])))
+        def box(name, x, y, tag, flip):
+            return {'name': name, 'identity': name, 'vertices': self.CUBE,
+                    'faces': [list(reversed(f)) for f in self.FACES] if flip else self.FACES,
+                    'material': tag, 'face_materials': [tag] * 6, 'visibility': [True] * 9,
+                    'matrix': [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, x, y, 0, 1], 'geometry_settings': {'round_width': 0.05}}
+        return {'materials': {'ra': {}, 'rb': {}}, 'meshes': [box('a', 0.0, 0.0, 'ra', inside_out), box('b', 0.8, 0.3, 'rb', False)]}
+
+    def test_crossing_meshes_get_a_geometric_fillet(self):
+        # The user, 2026-12-11: "we need to get geometric fillets". Where two rounding meshes cross, a strip of quads
+        # along the curve they cross on, outside both, each half in the material of the mesh it meets; nothing baked.
+        for inside_out in (False, True):
+            scene = self.crossing_cubes(inside_out)
+            round_edges.add_fillets(scene)
+            fillets = [m for m in scene['meshes'] if m.get('round_fillet')]
+            self.assertEqual(len(fillets), 1, inside_out)
+            fillet = fillets[0]
+            self.assertTrue(fillet['identity'].startswith(round_edges.FILLET))
+            self.assertEqual(set(fillet['face_materials']), {'ra', 'rb'})
+            self.assertEqual(len(fillet['normals']), 4 * len(fillet['faces']))
+            self.assertEqual(fillet['visibility'], [True] * 9)
+            self.assertEqual(scene['fillet_pairs'], [('a', 'b')])
+            # In the valley outside both cubes (a: -.5..+.5 each way; b: .3..1.3 along x, -.2..+.8 up): each row's middle
+            # (nine points a row) outside both; nothing further inside either hard cube than its rounded corners cut away
+            # (a right angle's rounding is 0.41 of the width inside its hard corner: there the fillet follows the
+            # rounding, not the hard corner, 2026-12-11).
+            def depth(p):
+                a = min(0.5 - abs(c) for c in p)
+                b = min(p[0] - 0.3, 1.3 - p[0], p[1] + 0.2, 0.8 - p[1], 0.5 - abs(p[2]))
+                return max(a, b)
+            middles = fillet['vertices'][4::9]
+            self.assertTrue(middles)
+            self.assertTrue(all(depth(p) <= 1e-4 for p in middles), inside_out)
+            self.assertLessEqual(max(depth(p) for p in fillet['vertices']), (2 ** 0.5 - 1) * 0.05 + 1e-4, inside_out)
+            # The fillet is not rounded itself, and the pair it serves is left out of the baked blends.
+            self.assertEqual(round_edges.width_of(fillet, scene['materials']), 0.0)
+            made = self.baked()
+            self.assertEqual(round_edges.blends(scene, {'a': ['m1'], 'b': ['m2']}), [])
+            self.assertEqual(made, [])
+            # Read again: the fillet replaced, not added twice.
+            round_edges.add_fillets(scene)
+            self.assertEqual(len([m for m in scene['meshes'] if m.get('round_fillet')]), 1)
 
     def test_a_concave_ngon_rounds_its_notch_inward(self):
         # An L-shaped prism: its caps are concave hexagons, their centroids outside the notch's edges. The notch's

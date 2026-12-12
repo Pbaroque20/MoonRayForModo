@@ -27,6 +27,8 @@ MESH_GRID = 4
 SURFACE_GRAPHS = ('volumeSurf',)
 # The grid's cells along the longest side of what is baked.
 CELLS = 160
+# What sdf_bake --fillet makes: changed with it, so that fillets kept in the cache from an older one are made again.
+FILLET_VERSION = 'fillet-5'
 
 
 def on():
@@ -315,9 +317,23 @@ def bake(points, faces, region=None, cells=CELLS):
     return target
 
 
+def triangles(points, faces):
+    """The mesh's triangles as MoonRay cuts its faces (polygons.corners: an n-gon ear-clipped, so a concave one is cut
+    along its outline, not fanned across its notch), flat (three points each), and each triangle's face."""
+    from .polygons import corners
+    flat, face_of = [], []
+    for f, face in enumerate(faces):
+        if len(face) < 3:
+            continue
+        places = corners(face, points)
+        flat.extend(face[c] for c in places)
+        face_of.extend([f] * (len(places) // 3))
+    return flat, face_of
+
+
 def mesh_body(points, faces):
     """A mesh as sdf_bake reads it (.mmsh): its bytes, and their hash."""
-    tris = [v for f in faces for i in range(1, len(f) - 1) for v in (f[0], f[i], f[i + 1])]
+    tris, _ = triangles(points, faces)
     flat = [c for p in points for c in p]
     body = b'MMSH1' + struct.pack('<II', len(points), len(tris) // 3) + struct.pack('<%df' % len(flat), *flat) + \
         struct.pack('<%dI' % len(tris), *tris)
@@ -394,6 +410,49 @@ def meet_many(meshes, requests):
         else:
             raise ValueError('sdf_bake could not read the meshes')
     return boxes
+
+
+def fillet_many(meshes, requests):
+    """Geometric fillets where pairs of meshes cross: requests are ((body, key), (body, key), radius[, width a, width b,
+    angle a, angle b]: each mesh's own rounded edges, which the fillet follows round their corners); for each, the
+    strip (vertices, normals, quads, sides, triangles: booleans/sdf_bake.cpp filletBatch) or None where they do not
+    cross. Kept in the cache folder by what the meshes are; those not made yet in one sdf_bake run (--fillet). Raises
+    ValueError if the baker cannot make them (a runtime from before 0.6.3.2)."""
+    from array import array
+    files, missing = [], []
+    for (body_a, key_a), (body_b, key_b), radius, *own in requests:
+        own = ['%r' % float(v) for v in own]
+        target = cache() / ('fillet-' + hashlib.sha256(('%s %s %r %s %s' % (key_a, key_b, float(radius), ' '.join(own), FILLET_VERSION)).encode()).hexdigest() + '.mfil')
+        files.append(target)
+        if not target.is_file():
+            missing.append([str(meshes.path(body_a, key_a)), str(meshes.path(body_b, key_b)), '%r' % float(radius), str(target)] + own)
+    if missing:
+        printed = _run_baker('--fillet', missing)
+        if printed is None or len(printed) != len(missing) or not all(line.startswith('ok') for line in printed):
+            raise ValueError('This runtime\'s sdf_bake.exe does not make fillets')
+    strips = []
+    for target in files:
+        data = target.read_bytes()
+        if data[:5] != b'MFIL1':
+            raise ValueError('Not a fillet file: ' + target.name)
+        nv, nq = struct.unpack_from('<II', data, 5)
+        if not nq:
+            strips.append(None)
+            continue
+        at = 13
+        def take(kind, count, size):
+            nonlocal at
+            values = array(kind)
+            values.frombytes(data[at:at + count * size])
+            at += count * size
+            return values
+        points, normals, quads = take('f', 3 * nv, 4), take('f', 3 * nv, 4), take('I', 4 * nq, 4)
+        sides = data[at:at + nq]
+        at += nq
+        tris = take('I', nq, 4)
+        strips.append(([tuple(points[i:i + 3]) for i in range(0, 3 * nv, 3)], [tuple(normals[i:i + 3]) for i in range(0, 3 * nv, 3)],
+                       [list(quads[i:i + 4]) for i in range(0, 4 * nq, 4)], list(sides), list(tris)))
+    return strips
 
 
 def bake_many(meshes, requests):

@@ -260,6 +260,94 @@ def _bounds(points):
     return [min(p[k] for p in points) for k in range(3)], [max(p[k] for p in points) for k in range(3)]
 
 
+# Fillets (geometry) where rounding meshes cross; marked so that they are not rounded themselves, and so that blends()
+# leaves their pairs to them.
+FILLET = 'round_fillet:'
+
+
+def _face_of_triangles(points, faces):
+    """Each triangle's face, in the order render_booleans.mesh_body cuts them."""
+    from . import render_booleans
+    return render_booleans.triangles(points, faces)[1]
+
+
+def _angle(mesh):
+    """A mesh's rounding angle (its MoonRay tab), in degrees."""
+    try:
+        return max(0.0, min(180.0, float((mesh.get('geometry_settings') or {}).get('round_angle', 40.0) or 0.0)))
+    except (TypeError, ValueError):
+        return 40.0
+
+
+def add_fillets(result):
+    """Where two rounding meshes cross, a fillet of their wider width along the curve they cross on, as a mesh of its
+    own in result['meshes']: each half wears the material of the mesh it meets, with that mesh's visibility. Every
+    renderer draws it as geometry; nothing is baked into grids, and no ray pays for it beyond the triangles. Pairs that
+    only touch, without crossing, are left to blends(). (The user, 2026-12-11: "we need to get geometric fillets".)"""
+    from . import render_booleans
+    result['meshes'] = [m for m in result.get('meshes') or [] if not str(m.get('identity', '')).startswith(FILLET)]
+    result['fillet_pairs'] = []
+    if not on():
+        return
+    materials = result.get('materials') or {}
+    found = []
+    for mesh in result['meshes']:
+        if mesh.get('instances') or not mesh.get('faces') or mesh.get('boolean_face'):
+            continue
+        width = width_of(mesh, materials)
+        if width > 0.0:
+            points, faces = render_booleans.world_mesh(mesh)
+            if points:
+                found.append((mesh, width, points, faces, _bounds(points)))
+    candidates = []
+    for i in range(len(found)):
+        for j in range(i + 1, len(found)):
+            a, b = found[i], found[j]
+            k = max(a[1], b[1])
+            if all(max(a[4][0][c], b[4][0][c]) - 3 * k <= min(a[4][1][c], b[4][1][c]) + 3 * k for c in range(3)):
+                candidates.append((i, j, k))
+    if not candidates:
+        return
+    bodies = {}
+
+    def body(n):
+        if n not in bodies:
+            bodies[n] = render_booleans.mesh_body(found[n][2], found[n][3])
+        return bodies[n]
+    try:
+        with render_booleans.Meshes() as meshes:
+            strips = render_booleans.fillet_many(meshes, [(body(i), body(j), k, found[i][1], found[j][1], _angle(found[i][0]), _angle(found[j][0]))
+                                                          for i, j, k in candidates])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return  # no baker that makes fillets: blends() rounds the creases as before
+    identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    face_of = {}
+    for (i, j, k), strip in zip(candidates, strips):
+        if strip is None:
+            continue
+        points, normals, quads, sides, tris = strip
+        a, b = found[i][0], found[j][0]
+        tags = []
+        for side, tri in zip(sides, tris):
+            n = j if side else i
+            mesh = found[n][0]
+            if n not in face_of:
+                face_of[n] = _face_of_triangles(found[n][2], found[n][3])
+            own = mesh.get('face_materials') or []
+            face = face_of[n][tri] if tri < len(face_of[n]) else 0
+            tags.append(own[face] if face < len(own) and own[face] else mesh.get('material', ''))
+        fillet = {'name': 'Fillet of %s and %s' % (a.get('name'), b.get('name')),
+                  'identity': FILLET + str(a.get('identity')) + '|' + str(b.get('identity')),
+                  'vertices': points, 'faces': quads, 'matrix': list(identity), 'material': tags[0] if tags else '',
+                  'face_materials': tags, 'uvs': [], 'normals': [normals[v] for q in quads for v in q], 'uv_sets': {},
+                  'smooth': True, 'subdivision': False, 'subdivision_level': 1, 'object_override': False,
+                  'geometry_settings': {}, 'round_fillet': True}
+        if a.get('visibility') is not None:
+            fillet['visibility'] = a['visibility']
+        result['meshes'].append(fillet)
+        result['fillet_pairs'].append((str(a.get('identity')), str(b.get('identity'))))
+
+
 def blends(scene, names):
     """['blend <a> <b> <width> <field a> <field b>'] for each pair of rounding meshes that meet (paths with spaces as
     %20). Instanced meshes are left out (their fields would be in their own space)."""
@@ -267,7 +355,7 @@ def blends(scene, names):
     materials = scene.get('materials') or {}
     found = []
     for mesh in scene.get('meshes') or []:
-        if mesh.get('instances') or not mesh.get('faces'):
+        if mesh.get('instances') or not mesh.get('faces') or mesh.get('round_fillet'):
             continue
         width = width_of(mesh, materials)
         if not width > 0.0:
@@ -278,6 +366,7 @@ def blends(scene, names):
         points, faces = render_booleans.world_mesh(mesh)
         if points:
             found.append((identity, width, points, faces, _bounds(points)))
+    filleted = {tuple(p) for p in scene.get('fillet_pairs') or []}
     # Pairs whose bounds come within reach; then where their surfaces truly do (render_booleans.meet_many: in a car every
     # panel's bounds overlap the body's, and a hundred grids of hundreds of megabytes were baked over whole overlaps for
     # pairs that mostly never touch, the user's Hyundai 2026-12-11); then both fields over that meeting alone, at most
@@ -292,6 +381,8 @@ def blends(scene, names):
             hi = [min(a[4][1][c], b[4][1][c]) + pad for c in range(3)]
             if any(h <= l for l, h in zip(lo, hi)):
                 continue  # too far apart to meet
+            if (a[0], b[0]) in filleted or (b[0], a[0]) in filleted:
+                continue  # a geometric fillet where they cross (add_fillets)
             candidates.append((i, j, k, lo, hi))
     lines = []
     if not candidates:
