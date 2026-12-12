@@ -326,6 +326,15 @@ class HighlightsOnly(unittest.TestCase):
         self.assertIn('HVD_ISPC_PAD(mPad2, 20)', port)  # in the padding: the intersection's size and members' places kept
         self.assertIn('params->mDiffuseNormal = normalize(face);', port)
         self.assertIn('    patch_highlights()\n', port)
+        # MoonLightIPR: the diffuse drawn and weighed about its own normal (a low sun past the turn is not left out).
+        self.assertIn('else wi = ownDiffuse(surface) ? Frame(surface.diffuseNormal).toWorld(sampleDiffuse(u1, u2)) : sampleDiffuse(u1, u2);', kernel)
+        # The kit's plain materials are UsdPreviewSurface, in MoonRay and XPU2: their Lambertian by the face's normal too
+        # (only DwaBase's had it at first, and a plain red cube still darkened along its edges in XPU2).
+        self.assertIn('LambertianBRDF_init(diffuseRefl, diffuseN, albedo);', port)
+        self.assertIn('USD_PREVIEW: [', port)
+        usd = read('xpu2/interactive/shade_material.h')
+        self.assertIn('addLambertianBRDF(bb, LambertianBRDF{diffuseN, albedo, nullptr}, 1.0f, Physical, AovDiffuse);', usd)
+        self.assertIn('const V3 face = N - st.modoRoundDelta;', usd)
 
 
 class Through(unittest.TestCase):

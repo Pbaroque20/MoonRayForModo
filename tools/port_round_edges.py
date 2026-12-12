@@ -207,6 +207,7 @@ BUNDLE_HOOK = BUNDLE + '    ' + HOOK_COMMENT + '''        modoRoundEdges(tls, sc
 
 SHADING = RENDERING / 'shading'
 DWABASE = ROOT / 'upstream/openmoonray/moonray/moonshine/lib/material/dwabase/ispc/DwaBase.ispc'
+USD_PREVIEW = ROOT / 'upstream/openmoonray/moonray/moonray/dso/material/UsdPreviewSurface/UsdPreviewSurface.ispc'
 HIGHLIGHTS_MARK = 'mModoRoundDelta'
 HIGHLIGHTS = {
     SHADING / 'ispc/Intersection.hh': [
@@ -254,6 +255,25 @@ HIGHLIGHTS = {
          "        if (dot(face, face) > 0.0f) params->mDiffuseNormal = normalize(face);\n"
          "    }\n"
          "}\n"),
+    ],
+    # The kit's plain materials are UsdPreviewSurface: its Lambertian, by the face's own normal there too.
+    USD_PREVIEW: [
+        ("    // Diffuse\n"
+         "    if (!isBlack(albedo)) {\n"
+         "        LambertianBRDF diffuseRefl;\n"
+         "        LambertianBRDF_init(diffuseRefl, N, albedo);\n",
+         "    // Diffuse\n"
+         "    if (!isBlack(albedo)) {\n"
+         "        // Modo: a rounded edge rounded in its highlights only (tools/port_round_edges.py, the intersection's\n"
+         "        // mModoRoundDelta): the diffuse lit by the face's own normal, the reflections (N) by the turned one.\n"
+         "        varying Vec3f diffuseN = N;\n"
+         "        const varying Vec3f modoRoundDelta = state.mModoRoundDelta;\n"
+         "        if (dot(modoRoundDelta, modoRoundDelta) > 0.0f) {\n"
+         "            const varying Vec3f face = N - modoRoundDelta;\n"
+         "            if (dot(face, face) > 0.0f) diffuseN = normalize(face);\n"
+         "        }\n"
+         "        LambertianBRDF diffuseRefl;\n"
+         "        LambertianBRDF_init(diffuseRefl, diffuseN, albedo);\n"),
     ],
 }
 

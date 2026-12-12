@@ -430,7 +430,17 @@ X2_CALL void shadeUsdPreviewSurface(const UsdPreviewSurfaceParams& p, U32 flags,
             }
         }
     }
-    if (!isBlack(albedo)) addLambertianBRDF(bb, LambertianBRDF{N, albedo, nullptr}, 1.0f, Physical, AovDiffuse);
+    if (!isBlack(albedo)) {
+        // Modo's rounded edges in their highlights only (round_xpu2.h shadeTurn, State::modoRoundDelta): the diffuse lit
+        // by the face's own normal, the reflections (N) by the turned one, as DwaBase's (shade_dwabase.h).
+        V3 diffuseN = N;
+        if (dot(st.modoRoundDelta, st.modoRoundDelta) > 0.0f) {
+            const V3 face = N - st.modoRoundDelta;
+            const float l = length(face);
+            if (l > 0.0f) diffuseN = face / l;
+        }
+        addLambertianBRDF(bb, LambertianBRDF{diffuseN, albedo, nullptr}, 1.0f, Physical, AovDiffuse);
+    }
 }
 // UsdPreviewSurface::presence: 1 where the opacity reaches the threshold, else 0.
 X2_HD inline float presenceUsdPreviewSurface(const UsdPreviewSurfaceParams& p) {
