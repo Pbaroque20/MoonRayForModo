@@ -245,6 +245,9 @@ MEET_REACH = 2.0
 
 
 ROUNDED = 'Rounded edges'
+# The notice when MoonRay renders such a scene in vector mode in place of XPU (the user's words, 2026-12-11).
+XPU_NOTICE = ("MoonRay XPU: rounded edges are unsupported. They only work in vector mode, so this scene renders in vector "
+              "mode. Turn off Rounded edges (Preferences > MoonRay > Source Overrides) to render in XPU again.")
 
 
 def moonray_cpu_only(snapshot):

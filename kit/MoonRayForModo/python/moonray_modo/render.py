@@ -725,7 +725,8 @@ class Renderer(QtCore.QObject):
                 self.moonray_mode='vectorized'
             else:
                 mode='vectorized'
-                request['snapshot'].setdefault('warnings',[]).append(cpu_only(request['snapshot'])+" are rendered in MoonRay's vector mode: its GPU mode does not draw them rightly in this build.")
+                from .round_edges import XPU_NOTICE
+                request['snapshot'].setdefault('warnings',[]).append(XPU_NOTICE)
         self.backend_status={'auto':'Auto requested (XPU → Vector → Scalar)','xpu':'XPU requested','vectorized':'Vector requested','vector':'Vector requested','scalar':'Scalar requested'}[mode]
         self.buffer_key = 'beauty'
         self.buffer_path = self.current_base.with_suffix('.buffer.exr')
