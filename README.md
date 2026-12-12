@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 
 - **Car windows render as glass again**, where glass modelled as two surfaces showed as a mirror
 - **XPU2 keeps scenes with many rounded edges where meshes meet**, where it ran out of memory and left them to MoonRay XPU
-- **Rounded edges where meshes meet are prepared together**, on every processor thread
+- **Rounded edges where meshes meet are prepared far faster**, only where meshes really touch
 
 **0.6.3.1 brought:**
 
@@ -164,7 +164,7 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 
 - **Car windows and other glass modelled as two surfaces render as glass again**, where they showed as mirrors. The switch **Open sheets refract alike from both sides** (Preferences > MoonRay), new in 0.6.3, is now off by default: turn it on only for glass made of a single sheet, such as a pane, a leaf or an insect's wing.
 - **XPU2 keeps scenes with many rounded edges where meshes meet**, where it ran out of memory, shrank the scene's textures four times over and left the scene to MoonRay XPU.
-- **Rounded edges where meshes meet are prepared together**, on every processor thread, where each pair of meshes was prepared one after another (as before, only the first render of a scene does this).
+- **Rounded edges where meshes meet are prepared far faster, and render faster:** only where two meshes' surfaces really touch, where every pair whose bounds overlapped was prepared over the whole overlap, all of it at once on every processor thread. The Hyundai N Vision 74 scene's preparation went from 7.7 GB to 1.4 GB, about 30 seconds the first time and 2 seconds after. The old preparations in the cache folder's Booleans folder are no longer used and can be deleted.
 
 ## New in 0.6.3.1
 
