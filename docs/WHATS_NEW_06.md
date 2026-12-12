@@ -21,6 +21,7 @@ Rendered in MoonRay and XPU2.
 
 ## New in 0.6.3.2
 
+- **XPU2's final renders always start with the full scene:** the switch Coarse first picture in renders (Preferences > MoonRay > XPU2) is gone. Realtime keeps its quick first picture.
 - **Rounded edges come from the MoonRay tab alone:** an object's edges round only where its MoonRay tab's Rounded Edge Width is set. Modo's own Rounded Edge Width on materials is no longer read, so scenes whose materials carry it (often imported ones) no longer round edges, or prepare rounding where meshes meet, that nobody asked for.
 - **Car windows and other glass modelled as two surfaces render as glass again**, where they showed as mirrors. The switch **Open sheets refract alike from both sides** (Preferences > MoonRay), new in 0.6.3, is now off by default: turn it on only for glass made of a single sheet, such as a pane, a leaf or an insect's wing.
 - **XPU2 keeps scenes with many rounded edges where meshes meet**, where it ran out of memory, shrank the scene's textures four times over and left the scene to MoonRay XPU.

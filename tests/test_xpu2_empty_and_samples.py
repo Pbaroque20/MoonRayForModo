@@ -49,16 +49,17 @@ class SmallInstances(unittest.TestCase):
 
 
 class CoarseRenders(unittest.TestCase):
-    def test_a_switch_off_by_default(self):
-        # A final render starts with the full scene unless Coarse first picture in renders is on (the user, 2026-12-11:
-        # the coarse pass restarted the mosquito at 83%; then "make it a switch", the first pixel later without it).
+    def test_renders_never_start_coarse(self):
+        # A final render starts with the full scene (the user, 2026-12-11: the coarse pass restarted the mosquito at 83%);
+        # its switch was taken out ("remove the coarse first picture option"). Realtime keeps its quick first picture.
         session = (XPU2 / 'xpu2_session.cc').read_text(encoding='utf-8')
-        self.assertIn('limits.coarse = coarseFirst && (realtimeAsked() ? !plan : coarseRenders) && heavyTessellation();', session)
-        self.assertIn('scene.coarseRenders = envOn("XPU2_SESSION_COARSE_RENDERS", false);', session)
+        self.assertIn('limits.coarse = coarseFirst && realtimeAsked() && !plan && heavyTessellation();', session)
+        self.assertNotIn('XPU2_SESSION_COARSE_RENDERS', session)
         kit = ROOT / 'kit/MoonRayForModo'
-        self.assertIn("'xpu2/coarse_renders': (False, bool)", (kit / 'python/moonray_modo/preferences.py').read_text(encoding='utf-8'))
-        self.assertIn("'XPU2_SESSION_COARSE_RENDERS': '1' if xpu2_coarse_renders() else '0',", (kit / 'python/moonray_modo/native.py').read_text(encoding='utf-8'))
-        self.assertIn('cmd moonray.pref.xpu2CoarseRenders ?', (kit / 'preferences.cfg').read_text(encoding='utf-8'))
+        for name in ('python/moonray_modo/preferences.py', 'python/moonray_modo/native.py', 'preferences.cfg', 'lxserv/moonray_preferences.py'):
+            text = (kit / name).read_text(encoding='utf-8')
+            self.assertNotIn('coarse_renders', text, name)
+            self.assertNotIn('CoarseRenders', text, name)
 
 
 class ManyTextures(unittest.TestCase):
