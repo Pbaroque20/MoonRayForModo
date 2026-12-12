@@ -6,11 +6,18 @@
 
 ## Coming in 0.6.4
 
-- **Glories and coronas:** dwRainVolume's drops can be as small as cloud and fog droplets (Drop Radius down to 0.001 mm, with Rain Rate 0). Such droplets show a **glory**, coloured rings about the point opposite the sun, around your shadow on fog, and a **corona**, coloured rings about the sun seen through them, besides a white fogbow. Rendered in MoonRay and XPU2.
+- **Atmospherics**, a new group under MoonRay > Add MoonRay Item, for the sky's own effects: dwRainVolume moves there, beside two new items.
+- **dwFogVolume:** fog or cloud of water droplets, by their size in micrometres and how far you see through it. Seen with the sun behind you, it shows a **glory**, coloured rings around your shadow on the fog; looking toward the sun, a **corona**, coloured rings about the sun; and a white fogbow. It picks or makes its sun when you create it, as dwRainVolume does.
 
   ![A glory (left): coloured rings about the point opposite the sun in a fog of 10 micrometre droplets; a corona (right): coloured rings about the sun seen through the same fog](images/rain-volume-glory-corona.png)
 
-- **Atmospherics:** dwRainVolume is now in its own group, MoonRay > Add MoonRay Item > Atmospherics.
+- **dwIceCloud:** a thin cloud of ice crystals that makes **halos** about the sun: the 22 degree halo, red on its inside with the sky darker within it, and, with compact crystals, the fainter 46 degree halo. Its crystals can be flat plates, compact prisms or long columns. Created, it stands between the camera and the sun, where its halos show.
+
+  ![An ice cloud before the sun: the bright 22 degree halo, red on its inner edge, and the faint 46 degree halo around it](images/ice-cloud-halos.png)
+
+- dwRainVolume's drops can also be as small as cloud droplets (Rain Rate 0), with the same glory and corona.
+
+Rendered in MoonRay and XPU2.
 
 ## New in 0.6.3.1
 

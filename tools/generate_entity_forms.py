@@ -171,7 +171,7 @@ categories = {}
 ORDER = ('light', 'lightfilter', 'camera', 'geometry', 'volume', 'atmospherics', 'displayfilter')
 # Items the menu groups apart from their kind, which is unchanged everywhere else (their forms, how they render): the
 # sky's own effects (the user, 2026-12-11: "a new group called Atmospherics"), the rain and its bows, glories and coronas.
-MENU_GROUPS = {'RainVolume': ('atmospherics', 'Atmospherics')}
+MENU_GROUPS = {name: ('atmospherics', 'Atmospherics') for name in ('RainVolume', 'FogVolume', 'IceCloudVolume')}
 
 
 def menu_group(name):

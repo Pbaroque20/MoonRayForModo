@@ -8291,6 +8291,257 @@
     "source": "kit",
     "override": "backplate"
   },
+  "FogVolume": {
+    "category": "volume",
+    "category_label": "Volumes",
+    "override": "rainbow",
+    "placed": false,
+    "source": "kit",
+    "attributes": {
+      "droplet_radius": {
+        "name": "droplet_radius",
+        "type": "Float",
+        "default": 10.0,
+        "group": "Fog",
+        "label": "droplet radius (um)",
+        "comment": "The droplets' mean radius, in micrometres (1 to 25; fog and cloud about 10). Seen from the sun's side, they make a glory: coloured rings about the point opposite the sun, around the camera's shadow on the fog. Looking toward the sun, a corona: coloured rings about the sun. Smaller droplets give wider rings, and a broader, whiter fogbow."
+      },
+      "droplet_spread": {
+        "name": "droplet_spread",
+        "type": "Float",
+        "default": 0.1,
+        "group": "Fog",
+        "label": "droplet spread",
+        "comment": "How much the droplets' sizes vary (the deviation of their natural logarithm): 0 for droplets all alike, the most rings; about 0.1 in a fresh fog; larger washes the rings out."
+      },
+      "visibility": {
+        "name": "visibility",
+        "type": "Float",
+        "default": 300.0,
+        "group": "Fog",
+        "label": "visibility (m)",
+        "comment": "How far one sees through the fog, in metres (meteorological visibility): 50 thick fog, 300 fog, 1000 mist and haze. A glory or corona is clearest through thin fog."
+      },
+      "bake_divisions": {
+        "comment": "Divide widest axis by this many divisions",
+        "default": 100,
+        "group": "Volume Baking",
+        "name": "bake_divisions",
+        "type": "Int"
+      },
+      "bake_resolution_mode": {
+        "comment": "Method to specify grid resolution of baked density grid. Choices are: \\t\\t\"default\": For shaders that are bound to vdb volumes, use vdb resolution. \\t\\t\\t\\t\\t\\tFor shaders that are bounds to mesh geometries use 100 divisions \\t\\t\"divisions\": Specify number of divisions. \\t\\t\"voxel size\": Specify voxel size.",
+        "default": 0,
+        "enum": {
+          "default": 0,
+          "divisions": 1,
+          "voxel size": 2
+        },
+        "group": "Volume Baking",
+        "label": "bake resolution mode",
+        "name": "bake_resolution_mode",
+        "type": "Int"
+      },
+      "bake_voxel_size": {
+        "comment": "Size of voxel in world space",
+        "default": 10.0,
+        "group": "Volume Baking",
+        "name": "bake_voxel_size",
+        "type": "Float"
+      },
+      "fallback_anisotropy": {
+        "comment": "How forward the rain scatters where it shows no rainbow (MOONRAY_MODO_RAINBOW=0 or no table): MoonRay's own Henyey-Greenstein phase.",
+        "default": 0.85,
+        "group": "Fog",
+        "name": "fallback_anisotropy",
+        "type": "Float"
+      },
+      "label": {
+        "comment": "label used in light aovs",
+        "default": "",
+        "name": "label",
+        "type": "String"
+      },
+      "modo_size": {
+        "comment": "The fog bank's size, in metres across, high and deep (its own box, about where the item stands).",
+        "default": [
+          2000.0,
+          1000.0,
+          200.0
+        ],
+        "group": "Fog",
+        "label": "fog size",
+        "name": "modo_size",
+        "type": "Vec3f"
+      },
+      "modo_sun": {
+        "comment": "The directional light that is the sun. The rainbow forms around the point opposite it, 42 degrees out: place the curtain on the far side of the scene from the sun to see it.",
+        "group": "Fog",
+        "interface": "LIGHT",
+        "label": "sun",
+        "name": "modo_sun",
+        "type": "SceneObject*"
+      },
+      "feather": {
+        "comment": "How softly the rain and its rainbow fade out toward the curtain's sides, top and bottom: the fade's share of the curtain's half width and half height (0: hard edges, 1: from the middle).",
+        "default": 0.0,
+        "group": "Fog",
+        "name": "feather",
+        "type": "Float"
+      },
+      "hide_drops": {
+        "comment": "The fog's droplets are not seen, only the colours of its glory, corona and fogbow: no grey haze, nothing behind the fog dimmed.",
+        "default": false,
+        "group": "Fog",
+        "label": "hide droplets",
+        "name": "hide_drops",
+        "type": "Bool"
+      },
+      "infinite_depth": {
+        "comment": "The curtain has no back: its rainbow shows as an endless curtain's would, whatever its depth, like part of the environment. The rain then neither dims nor hazes what is behind it.",
+        "default": false,
+        "group": "Fog",
+        "label": "infinite depth",
+        "name": "infinite_depth",
+        "type": "Bool"
+      },
+      "rainbow_bands": {
+        "comment": "Which bows the rain shows: both; the lower (the primary, inner and brighter, with the brighter sky inside it) only; or the higher (the secondary, outer, its colours reversed) only. The other's light is taken out of the rain (rainbow/rainbow_phase.h Mixer::bands).",
+        "default": 0,
+        "enum": {
+          "both": 0,
+          "lower only": 1,
+          "higher only": 2
+        },
+        "group": "Fog",
+        "label": "fogbow bands",
+        "name": "rainbow_bands",
+        "type": "Int"
+      },
+      "surface_opacity_threshold": {
+        "comment": "Accumulated opacity that's considered the 'surface' for computing surface position and Z",
+        "default": 0.5,
+        "group": "Volume",
+        "name": "surface_opacity_threshold",
+        "type": "Float"
+      }
+    }
+  },
+  "IceCloudVolume": {
+    "category": "volume",
+    "category_label": "Volumes",
+    "override": "rainbow",
+    "placed": false,
+    "source": "kit",
+    "attributes": {
+      "crystal_shape": {
+        "name": "crystal_shape",
+        "type": "Float",
+        "default": 1.0,
+        "group": "Ice",
+        "label": "crystal shape",
+        "comment": "The ice crystals' length over their width (0.05 to 10): below 1 flat plates, above 1 long columns, about 1 compact prisms. Every shape makes the 22 degree halo about the sun, red inside; compact crystals also make the fainter 46 degree halo."
+      },
+      "shape_spread": {
+        "name": "shape_spread",
+        "type": "Float",
+        "default": 0.5,
+        "group": "Ice",
+        "label": "shape spread",
+        "comment": "How much the crystals' shapes vary (the deviation of the natural logarithm of length over width): 0 for crystals all alike; about 0.5 in a cirrostratus."
+      },
+      "visibility": {
+        "name": "visibility",
+        "type": "Float",
+        "default": 5000.0,
+        "group": "Ice",
+        "label": "visibility (m)",
+        "comment": "How far one sees through the ice cloud, in metres (meteorological visibility): halos show best in thin cloud, a few kilometres. Lower is a thicker, whiter cloud."
+      },
+      "bake_divisions": {
+        "comment": "Divide widest axis by this many divisions",
+        "default": 100,
+        "group": "Volume Baking",
+        "name": "bake_divisions",
+        "type": "Int"
+      },
+      "bake_resolution_mode": {
+        "comment": "Method to specify grid resolution of baked density grid. Choices are: \\t\\t\"default\": For shaders that are bound to vdb volumes, use vdb resolution. \\t\\t\\t\\t\\t\\tFor shaders that are bounds to mesh geometries use 100 divisions \\t\\t\"divisions\": Specify number of divisions. \\t\\t\"voxel size\": Specify voxel size.",
+        "default": 0,
+        "enum": {
+          "default": 0,
+          "divisions": 1,
+          "voxel size": 2
+        },
+        "group": "Volume Baking",
+        "label": "bake resolution mode",
+        "name": "bake_resolution_mode",
+        "type": "Int"
+      },
+      "bake_voxel_size": {
+        "comment": "Size of voxel in world space",
+        "default": 10.0,
+        "group": "Volume Baking",
+        "name": "bake_voxel_size",
+        "type": "Float"
+      },
+      "fallback_anisotropy": {
+        "comment": "How forward the rain scatters where it shows no rainbow (MOONRAY_MODO_RAINBOW=0 or no table): MoonRay's own Henyey-Greenstein phase.",
+        "default": 0.85,
+        "group": "Ice",
+        "name": "fallback_anisotropy",
+        "type": "Float"
+      },
+      "label": {
+        "comment": "label used in light aovs",
+        "default": "",
+        "name": "label",
+        "type": "String"
+      },
+      "modo_size": {
+        "comment": "The ice cloud's size, in metres across, high and deep (its own box, about where the item stands). Made, it stands between the camera and the sun, facing the camera, where its halos show.",
+        "default": [
+          3000.0,
+          3000.0,
+          300.0
+        ],
+        "group": "Ice",
+        "label": "cloud size",
+        "name": "modo_size",
+        "type": "Vec3f"
+      },
+      "modo_sun": {
+        "comment": "The directional light that is the sun. The rainbow forms around the point opposite it, 42 degrees out: place the curtain on the far side of the scene from the sun to see it.",
+        "group": "Ice",
+        "interface": "LIGHT",
+        "label": "sun",
+        "name": "modo_sun",
+        "type": "SceneObject*"
+      },
+      "feather": {
+        "comment": "How softly the rain and its rainbow fade out toward the curtain's sides, top and bottom: the fade's share of the curtain's half width and half height (0: hard edges, 1: from the middle).",
+        "default": 0.0,
+        "group": "Ice",
+        "name": "feather",
+        "type": "Float"
+      },
+      "infinite_depth": {
+        "comment": "The curtain has no back: its rainbow shows as an endless curtain's would, whatever its depth, like part of the environment. The rain then neither dims nor hazes what is behind it.",
+        "default": false,
+        "group": "Ice",
+        "label": "infinite depth",
+        "name": "infinite_depth",
+        "type": "Bool"
+      },
+      "surface_opacity_threshold": {
+        "comment": "Accumulated opacity that's considered the 'surface' for computing surface position and Z",
+        "default": 0.5,
+        "group": "Volume",
+        "name": "surface_opacity_threshold",
+        "type": "Float"
+      }
+    }
+  },
   "RainVolume": {
     "attributes": {
       "bake_divisions": {
