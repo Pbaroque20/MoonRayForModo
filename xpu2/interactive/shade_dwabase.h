@@ -593,6 +593,13 @@ X2_CALL void resolveDwaBase(const DwaUniforms& u, const DwaInputs& in, const Sta
         p.normal = st.N;
         p.diffuseNormal = st.N;
     }
+    // A rounded edge in the highlights only (State::modoRoundDelta): the diffuse lit by the face's own normal, the
+    // reflections (p.normal) by the turned one.
+    if (st.modoRoundDelta.x != 0.0f || st.modoRoundDelta.y != 0.0f || st.modoRoundDelta.z != 0.0f) {
+        const V3 face = p.diffuseNormal - st.modoRoundDelta;
+        const float l = sqrtf(dot(face, face));
+        if (l > 0.0f) p.diffuseNormal = face / l;
+    }
     p.refractiveIndex = fmaxf(Epsilon, in.refractiveIndex);
 
     // DWABASE_resolveGlitterParams

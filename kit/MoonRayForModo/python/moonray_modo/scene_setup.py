@@ -5,7 +5,7 @@ display, environment and light multipliers and surfaces. Shared by the preview w
 which needs no preview window open."""
 
 # An object's rounded edges (its MoonRay tab; round_edges.py), which need no object overrides.
-ROUND_KEYS = ('round_width', 'round_angle', 'round_same_surface')
+ROUND_KEYS = ('round_width', 'round_angle', 'round_same_surface', 'round_highlights')
 
 
 def without_override(settings):

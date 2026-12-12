@@ -35,7 +35,8 @@ int main() {
                 "mesh room 1\ne 0 0 -1 0 0 1  0 1 0  1 0 0  0.1  0.1 0.1 -1  0.1 0\n"
                 "mesh split 2\ne 1 1 -1 1 1 0  0 1 0  1 0 0  0.1  0.9 0.9 -1  0.1 1\nm 0 0 1  0 0 -1\n"
                 "e 1 1 0 1 1 1  0 1 0  1 0 0  0.1  0.9 0.9 0  0.1 1\nm 0 0 1  0 0 -1\n"
-                "mesh glass 1\nthrough\ne 1 1 -1 1 1 1  0 1 0  1 0 0  0.1  0.9 0.9 -1  0.1 1\n")) {
+                "mesh glass 1\nthrough\ne 1 1 -1 1 1 1  0 1 0  1 0 0  0.1  0.9 0.9 -1  0.1 1\n"
+                "mesh shiny 1\nhighlights\ne 1 1 -1 1 1 1  0 1 0  1 0 0  0.1  0.9 0.9 -1  0.1 1\n")) {
         std::printf("%s\n", s.error.c_str());
         return 9;
     }
@@ -85,6 +86,8 @@ int main() {
     t = bendAt("split", 0.95f, 1, 0, 0, 1, 0, n, lift);
     expect("where two pieces of a line meet, turned once", t && std::fabs(n[0] - once[0]) < 1e-4f && std::fabs(n[1] - once[1]) < 1e-4f);
     expect("'through' marks the mesh that lets light through", s.through.count("glass") == 1 && s.through.count("cube") == 0);
+    expect("'highlights' marks the grid of a mesh rounded in its highlights only",
+           (s.grids[s.byName["shiny"]].flags & GridHighlightsOnly) && !(s.grids[s.byName["cube"]].flags & GridHighlightsOnly));
     std::printf("%d\n", bad);
     return bad;
 }
@@ -155,7 +158,8 @@ class Kit(unittest.TestCase):
         cube = next(m for m in scene['meshes'] if m['identity'] == 'cube')
         tab = options.object_values({'round_width': 0.04, 'round_angle': 30.0, 'round_same_surface': True, 'subdivision': True})
         kept = scene_setup.without_override(tab)
-        self.assertEqual(kept, {'override': False, 'round_width': 0.04, 'round_angle': 30.0, 'round_same_surface': True})
+        self.assertEqual(kept, {'override': False, 'round_width': 0.04, 'round_angle': 30.0, 'round_same_surface': True,
+                                'round_highlights': False})
         self.assertEqual(len(round_edges.rounded(dict(cube, geometry_settings=kept), scene['materials'])[0]), 4)
         # No width: as before, nothing but the override (the scene's digest unchanged for every other object).
         self.assertEqual(scene_setup.without_override(options.object_values({'round_angle': 30.0})), {'override': False})
@@ -251,12 +255,9 @@ class ZeroWidth(unittest.TestCase):
     def test_a_width_of_0_rounds_nothing_with_object_overrides_on_or_off(self):
         # The user, 2026-12-11: "make sure the kit understands that rounded edge width to 0 means that it shouldn't
         # calculate rounded edges even if there is an object override". Whatever else the tab and Modo's materials say.
-        from moonray_modo import options, render_booleans, scene_setup
-        held = round_edges.on, render_booleans.fillet_many, render_booleans.meet_many, render_booleans.bake_many
+        from moonray_modo import options, scene_setup
+        held = round_edges.on
         round_edges.on = lambda: True
-        def never(*args, **kwargs):
-            raise AssertionError('nothing to prepare at width 0')
-        render_booleans.fillet_many = render_booleans.meet_many = render_booleans.bake_many = never
         try:
             for override in (True, False):
                 scene = fixture.snapshot()
@@ -270,11 +271,8 @@ class ZeroWidth(unittest.TestCase):
                 self.assertEqual(round_edges.rounded(cube, scene['materials']), ([], []), override)
                 self.assertEqual(round_edges.width_of(cube, scene['materials']), 0.0, override)
                 self.assertEqual(round_edges.description(scene, {'cube': ['/modo/mesh/2']}), '', override)
-                round_edges.add_fillets(scene)
-                self.assertEqual([m for m in scene['meshes'] if m.get('round_fillet')], [], override)
-                self.assertEqual(round_edges.blends(scene, {'cube': ['/modo/mesh/2']}), [], override)
         finally:
-            round_edges.on, render_booleans.fillet_many, render_booleans.meet_many, render_booleans.bake_many = held
+            round_edges.on = held
 
 
 class MoonRayMode(unittest.TestCase):
@@ -287,6 +285,47 @@ class MoonRayMode(unittest.TestCase):
         render, panel = read('kit/MoonRayForModo/python/moonray_modo/render.py'), read('kit/MoonRayForModo/python/moonray_modo/panel.py')
         self.assertNotIn('cpu_only(', render)
         self.assertNotIn('XPU_NOTICE', render + panel)
+
+
+class HighlightsOnly(unittest.TestCase):
+    """The user, 2026-12-12: "yes the highlights only could work". An object's Highlights Only (its MoonRay tab): the
+    reflections turn as across the fillet, the diffuse keeps the face's own normal (round_core GridHighlightsOnly)."""
+    def test_the_kit_writes_it(self):
+        from moonray_modo import options, scene_setup
+        self.assertEqual(options.OBJECT['round_highlights'][0], False)
+        self.assertIn('round_highlights', scene_setup.ROUND_KEYS)
+        self.assertIs(options.object_values({'round_highlights': True})['round_highlights'], True)
+        held = round_edges.on
+        round_edges.on = lambda: True
+        try:
+            scene = rounding(fixture.snapshot())
+            names = {'cube': ['/modo/mesh/2']}
+            self.assertNotIn('highlights', round_edges.description(scene, names).splitlines())
+            cube = next(m for m in scene['meshes'] if m['identity'] == 'cube')
+            cube['geometry_settings'] = dict(cube['geometry_settings'], round_highlights=True)
+            lines = round_edges.description(scene, names).splitlines()
+            at = lines.index(next(line for line in lines if line.startswith('mesh /modo/mesh/2 ')))
+            self.assertIn('highlights', lines[at + 1:at + 3])
+        finally:
+            round_edges.on = held
+
+    def test_the_tab_has_it(self):
+        read = lambda path: (ROOT / path).read_text(encoding='utf-8')
+        self.assertIn('<list type="Control" val="cmd moonray.object.round_highlights ?">', read('kit/MoonRayForModo/layout.cfg'))
+        self.assertIn("'round_highlights'):", read('kit/MoonRayForModo/lxserv/moonray_commands.py'))
+
+    def test_every_engine_lights_the_diffuse_without_the_turn(self):
+        read = lambda path: (ROOT / path).read_text(encoding='utf-8')
+        kernel = read('moonlightipr/src/device/kernel.cu')
+        self.assertIn('rnde::GridHighlightsOnly', kernel)
+        self.assertIn('const float3 smoothed = roundHighlights ? unturned : ns;', kernel)
+        self.assertIn('grid->flags & rnde::GridHighlightsOnly', read('xpu2/interactive/round_xpu2.h'))
+        self.assertIn('st.modoRoundDelta', read('xpu2/interactive/shade_dwabase.h'))
+        port = read('tools/port_round_edges.py')
+        self.assertIn('isect.setModoRoundDelta(facing ? delta : -delta);', port)
+        self.assertIn('HVD_ISPC_PAD(mPad2, 20)', port)  # in the padding: the intersection's size and members' places kept
+        self.assertIn('params->mDiffuseNormal = normalize(face);', port)
+        self.assertIn('    patch_highlights()\n', port)
 
 
 class Through(unittest.TestCase):
@@ -333,162 +372,36 @@ class ObjectTab(unittest.TestCase):
                          [('Shadow Catcher', '1'), ('Rounded Edges', '0'), ('Glass', '0'), ('Subdivision and Shading', '0'),
                           ('Curves', '1'), ('Hair', '1')])
         held = {label: keys for label, _, keys in sections}
-        self.assertEqual(held['Rounded Edges'], ['round_width', 'round_angle', 'round_same_surface'])
+        self.assertEqual(held['Rounded Edges'], ['round_width', 'round_angle', 'round_same_surface', 'round_highlights'])
         self.assertEqual(held['Glass'], ['dielectric_priority'])
         self.assertTrue(all(k.startswith('curve') for k in held['Curves']))
         self.assertTrue(all(k.startswith('hair') for k in held['Hair']))
 
 
 class Meshes(unittest.TestCase):
-    """Rounding where meshes meet (the SDF blend, rounding/round_blend.h), n-gons, and the meshes' own space."""
+    """Meshes that meet (nothing baked where they do), n-gons, and the meshes' own space."""
     CUBE = [[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
     FACES = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
 
-    def scene(self, second_at):
+    def test_rounded_edges_never_bake(self):
+        # The user, 2026-12-12: "rounded edges shouldn't bake". Two rounding meshes that cross keep their own edges'
+        # rounding, each as a mesh of the description; where they meet nothing is baked, blended or added.
         def box(name, x):
             return {'name': name, 'identity': name, 'vertices': self.CUBE, 'faces': self.FACES, 'material': 'r',
                     'matrix': [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, x, 0, 0, 1], 'geometry_settings': {'round_width': 0.05}}
-        return {'materials': {'r': {}},
-                'meshes': [box('a', 0.0), box('b', second_at)]}
-
-    def baked(self, meets=True):
-        """render_booleans' baker stood in for: where the meshes meet (the whole overlap, or never), and the grids asked."""
-        from moonray_modo import render_booleans
-        made = []
-        def meet_many(meshes, requests):
-            return [((-9, -9, -9), (9, 9, 9)) if meets else None for _ in requests]
-        def bake_many(meshes, requests):
-            made.extend((region, cells) for _, region, cells in requests)
-            return [pathlib.Path('C:/Cache Folder/field%d.msdf' % (n + 1)) for n in range(len(requests))]
-        held = render_booleans.meet_many, render_booleans.bake_many
-        render_booleans.meet_many, render_booleans.bake_many = meet_many, bake_many
-        self.addCleanup(lambda: setattr(render_booleans, 'meet_many', held[0]) or setattr(render_booleans, 'bake_many', held[1]))
-        return made
-
-    def test_meshes_that_meet_are_blended(self):
-        made = self.baked()
-        lines = round_edges.blends(self.scene(0.8), {'a': ['/modo/mesh/1'], 'b': ['/modo/mesh/2']})
-        self.assertEqual(len(lines), 1)
-        word, first, second, width, field_a, field_b = lines[0].split()
-        self.assertEqual((word, first, second, float(width)), ('blend', '/modo/mesh/1', '/modo/mesh/2', 0.05))
-        self.assertEqual(field_a, 'C:/Cache%20Folder/field1.msdf')  # spaces kept apart from the line's own
-        # Both fields over where they meet (the overlap, three widths around), a cell 1/2.5 of the width along its
-        # longest side (1.3: the boxes' whole height).
-        (lo, hi), cells = made[0]
-        self.assertAlmostEqual(lo[0], 0.3 - 0.15)
-        self.assertAlmostEqual(hi[0], 0.5 + 0.15)
-        self.assertEqual(cells, 65)
-
-    def test_meshes_apart_are_not(self):
-        made = self.baked()
-        self.assertEqual(round_edges.blends(self.scene(3.0), {'a': ['m1'], 'b': ['m2']}), [])
-        self.assertEqual(made, [])
-
-    def test_bounds_that_overlap_but_surfaces_that_never_meet_bake_nothing(self):
-        # A car's panels: their bounds overlap the body's, their surfaces mostly never come near it (the user's Hyundai,
-        # 2026-12-11: a hundred grids of hundreds of megabytes). Only where the surfaces come within reach is baked.
-        made = self.baked(meets=False)
-        self.assertEqual(round_edges.blends(self.scene(0.8), {'a': ['m1'], 'b': ['m2']}), [])
-        self.assertEqual(made, [])
-
-    def test_a_long_meeting_is_baked_coarser_within_the_cell_budget(self):
-        made = self.baked()
-        scene = self.scene(0.8)
-        for mesh in scene['meshes']:
-            mesh['matrix'] = [40, 0, 0, 0, 0, 40, 0, 0, 0, 0, 40, 0] + mesh['matrix'][12:]
-        round_edges.blends(scene, {'a': ['m1'], 'b': ['m2']})
-        (lo, hi), cells = made[0]
-        sides = [h - l for l, h in zip(lo, hi)]
-        h = max(sides) / cells
-        self.assertLessEqual((sides[0] / h + 1) * (sides[1] / h + 1) * (sides[2] / h + 1), 1.1 * round_edges.BLEND_VOXELS)
-
-    def test_no_baker_leaves_the_edges(self):
-        from moonray_modo import render_booleans
-        held = render_booleans.meet_many, render_booleans.bake_many, render_booleans.bake
-        def broken(*args, **kwargs):
-            raise ValueError('This runtime has no sdf_bake.exe')
-        render_booleans.meet_many = render_booleans.bake_many = render_booleans.bake = broken
-        try:
-            self.assertEqual(round_edges.blends(self.scene(0.8), {'a': ['m1'], 'b': ['m2']}), [])
-        finally:
-            render_booleans.meet_many, render_booleans.bake_many, render_booleans.bake = held
-
-    def test_the_baker_finds_where_surfaces_meet(self):
-        # sdf_bake --meet itself: a box inside a bigger one (bounds overlapping, surfaces apart) never meets; two boxes
-        # crossing meet only about where they cross.
-        import tempfile
-        from moonray_modo import render_booleans
-        exe = pathlib.Path(__file__).resolve().parents[1] / 'build/native-avx/bin/sdf_bake.exe'
-        if not exe.is_file():
-            self.skipTest('sdf_bake.exe is not built')
-        folder = pathlib.Path(tempfile.mkdtemp())
-        held = render_booleans.baker, render_booleans.cache
-        render_booleans.baker, render_booleans.cache = (lambda: exe), (lambda: folder)
-        self.addCleanup(lambda: setattr(render_booleans, 'baker', held[0]) or setattr(render_booleans, 'cache', held[1]))
-        def box(scale, x):
-            return render_booleans.mesh_body([[x + scale * p[0], scale * p[1], scale * p[2]] for p in self.CUBE], self.FACES)
-        with render_booleans.Meshes() as meshes:
-            inside, crossing = render_booleans.meet_many(meshes, [(box(1.0, 0), box(0.4, 0), 0.1), (box(0.5, 0), box(0.5, 0.8), 0.1)])
-        self.assertIsNone(inside)
-        lo, hi = crossing
-        self.assertGreaterEqual(lo[0], -0.5 - 1e-6)  # not the whole of either box along x: about x = 0.3..0.5
-        self.assertLessEqual(hi[0], 1.3 + 1e-6)
-        self.assertEqual(sorted(p.name for p in folder.iterdir() if p.suffix == '.mmsh'), [])  # mesh files removed
-
-    def crossing_cubes(self, inside_out=False):
-        """Two cubes of 1 crossing (the second moved 0.8 along x and 0.3 up), rounding 0.05 on their MoonRay tabs, their
-        materials ra and rb; the baker the repo's own, its cache a folder of the test's."""
-        import tempfile
-        from moonray_modo import render_booleans
-        exe = pathlib.Path(__file__).resolve().parents[1] / 'build/native-avx/bin/sdf_bake.exe'
-        if not exe.is_file():
-            self.skipTest('sdf_bake.exe is not built')
-        folder = pathlib.Path(tempfile.mkdtemp())
-        held = render_booleans.baker, render_booleans.cache, round_edges.on
-        render_booleans.baker, render_booleans.cache, round_edges.on = (lambda: exe), (lambda: folder), (lambda: True)
-        self.addCleanup(lambda: (setattr(render_booleans, 'baker', held[0]), setattr(render_booleans, 'cache', held[1]),
-                                 setattr(round_edges, 'on', held[2])))
-        def box(name, x, y, tag, flip):
-            return {'name': name, 'identity': name, 'vertices': self.CUBE,
-                    'faces': [list(reversed(f)) for f in self.FACES] if flip else self.FACES,
-                    'material': tag, 'face_materials': [tag] * 6, 'visibility': [True] * 9,
-                    'matrix': [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, x, y, 0, 1], 'geometry_settings': {'round_width': 0.05}}
-        return {'materials': {'ra': {}, 'rb': {}}, 'meshes': [box('a', 0.0, 0.0, 'ra', inside_out), box('b', 0.8, 0.3, 'rb', False)]}
-
-    def test_crossing_meshes_get_a_geometric_fillet(self):
-        # The user, 2026-12-11: "we need to get geometric fillets". Where two rounding meshes cross, a strip of quads
-        # along the curve they cross on, outside both, each half in the material of the mesh it meets; nothing baked.
-        for inside_out in (False, True):
-            scene = self.crossing_cubes(inside_out)
-            round_edges.add_fillets(scene)
-            fillets = [m for m in scene['meshes'] if m.get('round_fillet')]
-            self.assertEqual(len(fillets), 1, inside_out)
-            fillet = fillets[0]
-            self.assertTrue(fillet['identity'].startswith(round_edges.FILLET))
-            self.assertEqual(set(fillet['face_materials']), {'ra', 'rb'})
-            self.assertEqual(len(fillet['normals']), 4 * len(fillet['faces']))
-            self.assertEqual(fillet['visibility'], [True] * 9)
-            self.assertEqual(scene['fillet_pairs'], [('a', 'b')])
-            # In the valley outside both cubes (a: -.5..+.5 each way; b: .3..1.3 along x, -.2..+.8 up): each row's middle
-            # (nine points a row) outside both; nothing further inside either hard cube than its rounded corners cut away
-            # (a right angle's rounding is 0.41 of the width inside its hard corner: there the fillet follows the
-            # rounding, not the hard corner, 2026-12-11).
-            def depth(p):
-                a = min(0.5 - abs(c) for c in p)
-                b = min(p[0] - 0.3, 1.3 - p[0], p[1] + 0.2, 0.8 - p[1], 0.5 - abs(p[2]))
-                return max(a, b)
-            middles = fillet['vertices'][4::9]
-            self.assertTrue(middles)
-            self.assertTrue(all(depth(p) <= 1e-4 for p in middles), inside_out)
-            self.assertLessEqual(max(depth(p) for p in fillet['vertices']), (2 ** 0.5 - 1) * 0.05 + 1e-4, inside_out)
-            # The fillet is not rounded itself, and the pair it serves is left out of the baked blends.
-            self.assertEqual(round_edges.width_of(fillet, scene['materials']), 0.0)
-            made = self.baked()
-            self.assertEqual(round_edges.blends(scene, {'a': ['m1'], 'b': ['m2']}), [])
-            self.assertEqual(made, [])
-            # Read again: the fillet replaced, not added twice.
-            round_edges.add_fillets(scene)
-            self.assertEqual(len([m for m in scene['meshes'] if m.get('round_fillet')]), 1)
+        scene = {'materials': {'r': {}}, 'meshes': [box('a', 0.0), box('b', 0.8)]}
+        text = round_edges.description(scene, {'a': ['m1'], 'b': ['m2']})
+        self.assertEqual([l for l in text.splitlines() if l.startswith('mesh ')], ['mesh m1 20', 'mesh m2 20'])
+        self.assertFalse([l for l in text.splitlines() if l.startswith('blend ')])
+        self.assertEqual(len(scene['meshes']), 2)
+        kit = ROOT / 'kit/MoonRayForModo/python/moonray_modo'
+        own = (kit / 'round_edges.py').read_text(encoding='utf-8')
+        self.assertNotIn('render_booleans', own)
+        self.assertNotIn('sdf_bake', own)
+        self.assertNotIn('fillet', (kit / 'host.py').read_text(encoding='utf-8'))
+        baker = (kit / 'render_booleans.py').read_text(encoding='utf-8') + (ROOT / 'booleans/sdf_bake.cpp').read_text(encoding='utf-8')
+        for mode in ('--meet', '--fillet', '--batch'):
+            self.assertNotIn(mode, baker)
 
     def test_a_concave_ngon_rounds_its_notch_inward(self):
         # An L-shaped prism: its caps are concave hexagons, their centroids outside the notch's edges. The notch's
@@ -560,7 +473,11 @@ class Engines(unittest.TestCase):
         # a hit is shaded.
         read = lambda path: (ROOT / path).read_text(encoding='utf-8')
         self.assertIn('RNDE_HD RNDE_NOINLINE inline bool bend(', read('rounding/round_core.h'))
-        self.assertEqual(read('xpu2/interactive/round_xpu2.h').count('rnde::bend('), 1)
+        # Two call sites of the one compiled bend, each hit going through one of them once: liftHit where a hit is built,
+        # shadeTurn for a mesh rounded in its highlights only (whose hit liftHit leaves as it is).
+        xpu2 = read('xpu2/interactive/round_xpu2.h')
+        self.assertEqual(xpu2.count('rnde::bend('), 2)
+        self.assertIn('if (!grid || (grid->flags & rnde::GridHighlightsOnly)) return false;', xpu2)
         self.assertEqual(read('xpu2/interactive/async_gpu_device.h').count('roundedge::liftHit('), 1)
         self.assertIn('__device__ __noinline__ resume::Hit traceSurfacesOnce(const surface::Ray& ray)', read('xpu2/interactive/async_gpu_device.h'))
         self.assertEqual(read('moonlightipr/src/device/kernel.cu').count('rnde::bend('), 1)

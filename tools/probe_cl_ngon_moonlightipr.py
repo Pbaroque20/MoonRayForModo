@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Command-line test: the user's n-gon scene (MOONRAY_PROBE_SCENE, nGon_Test_bundled.lxo: meshes whose caps are single
-polygons of hundreds of corners) packed as MoonLightIPR is given it, rounded and sharp, for a render outside Modo
+polygons of hundreds of corners) packed as MoonLightIPR is given it, rounded, rounded in its highlights only and sharp, for a render outside Modo
 (scratch render_mls.py, or tools/render_snapshot_moonlightipr.py). Each mesh rounds as its MoonRay tab says; where no
 mesh's tab rounds, every mesh rounds at PROBE_ROUND_WIDTH (metres, default the widest Rounded Edge Width of the scene's
 Modo materials, else 1 mm), as Transfer Modo Rounded Edges Values would set it. Writes <out>/ngon-round.mls,
-ngon-sharp.mls and ngon-moonlightipr.json (what each mesh's tab and the materials say). MOONRAY_PROBE_OUT: the folder
+ngon-highlights.mls, ngon-sharp.mls and ngon-moonlightipr.json (what each mesh's tab and the materials say). MOONRAY_PROBE_OUT: the folder
 (default test-results/round-edges/ngon-shading). MOONRAY_PROBE_SIZE: width,height (default 1280,720)."""
 import json
 import math
@@ -47,14 +47,16 @@ try:
     width_used = float(given) if given else max([m['width'] for m in report['materials'].values()] or [0.001])
     report['tabs_round'] = tabbed
     report['width_used'] = None if tabbed else width_used
-    for label in ('round', 'sharp'):
+    for label in ('round', 'highlights', 'sharp'):
         snapshot = seen  # the sharp pack after the round one: the same snapshot, its widths set again
         for mesh in snapshot.get('meshes') or []:
             held = dict(mesh.get('geometry_settings') or {})
             if label == 'sharp':
                 held['round_width'] = 0.0
-            elif not tabbed:
-                held.update(round_width=width_used, round_angle=40.0)
+            else:
+                if not tabbed:
+                    held.update(round_width=width_used, round_angle=40.0)
+                held['round_highlights'] = label == 'highlights'
             mesh['geometry_settings'] = held
         payload, _, warnings = moonlightipr_scene.pack(snapshot, width, height, 0.0, set(), 256, denoise=False)
         (out / ('ngon-%s.mls' % label)).write_bytes(payload)

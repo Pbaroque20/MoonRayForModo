@@ -23,7 +23,9 @@ file(GLOB openqmcHeaders CONFIGURE_DEPENDS third_party/openqmc/include/oqmc/*.h 
 add_custom_command(OUTPUT "${MOONLIGHTIPR_PTX}"
   COMMAND "${PYTHON_EXECUTABLE}" "${ROOT}/tools/compile_moonlightipr_ptx.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/device/kernel.cu" "${MOONLIGHTIPR_PTX}" --openqmc
+  # The kernel's headers outside src/device too (a change to one of them alone left the kernels as they were):
   DEPENDS src/device/kernel.cu ${deviceHeaders} ${openqmcHeaders} "${ROOT}/tools/compile_moonlightipr_ptx.py" "${ROOT}/native-port/maps/ModoProcedural/modo_patterns.h"
+          "${ROOT}/rainbow/rain_overlay.h" "${ROOT}/booleans/sdf_booleans.h" "${ROOT}/rounding/round_core.h"
   VERBATIM)
 add_custom_target(moonlightipr_ptx DEPENDS "${MOONLIGHTIPR_PTX}")
 

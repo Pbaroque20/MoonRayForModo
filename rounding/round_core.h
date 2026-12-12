@@ -12,6 +12,7 @@
 //
 //   mesh <name> <lines>                                     a mesh, then its edges and corners
 //   through                                                 its materials let light through (MoonRay keeps its hits)
+//   highlights                                              its rounded edges in its highlights only (GridHighlightsOnly)
 //   e ax ay az bx by bz n1x n1y n1z n2x n2y n2z width cx cy cz radius convex
 //                                                           an edge's ends, its faces' outward normals, its width, its
 //                                                           fillet's axis point beside a, radius and whether convex
@@ -82,7 +83,13 @@ struct Grid {
     unsigned n[3] = {0, 0, 0};
     unsigned firstCell = 0;  // its cells' entries in the scene's cell table: n[0]*n[1]*n[2] of (start, count)
     unsigned edgeCount = 0;
+    unsigned flags = 0;      // GridHighlightsOnly
 };
+
+// A mesh whose rounded edges show in its highlights only (the kit's 'highlights' line, the object's MoonRay tab: the
+// user, 2026-12-12): the turn goes to the reflections (specular, coat), and the diffuse keeps the face's own normal, so
+// the edges catch the light as fillets do and never darken.
+constexpr unsigned GridHighlightsOnly = 1u;
 
 RNDE_HD inline float dot3(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
@@ -317,6 +324,9 @@ struct Scene {
     // a renderer that starts every ray of a hit from one point (MoonRay) keeps their hits on the surface, for the light
     // that goes in starts there. Their rounded side's rays are clear of the corner where each ray has its own start.
     std::unordered_set<std::string> through;
+    // The rounding meshes whose rounded edges show in their highlights only (the kit's 'highlights' line): their grids'
+    // GridHighlightsOnly.
+    std::unordered_set<std::string> highlights;
     std::vector<unsigned> cells, list;
     std::string error;
 
@@ -372,6 +382,9 @@ struct Scene {
             } else if (word == "through") {
                 if (name.empty()) return fail("'through' outside a mesh");
                 through.insert(name);
+            } else if (word == "highlights") {
+                if (name.empty()) return fail("'highlights' outside a mesh");
+                highlights.insert(name);
             } else if (word == "m") {
                 // The last edge's end planes (Edge::ma, mb): their normals, in the kit's space (as the edge's normals).
                 if (mine.empty()) return fail("end planes with no edge in " + name);
@@ -496,6 +509,7 @@ private:
             cells.push_back(unsigned(here.size()));
             list.insert(list.end(), here.begin(), here.end());
         }
+        if (highlights.count(name)) g.flags |= GridHighlightsOnly;
         byName[name] = unsigned(grids.size());
         grids.push_back(g);
     }

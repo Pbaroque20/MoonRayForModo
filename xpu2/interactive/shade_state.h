@@ -52,6 +52,10 @@ struct State {
     // MOONRAY_MODO_TOON_TERMINATOR: on a toon material's mesh, the smooth surface above the flat face at P
     // (Intersection::mModoSmoothOffset); zero elsewhere.
     V3 modoSmoothOffset{0, 0, 0};
+    // MOONRAY_MODO_ROUND_EDGES, a mesh rounded in its highlights only (rnde::GridHighlightsOnly): the turn its rounded
+    // edge gave the shading normal (N less the face's own, both facing the viewer; Intersection::mModoRoundDelta),
+    // which the diffuse is lit without (shade_dwabase.h); zero elsewhere.
+    V3 modoRoundDelta{0, 0, 0};
     RayDiff incoming;        // the ray's differentials (set before shading; a camera ray's are its own)
     bool diffValid = false;  // whether dPdx and dPdy came from differentials
     float minRoughness[2] = {0, 0};

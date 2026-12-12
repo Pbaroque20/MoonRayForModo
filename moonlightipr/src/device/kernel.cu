@@ -937,6 +937,11 @@ struct Surface {
     // leaving on that side start: out along it, clear of the hard corner (roundFrom; leaveFrom, shadowFrom).
     float3 roundFrom, roundN;
     bool rounded;
+    // A rounded edge in its highlights only (rnde::GridHighlightsOnly): the diffuse is lit, and its samples drawn, about
+    // its own normal (diffuseNormal) over the whole of the face's side, as XPU2's and MoonRay's diffuse lobe has its own
+    // frame. About the turned frame's z, a light past the turn (a low sun beyond the edge) was left out: a dark line along
+    // the edge, wider at a corner. See ownDiffuse().
+    bool ownDiffuse;
     // MoonRay's iridescence over the specular or the coat's reflection (iridescenceTint), or none.
     const DeviceIridescence* iridescence;
     // specularThrough: the direction evaluated is a sample of the highlight under a bending coat that the coat turned
@@ -1064,6 +1069,7 @@ ML_INLINE Surface surfaceFrom(const Hit& hit) {
     s.strandCentre = hit.strandCentre;
     s.roundFrom = s.roundN = make_float3(0.0f, 0.0f, 0.0f);
     s.rounded = false;
+    s.ownDiffuse = false;
     s.strandRadius = hit.curve ? hit.strandRadius : 0.0f;
     s.toonSpecular = toon && (hit.flags & MATERIAL_TOON_SPECULAR);
     s.toonAlong = make_float3(1.0f, 0.0f, 0.0f);
@@ -1837,6 +1843,8 @@ ML_INLINE float sheenPdf(float3 wo, float3 wi) {
     const float cosine = across > 1e-12f ? (wo.x * wi.x + wo.y * wi.y) / across : 0.0f;
     return wi.z / ML_PI * (1.0f + sheenLean(wo) * cosine);
 }
+// Surface::ownDiffuse, where the diffuse is the plain one (not passing light through, not a toon's).
+ML_INLINE bool ownDiffuse(const Surface& s) { return s.ownDiffuse && !s.passes && !s.toonDiffuse; }
 ML_INLINE BsdfEval evalBsdf(const Surface& s, const Lobes& lobes, float3 wo, float3 wi) {
     BsdfEval e;
     e.diffuse = e.specular = e.toon = vec(0.0f);
@@ -1846,6 +1854,15 @@ ML_INLINE BsdfEval evalBsdf(const Surface& s, const Lobes& lobes, float3 wo, flo
     e.diffusePdf = e.specularPdf = e.toonPdf = 0.0f;
     if (wo.z <= 0.0f) return e;
     if (wi.z <= 0.0f) {
+        if (ownDiffuse(s)) {
+            // Past the turned normal's side, on the face's: the diffuse alone (the highlights' samples there are not used).
+            const float c = dot(s.diffuseNormal, wi);
+            if (c > 0.0f) {
+                e.diffuse = diffuseColor(s, wo) * (c / ML_PI);
+                e.diffusePdf = (1.0f - lobes.sheen) * c / ML_PI;
+            }
+            return e;
+        }
         // From behind, only the diffuse light that passes through.
         if (s.passes) {
             e.diffuse = backColor(s, wo) * (-wi.z / ML_PI);
@@ -2021,7 +2038,8 @@ ML_INLINE BsdfEval evalBsdf(const Surface& s, const Lobes& lobes, float3 wo, flo
 #endif
         e.diffuse += fuzzLobe(s, wo, wi);
     }
-    e.diffusePdf = (1.0f - lobes.back) * ((1.0f - lobes.sheen) * wi.z / ML_PI + lobes.sheen * sheenPdf(wo, wi));
+    e.diffusePdf = (1.0f - lobes.back) * ((1.0f - lobes.sheen) * (ownDiffuse(s) ? fmaxf(dot(s.diffuseNormal, wi), 0.0f) : wi.z) / ML_PI
+                                          + lobes.sheen * sheenPdf(wo, wi));
     return e;
 }
 
@@ -3801,6 +3819,9 @@ extern "C" __global__ void __raygen__moonlightipr() {
         bool rounded = false;
         float roundLift = 0.0f;
         float3 roundTurn = make_float3(0.0f, 0.0f, 0.0f);
+        // Highlights Only (rnde::GridHighlightsOnly): the turn for the reflections; the diffuse keeps the face's normal.
+        bool roundHighlights = false;
+        float3 unturned = make_float3(0.0f, 0.0f, 0.0f);
         if (params.roundGrids && !hit.curve && hit.instance < params.roundInstanceCount) {
             const int grid = reinterpret_cast<const int*>(params.roundInstanceGrid)[hit.instance];
             if (grid >= 0) {
@@ -3818,6 +3839,8 @@ extern "C" __global__ void __raygen__moonlightipr() {
                     if (length(bent) > 0.0f) {
                         hit.ns = normalize(bent);
                         rounded = true;
+                        roundHighlights = (reinterpret_cast<const rnde::Grid*>(params.roundGrids)[grid].flags & rnde::GridHighlightsOnly) != 0;
+                        unturned = smoothSide;
                         roundLift = lift;
                         roundTurn = make_float3(turn[0], turn[1], turn[2]);
                     }
@@ -3836,11 +3859,13 @@ extern "C" __global__ void __raygen__moonlightipr() {
         const bool inside = dot(hit.ng, toViewer) < 0.0f;
         const float3 ng = inside ? -hit.ng : hit.ng;
         float3 ns = dot(hit.ns, ng) < 0.0f ? -hit.ns : hit.ns;
-        const float3 smoothed = ns;
+        // The normal the diffuse is lit by: the shading normal, or, Highlights Only, the face's own (before the turn).
+        const float3 smoothed = roundHighlights ? unturned : ns;
         // A rounded edge's turned geometric normal (the face's turned as its shading normal was, kept facing the viewer):
         // in place of the face's below, it lets the turned side reflect and see lights past the edge, as a fillet does.
+        // Highlights Only: the face's own geometric normal and ray starts, the turn in the reflections' normal alone.
         float3 sideNg = ng;
-        if (rounded) {
+        if (rounded && !roundHighlights) {
             float n3[3] = {ng.x, ng.y, ng.z};
             const float t3[3] = {roundTurn.x, roundTurn.y, roundTurn.z}, w3[3] = {toViewer.x, toViewer.y, toViewer.z};
             rnde::turned(n3, t3, w3);
@@ -3856,8 +3881,9 @@ extern "C" __global__ void __raygen__moonlightipr() {
             const float margin = 0.001f;
             if (above < margin) ns = normalize(toViewer + normalize(mirrored + sideNg * (margin - above)));
         }
+        surface.ownDiffuse = rounded && roundHighlights;
         // A rounded edge's turned side (rnde::bend above): its normal, and where rays leaving on it start.
-        if (rounded) {
+        if (rounded && !roundHighlights) {
             surface.rounded = true;
             surface.roundN = sideNg;
             surface.roundFrom = hit.p + sideNg * roundLift;
@@ -4355,7 +4381,9 @@ extern "C" __global__ void __raygen__moonlightipr() {
                 wi = sampleDiffuse(u1, u2);
                 wi.z = -wi.z;
             }
-            else wi = lobes.sheen > 0.0f && rnd(seed) < lobes.sheen ? sampleSheen(wo, u1, u2) : sampleDiffuse(u1, u2);
+            else if (lobes.sheen > 0.0f && rnd(seed) < lobes.sheen) wi = sampleSheen(wo, u1, u2);
+            // Highlights Only: about the diffuse's own normal (Surface::ownDiffuse).
+            else wi = ownDiffuse(surface) ? Frame(surface.diffuseNormal).toWorld(sampleDiffuse(u1, u2)) : sampleDiffuse(u1, u2);
         }
         else if (rnd(seed) < lobes.coat) {
             const Frame coatFrame(surface.coatNormal);
@@ -4404,8 +4432,10 @@ extern "C" __global__ void __raygen__moonlightipr() {
         surface.specularThrough = false;
         bsdfPdf = lobes.specular * e.specularPdf + (1.0f - lobes.specular) * e.diffusePdf;
         direction = frame.toWorld(wi);
-        // A direction through the surface is good only as light passing through it, and one off it only as a reflection.
-        if (bsdfPdf <= 0.0f || (dot(surface.rounded ? surface.roundN : ng, direction) <= 0.0f) != (wi.z < 0.0f)) break;
+        // A direction through the surface is good only as light passing through it, and one off it only as a reflection
+        // (Highlights Only: a diffuse sample by the diffuse's own normal, Surface::ownDiffuse).
+        const bool under = ownDiffuse(surface) && !glossy ? dot(surface.diffuseNormal, wi) < 0.0f : wi.z < 0.0f;
+        if (bsdfPdf <= 0.0f || (dot(surface.rounded ? surface.roundN : ng, direction) <= 0.0f) != under) break;
         // The reflective lobes were reached by taking neither the transmission branch nor the
         // one beneath the surface.
         const float scale = 1.0f / (bsdfPdf * (1.0f - through) * (1.0f - beneath));

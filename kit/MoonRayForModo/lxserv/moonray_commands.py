@@ -378,7 +378,8 @@ lx.bless(SaveObjectSettings, 'moonray.objectSettings')
 for _key in ('override', 'subdivision', 'level', 'smooth', 'normal_override', 'smoothing_angle', 'angular_tessellation', 'tessellation_angle', 'adaptive_error', 'share_instances', 'dynamic_tessellation',
              'curves', 'curve_root_width', 'curve_tip_width', 'curve_envelope', 'curve_samples', 'curve_uv', 'curve_round',
              'hair', 'hair_count', 'hair_width', 'hair_clump', 'hair_length', 'hair_seed', 'hair_guides', 'crypto_id',
-             'shadow_catcher', 'shadow_strength', 'dielectric_priority', 'round_width', 'round_angle', 'round_same_surface'):
+             'shadow_catcher', 'shadow_strength', 'dielectric_priority', 'round_width', 'round_angle', 'round_same_surface',
+             'round_highlights'):
     lx.bless(object_command(_key), 'moonray.object.' + _key)
 
 

@@ -138,6 +138,9 @@ OBJECT = {
     'round_width': (0.0, 'Rounded edge width (0: none)'),
     'round_angle': (40.0, 'Rounded edge angle (degrees)'),
     'round_same_surface': (False, 'Round same surface only'),
+    # The rounded edges in the highlights only (the user, 2026-12-12): the reflections turn as across the fillet, the
+    # diffuse keeps the face's own normal, so the edges catch the light and never darken (round_core GridHighlightsOnly).
+    'round_highlights': (False, 'Rounded edges in highlights only'),
 }
 # The largest Cryptomatte ID that can be typed: Modo's whole numbers stop at 2147483647.
 CRYPTO_ID_MAX = 2147483647
@@ -221,7 +224,7 @@ def object_values(values):
 
 def _object_values(values):
     result = {key: values.get(key, default) for key, (default, _) in OBJECT.items()}
-    for key in ('override', 'subdivision', 'smooth', 'normal_override', 'angular_tessellation', 'share_instances', 'dynamic_tessellation', 'curves', 'curve_uv', 'curve_round', 'hair', 'hair_guides', 'round_same_surface'):
+    for key in ('override', 'subdivision', 'smooth', 'normal_override', 'angular_tessellation', 'share_instances', 'dynamic_tessellation', 'curves', 'curve_uv', 'curve_round', 'hair', 'hair_guides', 'round_same_surface', 'round_highlights'):
         if type(result[key]) is not bool:
             raise ValueError('Invalid object setting: ' + key)
     if type(result['level']) is not int or not 1 <= result['level'] <= 5:

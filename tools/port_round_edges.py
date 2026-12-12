@@ -14,7 +14,10 @@ the shading one (its smoothing kept; a bump turns it from there) by as much. Its
 normal to the plane through the edge (rnde::liftPast, a fifth of the width at most on a square edge), from where no ray
 it starts on the turned side meets the hard corner: the face turned from a light past its edge was else shadowed by its
 own corner (a dark band along every edge), and its reflections went into the mesh. A mesh whose material lets light
-through keeps its point (the kit's 'through' line): the light it refracts in starts there.
+through keeps its point (the kit's 'through' line): the light it refracts in starts there. A mesh rounded in its
+highlights only (its MoonRay tab's Highlights Only, the kit's 'highlights' line) has the turn kept on the hit
+(Intersection::mModoRoundDelta, a new member in the intersection's padding), and MoonRay's DwaBase material lights its
+diffuse without it, its reflections with it (patch_highlights).
 
 Nothing is traced differently: the ray tracing (Embree, and the graphics card in XPU mode) sees each mesh as it is, so
 XPU mode renders rounded edges as the processor modes do. The mesh itself is left as it is: any polygons will do.
@@ -151,8 +154,18 @@ modoRoundEdges(mcrt_common::ThreadLocalState *, const Scene *, shading::Intersec
     scene_rdl2::math::Vec3f shading = ns + scene_rdl2::math::Vec3f(turn[0], turn[1], turn[2]);
     const float length = scene_rdl2::math::length(shading);
     shading = length > 0.0f ? shading / length : bent;
-    isect.setNg(facing ? bent : -bent);
     isect.setN(facing ? shading : -shading);
+    // Highlights Only (the object's MoonRay tab, rnde::GridHighlightsOnly): the turn in the shading normal alone, which
+    // the reflections are lit by; the geometric normal (the side lights are taken on), the point (where its rays start)
+    // and the diffuse keep the face's own. What the turn moved the shading normal by goes on the hit, for MoonRay's
+    // material to light its diffuse without it (Intersection::mModoRoundDelta, DwaBase.ispc): the edges catch the light
+    // in their reflections and never darken.
+    if (edges.grids[found->second].flags & rnde::GridHighlightsOnly) {
+        const scene_rdl2::math::Vec3f delta = shading - ns;
+        isect.setModoRoundDelta(facing ? delta : -delta);
+        return;
+    }
+    isect.setNg(facing ? bent : -bent);
     // Every ray from the hit starts at its point: moved out along the turned normal to the plane through the edge
     // (rnde::liftPast), from where a ray on the turned side never meets the hard corner, which would else shadow the face
     // turned from a light past its edge (a dark band along every edge) and stand in its reflections. A mesh whose
@@ -190,6 +203,75 @@ BUNDLE = '''
 '''
 BUNDLE_HOOK = BUNDLE + '    ' + HOOK_COMMENT + '''        modoRoundEdges(tls, scene, *isect, *ray);
 '''
+
+
+SHADING = RENDERING / 'shading'
+DWABASE = ROOT / 'upstream/openmoonray/moonray/moonshine/lib/material/dwabase/ispc/DwaBase.ispc'
+HIGHLIGHTS_MARK = 'mModoRoundDelta'
+HIGHLIGHTS = {
+    SHADING / 'ispc/Intersection.hh': [
+        ("    HVD_MEMBER(HVD_NAMESPACE(scene_rdl2::math, Vec3f), mModoSmoothOffset);  \\\n"
+         "    HVD_ISPC_PAD(mPad2, 32)\n",
+         "    HVD_MEMBER(HVD_NAMESPACE(scene_rdl2::math, Vec3f), mModoSmoothOffset);  \\\n"
+         "    /* Modo: a rounded edge's turn, where the diffuse is lit without it */ \\\n"
+         "    HVD_MEMBER(HVD_NAMESPACE(scene_rdl2::math, Vec3f), mModoRoundDelta);    \\\n"
+         "    HVD_ISPC_PAD(mPad2, 20)\n"),
+        ("    HVD_VALIDATE(Intersection, mModoSmoothOffset);                          \\\n",
+         "    HVD_VALIDATE(Intersection, mModoSmoothOffset);                          \\\n"
+         "    HVD_VALIDATE(Intersection, mModoRoundDelta);                            \\\n"),
+    ],
+    SHADING / 'Intersection.h': [
+        ("    finline const scene_rdl2::math::Vec3f &getModoSmoothOffset() const { return mModoSmoothOffset; }\n",
+         "    finline const scene_rdl2::math::Vec3f &getModoSmoothOffset() const { return mModoSmoothOffset; }\n\n"
+         "    // Modo: on a rounded edge rounded in its highlights only (tools/port_round_edges.py), what the turn moved the\n"
+         "    // shading normal by (N less the face's own, as N faces); the material lights its diffuse without it. Zero\n"
+         "    // elsewhere (init clears it).\n"
+         "    finline void setModoRoundDelta(const scene_rdl2::math::Vec3f &delta) { mModoRoundDelta = delta; }\n"
+         "    finline const scene_rdl2::math::Vec3f &getModoRoundDelta() const { return mModoRoundDelta; }\n"),
+    ],
+    SHADING / 'ispc/State.isph': [
+        ("    uIntersection.mModoSmoothOffset.z = extract(vState.mModoSmoothOffset.z, lane);\n",
+         "    uIntersection.mModoSmoothOffset.z = extract(vState.mModoSmoothOffset.z, lane);\n\n"
+         "    uIntersection.mModoRoundDelta.x = extract(vState.mModoRoundDelta.x, lane);\n"
+         "    uIntersection.mModoRoundDelta.y = extract(vState.mModoRoundDelta.y, lane);\n"
+         "    uIntersection.mModoRoundDelta.z = extract(vState.mModoRoundDelta.z, lane);\n"),
+    ],
+    DWABASE: [
+        ("    } else {\n"
+         "        params->mNormal = state.mN;\n"
+         "        params->mDiffuseNormal = state.mN;\n"
+         "    }\n"
+         "}\n",
+         "    } else {\n"
+         "        params->mNormal = state.mN;\n"
+         "        params->mDiffuseNormal = state.mN;\n"
+         "    }\n\n"
+         "    // Modo: a rounded edge rounded in its highlights only (tools/port_round_edges.py, the intersection's\n"
+         "    // mModoRoundDelta): the diffuse lit by the face's own normal, the reflections (mNormal) by the turned one.\n"
+         "    const varying Vec3f modoRoundDelta = state.mModoRoundDelta;\n"
+         "    if (dot(modoRoundDelta, modoRoundDelta) > 0.0f) {\n"
+         "        const varying Vec3f face = params->mDiffuseNormal - modoRoundDelta;\n"
+         "        if (dot(face, face) > 0.0f) params->mDiffuseNormal = normalize(face);\n"
+         "    }\n"
+         "}\n"),
+    ],
+}
+
+
+def patch_highlights():
+    """Highlights Only: the intersection's mModoRoundDelta (in its padding, so its size and every other member's place
+    stay as they are), its accessors and lane copy, and DwaBase's diffuse normal without it. Each file once."""
+    for path, changes in HIGHLIGHTS.items():
+        text, crlf = read(path)
+        if HIGHLIGHTS_MARK in text:
+            print('already applied', path.name, HIGHLIGHTS_MARK)
+            continue
+        for old, new in changes:
+            if text.count(old) != 1:
+                raise SystemExit('rounded edges: %s has %d of %r' % (path.name, text.count(old), old[:60]))
+            text = text.replace(old, new)
+        write(path, text, crlf)
+        print('patched', path.name, HIGHLIGHTS_MARK)
 
 
 def read(path):
@@ -256,6 +338,15 @@ def migrate():
         changed.append(path.name)
     path = INTEGRATOR / 'PathIntegratorUtil.cc'
     text, crlf = read(path)
+    if SHADING_MARK in text and DEFINITIONS not in text:
+        # An earlier shading version (before Highlights Only): its definitions replaced by these.
+        at = text.index('\n//----------------------------------------------------------------------------\n// ' + SHADING_MARK)
+        last = text.index(OLD_DEFINITIONS_LAST, at)
+        stop = text.index('\n}\n', last) + len('\n}\n')
+        text = text[:at] + DEFINITIONS.rstrip('\n') + '\n' + text[stop:]
+        write(path, text, crlf)
+        changed.append(path.name + ' (definitions)')
+        text, crlf = read(path)
     if OLD_DEFINITIONS_START in text and SHADING_MARK not in text:
         at = text.index(OLD_DEFINITIONS_START)
         last = text.index(OLD_DEFINITIONS_LAST, at)
@@ -320,6 +411,7 @@ def main():
     patch(INTEGRATOR / 'PathIntegrator.cc', [(PHASE2, PHASE2_HOOK, 2)])
     patch(RENDERING / 'pbr/core/Scene.cc', [(PREFRAME, PREFRAME_HOOK, 1)])
     patch(RENDERING / 'pbr/handlers/ShadeBundleHandler.cc', [(BUNDLE, BUNDLE_HOOK, 1)])
+    patch_highlights()
 
 
 if __name__ == '__main__':

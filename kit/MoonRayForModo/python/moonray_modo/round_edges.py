@@ -10,10 +10,9 @@ Only keeps the edges between this material and another of the same mesh sharp.
 
 The kit finds each rounding mesh's sharp edges here, in world space, and writes them as rounding/round_core.h's text;
 each engine reads it and turns the normal at a hit by the edges within the width of it (round_core.h apply): exact at
-any scale, a record an edge (the user's choice, 2026-12-09: the edges themselves, with small distance fields only where
-rounding meshes cross; those crossings are not done yet)."""
+any scale, a record an edge. Nothing is baked or cached for them: the crease where two separate meshes meet is left as
+modelled (the user, 2026-12-12: "rounded edges shouldn't bake")."""
 import math
-import subprocess
 
 # Where MoonRay and XPU2 read the text: a UserData of this name (tools/port_round_edges.py, xpu2 cpu_scene.h).
 NAME = '/modo/round_edges'
@@ -254,6 +253,7 @@ def description(scene, names, local=False):
             continue
         identity = str(mesh.get('identity', ''))
         through = lets_light_through(mesh, materials)
+        highlights = highlights_only(mesh)
         for at, name in enumerate(names.get(identity, [])):
             if local and at:
                 lines.append('same %s %s' % (name, names[identity][0]))
@@ -261,6 +261,8 @@ def description(scene, names, local=False):
             lines.append('mesh %s %d' % (name, len(edges) + len(corners)))
             if through:
                 lines.append('through')
+            if highlights:
+                lines.append('highlights')
             ends = mitres(edges)
             for (a, b, n1, n2, width, c, radius, convex), planes in zip(edges, ends):
                 lines.append('e %s' % ' '.join('%.7g' % v for v in (*a, *b, *n1, *n2, width, *c, radius, 1.0 if convex else 0.0)))
@@ -268,8 +270,6 @@ def description(scene, names, local=False):
                     lines.append('m %s' % ' '.join('%.7g' % v for v in (*planes[0], *planes[1])))
             lines += ['k %s' % ' '.join('%.7g' % v for v in (*p, *c, radius, *ns[0], *ns[1], *ns[2], width))
                       for p, c, radius, ns, width in corners]
-    # Where two rounding meshes meet: their geometric fillets (add_fillets) are meshes of the scene. The baked blends
-    # (blends(), round_blend.h) were rounding as geometry, left with it for rounding as shading (2026-12-12).
     return '\n'.join(lines)
 
 
@@ -285,18 +285,10 @@ def emit(scene, names, lines):
     return text
 
 
-# ---- Where two rounding meshes meet (rounding/round_blend.h) ---------------------------------------------------------
-# Modo fillets the crease where separate meshes touch or cross, whatever their materials. Each pair of rounding meshes
-# whose bounds come within the width of each other has both meshes' signed distance fields baked over where they meet
-# (render_booleans.bake, booleans/sdf_bake.cpp): the baker keeps exact distances within three cells of a surface. At most
-# this many cells
-# along a side (a long meeting is baked coarser). A cell of 1/2.5 of the width: exact distances a little past the width,
-# so the fill fades out to nothing within the grid's exact band.
-BLEND_CELLS = 1024
-# At most this many cells in a meeting's grid (4 bytes each: 64 MB), the cells coarser past it.
-BLEND_VOXELS = 16 * 1024 * 1024
-# Two meshes meet where their surfaces come within this many widths of each other: the crease's fill reaches a width out.
-MEET_REACH = 2.0
+def highlights_only(mesh):
+    """Whether a mesh's rounded edges show in its highlights only (its MoonRay tab's Highlights Only, round_core.h's
+    'highlights' line): the reflections turn as across the fillet, the diffuse keeps the face's own normal."""
+    return bool((mesh.get('geometry_settings') or {}).get('round_highlights'))
 
 
 def lets_light_through(mesh, materials):
@@ -325,206 +317,3 @@ def width_of(mesh, materials):
     except (TypeError, ValueError):
         own = 0.0
     return own if own > 0.0 and math.isfinite(own) else 0.0
-
-
-def _bounds(points):
-    return [min(p[k] for p in points) for k in range(3)], [max(p[k] for p in points) for k in range(3)]
-
-
-# Fillets (geometry) where rounding meshes cross; marked so that they are not rounded themselves, and so that blends()
-# leaves their pairs to them.
-FILLET = 'round_fillet:'
-
-
-def _face_of_triangles(points, faces):
-    """Each triangle's face, in the order render_booleans.mesh_body cuts them."""
-    from . import render_booleans
-    return render_booleans.triangles(points, faces)[1]
-
-
-def _angle(mesh):
-    """A mesh's rounding angle (its MoonRay tab), in degrees."""
-    try:
-        return max(0.0, min(180.0, float((mesh.get('geometry_settings') or {}).get('round_angle', 40.0) or 0.0)))
-    except (TypeError, ValueError):
-        return 40.0
-
-
-def add_fillets(result):
-    """Where two rounding meshes cross, a fillet of their wider width along the curve they cross on, as a mesh of its
-    own in result['meshes']: each half wears the material of the mesh it meets, with that mesh's visibility. Every
-    renderer draws it as geometry; nothing is baked into grids, and no ray pays for it beyond the triangles. Pairs that
-    only touch, without crossing, are left to blends(). (The user, 2026-12-11: "we need to get geometric fillets".)"""
-    from . import render_booleans
-    result['meshes'] = [m for m in result.get('meshes') or [] if not str(m.get('identity', '')).startswith(FILLET)]
-    result['fillet_pairs'] = []
-    if not on():
-        return
-    materials = result.get('materials') or {}
-    found = []
-    for mesh in result['meshes']:
-        if mesh.get('instances') or not mesh.get('faces') or mesh.get('boolean_face'):
-            continue
-        width = width_of(mesh, materials)
-        if width > 0.0:
-            points, faces = render_booleans.world_mesh(mesh)
-            if points:
-                found.append((mesh, width, points, faces, _bounds(points)))
-    candidates = []
-    for i in range(len(found)):
-        for j in range(i + 1, len(found)):
-            a, b = found[i], found[j]
-            k = max(a[1], b[1])
-            if all(max(a[4][0][c], b[4][0][c]) - 3 * k <= min(a[4][1][c], b[4][1][c]) + 3 * k for c in range(3)):
-                candidates.append((i, j, k))
-    if not candidates:
-        return
-    bodies = {}
-
-    def body(n):
-        if n not in bodies:
-            bodies[n] = render_booleans.mesh_body(found[n][2], found[n][3])
-        return bodies[n]
-    try:
-        with render_booleans.Meshes() as meshes:
-            strips = render_booleans.fillet_many(meshes, [(body(i), body(j), k, found[i][1], found[j][1], _angle(found[i][0]), _angle(found[j][0]))
-                                                          for i, j, k in candidates])
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return  # no baker that makes fillets: blends() rounds the creases as before
-    identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
-    face_of = {}
-    for (i, j, k), strip in zip(candidates, strips):
-        if strip is None:
-            continue
-        points, normals, quads, sides, tris = strip
-        a, b = found[i][0], found[j][0]
-        tags = []
-        for side, tri in zip(sides, tris):
-            n = j if side else i
-            mesh = found[n][0]
-            if n not in face_of:
-                face_of[n] = _face_of_triangles(found[n][2], found[n][3])
-            own = mesh.get('face_materials') or []
-            face = face_of[n][tri] if tri < len(face_of[n]) else 0
-            tags.append(own[face] if face < len(own) and own[face] else mesh.get('material', ''))
-        fillet = {'name': 'Fillet of %s and %s' % (a.get('name'), b.get('name')),
-                  'identity': FILLET + str(a.get('identity')) + '|' + str(b.get('identity')),
-                  'vertices': points, 'faces': quads, 'matrix': list(identity), 'material': tags[0] if tags else '',
-                  'face_materials': tags, 'uvs': [], 'normals': [normals[v] for q in quads for v in q], 'uv_sets': {},
-                  'smooth': True, 'subdivision': False, 'subdivision_level': 1, 'object_override': False,
-                  'geometry_settings': {}, 'round_fillet': True}
-        if a.get('visibility') is not None:
-            fillet['visibility'] = a['visibility']
-        result['meshes'].append(fillet)
-        result['fillet_pairs'].append((str(a.get('identity')), str(b.get('identity'))))
-
-
-def blends(scene, names):
-    """['blend <a> <b> <width> <field a> <field b>'] for each pair of rounding meshes that meet (paths with spaces as
-    %20). Instanced meshes are left out (their fields would be in their own space)."""
-    from . import render_booleans
-    materials = scene.get('materials') or {}
-    found = []
-    for mesh in scene.get('meshes') or []:
-        if mesh.get('instances') or not mesh.get('faces') or mesh.get('round_fillet'):
-            continue
-        width = width_of(mesh, materials)
-        if not width > 0.0:
-            continue
-        identity = str(mesh.get('identity', ''))
-        if not names.get(identity):
-            continue
-        points, faces = render_booleans.world_mesh(mesh)
-        if points:
-            found.append((identity, width, points, faces, _bounds(points)))
-    filleted = {tuple(p) for p in scene.get('fillet_pairs') or []}
-    # Pairs whose bounds come within reach; then where their surfaces truly do (render_booleans.meet_many: in a car every
-    # panel's bounds overlap the body's, and a hundred grids of hundreds of megabytes were baked over whole overlaps for
-    # pairs that mostly never touch, the user's Hyundai 2026-12-11); then both fields over that meeting alone, at most
-    # BLEND_VOXELS cells each, all in one run of the baker.
-    candidates = []
-    for i in range(len(found)):
-        for j in range(i + 1, len(found)):
-            a, b = found[i], found[j]
-            k = max(a[1], b[1])
-            pad = 3.0 * k
-            lo = [max(a[4][0][c], b[4][0][c]) - pad for c in range(3)]
-            hi = [min(a[4][1][c], b[4][1][c]) + pad for c in range(3)]
-            if any(h <= l for l, h in zip(lo, hi)):
-                continue  # too far apart to meet
-            if (a[0], b[0]) in filleted or (b[0], a[0]) in filleted:
-                continue  # a geometric fillet where they cross (add_fillets)
-            candidates.append((i, j, k, lo, hi))
-    lines = []
-    if not candidates:
-        return lines
-    bodies = {}
-
-    def body(n):
-        if n not in bodies:
-            bodies[n] = render_booleans.mesh_body(found[n][2], found[n][3])
-        return bodies[n]
-    with render_booleans.Meshes() as meshes:
-        try:
-            meets = render_booleans.meet_many(meshes, [(body(i), body(j), MEET_REACH * k) for i, j, k, lo, hi in candidates])
-        except (OSError, ValueError, subprocess.SubprocessError):
-            meets = [(lo, hi) for i, j, k, lo, hi in candidates]  # a baker that cannot tell: the whole overlap, as before
-        pairs = []
-        for (i, j, k, lo, hi), meet in zip(candidates, meets):
-            if meet is None:
-                continue  # their surfaces never come within reach
-            pad = 3.0 * k
-            lo = [max(lo[c], meet[0][c] - pad) for c in range(3)]
-            hi = [min(hi[c], meet[1][c] + pad) for c in range(3)]
-            if any(h <= l for l, h in zip(lo, hi)):
-                continue
-            sides = [h - l for l, h in zip(lo, hi)]
-            longest = max(sides)
-            cell = max(k / 2.5, (sides[0] * sides[1] * sides[2] / BLEND_VOXELS) ** (1.0 / 3.0))
-            cells = max(8, min(BLEND_CELLS, int(math.ceil(longest / cell))))
-            pairs.append((found[i], found[j], k, lo, hi, cells, i, j))
-        if not pairs:
-            return lines
-        try:
-            fields = render_booleans.bake_many(meshes, [(body(m), (lo, hi), cells) for a, b, k, lo, hi, cells, i, j in pairs
-                                                        for m in (i, j)])
-        except (OSError, ValueError, subprocess.SubprocessError):
-            # No baker, or it failed: each pair alone, so that one failure leaves the others (and that pair keeps its own
-            # edges' rounding).
-            fields = []
-            for a, b, k, lo, hi, cells, i, j in pairs:
-                for m in (a, b):
-                    try:
-                        fields.append(render_booleans.bake(m[2], m[3], (lo, hi), cells))
-                    except (OSError, ValueError, subprocess.SubprocessError):
-                        fields.append(None)
-    for n, (a, b, k, lo, hi, cells, i, j) in enumerate(pairs):
-        field_a, field_b = fields[2 * n], fields[2 * n + 1]
-        if field_a is None or field_b is None:
-            continue
-        field_a, field_b = field_a.as_posix().replace(' ', '%20'), field_b.as_posix().replace(' ', '%20')
-        for name_a in names[a[0]]:
-            for name_b in names[b[0]]:
-                lines.append('blend %s %s %.7g %s %s' % (name_a, name_b, k, field_a, field_b))
-    return lines
-    try:
-        fields = render_booleans.bake_many([(m[2], m[3], (lo, hi), cells) for a, b, k, lo, hi, cells in pairs for m in (a, b)])
-    except (OSError, ValueError, subprocess.SubprocessError):
-        # No baker, or it failed: each pair alone, so that one failure leaves the others (and that pair keeps its own
-        # edges' rounding).
-        fields = []
-        for a, b, k, lo, hi, cells in pairs:
-            for m in (a, b):
-                try:
-                    fields.append(render_booleans.bake(m[2], m[3], (lo, hi), cells))
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    fields.append(None)
-    for n, (a, b, k, lo, hi, cells) in enumerate(pairs):
-        field_a, field_b = fields[2 * n], fields[2 * n + 1]
-        if field_a is None or field_b is None:
-            continue
-        field_a, field_b = field_a.as_posix().replace(' ', '%20'), field_b.as_posix().replace(' ', '%20')
-        for name_a in names[a[0]]:
-            for name_b in names[b[0]]:
-                lines.append('blend %s %s %.7g %s %s' % (name_a, name_b, k, field_a, field_b))
-    return lines
