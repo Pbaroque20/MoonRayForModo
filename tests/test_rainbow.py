@@ -29,8 +29,111 @@ class Optics(unittest.TestCase):
         data = TABLE.read_bytes()
         self.assertEqual(data[:8], b'RAINBOW1')
         radii, angles = struct.unpack_from('<II', data, 8)
-        self.assertEqual((radii, len(data)), (16, 16 + 4 * angles + 4 * radii + 12 * radii + 12 * radii * angles))
+        # Rain's 16 sizes and, at the same spacing below them, 13 of cloud and fog droplets (glory and corona).
+        self.assertEqual((radii, len(data)), (29, 16 + 4 * angles + 4 * radii + 12 * radii + 12 * radii * angles))
         self.assertEqual(data, (ROOT / 'rainbow/rainbow_phase.bin').read_bytes())
+
+    def test_cloud_droplets_show_a_glory_and_a_corona(self):
+        # The user, 2026-12-11: "the glory and corona table". A 9 um droplet's glory: rings within ten degrees of the
+        # point opposite the sun, backscatter well above the light at 160 degrees; its corona's first dark ring near
+        # 0.61 wavelength / radius (2.1 degrees). Rain's sizes are those of the rain-only table.
+        data = TABLE.read_bytes()
+        radii, angles = struct.unpack_from('<II', data, 8)
+        at = 16
+        theta = struct.unpack_from('<%df' % angles, data, at); at += 4 * angles
+        radius = struct.unpack_from('<%df' % radii, data, at); at += 4 * radii + 12 * radii
+        k = min(range(radii), key=lambda i: abs(radius[i] - 0.00935))
+        green = struct.unpack_from('<%df' % angles, data, at + 4 * ((k * 3 + 1) * angles))
+        near = [(theta[a], green[a]) for a in range(angles) if theta[a] >= 170.0]
+        rings = [near[i][0] for i in range(1, len(near) - 1) if near[i][1] > near[i - 1][1] and near[i][1] > near[i + 1][1]]
+        self.assertGreaterEqual(len(rings), 3)
+        at160 = green[min(range(angles), key=lambda a: abs(theta[a] - 160.0))]
+        self.assertGreater(green[angles - 1], 3.0 * at160)
+        forward = [(theta[a], green[a]) for a in range(angles) if 0.5 < theta[a] <= 15.0]
+        dark = next(forward[i][0] for i in range(1, len(forward) - 1) if forward[i][1] < forward[i - 1][1] and forward[i][1] < forward[i + 1][1])
+        self.assertAlmostEqual(dark, math.degrees(0.61 * 0.55 / (radius[k] * 1000.0)), delta=0.3)
+        self.assertAlmostEqual(radius[13], 0.025, places=4)
+        self.assertAlmostEqual(radius[28], 1.0, places=4)
+
+    def test_a_fog_volume_renders_as_rain_of_cloud_droplets(self):
+        # dwFogVolume (the user, 2026-12-11: Atmospherics): droplets in micrometres and a visibility in metres, written as
+        # the rain volume every engine renders (Rain Rate 0), its own settings (bank, sun, feather) kept.
+        self.assertEqual(entities.display('FogVolume'), 'dwFogVolume')
+        fog = {'class': 'FogVolume', 'name': 'fog', 'identity': 'fog',
+               'parameters': {'droplet_radius': 8.0, 'droplet_spread': 0.05, 'visibility': 150.0, 'feather': 0.3, 'modo_sun': 'Sun'}}
+        entities.fog_as_rain(fog)
+        self.assertEqual(fog['class'], 'RainVolume')
+        p = fog['parameters']
+        self.assertEqual((p['rain_rate'], p['drop_radius'], p['drop_spread'], p['feather'], p['modo_sun']), (0.0, 0.008, 0.05, 0.3, 'Sun'))
+        self.assertAlmostEqual(p['extinction'], 3.912 / 150.0)
+        self.assertNotIn('visibility', p)
+        # Left alone: anything else, and its defaults are fog's (10 um, visibility 300 m).
+        rain = {'class': 'RainVolume', 'parameters': {}}
+        self.assertIs(entities.fog_as_rain(rain), rain)
+        plain = entities.fog_as_rain({'class': 'FogVolume', 'parameters': {}})['parameters']
+        self.assertEqual(plain['drop_radius'], 0.01)
+        self.assertAlmostEqual(plain['extinction'], 3.912 / 300.0)
+
+    def test_ice_crystals_make_the_22_and_46_degree_halos(self):
+        # The user, 2026-12-11: ice halos from randomly oriented crystals (rainbow/ice_halo_tables.cpp). Compact
+        # crystals: the 22 degree halo's inner edge red, near 21.7 (minimum deviation through 60 degrees of ice), blue
+        # outside it, the sky darker inside; a fainter 46 degree halo.
+        data = (ROOT / 'kit/MoonRayForModo/assets/ice_halo_phase.bin').read_bytes()
+        self.assertEqual(data, (ROOT / 'rainbow/ice_halo_phase.bin').read_bytes())
+        shapes, angles = struct.unpack_from('<II', data, 8)
+        at = 16
+        theta = struct.unpack_from('<%df' % angles, data, at); at += 4 * angles
+        shape = struct.unpack_from('<%df' % shapes, data, at); at += 4 * shapes + 12 * shapes
+        k = min(range(shapes), key=lambda i: abs(math.log(shape[i])))
+        row = lambda c: struct.unpack_from('<%df' % angles, data, at + 4 * ((k * 3 + c) * angles))
+        red, green, blue = row(0), row(1), row(2)
+
+        def edge(values, lo, hi):
+            part = [(theta[a], values[a]) for a in range(angles) if lo <= theta[a] <= hi]
+            top = max(v for _, v in part)
+            return next(t for t, v in part if v >= 0.5 * top)
+        self.assertAlmostEqual(edge(red, 18, 30), 21.75, delta=0.2)
+        self.assertGreater(edge(blue, 18, 30), edge(red, 18, 30))
+        level = sum(green[a] for a in range(angles) if 30 <= theta[a] <= 40) / sum(1 for a in range(angles) if 30 <= theta[a] <= 40)
+        self.assertGreater(max(green[a] for a in range(angles) if 21 <= theta[a] <= 24), 8 * level)
+        self.assertLess(sum(green[a] for a in range(angles) if 10 <= theta[a] <= 18), sum(green[a] for a in range(angles) if 24 <= theta[a] <= 32))
+        self.assertGreater(max(green[a] for a in range(angles) if 45 <= theta[a] <= 48), 1.2 * level)
+
+    def test_an_ice_cloud_renders_as_rain_of_crystals_toward_the_sun(self):
+        self.assertEqual(entities.display('IceCloudVolume'), 'dwIceCloud')
+        ice = {'class': 'IceCloudVolume', 'parameters': {'crystal_shape': 2.0, 'shape_spread': 0.4, 'visibility': 4000.0,
+                                                          'hide_drops': True, 'rainbow_bands': 1}}
+        entities.fog_as_rain(ice)
+        p = ice['parameters']
+        self.assertEqual(ice['class'], 'RainVolume')
+        self.assertEqual((p['rain_rate'], p['drop_radius'], p['drop_spread'], p['hide_drops'], p['rainbow_bands']), (0.0, 2.0, 0.4, False, 0))
+        self.assertTrue(p['rainbow_table'].endswith('/assets/ice_halo_phase.bin'))
+        self.assertAlmostEqual(p['extinction'], 3.912 / 4000.0)
+        # Made, it stands toward the sun from the camera, its thin side to the camera. A sun 30 degrees up ahead (its
+        # light down -Z: toward it is its +Z).
+        up = math.radians(30.0)
+        sun = [1, 0, 0, 0, 0, math.cos(up), -math.sin(up), 0, 0, math.sin(up), math.cos(up), 0, 0, 0, 0, 1]
+        camera = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10.0, 2.0, 5.0, 1]
+        where, turns = entities.ice_place(camera, sun, distance=1000.0)
+        self.assertAlmostEqual(where[1], 2.0 + 1000.0 * math.sin(up), places=6)
+        a, b, _ = turns
+        facing = (math.cos(a) * math.sin(b), -math.sin(a), math.cos(a) * math.cos(b))
+        toward_camera = [(camera[12 + i] - where[i]) / 1000.0 for i in range(3)]
+        for i in range(3):
+            self.assertAlmostEqual(facing[i], toward_camera[i], places=6)
+
+    def test_the_rain_volume_is_under_atmospherics(self):
+        # The user, 2026-12-11: the rain and its glories and coronas "part of a new group called Atmospherics".
+        menu = (ROOT / 'kit/MoonRayForModo/entities.cfg').read_text(encoding='utf-8')
+        group = menu[menu.index('<hash type="Sheet" key="MoonRayEntityMenu_atmospherics:sheet">'):]
+        group = group[:group.index('</hash>')]
+        self.assertIn('<atom type="Label">Atmospherics</atom>', group)
+        self.assertIn('cmd moonray.entity.add RainVolume', group)
+        self.assertIn('cmd moonray.entity.add FogVolume', group)
+        self.assertIn('<atom type="Label">dwFogVolume</atom>', group)
+        self.assertIn('<atom type="Label">dwIceCloud</atom>', group)
+        volumes = menu[menu.index('<hash type="Sheet" key="MoonRayEntityMenu_volume:sheet">'):]
+        self.assertNotIn('RainVolume', volumes[:volumes.index('</hash>')])
 
     @unittest.skipUnless(COMPILER.is_file(), 'Native compiler required')
     def test_the_bows_are_where_rain_puts_them_and_draws_are_unbiased(self):

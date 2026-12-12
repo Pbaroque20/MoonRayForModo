@@ -1726,6 +1726,10 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     # Overlapping dielectrics: each object's Dielectric Priority on its own copy of its materials (dielectrics.py).
     from . import dielectrics
     dielectrics.apply(result,warnings)
+    # A fog volume renders as the rain volume of its droplets (entities.fog_as_rain).
+    from .entities import fog_as_rain
+    for entity in result['entities']:
+        fog_as_rain(entity)
     # A rain volume's sun, chosen when it was made: said where it has none, or none that is a directional light.
     from .entities import rain_sun
     for entity in result['entities']:
