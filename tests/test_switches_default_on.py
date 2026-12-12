@@ -45,7 +45,7 @@ class SwitchesOnByDefault(unittest.TestCase):
 
     def test_the_kit_sets_every_switch(self):
         for on in (True, False):
-            with mock.patch.dict(os.environ, {}), mock.patch.object(native, '_switch', lambda key, variable: on):
+            with mock.patch.dict(os.environ, {}), mock.patch.object(native, '_switch', lambda key, variable, default=True: on):
                 env = native.environment(ROOT)
             for name in defaults.SWITCHES:
                 self.assertEqual(env['MOONRAY_MODO_' + name], '1' if on else '0', name)

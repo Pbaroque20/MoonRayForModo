@@ -334,14 +334,14 @@ def configured_runtime(settings):
 
 
 _CRYPTO_LIBS=('libscene_rdl2.dll','librendering_rndr.dll','moonray.exe')
-def _switch(key, variable):
-    """One of MoonRay's preferences in Modo that MoonRay reads as it starts, on by default. Outside Modo, from its
-    environment variable as it stands, on when that is not set."""
+def _switch(key, variable, default=True):
+    """One of MoonRay's preferences in Modo that MoonRay reads as it starts, on by default (or as default says). Outside
+    Modo, from its environment variable as it stands, the default when that is not set."""
     try:
         from PySide2 import QtCore
     except ImportError:
-        return os.environ.get(variable, '1') == '1'
-    value = settings_value(key, True)
+        return os.environ.get(variable, '1' if default else '0') == '1'
+    value = settings_value(key, default)
     return str(value).lower() in ('true', '1')
 
 
@@ -763,8 +763,9 @@ def open_mesh_refraction():
     same from both sides, as thin geometry's index of refraction has it (tools/port_open_mesh_refraction.py). MoonRay
     takes a hit on a surface's back as light leaving the solid it bounds, which a sheet has not: hit from behind it bent
     and reflected otherwise, and past about 40 degrees reflected everything, dark. Closed and nearly closed meshes are
-    as before. MoonRay, XPU2 and MoonLightIPR."""
-    return _switch('open_mesh_refraction', 'MOONRAY_MODO_OPEN_MESH_REFRACTION')
+    as before. MoonRay, XPU2 and MoonLightIPR. Off by default since 0.6.3.2 (the user's Hyundai: glass modelled as two
+    surfaces with no rim between them, a car's windows, is open and encloses next to nothing too, and turned to mirrors)."""
+    return _switch('open_mesh_refraction', 'MOONRAY_MODO_OPEN_MESH_REFRACTION', default=False)
 
 
 def thin_glass_shadows():

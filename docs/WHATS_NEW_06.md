@@ -19,6 +19,14 @@
 
 Rendered in MoonRay and XPU2.
 
+## New in 0.6.3.2
+
+- **Car windows and other glass modelled as two surfaces render as glass again**, where they showed as mirrors. The switch **Open sheets refract alike from both sides** (Preferences > MoonRay), new in 0.6.3, is now off by default: turn it on only for glass made of a single sheet, such as a pane, a leaf or an insect's wing.
+- **XPU2 keeps scenes with many rounded edges where meshes meet**, where it ran out of memory, shrank the scene's textures four times over and left the scene to MoonRay XPU.
+- **Rounded edges where meshes meet are prepared together**, on every processor thread, where each pair of meshes was prepared one after another (as before, only the first render of a scene does this).
+
+Install the new kit and runtime together. XPU2's graphics card programs did not change: there is no need to compile XPU2 shaders again after 0.6.3.
+
 ## New in 0.6.3.1
 
 - **XPU2 renders about twice as fast by default:** OpenQMC sampling (Preferences) is on, and Generation Samples (Render Settings > XPU2 Sampling) starts at 8 instead of 16: with OpenQMC, 8 looks nearly the same as 16 in about half the time (pictured under 0.6.3 below). Scenes saved with their own Generation Samples keep them.
@@ -65,7 +73,7 @@ Install the new kit and runtime together. XPU2's graphics card programs did not 
 - **UDIM texture sets render on Windows**, and MoonLightIPR draws node textures over them tile by tile.
 - **Export AOVs** keeps the environment in the beauty when the render kept it, in the denoised beauty of a multilayer EXR too.
 - **XPU2 animations render to the end:** a long animation no longer stops partway with XPU2 handing the rest to MoonRay XPU ("ended unexpectedly"), nor goes over to MoonRay XPU at HD sizes or on ocean scenes ("GPU launch backpressure"). Each frame starts from that frame's own scene.
-- **Open meshes refract alike from both sides** (a MoonRay Source Override, on by default): a glass plane, a leaf or an insect's wing made of a single sheet bends and reflects light the same seen from either side, as Thin Geometry glass does. Before, its back bent light as if it were leaving solid glass, and at a glancing angle showed only a dark reflection. Closed glass, such as a bottle or a drink, and nearly closed glass, such as a ball open at its poles, is as before, and a Two Sided texture still tells the back from the front. In MoonRay, XPU2 and MoonLightIPR.
+- **Open meshes refract alike from both sides** (a MoonRay Source Override, off by default since 0.6.3.2: turn it on for glass made of a single sheet, not for glass made of two surfaces with no rim, such as car windows): a glass plane, a leaf or an insect's wing made of a single sheet bends and reflects light the same seen from either side, as Thin Geometry glass does. Before, its back bent light as if it were leaving solid glass, and at a glancing angle showed only a dark reflection. Closed glass, such as a bottle or a drink, and nearly closed glass, such as a ball open at its poles, is as before, and a Two Sided texture still tells the back from the front. In MoonRay, XPU2 and MoonLightIPR.
 - **Rounded edges:** the rounding follows the surface's smoothing, so where a rounded edge meets smooth-shaded faces there is no visible seam. The width, angle and Same Surface Only set on an object's MoonRay tab take effect, and changing a material's Rounded Edge Width updates the preview at once.
 - **Render booleans** leave alone a mesh whose material has Enable Surface Clipping off, as Modo's clipping does.
 - **Compile XPU2 Shaders** takes about half as long.

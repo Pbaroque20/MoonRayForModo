@@ -90,8 +90,8 @@ KEYS = {
     'mirror_outside_total': (True, bool),
     # Thin glass lets light through to its shadows (native.thin_glass_shadows).
     'thin_glass_shadows': (True, bool),
-    # Open meshes refract the same from both sides (native.open_mesh_refraction).
-    'open_mesh_refraction': (True, bool),
+    # Open meshes refract the same from both sides (native.open_mesh_refraction), off by default since 0.6.3.2.
+    'open_mesh_refraction': (False, bool),
     # A light seen by the camera alone is seen: Camera Background Color and Image (native.camera_only_lights).
     'camera_only_lights': (True, bool),
     # A cookie filter or IES profile with no blur lights as it should, not NaN (native.cookie_unblurred).

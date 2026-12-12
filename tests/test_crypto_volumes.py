@@ -31,7 +31,7 @@ def vdb_block(text):
 class CryptoVolumes(unittest.TestCase):
     def render(self, on, categories=False):
         with mock.patch.dict(os.environ, {'MOONRAY_MODO_CRYPTO_VOLUMES': '1' if on else '0'}), \
-                mock.patch.object(native, '_switch', lambda key, variable: os.environ.get(variable) == '1'):
+                mock.patch.object(native, '_switch', lambda key, variable, default=True: os.environ.get(variable) == '1'):
             return rdla.scene_text(scene(categories), 16, 16, 1, 0, 'test.exr')
 
     def test_vdb_has_ids_and_a_matte_with_the_preference_on(self):
@@ -63,7 +63,7 @@ class CryptoVolumes(unittest.TestCase):
         value['entities'] = [{'identity': 'fogvol', 'name': 'Fog', 'class': 'BaseVolume', 'parameters': {}},
                              {'identity': 'box', 'name': 'Box', 'class': 'BoxGeometry', 'parameters': {'modo_volume': 'Fog', 'size': [1, 1, 1]}}]
         for on in (True, False):
-            with mock.patch.dict(os.environ, {'MOONRAY_MODO_CRYPTO_VOLUMES': '1' if on else '0'}),                     mock.patch.object(native, '_switch', lambda key, variable: os.environ.get(variable) == '1'):
+            with mock.patch.dict(os.environ, {'MOONRAY_MODO_CRYPTO_VOLUMES': '1' if on else '0'}),                     mock.patch.object(native, '_switch', lambda key, variable, default=True: os.environ.get(variable) == '1'):
                 lines = rdla.scene_text(value, 16, 16, 1, 0, 'test.exr').splitlines()
             start = lines.index('RdlMeshGeometry("/modo/entity/box") {')
             box = lines[start:lines.index('}', start)]

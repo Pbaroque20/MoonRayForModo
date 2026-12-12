@@ -28,7 +28,7 @@ class Folders(unittest.TestCase):
             program = Path(folder) / 'cmd.exe'
             program.write_bytes(b'')
             with mock.patch.dict(os.environ, {'PATH': os.pathsep.join([str(program), folder])}), \
-                    mock.patch.object(native, '_switch', lambda key, variable: True):
+                    mock.patch.object(native, '_switch', lambda key, variable, default=True: True):
                 env = native.environment(folder)
             self.assertEqual(env['PATH'].split(os.pathsep), [folder, folder])
             self.assertEqual(env['MOONRAY_MODO_DSO_SEARCH'], '1')
