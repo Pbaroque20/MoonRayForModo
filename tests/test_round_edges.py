@@ -192,7 +192,7 @@ class MoonRayMode(unittest.TestCase):
         self.assertIn("self.moonray_mode='vectorized'", text)
         # Said as a notice (the user, 2026-12-11), where MoonRay renders and where XPU2 leaves it the scene.
         self.assertIn('MoonRay XPU: rounded edges are unsupported. They only work in vector mode', round_edges.XPU_NOTICE)
-        self.assertEqual(round_edges.XPU_NOTICE, 'MoonRay XPU: rounded edges are unsupported. They only work in vector mode, so this scene renders in vector mode. Turn off Rounded edges (Preferences > MoonRay > Source Overrides), or turn off rounded edges in the meshes Object tab to render in XPU again.')
+        self.assertEqual(round_edges.XPU_NOTICE, 'MoonRay XPU: rounded edges are unsupported. They only work in vector mode, so this scene renders in vector mode. Turn off Rounded edges (Preferences > MoonRay > Source Overrides), or set Rounded Edge Width to 0 in the meshes Object tab to render in XPU again.')
         self.assertIn('append(XPU_NOTICE)', text)
         panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
         self.assertIn("getattr(self.renderer,'moonray_mode',None)=='vectorized'", panel)
