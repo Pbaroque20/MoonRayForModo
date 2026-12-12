@@ -64,8 +64,8 @@ class EveryEngineFollowsIt(unittest.TestCase):
         self.assertNotIn("'xpu2_motion'", keys)
         self.assertNotIn("check('preview_motion'", preferences)
         self.assertNotIn("check('xpu2_motion'", preferences)
-        # What was stored for them is let go.
-        self.assertIn("for gone in ('preview_motion', 'preview_motion_default', 'xpu2_motion'):", preferences)
+        # What was stored for them is let go (with what other switches left behind since: open_mesh_refraction, 0.6.3.2).
+        self.assertIn("for gone in ('preview_motion', 'preview_motion_default', 'xpu2_motion'", preferences)
 
     def test_moonlightipr_and_xpu2_realtime_blur_by_the_camera(self):
         panel = self.read('panel.py')
