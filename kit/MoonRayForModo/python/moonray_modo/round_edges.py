@@ -244,6 +244,23 @@ BLEND_VOXELS = 16 * 1024 * 1024
 MEET_REACH = 2.0
 
 
+ROUNDED = 'Rounded edges'
+
+
+def moonray_cpu_only(snapshot):
+    """ROUNDED where the scene has rounding meshes, else None: MoonRay draws rounded edges rightly on the processor
+    alone (scalar or vector mode). They are drawn through a filter on its processor's ray tracing (Embree); MoonRay XPU
+    traces rays on the graphics card, where no filter runs, so a ray leaving a rounded edge started inside the hard corner
+    the rounding cuts away and was blocked by it: black bands along every rounded edge, wider with the width (the user,
+    2026-12-11: "fix the black bands in moonray rounding"). render.submit renders such a scene in vector mode."""
+    if not on():
+        return None
+    materials = snapshot.get('materials') or {}
+    if any(width_of(mesh, materials) > 0.0 for mesh in snapshot.get('meshes') or []):
+        return ROUNDED
+    return None
+
+
 def width_of(mesh, materials):
     """A mesh's rounding width as it renders: its object's own (MoonRay tab); 0 for none. Materials are not read."""
     if mesh.get('subdivision'):

@@ -51,6 +51,13 @@ def scalar_only(snapshot):
     return None
 
 
+def cpu_only(snapshot):
+    """What in a scene this build of MoonRay draws rightly only on the processor (scalar or vector mode), in words, or
+    None (round_edges.moonray_cpu_only)."""
+    from .round_edges import moonray_cpu_only
+    return moonray_cpu_only(snapshot)
+
+
 def xpu2_output(snapshot):
     """Whether a render to files is XPU2's, in the session that renders the preview and shown as it comes: asked for by
     Render to a File and Render Animation (_xpu2_output), where XPU2 is chosen and the execution mode leaves it to the
@@ -711,6 +718,14 @@ class Renderer(QtCore.QObject):
         elif mode!='scalar' and slow:
             mode='scalar'
             request['snapshot'].setdefault('warnings',[]).append(slow+" is rendered in MoonRay's scalar mode, which is slower: its vector and GPU modes do not draw it rightly in this build.")
+        elif mode in ('xpu','auto') and cpu_only(request['snapshot']):
+            # Rounded edges: on the processor (vector mode), where MoonRay's ray filter draws them; XPU2 untouched where it
+            # renders the scene, MoonRay in vector mode should XPU2 leave it the scene.
+            if xpu2_takes:
+                self.moonray_mode='vectorized'
+            else:
+                mode='vectorized'
+                request['snapshot'].setdefault('warnings',[]).append(cpu_only(request['snapshot'])+" are rendered in MoonRay's vector mode: its GPU mode does not draw them rightly in this build.")
         self.backend_status={'auto':'Auto requested (XPU → Vector → Scalar)','xpu':'XPU requested','vectorized':'Vector requested','vector':'Vector requested','scalar':'Scalar requested'}[mode]
         self.buffer_key = 'beauty'
         self.buffer_path = self.current_base.with_suffix('.buffer.exr')

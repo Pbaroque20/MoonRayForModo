@@ -171,6 +171,27 @@ class Kit(unittest.TestCase):
         self.assertEqual(len([line for line in text.splitlines() if line.startswith('k ')]), 16)
 
 
+class MoonRayMode(unittest.TestCase):
+    def test_rounded_edges_render_in_moonrays_vector_mode(self):
+        # The user, 2026-12-11: "fix the black bands in moonray rounding". MoonRay XPU traces rays on the graphics card,
+        # where the rounding's ray filter does not run: rays leaving a rounded edge were blocked by the hard corner it
+        # cuts away. Scalar and vector modes (the processor) draw them rightly.
+        scene = fixture.snapshot()
+        held = round_edges.on
+        round_edges.on = lambda: True
+        try:
+            self.assertIsNone(round_edges.moonray_cpu_only(scene))
+            rounding(scene)
+            self.assertEqual(round_edges.moonray_cpu_only(scene), round_edges.ROUNDED)
+            round_edges.on = lambda: False
+            self.assertIsNone(round_edges.moonray_cpu_only(scene))
+        finally:
+            round_edges.on = held
+        text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/render.py').read_text(encoding='utf-8')
+        self.assertIn("elif mode in ('xpu','auto') and cpu_only(request['snapshot']):", text)
+        self.assertIn("self.moonray_mode='vectorized'", text)
+
+
 class ObjectTab(unittest.TestCase):
     def test_the_object_tab_is_in_folding_sections(self):
         # The user, 2026-12-11: "we need to organize the MoonRay Object tab. it needs separation of topics by collapsible
