@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Rounded edges from each object's MoonRay tab (kit round_edges.py, rounding/round_core.h): the sharp edges of each rounding mesh
-turn the shading normal as across a circular fillet, in MoonRay, XPU2 and MoonLightIPR. The user's choice, 2026-12-09:
-the edges themselves (exact at any scale), with small distance fields only where rounding meshes cross (not yet)."""
+turn the normals as across a circular fillet, in MoonRay, XPU2 and MoonLightIPR, as shading (the user's choice,
+2026-12-12: perceptual, cheap, for textures and n-gons), the rays leaving the turned side clear of the hard corner."""
 import os
 import pathlib
 import subprocess
@@ -20,44 +20,71 @@ from moonray_modo import round_edges  # noqa: E402
 
 COMPILER = ROOT / 'toolchain/msys64/ucrt64/bin/g++.exe'
 CHECK = r'''
-// Checks of round_core.h's virtual fillets: a cube's top edge along z at x = 1, y = 1 (top +y, side +x), width 0.1,
-// so its fillet is a cylinder of radius 0.1 about (0.9, 0.9); and a concave corner (floor +y at x > 0, wall +x at x = 0).
+// Checks of round_core.h's rounding as shading (bend): a cube's top edge along z at x = 1, y = 1 (top +y, side +x),
+// width 0.1, so its fillet is a cylinder of radius 0.1 about (0.9, 0.9); a concave corner (floor +y at x > 0, wall +x at
+// x = 0); the cube's edge in two pieces split at z = 0; and a mesh that lets light through.
 #include <cmath>
 #include <cstdio>
 #include "round_core.h"
 using namespace rnde;
 int bad = 0;
-static void expect(const char* what, bool ok) { std::printf("%-44s %s\n", what, ok ? "ok" : "BAD"); bad += !ok; }
+static void expect(const char* what, bool ok) { std::printf("%-56s %s\n", what, ok ? "ok" : "BAD"); bad += !ok; }
 int main() {
     Scene s;
     if (!s.read("mesh cube 1\ne 1 1 -1 1 1 1  0 1 0  1 0 0  0.1  0.9 0.9 -1  0.1 1\n"
-                "mesh room 1\ne 0 0 -1 0 0 1  0 1 0  1 0 0  0.1  0.1 0.1 -1  0.1 0\n")) return 9;
-    const Grid& cube = s.grids[s.byName["cube"]];
-    const Grid& room = s.grids[s.byName["room"]];
-    auto run = [&](const Grid& g, float ox, float oy, float dx, float dy, float tHard, float& t, float n[3]) {
-        const float l = std::sqrt(dx * dx + dy * dy);
-        const float o[3] = {ox, oy, 0}, d[3] = {dx / l, dy / l, 0};
-        return virtualHit(g, s.edges.data(), s.corners.data(), s.cells.data(), s.list.data(), o, d, tHard, t, n);
+                "mesh room 1\ne 0 0 -1 0 0 1  0 1 0  1 0 0  0.1  0.1 0.1 -1  0.1 0\n"
+                "mesh split 2\ne 1 1 -1 1 1 0  0 1 0  1 0 0  0.1  0.9 0.9 -1  0.1 1\nm 0 0 1  0 0 -1\n"
+                "e 1 1 0 1 1 1  0 1 0  1 0 0  0.1  0.9 0.9 0  0.1 1\nm 0 0 1  0 0 -1\n"
+                "mesh glass 1\nthrough\ne 1 1 -1 1 1 1  0 1 0  1 0 0  0.1  0.9 0.9 -1  0.1 1\n")) {
+        std::printf("%s\n", s.error.c_str());
+        return 9;
+    }
+    auto bendAt = [&](const char* mesh, float x, float y, float z, float gx, float gy, float gz, float n[3], float& lift) {
+        const Grid& g = s.grids[s.byName[mesh]];
+        const float p[3] = {x, y, z}, ng[3] = {gx, gy, gz};
+        float turn[3];
+        const bool turned = bend(g, s.edges.data(), s.corners.data(), s.cells.data(), s.list.data(), p, ng, turn, lift);
+        const float m[3] = {ng[0] + turn[0], ng[1] + turn[1], ng[2] + turn[2]};
+        const float l = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+        for (int k = 0; k < 3; ++k) n[k] = m[k] / l;
+        return turned;
     };
-    float t, n[3];
-    // Straight down at x = 0.97: the top met at y = 1 (t 1); the fillet at y = 0.9 + sqrt(0.01 - 0.07^2).
-    int r = run(cube, 0.97f, 2.0f, 0, -1, 1.0f, t, n);
-    const float y = 0.9f + std::sqrt(0.01f - 0.0049f);
-    expect("down near the edge meets the fillet", r == VirtualHit && std::fabs(t - (2.0f - y)) < 1e-4f);
-    expect("its normal is radial", std::fabs(n[0] - 0.7f) < 1e-3f && std::fabs(n[1] - (y - 0.9f) / 0.1f) < 1e-3f);
-    // Straight down away from the edge (x = 0.5): the hit as it is.
-    expect("down away from the edge is the face", run(cube, 0.5f, 2.0f, 0, -1, 1.0f, t, n) == VirtualNone);
-    // From the side at y = 0.995, toward -x: the side met at x = 1 (t 1); the fillet further in.
-    r = run(cube, 2.0f, 0.995f, -1, 0, 1.0f, t, n);
-    expect("from the side meets the fillet", r == VirtualHit && std::fabs(t - 1.0688f) < 1e-3f && n[1] > n[0] && n[0] > 0.0f);
-    // Grazing the corner: x + y = 1.99, up and to the left, meets the side at y = 0.99 (t = 0.5 * sqrt(2)): its line
-    // passes 0.134 from the fillet's axis, past its radius: through the air the fillet leaves.
-    r = run(cube, 1.5f, 0.49f, -1, 1, 0.5f * std::sqrt(2.0f), t, n);
-    expect("grazing the cut-away corner passes", r == VirtualPass);
-    // Concave: a ray straight down at x = 0.03 meets the floor at y = 0 (t 1); the fillet fills the corner above it.
-    r = run(room, 0.03f, 1.0f, 0, -1, 1.0f, t, n);
-    expect("down into a concave corner meets the fillet first", r == VirtualHit && t < 1.0f && n[0] > 0.0f && n[1] > 0.0f);
-    expect("down on the floor past the width is the floor", run(room, 0.5f, 1.0f, 0, -1, 1.0f, t, n) == VirtualNone);
+    float n[3], lift = 0.0f;
+    // Halfway into the width on the top: turned toward the side by atan(1/2), as the fillet there.
+    bool t = bendAt("cube", 0.95f, 1, 0, 0, 1, 0, n, lift);
+    expect("halfway in, turned as the fillet there", t && std::fabs(n[0] - 0.4472f) < 1e-3f && std::fabs(n[1] - 0.8944f) < 1e-3f);
+    expect("its rays start on the plane through the edge", std::fabs(lift - 0.02236f) < 1e-4f);
+    // From there, lifted: no ray on the turned side passes through the corner (x < 1, y < 1); unlifted, some do.
+    for (int lifted = 1; lifted >= 0; --lifted) {
+        int into = 0;
+        for (int i = 0; i < 720; ++i) {
+            const float a = 6.2831853f * (i + 0.5f) / 720.0f, d[2] = {std::cos(a), std::sin(a)};
+            if (d[0] * n[0] + d[1] * n[1] <= 1e-3f) continue;
+            const float up = lifted ? lift : 1e-4f, q[2] = {0.95f + up * n[0], 1.0f + up * n[1]};
+            bool in = false;
+            for (int k = 1; k <= 400 && !in; ++k) {
+                const float x = q[0] + 0.001f * k * d[0], y = q[1] + 0.001f * k * d[1];
+                in = x < 0.9995f && y < 0.9995f && x > 0.0f && y > 0.0f;
+            }
+            into += in;
+        }
+        expect(lifted ? "lifted, no ray on the turned side meets the corner" : "(unlifted, rays on the turned side do)",
+               lifted ? into == 0 : into > 0);
+    }
+    expect("away from the edge, as it is", !bendAt("cube", 0.5f, 1, 0, 0, 1, 0, n, lift));
+    t = bendAt("cube", 1, 0.95f, 0, 1, 0, 0, n, lift);
+    expect("the side near the edge turns up", t && n[1] > 0.4f && n[0] > 0.8f);
+    t = bendAt("cube", 0.95f, 1, 0, 0, -1, 0, n, lift);
+    expect("met from inside, turned the other way", t && n[0] < -0.4f && n[1] < -0.8f);
+    expect("met from inside, not lifted", lift == 0.0f);
+    t = bendAt("room", 0.05f, 0, 0, 0, 1, 0, n, lift);
+    expect("a concave corner turns the floor away from the wall", t && n[0] > 0.4f && n[1] > 0.8f);
+    expect("a concave corner is not lifted", lift == 0.0f);
+    float once[3];
+    bendAt("cube", 0.95f, 1, 0, 0, 1, 0, once, lift);
+    t = bendAt("split", 0.95f, 1, 0, 0, 1, 0, n, lift);
+    expect("where two pieces of a line meet, turned once", t && std::fabs(n[0] - once[0]) < 1e-4f && std::fabs(n[1] - once[1]) < 1e-4f);
+    expect("'through' marks the mesh that lets light through", s.through.count("glass") == 1 && s.through.count("cube") == 0);
     std::printf("%d\n", bad);
     return bad;
 }
@@ -243,7 +270,6 @@ class ZeroWidth(unittest.TestCase):
                 self.assertEqual(round_edges.rounded(cube, scene['materials']), ([], []), override)
                 self.assertEqual(round_edges.width_of(cube, scene['materials']), 0.0, override)
                 self.assertEqual(round_edges.description(scene, {'cube': ['/modo/mesh/2']}), '', override)
-                self.assertIsNone(round_edges.moonray_cpu_only(scene), override)  # MoonRay XPU stays XPU
                 round_edges.add_fillets(scene)
                 self.assertEqual([m for m in scene['meshes'] if m.get('round_fillet')], [], override)
                 self.assertEqual(round_edges.blends(scene, {'cube': ['/modo/mesh/2']}), [], override)
@@ -252,30 +278,38 @@ class ZeroWidth(unittest.TestCase):
 
 
 class MoonRayMode(unittest.TestCase):
-    def test_rounded_edges_render_in_moonrays_vector_mode(self):
-        # The user, 2026-12-11: "fix the black bands in moonray rounding". MoonRay XPU traces rays on the graphics card,
-        # where the rounding's ray filter does not run: rays leaving a rounded edge were blocked by the hard corner it
-        # cuts away. Scalar and vector modes (the processor) draw them rightly.
-        scene = fixture.snapshot()
+    def test_moonray_xpu_renders_rounded_edges(self):
+        # Rounded edges as shading (2026-12-12): nothing is traced differently, so MoonRay's XPU mode draws them as its
+        # processor modes do. The rule that sent such a scene to vector mode, and its notice (2026-12-11), are gone.
+        self.assertFalse(hasattr(round_edges, 'moonray_cpu_only'))
+        self.assertFalse(hasattr(round_edges, 'XPU_NOTICE'))
+        read = lambda path: (ROOT / path).read_text(encoding='utf-8')
+        render, panel = read('kit/MoonRayForModo/python/moonray_modo/render.py'), read('kit/MoonRayForModo/python/moonray_modo/panel.py')
+        self.assertNotIn('cpu_only(', render)
+        self.assertNotIn('XPU_NOTICE', render + panel)
+
+
+class Through(unittest.TestCase):
+    def test_meshes_that_let_light_through_are_marked(self):
+        # MoonRay starts every ray of a hit from one point, which it moves off a rounded edge's hard corner; a mesh that
+        # lets light through keeps it, for the light it refracts in starts there (round_core.h's 'through').
         held = round_edges.on
         round_edges.on = lambda: True
         try:
-            self.assertIsNone(round_edges.moonray_cpu_only(scene))
-            rounding(scene)
-            self.assertEqual(round_edges.moonray_cpu_only(scene), round_edges.ROUNDED)
-            round_edges.on = lambda: False
-            self.assertIsNone(round_edges.moonray_cpu_only(scene))
+            scene = rounding(fixture.snapshot())
+            cube = next(m for m in scene['meshes'] if m['identity'] == 'cube')
+            names = {'cube': ['/modo/mesh/2']}
+            self.assertNotIn('through', round_edges.description(scene, names).splitlines())
+            # Any of its materials (a mesh's polygons may have several: face_materials).
+            tag = sorted(set(cube.get('face_materials') or [cube.get('material', '')]))[-1]
+            for key in ('transmission', 'subsurface_amount'):
+                scene['materials'][tag] = dict(scene['materials'].get(tag) or {}, **{key: 0.5})
+                lines = round_edges.description(scene, names).splitlines()
+                at = next(i for i, line in enumerate(lines) if line.startswith('mesh /modo/mesh/2 '))
+                self.assertEqual(lines[at + 1], 'through', key)
+                scene['materials'][tag] = dict(scene['materials'][tag], **{key: 0.0})
         finally:
             round_edges.on = held
-        text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/render.py').read_text(encoding='utf-8')
-        self.assertIn("elif mode in ('xpu','auto') and cpu_only(request['snapshot']):", text)
-        self.assertIn("self.moonray_mode='vectorized'", text)
-        # Said as a notice (the user, 2026-12-11), where MoonRay renders and where XPU2 leaves it the scene.
-        self.assertIn('MoonRay XPU: rounded edges are unsupported. They only work in vector mode', round_edges.XPU_NOTICE)
-        self.assertEqual(round_edges.XPU_NOTICE, "MoonRay XPU: rounded edges are unsupported. They only work in vector mode, so this scene renders in vector mode. Turn off Rounded edges (Preferences > MoonRay > Source Overrides), or set Rounded Edge Width to 0 in the mesh's MoonRay tab to render in XPU again.")
-        self.assertIn('append(XPU_NOTICE)', text)
-        panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
-        self.assertIn("getattr(self.renderer,'moonray_mode',None)=='vectorized'", panel)
 
 
 class ObjectTab(unittest.TestCase):
@@ -482,7 +516,7 @@ class Meshes(unittest.TestCase):
 
 class Engines(unittest.TestCase):
     @unittest.skipUnless(COMPILER.is_file(), 'Native compiler required')
-    def test_rays_meet_the_virtual_fillet(self):
+    def test_hits_turn_as_the_fillet_and_leave_clear_of_the_corner(self):
         env = dict(os.environ, PATH=str(COMPILER.parent) + os.pathsep + os.environ.get('PATH', ''))
         with tempfile.TemporaryDirectory() as folder:
             source, exe = pathlib.Path(folder) / 'check.cpp', pathlib.Path(folder) / 'check.exe'
@@ -494,20 +528,42 @@ class Engines(unittest.TestCase):
 
     def test_every_engine_reads_the_edges(self):
         read = lambda path: (ROOT / path).read_text(encoding='utf-8')
-        self.assertIn('modoRoundEdgesUpdate(mRdlSceneContext, mRdlLayer);', read('tools/port_round_edges.py'))
-        self.assertIn('#include "round_core.h"', read('tools/port_round_edges.py'))
+        port = read('tools/port_round_edges.py')
+        self.assertIn('modoRoundEdgesUpdate(mRdlSceneContext, mRdlLayer);', port)
+        self.assertIn('#include "round_core.h"', port)
         self.assertIn('"${ROOT}/rounding"', read('native-port/CMakeLists.txt'))
         self.assertIn('"/modo/round_edges"', read('xpu2/interactive/cpu_scene.h'))
-        # XPU2: hits moved onto fillets and shaded with their normals on both lanes, cut-away corners passed.
-        self.assertIn('roundedge::onFillet(params.rounds, ray, h, n);', read('xpu2/interactive/async_gpu_device.h'))
-        self.assertIn('roundedge::shadeFillet(params.rounds, h.geom, way, st);', read('xpu2/interactive/async_gpu_device.h'))
-        self.assertIn('roundedge::fillet(params.rounds, geom, o, d, optixGetRayTmax(), tv, n) == rnde::VirtualPass', read('xpu2/interactive/async_gpu.cu'))
-        self.assertIn('roundedge::onFillet(roundTables(), ray, out, n);', read('xpu2/interactive/async_cpu.h'))
-        # MoonRay: the Embree filter and the hit moved where it is made ready for shading.
-        self.assertIn('modoRoundFilter', read('tools/port_round_edges.py'))
+        # XPU2: each hit turned where it is built (its side and its start), its shading turned by as much on both lanes.
+        gpu, cpu = read('xpu2/interactive/async_gpu_device.h'), read('xpu2/interactive/async_cpu.h')
+        self.assertIn('roundedge::liftHit(params.rounds, ray, h);', gpu)
+        self.assertIn('roundedge::shadeTurn(params.rounds, h, st);', gpu)
+        self.assertIn('roundedge::liftHit(roundTables(), ray, out);', cpu)
+        self.assertIn('roundedge::shadeTurn(roundTables(), h, st);', cpu)
+        # Nothing cut away: no any-hit, filter or second trace for rounding meshes.
+        self.assertNotIn('roundedge::', read('xpu2/interactive/async_gpu.cu'))
+        self.assertNotIn('const bool rounds = i < plan.roundMeshGrid.size()', read('xpu2/interactive/async_gpu.h'))
+        self.assertNotIn('roundedge::fillet(', cpu)
+        # MoonRay: the hit turned and its point moved where it is made ready for shading; Embree left as it is.
+        self.assertIn('rnde::bend(', port)
+        self.assertIn('isect.setP(P + bent * lift);', port)
+        self.assertNotIn("patch(RENDERING / 'rt/EmbreeAccelerator.cc'", port)
         self.assertIn("'../../rounding/round_core.h', '../../rounding/round_blend.h', 'round_xpu2.h'", read('xpu2/interactive/build_async.py'))
         self.assertIn('renderer.setRoundEdges(rounds);', read('moonlightipr/session/scene_loader.cpp'))
-        self.assertIn('rnde::virtualHit(', read('moonlightipr/src/device/kernel.cu'))
+        kernel = read('moonlightipr/src/device/kernel.cu')
+        self.assertIn('rnde::bend(', kernel)
+        self.assertNotIn('rnde::virtualHit(', kernel)
+
+    def test_the_gpu_compiles_the_bend_once(self):
+        # The user, 2026-12-12: "on the gpu it's important those new calls are called once instead of several times, so
+        # that compilation time is minimal". bend is not inlined (one copy in a GPU program), and each GPU program calls
+        # it from one place: XPU2 where a hit is built (its shading reads the turn back from the hit), MoonLightIPR where
+        # a hit is shaded.
+        read = lambda path: (ROOT / path).read_text(encoding='utf-8')
+        self.assertIn('RNDE_HD RNDE_NOINLINE inline bool bend(', read('rounding/round_core.h'))
+        self.assertEqual(read('xpu2/interactive/round_xpu2.h').count('rnde::bend('), 1)
+        self.assertEqual(read('xpu2/interactive/async_gpu_device.h').count('roundedge::liftHit('), 1)
+        self.assertIn('__device__ __noinline__ resume::Hit traceSurfacesOnce(const surface::Ray& ray)', read('xpu2/interactive/async_gpu_device.h'))
+        self.assertEqual(read('moonlightipr/src/device/kernel.cu').count('rnde::bend('), 1)
 
     def test_it_is_a_source_override(self):
         read = lambda path: (ROOT / path).read_text(encoding='utf-8')

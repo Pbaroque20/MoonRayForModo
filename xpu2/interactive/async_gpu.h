@@ -3011,14 +3011,14 @@ private:
             tops_ = std::move(made);
             return;
         }
-        // The any-hit program (async_gpu.cu __anyhit__boolean) only for the surfaces it may change: a rounding mesh's or
-        // one a cutter cuts (a role with cutters or a cut face). The rays leave any-hit to these flags (anyHitFlag), so
-        // every other surface keeps the card's own fast traversal; any-hit kept each of its hits anyway.
+        // The any-hit program (async_gpu.cu __anyhit__boolean) only for the surfaces it may change: one a cutter cuts (a
+        // role with cutters or a cut face). The rays leave any-hit to these flags (anyHitFlag), so every other surface
+        // keeps the card's own fast traversal; any-hit kept each of its hits anyway. Rounded edges are shading
+        // (round_xpu2.h): their meshes' hits are all kept, with no any-hit.
         std::vector<OptixInstance> flagged = instances_;
         for (size_t i = 0; i < flagged.size(); ++i) {
-            const bool rounds = i < plan.roundMeshGrid.size() && plan.roundMeshGrid[i] >= 0;
             const bool cut = plan.booleans && i < plan.booleanRoles.size() && (plan.booleanRoles[i].count || plan.booleanRoles[i].cap >= 0);
-            if (rounds || cut) flagged[i].flags |= OPTIX_INSTANCE_FLAG_ENFORCE_ANYHIT;
+            if (cut) flagged[i].flags |= OPTIX_INSTANCE_FLAG_ENFORCE_ANYHIT;
         }
         auto instanceBuffer = upload(flagged.data(), flagged.size() * sizeof(OptixInstance));
         OptixBuildInput input{};
@@ -3935,10 +3935,8 @@ private:
                                                         reinterpret_cast<const rnde::Corner*>(scene_.roundCorners->pointer),
                                                         reinterpret_cast<const unsigned*>(scene_.roundCells->pointer),
                                                         reinterpret_cast<const unsigned*>(scene_.roundList->pointer), scene_.roundMeshCount,
-                                                        scene_.roundGridCount,
-                                                        scene_.roundBlends ? reinterpret_cast<const rnde::Blend*>(scene_.roundBlends->pointer) : nullptr,
-                                                        scene_.roundBlends ? scene_.roundBlendCount : 0u}
-                                     : roundedge::Tables{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0u, 0u, nullptr, 0u};
+                                                        scene_.roundGridCount}
+                                     : roundedge::Tables{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0u, 0u};
         p.emissiveRegions = scene_.emissiveRegions ? reinterpret_cast<const volume::Region*>(scene_.emissiveRegions->pointer) : nullptr;
         p.emissionPool = scene_.emissionPool ? reinterpret_cast<const float*>(scene_.emissionPool->pointer) : nullptr;
         p.emissiveRegionCount = scene_.emissiveRegions ? scene_.emissiveRegionCount : 0u;

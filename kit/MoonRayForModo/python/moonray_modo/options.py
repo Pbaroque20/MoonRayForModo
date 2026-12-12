@@ -132,8 +132,9 @@ OBJECT = {
     # priority (the lower number, 1 the highest) is what is there; 0 is none, as MoonRay's material priority.
     'dielectric_priority': (0, 'Dielectric priority (0: none; 1 is the highest)'),
     # Rounded edges for the whole object (round_edges.py; the user, 2026-12-09: "the rounded edges option should be in the
-    # moonray object tab"): how far from a sharp edge it rounds (0: as its materials say), past what angle faces meeting
-    # round, and whether edges between two materials stay sharp. Over its materials' own (Modo's Rounded Edge Width...).
+    # moonray object tab"): how far from a sharp edge it rounds (0: none), past what angle faces meeting round, and whether
+    # edges between two materials stay sharp. Modo's materials' own Rounded Edge Width is not read since 0.6.3.2; MoonRay >
+    # Transfer Modo Rounded Edges Values to MoonRay Meshes (round_transfer.py) copies it here.
     'round_width': (0.0, 'Rounded edge width (0: none)'),
     'round_angle': (40.0, 'Rounded edge angle (degrees)'),
     'round_same_surface': (False, 'Round same surface only'),

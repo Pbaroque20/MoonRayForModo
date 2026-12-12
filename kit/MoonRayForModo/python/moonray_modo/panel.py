@@ -1769,10 +1769,6 @@ class Panel(Tools, QtWidgets.QWidget):
         read the line that flashed by in the status, nor find it in the Render Log."""
         self._fallback_notice=('XPU2 left this scene to MoonRay XPU: %s. Fix that and the preview goes back to XPU2.'%reason.rstrip('.')
                                if reason else None)
-        # MoonRay took it in vector mode, not XPU, for the scene's rounded edges (render.cpu_only): said so too.
-        if reason and getattr(self.renderer,'moonray_mode',None)=='vectorized':
-            from .round_edges import XPU_NOTICE
-            self._fallback_notice=('XPU2 left this scene to MoonRay: %s.'%reason.rstrip('.'))+' '+XPU_NOTICE
         self._set_notices(getattr(self,'_notices_given',[]))
 
     def _set_notices(self,messages):

@@ -21,6 +21,8 @@ https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 **Current version: 0.6.3.2 — pre-production hotfix.**
 
 - **Car windows render as glass again**, where glass modelled as two surfaces showed as a mirror
+- **Rounded Edge Overhaul:** rounded edges look right on CAD models, drawn in the shading in every engine, without dark bands, or notches at the corners of n-gons
+- **Transfer Modo Rounded Edges Values to MoonRay Meshes** (MoonRay menu): Modo's materials' rounded edges onto each mesh's MoonRay tab
 - **Rounded edges come from the MoonRay tab alone**, not from Modo's material Rounded Edge Width
 - **XPU2 keeps scenes with many rounded edges where meshes meet**, where it ran out of memory and left them to MoonRay XPU
 - **Rounded edges where meshes meet are prepared far faster**, only where meshes really touch
@@ -34,7 +36,7 @@ https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 
 **0.6.3 brought:**
 
-- **Rounded edges:** truly rounded edges in light, shadow and reflections, n-gons included, set per object on its MoonRay tab; where two rounding meshes meet, the crease between them rounds too
+- **Rounded edges:** rounded edges in light, shadow and reflections, n-gons included, drawn in the shading (the outline stays as modelled), set per object on its MoonRay tab; where two rounding meshes meet, the crease between them rounds too
 - **Rain Volume:** rain that makes rainbows, the primary bow and the secondary, from the drops' own optics; its curtain can be endless, like part of the sky (Infinite Depth), show the bows alone without the rain (Hide Drops), and fade out softly at its edges (Feather)
 - **Dielectric Priority:** overlapping glass and water, such as a drink in a glass, render as one
 - **Render booleans** in every engine; a chosen denoiser applies in every engine
@@ -163,12 +165,15 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 
 ## New in 0.6.3.2
 
-- **Rounded edges in MoonRay without black bands:** a scene with rounded edges renders in MoonRay's vector mode, on the processor, where MoonRay draws them correctly; in its graphics card mode (XPU) they showed black bands along every rounded edge. XPU2 is unaffected.
+- **Rounded Edge Overhaul:** an object's rounded edges are now drawn in its shading, in every engine, for CAD models above all: each edge catches the light as a fillet does and a corner as a ball, lights past the edge reach it and its reflections wrap around it, while the mesh, its textures and its outline stay as modelled. Gone are the dark bands along rounded edges (in MoonRay's graphics card mode, XPU, along every one), and the notches and streaks at the tight corners of n-gons, where the rounding is wider than their little edges. MoonRay renders rounded edges in XPU mode as on the processor.
+- **Transfer Modo Rounded Edges Values to MoonRay Meshes** (MoonRay menu): Modo's Rounded Edge Width, Angle and Same Surface Only, set on materials, written to the MoonRay tab of every mesh they are on, or taken off the MoonRay tab again; for the selected meshes or all of them. A mesh whose materials round differently takes the widest. Modo's materials are left as they are, and Ctrl+Z undoes it.
 - **XPU2's final renders always start with the full scene:** the switch Coarse first picture in renders (Preferences > MoonRay > XPU2) is gone. Realtime keeps its quick first picture.
 - **Rounded edges come from the MoonRay tab alone:** an object's edges round only where its MoonRay tab's Rounded Edge Width is set. Modo's own Rounded Edge Width on materials is no longer read, so scenes whose materials carry it (often imported ones) no longer round edges, or prepare rounding where meshes meet, that nobody asked for.
 - **Car windows and other glass modelled as two surfaces render as glass again**, where they showed as mirrors. The switch **Open sheets refract alike from both sides** (Preferences > MoonRay), new in 0.6.3, is now off by default, for everyone, whatever 0.6.3 had stored: turn it on only for glass made of a single sheet, such as a pane, a leaf or an insect's wing. For one object alone, tick Thin Geometry on its material (MoonShine - Modo Controls) and leave the switch off.
 - **XPU2 keeps scenes with many rounded edges where meshes meet**, where it ran out of memory, shrank the scene's textures four times over and left the scene to MoonRay XPU.
 - **Rounded edges where meshes meet are prepared far faster, and render faster:** only where two meshes' surfaces really touch, where every pair whose bounds overlapped was prepared over the whole overlap, all of it at once on every processor thread. The Hyundai N Vision 74 scene's preparation went from 7.7 GB to 1.4 GB, about 30 seconds the first time and 2 seconds after. The old preparations in the cache folder's Booleans folder are no longer used and can be deleted.
+
+Install the new kit and runtime together, then **Compile XPU2 Shaders** once more (MoonRay > XPU2): XPU2's graphics card programs changed with the rounded edges.
 
 ## New in 0.6.3.1
 
@@ -179,7 +184,7 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 
 ## New in 0.6.3
 
-- **Rounded edges:** truly rounded edges in light, shadow and reflections, n-gons included, without bevelling the mesh; width, angle and Same Surface Only per object on its MoonRay tab (since 0.6.3.2, Modo's own material Rounded Edge Width is not read); where two rounding meshes meet, the crease between them rounds too.
+- **Rounded edges:** rounded edges in light, shadow and reflections, n-gons included, drawn in the shading without bevelling the mesh (its outline stays as modelled); width, angle and Same Surface Only per object on its MoonRay tab (since 0.6.3.2, Modo's own material Rounded Edge Width is not read: MoonRay > Transfer Modo Rounded Edges Values to MoonRay Meshes copies it there); where two rounding meshes meet, the crease between them rounds too.
 - **Rain Volume:** rain that makes rainbows, the primary bow and the secondary, from the drops' own optics. Its curtain can be endless, like part of the sky (Infinite Depth), show the bows alone without the rain (Hide Drops), and fade out softly at its edges (Feather); Rainbow Bands shows both bows or either one.
 - **Dielectric Priority** (the object's MoonRay tab): overlapping glass and water, such as a drink in a glass, render as one.
 - **Render booleans:** a Render Boolean item cuts meshes at render time, in every engine; the cut faces take the boolean's material, and a material with Enable Surface Clipping off is not cut.
@@ -1118,7 +1123,7 @@ Comparison audit between Modo 16.1v9 and the current plugin: what of a Modo scen
 | Bump and normal maps | ![yes](docs/images/feature-yes.svg) | New in 0.5.5.1: in MoonLightIPR a material covers the bumps and normal maps of the materials under it, as in Modo and MoonRay; and Modo's procedural textures set to Bump (Noise, Checker and the rest) show their bump in every engine. |
 | Displacement and Stencil layers | ![yes](docs/images/feature-yes.svg) | Checked against Modo's renders. New in 0.5.5.1.1: a surface with materials stacked in the Shader Tree and no displacement is no longer subdivided for one (it rendered rounded). New in 0.5.6: with Surfaces set to Modo evaluated geometry, Modo's displaced meshes are no longer displaced a second time, and their bumps are lit. |
 | Other texture effects (Modo has 218) | ![partly](docs/images/feature-partly.svg) | Colour, amount, roughness, bump, normal, coat, transmission, subsurface, dissolve, anisotropy, masks, displacement and stencil; reflection, sheen, Fresnel and the rest are left out with a notice |
-| Rounded Edge Width | ![yes](docs/images/feature-yes.svg) | New in 0.6.3: truly rounded edges in light, shadow and reflections, in every engine, n-gons included, without bevelling the mesh; width, angle and Same Surface Only per object on its MoonRay tab; the crease where two rounding meshes meet rounds too. New in 0.6.3.2: set on the MoonRay tab alone; Modo's material Rounded Edge Width is not read. |
+| Rounded Edge Width | ![yes](docs/images/feature-yes.svg) | New in 0.6.3: rounded edges in light, shadow and reflections, in every engine, n-gons included, without bevelling the mesh; width, angle and Same Surface Only per object on its MoonRay tab; the crease where two rounding meshes meet rounds too. New in 0.6.3.2: set on the MoonRay tab alone, Modo's material Rounded Edge Width is not read (MoonRay > Transfer Modo Rounded Edges Values to MoonRay Meshes copies it there); drawn in the shading, the outline as modelled, MoonRay's XPU mode included. |
 | A Shader's visibility (Visible to Camera, Indirect, Reflection and Refraction Rays) | ![yes](docs/images/feature-yes.svg) | New in 0.5.6.1: a Shader above a surface's base Shader, with Control Visibility on, hides the surface from those rays in every engine, as in Modo: unseen by the camera, still in reflections |
 | Shadow catcher | ![yes](docs/images/feature-yes.svg) | New in 0.5.6.1: Make as Shadow Catcher on an object's MoonRay tab, or the Backplate item's ground, in every engine: the object disappears, showing the environment behind it (or the Backplate's photo) darkened only by the shadows on it, the shadows in the alpha, seen through glass and in reflections too; with the environment hidden from the camera, the shadows alone in the alpha |
 | Group masks by material, Part and Selection Set | ![yes](docs/images/feature-yes.svg) | Checked against Modo's render |

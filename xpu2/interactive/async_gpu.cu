@@ -33,17 +33,6 @@ extern "C" __global__ void __anyhit__boolean() {
     // Compile-time measurement only (round_xpu2.h): render booleans' and rounded edges' any-hit work left out.
     return;
 #endif
-    // Rounded edges (round_xpu2.h): a hit in the corner a convex fillet cuts away is not there either, for every ray.
-    // A trace that sees only back faces is the retrace from under a rim (traceSurfaces), which keeps them.
-    if (params.rounds.grids && !(optixGetRayFlags() & OPTIX_RAY_FLAG_CULL_FRONT_FACING_TRIANGLES)) {
-        const float3 from = optixGetWorldRayOrigin(), way = optixGetWorldRayDirection();
-        const float o[3] = {from.x, from.y, from.z}, d[3] = {way.x, way.y, way.z};
-        float tv, n[3];
-        if (roundedge::fillet(params.rounds, geom, o, d, optixGetRayTmax(), tv, n) == rnde::VirtualPass) {
-            optixIgnoreIntersection();
-            return;
-        }
-    }
     if (!params.booleanRoles || geom >= params.booleanRoleCount) return;
     const sdfb::Role& role = params.booleanRoles[geom];
     if (!role.count && role.cap < 0) return;

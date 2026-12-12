@@ -31,8 +31,6 @@ VARIANTS = {
     'today': ([], {}),
     'refactor': ([], {}),  # the source as it is now, kept apart from today's (the baseline before the refactor)
     'no-rounds': (['-DXPU2_MEASURE_NO_ROUNDS'], {}),
-    'no-blends': (['-DXPU2_MEASURE_NO_BLENDS'], {}),
-    'no-pocket': (['-DXPU2_MEASURE_NO_POCKET'], {}),
     'no-booleans': (['-DXPU2_MEASURE_NO_BOOLEANS'], {}),
     'level2': ([], {'XPU2_OPTIX_LEVELS': '0:2'}),
     'level1': ([], {'XPU2_OPTIX_LEVELS': '0:1'}),

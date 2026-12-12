@@ -253,11 +253,14 @@ def description(scene, names, local=False):
         if not edges:
             continue
         identity = str(mesh.get('identity', ''))
+        through = lets_light_through(mesh, materials)
         for at, name in enumerate(names.get(identity, [])):
             if local and at:
                 lines.append('same %s %s' % (name, names[identity][0]))
                 continue
             lines.append('mesh %s %d' % (name, len(edges) + len(corners)))
+            if through:
+                lines.append('through')
             ends = mitres(edges)
             for (a, b, n1, n2, width, c, radius, convex), planes in zip(edges, ends):
                 lines.append('e %s' % ' '.join('%.7g' % v for v in (*a, *b, *n1, *n2, width, *c, radius, 1.0 if convex else 0.0)))
@@ -265,9 +268,8 @@ def description(scene, names, local=False):
                     lines.append('m %s' % ' '.join('%.7g' % v for v in (*planes[0], *planes[1])))
             lines += ['k %s' % ' '.join('%.7g' % v for v in (*p, *c, radius, *ns[0], *ns[1], *ns[2], width))
                       for p, c, radius, ns, width in corners]
-    # Where two rounding meshes meet, in world space: not for a renderer working in each mesh's own space (local).
-    if not local:
-        lines += blends(scene, names)
+    # Where two rounding meshes meet: their geometric fillets (add_fillets) are meshes of the scene. The baked blends
+    # (blends(), round_blend.h) were rounding as geometry, left with it for rounding as shading (2026-12-12).
     return '\n'.join(lines)
 
 
@@ -297,25 +299,20 @@ BLEND_VOXELS = 16 * 1024 * 1024
 MEET_REACH = 2.0
 
 
-ROUNDED = 'Rounded edges'
-# The notice when MoonRay renders such a scene in vector mode in place of XPU (the user's words, 2026-12-11).
-XPU_NOTICE = ("MoonRay XPU: rounded edges are unsupported. They only work in vector mode, so this scene renders in vector "
-              "mode. Turn off Rounded edges (Preferences > MoonRay > Source Overrides), or set Rounded Edge Width to 0 in "
-              "the mesh's MoonRay tab to render in XPU again.")
-
-
-def moonray_cpu_only(snapshot):
-    """ROUNDED where the scene has rounding meshes, else None: MoonRay draws rounded edges rightly on the processor
-    alone (scalar or vector mode). They are drawn through a filter on its processor's ray tracing (Embree); MoonRay XPU
-    traces rays on the graphics card, where no filter runs, so a ray leaving a rounded edge started inside the hard corner
-    the rounding cuts away and was blocked by it: black bands along every rounded edge, wider with the width (the user,
-    2026-12-11: "fix the black bands in moonray rounding"). render.submit renders such a scene in vector mode."""
-    if not on():
-        return None
-    materials = snapshot.get('materials') or {}
-    if any(width_of(mesh, materials) > 0.0 for mesh in snapshot.get('meshes') or []):
-        return ROUNDED
-    return None
+def lets_light_through(mesh, materials):
+    """Whether any of a mesh's materials lets light through it (Transparency, Subsurface Amount): MoonRay starts every
+    ray of a hit from one point, which for such a mesh stays on the surface, where the light that goes in starts
+    (round_core.h's 'through' line). Moved off it to clear the hard corner, as an opaque mesh's is, a ray that refracts
+    in met the surface again before it went in."""
+    for name in set(mesh.get('face_materials') or []) | {mesh.get('material', '')}:
+        material = materials.get(name) or {}
+        for key in ('transmission', 'subsurface_amount'):
+            try:
+                if float(material.get(key) or 0.0) > 0.0:
+                    return True
+            except (TypeError, ValueError):
+                continue
+    return False
 
 
 def width_of(mesh, materials):

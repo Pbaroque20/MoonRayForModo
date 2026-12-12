@@ -18,6 +18,8 @@ MENU = (
     # Looking at the scene.
     ('cmd moonray.page preview', 'Open Preview', 'preview'),
     ('cmd moonray.dock', 'Use MoonRay in Current Viewport', 'dock'),
+    ('cmd moonray.graph.open', 'Open MoonShine Graph Editor', 'graphopen'),
+    ('cmd moonray.graph.dock', 'Use Graph Editor in Current Viewport', 'graphdock'),
     ('cmd moonray.page stop', 'Stop Rendering', 'stop'),
     None,
     # Rendering it to files.
@@ -37,6 +39,9 @@ MENU = (
     ('cmd moonray.material.assign', 'Assign MoonShine Material to Mesh', 'assign'),
     # Shader Tree images into MoonShine graphs: the open scene, or a scene opened for it (shader_tree_dialog).
     ('cmd moonray.material.shaderTreeToMoonShine', 'Shader Tree -&gt; MoonShine...', 'shader_tree_moonshine'),
+    ('cmd moonray.material.moonShineToShaderTree', 'MoonShine -&gt; Shader Tree (Revert)...', 'moonshine_shader_tree'),
+    # Modo's materials' Rounded Edge Width onto each mesh's MoonRay tab, or off it again (round_transfer.py).
+    ('cmd moonray.roundEdges.transferDialog', 'Transfer Modo Rounded Edges Values to MoonRay Meshes...', 'round_transfer'),
     ('sub MoonRayEntityMenu:sheet', 'Add MoonRay Item', None),
     ('cmd moonray.camera.convert', 'Convert Camera to MoonRay Camera...', 'convert_camera'),
     ('cmd moonray.library', 'Asset Library...', 'library'),

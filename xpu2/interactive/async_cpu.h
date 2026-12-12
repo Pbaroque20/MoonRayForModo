@@ -687,22 +687,8 @@ struct CpuBackend {
         a.normals1 = m.normals1.empty() ? nullptr : m.normals1.data();
         a.time = time;
     }
-    // Rounded edges: a ray from a corner a convex fillet cuts away (the floor under a rounded bottom edge) that enters the
-    // rounded mesh before what it met is on the fillet there, the mesh's own surface (traced again with the cut-away
-    // corners kept): from inside the hard mesh its faces say nothing, and it went on to the sky (round_xpu2.h onPocket).
+    // The nearest surface a ray meets (rounded edges are shading: round_xpu2.h, nothing to trace again).
     resume::Hit trace(const surface::Ray& ray) const {
-        resume::Hit out = traceOnce(ray, false);
-        if (s.plan->rounds && !s.plan->rounds->grids.empty()) {
-            const float o[3] = {ray.origin.x, ray.origin.y, ray.origin.z}, d[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
-            const float tp = roundedge::pocketDistance(roundTables(), o, d, out.geom != ~0u ? out.t : ray.farT);
-            if (tp > 0.0f) {
-                resume::Hit under = traceOnce(ray, true);
-                if (under.geom != ~0u && under.t >= tp && roundedge::onPocket(roundTables(), ray, under, tp)) return under;
-            }
-        }
-        return out;
-    }
-    resume::Hit traceOnce(const surface::Ray& ray, bool hard) const {
         RTCRayHit h{};
         h.ray.org_x = ray.origin.x;
         h.ray.org_y = ray.origin.y;
@@ -718,12 +704,10 @@ struct CpuBackend {
         RTCIntersectArguments args;
         rtcInitIntersectArguments(&args);
         LinkContext cut;
-        if (!s.plan->booleanRoles.empty() || s.plan->rounds) {
-            // Render booleans: a hit a cutter takes away is passed through (booleanFilter); and rounded edges' corners
-            // a fillet cuts away (round_xpu2.h).
+        if (!s.plan->booleanRoles.empty()) {
+            // Render booleans: a hit a cutter takes away is passed through (booleanFilter).
             rtcInitRayQueryContext(&cut.base);
             cut.backend = this;
-            cut.hard = hard;
             args.context = &cut.base;
             args.filter = booleanFilter;
             args.flags = RTC_RAY_QUERY_FLAG_INVOKE_ARGUMENT_FILTER;
@@ -766,11 +750,9 @@ struct CpuBackend {
         // Shared reconstruction of distance, coordinates and the offset origin.
         if (!resume::geometryHit(out, ray, vertexOf(out.geom, mesh, t.a), vertexOf(out.geom, mesh, t.b), vertexOf(out.geom, mesh, t.c)))
             out.normal = {};
-        // Rounded edges: a hit near a sharp edge of a rounding mesh is on its fillet (round_xpu2.h).
-        else if (s.plan->rounds) {
-            float n[3];
-            roundedge::onFillet(roundTables(), ray, out, n);
-        }
+        // Rounded edges: a hit near a sharp edge of a rounding mesh leaves on its turned side, clear of the hard corner
+        // (round_xpu2.h liftHit).
+        else if (s.plan->rounds) roundedge::liftHit(roundTables(), ray, out);
         return out;
     }
     // The rounded edges' tables (round_xpu2.h), where the scene has a mesh that rounds.
@@ -778,7 +760,7 @@ struct CpuBackend {
         const auto& plan = *s.plan;
         return roundedge::Tables{plan.rounds->grids.data(), plan.roundMeshGrid.data(), plan.rounds->edges.data(), plan.rounds->corners.data(),
                                  plan.rounds->cells.data(), plan.rounds->list.data(), unsigned(plan.roundMeshGrid.size()),
-                                 unsigned(plan.rounds->grids.size()), plan.roundBlends.data(), unsigned(plan.roundBlends.size())};
+                                 unsigned(plan.rounds->grids.size())};
     }
     unsigned material(const resume::Hit& h, const surface::Ray& ray, surface::Lambert& out) const {
         RTCRayHit hit{};
@@ -980,7 +962,7 @@ struct CpuBackend {
         // Modo's rounded edges (round_xpu2.h), where the scene has a mesh that rounds.
         if (plan.rounds) {
             const float way[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
-            roundedge::shadeFillet(roundTables(), h.geom, way, st);
+            roundedge::shadeTurn(roundTables(), h, st);
         }
         // Host RAM holds every level of every texture, so the CPU never misses.
         const HostTextures textures{plan.textureImages.data(), unsigned(plan.textureImages.size())};
@@ -1049,11 +1031,6 @@ struct CpuBackend {
     // Unoccluded between near and far (a shadow ray from a curve skips its epsilon).
     void countRay(U32) const {}  // the GPU profile's ray counts (XPU2_PROFILE): none on the CPU
     bool visible(surface::V3 o, surface::V3 d, float near, float distance) const {
-        // Rounded edges: a ray from a corner a fillet cuts away, blocked by the fillet (round_xpu2.h).
-        if (s.plan->rounds) {
-            const float from[3] = {o.x, o.y, o.z}, way[3] = {d.x, d.y, d.z};
-            if (roundedge::pocketBlocks(roundTables(), from, way, distance)) return false;
-        }
         RTCRay ray{};
         ray.org_x = o.x;
         ray.org_y = o.y;
@@ -1075,7 +1052,7 @@ struct CpuBackend {
             args.filter = linkFilter;
             args.flags = RTC_RAY_QUERY_FLAG_INVOKE_ARGUMENT_FILTER;
         }
-        if (!s.plan->booleanRoles.empty() || s.plan->rounds) {
+        if (!s.plan->booleanRoles.empty()) {
             // Render booleans: no shadow from what a cutter takes away (with shadow links, both); nor from a corner a
             // rounded edge's fillet cuts away.
             if (s.plan->shadowLinks.empty()) {
@@ -1126,7 +1103,6 @@ struct CpuBackend {
     struct LinkContext {
         RTCRayQueryContext base;
         const CpuBackend* backend;
-        bool hard = false;  // rounded edges' cut-away corners kept (trace's retrace from under a rim)
     };
     static void linkFilter(const RTCFilterFunctionNArguments* args) {
         if (args->valid[0] == 0) return;
@@ -1158,13 +1134,6 @@ struct CpuBackend {
         if (!ctx->backend->booleanKept(geom, p)) {
             args->valid[0] = 0;
             return;
-        }
-        // Rounded edges: a hit in the corner a convex fillet cuts away is not there (round_xpu2.h); kept for a hard trace.
-        if (ctx->backend->s.plan->rounds && !ctx->hard) {
-            const float o[3] = {RTCRayN_org_x(args->ray, args->N, 0), RTCRayN_org_y(args->ray, args->N, 0), RTCRayN_org_z(args->ray, args->N, 0)};
-            const float d[3] = {RTCRayN_dir_x(args->ray, args->N, 0), RTCRayN_dir_y(args->ray, args->N, 0), RTCRayN_dir_z(args->ray, args->N, 0)};
-            float tv, n[3];
-            if (roundedge::fillet(ctx->backend->roundTables(), geom, o, d, t, tv, n) == rnde::VirtualPass) args->valid[0] = 0;
         }
     }
     static void linkAndBooleanFilter(const RTCFilterFunctionNArguments* args) {

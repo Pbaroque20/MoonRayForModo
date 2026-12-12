@@ -13,10 +13,6 @@
 #include "../../../rainbow/rain_overlay.h"
 #include "../../../booleans/sdf_booleans.h"
 #include "../../../rounding/round_core.h"
-#include "../../../rounding/round_blend.h"
-#ifndef ML_NO_POCKET
-#define ML_NO_POCKET 0  // debugging: 1 leaves sun rays from cut-away corners unblocked
-#endif
 
 using namespace moonlightipr;
 
@@ -133,7 +129,7 @@ ML_INLINE void traceRadiance(float3 origin, float3 direction, Hit& hit, float di
     unsigned p0 = unsigned(address >> 32), p1 = unsigned(address);
     hit.valid = surfaces ? HIT_SURFACES_ONLY : 0;
     const unsigned flags = hard ? OPTIX_RAY_FLAG_ENFORCE_ANYHIT
-                                : (params.presence || params.booleanRoles || params.roundGrids) ? OPTIX_RAY_FLAG_NONE : OPTIX_RAY_FLAG_DISABLE_ANYHIT;
+                                : (params.presence || params.booleanRoles) ? OPTIX_RAY_FLAG_NONE : OPTIX_RAY_FLAG_DISABLE_ANYHIT;
     optixTrace(params.traversable, origin, direction, 0.0f, distance, 0.0f, OptixVisibilityMask(seen), flags, 0, 1, 0, p0, p1);
     if (hit.valid == HIT_SURFACES_ONLY) hit.valid = 0;
 }
@@ -197,24 +193,13 @@ ML_INLINE float3 shadow(float3 origin, float3 direction, Seed& seed, float dista
         origin = origin + direction * from;
         distance -= from;
     }
-    // Rounded edges (rounding/round_core.h): a ray that starts in a corner a convex fillet cuts away (the floor under a
-    // rounded bottom edge) is inside the hard mesh already, which says nothing of the fillet between it and the light.
-    if (params.roundGrids && !ML_NO_POCKET) {
-        const float o[3] = {origin.x, origin.y, origin.z}, d[3] = {direction.x, direction.y, direction.z};
-        const float near0 = 1e-5f * (1.0f + fabsf(origin.x) + fabsf(origin.y) + fabsf(origin.z));
-        for (unsigned g = 0; g < params.roundGridCount; ++g)
-            if (rnde::pocketBlocks(reinterpret_cast<const rnde::Grid*>(params.roundGrids)[g], reinterpret_cast<const rnde::Edge*>(params.roundEdges),
-                                   reinterpret_cast<const rnde::Corner*>(params.roundCorners), reinterpret_cast<const unsigned*>(params.roundCells),
-                                   reinterpret_cast<const unsigned*>(params.roundList), o, d, near0, distance))
-                return vec(0.0f);
-    }
     // A fog with a grid is not the same all through, so the any-hit test only notes where the ray goes into it and
     // comes out, and which fog it is; what it stops is added up along that stretch below.
     unsigned unoccluded = 0, stream = seed.lcg, d0 = 0, d1 = 0, d2 = 0, e0 = 0, e1 = 0, e2 = 0;
     unsigned entered = __float_as_uint(0.0f), left = __float_as_uint(1e30f), gridded = 0;
     rnd(seed.lcg);
     optixTrace(params.traversable, origin, direction, 0.0f, distance, 0.0f, OptixVisibilityMask(SEEN_SHADOW),
-               ((params.presence || params.booleanRoles || params.roundGrids) ? OPTIX_RAY_FLAG_NONE : OPTIX_RAY_FLAG_DISABLE_ANYHIT)
+               ((params.presence || params.booleanRoles) ? OPTIX_RAY_FLAG_NONE : OPTIX_RAY_FLAG_DISABLE_ANYHIT)
                | OPTIX_RAY_FLAG_DISABLE_CLOSESTHIT | OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT,
                0, 1, 1, unoccluded, stream, d0, d1, d2, e0, e1, e2, entered, left, gridded);
     if (!unoccluded) return vec(0.0f);
@@ -947,6 +932,11 @@ struct Surface {
     bool smoothToon;        // a toon lit by its smooth normals, not its faces' (params.toonTerminator)
     float3 strandCentre;    // a ribbon strand's middle and radius (Hit), where its shadow rays start; radius 0 elsewhere
     float strandRadius;
+    // A hit turned by a rounded edge (rnde::bend; rounded): its turned geometric normal on the ray's side (roundN), which
+    // sides the rays leaving it and the lights it sees as the hard face's normal does elsewhere, and where the rays
+    // leaving on that side start: out along it, clear of the hard corner (roundFrom; leaveFrom, shadowFrom).
+    float3 roundFrom, roundN;
+    bool rounded;
     // MoonRay's iridescence over the specular or the coat's reflection (iridescenceTint), or none.
     const DeviceIridescence* iridescence;
     // specularThrough: the direction evaluated is a sample of the highlight under a bending coat that the coat turned
@@ -1072,6 +1062,8 @@ ML_INLINE Surface surfaceFrom(const Hit& hit) {
     s.toonDiffuse = toon && (hit.flags & MATERIAL_TOON_DIFFUSE);
     s.smoothToon = s.toonDiffuse && params.toonTerminator;
     s.strandCentre = hit.strandCentre;
+    s.roundFrom = s.roundN = make_float3(0.0f, 0.0f, 0.0f);
+    s.rounded = false;
     s.strandRadius = hit.curve ? hit.strandRadius : 0.0f;
     s.toonSpecular = toon && (hit.flags & MATERIAL_TOON_SPECULAR);
     s.toonAlong = make_float3(1.0f, 0.0f, 0.0f);
@@ -2121,8 +2113,18 @@ ML_INLINE float3 shadowFrom(const Surface& surface, float3 p, float3 lift, float
     // whole tube when the light was behind it, and met the fibres beside it: fur shadowed itself, 0.61 of MoonRay in
     // direct light (geometry sweep, fur 0.15; the fur keeps 15% of its unshadowed light in MoonRay).
     if (surface.strandRadius > 0.0f) return surface.strandCentre + direction * (surface.strandRadius * 1.5f);
+    // A rounded edge's turned side: clear of the hard corner, whose face turned from a light past the edge it would else
+    // shadow (a dark band along every edge).
+    if (surface.rounded && dot(direction, surface.roundN) > 0.0f) return offsetOrigin(surface.roundFrom, surface.roundN, direction);
     if (!surface.smoothToon) return offsetOrigin(p, ng, direction);
     return offsetOrigin(shadowStart(p, lift, ng, ns, direction), ns, direction);
+}
+
+// Where a ray leaving a surface starts: off it towards the side it leaves (offsetOrigin), or, on a rounded edge's turned
+// side, clear of the hard corner (Surface::roundFrom).
+ML_INLINE float3 leaveFrom(const Surface& s, float3 p, float3 ng, float3 direction) {
+    if (s.rounded && dot(direction, s.roundN) > 0.0f) return offsetOrigin(s.roundFrom, s.roundN, direction);
+    return offsetOrigin(p, ng, direction);
 }
 
 // The diffuse lobes alone (only 1) or the glossy ones (only 2), for a light pass; 0 all.
@@ -2197,6 +2199,8 @@ ML_INLINE float3 directLight(const Surface& surface, const Lobes& lobes, float3 
 #endif
                              ) {
     const DeviceDistantLight* distantLights = reinterpret_cast<const DeviceDistantLight*>(params.distantLights);
+    // The side a light must be on: a rounded edge's turned side (Surface::roundN), else the face's.
+    const float3 facing = surface.rounded ? surface.roundN : ng;
     const DeviceLight* lights = reinterpret_cast<const DeviceLight*>(params.lights);
     float3 radiance = vec(0.0f);
     // One loop over every sample of a light, in the order of the numbers drawn: the environment (with a portal in the
@@ -2224,15 +2228,15 @@ ML_INLINE float3 directLight(const Surface& surface, const Lobes& lobes, float3 
             lobesHere = params.envSplit ? k + 1 : only;
             if (params.envSplit && only && only != lobesHere) continue;
             toLight = sampleEnv(rnd(seed), rnd(seed), lightPdf, k ? reflectedEnv() : diffuseEnv());
-            if (!(lightPdf > 0.0f && (surface.passes || surface.smoothToon || dot(ng, toLight) > 0.0f))) continue;
+            if (!(lightPdf > 0.0f && (surface.passes || surface.smoothToon || dot(facing, toLight) > 0.0f))) continue;
         } else if (k < distantEnd) {
             const unsigned i = k - envParts;
             if (!reaches(set, 1 + i)) continue;
             const DeviceDistantLight& light = distantLights[i];
             if (visibleLobes(only, hiddenOf(light)) == 3u && visibleLobes(only, behindOf(hiddenOf(light), true)) == 3u) continue;
             toLight = sampleDistant(light, rnd(seed), rnd(seed));
-            if (!surface.passes && !surface.smoothToon && dot(ng, toLight) <= 0.0f) continue;
-            lobesHere = visibleLobes(only, behindOf(hiddenOf(light), dot(ng, toLight) < 0.0f));
+            if (!surface.passes && !surface.smoothToon && dot(facing, toLight) <= 0.0f) continue;
+            lobesHere = visibleLobes(only, behindOf(hiddenOf(light), dot(facing, toLight) < 0.0f));
             if (lobesHere == 3u) continue;
             lightPdf = distantPdf(light, toLight);
             // Its shadow distances (form 'i').
@@ -2245,8 +2249,8 @@ ML_INLINE float3 directLight(const Surface& surface, const Lobes& lobes, float3 
             if (visibleLobes(only, hidden) == 3u && visibleLobes(only, behindOf(hidden, true)) == 3u) continue;
             float distance;
             if (!sampleLight(lights[i], p, rnd(seed), rnd(seed), toLight, distance, lightPdf, emitted)) continue;
-            if (!surface.passes && !surface.smoothToon && dot(ng, toLight) <= 0.0f) continue;
-            lobesHere = visibleLobes(only, behindOf(hidden, dot(ng, toLight) < 0.0f));
+            if (!surface.passes && !surface.smoothToon && dot(facing, toLight) <= 0.0f) continue;
+            lobesHere = visibleLobes(only, behindOf(hidden, dot(facing, toLight) < 0.0f));
             if (lobesHere == 3u) continue;
             if (params.lightPick) lightPdf *= lights[i].pick;
             reach = distance * 0.999f;
@@ -3240,69 +3244,6 @@ extern "C" __global__ void __raygen__moonlightipr() {
             else hit.coneSpread = narrower * ML_PI / float(params.height);
         }
         traceRadiance(origin, direction, hit, firstReach < 1e16f ? fminf(reach, firstReach) : reach, seen);
-        // Rounded edges (rounding/round_core.h): a ray from a corner a convex fillet cuts away (the floor under a rounded
-        // bottom edge) that enters the rounded mesh before what it hit meets the fillet there: from inside the hard mesh
-        // its faces say nothing, and it went on to the sky. Its surface is the rounding mesh's, found by tracing again with
-        // the cut-away corners kept (any of its faces behind the fillet carries the material), at the fillet's place and
-        // normal; it gives back the mesh's colour to the floor under it, as a real rounded edge does.
-        bool pocketed = false;
-        if (params.roundGrids && depth > 0) {
-            const float o[3] = {origin.x, origin.y, origin.z}, d[3] = {direction.x, direction.y, direction.z};
-            const float near0 = 1e-5f * (1.0f + fabsf(origin.x) + fabsf(origin.y) + fabsf(origin.z));
-            const float until = hit.valid ? hit.t : 1e30f;
-            const rnde::Grid* grids = reinterpret_cast<const rnde::Grid*>(params.roundGrids);
-            const rnde::Edge* edges = reinterpret_cast<const rnde::Edge*>(params.roundEdges);
-            const rnde::Corner* corners = reinterpret_cast<const rnde::Corner*>(params.roundCorners);
-            const unsigned* cells = reinterpret_cast<const unsigned*>(params.roundCells);
-            const unsigned* list = reinterpret_cast<const unsigned*>(params.roundList);
-            float tp = -1.0f;
-            int found = -1;
-            for (unsigned g = 0; g < params.roundGridCount; ++g) {
-                const float t = rnde::pocketHit(grids[g], edges, corners, cells, list, o, d, near0, until);
-                if (t > 0.0f && (tp < 0.0f || t < tp)) tp = t, found = int(g);
-            }
-            if (found >= 0) {
-                Hit under;
-                traceRadiance(origin, direction, under, 1e16f, seen, false, true);
-                const bool own = under.valid && !under.curve && under.instance < params.roundInstanceCount &&
-                                 reinterpret_cast<const int*>(params.roundInstanceGrid)[under.instance] == found;
-                if (!own) break;  // no face of its own behind the fillet: stopped there, as before
-                const float3 at = origin + direction * tp;
-                const float q[3] = {at.x, at.y, at.z};
-                float nv[3];
-                if (!rnde::filletNormal(grids[found], edges, corners, cells, list, q, nv)) nv[0] = -d[0], nv[1] = -d[1], nv[2] = -d[2];
-                hit = under;
-                hit.t = tp;
-                hit.p = at;
-                hit.ng = hit.ns = normalize(make_float3(nv[0], nv[1], nv[2]));
-                pocketed = true;
-            }
-        }
-        // Rounded edges: a hit on a rounding mesh that its fillet moves further along the ray (the fillet behind the hard
-        // face, in the corner it cuts away) may have another surface between the two, there in the cut-away corner: a
-        // geometric fillet where two meshes meet follows the rounding round the corner (round_edges.add_fillets), and was
-        // shaded as the rounded mesh behind it, in its shadow (black wedges at a post's corners, 2026-12-11). That surface
-        // is what the ray meets.
-        if (params.roundGrids && hit.valid && !pocketed && !hit.curve && hit.instance < params.roundInstanceCount) {
-            const int grid = reinterpret_cast<const int*>(params.roundInstanceGrid)[hit.instance];
-            if (grid >= 0) {
-                const float o[3] = {origin.x, origin.y, origin.z}, d[3] = {direction.x, direction.y, direction.z};
-                float tv = 0.0f, nv[3];
-                if (rnde::virtualHit(reinterpret_cast<const rnde::Grid*>(params.roundGrids)[grid], reinterpret_cast<const rnde::Edge*>(params.roundEdges),
-                                     reinterpret_cast<const rnde::Corner*>(params.roundCorners), reinterpret_cast<const unsigned*>(params.roundCells),
-                                     reinterpret_cast<const unsigned*>(params.roundList), o, d, hit.t, tv, nv) == rnde::VirtualHit &&
-                    tv > hit.t * 1.0001f + 1e-6f) {
-                    const float start = hit.t * 1.0001f + 1e-6f;
-                    Hit between;
-                    traceRadiance(origin + direction * start, direction, between, tv - start, seen);
-                    if (between.valid && between.instance != hit.instance) {
-                        between.t += start;
-                        between.coneSpread = hit.coneSpread, between.coneWidth = hit.coneWidth;  // the camera's footprint
-                        hit = between;
-                    }
-                }
-            }
-        }
         firstReach = 1e16f;
         // Rain curtains drawn as overlays (Infinite Depth, Hide Drops: rainbow/rain_overlay.h; MoonRay's in
         // computeRadianceVolume): the bow each adds along this ray before what it meets, light found along the ray.
@@ -3853,35 +3794,32 @@ extern "C" __global__ void __raygen__moonlightipr() {
             continue;
         }
 
-        // Modo's rounded edges (rounding/round_core.h, virtual fillets): a hit on a rounding mesh within the width of a
-        // sharp edge is the fillet there, a cylinder tangent to both faces, at its own place and with its own normal. Hits
-        // a convex fillet cuts away were passed already (__anyhit__presence), for every ray.
-        if (params.roundGrids && !pocketed && !hit.curve && hit.instance < params.roundInstanceCount) {
+        // Modo's rounded edges, as shading (rounding/round_core.h bend; the user's choice, 2026-12-12): near a sharp edge of
+        // a rounding mesh its shading normal turns as across the edge's fillet (a corner's ball), the turn added to the
+        // shading normal it has (its smoothing, its bump), the hit itself where it is: its textures its own, n-gons only
+        // their edges. Rays leaving it on the turned side start clear of the hard corner (Surface::roundFrom, below).
+        bool rounded = false;
+        float roundLift = 0.0f;
+        float3 roundTurn = make_float3(0.0f, 0.0f, 0.0f);
+        if (params.roundGrids && !hit.curve && hit.instance < params.roundInstanceCount) {
             const int grid = reinterpret_cast<const int*>(params.roundInstanceGrid)[hit.instance];
             if (grid >= 0) {
-                const float o[3] = {origin.x, origin.y, origin.z}, d[3] = {direction.x, direction.y, direction.z};
-                float tv = 0.0f, nv[3];
-                if (rnde::virtualHit(reinterpret_cast<const rnde::Grid*>(params.roundGrids)[grid], reinterpret_cast<const rnde::Edge*>(params.roundEdges), reinterpret_cast<const rnde::Corner*>(params.roundCorners),
-                                     reinterpret_cast<const unsigned*>(params.roundCells), reinterpret_cast<const unsigned*>(params.roundList), o, d,
-                                     hit.t, tv, nv) == rnde::VirtualHit) {
-                    // The face's smoothing at the hit (its shading normal less its geometric one), carried across the
-                    // fillet so it meets each face's shading normal at its tangent line (rnde::smoothedFillet).
-                    float ng0[3] = {hit.ng.x, hit.ng.y, hit.ng.z}, ns0[3] = {hit.ns.x, hit.ns.y, hit.ns.z};
-                    hit.t = tv;
-                    hit.p = origin + direction * tv;
-                    hit.ng = hit.ns = make_float3(nv[0], nv[1], nv[2]);
-                    const float q[3] = {hit.p.x, hit.p.y, hit.p.z};
-                    float nf[3];
-                    int edge = -1;
-                    if (rnde::filletNormal(reinterpret_cast<const rnde::Grid*>(params.roundGrids)[grid], reinterpret_cast<const rnde::Edge*>(params.roundEdges),
-                                           reinterpret_cast<const rnde::Corner*>(params.roundCorners), reinterpret_cast<const unsigned*>(params.roundCells),
-                                           reinterpret_cast<const unsigned*>(params.roundList), q, nf, &edge) && edge >= 0) {
-                        if (ns0[0] * ng0[0] + ns0[1] * ng0[1] + ns0[2] * ng0[2] < 0.0f) ns0[0] = -ns0[0], ns0[1] = -ns0[1], ns0[2] = -ns0[2];
-                        const float side = ng0[0] * nv[0] + ng0[1] * nv[1] + ng0[2] * nv[2] >= 0.0f ? 1.0f : -1.0f;
-                        const float dev[3] = {ns0[0] - ng0[0], ns0[1] - ng0[1], ns0[2] - ng0[2]};
-                        float out[3];
-                        rnde::smoothedFillet(reinterpret_cast<const rnde::Edge*>(params.roundEdges)[edge], nv, side, ng0, dev, out);
-                        hit.ns = make_float3(side * out[0], side * out[1], side * out[2]);
+                // The turn for the side the ray arrived on (and how far out the rays leaving on it start): once a hit, in
+                // the one copy of rnde::bend in the program (not inlined; the user, 2026-12-12: the GPU's compile time).
+                const float3 side = dot(hit.ng, direction) > 0.0f ? -hit.ng : hit.ng;
+                const float p[3] = {hit.p.x, hit.p.y, hit.p.z}, g[3] = {side.x, side.y, side.z};
+                float turn[3], lift = 0.0f;
+                if (rnde::bend(reinterpret_cast<const rnde::Grid*>(params.roundGrids)[grid], reinterpret_cast<const rnde::Edge*>(params.roundEdges),
+                                     reinterpret_cast<const rnde::Corner*>(params.roundCorners), reinterpret_cast<const unsigned*>(params.roundCells),
+                                     reinterpret_cast<const unsigned*>(params.roundList), p, g, turn, lift)) {
+                    // The shading normal on that side, turned.
+                    const float3 smoothSide = dot(hit.ns, side) < 0.0f ? -hit.ns : hit.ns;
+                    const float3 bent = smoothSide + make_float3(turn[0], turn[1], turn[2]);
+                    if (length(bent) > 0.0f) {
+                        hit.ns = normalize(bent);
+                        rounded = true;
+                        roundLift = lift;
+                        roundTurn = make_float3(turn[0], turn[1], turn[2]);
                     }
                 }
 #ifdef ML_DEBUG_ROUND
@@ -3893,37 +3831,36 @@ extern "C" __global__ void __raygen__moonlightipr() {
 #endif
             }
         }
-        // Where two rounding meshes meet (rounding/round_blend.h): a hit on either near the other may meet the filled
-        // crease between them first, their fields' smooth union, with its normal.
-        if (params.roundBlendCount && !hit.curve) {
-            const rnde::Blend* blends = reinterpret_cast<const rnde::Blend*>(params.roundBlends);
-            const float o[3] = {origin.x, origin.y, origin.z}, d[3] = {direction.x, direction.y, direction.z};
-            for (unsigned b = 0; b < params.roundBlendCount; ++b) {
-                if (int(hit.instance) != blends[b].first && int(hit.instance) != blends[b].second) continue;
-                float tv, nv[3];
-                if (rnde::blendHit(blends[b], o, d, hit.t, tv, nv)) {
-                    hit.t = tv;
-                    hit.p = origin + direction * tv;
-                    hit.ng = hit.ns = make_float3(nv[0], nv[1], nv[2]);
-                    break;
-                }
-            }
-        }
         // Shade the side the ray arrived on, and keep the shading normal on that side.
         const float3 toViewer = -direction;
         const bool inside = dot(hit.ng, toViewer) < 0.0f;
         const float3 ng = inside ? -hit.ng : hit.ng;
         float3 ns = dot(hit.ns, ng) < 0.0f ? -hit.ns : hit.ns;
         const float3 smoothed = ns;
+        // A rounded edge's turned geometric normal (the face's turned as its shading normal was, kept facing the viewer):
+        // in place of the face's below, it lets the turned side reflect and see lights past the edge, as a fillet does.
+        float3 sideNg = ng;
+        if (rounded) {
+            float n3[3] = {ng.x, ng.y, ng.z};
+            const float t3[3] = {roundTurn.x, roundTurn.y, roundTurn.z}, w3[3] = {toViewer.x, toViewer.y, toViewer.z};
+            rnde::turned(n3, t3, w3);
+            sideNg = make_float3(n3[0], n3[1], n3[2]);
+        }
         {
             // A smoothed normal can face so far from the surface that the mirror direction of
             // the view dips below it. MoonRay bends such a normal back just far enough for its
             // reflections (the local shading normal adaption of the Iray light transport
             // paper); switching to the face normal instead drew a hard curve across smoothed faces.
             const float3 mirrored = ns * (2.0f * dot(ns, toViewer)) - toViewer;
-            const float above = dot(mirrored, ng);
+            const float above = dot(mirrored, sideNg);
             const float margin = 0.001f;
-            if (above < margin) ns = normalize(toViewer + normalize(mirrored + ng * (margin - above)));
+            if (above < margin) ns = normalize(toViewer + normalize(mirrored + sideNg * (margin - above)));
+        }
+        // A rounded edge's turned side (rnde::bend above): its normal, and where rays leaving on it start.
+        if (rounded) {
+            surface.rounded = true;
+            surface.roundN = sideNg;
+            surface.roundFrom = hit.p + sideNg * roundLift;
         }
         Frame frame(ns);
         if (hit.anisotropy != 0.0f) {
@@ -4023,7 +3960,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             }
             clampFound = roughDepth >= params.sampleClampDepth;
             if (surface.transmissionAlpha > 0.0f) { ++roughDepth; ++glossyDepth; }
-            origin = offsetOrigin(hit.p, ng, direction);
+            origin = leaveFrom(surface, hit.p, ng, direction);
             continue;
         }
 
@@ -4095,7 +4032,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             if (goes && !surface.thin) goes = refractThrough(woCross, make_float3(0.0f, 0.0f, 1.0f), 1.0f, surface.transmissionIor, wiEnd);
             if (goes) {
                 const float3 out = (surface.thin ? frame : crossing).toWorld(wiEnd);
-                radiance += clampSample(throughput * surface.transmissionColor * share * terminatorLight(offsetOrigin(hit.p, ng, out), out, fromSet),
+                radiance += clampSample(throughput * surface.transmissionColor * share * terminatorLight(leaveFrom(surface, hit.p, ng, out), out, fromSet),
                                         roughDepth >= params.sampleClampDepth);
             }
         }
@@ -4132,7 +4069,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             clampFound = roughDepth >= params.sampleClampDepth;
             if (!smoothThrough) { ++roughDepth; ++glossyDepth; }
             bounces = true;
-            origin = offsetOrigin(hit.p, ng, direction);
+            origin = leaveFrom(surface, hit.p, ng, direction);
             continue;
         }
         // From here the path leaves by a reflection, diffuse light or light beneath the surface: no longer see-through.
@@ -4468,7 +4405,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
         bsdfPdf = lobes.specular * e.specularPdf + (1.0f - lobes.specular) * e.diffusePdf;
         direction = frame.toWorld(wi);
         // A direction through the surface is good only as light passing through it, and one off it only as a reflection.
-        if (bsdfPdf <= 0.0f || (dot(ng, direction) <= 0.0f) != (wi.z < 0.0f)) break;
+        if (bsdfPdf <= 0.0f || (dot(surface.rounded ? surface.roundN : ng, direction) <= 0.0f) != (wi.z < 0.0f)) break;
         // The reflective lobes were reached by taking neither the transmission branch nor the
         // one beneath the surface.
         const float scale = 1.0f / (bsdfPdf * (1.0f - through) * (1.0f - beneath));
@@ -4510,7 +4447,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
         viaMirror = mirrorLobe;
         // Off a ribbon strand, as its shadow rays (shadowFrom): from its middle, 1.5 radii along, as MoonRay.
         origin = surface.strandRadius > 0.0f ? surface.strandCentre + direction * (surface.strandRadius * 1.5f)
-                                             : offsetOrigin(hit.p, ng, direction);
+                                             : leaveFrom(surface, hit.p, ng, direction);
     }
 #if ML_GLITTER_CODE
     if (flakeSum) {
@@ -5228,22 +5165,6 @@ ML_INLINE unsigned sidedMaterial(unsigned index, const DeviceMesh& mesh, unsigne
 }
 
 extern "C" __global__ void __anyhit__presence() {
-    // Rounded edges (rounding/round_core.h, virtual fillets): a hit in the corner a convex fillet cuts away is not there,
-    // for every ray, shadow rays among them.
-    if (params.roundGrids && optixGetInstanceId() < params.roundInstanceCount && !(optixGetRayFlags() & OPTIX_RAY_FLAG_ENFORCE_ANYHIT)) {
-        const int grid = reinterpret_cast<const int*>(params.roundInstanceGrid)[optixGetInstanceId()];
-        if (grid >= 0) {
-            const float3 from = optixGetWorldRayOrigin(), way = optixGetWorldRayDirection();
-            const float o[3] = {from.x, from.y, from.z}, d[3] = {way.x, way.y, way.z};
-            float tv, nv[3];
-            if (rnde::virtualHit(reinterpret_cast<const rnde::Grid*>(params.roundGrids)[grid], reinterpret_cast<const rnde::Edge*>(params.roundEdges), reinterpret_cast<const rnde::Corner*>(params.roundCorners),
-                                 reinterpret_cast<const unsigned*>(params.roundCells), reinterpret_cast<const unsigned*>(params.roundList), o, d,
-                                 optixGetRayTmax(), tv, nv) == rnde::VirtualPass) {
-                optixIgnoreIntersection();
-                return;
-            }
-        }
-    }
     // Render booleans (booleans/sdf_booleans.h): a hit a cutter takes away is not there, for every ray.
     if (params.booleanRoles && optixGetInstanceId() < params.booleanRoleCount) {
         const sdfb::Role& role = reinterpret_cast<const sdfb::Role*>(params.booleanRoles)[optixGetInstanceId()];

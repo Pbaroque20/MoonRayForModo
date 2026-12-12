@@ -1,30 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Raphael Tobar
 //
-// Rounded edges (Modo's materials: Rounded Edge Width, Rounded Edge Angle, Round Same Surface Only), shared by MoonRay,
-// XPU2 and MoonLightIPR, on the CPU and the GPU. As in Modo, the mesh is left as it is: closest a sharp edge the shading
-// normal turns as across a circular fillet between the two faces, half the faces' angle at the edge itself and none
-// at the width's end, so the edge catches the light as a rounded one does.
+// Rounded edges (an object's MoonRay tab: Rounded Edge Width), shared by MoonRay, XPU2 and MoonLightIPR, on the CPU and
+// the GPU, as shading (the user's choice, 2026-12-12: perceptual, cheap, for textures and n-gons). As in Modo, the mesh
+// is left as it is: near a sharp edge the normals turn as across a circular fillet between the two faces, half the
+// faces' angle at the edge itself and none at the width's end, so the edge catches the light as a rounded one does;
+// near a corner of three convex edges, as across a ball. The rays leaving such a hit on its turned side start clear of
+// the hard corner (bend's lift).
 //
-// The kit (kit round_edges.py) finds each rounding mesh's sharp edges (faces meeting beyond the angle; with Same
-// Surface Only, none between two materials) and writes them as text (Scene::read):
+// The kit (kit round_edges.py) finds each rounding mesh's sharp edges and writes them as text (Scene::read):
 //
 //   mesh <name> <lines>                                     a mesh, then its edges and corners
+//   through                                                 its materials let light through (MoonRay keeps its hits)
 //   e ax ay az bx by bz n1x n1y n1z n2x n2y n2z width cx cy cz radius convex
 //                                                           an edge's ends, its faces' outward normals, its width, its
 //                                                           fillet's axis point beside a, radius and whether convex
+//   m max may maz mbx mby mbz                               the last edge's end planes, where it meets another of an
+//                                                           outline at a slant (mitred), else square
 //   k vx vy vz cx cy cz radius n1(3) n2(3) n3(3) width       a corner where three convex rounding edges meet: its point,
 //                                                           its sphere's centre and radius, its three faces' normals
 //
 // in world space. Each engine reads the text, places it in its own space and builds a Grid per mesh: the edges each
-// cell of a uniform grid over the mesh is within the width of. At a hit, apply() takes the edges of its cell and turns
-// the normal.
+// cell of a uniform grid over the mesh is within the width of. At a hit, bend() takes the edges of its cell and turns
+// the normal, once a hit (not inlined: one copy in a GPU program).
 #pragma once
 
 #if defined(__CUDACC__)
 #define RNDE_HD __host__ __device__
-// The walks (pocketHit, blendHit): compiled once, not copied into every trace that may call them (a GPU compiler
-// inlines device functions; XPU2's main module took 33 minutes with them inlined).
+// bend (and round_blend.h's walks): compiled once, not copied into every place that may call them (a GPU compiler
+// inlines device functions; XPU2's main module took 33 minutes with the old walks inlined).
 #define RNDE_NOINLINE __noinline__
 #else
 #define RNDE_HD
@@ -36,6 +40,7 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #endif
 
@@ -81,146 +86,6 @@ struct Grid {
 
 RNDE_HD inline float dot3(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
-// One edge's turn at p on the face whose normal is closest to ng: the normal the fillet has there, less ng, added to
-// `turn`. false where p is not within the edge's width on a face of it.
-RNDE_HD inline bool edgeTurn(const Edge& e, const float p[3], const float ng[3], float turn[3]) {
-    const float d[3] = {e.b[0] - e.a[0], e.b[1] - e.a[1], e.b[2] - e.a[2]};
-    const float len2 = dot3(d, d);
-    if (!(len2 > 0.0f)) return false;
-    const float ap[3] = {p[0] - e.a[0], p[1] - e.a[1], p[2] - e.a[2]};
-    const float s = dot3(ap, d) / len2;
-    if (s < 0.0f || s > 1.0f) return false;
-    // Across the edge from it to p, on p's face.
-    float u[3] = {ap[0] - s * d[0], ap[1] - s * d[1], ap[2] - s * d[2]};
-    const float x = sqrtf(dot3(u, u));
-    if (!(x < e.width)) return false;
-    // p's face: the one whose normal is ng's; the other is across the edge.
-    const bool first = dot3(e.n1, ng) >= dot3(e.n2, ng);
-    const float* nThis = first ? e.n1 : e.n2;
-    const float* nOther = first ? e.n2 : e.n1;
-    if (dot3(nThis, ng) < 0.5f) return false;  // a hit on neither face (another sheet through the edge)
-    const float cosPhi = fminf(1.0f, fmaxf(-1.0f, dot3(nThis, nOther)));
-    const float phi = acosf(cosPhi);
-    if (!(phi > 1e-4f)) return false;
-    // Into the face, away from the edge (p on the edge itself: along the face, from the other face's side).
-    float t[3];
-    if (x > 1e-7f * e.width) {
-        t[0] = u[0] / x, t[1] = u[1] / x, t[2] = u[2] / x;
-    } else {
-        const float c[3] = {d[1] * nThis[2] - d[2] * nThis[1], d[2] * nThis[0] - d[0] * nThis[2], d[0] * nThis[1] - d[1] * nThis[0]};
-        const float l = sqrtf(dot3(c, c));
-        const float sgn = dot3(c, nOther) > 0.0f ? -1.0f : 1.0f;
-        t[0] = sgn * c[0] / l, t[1] = sgn * c[1] / l, t[2] = sgn * c[2] / l;
-    }
-    // Convex where the other face turns away from this one's normal side: its normal leans out of this face's run.
-    const bool convex = dot3(nOther, t) < 0.0f;
-    // The fillet tangent to both faces at the width from the edge: its radius, and its centre below (convex) or above
-    // (concave) the tangent point. The normal there is from the centre to p (convex) or from p to the centre: half the
-    // faces' angle at the edge, none at the width.
-    const float radius = e.width / tanf(0.5f * phi);
-    const float side = convex ? -1.0f : 1.0f;
-    float to[3];
-    for (int k = 0; k < 3; ++k) {
-        const float centre = p[k] + (e.width - x) * t[k] + side * radius * nThis[k];
-        to[k] = convex ? p[k] - centre : centre - p[k];
-    }
-    const float l = sqrtf(dot3(to, to));
-    if (!(l > 0.0f)) return false;
-    for (int k = 0; k < 3; ++k) turn[k] += to[k] / l - nThis[k];
-    return true;
-}
-
-// The normal turned at p: n (the shading normal) plus the turns of the edges closest p (ng the geometric normal, outward
-// as the mesh is wound). Where none is closest, n as it is. cells: (start, count) pairs; list: edge indices. reach, where
-// given: the widest width among the edges that turned it, which rays leaving p past the square corner must clear
-// (the corner a fillet would have cut away; without that, the half of each fillet on a face turned from a light was
-// shadowed by the mesh's own corner, a dark band along every edge).
-RNDE_HD inline bool apply(const Grid& g, const Edge* edges, const unsigned* cells, const unsigned* list, const float p[3],
-                          const float ng[3], float n[3], float* reach = nullptr) {
-    if (!g.edgeCount) return false;
-    int c[3];
-    for (int k = 0; k < 3; ++k) {
-        const float f = (p[k] - g.lo[k]) / g.cell;
-        if (!(f >= 0.0f) || f >= float(g.n[k])) return false;
-        c[k] = int(f);
-    }
-    const unsigned index = g.firstCell + (unsigned(c[2]) * g.n[1] + unsigned(c[1])) * g.n[0] + unsigned(c[0]);
-    const unsigned start = cells[index * 2], count = cells[index * 2 + 1];
-    float turn[3] = {0, 0, 0};
-    bool any = false;
-    float widest = 0.0f;
-    for (unsigned i = 0; i < count; ++i)
-        if (!(list[start + i] & CornerBit) && edgeTurn(edges[list[start + i]], p, ng, turn))
-            any = true, widest = fmaxf(widest, edges[list[start + i]].width);
-    if (reach) *reach = widest;
-    if (!any) return false;
-    float m[3] = {n[0] + turn[0], n[1] + turn[1], n[2] + turn[2]};
-    const float l = sqrtf(dot3(m, m));
-    if (!(l > 0.0f)) return false;
-    n[0] = m[0] / l, n[1] = m[1] / l, n[2] = m[2] / l;
-    return true;
-}
-
-// ---- Virtual fillets (the user, 2026-12-09: "the rays are still hitting the hard edges... those meshes that have rounded
-// edges should be virtualized"). A ray's hit on the hard mesh within the width of a sharp edge is measured against the
-// fillet there, a cylinder along the edge tangent to both faces at the width: a convex edge's cuts the corner away, a
-// concave edge's fills it in. The mesh itself is left as it is; any polygons will do, only edges and their faces count.
-
-enum : int { VirtualNone = 0, VirtualHit = 1, VirtualPass = 2 };
-
-// The fillet's cylinder against the ray o + t d: its roots, each kept where the point is on the fillet's arc (between
-// the two faces' tangent lines, along the edge). out: up to two distances, n: the surface's outward normal at each.
-RNDE_HD inline int cylinderHits(const Edge& e, const float o[3], const float d[3], float ts[2], float ns[6]) {
-    float ax[3] = {e.b[0] - e.a[0], e.b[1] - e.a[1], e.b[2] - e.a[2]};
-    const float len = sqrtf(dot3(ax, ax));
-    if (!(len > 0.0f) || !(e.radius > 0.0f)) return 0;
-    for (int k = 0; k < 3; ++k) ax[k] /= len;
-    const float oc[3] = {o[0] - e.c[0], o[1] - e.c[1], o[2] - e.c[2]};
-    const float dd = dot3(d, ax), od = dot3(oc, ax);
-    const float dp[3] = {d[0] - dd * ax[0], d[1] - dd * ax[1], d[2] - dd * ax[2]};
-    const float op[3] = {oc[0] - od * ax[0], oc[1] - od * ax[1], oc[2] - od * ax[2]};
-    const float A = dot3(dp, dp), B = 2.0f * dot3(op, dp), C = dot3(op, op) - e.radius * e.radius;
-    const float disc = B * B - 4.0f * A * C;
-    if (!(A > 0.0f) || disc < 0.0f) return 0;
-    const float root = sqrtf(disc);
-    const float roots[2] = {(-B - root) / (2.0f * A), (-B + root) / (2.0f * A)};
-    const float cosPhi = fminf(1.0f, fmaxf(-1.0f, dot3(e.n1, e.n2)));
-    int found = 0;
-    for (float tt : roots) {
-        const float q[3] = {oc[0] + tt * d[0], oc[1] + tt * d[1], oc[2] + tt * d[2]};
-        const float along = dot3(q, ax);
-        const float w[3] = {o[0] + tt * d[0], o[1] + tt * d[1], o[2] + tt * d[2]};
-        if (!withinEnds(e, w)) continue;
-        float r[3] = {q[0] - along * ax[0], q[1] - along * ax[1], q[2] - along * ax[2]};
-        const float l = sqrtf(dot3(r, r));
-        if (!(l > 0.0f)) continue;
-        for (int k = 0; k < 3; ++k) r[k] /= l;
-        // On the arc: the outward normal (convex: from the axis; concave: toward it) between the two faces' normals.
-        const float s = e.convex > 0.5f ? 1.0f : -1.0f;
-        const float n[3] = {s * r[0], s * r[1], s * r[2]};
-        if (dot3(n, e.n1) < cosPhi - 1e-4f || dot3(n, e.n2) < cosPhi - 1e-4f) continue;
-        ts[found] = tt;
-        for (int k = 0; k < 3; ++k) ns[found * 3 + k] = n[k];
-        ++found;
-    }
-    return found;
-}
-
-// Whether p lies on one of the edge's faces within its width of the edge: where the hard mesh is not the surface.
-RNDE_HD inline bool inEdgeZone(const Edge& e, const float p[3]) {
-    float ax[3] = {e.b[0] - e.a[0], e.b[1] - e.a[1], e.b[2] - e.a[2]};
-    const float len = sqrtf(dot3(ax, ax));
-    if (!(len > 0.0f)) return false;
-    for (int k = 0; k < 3; ++k) ax[k] /= len;
-    const float ap[3] = {p[0] - e.a[0], p[1] - e.a[1], p[2] - e.a[2]};
-    const float s = dot3(ap, ax);
-    if (!withinEnds(e, p)) return false;
-    const float u[3] = {ap[0] - s * ax[0], ap[1] - s * ax[1], ap[2] - s * ax[2]};
-    const float x2 = dot3(u, u);
-    if (!(x2 < e.width * e.width)) return false;
-    const float off = fminf(fabsf(dot3(u, e.n1)), fabsf(dot3(u, e.n2)));
-    return off <= 1e-3f * e.width + 1e-6f;
-}
 
 // Whether q (from a corner's centre) is in the cone of its faces' normals: q = b1 n1 + b2 n2 + b3 n3 with b >= 0.
 RNDE_HD inline bool inCone(const Corner& k, const float q[3]) {
@@ -245,103 +110,96 @@ RNDE_HD inline bool inCornerZone(const Corner& k, const float p[3]) {
     return inCone(k, q);
 }
 
-// A hard hit at tHard on a mesh with these sharp edges and corners: VirtualNone (the hit as it is), VirtualHit (the rounded
-// surface at tOut, outward normal nOut) or VirtualPass (no surface there: the ray goes on).
-//
-// The rounded surface closest edges and corners is in pieces: each convex edge's cylinder on its arc, outside every corner's
-// cone; each corner's sphere in its cone; each concave edge's cylinder, which stands in front of the faces. Where the hard
-// hit is in one of their zones (the corner a fillet cuts away), the ray meets the nearest piece past it, or none, and
-// passes; a concave piece met before the hard hit is met first.
-RNDE_HD RNDE_NOINLINE inline int virtualHit(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
-                              const float o[3], const float d[3], float tHard, float& tOut, float nOut[3]) {
-    if (!g.edgeCount) return VirtualNone;
-    const float p[3] = {o[0] + tHard * d[0], o[1] + tHard * d[1], o[2] + tHard * d[2]};
-    int c[3];
-    for (int k = 0; k < 3; ++k) {
-        const float f = (p[k] - g.lo[k]) / g.cell;
-        if (!(f >= 0.0f) || f >= float(g.n[k])) return VirtualNone;
-        c[k] = int(f);
-    }
-    const unsigned index = g.firstCell + (unsigned(c[2]) * g.n[1] + unsigned(c[1])) * g.n[0] + unsigned(c[0]);
-    const unsigned start = cells[index * 2], count = cells[index * 2 + 1];
-    // First the cheap part: whether the hit is in a fillet's zone, and whether a concave edge is near. Where neither, the
-    // answer is the hit as it is whatever the pieces' intersections (only a concave piece is met before the hard hit, and
-    // a convex one only matters in a zone): most hits on a rounding mesh, its faces away from their edges.
-    bool zone = false, concave = false;
-    for (unsigned i = 0; i < count && !(zone && concave); ++i) {
-        const unsigned entry = list[start + i];
-        if (entry & CornerBit) {
-            if (!zone && inCornerZone(corners[entry & ~CornerBit], p)) zone = true;
-            continue;
-        }
-        const Edge& e = edges[entry];
-        if (!(e.convex > 0.5f)) concave = true;
-        if (!zone && inEdgeZone(e, p)) zone = true;
-    }
-    if (!zone && !concave) return VirtualNone;
-    const float slack = 1e-6f * (1.0f + fabsf(tHard));
-    float closest = 3.402823466e+38f, front = -1.0f;  // the nearest piece past the hard hit; the nearest concave one before it
-    float closestN[3] = {0, 0, 0}, frontN[3] = {0, 0, 0};
-    for (unsigned i = 0; i < count; ++i) {
-        const unsigned entry = list[start + i];
-        if (entry & CornerBit) {
-            const Corner& k = corners[entry & ~CornerBit];
-            const float oc[3] = {o[0] - k.c[0], o[1] - k.c[1], o[2] - k.c[2]};
-            const float A = dot3(d, d), B = 2.0f * dot3(oc, d), C = dot3(oc, oc) - k.radius * k.radius;
-            const float disc = B * B - 4.0f * A * C;
-            if (!(A > 0.0f) || disc < 0.0f) continue;
-            const float root = sqrtf(disc);
-            const float roots[2] = {(-B - root) / (2.0f * A), (-B + root) / (2.0f * A)};
-            for (float tt : roots) {
-                const float q[3] = {oc[0] + tt * d[0], oc[1] + tt * d[1], oc[2] + tt * d[2]};
-                if (tt >= tHard - slack && tt < closest && inCone(k, q)) {
-                    closest = tt;
-                    for (int a = 0; a < 3; ++a) closestN[a] = q[a] / k.radius;
-                }
-            }
-            continue;
-        }
-        const Edge& e = edges[entry];
-        float ts[2], ns[6];
-        const int hits = cylinderHits(e, o, d, ts, ns);
-        for (int h = 0; h < hits; ++h) {
-            const float tt = ts[h];
-            const float q[3] = {o[0] + tt * d[0], o[1] + tt * d[1], o[2] + tt * d[2]};
-            // A corner's sphere is the surface in its cone.
-            bool cornered = false;
-            for (unsigned j = 0; j < count && !cornered; ++j)
-                if (list[start + j] & CornerBit) cornered = inCornerZone(corners[list[start + j] & ~CornerBit], q);
-            if (cornered) continue;
-            if (e.convex > 0.5f) {
-                if (tt >= tHard - slack && tt < closest) {
-                    closest = tt;
-                    for (int a = 0; a < 3; ++a) closestN[a] = ns[h * 3 + a];
-                }
-            } else if (tt > 0.0f && tt <= tHard + slack && (front < 0.0f || tt < front)) {
-                front = tt;
-                for (int a = 0; a < 3; ++a) frontN[a] = ns[h * 3 + a];
-            }
-        }
-    }
-    if (front >= 0.0f) {
-        tOut = front;
-        for (int a = 0; a < 3; ++a) nOut[a] = frontN[a];
-        return VirtualHit;
-    }
-    if (!zone) return VirtualNone;
-    if (closest < 3.402823466e+38f) {
-        tOut = closest;
-        for (int a = 0; a < 3; ++a) nOut[a] = closestN[a];
-        return VirtualHit;
-    }
-    return VirtualPass;
+// ---- Rounded edges as shading (the user's choice, 2026-12-12: "perceptual correctness ... cheap techniques ... as long
+// as it works for textures and ngons"). A hit stays on the mesh as it is; near a sharp edge its shading normal turns as
+// across a circular fillet tangent to both faces at the width, by the edge's fillet (Edge::c, radius, convex: the
+// normal from the fillet's axis to the point, convex; from the point to the axis, concave), and near a corner of three
+// convex edges as across its ball (Corner::c). Where edges are closer than the width (features smaller than the
+// rounding), their turns add up: the normal is never more than slightly off, and nothing is cut away, so no hole, shard
+// or seam can show. The silhouette stays the mesh's. Rays leaving such a hit on its turned side start clear of the hard
+// corner (bend's lift): the face turned from a light past its edge would else be shadowed by its own corner (a dark
+// band along every edge). UVs and every texture are the hit's own; n-gons are only their edges (the kit's, from the
+// polygons), not their triangles.
+
+// How far a ray leaving p on the side of nb (the turned normal) starts out along nb, clear of the convex wedge whose edge
+// runs through apex (the point of its line nearest p) or the corner at apex: every point of a convex wedge or corner is
+// at or behind the plane through its apex square to a normal between its faces' (nb is one), so a ray that leaves that
+// plane on nb's side never enters it. p, on a face, is behind the plane by -dot(p - apex, nb): about a fifth of the
+// width at most on a square edge, two fifths at a cube's corner, the width on a knife edge; never below the face across
+// the edge (a box's bottom edge on a floor starts its rays above the floor). A concave edge's p is in front of its
+// plane already. A ray from the plane on nb's side moves off it, so none grazes the wedge; the renderer's own offset off
+// a surface keeps it there in float (no margin here: along a normal turned down, one dipped below such a floor).
+RNDE_HD inline float liftPast(const float p[3], const float apex[3], const float nb[3]) {
+    const float d[3] = {p[0] - apex[0], p[1] - apex[1], p[2] - apex[2]};
+    return -dot3(d, nb);
 }
 
-// The rounded surface's outward normal at p, a point on it (virtualHit's hit): the piece p lies on, sphere or cylinder,
-// within a thousandth of the width. false where p is on none (a hit left on the hard mesh).
-RNDE_HD RNDE_NOINLINE inline bool filletNormal(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
-                                 const float p[3], float nOut[3], int* edgeOut = nullptr) {
-    if (edgeOut) *edgeOut = -1;  // the edge whose fillet p is on (-1: a corner's sphere, or none)
+// One edge's turn at p, on the edge's face along ng (as the hit has it: towards the ray, or as wound): its fillet's
+// normal there less the face's, for ng's side, added to turn. false where p is not on that face within the width of the
+// edge (between its end planes, on the face's side of the edge: not across a slot from it, not on another face).
+RNDE_HD inline bool edgeBend(const Edge& e, const float p[3], const float ng[3], float turn[3]) {
+    float ax[3] = {e.b[0] - e.a[0], e.b[1] - e.a[1], e.b[2] - e.a[2]};
+    const float len = sqrtf(dot3(ax, ax));
+    if (!(len > 0.0f)) return false;
+    for (int k = 0; k < 3; ++k) ax[k] /= len;
+    if (!withinEnds(e, p)) return false;
+    // Its face along ng, either way (a hit met from inside has ng the face's normal turned back): the turn for ng's side.
+    const float d1 = dot3(e.n1, ng), d2 = dot3(e.n2, ng);
+    const bool first = fabsf(d1) >= fabsf(d2);
+    const float* nThis = first ? e.n1 : e.n2;
+    const float along = first ? d1 : d2;
+    if (fabsf(along) < 0.5f) return false;  // neither of its faces
+    const float side = along > 0.0f ? 1.0f : -1.0f;
+    const float pa[3] = {p[0] - e.a[0], p[1] - e.a[1], p[2] - e.a[2]};
+    if (fabsf(dot3(pa, nThis)) > 0.02f * e.width + 1e-6f) return false;  // off the face's plane: another face
+    const float s = dot3(pa, ax);
+    const float u[3] = {pa[0] - s * ax[0], pa[1] - s * ax[1], pa[2] - s * ax[2]};
+    if (!(dot3(u, u) < e.width * e.width)) return false;
+    // Into the face from the edge: towards the fillet's axis, which is in from both faces.
+    const float ca[3] = {e.c[0] - e.a[0], e.c[1] - e.a[1], e.c[2] - e.a[2]};
+    const float cs = dot3(ca, ax), ch = dot3(ca, nThis);
+    const float into[3] = {ca[0] - cs * ax[0] - ch * nThis[0], ca[1] - cs * ax[1] - ch * nThis[1], ca[2] - cs * ax[2] - ch * nThis[2]};
+    if (dot3(u, into) < 0.0f) return false;  // across the edge from this face (the far side of a slot)
+    const float q[3] = {p[0] - e.c[0], p[1] - e.c[1], p[2] - e.c[2]};
+    const float lengthwise = dot3(q, ax);
+    const float r[3] = {q[0] - lengthwise * ax[0], q[1] - lengthwise * ax[1], q[2] - lengthwise * ax[2]};
+    const float l = sqrtf(dot3(r, r));
+    if (!(l > 0.0f)) return false;
+    const float sgn = e.convex > 0.5f ? 1.0f : -1.0f;
+    for (int k = 0; k < 3; ++k) turn[k] += side * (sgn * r[k] / l - nThis[k]);
+    return true;
+}
+
+// A corner's turn at p, on its face along ng (either way, as edgeBend), within its cone: its ball's normal there less the
+// face's, for ng's side.
+RNDE_HD inline bool cornerBend(const Corner& k, const float p[3], const float ng[3], float turn[3]) {
+    if (!inCornerZone(k, p)) return false;
+    int f = 0;
+    for (int i = 1; i < 3; ++i)
+        if (fabsf(dot3(k.n + 3 * i, ng)) > fabsf(dot3(k.n + 3 * f, ng))) f = i;
+    const float* nThis = k.n + 3 * f;
+    const float along = dot3(nThis, ng);
+    if (fabsf(along) < 0.5f) return false;
+    const float side = along > 0.0f ? 1.0f : -1.0f;
+    const float pv[3] = {p[0] - k.v[0], p[1] - k.v[1], p[2] - k.v[2]};
+    if (fabsf(dot3(pv, nThis)) > 0.02f * k.width + 1e-6f) return false;
+    const float q[3] = {p[0] - k.c[0], p[1] - k.c[1], p[2] - k.c[2]};
+    const float l = sqrtf(dot3(q, q));
+    if (!(l > 0.0f)) return false;
+    for (int i = 0; i < 3; ++i) turn[i] += side * (q[i] / l - nThis[i]);
+    return true;
+}
+
+// The turn at a hit p of a rounding mesh whose geometric normal there is ng (as the hit has it: towards the ray, or as
+// wound): added to its shading normal on ng's side (and normalized), the rounded shading. A corner's ball where p is in
+// its cone, else the sum of the edges' turns. false where none turns it. lift: how far out along the turned geometric
+// normal (ng plus turn, normalized) rays leaving on its side start (liftPast; 0 where none need to). Not inlined: one
+// copy in a GPU program however many places call it (OptiX compiles each inlined copy again; the user, 2026-12-12: the
+// GPU's compile time).
+RNDE_HD RNDE_NOINLINE inline bool bend(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
+                         const float p[3], const float ng[3], float turn[3], float& lift) {
+    turn[0] = turn[1] = turn[2] = 0.0f;
+    lift = 0.0f;
     if (!g.edgeCount) return false;
     int c[3];
     for (int k = 0; k < 3; ++k) {
@@ -351,210 +209,94 @@ RNDE_HD RNDE_NOINLINE inline bool filletNormal(const Grid& g, const Edge* edges,
     }
     const unsigned index = g.firstCell + (unsigned(c[2]) * g.n[1] + unsigned(c[1])) * g.n[0] + unsigned(c[0]);
     const unsigned start = cells[index * 2], count = cells[index * 2 + 1];
-    float best = 3.402823466e+38f;
     for (unsigned i = 0; i < count; ++i) {
         const unsigned entry = list[start + i];
-        if (entry & CornerBit) {
+        if ((entry & CornerBit) && cornerBend(corners[entry & ~CornerBit], p, ng, turn)) {
             const Corner& k = corners[entry & ~CornerBit];
-            const float q[3] = {p[0] - k.c[0], p[1] - k.c[1], p[2] - k.c[2]};
-            const float l = sqrtf(dot3(q, q));
-            const float err = fabsf(l - k.radius);
-            if (err < 1e-3f * k.width && err < best && l > 0.0f && inCone(k, q)) {
-                best = err;
-                for (int a = 0; a < 3; ++a) nOut[a] = q[a] / l;
-                if (edgeOut) *edgeOut = -1;
+            float nb[3] = {ng[0] + turn[0], ng[1] + turn[1], ng[2] + turn[2]};
+            const float l = sqrtf(dot3(nb, nb));
+            if (l > 0.0f) {
+                for (int i = 0; i < 3; ++i) nb[i] /= l;
+                lift = fmaxf(0.0f, liftPast(p, k.v, nb));
             }
-            continue;
+            return true;
         }
-        const Edge& e = edges[entry];
+    }
+    // Each edge's turn on its own, then summed. Two edges of an outline that meet at a point (mitred: their end planes
+    // are one) both take a point on that plane: the one p is deeper in keeps it (a point exactly between two edges of a
+    // 48-sided cap was turned twice, 61 degrees where 35 was right).
+    constexpr int Most = 16;
+    unsigned met[Most];
+    float turns[Most][3];
+    int n = 0;
+    for (unsigned i = 0; i < count && n < Most; ++i) {
+        const unsigned entry = list[start + i];
+        if (entry & CornerBit) continue;
+        float one[3] = {0.0f, 0.0f, 0.0f};
+        if (!edgeBend(edges[entry], p, ng, one)) continue;
+        met[n] = entry;
+        turns[n][0] = one[0], turns[n][1] = one[1], turns[n][2] = one[2];
+        ++n;
+    }
+    bool dropped[Most] = {};
+    for (int i = 0; i < n; ++i)
+        for (int j = i + 1; j < n; ++j) {
+            if (dropped[i] || dropped[j]) continue;
+            const Edge& a = edges[met[i]];
+            const Edge& b = edges[met[j]];
+            // Their shared point, and how deep p is past it into each (along each's end plane there).
+            const float* ends[2][2] = {{a.a, a.ma}, {a.b, a.mb}};
+            const float* others[2][2] = {{b.a, b.ma}, {b.b, b.mb}};
+            for (auto& e : ends)
+                for (auto& o : others) {
+                    if (e[0][0] != o[0][0] || e[0][1] != o[0][1] || e[0][2] != o[0][2]) continue;
+                    // One plane, faced from either side (Edge::ma, mb face into their edge): a mitre. Square ends at a
+                    // corner both turn the point (their turns add up there, as the corner's).
+                    if (dot3(e[1], o[1]) > -0.99f) continue;
+                    const float d[3] = {p[0] - e[0][0], p[1] - e[0][1], p[2] - e[0][2]};
+                    (dot3(d, e[1]) >= dot3(d, o[1]) ? dropped[j] : dropped[i]) = true;
+                }
+        }
+    bool any = false;
+    for (int i = 0; i < n; ++i)
+        if (!dropped[i]) {
+            for (int k = 0; k < 3; ++k) turn[k] += turns[i][k];
+            any = true;
+        }
+    if (!any) return false;
+    // Clear of every edge that turned it (each wedge's plane through the point of its line nearest p).
+    float nb[3] = {ng[0] + turn[0], ng[1] + turn[1], ng[2] + turn[2]};
+    const float l = sqrtf(dot3(nb, nb));
+    if (!(l > 0.0f)) return true;
+    for (int k = 0; k < 3; ++k) nb[k] /= l;
+    for (int i = 0; i < n; ++i) {
+        if (dropped[i]) continue;
+        const Edge& e = edges[met[i]];
         float ax[3] = {e.b[0] - e.a[0], e.b[1] - e.a[1], e.b[2] - e.a[2]};
         const float len = sqrtf(dot3(ax, ax));
         if (!(len > 0.0f)) continue;
-        for (int a = 0; a < 3; ++a) ax[a] /= len;
-        const float q[3] = {p[0] - e.c[0], p[1] - e.c[1], p[2] - e.c[2]};
-        const float along = dot3(q, ax);
-        if (!withinEnds(e, p)) continue;
-        float r[3] = {q[0] - along * ax[0], q[1] - along * ax[1], q[2] - along * ax[2]};
-        const float l = sqrtf(dot3(r, r));
-        const float err = fabsf(l - e.radius);
-        if (!(l > 0.0f) || !(err < 1e-3f * e.width) || !(err < best)) continue;
-        const float sgn = e.convex > 0.5f ? 1.0f / l : -1.0f / l;
-        const float n[3] = {sgn * r[0], sgn * r[1], sgn * r[2]};
-        const float cosPhi = dot3(e.n1, e.n2);
-        if (dot3(n, e.n1) < cosPhi - 1e-4f || dot3(n, e.n2) < cosPhi - 1e-4f) continue;
-        best = err;
-        for (int a = 0; a < 3; ++a) nOut[a] = n[a];
-        if (edgeOut) *edgeOut = int(entry);
+        const float s = ((p[0] - e.a[0]) * ax[0] + (p[1] - e.a[1]) * ax[1] + (p[2] - e.a[2]) * ax[2]) / (len * len);
+        const float apex[3] = {e.a[0] + s * ax[0], e.a[1] + s * ax[1], e.a[2] + s * ax[2]};
+        lift = fmaxf(lift, liftPast(p, apex, nb));
     }
-    return best < 3.402823466e+38f;
+    return true;
 }
 
-// A fillet's shading normal where its mesh is smoothed (the user, 2026-12-10: "the fillets don't match the normals of
-// its tangents"): a smoothed face's shading normal is not its flat one near an edge its smoothing angle takes in, while
-// the fillet met it with the flat one, a crease at each tangent line. The face's smoothing there, dev (its shading normal
-// less its geometric one at the hit, both on the side the ray is on, as faceNg), is added to the fillet's own normal:
-// all of it at the hit face's tangent, turning across the fillet into the other face's, taken as its mirror across the
-// edge's bisecting plane (a smoothed edge bends both faces' normals toward each other alike). n: the fillet's outward
-// normal (filletNormal), side: 1 or -1 for the side the ray is on. out: the shading normal on that side, unit.
-RNDE_HD inline void smoothedFillet(const Edge& e, const float n[3], float side, const float faceNg[3], const float dev[3], float out[3]) {
-    // An unsmoothed face (its shading normal its flat one): the fillet's own normal, as it was, to the last bit.
-    if (dev[0] == 0.0f && dev[1] == 0.0f && dev[2] == 0.0f) {
-        for (int a = 0; a < 3; ++a) out[a] = side * n[a];
-        return;
+// n plus turn, normalized, and kept facing wo (towards where the ray came from) by a little: a turned normal never
+// shows its back at a grazing view (the bend is turned back just enough).
+RNDE_HD inline void turned(float n[3], const float turn[3], const float wo[3]) {
+    float m[3] = {n[0] + turn[0], n[1] + turn[1], n[2] + turn[2]};
+    float l = sqrtf(dot3(m, m));
+    if (!(l > 0.0f)) return;
+    for (int k = 0; k < 3; ++k) m[k] /= l;
+    const float facing = dot3(m, wo);
+    if (facing < 0.05f) {
+        for (int k = 0; k < 3; ++k) m[k] += (0.05f - facing) * wo[k];
+        l = sqrtf(dot3(m, m));
+        if (!(l > 0.0f)) return;
+        for (int k = 0; k < 3; ++k) m[k] /= l;
     }
-    const bool firstIsHit = fabsf(dot3(faceNg, e.n1)) >= fabsf(dot3(faceNg, e.n2));
-    const float* nA = firstIsHit ? e.n1 : e.n2;
-    const float* nB = firstIsHit ? e.n2 : e.n1;
-    const float total = acosf(fminf(1.0f, fmaxf(-1.0f, dot3(nA, nB))));
-    // How far across the fillet from the hit face's tangent (0) to the other's (1), by its normal's turn.
-    const float w = total > 1e-4f ? fminf(1.0f, fmaxf(0.0f, acosf(fminf(1.0f, fmaxf(-1.0f, dot3(n, nA)))) / total)) : 0.0f;
-    float m[3] = {nA[0] - nB[0], nA[1] - nB[1], nA[2] - nB[2]};
-    const float ml = sqrtf(dot3(m, m));
-    float devB[3] = {dev[0], dev[1], dev[2]};
-    if (ml > 1e-6f) {
-        for (int a = 0; a < 3; ++a) m[a] /= ml;
-        const float k = 2.0f * dot3(dev, m);
-        for (int a = 0; a < 3; ++a) devB[a] = dev[a] - k * m[a];
-    }
-    for (int a = 0; a < 3; ++a) out[a] = side * n[a] + (1.0f - w) * dev[a] + w * devB[a];
-    const float l = sqrtf(dot3(out, out));
-    if (!(l > 0.0f)) {
-        for (int a = 0; a < 3; ++a) out[a] = side * n[a];
-        return;
-    }
-    for (int a = 0; a < 3; ++a) out[a] /= l;
-}
-
-// Whether p is in a cell of g that lists edges or corners: where it is not, it is in no cut-away corner (inPocket's own
-// first test). Inline, for the rays that ask before calling pocketHit (most are far from every rounding mesh).
-RNDE_HD inline bool nearRounding(const Grid& g, const unsigned* cells, const float p[3]) {
-    if (!g.edgeCount) return false;
-    int c[3];
-    for (int k = 0; k < 3; ++k) {
-        const float f = (p[k] - g.lo[k]) / g.cell;
-        if (!(f >= 0.0f) || f >= float(g.n[k])) return false;
-        c[k] = int(f);
-    }
-    const unsigned index = g.firstCell + (unsigned(c[2]) * g.n[1] + unsigned(c[1])) * g.n[0] + unsigned(c[0]);
-    return cells[index * 2 + 1] != 0u;
-}
-
-// Whether p lies in the corner a convex fillet cuts away (inside the hard mesh, outside the rounded one), near an edge
-// (behind both its faces, in its fillet's wedge, farther from the axis than the radius) or a corner (behind its three
-// faces, in its cone, outside its sphere).
-RNDE_HD inline bool inPocket(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
-                             const float p[3], unsigned& start, unsigned& count) {
-    count = 0;
-    if (!g.edgeCount) return false;
-    int c[3];
-    for (int k = 0; k < 3; ++k) {
-        const float f = (p[k] - g.lo[k]) / g.cell;
-        if (!(f >= 0.0f) || f >= float(g.n[k])) return false;
-        c[k] = int(f);
-    }
-    const unsigned index = g.firstCell + (unsigned(c[2]) * g.n[1] + unsigned(c[1])) * g.n[0] + unsigned(c[0]);
-    start = cells[index * 2], count = cells[index * 2 + 1];
-    for (unsigned i = 0; i < count; ++i) {
-        const unsigned entry = list[start + i];
-        if (entry & CornerBit) {
-            const Corner& k = corners[entry & ~CornerBit];
-            const float q[3] = {p[0] - k.c[0], p[1] - k.c[1], p[2] - k.c[2]};
-            const float pv[3] = {p[0] - k.v[0], p[1] - k.v[1], p[2] - k.v[2]};
-            if (dot3(q, q) > k.radius * k.radius && inCone(k, q) && dot3(pv, k.n) <= 0.0f && dot3(pv, k.n + 3) <= 0.0f &&
-                dot3(pv, k.n + 6) <= 0.0f)
-                return true;
-            continue;
-        }
-        const Edge& e = edges[entry];
-        if (!(e.convex > 0.5f)) continue;
-        const float pa[3] = {p[0] - e.a[0], p[1] - e.a[1], p[2] - e.a[2]};
-        if (dot3(pa, e.n1) > 0.0f || dot3(pa, e.n2) > 0.0f) continue;  // outside the hard mesh
-        float ax[3] = {e.b[0] - e.a[0], e.b[1] - e.a[1], e.b[2] - e.a[2]};
-        const float len = sqrtf(dot3(ax, ax));
-        if (!(len > 0.0f)) continue;
-        for (int a = 0; a < 3; ++a) ax[a] /= len;
-        const float q[3] = {p[0] - e.c[0], p[1] - e.c[1], p[2] - e.c[2]};
-        const float along = dot3(q, ax);
-        if (!withinEnds(e, p)) continue;
-        float r[3] = {q[0] - along * ax[0], q[1] - along * ax[1], q[2] - along * ax[2]};
-        const float l = sqrtf(dot3(r, r));
-        if (!(l > e.radius)) continue;  // inside the fillet: the rounded mesh itself
-        for (int a = 0; a < 3; ++a) r[a] /= l;
-        const float cosPhi = dot3(e.n1, e.n2);
-        if (dot3(r, e.n1) >= cosPhi - 1e-4f && dot3(r, e.n2) >= cosPhi - 1e-4f) return true;
-    }
-    return false;
-}
-
-// Whether p, behind every face near it (start, count: a cut-away corner's list), is the rounded mesh: in no cut-away
-// corner. false where p is out of the hard mesh there.
-RNDE_HD inline bool solidNear(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
-                              unsigned start, unsigned count, const float q[3], bool& outside) {
-    outside = false;
-    for (unsigned j = 0; j < count; ++j) {
-        const unsigned entry = list[start + j];
-        if (entry & CornerBit) {
-            const Corner& k = corners[entry & ~CornerBit];
-            const float qv[3] = {q[0] - k.v[0], q[1] - k.v[1], q[2] - k.v[2]};
-            if (dot3(qv, k.n) > 0.0f || dot3(qv, k.n + 3) > 0.0f || dot3(qv, k.n + 6) > 0.0f) outside = true;
-        } else {
-            const Edge& e = edges[entry];
-            if (!(e.convex > 0.5f)) continue;
-            const float qa[3] = {q[0] - e.a[0], q[1] - e.a[1], q[2] - e.a[2]};
-            if (dot3(qa, e.n1) > 0.0f || dot3(qa, e.n2) > 0.0f) outside = true;
-        }
-        if (outside) return false;
-    }
-    unsigned s2, c2;
-    return !inPocket(g, edges, corners, cells, list, q, s2, c2);
-}
-
-// A ray starting at o in a cut-away corner (inPocket): where it enters the rounded mesh before tMax, or a negative
-// distance where it does not (it leaves the hard mesh first). What a hard mesh's faces cannot say, for the ray is
-// already inside them: a ray from the floor under a rounded bottom edge, which the camera now sees, meets the fillet
-// above it. What is solid decides, not which piece is met: the pieces split a corner between its sphere and its edges'
-// fillets along a cone, and a ray along that seam met neither. Walked over the first few widths, then narrowed down.
-RNDE_HD RNDE_NOINLINE inline float pocketHit(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
-                               const float o[3], const float d[3], float tMin, float tMax) {
-    unsigned start, count;
-    if (!inPocket(g, edges, corners, cells, list, o, start, count)) return -1.0f;
-    float reach = 0.0f;
-    for (unsigned i = 0; i < count; ++i) {
-        const unsigned entry = list[start + i];
-        const float size = entry & CornerBit ? corners[entry & ~CornerBit].radius + corners[entry & ~CornerBit].width
-                                             : edges[entry].radius + edges[entry].width;
-        reach = fmaxf(reach, size);
-    }
-    const float dl = sqrtf(dot3(d, d));
-    if (!(dl > 0.0f) || !(reach > 0.0f)) return -1.0f;
-    const float span = fminf(tMax, 3.0f * reach / dl);
-    const int steps = 64;
-    float before = tMin;
-    for (int i = 1; i <= steps; ++i) {
-        const float tt = tMin + (span - tMin) * float(i) / float(steps);
-        if (!(tt < tMax)) break;
-        const float q[3] = {o[0] + tt * d[0], o[1] + tt * d[1], o[2] + tt * d[2]};
-        bool outside;
-        if (solidNear(g, edges, corners, cells, list, start, count, q, outside)) {
-            float lo = before, hi = tt;
-            for (int k = 0; k < 20; ++k) {
-                const float mid = 0.5f * (lo + hi);
-                const float m[3] = {o[0] + mid * d[0], o[1] + mid * d[1], o[2] + mid * d[2]};
-                bool out2;
-                if (solidNear(g, edges, corners, cells, list, start, count, m, out2)) hi = mid;
-                else lo = mid;
-            }
-            return hi;
-        }
-        if (outside) return -1.0f;  // out of the hard mesh: past the rounded one too
-        before = tt;
-    }
-    return -1.0f;
-}
-
-RNDE_HD inline bool pocketBlocks(const Grid& g, const Edge* edges, const Corner* corners, const unsigned* cells, const unsigned* list,
-                                 const float o[3], const float d[3], float tMin, float tMax) {
-    return pocketHit(g, edges, corners, cells, list, o, d, tMin, tMax) > 0.0f;
+    n[0] = m[0], n[1] = m[1], n[2] = m[2];
 }
 
 #if !defined(__CUDACC__)
@@ -571,6 +313,10 @@ struct Scene {
     std::vector<Corner> corners;
     std::vector<Grid> grids;
     std::unordered_map<std::string, unsigned> byName;  // mesh name -> its grid
+    // The rounding meshes whose materials let light through (glass, transparency, subsurface: the kit's 'through' line):
+    // a renderer that starts every ray of a hit from one point (MoonRay) keeps their hits on the surface, for the light
+    // that goes in starts there. Their rounded side's rays are clear of the corner where each ray has its own start.
+    std::unordered_set<std::string> through;
     std::vector<unsigned> cells, list;
     std::string error;
 
@@ -623,6 +369,9 @@ struct Scene {
                 }
                 mine.push_back(e);
                 --left;
+            } else if (word == "through") {
+                if (name.empty()) return fail("'through' outside a mesh");
+                through.insert(name);
             } else if (word == "m") {
                 // The last edge's end planes (Edge::ma, mb): their normals, in the kit's space (as the edge's normals).
                 if (mine.empty()) return fail("end planes with no edge in " + name);

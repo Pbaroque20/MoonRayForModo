@@ -338,37 +338,20 @@ struct GpuBackend {
             c = shade::placedPoint(x, c);
         }
     }
-    // Any-hit on or off: off in a scene with no render booleans and no rounded edges. In one with them, left to each
-    // surface (async_gpu.h buildTops): on for the rounding meshes and the cut ones, whose any-hit program
-    // (async_gpu.cu __anyhit__boolean) drops what a cutter or a fillet takes away, off for the rest.
+    // Any-hit on or off: off in a scene with no render booleans. In one with them, left to each surface (async_gpu.h
+    // buildTops): on for the cut ones, whose any-hit program (async_gpu.cu __anyhit__boolean) drops what a cutter takes
+    // away, off for the rest.
     __device__ unsigned anyHitFlag() const {
-        return params.booleanRoles || params.rounds.grids ? OPTIX_RAY_FLAG_NONE : OPTIX_RAY_FLAG_DISABLE_ANYHIT;
+        return params.booleanRoles ? OPTIX_RAY_FLAG_NONE : OPTIX_RAY_FLAG_DISABLE_ANYHIT;
     }
-    // The nearest surface a ray meets (that render booleans keep). Rounded edges: a ray from a corner a convex fillet cuts
-    // away (the floor under a rounded bottom edge) that enters the rounded mesh before what it met is on the fillet
-    // there, the mesh's own surface: traced again keeping the cut-away corners and seeing only back faces (from inside
-    // the hard mesh, its faces are back faces), which __anyhit__boolean reads as that trace (round_xpu2.h onPocket).
-    // The retrace is a second call of one function (traceSurfacesOnce, compiled once): written out twice, or as a loop
-    // around one trace, OptiX compiled the trace and all that follows it (curves, points, fillets, blends) again, which
-    // took minutes in each module that traces (2026-12-10).
-    __device__ resume::Hit traceSurfaces(const surface::Ray& ray) {
-        resume::Hit out = traceSurfacesOnce(ray, false);
-        if (params.rounds.grids && params.rounds.gridCount) {
-            const float o[3] = {ray.origin.x, ray.origin.y, ray.origin.z}, d[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
-            const float tp = roundedge::pocketDistance(params.rounds, o, d, out.geom != ~0u ? out.t : ray.farT);
-            if (tp > 0.0f) {
-                resume::Hit under = traceSurfacesOnce(ray, true);
-                if (under.geom != ~0u && under.t >= tp && roundedge::onPocket(params.rounds, ray, under, tp)) return under;
-            }
-        }
-        return out;
-    }
-    __device__ __noinline__ resume::Hit traceSurfacesOnce(const surface::Ray& ray, bool hard) {
+    // The nearest surface a ray meets (that render booleans keep). Not inlined: one copy of the trace and all that
+    // follows it (curves, points, a rounded edge's turn) in a module that traces; written out at each call, OptiX
+    // compiled it again at each, which took minutes in each module that traces (2026-12-10).
+    __device__ resume::Hit traceSurfaces(const surface::Ray& ray) { return traceSurfacesOnce(ray); }
+    __device__ __noinline__ resume::Hit traceSurfacesOnce(const surface::Ray& ray) {
         unsigned instance = ~0u, primitive = 0;
         optixTrace(params.traversable, f3(ray.origin), f3(ray.direction), ray.nearT, ray.farT, time, ray.mask & 0xffu,
-                   hard ? OPTIX_RAY_FLAG_ENFORCE_ANYHIT | OPTIX_RAY_FLAG_CULL_FRONT_FACING_TRIANGLES
-                        : anyHitFlag() | OPTIX_RAY_FLAG_CULL_BACK_FACING_TRIANGLES,
-                   0, 1, 0, instance, primitive);
+                   anyHitFlag() | OPTIX_RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0, 1, 0, instance, primitive);
         resume::Hit h;
         if (instance == ~0u || instance >= params.config->meshes) return h;
         h.geom = instance;
@@ -389,11 +372,9 @@ struct GpuBackend {
         surface::V3 a, b, c;
         triangleAt(instance, m, t, a, b, c);
         if (!resume::geometryHit(h, ray, a, b, c)) h.normal = {};
-        // Rounded edges: a hit near a sharp edge of a rounding mesh is on its fillet (round_xpu2.h).
-        else if (params.rounds.grids) {
-            float n[3];
-            roundedge::onFillet(params.rounds, ray, h, n);
-        }
+        // Rounded edges: a hit near a sharp edge of a rounding mesh leaves on its turned side, clear of the hard corner
+        // (round_xpu2.h liftHit).
+        else if (params.rounds.grids) roundedge::liftHit(params.rounds, ray, h);
         return h;
     }
     __device__ unsigned material(const resume::Hit& h, const surface::Ray& ray, surface::Lambert& out) {
@@ -537,7 +518,7 @@ struct GpuBackend {
         // Modo's rounded edges (round_xpu2.h), where the scene has a mesh that rounds.
         if (params.rounds.grids) {
             const float way[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
-            roundedge::shadeFillet(params.rounds, h.geom, way, st);
+            roundedge::shadeTurn(params.rounds, h, st);
         }
         const DeviceTextures textures{params.textures, params.textureCount, threadRegisters(), params.mapRegisters, threadMark()};
         return shadeMaterial(record, st, textures, bsdf, presence);
@@ -576,14 +557,6 @@ struct GpuBackend {
     __device__ bool visible(surface::V3 o, surface::V3 d, float near, float distance) {
         const long long from = tick();
         if (params.profile) ++prof[ProfileCountShadow];
-        // Rounded edges: a ray from a corner a fillet cuts away, blocked by the fillet (round_xpu2.h).
-        if (params.rounds.grids) {
-            const float from3[3] = {o.x, o.y, o.z}, way3[3] = {d.x, d.y, d.z};
-            if (roundedge::pocketBlocks(params.rounds, from3, way3, distance)) {
-                tock(ProfileShadow, from);
-                return false;
-            }
-        }
         // Render booleans: what a cutter takes away casts no shadow (anyHitFlag).
         unsigned occluded = 1, unused = 0;
         optixTrace(params.traversable, f3(o), f3(d), near, distance, time, 2u,  // SHADOW
