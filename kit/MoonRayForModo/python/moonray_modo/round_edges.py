@@ -191,6 +191,56 @@ def _det3(m):
             + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]))
 
 
+def mitres(edges):
+    """Each edge's end planes (round_core.h Edge::ma, mb), or None for square ends: where exactly two rounded edges
+    meet at a point, share a face and turn by less than 60 degrees there (a curved outline's run of short edges), each
+    ends on the plane halfway between them, so that their fillets meet without a gap or an overlap (the user's nGon
+    scene, 2026-12-12: tight rounded corners, the rounding wider than their edges, streaked and notched)."""
+    def key(p):
+        return tuple(round(float(v), 6) for v in p)
+
+    def unit(v):
+        length = math.sqrt(sum(x * x for x in v))
+        return [x / length for x in v] if length > 0 else None
+    ends = {}
+    for i, e in enumerate(edges):
+        ends.setdefault(key(e[0]), []).append((i, 0))
+        ends.setdefault(key(e[1]), []).append((i, 1))
+    planes = [None] * len(edges)
+    for i, e in enumerate(edges):
+        a, b = e[0], e[1]
+        axis = unit([b[k] - a[k] for k in range(3)])
+        if axis is None:
+            continue
+        found = [axis, [-v for v in axis]]
+        mitred = False
+        for end, point in ((0, a), (1, b)):
+            here = [m for m in ends.get(key(point), []) if m[0] != i]
+            if len(here) != 1:
+                continue
+            j, other_end = here[0]
+            o = edges[j]
+            # Into this edge from the point, and into the other one.
+            mine = axis if end == 0 else [-v for v in axis]
+            far = o[1] if other_end == 0 else o[0]
+            theirs = unit([far[k] - point[k] for k in range(3)])
+            if theirs is None:
+                continue
+            if sum(mine[k] * theirs[k] for k in range(3)) > -0.5:
+                continue  # turning by 60 degrees or more: a corner, left square
+            shared = any(sum(x * y for x, y in zip(f, g)) > 0.999 for f in (e[2], e[3]) for g in (o[2], o[3]))
+            if not shared:
+                continue
+            plane = unit([mine[k] - theirs[k] for k in range(3)])
+            if plane is None:
+                continue
+            found[end] = plane
+            mitred = True
+        if mitred:
+            planes[i] = found
+    return planes
+
+
 def description(scene, names, local=False):
     """rounding/round_core.h's text for the scene's rounding meshes: names maps a mesh's identity to the names it renders
     under (a mesh may be split into several). local: each mesh's edges once, in its own space, its other names the same
@@ -208,8 +258,11 @@ def description(scene, names, local=False):
                 lines.append('same %s %s' % (name, names[identity][0]))
                 continue
             lines.append('mesh %s %d' % (name, len(edges) + len(corners)))
-            lines += ['e %s' % ' '.join('%.7g' % v for v in (*a, *b, *n1, *n2, width, *c, radius, 1.0 if convex else 0.0))
-                      for a, b, n1, n2, width, c, radius, convex in edges]
+            ends = mitres(edges)
+            for (a, b, n1, n2, width, c, radius, convex), planes in zip(edges, ends):
+                lines.append('e %s' % ' '.join('%.7g' % v for v in (*a, *b, *n1, *n2, width, *c, radius, 1.0 if convex else 0.0)))
+                if planes:
+                    lines.append('m %s' % ' '.join('%.7g' % v for v in (*planes[0], *planes[1])))
             lines += ['k %s' % ' '.join('%.7g' % v for v in (*p, *c, radius, *ns[0], *ns[1], *ns[2], width))
                       for p, c, radius, ns, width in corners]
     # Where two rounding meshes meet, in world space: not for a renderer working in each mesh's own space (local).

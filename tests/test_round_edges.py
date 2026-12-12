@@ -171,6 +171,55 @@ class Kit(unittest.TestCase):
         self.assertEqual(len([line for line in text.splitlines() if line.startswith('k ')]), 16)
 
 
+class Mitres(unittest.TestCase):
+    """Rounded edges along a curved outline end on the plane halfway between neighbours (the user's nGon scene,
+    2026-12-12: tight rounded corners, the rounding wider than their short edges, streaked and notched)."""
+    def prism(self, sides):
+        import math
+        ring = [(math.cos(2 * math.pi * k / sides), math.sin(2 * math.pi * k / sides)) for k in range(sides)]
+        vertices = [[x, 0.0, z] for x, z in ring] + [[x, 0.5, z] for x, z in ring]
+        n = sides
+        faces = [list(range(n)), [n + k for k in range(n - 1, -1, -1)]] + [[k, n + k, n + (k + 1) % n, (k + 1) % n] for k in range(n)]
+        return {'name': 'p', 'identity': 'p', 'vertices': vertices, 'faces': faces, 'material': 'r',
+                'geometry_settings': {'round_width': 0.05, 'round_angle': 40.0}}
+
+    def test_a_curved_outline_is_mitred_and_a_box_is_not(self):
+        import math
+        edges, _ = round_edges.rounded(self.prism(48), {'r': {}})
+        planes = round_edges.mitres(edges)
+        caps = [i for i, e in enumerate(edges) if abs(e[0][1] - e[1][1]) < 1e-9]  # the caps' outline edges
+        self.assertEqual(len(caps), 96)
+        self.assertTrue(all(planes[i] for i in caps))
+        # Two neighbours share their plane at the point between them (opposite normals: each points into its own edge).
+        by_point = {}
+        for i in caps:
+            for end in (0, 1):
+                by_point.setdefault(tuple(round(v, 6) for v in edges[i][end]), []).append(planes[i][end])
+        for meeting in by_point.values():
+            self.assertEqual(len(meeting), 2)
+            self.assertAlmostEqual(sum(x * y for x, y in zip(*meeting)), -1.0, places=5)
+        # A box's edges meet at corners (three edges, square turns): square ends, as before.
+        cube = next(m for m in fixture.snapshot()['meshes'] if m['identity'] == 'cube')
+        box = dict(cube, geometry_settings={'round_width': 0.05})
+        edges, _ = round_edges.rounded(box, {})
+        self.assertEqual(round_edges.mitres(edges), [None] * len(edges))
+
+    def test_the_description_carries_the_end_planes(self):
+        scene = {'materials': {'r': {}}, 'meshes': [self.prism(12)]}
+        text = round_edges.description(scene, {'p': ['/modo/mesh/1']})
+        lines = text.splitlines()
+        self.assertTrue(any(l.startswith('m ') for l in lines))
+        for k, line in enumerate(lines):
+            if line.startswith('m '):
+                self.assertTrue(lines[k - 1].startswith('e '))  # after the edge it is for
+                self.assertEqual(len(line.split()), 7)
+        # Each engine reads it (round_core.h's "m" line, Edge::ma/mb) in every end test (withinEnds).
+        core = (ROOT / 'rounding/round_core.h').read_text(encoding='utf-8')
+        self.assertIn('} else if (word == "m") {', core)
+        self.assertNotIn('along < 0.0f || along > len', core)
+        self.assertNotIn('along < 0.0f || along > len', (ROOT / 'rounding/round_blend.h').read_text(encoding='utf-8'))
+
+
 class ZeroWidth(unittest.TestCase):
     def test_a_width_of_0_rounds_nothing_with_object_overrides_on_or_off(self):
         # The user, 2026-12-11: "make sure the kit understands that rounded edge width to 0 means that it shouldn't

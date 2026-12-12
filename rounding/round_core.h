@@ -48,7 +48,18 @@ struct Edge {
     float c[3];          // its fillet's axis, beside a (below a convex edge's faces, above a concave one's)
     float radius;        // its fillet's radius: width / tan(half the faces' angle)
     float convex;        // 1 convex (the fillet cuts the corner away), 0 concave (it fills the corner in)
+    // Where its rounding ends at each end: the plane through a (and b) with these normals, pointing into the edge. Square
+    // to the edge where it ends alone; where it meets the next edge of a curved outline (the kit's "m" line), the plane
+    // halfway between the two, so that their fillets meet there without a gap or an overlap (the user's nGon scene,
+    // 2026-12-12: tight rounded corners of short edges, the rounding wider than they are, streaked and notched).
+    float ma[3], mb[3];
 };
+
+// Whether p is between the edge's end planes (Edge::ma, mb).
+RNDE_HD inline bool withinEnds(const Edge& e, const float p[3]) {
+    const float pa[3] = {p[0] - e.a[0], p[1] - e.a[1], p[2] - e.a[2]}, pb[3] = {p[0] - e.b[0], p[1] - e.b[1], p[2] - e.b[2]};
+    return pa[0] * e.ma[0] + pa[1] * e.ma[1] + pa[2] * e.ma[2] >= 0.0f && pb[0] * e.mb[0] + pb[1] * e.mb[1] + pb[2] * e.mb[2] >= 0.0f;
+}
 
 // A corner where three convex rounding edges meet: rounded as a sphere tangent to its three faces (where the edges'
 // cylinders alone left a ridged corner), over the cone its faces' normals span about the sphere's centre.
@@ -178,7 +189,8 @@ RNDE_HD inline int cylinderHits(const Edge& e, const float o[3], const float d[3
     for (float tt : roots) {
         const float q[3] = {oc[0] + tt * d[0], oc[1] + tt * d[1], oc[2] + tt * d[2]};
         const float along = dot3(q, ax);
-        if (along < 0.0f || along > len) continue;
+        const float w[3] = {o[0] + tt * d[0], o[1] + tt * d[1], o[2] + tt * d[2]};
+        if (!withinEnds(e, w)) continue;
         float r[3] = {q[0] - along * ax[0], q[1] - along * ax[1], q[2] - along * ax[2]};
         const float l = sqrtf(dot3(r, r));
         if (!(l > 0.0f)) continue;
@@ -202,7 +214,7 @@ RNDE_HD inline bool inEdgeZone(const Edge& e, const float p[3]) {
     for (int k = 0; k < 3; ++k) ax[k] /= len;
     const float ap[3] = {p[0] - e.a[0], p[1] - e.a[1], p[2] - e.a[2]};
     const float s = dot3(ap, ax);
-    if (s < 0.0f || s > len) return false;
+    if (!withinEnds(e, p)) return false;
     const float u[3] = {ap[0] - s * ax[0], ap[1] - s * ax[1], ap[2] - s * ax[2]};
     const float x2 = dot3(u, u);
     if (!(x2 < e.width * e.width)) return false;
@@ -361,7 +373,7 @@ RNDE_HD RNDE_NOINLINE inline bool filletNormal(const Grid& g, const Edge* edges,
         for (int a = 0; a < 3; ++a) ax[a] /= len;
         const float q[3] = {p[0] - e.c[0], p[1] - e.c[1], p[2] - e.c[2]};
         const float along = dot3(q, ax);
-        if (along < 0.0f || along > len) continue;
+        if (!withinEnds(e, p)) continue;
         float r[3] = {q[0] - along * ax[0], q[1] - along * ax[1], q[2] - along * ax[2]};
         const float l = sqrtf(dot3(r, r));
         const float err = fabsf(l - e.radius);
@@ -463,7 +475,7 @@ RNDE_HD inline bool inPocket(const Grid& g, const Edge* edges, const Corner* cor
         for (int a = 0; a < 3; ++a) ax[a] /= len;
         const float q[3] = {p[0] - e.c[0], p[1] - e.c[1], p[2] - e.c[2]};
         const float along = dot3(q, ax);
-        if (along < 0.0f || along > len) continue;
+        if (!withinEnds(e, p)) continue;
         float r[3] = {q[0] - along * ax[0], q[1] - along * ax[1], q[2] - along * ax[2]};
         const float l = sqrtf(dot3(r, r));
         if (!(l > e.radius)) continue;  // inside the fillet: the rounded mesh itself
@@ -603,8 +615,28 @@ struct Scene {
                 e.width = v[12] * scale;
                 e.radius = v[16] * scale;
                 e.convex = v[17] > 0.5f ? 1.0f : 0.0f;
+                // Square ends (withinEnds) unless an "m" line follows.
+                {
+                    float ax[3] = {e.b[0] - e.a[0], e.b[1] - e.a[1], e.b[2] - e.a[2]};
+                    const float l = std::sqrt(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]);
+                    for (int k = 0; k < 3; ++k) ax[k] = l > 0.0f ? ax[k] / l : 0.0f, e.ma[k] = ax[k], e.mb[k] = -ax[k];
+                }
                 mine.push_back(e);
                 --left;
+            } else if (word == "m") {
+                // The last edge's end planes (Edge::ma, mb): their normals, in the kit's space (as the edge's normals).
+                if (mine.empty()) return fail("end planes with no edge in " + name);
+                float v[6];
+                for (float& f : v)
+                    if (!(in >> f)) return fail("bad end planes in " + name);
+                Edge& e = mine.back();
+                if (rows) turnBy(rows, v, e.ma), turnBy(rows, v + 3, e.mb);
+                else for (int k = 0; k < 3; ++k) e.ma[k] = v[k], e.mb[k] = v[3 + k];
+                for (float* m : {e.ma, e.mb}) {
+                    const float l = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+                    if (!(l > 0.0f)) return fail("bad end planes in " + name);
+                    for (int k = 0; k < 3; ++k) m[k] /= l;
+                }
             } else if (word == "k") {
                 if (name.empty() || !left) return fail("corner outside a mesh");
                 Corner k;

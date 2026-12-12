@@ -67,7 +67,7 @@ RNDE_HD inline float roundedDistance(const Grid* g, const Blend& bl, const float
         for (int a = 0; a < 3; ++a) ax[a] /= len;
         const float q[3] = {p[0] - e.c[0], p[1] - e.c[1], p[2] - e.c[2]};
         const float along = dot3(q, ax);
-        if (along < 0.0f || along > len) continue;
+        if (!withinEnds(e, p)) continue;
         float r[3] = {q[0] - along * ax[0], q[1] - along * ax[1], q[2] - along * ax[2]};
         const float l = sqrtf(dot3(r, r));
         if (!(l > 0.0f)) continue;
