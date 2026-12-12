@@ -4,33 +4,6 @@
 
 **License change:** from 0.6, MoonRay for Modo, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the **Apache License 2.0** (it was MIT), the license MoonRay itself uses. Releases up to 0.5.7.1 stay under MIT. See LICENSE and NOTICE.
 
-## Coming in 0.6.4
-
-- **Atmospherics**, a new group under MoonRay > Add MoonRay Item, for the sky's own effects: dwRainVolume moves there, beside two new items.
-- **dwFogVolume:** fog or cloud of water droplets, by their size in micrometres and how far you see through it. Seen with the sun behind you, it shows a **glory**, coloured rings around your shadow on the fog; looking toward the sun, a **corona**, coloured rings about the sun; and a white fogbow. It picks or makes its sun when you create it, as dwRainVolume does.
-
-  ![A glory (left): coloured rings about the point opposite the sun in a fog of 10 micrometre droplets; a corona (right): coloured rings about the sun seen through the same fog](images/rain-volume-glory-corona.png)
-
-- **dwIceCloud:** a thin cloud of ice crystals that makes **halos** about the sun: the 22 degree halo, red on its inside with the sky darker within it, and, with compact crystals, the fainter 46 degree halo. Its crystals can be flat plates, compact prisms or long columns. Created, it stands between the camera and the sun, where its halos show.
-
-  ![An ice cloud before the sun: the bright 22 degree halo, red on its inner edge, and the faint 46 degree halo around it](images/ice-cloud-halos.png)
-
-- dwRainVolume's drops can also be as small as cloud droplets (Rain Rate 0), with the same glory and corona.
-
-Rendered in MoonRay and XPU2.
-
-## New in 0.6.3.2
-
-- **Rounded Edge Overhaul:** an object's rounded edges are now drawn in its shading, in every engine, for CAD models above all: each edge catches the light as a fillet does and a corner as a ball, lights past the edge reach it and its reflections wrap around it, while the mesh, its textures and its outline stay as modelled. Gone are the dark bands along rounded edges (in MoonRay's graphics card mode, XPU, along every one), and the notches and streaks at the tight corners of n-gons, where the rounding is wider than their little edges. MoonRay renders rounded edges in XPU mode as on the processor.
-- **Transfer Modo Rounded Edges Values to MoonRay Meshes** (MoonRay menu): Modo's Rounded Edge Width, Angle and Same Surface Only, set on materials, written to the MoonRay tab of every mesh they are on, or taken off the MoonRay tab again; for the selected meshes or all of them. A mesh whose materials round differently takes the widest. Modo's materials are left as they are, and Ctrl+Z undoes it.
-- **XPU2's final renders always start with the full scene:** the switch Coarse first picture in renders (Preferences > MoonRay > XPU2) is gone. Realtime keeps its quick first picture.
-- **Rounded edges come from the MoonRay tab alone:** an object's edges round only where its MoonRay tab's Rounded Edge Width is set. Modo's own Rounded Edge Width on materials is no longer read, so scenes whose materials carry it (often imported ones) no longer round edges, or prepare rounding where meshes meet, that nobody asked for.
-- **Car windows and other glass modelled as two surfaces render as glass again**, where they showed as mirrors. The switch **Open sheets refract alike from both sides** (Preferences > MoonRay), new in 0.6.3, is now off by default, for everyone, whatever 0.6.3 had stored: turn it on only for glass made of a single sheet, such as a pane, a leaf or an insect's wing. For one object alone, tick Thin Geometry on its material (MoonShine - Modo Controls) and leave the switch off.
-- **XPU2 keeps scenes with many rounded edges where meshes meet**, where it ran out of memory, shrank the scene's textures four times over and left the scene to MoonRay XPU.
-- **Rounded edges where meshes meet are prepared far faster, and render faster:** only where two meshes' surfaces really touch, where every pair whose bounds overlapped was prepared over the whole overlap, all of it at once on every processor thread. The Hyundai N Vision 74 scene's preparation went from 7.7 GB to 1.4 GB, about 30 seconds the first time and 2 seconds after. The old preparations in the cache folder's Booleans folder are no longer used and can be deleted.
-
-Install the new kit and runtime together, then **Compile XPU2 Shaders** once more (System > Preferences > MoonRay > XPU2 > Device Management): XPU2's graphics card programs changed with the rounded edges.
-
 ## New in 0.6.3.1
 
 - **XPU2 renders about twice as fast by default:** OpenQMC sampling (Preferences) is on, and Generation Samples (Render Settings > XPU2 Sampling) starts at 8 instead of 16: with OpenQMC, 8 looks nearly the same as 16 in about half the time (pictured under 0.6.3 below). Scenes saved with their own Generation Samples keep them.
@@ -48,7 +21,7 @@ Install the new kit and runtime together. XPU2's graphics card programs did not 
 
   ![A rainbow arcing across a daylight sky over the sea](images/rainbow-daylight.png)
 
-- **Rounded edges:** truly rounded edges, in light, shadow and reflections, with no bevelling of the mesh, so n-gons round too. Width, angle and Same Surface Only are set per object on its MoonRay tab.
+- **Rounded edges:** Modo's Rounded Edge Width renders as truly rounded edges, in light, shadow and reflections, with no bevelling of the mesh, so n-gons round too. Width, angle and Same Surface Only can be set per object on its MoonRay tab.
 
   ![A rounded cube under a low sun: the plugin's rounded edges (left) beside a cube modelled with rounded edges (right)](images/rounded-edges-virtual-vs-real.jpg)
 
@@ -77,7 +50,7 @@ Install the new kit and runtime together. XPU2's graphics card programs did not 
 - **UDIM texture sets render on Windows**, and MoonLightIPR draws node textures over them tile by tile.
 - **Export AOVs** keeps the environment in the beauty when the render kept it, in the denoised beauty of a multilayer EXR too.
 - **XPU2 animations render to the end:** a long animation no longer stops partway with XPU2 handing the rest to MoonRay XPU ("ended unexpectedly"), nor goes over to MoonRay XPU at HD sizes or on ocean scenes ("GPU launch backpressure"). Each frame starts from that frame's own scene.
-- **Open meshes refract alike from both sides** (a MoonRay Source Override, off by default since 0.6.3.2: turn it on for glass made of a single sheet, not for glass made of two surfaces with no rim, such as car windows): a glass plane, a leaf or an insect's wing made of a single sheet bends and reflects light the same seen from either side, as Thin Geometry glass does. Before, its back bent light as if it were leaving solid glass, and at a glancing angle showed only a dark reflection. Closed glass, such as a bottle or a drink, and nearly closed glass, such as a ball open at its poles, is as before, and a Two Sided texture still tells the back from the front. In MoonRay, XPU2 and MoonLightIPR.
+- **Open meshes refract alike from both sides** (a MoonRay Source Override, on by default): a glass plane, a leaf or an insect's wing made of a single sheet bends and reflects light the same seen from either side, as Thin Geometry glass does. Before, its back bent light as if it were leaving solid glass, and at a glancing angle showed only a dark reflection. Closed glass, such as a bottle or a drink, and nearly closed glass, such as a ball open at its poles, is as before, and a Two Sided texture still tells the back from the front. In MoonRay, XPU2 and MoonLightIPR.
 - **Rounded edges:** the rounding follows the surface's smoothing, so where a rounded edge meets smooth-shaded faces there is no visible seam. The width, angle and Same Surface Only set on an object's MoonRay tab take effect, and changing a material's Rounded Edge Width updates the preview at once.
 - **Render booleans** leave alone a mesh whose material has Enable Surface Clipping off, as Modo's clipping does.
 - **Compile XPU2 Shaders** takes about half as long.
