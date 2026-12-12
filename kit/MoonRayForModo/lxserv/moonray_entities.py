@@ -324,14 +324,14 @@ def register():
         try:return sorted({item.name for item in scene.items('sunLight',superType=False)})
         except (LookupError,RuntimeError,TypeError):return []
 
-    def rain_sun(item,scene,title='Rain Volume',toward_sun=False):
+    def rain_sun(item,scene):
         """A new rain volume's sun (the user, 2026-12-09: set when it is made): the scene's one directional light, or the
         one the user picks where there are several, or a new one where there is none; then the curtain stood where its
         rainbow shows, across the ground from the sun and facing the render camera."""
         import math,modo
         prefix=entities.CHANNEL_PREFIX;suns=sun_lights(scene)
         if not suns:
-            if modo.dialogs.yesNo(title,'Its bows and rings need a sun, and the scene has no directional light. Add one as the sun?')!='yes':
+            if modo.dialogs.yesNo('Rain Volume','A rainbow needs a sun, and the scene has no directional light. Add one as the sun?')!='yes':
                 return
             taken={other.name for other in scene.items()};label,count='Sun',1
             while label in taken:
@@ -344,8 +344,8 @@ def register():
             modo.LocatorSuperType(sun).rotation.set((math.radians(-30.0),0.0,0.0))
             suns=[sun.name]
         if len(suns)>1:
-            modo.dialogs.alert(title,'The scene has %d directional lights: choose the one that is the sun under %s > Sun (%s).'
-                               %(len(suns),title.split()[0],', '.join(suns)),'info')
+            modo.dialogs.alert('Rain Volume','The scene has %d directional lights: choose the one that is the sun under Rain > Sun (%s).'
+                               %(len(suns),', '.join(suns)),'info')
             return
         item.channel(prefix+'modo_sun').set(suns[0])
         camera=scene.renderCamera
@@ -353,13 +353,6 @@ def register():
         try:
             from moonray_modo.host import world_matrix
             size=[float(item.channel(prefix+'modo_size.'+axis).get()) for axis in 'XYZ']
-            if toward_sun:
-                # An ice cloud: toward the sun, facing the camera, its halos about the sun.
-                placed=entities.ice_place(world_matrix(camera),world_matrix(scene.item(suns[0])))
-                if placed:
-                    where,turns=placed;locator=modo.LocatorSuperType(item)
-                    locator.position.set(where);locator.rotation.set(turns)
-                return
             placed=entities.rain_place(world_matrix(camera),world_matrix(scene.item(suns[0])),size)
             if placed:
                 where,turn=placed;locator=modo.LocatorSuperType(item)
@@ -764,7 +757,7 @@ def register():
                 # A portal shows an environment or a distant light, not any light.
                 if (name,key)==('PortalLight','light'):category=('EnvLight','DistantLight')
                 # A rain volume's sun: any of the scene's directional lights, MoonRay's or Modo's own.
-                if name in ('RainVolume','FogVolume','IceCloudVolume') and key=='modo_sun':category='sun'
+                if (name,key)==('RainVolume','modo_sun'):category='sun'
                 # And only a real mesh can be a mesh light's surface, or a bake camera's subject.
                 if key=='geometry':category="mesh"
                 lx.bless(pick_command(name,channel,category),'moonray.entity.pick%d_%d'%(i,j))
@@ -1238,10 +1231,9 @@ def register():
                 # A VDB volume shows a file through the VDB shape that names it: asked for now, the shape is made too.
                 path=ask_vdb()
                 if path:volume_file(item,path)
-            elif name in ('RainVolume','FogVolume','IceCloudVolume'):
-                # Its curtain (fog bank, ice cloud) is its own; its sun is asked for now, and it stands where its bow (or,
-                # an ice cloud, its halo about the sun) shows.
-                try:rain_sun(item,scene,{'FogVolume':'Fog Volume','IceCloudVolume':'Ice Cloud'}.get(name,'Rain Volume'),toward_sun=name=='IceCloudVolume')
+            elif name=='RainVolume':
+                # Its curtain is its own; its sun is asked for now, and it stands where its bow shows.
+                try:rain_sun(item,scene)
                 except RuntimeError:pass
             scene.select(item)
 
