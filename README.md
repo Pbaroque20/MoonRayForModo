@@ -157,7 +157,7 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 ## New in 0.6.3.1
 
 - **XPU2 renders about twice as fast by default:** OpenQMC sampling (Preferences) is on, and Generation Samples (Render Settings > XPU2 Sampling) starts at 8 instead of 16: with OpenQMC, 8 looks nearly the same as 16 in about half the time. Scenes saved with their own Generation Samples keep them.
-- **XPU2's final renders no longer restart:** Render, renders to a file and animation frames start with the full scene, where XPU2 rendered a coarse picture almost to the end and then started again. Realtime keeps its quick first picture. For the quicker first picture in renders, with the restart, turn on **Coarse first picture in renders** (Preferences > MoonRay > XPU2).
+- **XPU2's final renders no longer restart:** Render, renders to a file and animation frames start with the full scene, where XPU2 rendered a coarse picture almost to the end and then started again. Realtime keeps its quick first picture. This is the switch **Coarse first picture in renders** (Preferences > MoonRay > XPU2), off by default: leave it off and renders do not restart. Turn it on only if you want a quicker first picture and don't mind the render starting over once.
 - **XPU2 renders scenes with more than 256 textures**, where it left them to MoonRay XPU.
 - **Texture-driven replicators:** a copy whose placement comes out undefined is left out, where XPU2 left the whole scene to MoonRay XPU ("Singular instance transform").
 
