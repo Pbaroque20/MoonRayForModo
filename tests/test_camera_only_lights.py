@@ -34,7 +34,9 @@ class Switch(unittest.TestCase):
         self.assertIn('cmd moonray.pref.cameraOnlyLights ?', page)
         self.assertIn('Camera Background seen in MoonRay', page)
         # In the Source Overrides section, beside the others.
-        self.assertLess(page.index('cmd moonray.pref.displacedHardEdges ?'), page.index('cmd moonray.pref.cameraOnlyLights ?'))
+        # In the Source Overrides' Additions to MoonRay section (their order by section since 2026-12-11).
+        self.assertLess(page.index('Additions to MoonRay'), page.index('cmd moonray.pref.cameraOnlyLights ?'))
+        self.assertLess(page.index('cmd moonray.pref.cameraOnlyLights ?'), page.index("Changes to MoonRay's behaviour"))
 
     def test_moonray_reads_it_as_it_starts(self):
         for on in (True, False):

@@ -32,7 +32,9 @@ class Switch(unittest.TestCase):
         page = text('kit/MoonRayForModo/preferences.cfg')
         self.assertIn('cmd moonray.pref.wireframePresence ?', page)
         self.assertIn('Wireframe through Dissolve', page)
-        self.assertLess(page.index('cmd moonray.pref.cookieUnblurred ?'), page.index('cmd moonray.pref.wireframePresence ?'))
+        # In the Source Overrides' Additions to MoonRay section (their order by section since 2026-12-11).
+        self.assertLess(page.index('Additions to MoonRay'), page.index('cmd moonray.pref.wireframePresence ?'))
+        self.assertLess(page.index('cmd moonray.pref.wireframePresence ?'), page.index("Changes to MoonRay's behaviour"))
 
     def test_moonray_reads_it_as_it_starts(self):
         for on in (True, False):

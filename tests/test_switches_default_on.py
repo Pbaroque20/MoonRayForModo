@@ -51,5 +51,27 @@ class SwitchesOnByDefault(unittest.TestCase):
                 self.assertEqual(env['MOONRAY_MODO_' + name], '1' if on else '0', name)
 
 
+class OverrideSections(unittest.TestCase):
+    def test_the_source_overrides_are_in_two_sections(self):
+        # The user, 2026-12-11: "organize the source overrides in their own sections. some of them are additions to
+        # moonray, others are core changes to behavior".
+        import xml.etree.ElementTree as ET
+        root = ET.parse(ROOT / 'kit/MoonRayForModo/preferences.cfg').getroot()
+        sheet = next(h for h in root.iter('hash') if h.get('key') == 'MoonRaySourceOverrides:sheet')
+        sections, current = {}, None
+        for control in sheet.findall('list'):
+            if control.get('val') == 'div ':
+                current = sections.setdefault(control.find("atom[@type='Label']").text, [])
+            else:
+                self.assertIsNotNone(current, control.get('val'))
+                current.append(control.get('val').split()[1].split('.')[-1])
+        self.assertEqual(list(sections), ['Additions to MoonRay', "Changes to MoonRay's behaviour"])
+        self.assertEqual(len(sections['Additions to MoonRay']) + len(sections["Changes to MoonRay's behaviour"]), 50)
+        for key in ('roundEdges', 'booleans', 'rainbow', 'tiltShift', 'backplate', 'dielectrics'):
+            self.assertIn(key, sections['Additions to MoonRay'])
+        for key in ('openMeshRefraction', 'mirroredMeshes', 'premultipliedExr', 'srgbCurve', 'ngonEars'):
+            self.assertIn(key, sections["Changes to MoonRay's behaviour"])
+
+
 if __name__ == '__main__':
     unittest.main()
