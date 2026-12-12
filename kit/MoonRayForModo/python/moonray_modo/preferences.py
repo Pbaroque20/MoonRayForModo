@@ -90,8 +90,9 @@ KEYS = {
     'mirror_outside_total': (True, bool),
     # Thin glass lets light through to its shadows (native.thin_glass_shadows).
     'thin_glass_shadows': (True, bool),
-    # Open meshes refract the same from both sides (native.open_mesh_refraction), off by default since 0.6.3.2.
-    'open_mesh_refraction': (False, bool),
+    # Open meshes refract the same from both sides (native.open_mesh_refraction), off by default since 0.6.3.2, under a
+    # name of its own since then (open_mesh_refraction, 0.6.3's, is let go: Preferences).
+    'open_sheet_refraction': (False, bool),
     # A light seen by the camera alone is seen: Camera Background Color and Image (native.camera_only_lights).
     'camera_only_lights': (True, bool),
     # A cookie filter or IES profile with no blur lights as it should, not NaN (native.cookie_unblurred).
@@ -177,7 +178,9 @@ class Preferences:
             wrote = True
         # Motion blur in the preview follows the camera rendered through (panel._motion_wanted) since 0.5.5: the switches
         # it had of its own (MoonLightIPR's, XPU2 realtime's) are let go.
-        for gone in ('preview_motion', 'preview_motion_default', 'xpu2_motion'):
+        # And 0.6.3's open_mesh_refraction: on where it had been touched, it kept car windows mirrors after 0.6.3.2 made
+        # the switch off by default (the user's machine, 2026-12-12); its successor is open_sheet_refraction.
+        for gone in ('preview_motion', 'preview_motion_default', 'xpu2_motion', 'open_mesh_refraction'):
             if native.settings_value(gone) is not None:
                 self.store.remove(gone)
                 wrote = True

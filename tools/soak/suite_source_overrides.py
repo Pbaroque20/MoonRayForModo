@@ -58,7 +58,7 @@ def env(value):
 # is held on, as its variable is.
 PREFERENCES = ['low_latency', 'binary_geometry', 'drain_tiles', 'toon_terminator', 'toon_albedo', 'denoise_clean_guides',
                'usd_specular', 'opaque_alpha', 'transmission_roughness', 'ngon_ears', 'bump_node', 'environment_projections',
-               'ocean', 'surface_projections', 'backplate', 'glass_alpha', 'flake_caches', 'mirror_outside_total', 'thin_glass_shadows', 'open_mesh_refraction', 'ocean_split',
+               'ocean', 'surface_projections', 'backplate', 'glass_alpha', 'flake_caches', 'mirror_outside_total', 'thin_glass_shadows', 'open_sheet_refraction', 'ocean_split',
                'light_motion', 'crypto_volumes', 'fog_alpha', 'camera_light_lpe', 'premultiplied_exr', 'mirrored_meshes',
                'vdb_blackbody', 'vdb_sequences', 'alembic_import', 'scalar_emission', 'tilt_shift', 'displaced_hard_edges',
                'eight_bit_textures', 'srgb_curve', 'filter_inputs', 'toon_close_gaps', 'toon_smooth_lines', 'toon_ink_color',

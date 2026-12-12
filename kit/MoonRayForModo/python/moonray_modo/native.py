@@ -765,7 +765,9 @@ def open_mesh_refraction():
     and reflected otherwise, and past about 40 degrees reflected everything, dark. Closed and nearly closed meshes are
     as before. MoonRay, XPU2 and MoonLightIPR. Off by default since 0.6.3.2 (the user's Hyundai: glass modelled as two
     surfaces with no rim between them, a car's windows, is open and encloses next to nothing too, and turned to mirrors)."""
-    return _switch('open_mesh_refraction', 'MOONRAY_MODO_OPEN_MESH_REFRACTION', default=False)
+    # Stored as open_sheet_refraction since 0.6.3.2: what 0.6.3 stored as open_mesh_refraction (on, as it was then, for
+    # anyone who had touched it) no longer holds, so every installation starts with it off (Preferences lets it go).
+    return _switch('open_sheet_refraction', 'MOONRAY_MODO_OPEN_MESH_REFRACTION', default=False)
 
 
 def thin_glass_shadows():

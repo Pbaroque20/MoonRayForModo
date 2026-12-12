@@ -29,8 +29,14 @@ def text(relative):
 class Switch(unittest.TestCase):
     def test_a_source_override_on_by_default(self):
         # Off by default since 0.6.3.2: two-surface glass with no rim (car windows) turned to mirrors with it on.
-        self.assertIn("'open_mesh_refraction': (False, bool)", text('kit/MoonRayForModo/python/moonray_modo/preferences.py'))
-        self.assertIn("lx.bless(switch('open_mesh_refraction'),'moonray.pref.openMeshRefraction')",
+        # Stored under a new name since 0.6.3.2, so that 0.6.3's stored "on" no longer holds; the old one let go.
+        prefs = text('kit/MoonRayForModo/python/moonray_modo/preferences.py')
+        self.assertIn("'open_sheet_refraction': (False, bool)", prefs)
+        self.assertNotIn("'open_mesh_refraction': (", prefs)
+        self.assertIn("'xpu2_motion', 'open_mesh_refraction'):", prefs)
+        self.assertIn("return _switch('open_sheet_refraction', 'MOONRAY_MODO_OPEN_MESH_REFRACTION', default=False)",
+                      text('kit/MoonRayForModo/python/moonray_modo/native.py'))
+        self.assertIn("lx.bless(switch('open_sheet_refraction'),'moonray.pref.openMeshRefraction')",
                       text('kit/MoonRayForModo/lxserv/moonray_preferences.py'))
         page = text('kit/MoonRayForModo/preferences.cfg')
         self.assertIn('cmd moonray.pref.openMeshRefraction ?', page)
