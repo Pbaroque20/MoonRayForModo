@@ -3278,6 +3278,31 @@ extern "C" __global__ void __raygen__moonlightipr() {
                 pocketed = true;
             }
         }
+        // Rounded edges: a hit on a rounding mesh that its fillet moves further along the ray (the fillet behind the hard
+        // face, in the corner it cuts away) may have another surface between the two, there in the cut-away corner: a
+        // geometric fillet where two meshes meet follows the rounding round the corner (round_edges.add_fillets), and was
+        // shaded as the rounded mesh behind it, in its shadow (black wedges at a post's corners, 2026-12-11). That surface
+        // is what the ray meets.
+        if (params.roundGrids && hit.valid && !pocketed && !hit.curve && hit.instance < params.roundInstanceCount) {
+            const int grid = reinterpret_cast<const int*>(params.roundInstanceGrid)[hit.instance];
+            if (grid >= 0) {
+                const float o[3] = {origin.x, origin.y, origin.z}, d[3] = {direction.x, direction.y, direction.z};
+                float tv = 0.0f, nv[3];
+                if (rnde::virtualHit(reinterpret_cast<const rnde::Grid*>(params.roundGrids)[grid], reinterpret_cast<const rnde::Edge*>(params.roundEdges),
+                                     reinterpret_cast<const rnde::Corner*>(params.roundCorners), reinterpret_cast<const unsigned*>(params.roundCells),
+                                     reinterpret_cast<const unsigned*>(params.roundList), o, d, hit.t, tv, nv) == rnde::VirtualHit &&
+                    tv > hit.t * 1.0001f + 1e-6f) {
+                    const float start = hit.t * 1.0001f + 1e-6f;
+                    Hit between;
+                    traceRadiance(origin + direction * start, direction, between, tv - start, seen);
+                    if (between.valid && between.instance != hit.instance) {
+                        between.t += start;
+                        between.coneSpread = hit.coneSpread, between.coneWidth = hit.coneWidth;  // the camera's footprint
+                        hit = between;
+                    }
+                }
+            }
+        }
         firstReach = 1e16f;
         // Rain curtains drawn as overlays (Infinite Depth, Hide Drops: rainbow/rain_overlay.h; MoonRay's in
         // computeRadianceVolume): the bow each adds along this ray before what it meets, light found along the ray.
