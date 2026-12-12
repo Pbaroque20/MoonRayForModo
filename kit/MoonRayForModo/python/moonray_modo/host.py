@@ -453,13 +453,8 @@ def material_values(material, warnings=None):
                                 # Modo's own word on the same, which holds where the MoonRay settings say nothing: its material's
                                 # Smoothing and Smoothing Angle.
                                 'modo_smoothing_angle': math.degrees(float(channel(material, 'smAngle', math.radians(40.0)))) if float(channel(material, 'smooth', 1.0)) > 0 else 0.0,
-                                # Modo's rounded edges (its own material channels; a MoonShine material is a Modo material
-                                # too, and has them): how far from an edge the shading rounds (0, none), the angle beyond
-                                # which faces meeting are rounded, and whether the edges between this material and another
-                                # of the same mesh are left sharp (round_edges.py).
-                                'round_edge_width': max(0.0, float(channel(material, 'rndWidth', 0.0) or 0.0)),
-                                'round_edge_angle': math.degrees(float(channel(material, 'rndAngle', math.radians(40.0)) or 0.0)),
-                                'round_edge_same_surface': bool(int(channel(material, 'rndSame', 0) or 0)),
+                                # Modo's own Rounded Edge Width, Angle and Same Surface Only are not read: rounded edges
+                                # come from each object's MoonRay tab alone (round_edges.py; his choice, 2026-12-11).
                                 # Modo's Enable Surface Clipping (its Clipping section, on by default): whether Render
                                 # Booleans cut what wears this material (render_booleans.py).
                                 'surface_clipping': bool(int(channel(material, 'clipEnable', 1) or 0)),

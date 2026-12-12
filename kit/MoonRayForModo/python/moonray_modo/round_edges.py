@@ -78,19 +78,17 @@ def rounded(mesh, materials, local=False):
         return [], []
     faces = mesh.get('faces') or []
     tags = mesh.get('face_materials') or [mesh.get('material', '')] * len(faces)
-    # A polygon tag with no material of its own renders with the base material (''), as in the renderers.
-    rounds = {tag: settings(materials.get(tag) if tag in materials else materials.get('')) for tag in set(tags)}
-    # The object's own (its MoonRay tab), over every material's.
+    # The object's own settings (its MoonRay tab) alone: Modo's materials' Rounded Edge Width is not read (his choice,
+    # 2026-12-11: a car's materials set to 0.5 mm rounded and baked every meeting of 29 meshes nobody asked to round).
     held = mesh.get('geometry_settings') or {}
     try:
         own = float(held.get('round_width') or 0.0)
     except (TypeError, ValueError):
         own = 0.0
-    if own > 0.0 and math.isfinite(own):
-        whole = (own, max(0.0, min(180.0, float(held.get('round_angle', 40.0) or 0.0))), bool(held.get('round_same_surface')))
-        rounds = {tag: whole for tag in rounds}
-    if not any(rounds.values()):
+    if not (own > 0.0 and math.isfinite(own)):
         return [], []
+    whole = (own, max(0.0, min(180.0, float(held.get('round_angle', 40.0) or 0.0))), bool(held.get('round_same_surface')))
+    rounds = {tag: whole for tag in set(tags)}
     identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
     matrix = identity if local else (mesh.get('matrix') or identity)
     points = [_place(matrix, p) for p in mesh.get('vertices') or []]
@@ -247,7 +245,7 @@ MEET_REACH = 2.0
 
 
 def width_of(mesh, materials):
-    """A mesh's rounding width as it renders: its object's own (MoonRay tab) over its materials' widest; 0 for none."""
+    """A mesh's rounding width as it renders: its object's own (MoonRay tab); 0 for none. Materials are not read."""
     if mesh.get('subdivision'):
         return 0.0
     held = mesh.get('geometry_settings') or {}
@@ -255,11 +253,7 @@ def width_of(mesh, materials):
         own = float(held.get('round_width') or 0.0)
     except (TypeError, ValueError):
         own = 0.0
-    if own > 0.0 and math.isfinite(own):
-        return own
-    tags = set(mesh.get('face_materials') or [mesh.get('material', '')])
-    widths = [settings(materials.get(t) if t in materials else materials.get('')) for t in tags]
-    return max([w[0] for w in widths if w] or [0.0])
+    return own if own > 0.0 and math.isfinite(own) else 0.0
 
 
 def _bounds(points):

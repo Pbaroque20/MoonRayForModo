@@ -21,6 +21,7 @@ Rendered in MoonRay and XPU2.
 
 ## New in 0.6.3.2
 
+- **Rounded edges come from the MoonRay tab alone:** an object's edges round only where its MoonRay tab's Rounded Edge Width is set. Modo's own Rounded Edge Width on materials is no longer read, so scenes whose materials carry it (often imported ones) no longer round edges, or prepare rounding where meshes meet, that nobody asked for.
 - **Car windows and other glass modelled as two surfaces render as glass again**, where they showed as mirrors. The switch **Open sheets refract alike from both sides** (Preferences > MoonRay), new in 0.6.3, is now off by default: turn it on only for glass made of a single sheet, such as a pane, a leaf or an insect's wing.
 - **XPU2 keeps scenes with many rounded edges where meshes meet**, where it ran out of memory, shrank the scene's textures four times over and left the scene to MoonRay XPU.
 - **Rounded edges where meshes meet are prepared far faster, and render faster:** only where two meshes' surfaces really touch, where every pair whose bounds overlapped was prepared over the whole overlap, all of it at once on every processor thread. The Hyundai N Vision 74 scene's preparation went from 7.7 GB to 1.4 GB, about 30 seconds the first time and 2 seconds after. The old preparations in the cache folder's Booleans folder are no longer used and can be deleted.
@@ -44,7 +45,7 @@ Install the new kit and runtime together. XPU2's graphics card programs did not 
 
   ![A rainbow arcing across a daylight sky over the sea](images/rainbow-daylight.png)
 
-- **Rounded edges:** Modo's Rounded Edge Width renders as truly rounded edges, in light, shadow and reflections, with no bevelling of the mesh, so n-gons round too. Width, angle and Same Surface Only can be set per object on its MoonRay tab.
+- **Rounded edges:** truly rounded edges, in light, shadow and reflections, with no bevelling of the mesh, so n-gons round too. Width, angle and Same Surface Only are set per object on its MoonRay tab.
 
   ![A rounded cube under a low sun: the plugin's rounded edges (left) beside a cube modelled with rounded edges (right)](images/rounded-edges-virtual-vs-real.jpg)
 

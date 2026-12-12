@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""Rounded edges from Modo's materials (kit round_edges.py, rounding/round_core.h): the sharp edges of each rounding mesh
+"""Rounded edges from each object's MoonRay tab (kit round_edges.py, rounding/round_core.h): the sharp edges of each rounding mesh
 turn the shading normal as across a circular fillet, in MoonRay, XPU2 and MoonLightIPR. The user's choice, 2026-12-09:
 the edges themselves (exact at any scale), with small distance fields only where rounding meshes cross (not yet)."""
 import os
@@ -64,9 +64,10 @@ int main() {
 '''
 
 
-def rounding(scene, width=0.05, same=False):
-    for tag in ('red', 'blue'):
-        scene['materials'][tag] = dict(scene['materials'][tag], round_edge_width=width, round_edge_angle=40.0, round_edge_same_surface=same)
+def rounding(scene, width=0.05, same=False, angle=40.0):
+    # The object's MoonRay tab: Modo's materials' Rounded Edge Width is not read (his choice, 2026-12-11).
+    for mesh in scene['meshes']:
+        mesh['geometry_settings'] = dict(mesh.get('geometry_settings') or {}, round_width=width, round_angle=angle, round_same_surface=same)
     return scene
 
 
@@ -87,9 +88,8 @@ class Kit(unittest.TestCase):
         scene = rounding(fixture.snapshot(), same=True)
         cube = next(m for m in scene['meshes'] if m['identity'] == 'cube')
         self.assertEqual(len(round_edges.sharp_edges(cube, scene['materials'])), 4)  # the cube's red/blue edges stay sharp
-        scene = rounding(fixture.snapshot())
-        for tag in ('red', 'blue'):
-            scene['materials'][tag]['round_edge_angle'] = 100.0  # 90 degree edges round at 89, not at 100 (Modo's)
+        scene = rounding(fixture.snapshot(), angle=100.0)  # 90 degree edges round at 89, not at 100 (Modo's)
+        cube = next(m for m in scene['meshes'] if m['identity'] == 'cube')
         self.assertEqual(round_edges.sharp_edges(cube, scene['materials']), [])
 
     def test_a_mesh_as_modo_captures_it(self):
@@ -97,9 +97,8 @@ class Kit(unittest.TestCase):
         # material of its own (the base material ''), and its object setting Subdivide on while object overrides are
         # off (it renders as polygons). Both round.
         scene = fixture.snapshot()
-        scene['materials'][''] = dict(scene['materials'][''], round_edge_width=0.05, round_edge_angle=40.0)
         cube = dict(next(m for m in scene['meshes'] if m['identity'] == 'cube'), face_materials=['Default'] * 6,
-                    geometry_settings={'subdivision': True, 'override': False}, subdivision=False)
+                    geometry_settings={'subdivision': True, 'override': False, 'round_width': 0.05}, subdivision=False)
         edges, corners = round_edges.rounded(cube, scene['materials'])
         self.assertEqual((len(edges), len(corners)), (12, 8))
         self.assertEqual(round_edges.rounded(dict(cube, subdivision=True), scene['materials']), ([], []))
@@ -151,6 +150,19 @@ class Kit(unittest.TestCase):
         scene = fixture.snapshot()
         self.assertEqual(round_edges.description(scene, {'cube': ['/modo/mesh/2']}), '')
 
+    def test_modos_material_rounding_is_not_read(self):
+        # The user, 2026-12-11: "rounded edges should not read modo's settings, but only settings from moonray's object
+        # tab". The Hyundai's plastic and tyre materials had Modo's Rounded Edge Width at 0.5 mm: 29 meshes rounded and
+        # every meeting of them baked, unasked.
+        scene = fixture.snapshot()
+        for tag in scene['materials']:
+            scene['materials'][tag] = dict(scene['materials'][tag], round_edge_width=0.05, round_edge_angle=40.0)
+        cube = next(m for m in scene['meshes'] if m['identity'] == 'cube')
+        self.assertEqual(round_edges.rounded(cube, scene['materials']), ([], []))
+        self.assertEqual(round_edges.width_of(cube, scene['materials']), 0.0)
+        self.assertEqual(round_edges.description(scene, {'cube': ['/modo/mesh/2']}), '')
+        self.assertNotIn('rndWidth', (ROOT / 'kit/MoonRayForModo/python/moonray_modo/host.py').read_text(encoding='utf-8'))
+
     def test_the_description_names_the_meshes(self):
         text = round_edges.description(rounding(fixture.snapshot()), {'cube': ['/modo/mesh/2', '/modo/mesh/3']})
         self.assertEqual([line for line in text.splitlines() if line.startswith('mesh')], ['mesh /modo/mesh/2 20', 'mesh /modo/mesh/3 20'])
@@ -167,8 +179,8 @@ class Meshes(unittest.TestCase):
     def scene(self, second_at):
         def box(name, x):
             return {'name': name, 'identity': name, 'vertices': self.CUBE, 'faces': self.FACES, 'material': 'r',
-                    'matrix': [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, x, 0, 0, 1]}
-        return {'materials': {'r': {'round_edge_width': 0.05, 'round_edge_angle': 40.0}},
+                    'matrix': [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, x, 0, 0, 1], 'geometry_settings': {'round_width': 0.05}}
+        return {'materials': {'r': {}},
                 'meshes': [box('a', 0.0), box('b', second_at)]}
 
     def baked(self, meets=True):
@@ -262,8 +274,8 @@ class Meshes(unittest.TestCase):
         vertices = [[x, 0, z] for x, z in ring] + [[x, 1, z] for x, z in ring]
         # Wound outward, as Modo winds a closed mesh.
         faces = [[0, 1, 2, 3, 4, 5], [11, 10, 9, 8, 7, 6]] + [[6 + i, 6 + (i + 1) % 6, (i + 1) % 6, i] for i in range(6)]
-        mesh = {'vertices': vertices, 'faces': faces, 'material': 'r'}
-        edges, _ = round_edges.rounded(mesh, {'r': {'round_edge_width': 0.1, 'round_edge_angle': 40.0}})
+        mesh = {'vertices': vertices, 'faces': faces, 'material': 'r', 'geometry_settings': {'round_width': 0.1}}
+        edges, _ = round_edges.rounded(mesh, {'r': {}})
         concave = [e for e in edges if not e[7]]
         self.assertEqual(len(edges), 18)
         self.assertEqual(len(concave), 1)  # the notch's vertical edge: its cap edges are convex
@@ -272,8 +284,8 @@ class Meshes(unittest.TestCase):
 
     def test_own_space_writes_each_mesh_once(self):
         mesh = {'name': 'a', 'identity': 'a', 'vertices': self.CUBE, 'faces': self.FACES, 'material': 'r',
-                'instances': [[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1] for x in (0, 3, 6)]}
-        scene = {'materials': {'r': {'round_edge_width': 0.05, 'round_edge_angle': 40.0}}, 'meshes': [mesh]}
+                'instances': [[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1] for x in (0, 3, 6)], 'geometry_settings': {'round_width': 0.05}}
+        scene = {'materials': {'r': {}}, 'meshes': [mesh]}
         self.assertEqual(round_edges.description(scene, {'a': ['i0', 'i1', 'i2']}), '')  # world space: instances wait
         text = round_edges.description(scene, {'a': ['i0', 'i1', 'i2']}, local=True)
         self.assertEqual([l for l in text.splitlines() if not l.startswith(('e ', 'k '))], ['mesh i0 20', 'same i1 i0', 'same i2 i0'])
