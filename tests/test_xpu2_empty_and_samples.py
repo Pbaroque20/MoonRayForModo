@@ -48,6 +48,20 @@ class SmallInstances(unittest.TestCase):
         self.assertIn('if(!std::isfinite(det))det=0.0;', body)
 
 
+class LargeUploads(unittest.TestCase):
+    def test_large_uploads_go_through_two_buffers_waiting_on_their_own_copies(self):
+        # Pinned RAM never holds a large array whole; two 64 MB buffers in turn, each waited for by its own event on the
+        # upload stream, never the whole card (the user, 2026-12-11: no hitch in a live preview's edits).
+        gpu = (XPU2 / 'async_gpu.h').read_text(encoding='utf-8')
+        self.assertIn('if (bytes > StagingChunk) return uploadLarge(data, bytes);', gpu)
+        self.assertIn('static constexpr size_t StagingChunk = size_t(64) << 20;', gpu)
+        self.assertIn('B uploadStaging_[2];', gpu)
+        self.assertIn('if (uploadPending_[k]) landed(*uploadLanded_[k]);', gpu)
+        self.assertIn('driver.cuEventRecord_p(uploadLanded_[k]->value, stream_)', gpu)
+        body = gpu[gpu.index('B uploadLarge('):gpu.index('// An acceleration structure, compacted')]
+        self.assertNotIn('cuCtxSynchronize', body)
+
+
 class WhatRanOut(unittest.TestCase):
     def test_textures_shrink_only_when_they_are_the_cause(self):
         # The user's Hyundai (2026-12-11): rounded edges' data filled XPU2's pinned RAM, and XPU2 shrank its textures four
