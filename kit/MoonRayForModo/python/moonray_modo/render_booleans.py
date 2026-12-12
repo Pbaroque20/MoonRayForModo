@@ -315,37 +315,101 @@ def bake(points, faces, region=None, cells=CELLS):
     return target
 
 
-def bake_many(requests):
-    """Several meshes' signed distance grids at once: requests are (points, faces, region, cells); their files, in the
-    same order, each made once. Those not made yet go to one sdf_bake run (--batch), side by side on every processor
-    thread within half the free memory, where each was a program of its own one after another (the user's Hyundai,
-    2026-12-11: about a hundred bakes, three minutes). A file the batch could not make raises, as bake() does."""
+def mesh_body(points, faces):
+    """A mesh as sdf_bake reads it (.mmsh): its bytes, and their hash."""
+    tris = [v for f in faces for i in range(1, len(f) - 1) for v in (f[0], f[i], f[i + 1])]
+    flat = [c for p in points for c in p]
+    body = b'MMSH1' + struct.pack('<II', len(points), len(tris) // 3) + struct.pack('<%df' % len(flat), *flat) + \
+        struct.pack('<%dI' % len(tris), *tris)
+    return body, hashlib.sha256(body).hexdigest()
+
+
+def _run_baker(mode, lines):
+    """sdf_bake --batch or --meet over the lines given (tab separated): its printed lines."""
     import tempfile
-    targets, missing = [], []
-    for points, faces, region, cells in requests:
-        tris = [t for f in faces for t in ([(f[0], f[i], f[i + 1]) for i in range(1, len(f) - 1)])]
-        body = b'MMSH1' + struct.pack('<II', len(points), len(tris)) + b''.join(struct.pack('<3f', *p) for p in points) + \
-            b''.join(struct.pack('<3I', *t) for t in tris)
-        args = [str(int(cells))] + (['%r' % float(v) for v in list(region[0]) + list(region[1])] if region else [])
-        key = hashlib.sha256(body + ' '.join(args).encode()).hexdigest()
-        target = cache() / (key + '.msdf')
-        targets.append(target)
-        if not (target.is_file() and target.stat().st_size) and target not in [m[1] for m in missing]:
-            mesh = cache() / (key + '.mmsh')
-            mesh.write_bytes(body)
-            missing.append((mesh, target, args))
-    if missing:
-        with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False, dir=str(cache()), encoding='utf-8') as jobs:
-            jobs.write(''.join('\t'.join([str(m), str(t)] + a) + '\n' for m, t, a in missing))
+    with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False, dir=str(cache()), encoding='utf-8') as jobs:
+        jobs.write(''.join('\t'.join(line) + '\n' for line in lines))
+    try:
+        done = subprocess.run([str(baker()), mode, jobs.name], check=False, capture_output=True, text=True, timeout=3600,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        return done.stdout.splitlines() if done.returncode == 0 else None
+    finally:
         try:
-            subprocess.run([str(baker()), '--batch', jobs.name], check=False, capture_output=True, timeout=3600,
-                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        finally:
-            for path in [Path(jobs.name)] + [m for m, _, _ in missing]:
-                try:
-                    path.unlink()
-                except OSError:
-                    pass
+            Path(jobs.name).unlink()
+        except OSError:
+            pass
+
+
+class Meshes:
+    """Meshes written once each for sdf_bake (as .mmsh in the cache folder) and removed when done (with)."""
+    def __init__(self):
+        self.written = {}
+
+    def path(self, body, key):
+        if key not in self.written:
+            path = cache() / (key + '.mmsh')
+            if not path.is_file():
+                path.write_bytes(body)
+            self.written[key] = path
+        return self.written[key]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        for path in self.written.values():
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
+def meet_many(meshes, requests):
+    """Where pairs of meshes come within a reach of each other: requests are ((body, key), (body, key), reach); for each,
+    the box ((lo), (hi)) about the triangles of each within the reach of the other, or None where they never do. Kept in
+    the cache folder by what the meshes are; those not known yet in one sdf_bake run (--meet). Raises ValueError if the
+    baker cannot tell (a runtime from before 0.6.3.2)."""
+    results, missing = [None] * len(requests), []
+    for n, ((body_a, key_a), (body_b, key_b), reach) in enumerate(requests):
+        known = cache() / ('meet-' + hashlib.sha256(('%s %s %r' % (key_a, key_b, float(reach))).encode()).hexdigest() + '.txt')
+        if known.is_file():
+            results[n] = known.read_text(encoding='utf-8').strip()
+        else:
+            missing.append((n, known, [str(meshes.path(body_a, key_a)), str(meshes.path(body_b, key_b)), '%r' % float(reach)]))
+    if missing:
+        printed = _run_baker('--meet', [line for _, _, line in missing])
+        if printed is None or len(printed) != len(missing):
+            raise ValueError('This runtime\'s sdf_bake.exe does not find where meshes meet')
+        for (n, known, _), line in zip(missing, printed):
+            results[n] = line.strip()
+            if line.startswith(('meet', 'none')):
+                known.write_text(line.strip(), encoding='utf-8')
+    boxes = []
+    for line in results:
+        if line.startswith('meet '):
+            v = [float(x) for x in line.split()[1:7]]
+            boxes.append((v[:3], v[3:]))
+        elif line == 'none':
+            boxes.append(None)
+        else:
+            raise ValueError('sdf_bake could not read the meshes')
+    return boxes
+
+
+def bake_many(meshes, requests):
+    """Several meshes' signed distance grids at once: requests are ((body, key), region, cells); their files, in the same
+    order, each made once. Those not made yet go to one sdf_bake run (--batch), side by side on every processor thread
+    within half the free memory, where each was a program of its own one after another (the user's Hyundai, 2026-12-11).
+    A file the batch could not make raises ValueError, as bake() does."""
+    targets, missing = [], []
+    for (body, key), region, cells in requests:
+        args = [str(int(cells))] + (['%r' % float(v) for v in list(region[0]) + list(region[1])] if region else [])
+        target = cache() / (hashlib.sha256(body + ' '.join(args).encode()).hexdigest() + '.msdf')
+        targets.append(target)
+        if not (target.is_file() and target.stat().st_size) and target not in [t for t, _ in missing]:
+            missing.append((target, [str(meshes.path(body, key)), str(target)] + args))
+    if missing:
+        _run_baker('--batch', [line for _, line in missing])
     for target in targets:
         if not (target.is_file() and target.stat().st_size):
             raise ValueError('sdf_bake made no ' + target.name)

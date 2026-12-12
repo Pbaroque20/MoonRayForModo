@@ -3356,13 +3356,13 @@ private:
     static constexpr size_t StagingChunk = size_t(64) << 20;
     B uploadLarge(const void* data, size_t bytes) {
         auto d = device(bytes);
-        if (!staging_) staging_ = pinned(StagingChunk);
+        if (!uploadStaging_) uploadStaging_ = pinned(StagingChunk);
         const char* from = static_cast<const char*>(data);
         for (size_t at = 0; at < bytes; at += StagingChunk) {
             const size_t piece = std::min(StagingChunk, bytes - at);
             gpu::Driver::check(driver.cuCtxSynchronize_p());  // the buffer's last piece has landed
-            std::memcpy(staging_->host(), from + at, piece);
-            gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(d->pointer + at, staging_->host(), piece, stream_));
+            std::memcpy(uploadStaging_->host(), from + at, piece);
+            gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(d->pointer + at, uploadStaging_->host(), piece, stream_));
         }
         gpu::Driver::check(driver.cuCtxSynchronize_p());
         return d;
@@ -4094,7 +4094,7 @@ private:
         inFlight_.clear();
         retire_.clear();
         uploads_.clear();
-        staging_.reset();
+        uploadStaging_.reset();
         scene_ = {};
         tops_.clear();
         lightKeep_.clear();
@@ -4172,7 +4172,7 @@ private:
     std::array<Readback, 4> readbacks_;
     std::array<B, 4> staging_;
     std::vector<B> uploads_;
-    B staging_;  // uploadLarge's reused pinned buffer
+    B uploadStaging_;  // uploadLarge's reused pinned buffer
     std::deque<std::pair<std::shared_ptr<gpu::Event>, std::vector<B>>> retire_;
     std::deque<Flight> inFlight_;
     cpu::PlanView plan_;

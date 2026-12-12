@@ -6,6 +6,7 @@
 //
 //   sdf_bake <mesh.mmsh> <out.msdf> <cells along the longest side> [minx miny minz maxx maxy maxz]
 //   sdf_bake --batch <jobs.txt>
+//   sdf_bake --meet <jobs.txt>   (where two meshes come within a reach of each other: see meetBatch)
 //
 // A batch: one bake a line, its arguments as above separated by tabs (paths may hold spaces), baked side by side on
 // every processor thread, as many at once as half the free memory holds by each grid's size (rounded edges where
@@ -27,6 +28,8 @@
 #include <atomic>
 #include <condition_variable>
 #include <fstream>
+#include <map>
+#include <unordered_map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -193,7 +196,189 @@ static double freeBytes() {
     return 8.0 * (1ull << 30);
 }
 
+// ---- Where two meshes meet: sdf_bake --meet <jobs.txt> ------------------------------------------------------------
+// Each line: mesh A, mesh B (.mmsh, tab separated) and a reach. Prints, a line each in order, "meet minx miny minz maxx
+// maxy maxz", the box about the triangles of each that come within the reach of the other (exactly: the distance
+// between two triangles, crossing ones none), or "none". Rounded edges where meshes meet baked the overlap of the two
+// meshes' bounds; in a car every panel's bounds overlap the body's, so a hundred grids of hundreds of megabytes were
+// baked for pairs that mostly never touch (the user's Hyundai, 2026-12-11).
+struct Mesh {
+    std::vector<V> v;
+    std::vector<uint32_t> tri;
+    bool ok = false;
+};
+static Mesh loadMesh(const std::string& path) {
+    Mesh m;
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return m;
+    char magic[5];
+    uint32_t nv = 0, nt = 0;
+    bool good = std::fread(magic, 1, 5, f) == 5 && !std::memcmp(magic, "MMSH1", 5) && std::fread(&nv, 4, 1, f) == 1 && std::fread(&nt, 4, 1, f) == 1;
+    std::vector<float> vf;
+    if (good) {
+        vf.resize(size_t(nv) * 3);
+        m.tri.resize(size_t(nt) * 3);
+        good = std::fread(vf.data(), 4, vf.size(), f) == vf.size() && std::fread(m.tri.data(), 4, m.tri.size(), f) == m.tri.size();
+    }
+    std::fclose(f);
+    if (!good) return m;
+    m.v.resize(nv);
+    for (uint32_t i = 0; i < nv; ++i) m.v[i] = {vf[i * 3], vf[i * 3 + 1], vf[i * 3 + 2]};
+    for (uint32_t t : m.tri)
+        if (t >= nv) return m;
+    m.ok = true;
+    return m;
+}
+static V cross(V a, V b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+static double clamp01(double x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+// Squared distance between segments pq and rs (Ericson 5.1.9).
+static double segments2(V p1, V q1, V p2, V q2) {
+    const V d1 = sub(q1, p1), d2 = sub(q2, p2), r = sub(p1, p2);
+    const double a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r);
+    double s = 0, t = 0;
+    if (a <= 1e-30 && e <= 1e-30) return dot(r, r);
+    if (a <= 1e-30) t = clamp01(f / e);
+    else {
+        const double c = dot(d1, r);
+        if (e <= 1e-30) s = clamp01(-c / a);
+        else {
+            const double b = dot(d1, d2), denom = a * e - b * b;
+            s = denom > 1e-30 ? clamp01((b * f - c * e) / denom) : 0.0;
+            t = (b * s + f) / e;
+            if (t < 0) t = 0, s = clamp01(-c / a);
+            else if (t > 1) t = 1, s = clamp01((b - c) / a);
+        }
+    }
+    const V d = sub(add(p1, mul(d1, s)), add(p2, mul(d2, t)));
+    return dot(d, d);
+}
+// Does segment pq cross triangle abc?
+static bool crosses(V p, V q, V a, V b, V c) {
+    const V n = cross(sub(b, a), sub(c, a));
+    const double dp = dot(n, sub(p, a)), dq = dot(n, sub(q, a));
+    if ((dp > 0 && dq > 0) || (dp < 0 && dq < 0) || dp == dq) return false;
+    const V x = add(p, mul(sub(q, p), dp / (dp - dq)));
+    const V e0 = cross(sub(b, a), sub(x, a)), e1 = cross(sub(c, b), sub(x, b)), e2 = cross(sub(a, c), sub(x, c));
+    return dot(e0, n) >= 0 && dot(e1, n) >= 0 && dot(e2, n) >= 0;
+}
+static double triangles2(const V* t, const V* u) {
+    for (int i = 0; i < 3; ++i)
+        if (crosses(t[i], t[(i + 1) % 3], u[0], u[1], u[2]) || crosses(u[i], u[(i + 1) % 3], t[0], t[1], t[2])) return 0.0;
+    double best = 1e300;
+    for (int i = 0; i < 3; ++i) {
+        best = std::min({best, distance2(t[i], u[0], u[1], u[2]), distance2(u[i], t[0], t[1], t[2])});
+        for (int j = 0; j < 3; ++j) best = std::min(best, segments2(t[i], t[(i + 1) % 3], u[j], u[(j + 1) % 3]));
+    }
+    return best;
+}
+static std::string meetOne(const Mesh& A, const Mesh& B, double reach) {
+    auto bounds = [](const Mesh& m, V& lo, V& hi) {
+        lo = {1e300, 1e300, 1e300}, hi = {-1e300, -1e300, -1e300};
+        for (const V& p : m.v) lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)}, hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+    };
+    V alo, ahi, blo, bhi;
+    bounds(A, alo, ahi), bounds(B, blo, bhi);
+    // Only where each is within reach of the other's bounds.
+    const V lo{std::max(alo.x, blo.x) - reach, std::max(alo.y, blo.y) - reach, std::max(alo.z, blo.z) - reach};
+    const V hi{std::min(ahi.x, bhi.x) + reach, std::min(ahi.y, bhi.y) + reach, std::min(ahi.z, bhi.z) + reach};
+    if (lo.x > hi.x || lo.y > hi.y || lo.z > hi.z) return "none";
+    const double extent = std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z, 1e-9});
+    const double cell = std::max(reach, extent / 256.0);
+    const int n[3] = {int((hi.x - lo.x) / cell) + 1, int((hi.y - lo.y) / cell) + 1, int((hi.z - lo.z) / cell) + 1};
+    struct Box { int i0, i1, j0, j1, k0, k1; };
+    auto boxOf = [&](const Mesh& m, uint32_t t, Box& b) {
+        const V a = m.v[m.tri[t * 3]], c = m.v[m.tri[t * 3 + 1]], d = m.v[m.tri[t * 3 + 2]];
+        const double x0 = std::min({a.x, c.x, d.x}) - reach, x1 = std::max({a.x, c.x, d.x}) + reach;
+        const double y0 = std::min({a.y, c.y, d.y}) - reach, y1 = std::max({a.y, c.y, d.y}) + reach;
+        const double z0 = std::min({a.z, c.z, d.z}) - reach, z1 = std::max({a.z, c.z, d.z}) + reach;
+        if (x1 < lo.x || x0 > hi.x || y1 < lo.y || y0 > hi.y || z1 < lo.z || z0 > hi.z) return false;
+        b = {std::max(0, int((x0 - lo.x) / cell)), std::min(n[0] - 1, int((x1 - lo.x) / cell)), std::max(0, int((y0 - lo.y) / cell)),
+             std::min(n[1] - 1, int((y1 - lo.y) / cell)), std::max(0, int((z0 - lo.z) / cell)), std::min(n[2] - 1, int((z1 - lo.z) / cell))};
+        return true;
+    };
+    std::unordered_map<uint64_t, std::vector<uint32_t>> grid;
+    const uint32_t nb = uint32_t(B.tri.size() / 3);
+    for (uint32_t t = 0; t < nb; ++t) {
+        Box b;
+        if (!boxOf(B, t, b)) continue;
+        for (int k = b.k0; k <= b.k1; ++k)
+            for (int j = b.j0; j <= b.j1; ++j)
+                for (int i = b.i0; i <= b.i1; ++i) grid[(uint64_t(k) * n[1] + j) * n[0] + i].push_back(t);
+    }
+    if (grid.empty()) return "none";
+    std::vector<uint32_t> seen(nb, ~0u);
+    std::vector<char> nearB(nb, 0);
+    V mlo{1e300, 1e300, 1e300}, mhi{-1e300, -1e300, -1e300};
+    auto grow = [&](const Mesh& m, uint32_t t) {
+        for (int c = 0; c < 3; ++c) {
+            const V p = m.v[m.tri[t * 3 + c]];
+            mlo = {std::min(mlo.x, p.x), std::min(mlo.y, p.y), std::min(mlo.z, p.z)}, mhi = {std::max(mhi.x, p.x), std::max(mhi.y, p.y), std::max(mhi.z, p.z)};
+        }
+    };
+    const double reach2 = reach * reach;
+    bool any = false;
+    const uint32_t na = uint32_t(A.tri.size() / 3);
+    for (uint32_t t = 0; t < na; ++t) {
+        Box b;
+        if (!boxOf(A, t, b)) continue;
+        const V ta[3] = {A.v[A.tri[t * 3]], A.v[A.tri[t * 3 + 1]], A.v[A.tri[t * 3 + 2]]};
+        bool touching = false;
+        for (int k = b.k0; k <= b.k1; ++k)
+            for (int j = b.j0; j <= b.j1; ++j)
+                for (int i = b.i0; i <= b.i1; ++i) {
+                    auto found = grid.find((uint64_t(k) * n[1] + j) * n[0] + i);
+                    if (found == grid.end()) continue;
+                    for (uint32_t u : found->second) {
+                        if (seen[u] == t) continue;
+                        seen[u] = t;
+                        if (nearB[u] && touching) continue;
+                        const V tb[3] = {B.v[B.tri[u * 3]], B.v[B.tri[u * 3 + 1]], B.v[B.tri[u * 3 + 2]]};
+                        if (triangles2(ta, tb) <= reach2) {
+                            touching = true;
+                            if (!nearB[u]) nearB[u] = 1, grow(B, u);
+                        }
+                    }
+                }
+        if (touching) any = true, grow(A, t);
+    }
+    if (!any) return "none";
+    char line[256];
+    std::snprintf(line, sizeof(line), "meet %.9g %.9g %.9g %.9g %.9g %.9g", mlo.x, mlo.y, mlo.z, mhi.x, mhi.y, mhi.z);
+    return line;
+}
+static int meetBatch(const char* list) {
+    std::ifstream in(list);
+    if (!in) return 1;
+    std::vector<std::vector<std::string>> jobs;
+    std::map<std::string, Mesh> meshes;
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        std::vector<std::string> fields;
+        size_t at = 0;
+        for (size_t tab; (tab = line.find('\t', at)) != std::string::npos; at = tab + 1) fields.push_back(line.substr(at, tab - at));
+        fields.push_back(line.substr(at));
+        if (fields.size() < 3) return 1;
+        meshes[fields[0]], meshes[fields[1]];
+        jobs.push_back(fields);
+    }
+    std::vector<std::string> paths;
+    for (auto& m : meshes) paths.push_back(m.first);
+#pragma omp parallel for schedule(dynamic)
+    for (int i = 0; i < int(paths.size()); ++i) meshes[paths[i]] = loadMesh(paths[i]);  // the keys exist: no rehash
+    std::vector<std::string> result(jobs.size());
+#pragma omp parallel for schedule(dynamic)
+    for (int i = 0; i < int(jobs.size()); ++i) {
+        const Mesh& a = meshes.at(jobs[i][0]);
+        const Mesh& b = meshes.at(jobs[i][1]);
+        result[i] = a.ok && b.ok ? meetOne(a, b, std::atof(jobs[i][2].c_str())) : "failed";
+    }
+    for (auto& r : result) std::printf("%s\n", r.c_str());
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc >= 3 && !std::strcmp(argv[1], "--meet")) return meetBatch(argv[2]);
     if (argc < 3 || std::strcmp(argv[1], "--batch") != 0) return bakeOne(argc, argv);
     std::ifstream in(argv[2]);
     if (!in) return 1;

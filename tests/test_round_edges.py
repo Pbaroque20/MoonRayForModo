@@ -171,22 +171,23 @@ class Meshes(unittest.TestCase):
         return {'materials': {'r': {'round_edge_width': 0.05, 'round_edge_angle': 40.0}},
                 'meshes': [box('a', 0.0), box('b', second_at)]}
 
-    def baked(self):
+    def baked(self, meets=True):
+        """render_booleans' baker stood in for: where the meshes meet (the whole overlap, or never), and the grids asked."""
+        from moonray_modo import render_booleans
         made = []
-        def bake(points, faces, region=None, cells=160):
-            made.append((region, cells))
-            return pathlib.Path('C:/Cache Folder/field%d.msdf' % len(made))
-        return made, bake
+        def meet_many(meshes, requests):
+            return [((-9, -9, -9), (9, 9, 9)) if meets else None for _ in requests]
+        def bake_many(meshes, requests):
+            made.extend((region, cells) for _, region, cells in requests)
+            return [pathlib.Path('C:/Cache Folder/field%d.msdf' % (n + 1)) for n in range(len(requests))]
+        held = render_booleans.meet_many, render_booleans.bake_many
+        render_booleans.meet_many, render_booleans.bake_many = meet_many, bake_many
+        self.addCleanup(lambda: setattr(render_booleans, 'meet_many', held[0]) or setattr(render_booleans, 'bake_many', held[1]))
+        return made
 
     def test_meshes_that_meet_are_blended(self):
-        from moonray_modo import render_booleans
-        made, bake = self.baked()
-        held = render_booleans.bake
-        render_booleans.bake = bake
-        try:
-            lines = round_edges.blends(self.scene(0.8), {'a': ['/modo/mesh/1'], 'b': ['/modo/mesh/2']})
-        finally:
-            render_booleans.bake = held
+        made = self.baked()
+        lines = round_edges.blends(self.scene(0.8), {'a': ['/modo/mesh/1'], 'b': ['/modo/mesh/2']})
         self.assertEqual(len(lines), 1)
         word, first, second, width, field_a, field_b = lines[0].split()
         self.assertEqual((word, first, second, float(width)), ('blend', '/modo/mesh/1', '/modo/mesh/2', 0.05))
@@ -199,26 +200,60 @@ class Meshes(unittest.TestCase):
         self.assertEqual(cells, 65)
 
     def test_meshes_apart_are_not(self):
-        from moonray_modo import render_booleans
-        made, bake = self.baked()
-        held = render_booleans.bake
-        render_booleans.bake = bake
-        try:
-            self.assertEqual(round_edges.blends(self.scene(3.0), {'a': ['m1'], 'b': ['m2']}), [])
-        finally:
-            render_booleans.bake = held
+        made = self.baked()
+        self.assertEqual(round_edges.blends(self.scene(3.0), {'a': ['m1'], 'b': ['m2']}), [])
         self.assertEqual(made, [])
+
+    def test_bounds_that_overlap_but_surfaces_that_never_meet_bake_nothing(self):
+        # A car's panels: their bounds overlap the body's, their surfaces mostly never come near it (the user's Hyundai,
+        # 2026-12-11: a hundred grids of hundreds of megabytes). Only where the surfaces come within reach is baked.
+        made = self.baked(meets=False)
+        self.assertEqual(round_edges.blends(self.scene(0.8), {'a': ['m1'], 'b': ['m2']}), [])
+        self.assertEqual(made, [])
+
+    def test_a_long_meeting_is_baked_coarser_within_the_cell_budget(self):
+        made = self.baked()
+        scene = self.scene(0.8)
+        for mesh in scene['meshes']:
+            mesh['matrix'] = [40, 0, 0, 0, 0, 40, 0, 0, 0, 0, 40, 0] + mesh['matrix'][12:]
+        round_edges.blends(scene, {'a': ['m1'], 'b': ['m2']})
+        (lo, hi), cells = made[0]
+        sides = [h - l for l, h in zip(lo, hi)]
+        h = max(sides) / cells
+        self.assertLessEqual((sides[0] / h + 1) * (sides[1] / h + 1) * (sides[2] / h + 1), 1.1 * round_edges.BLEND_VOXELS)
 
     def test_no_baker_leaves_the_edges(self):
         from moonray_modo import render_booleans
-        held = render_booleans.bake
+        held = render_booleans.meet_many, render_booleans.bake_many, render_booleans.bake
         def broken(*args, **kwargs):
             raise ValueError('This runtime has no sdf_bake.exe')
-        render_booleans.bake = broken
+        render_booleans.meet_many = render_booleans.bake_many = render_booleans.bake = broken
         try:
             self.assertEqual(round_edges.blends(self.scene(0.8), {'a': ['m1'], 'b': ['m2']}), [])
         finally:
-            render_booleans.bake = held
+            render_booleans.meet_many, render_booleans.bake_many, render_booleans.bake = held
+
+    def test_the_baker_finds_where_surfaces_meet(self):
+        # sdf_bake --meet itself: a box inside a bigger one (bounds overlapping, surfaces apart) never meets; two boxes
+        # crossing meet only about where they cross.
+        import tempfile
+        from moonray_modo import render_booleans
+        exe = pathlib.Path(__file__).resolve().parents[1] / 'build/native-avx/bin/sdf_bake.exe'
+        if not exe.is_file():
+            self.skipTest('sdf_bake.exe is not built')
+        folder = pathlib.Path(tempfile.mkdtemp())
+        held = render_booleans.baker, render_booleans.cache
+        render_booleans.baker, render_booleans.cache = (lambda: exe), (lambda: folder)
+        self.addCleanup(lambda: setattr(render_booleans, 'baker', held[0]) or setattr(render_booleans, 'cache', held[1]))
+        def box(scale, x):
+            return render_booleans.mesh_body([[x + scale * p[0], scale * p[1], scale * p[2]] for p in self.CUBE], self.FACES)
+        with render_booleans.Meshes() as meshes:
+            inside, crossing = render_booleans.meet_many(meshes, [(box(1.0, 0), box(0.4, 0), 0.1), (box(0.5, 0), box(0.5, 0.8), 0.1)])
+        self.assertIsNone(inside)
+        lo, hi = crossing
+        self.assertGreaterEqual(lo[0], -0.5 - 1e-6)  # not the whole of either box along x: about x = 0.3..0.5
+        self.assertLessEqual(hi[0], 1.3 + 1e-6)
+        self.assertEqual(sorted(p.name for p in folder.iterdir() if p.suffix == '.mmsh'), [])  # mesh files removed
 
     def test_a_concave_ngon_rounds_its_notch_inward(self):
         # An L-shaped prism: its caps are concave hexagons, their centroids outside the notch's edges. The notch's

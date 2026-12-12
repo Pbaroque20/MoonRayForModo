@@ -240,6 +240,10 @@ def emit(scene, names, lines):
 # along a side (a long meeting is baked coarser). A cell of 1/2.5 of the width: exact distances a little past the width,
 # so the fill fades out to nothing within the grid's exact band.
 BLEND_CELLS = 1024
+# At most this many cells in a meeting's grid (4 bytes each: 64 MB), the cells coarser past it.
+BLEND_VOXELS = 16 * 1024 * 1024
+# Two meshes meet where their surfaces come within this many widths of each other: the crease's fill reaches a width out.
+MEET_REACH = 2.0
 
 
 def width_of(mesh, materials):
@@ -280,9 +284,11 @@ def blends(scene, names):
         points, faces = render_booleans.world_mesh(mesh)
         if points:
             found.append((identity, width, points, faces, _bounds(points)))
-    # Every pair that may meet, then their fields baked at once (render_booleans.bake_many: one run of the baker, side by
-    # side on every thread, where each was a program of its own).
-    pairs = []
+    # Pairs whose bounds come within reach; then where their surfaces truly do (render_booleans.meet_many: in a car every
+    # panel's bounds overlap the body's, and a hundred grids of hundreds of megabytes were baked over whole overlaps for
+    # pairs that mostly never touch, the user's Hyundai 2026-12-11); then both fields over that meeting alone, at most
+    # BLEND_VOXELS cells each, all in one run of the baker.
+    candidates = []
     for i in range(len(found)):
         for j in range(i + 1, len(found)):
             a, b = found[i], found[j]
@@ -292,12 +298,59 @@ def blends(scene, names):
             hi = [min(a[4][1][c], b[4][1][c]) + pad for c in range(3)]
             if any(h <= l for l, h in zip(lo, hi)):
                 continue  # too far apart to meet
-            longest = max(h - l for l, h in zip(lo, hi))
-            cells = max(8, min(BLEND_CELLS, int(math.ceil(longest / (k / 2.5)))))
-            pairs.append((a, b, k, lo, hi, cells))
+            candidates.append((i, j, k, lo, hi))
     lines = []
-    if not pairs:
+    if not candidates:
         return lines
+    bodies = {}
+
+    def body(n):
+        if n not in bodies:
+            bodies[n] = render_booleans.mesh_body(found[n][2], found[n][3])
+        return bodies[n]
+    with render_booleans.Meshes() as meshes:
+        try:
+            meets = render_booleans.meet_many(meshes, [(body(i), body(j), MEET_REACH * k) for i, j, k, lo, hi in candidates])
+        except (OSError, ValueError, subprocess.SubprocessError):
+            meets = [(lo, hi) for i, j, k, lo, hi in candidates]  # a baker that cannot tell: the whole overlap, as before
+        pairs = []
+        for (i, j, k, lo, hi), meet in zip(candidates, meets):
+            if meet is None:
+                continue  # their surfaces never come within reach
+            pad = 3.0 * k
+            lo = [max(lo[c], meet[0][c] - pad) for c in range(3)]
+            hi = [min(hi[c], meet[1][c] + pad) for c in range(3)]
+            if any(h <= l for l, h in zip(lo, hi)):
+                continue
+            sides = [h - l for l, h in zip(lo, hi)]
+            longest = max(sides)
+            cell = max(k / 2.5, (sides[0] * sides[1] * sides[2] / BLEND_VOXELS) ** (1.0 / 3.0))
+            cells = max(8, min(BLEND_CELLS, int(math.ceil(longest / cell))))
+            pairs.append((found[i], found[j], k, lo, hi, cells, i, j))
+        if not pairs:
+            return lines
+        try:
+            fields = render_booleans.bake_many(meshes, [(body(m), (lo, hi), cells) for a, b, k, lo, hi, cells, i, j in pairs
+                                                        for m in (i, j)])
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # No baker, or it failed: each pair alone, so that one failure leaves the others (and that pair keeps its own
+            # edges' rounding).
+            fields = []
+            for a, b, k, lo, hi, cells, i, j in pairs:
+                for m in (a, b):
+                    try:
+                        fields.append(render_booleans.bake(m[2], m[3], (lo, hi), cells))
+                    except (OSError, ValueError, subprocess.SubprocessError):
+                        fields.append(None)
+    for n, (a, b, k, lo, hi, cells, i, j) in enumerate(pairs):
+        field_a, field_b = fields[2 * n], fields[2 * n + 1]
+        if field_a is None or field_b is None:
+            continue
+        field_a, field_b = field_a.as_posix().replace(' ', '%20'), field_b.as_posix().replace(' ', '%20')
+        for name_a in names[a[0]]:
+            for name_b in names[b[0]]:
+                lines.append('blend %s %s %.7g %s %s' % (name_a, name_b, k, field_a, field_b))
+    return lines
     try:
         fields = render_booleans.bake_many([(m[2], m[3], (lo, hi), cells) for a, b, k, lo, hi, cells in pairs for m in (a, b)])
     except (OSError, ValueError, subprocess.SubprocessError):
