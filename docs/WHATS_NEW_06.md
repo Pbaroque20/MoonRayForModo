@@ -4,6 +4,14 @@
 
 **License change:** from 0.6, MoonRay for Modo, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the **Apache License 2.0** (it was MIT), the license MoonRay itself uses. Releases up to 0.5.7.1 stay under MIT. See LICENSE and NOTICE.
 
+## Coming in 0.6.4
+
+- **Glories and coronas:** dwRainVolume's drops can be as small as cloud and fog droplets (Drop Radius down to 0.001 mm, with Rain Rate 0). Such droplets show a **glory**, coloured rings about the point opposite the sun, around your shadow on fog, and a **corona**, coloured rings about the sun seen through them, besides a white fogbow. Rendered in MoonRay and XPU2.
+
+  ![A glory (left): coloured rings about the point opposite the sun in a fog of 10 micrometre droplets; a corona (right): coloured rings about the sun seen through the same fog](images/rain-volume-glory-corona.png)
+
+- **Atmospherics:** dwRainVolume is now in its own group, MoonRay > Add MoonRay Item > Atmospherics.
+
 ## New in 0.6.3.1
 
 - **XPU2 renders about twice as fast by default:** OpenQMC sampling (Preferences) is on, and Generation Samples (Render Settings > XPU2 Sampling) starts at 8 instead of 16: with OpenQMC, 8 looks nearly the same as 16 in about half the time (pictured under 0.6.3 below). Scenes saved with their own Generation Samples keep them.

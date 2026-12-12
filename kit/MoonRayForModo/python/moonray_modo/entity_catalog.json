@@ -8328,7 +8328,7 @@
         "type": "Float"
       },
       "drop_radius": {
-        "comment": "With rain_rate 0: the drops' mean radius, in millimetres (0.025 to 1). Large drops give a bright bow of pure colours; small ones a wider, paler bow, and fog's drops a white fogbow.",
+        "comment": "With rain_rate 0: the drops' mean radius, in millimetres (0.001 to 1). Large drops give a bright bow of pure colours; small ones a wider, paler bow, and fog's drops a white fogbow. Cloud and fog droplets (0.002 to 0.025) also show a glory, coloured rings about the point opposite the sun (around the camera's shadow on the fog), and a corona, coloured rings about the sun seen through them.",
         "default": 0.5,
         "group": "Rain",
         "name": "drop_radius",

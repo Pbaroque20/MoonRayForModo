@@ -29,8 +29,41 @@ class Optics(unittest.TestCase):
         data = TABLE.read_bytes()
         self.assertEqual(data[:8], b'RAINBOW1')
         radii, angles = struct.unpack_from('<II', data, 8)
-        self.assertEqual((radii, len(data)), (16, 16 + 4 * angles + 4 * radii + 12 * radii + 12 * radii * angles))
+        # Rain's 16 sizes and, at the same spacing below them, 13 of cloud and fog droplets (glory and corona).
+        self.assertEqual((radii, len(data)), (29, 16 + 4 * angles + 4 * radii + 12 * radii + 12 * radii * angles))
         self.assertEqual(data, (ROOT / 'rainbow/rainbow_phase.bin').read_bytes())
+
+    def test_cloud_droplets_show_a_glory_and_a_corona(self):
+        # The user, 2026-12-11: "the glory and corona table". A 9 um droplet's glory: rings within ten degrees of the
+        # point opposite the sun, backscatter well above the light at 160 degrees; its corona's first dark ring near
+        # 0.61 wavelength / radius (2.1 degrees). Rain's sizes are those of the rain-only table.
+        data = TABLE.read_bytes()
+        radii, angles = struct.unpack_from('<II', data, 8)
+        at = 16
+        theta = struct.unpack_from('<%df' % angles, data, at); at += 4 * angles
+        radius = struct.unpack_from('<%df' % radii, data, at); at += 4 * radii + 12 * radii
+        k = min(range(radii), key=lambda i: abs(radius[i] - 0.00935))
+        green = struct.unpack_from('<%df' % angles, data, at + 4 * ((k * 3 + 1) * angles))
+        near = [(theta[a], green[a]) for a in range(angles) if theta[a] >= 170.0]
+        rings = [near[i][0] for i in range(1, len(near) - 1) if near[i][1] > near[i - 1][1] and near[i][1] > near[i + 1][1]]
+        self.assertGreaterEqual(len(rings), 3)
+        at160 = green[min(range(angles), key=lambda a: abs(theta[a] - 160.0))]
+        self.assertGreater(green[angles - 1], 3.0 * at160)
+        forward = [(theta[a], green[a]) for a in range(angles) if 0.5 < theta[a] <= 15.0]
+        dark = next(forward[i][0] for i in range(1, len(forward) - 1) if forward[i][1] < forward[i - 1][1] and forward[i][1] < forward[i + 1][1])
+        self.assertAlmostEqual(dark, math.degrees(0.61 * 0.55 / (radius[k] * 1000.0)), delta=0.3)
+        self.assertAlmostEqual(radius[13], 0.025, places=4)
+        self.assertAlmostEqual(radius[28], 1.0, places=4)
+
+    def test_the_rain_volume_is_under_atmospherics(self):
+        # The user, 2026-12-11: the rain and its glories and coronas "part of a new group called Atmospherics".
+        menu = (ROOT / 'kit/MoonRayForModo/entities.cfg').read_text(encoding='utf-8')
+        group = menu[menu.index('<hash type="Sheet" key="MoonRayEntityMenu_atmospherics:sheet">'):]
+        group = group[:group.index('</hash>')]
+        self.assertIn('<atom type="Label">Atmospherics</atom>', group)
+        self.assertIn('cmd moonray.entity.add RainVolume', group)
+        volumes = menu[menu.index('<hash type="Sheet" key="MoonRayEntityMenu_volume:sheet">'):]
+        self.assertNotIn('RainVolume', volumes[:volumes.index('</hash>')])
 
     @unittest.skipUnless(COMPILER.is_file(), 'Native compiler required')
     def test_the_bows_are_where_rain_puts_them_and_draws_are_unbiased(self):

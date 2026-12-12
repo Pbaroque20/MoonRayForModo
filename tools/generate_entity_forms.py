@@ -168,12 +168,21 @@ SIZES = ('width', 'height', 'depth')
 # The menu: a submenu per kind of object. layout.cfg places this sheet in the kit's MoonRay menu.
 menu = sheet('MoonRayEntityMenu:sheet', 'Add MoonRay Item')
 categories = {}
-ORDER = ('light', 'lightfilter', 'camera', 'geometry', 'volume', 'displayfilter')
-for name in sorted(catalog, key=lambda name: (ORDER.index(catalog[name]['category']), name)):
-    entry = catalog[name]
-    if entry['category'] not in categories:
-        categories[entry['category']] = nested(menu, 'MoonRayEntityMenu_%s:sheet' % entry['category'], entry['category_label'], menu=True)
-    control(categories[entry['category']], 'moonray.entity.add ' + name, entities.display(name))
+ORDER = ('light', 'lightfilter', 'camera', 'geometry', 'volume', 'atmospherics', 'displayfilter')
+# Items the menu groups apart from their kind, which is unchanged everywhere else (their forms, how they render): the
+# sky's own effects (the user, 2026-12-11: "a new group called Atmospherics"), the rain and its bows, glories and coronas.
+MENU_GROUPS = {'RainVolume': ('atmospherics', 'Atmospherics')}
+
+
+def menu_group(name):
+    return MENU_GROUPS.get(name, (catalog[name]['category'], catalog[name]['category_label']))
+
+
+for name in sorted(catalog, key=lambda name: (ORDER.index(menu_group(name)[0]), name)):
+    group, label = menu_group(name)
+    if group not in categories:
+        categories[group] = nested(menu, 'MoonRayEntityMenu_%s:sheet' % group, label, menu=True)
+    control(categories[group], 'moonray.entity.add ' + name, entities.display(name))
 
 # The forms, each shown only while an item of its type is selected and placed ahead of the
 # locator's own tabs, with a section per group of attributes; all but the first start closed.
