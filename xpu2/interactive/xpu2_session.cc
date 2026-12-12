@@ -5594,7 +5594,11 @@ int session(const Args& args, const fs::path& directory) {
                 const std::string why = e.what();
                 const bool memory = dynamic_cast<const std::bad_alloc*>(&e) || why.find("texture overflow") != std::string::npos ||
                                     why.find("Decoded texture budget") != std::string::npos || why.find("Aggregate host texture budget") != std::string::npos ||
-                                    why.find("residency budget") != std::string::npos || why == "CUDA error 2" ||  // CUDA_ERROR_OUT_OF_MEMORY
+                                    // A budget run out counts where the textures are its cause (gpu_lane.h Buffer): else it is
+                                    // said as it is, and the scene goes to MoonRay with it, its textures left as they are.
+                                    (why.find("residency budget") != std::string::npos &&
+                                     (why.find("textures the cause") != std::string::npos || why.find("Texture residency budget") != std::string::npos)) ||
+                                    why == "CUDA error 2" ||  // CUDA_ERROR_OUT_OF_MEMORY
                                     why == "OptiX error 7002";  // OPTIX_ERROR_HOST_OUT_OF_MEMORY
                 if (memory && !loaded && texture::nextOverflowSide()) {
                     std::printf("MoonRay XPU2: %s: textures %s\n", why.c_str(), texture::overflowWords().c_str());

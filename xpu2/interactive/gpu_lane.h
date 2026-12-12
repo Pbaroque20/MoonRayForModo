@@ -5,6 +5,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <cstring>
 #include <windows.h>
 #include <cuda.h>
 #include <optix.h>
@@ -35,7 +36,7 @@ struct Driver {
  double startupSeconds=0;
  HMODULE library=nullptr;CUcontext context=nullptr,previous=nullptr;
  // Allocation caps guard against runaway use; the asynchronous lane raises them for its tile cache.
- size_t deviceBytes=0,pinnedBytes=0,peakDevice=0,peakPinned=0,deviceCap=256ull<<20,pinnedCap=64ull<<20;unsigned synchronizations=0;uint64_t allocations=0,frees=0;std::thread::id owner=std::this_thread::get_id();
+ size_t deviceBytes=0,pinnedBytes=0,textureDevice=0,texturePinned=0,peakDevice=0,peakPinned=0,deviceCap=256ull<<20,pinnedCap=64ull<<20;unsigned synchronizations=0;uint64_t allocations=0,frees=0;std::thread::id owner=std::this_thread::get_id();
 #define API(n) decltype(&n) n##_p=nullptr;
  API(cuInit) API(cuDeviceGet) API(cuDeviceGetCount) API(cuDeviceGetName) API(cuCtxGetCurrent) API(cuCtxSetCurrent) API(cuCtxCreate_v2) API(cuCtxDestroy_v2) API(cuCtxSynchronize)
  API(cuMemAlloc_v2) API(cuMemFree_v2) API(cuMemAllocHost_v2) API(cuMemFreeHost) API(cuMemcpyHtoDAsync_v2) API(cuMemcpyDtoHAsync_v2)
@@ -128,18 +129,28 @@ inline int cardNode(int ordinal,int lane){
  const auto& on=multi::nodes();return node>=0&&std::find(on.begin(),on.end(),unsigned(node))!=on.end()?node:-1;}
 // What the lane is allocating, for the Terminal's memory lines (Buffer): named where a large allocation is made.
 inline thread_local const char* allocating=nullptr;
+// Whether what is being allocated is texture memory (its name says so): the textures' share of each memory, by which a
+// budget run out is put down to the textures (texture overflow mode) or said plainly as what it is (Buffer).
+inline bool textureMemory(const char* what){return what&&std::strstr(what,"texture")!=nullptr;}
 struct Allocating {const char* before;explicit Allocating(const char* what):before(allocating){allocating=what;}~Allocating(){allocating=before;}
  Allocating(const Allocating&)=delete;};
 struct Buffer {
- Driver& d;size_t bytes;bool pinned;CUdeviceptr pointer=0;
- Buffer(Driver& owner,size_t n,bool host=false):d(owner),bytes(n),pinned(host){d.thread();cpu::need(n>0,"Empty allocation");auto& used=host?d.pinnedBytes:d.deviceBytes;size_t cap=host?d.pinnedCap:d.deviceCap;if(used>cap||n>cap-used)cpu::need(false,std::string("GPU staging/residency budget: ")+(host?"pinned host":"device")+" memory, "+std::to_string(n>>20)+" MB asked with "+std::to_string(used>>20)+" MB of "+std::to_string(cap>>20)+" MB in use");if(host){void* p=nullptr;Driver::check(d.cuMemAllocHost_v2_p(&p,n));pointer=reinterpret_cast<CUdeviceptr>(p);}else Driver::check(d.cuMemAlloc_v2_p(&pointer,n));used+=n;
+ Driver& d;size_t bytes;bool pinned,texture=false;CUdeviceptr pointer=0;
+ Buffer(Driver& owner,size_t n,bool host=false):d(owner),bytes(n),pinned(host){d.thread();cpu::need(n>0,"Empty allocation");auto& used=host?d.pinnedBytes:d.deviceBytes;size_t cap=host?d.pinnedCap:d.deviceCap;
+  texture=textureMemory(allocating);auto& textures=host?d.texturePinned:d.textureDevice;
+  // A budget run out: the textures' doing where this is texture memory or they hold a quarter of it or more ("textures
+  // the cause": the session's texture overflow mode, textures made smaller); else what ran out and what asked for it, in
+  // words, for the scene to go to MoonRay with them (the user's Hyundai, 2026-12-11: rounded edges' data filled pinned
+  // RAM, and XPU2 shrank its textures four times over for nothing).
+  if(used>cap||n>cap-used){const bool theirs=texture||textures*4>=used;
+   cpu::need(false,std::string("GPU staging/residency budget: ")+(host?"pinned RAM":"graphics card memory")+" ran out, "+std::to_string(n>>20)+" MB asked for "+(allocating?allocating:"the scene")+" with "+std::to_string(used>>20)+" MB of "+std::to_string(cap>>20)+" MB in use, "+std::to_string(textures>>20)+" MB of it textures"+(theirs?" (textures the cause)":""));}if(host){void* p=nullptr;Driver::check(d.cuMemAllocHost_v2_p(&p,n));pointer=reinterpret_cast<CUdeviceptr>(p);}else Driver::check(d.cuMemAlloc_v2_p(&pointer,n));used+=n;if(texture)textures+=n;
   // Each allocation of 256 MB or more said in the MoonRay Terminal, what it is for and what the lane then holds
   // (XPU2_SESSION_LOG_ALLOCATIONS=N: from N MB; 0: none).
   static const size_t logAt=[]{const char* v=std::getenv("XPU2_SESSION_LOG_ALLOCATIONS");const int mb=v?std::atoi(v):256;return mb>0?size_t(mb)<<20:~size_t(0);}();
   if(n>=logAt){std::printf("MoonRay XPU2: %s %zu MB for %s (XPU2 holds %zu MB of the card, %zu MB of pinned RAM)\n",host?"pinned RAM":"card memory",n>>20,
                            allocating?allocating:"the scene",d.deviceBytes>>20,d.pinnedBytes>>20);std::fflush(stdout);}++d.allocations;d.peakPinned=std::max(d.peakPinned,d.pinnedBytes);d.peakDevice=std::max(d.peakDevice,d.deviceBytes);}
  void* host()const{return reinterpret_cast<void*>(pointer);}
- void release(){if(pointer){if(pinned)d.cuMemFreeHost_p(host());else d.cuMemFree_v2_p(pointer);(pinned?d.pinnedBytes:d.deviceBytes)-=bytes;pointer=0;++d.frees;}}
+ void release(){if(pointer){if(pinned)d.cuMemFreeHost_p(host());else d.cuMemFree_v2_p(pointer);(pinned?d.pinnedBytes:d.deviceBytes)-=bytes;if(texture)(pinned?d.texturePinned:d.textureDevice)-=bytes;pointer=0;++d.frees;}}
  ~Buffer(){release();}
  Buffer(const Buffer&)=delete;
 };
@@ -236,7 +247,7 @@ public:
    }
    bool sameMaterials=old&&old->colors.size()==scene->colors.size();if(sameMaterials)for(size_t i=0;i<scene->colors.size();++i){auto a=old->colors[i].albedo,b=scene->colors[i].albedo;auto ea=old->colors[i].emission,eb=scene->colors[i].emission;sameMaterials&=ea.x==eb.x&&ea.y==eb.y&&ea.z==eb.z;sameMaterials&=a.x==b.x&&a.y==b.y&&a.z==b.z;}
    if(sameMaterials){scene->material=old->material;scene->materialReused=true;}else scene->material=upload(scene->colors.data(),scene->colors.size()*sizeof(surface::Lambert),*scene);
-   if(cpu::gpuTextures(plan->domain)){
+   if(cpu::gpuTextures(plan->domain)){Allocating texturesWhat("the textures' pixels");  // texture memory (textureMemory)
     cpu::need(textureOptions.texelBudget>=128&&textureOptions.texelBudget<=64ull<<20,"Texture residency budget");scene->textureBudget=textureOptions.texelBudget;
     std::vector<std::shared_ptr<texture::File>> files;for(auto* bindings:{&plan->diffuseMaps,&plan->emissionMaps})for(auto& pair:*bindings)if(std::find(files.begin(),files.end(),pair.second.file)==files.end())files.push_back(pair.second.file);
     // Reserve every coarsest page before spending on finer pages. Level zero is

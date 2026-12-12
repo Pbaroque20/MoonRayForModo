@@ -48,6 +48,27 @@ class SmallInstances(unittest.TestCase):
         self.assertIn('if(!std::isfinite(det))det=0.0;', body)
 
 
+class WhatRanOut(unittest.TestCase):
+    def test_textures_shrink_only_when_they_are_the_cause(self):
+        # The user's Hyundai (2026-12-11): rounded edges' data filled XPU2's pinned RAM, and XPU2 shrank its textures four
+        # times over before leaving the scene to MoonRay XPU. A budget run out is the textures' doing only where texture
+        # memory is asked for or textures hold a quarter of it; else it is said as what ran out and what asked for it
+        # ("yes" to that, 2026-12-11).
+        lane = (XPU2 / 'gpu_lane.h').read_text(encoding='utf-8')
+        self.assertIn('const bool theirs=texture||textures*4>=used;', lane)
+        self.assertIn('" MB asked for "+(allocating?allocating:"the scene")', lane)
+        self.assertIn('(theirs?" (textures the cause)":"")', lane)
+        self.assertIn('used+=n;if(texture)textures+=n;', lane)
+        self.assertIn('if(texture)(pinned?d.texturePinned:d.textureDevice)-=bytes;', lane)
+        self.assertIn('Allocating texturesWhat("the textures\' pixels");', lane)
+        session = (XPU2 / 'xpu2_session.cc').read_text(encoding='utf-8')
+        self.assertIn('why.find("textures the cause") != std::string::npos', session)
+        gpu = (XPU2 / 'async_gpu.h').read_text(encoding='utf-8')
+        # Every texture allocation of the asynchronous lane named as one (textureMemory: its name says "texture").
+        for label in ("a texture's coarser levels", 'texture tiles on their way to the card', 'the fine-detail texture cache'):
+            self.assertIn('Allocating what("%s")' % label, gpu)
+
+
 class CoarseRenders(unittest.TestCase):
     def test_renders_never_start_coarse(self):
         # A final render starts with the full scene (the user, 2026-12-11: the coarse pass restarted the mosquito at 83%);
