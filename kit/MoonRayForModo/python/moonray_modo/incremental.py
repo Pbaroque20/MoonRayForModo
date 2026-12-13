@@ -360,7 +360,11 @@ def refresh_transforms(scene,snapshot,identities=None,loose=()):
         # Where the item stands, or the place it was read with where that is the same: Modo's render cache and the
         # item's world matrix differ in their last digits, and every mesh given a new matrix so had the renderer
         # prepare the whole scene again (a car's 335 objects for one part moved). shape: what of it the mesh takes.
-        if identity not in asked:asked[identity]=world_matrix(scene.item(identity))
+        # A mesh of no item of Modo's keeps the place it was read with.
+        if identity not in asked:
+            try:asked[identity]=world_matrix(scene.item(identity))
+            except LookupError:asked[identity]=None
+        if asked[identity] is None:return held
         now=shape(asked[identity]) if shape else asked[identity]
         if held and len(held)==16 and all(abs(a-b)<=1e-6*max(1.0,abs(b)) for a,b in zip(held,now)):return held
         return now
@@ -375,6 +379,10 @@ def refresh_transforms(scene,snapshot,identities=None,loose=()):
                 held[key]=list(held[key]);held[key][index]=list(placed)
     for mesh in snapshot['meshes']:
         if mesh.get('volumetric'):continue
+        # A Render Boolean's cut face is no item of Modo's: placed anew with its mesh (render_booleans.again, panel). Asked
+        # for its item, the preview stopped on a drag's release ("Render unavailable"; the user, 2026-12-13): a scene with
+        # channel modifiers has every mesh placed again.
+        if mesh.get('boolean_face'):continue
         if 'instances' in mesh:
             # An evaluated instance is named by its item and its place among that item's copies ("item|0").
             before=mesh['instances']
@@ -596,6 +604,12 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
         meshes=snapshot.get('meshes') or []
         if any(mesh.get('volumetric') and (mesh.get('source_item') or mesh['identity'].split('|')[0]) in targets for mesh in meshes):return _refused('a volume')
         if targets&set(snapshot.get('particle_items') or ()):return _refused('particles')
+        # A Render Boolean, or what it cuts, moved: its cut faces are worked out anew (render_booleans.again), which a
+        # move alone does not do.
+        cutting=set()
+        for cutter in snapshot.get('render_booleans') or ():
+            cutting.update([str(cutter.get('identity')),str(cutter.get('surface'))]+[str(cut).split('|')[0] for cut in cutter.get('cuts') or ()])
+        if targets&cutting:return _refused('a Render Boolean or what it cuts')
         result=dict(snapshot)
         # A MoonRay camera item chosen to render through (camera_choice) is not the scene's camera, which stays Modo's
         # render camera: the viewport navigated through it moves its own record (entities.render_camera), which every

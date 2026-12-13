@@ -117,6 +117,21 @@ class Refresh(unittest.TestCase):
         self.assertIs(snapshot['meshes'][0]['matrix'], read)
         self.assertEqual(snapshot['meshes'][1]['matrix'], THERE)
 
+    def test_a_cut_face_and_a_mesh_of_no_item_keep_their_places(self):
+        # The user, 2026-12-13: a Render Boolean dragged with MoonLightIPR's RT on, "render unavailable" on the release.
+        # A scene with channel modifiers has every mesh placed again, and a cut face's item (it has none) was asked for.
+        snapshot = {'meshes': [{'identity': 'door|paint|0', 'source_item': 'door', 'matrix': HERE},
+                               {'identity': 'modo_boolean:bool:door|paint|0', 'boolean_face': True, 'matrix': HERE},
+                               {'identity': 'ghost|paint|0', 'matrix': HERE}]}
+        found = scene([item('door', 'mesh')], kinds={'chanModify': ['cm']})
+        with host({'door': THERE}):
+            incremental.refresh_transforms(found, snapshot, None)
+        self.assertEqual([m['matrix'] for m in snapshot['meshes']], [THERE, HERE, HERE])
+
+    def test_a_move_alone_leaves_render_booleans_to_a_reading(self):
+        source = (Path(__file__).resolve().parents[1] / 'kit/MoonRayForModo/python/moonray_modo/incremental.py').read_text(encoding='utf-8')
+        self.assertIn("if targets&cutting:return _refused('a Render Boolean or what it cuts')", source)
+
 
 if __name__ == '__main__':
     unittest.main()

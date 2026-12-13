@@ -298,6 +298,16 @@ def capture(scene, result, warnings):
     place(result, warnings)
 
 
+def again(result, warnings):
+    """The cut faces placed anew where the meshes now stand: a move followed (incremental.refresh_transforms) gives the
+    meshes their new places after the reading placed the cut faces where they had been. The cutters as read; what is
+    kept for the meshes is taken again (_kept)."""
+    if not result.get('render_booleans'):
+        return
+    result['meshes'] = [m for m in result.get('meshes', []) if not str(m.get('identity', '')).startswith(PREFIX)]
+    place(result, warnings)
+
+
 def clipped(mesh, materials):
     """Whether Render Booleans cut a mesh: its materials' Enable Surface Clipping (Modo's Clipping section, on by
     default; the topmost of a tag's stacked materials decides, as for rounded edges). True where any material it wears

@@ -1913,6 +1913,10 @@ class Panel(Tools, QtWidgets.QWidget):
             from .incremental import refresh_transforms
             loose=(self._geometry_cache or {}).get('_loose_items') or ()
             refresh_transforms(modo.Scene(),scene,transform_items if reuse=='transforms' else None,loose=loose)
+            # Render Booleans' cut faces where the meshes now stand (render_booleans.again).
+            if scene.get('render_booleans'):
+                from . import render_booleans
+                render_booleans.again(scene,scene.setdefault('warnings',[]))
         import copy,time
         full_capture=scene.pop('_full_capture',not reuse)
         if not reuse or reuse in ('materials','transforms') or isinstance(reuse,dict):

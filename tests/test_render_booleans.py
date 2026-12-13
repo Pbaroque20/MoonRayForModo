@@ -127,6 +127,10 @@ class Placing(unittest.TestCase):
         self.assertIsNone(render_booleans.description(scene, {'cube': ['/modo/mesh/0']}))
 
 
+def I_AT(x, y, z):
+    return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]
+
+
 def box_mesh(identity, lo, hi):
     v = [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
     return dict(cube_mesh(identity), vertices=v, matrix=[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
@@ -262,6 +266,20 @@ class ExactCap(unittest.TestCase):
             moved = dict(corner, matrix=corner['matrix'][:12] + [0.9, 1, 1, 1])
             self.face([dict(kept, vertices=list(kept['vertices']))], moved)
         self.assertEqual(calls, ['cube', 'cube'])
+
+    def test_cut_faces_follow_a_mesh_moved_after_the_reading(self):
+        # A move followed (incremental.refresh_transforms) places the meshes after the reading placed their cut faces:
+        # again() places these anew where the meshes now stand.
+        mesh = cube_mesh()
+        scene, faces = self.face([mesh], dict(cutter((1, 1, 1), shape=1), radius=1.0))
+        self.assertEqual(max(p[0] for p in faces[0]['vertices']), 1.0)
+        scene['meshes'][0] = dict(scene['meshes'][0], matrix=I_AT(0.5, 0, 0))
+        scene['render_booleans'][0].update(cuts=[], faces=[])
+        render_booleans.again(scene, [])
+        moved = [m for m in scene['meshes'] if m.get('boolean_face')]
+        self.assertEqual(len(moved), 1)
+        self.assertEqual(max(p[0] for p in moved[0]['vertices']), 1.5)
+        self.assertEqual(len([m for m in scene['meshes'] if not m.get('boolean_face')]), 1)
 
     def test_without_the_cap_the_whole_surface_is_kept_by_the_field(self):
         with mock.patch.object(render_booleans, 'baker', no_baker):
