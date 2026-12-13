@@ -73,6 +73,29 @@ class Wiring(unittest.TestCase):
         self.assertIn('cmd moonray.material.selectedToMoonShine', read('kit/MoonRayForModo/layout.cfg'))
         self.assertIn("'cmd moonray.material.selectedToMoonShine'", read('tools/moonray_menu.py'))
 
+    def test_the_shader_trees_right_click_menus(self):
+        # Modo's own (resrc/inmapdefault.cfg): a shader item's right-click menu is 15219662521:sheet, a group's
+        # 78840778grp:sheet. Each gets the entry, shown where it can run (a material or a group selected).
+        import xml.etree.ElementTree as tree
+        layout = read('kit/MoonRayForModo/layout.cfg')
+        root = tree.fromstring(layout.encode('utf-8'))
+        for key, parent in (('MoonRayShaderTreeContext:sheet', '15219662521:sheet#tail'),
+                            ('MoonRayShaderTreeGroupContext:sheet', '78840778grp:sheet#tail')):
+            sheet = root.find(".//hash[@key='%s']" % key)
+            self.assertIsNotNone(sheet, key)
+            self.assertEqual(sheet.find('hash[@type="InCategory"]').get('key'), parent)
+            entry = sheet.find("list[@val='cmd moonray.material.selectedToMoonShine']")
+            self.assertEqual(entry.find("atom[@type='Label']").text, 'Convert to MoonShine Network')
+            self.assertEqual(entry.find("atom[@type='ShowWhenDisabled']").text, '0')
+        # An installed layout that has the kit's other right-click entries gets these too, once.
+        sys.path.insert(0, str(ROOT / 'tools'))
+        import moonray_menu
+        start = layout.index('    <!-- Right-clicking a material or a group in the Shader Tree')
+        without = layout[:start] + layout[layout.index('    <hash type="Sheet" key="MoonRayForModoMenu:sheet">'):]
+        self.assertEqual(moonray_menu.shader_tree_entries(without), layout)
+        self.assertEqual(moonray_menu.shader_tree_entries(layout), layout)
+        self.assertIn('moonray_menu.shader_tree_entries(', read('tools/install_moonlightipr.py'))
+
 
 if __name__ == '__main__':
     unittest.main()

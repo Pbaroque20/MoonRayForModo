@@ -173,6 +173,22 @@ def context_menus(text):
     return text[:head] + eol + block + text[head:]
 
 
+def shader_tree_entries(text):
+    """Convert to MoonShine Network in the Shader Tree's right-click menus of a material and of a group (their sheets as
+    the checkout's layout.cfg has them), before the MoonRay menu's sheet; unchanged if they are there."""
+    if 'MoonRayShaderTreeContext:sheet' in text:
+        return text
+    menu = '    <hash type="Sheet" key="MoonRayForModoMenu:sheet">'
+    if text.replace('\r\n', '\n').count(menu) != 1:
+        return text
+    source = (Path(__file__).resolve().parents[1] / 'kit/MoonRayForModo/layout.cfg').read_bytes().decode('utf-8').replace('\r\n', '\n')
+    begin = source.index('    <!-- Right-clicking a material or a group in the Shader Tree')
+    block = source[begin:source.index(menu)]
+    eol = '\r\n' if '\r\n' in text else '\n'
+    at = text.index(menu.replace('\n', eol))
+    return text[:at] + block.replace('\n', eol) + text[at:]
+
+
 def camera_revert_entry(text):
     """Change to Modo Camera in the Item List's right-click menu of a camera, after Convert to MoonRay Camera, each
     shown only where it applies; unchanged if it is there."""
