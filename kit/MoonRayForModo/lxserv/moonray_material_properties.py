@@ -364,6 +364,20 @@ class MoveShaderTreeTextures(lxu.command.BasicCommand):
         MoveShaderTreeTextures.LAST_REPORT[:]=lines
         for line in lines:lx.out('MoonRay: '+line)
         shader_tree_scene.LAST_REPORT[:]=lines
+        reselect()
+
+
+def reselect():
+    """What is selected selected again, so that Modo draws the forms showing it anew: a material's Properties kept what
+    they showed before its conversion until it was left and selected again (the user, 2026-12-13). Within the command,
+    so in its one undo step."""
+    import modo
+    held=[item.id for item in modo.Scene().selected]
+    if not held:return
+    try:
+        lx.eval('select.drop item')
+        for identity in held:lx.eval('select.item {%s} add'%identity)
+    except RuntimeError:pass
 
 lx.bless(MoveShaderTreeTextures,'moonray.material.moveShaderTreeTextures')
 

@@ -231,9 +231,41 @@ class Row:
 
 def apart_mask(mask, material):
     """Whether no polygon is both in a group's scope and in a material's: told by the material tags each scope's
-    polygons carry (scope_tags)."""
+    polygons carry (scope_tags); where both scopes go by material tags alone, by the tags themselves (_material_scope),
+    no mesh walked."""
+    a, b = _material_scope(mask, True), _material_scope(material, False)
+    if a is not None and b is not None:
+        if a is _NONE or b is _NONE:
+            return True
+        # A tag each: apart where they differ (a polygon carries one). A scope of every tag ('') meets the other's.
+        return bool(a) and bool(b) and a != b
     a, b = scope_tags(mask, True), scope_tags(material, False)
     return a is not None and b is not None and not (a & b)
+
+
+# A scope no polygon is in (its groups ask for two material tags; _material_scope).
+_NONE = object()
+
+
+def _material_scope(item, inclusive):
+    """The material tag the polygons an item's groups reach (and the item itself where it is a group, inclusive) all
+    carry: '' where no group asks for one (every polygon), _NONE where they ask for two (none), None where a group goes
+    by something else (a part, a selection set, items) - then the meshes are walked (scope_tags). Converting one material
+    group walked every polygon of every mesh to tell this (the user, 2026-12-13: "it reads all the scene")."""
+    chain = ([item] if inclusive and item.type == 'mask' else []) + [p for p in ancestors(item, modo.Scene().renderItem) if p.type == 'mask']
+    values = set()
+    for mask in chain:
+        if mask_items(mask):
+            return None
+        kind, value = tag_kind(channel(mask, 'ptyp', '')), channel(mask, 'ptag', '')
+        if not value:
+            continue
+        if kind != 'material':
+            return None
+        values.add(value)
+    if len(values) > 1:
+        return _NONE
+    return next(iter(values)) if values else ''
 
 
 # Each mesh's polygons' tags, for one run.
@@ -741,22 +773,41 @@ def run(progress=None, only=None):
                 overrides[item.id] = meta
         jobs = []
         materials = [item for item in tree if item.type == 'advancedMaterial' and on(item)]
-        reading = progress.stage('Materials:', .05, .8)
-        for index, material in enumerate(materials):
-            reading.step('%d of %d, %s' % (index + 1, len(materials), material.name), index, len(materials))
+
+        def taken(material):
             top = material
             while top.parent is not None and top.parent.id != render.id:
                 top = top.parent
-            if top.id in above or layers.texture_groups(material, channel) is None:
+            return top.id not in above and layers.texture_groups(material, channel) is not None
+        # The materials converted; with a selection, those alone (only), then the others the layers above them reach
+        # (below). Every material's whole row was read for a selection too, and every mesh walked for its groups: the
+        # user, 2026-12-13, "it reads all the scene and then does the conversion on that material group".
+        chosen = materials if only is None else [material for material in materials if material.id in only]
+        reading = progress.stage('Materials:', .05, .7 if only is not None else .8)
+        for index, material in enumerate(chosen):
+            reading.step('%d of %d, %s' % (index + 1, len(chosen), material.name), index, len(chosen))
+            if not taken(material):
                 continue
             # The layers above its groups that reach it: switched off only where every material they reach holds them.
             for item in (lambda held: held.foreign + held.shared)(Row(material, render)):
                 REACHED.setdefault(item.id, set()).add(material.id)
-            if only is not None and material.id not in only:
-                continue  # reached by the layers above it all the same: they stay on for it
             job = read_job(scene, material, render, sources, report)
             if job is not None:
                 jobs.append(job)
+        if only is not None and REACHED:
+            # The materials left out that those layers reach as well, which keeps them on: a layer reaches no further
+            # than the group it is in (or the whole tree, at the top), so only the materials under those groups.
+            within = {by_id[identity].parent.id for identity in REACHED if identity in by_id and by_id[identity].parent is not None}
+            others = [material for material in materials if material.id not in only
+                      and ({material.parent.id if material.parent is not None else None, render.id} | {a.id for a in ancestors(material, render)}) & within]
+            checking = progress.stage('Materials sharing their layers:', .7, .8)
+            for index, material in enumerate(others):
+                checking.step('%d of %d, %s' % (index + 1, len(others), material.name), index, len(others))
+                if not taken(material):
+                    continue
+                for item in (lambda held: held.foreign + held.shared)(Row(material, render)):
+                    if item.id in REACHED:
+                        REACHED[item.id].add(material.id)
     progress.hold()
     # The environments' layers into their own graphs (shader_tree_environment), their clips unloaded with the rest.
     from . import shader_tree_environment

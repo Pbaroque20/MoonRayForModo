@@ -55,13 +55,63 @@ class Selection(unittest.TestCase):
         self.assertEqual(self.chosen(), [])
 
 
+class Group:
+    """A Shader Tree group (mask) or material for _material_scope: its polygon tag type and tag, its parent."""
+    def __init__(self, id, type, ptyp='', ptag='', parent=None):
+        self.id, self.type, self.parent, self.channels = id, type, parent, {'ptyp': ptyp, 'ptag': ptag}
+
+
+class Apart(unittest.TestCase):
+    """The user, 2026-12-13: converting one group "reads all the scene": every mesh's polygons were walked to tell
+    whether each group above a material shares its polygons. Groups that go by material tags alone are told by the tags."""
+    def setUp(self):
+        render = Group('render', 'polyRender')
+        self.render = render
+        self.red = Group('red', 'mask', 'Material', 'Red', render)
+        self.blue = Group('blue', 'mask', 'Material', 'Blue', render)
+        self.every = Group('every', 'mask', '', '', render)
+        self.inner = Group('inner', 'mask', 'Material', 'Red', self.blue)
+        self.part = Group('part', 'mask', 'Part', 'Top', render)
+        self.paint = Group('paint', 'advancedMaterial', parent=self.red)
+        self.patches = [mock.patch.object(shader_tree_scene, 'channel', lambda item, name, default=None: item.channels.get(name, default)),
+                        mock.patch.object(shader_tree_scene, 'mask_items', lambda mask: []),
+                        mock.patch.object(shader_tree_scene, 'modo', types.SimpleNamespace(Scene=lambda: types.SimpleNamespace(renderItem=render)))]
+        for patch in self.patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_by_material_tags_no_mesh_is_walked(self):
+        with mock.patch.object(shader_tree_scene, 'scope_tags', side_effect=AssertionError('meshes walked')):
+            self.assertTrue(shader_tree_scene.apart_mask(self.blue, self.paint))     # Blue against Red
+            self.assertFalse(shader_tree_scene.apart_mask(self.red, self.paint))     # the same tag
+            self.assertFalse(shader_tree_scene.apart_mask(self.every, self.paint))   # every polygon
+            self.assertTrue(shader_tree_scene.apart_mask(self.inner, self.paint))    # Red inside Blue: no polygon
+
+    def test_a_part_or_selection_set_still_walks_the_meshes(self):
+        with mock.patch.object(shader_tree_scene, 'scope_tags', side_effect=[frozenset({'Red'}), frozenset({'Red'})]) as walked:
+            self.assertFalse(shader_tree_scene.apart_mask(self.part, self.paint))
+        self.assertEqual(walked.call_count, 2)
+
+
 class Wiring(unittest.TestCase):
+    def test_a_selection_reads_its_own_materials_and_those_sharing_their_layers(self):
+        text = read('kit/MoonRayForModo/python/moonray_modo/shader_tree_scene.py')
+        self.assertIn('chosen = materials if only is None else [material for material in materials if material.id in only]', text)
+        self.assertIn("checking = progress.stage('Materials sharing their layers:'", text)
+        self.assertNotIn('if only is not None and material.id not in only:', text)
+
+    def test_the_conversion_selects_again_for_the_forms(self):
+        text = read('kit/MoonRayForModo/lxserv/moonray_material_properties.py')
+        execute = text[text.index('class MoveShaderTreeTextures'):text.index('def reselect():')]
+        self.assertIn('        reselect()\n', execute)
+        self.assertIn("lx.eval('select.drop item')", text[text.index('def reselect():'):])
+
     def test_the_run_converts_only_those_and_leaves_the_environments(self):
         text = read('kit/MoonRayForModo/python/moonray_modo/shader_tree_scene.py')
         self.assertIn('def run(progress=None, only=None):', text)
         # The layers above the groups are reached by every material all the same: they stay on for those left out.
-        at = text.index('REACHED.setdefault(item.id, set()).add(material.id)')
-        self.assertLess(at, text.index('if only is not None and material.id not in only:'))
+        # The layers above the groups: worked out for the materials left out that they reach as well (they stay on).
+        self.assertIn('REACHED[item.id].add(material.id)', text)
         self.assertIn('shader_tree_environment.run(scene, report) if only is None else None', text)
 
     def test_the_commands_and_the_menu(self):
