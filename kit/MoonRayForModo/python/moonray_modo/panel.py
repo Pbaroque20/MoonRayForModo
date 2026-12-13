@@ -3005,6 +3005,35 @@ class Panel(Tools, QtWidgets.QWidget):
         self._camera_seen=None
         self._camera_moved()
 
+    def _touches_booleans(self,items):
+        """Whether an edit told of these items changes what a Render Boolean cuts, as the scene was last read: a Render
+        Boolean item, its surface (Use Surface), a mesh it cuts, or a transform of one of them or of an item they hang
+        from. A drag of such is rendered once the mouse is let go, in every engine, Follow drags or not (the user,
+        2026-12-13: "we need to disable RT updates for render booleans, even if realtime drag is on for moonlightIPR and
+        for XPU2 Rhea"): each step worked the cuts out anew, and MoonRay and XPU2 loaded the scene again for it."""
+        cutters=(self._geometry_cache or {}).get('render_booleans') or []
+        if not cutters or not items:return False
+        involved=set()
+        for cutter in cutters:
+            involved.add(str(cutter.get('identity')))
+            if cutter.get('surface'):involved.add(str(cutter['surface']))
+            involved.update(str(identity).split('|')[0] for identity in cutter.get('cuts') or [])
+        import modo
+        scene=modo.Scene()
+        for identity in items:
+            try:item=scene.item(identity)
+            except Exception:continue
+            owners=[item]
+            if item.type in ('translation','rotation','scale'):
+                try:owners=list(item.itemGraph('xfrmCore').forward()) or owners
+                except Exception:pass
+            for owner in owners:
+                if owner.id in involved or owner.type=='renderBool':return True
+                try:
+                    if any(child.id in involved or child.type=='renderBool' for child in owner.children(recursive=True)):return True
+                except Exception:pass
+        return False
+
     def _live_tick(self):
         if self.disposed or not self._following:return
         from .interaction import dragging
@@ -3099,6 +3128,11 @@ class Panel(Tools, QtWidgets.QWidget):
             if not (full or items or changed or settling or released):
                 self._drag_count('nothing told');return
             self._drag_told(items)
+            if held and self._touches_booleans(items):
+                # A Render Boolean, or what it cuts, dragged: rendered once the mouse is let go (_touches_booleans).
+                self._drag_count('waited: a Render Boolean')
+                self.changes.full=self.changes.full or full;self.changes.items.update(items)
+                self.release_timer.start();return
             reuse=not full and not changed and bool(items or settling or released) and self._geometry_cache is not None
             if reuse:
                 from .incremental import classify

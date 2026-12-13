@@ -21,5 +21,5 @@ Rendered in MoonRay and XPU2.
   ![The same section cut before (left: ribs and steps rounded off) and now (right: sharp)](images/render-booleans-exact-cut.png)
 
 - **Rounded Edge Width in your units:** the width shows in millimetres, centimetres, metres, inches, microns or feet, chosen per object with Width Unit. Type a number in Modo's Default Unit, or a number with its own unit (5 mm, 0.2 in): Width Unit turns to the unit you typed in.
-- **Faster updates with Render Booleans and rounded edges:** hiding, showing or editing parts no longer works out every cut and every rounded edge again; only what changed is.
+- **Faster updates with Render Booleans and rounded edges:** hiding, showing or editing parts no longer works out every cut and every rounded edge again; only what changed is. Dragging a Render Boolean, or a part it cuts, updates the preview when you let go, in every engine, Follow drags or not.
 - **Convert the selection to MoonShine:** MoonRay > Shader Tree -> MoonShine (Selected) converts only the materials selected, or every material in a selected material group; the rest of the Shader Tree stays as it is.
