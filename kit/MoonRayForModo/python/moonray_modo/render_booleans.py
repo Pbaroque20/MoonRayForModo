@@ -271,7 +271,9 @@ def capture(scene, result, warnings):
                   'shape': SHAPES.get(str(channel(item, 'geoType', 'sphere')), 0), 'radius': float(channel(item, 'radius', 0.5)),
                   'height': float(channel(item, 'height', 1.0)), 'local_shader': bool(channel(item, 'localShader', False)),
                   # Hollow (the item's MoonRay setting): what it cuts is left an empty shell, with no cut face.
-                  'hollow': bool(properties.read(item).get('boolean_hollow'))}
+                  'hollow': bool(properties.read(item).get('boolean_hollow')),
+                  # Reverse Mesh Priority: where meshes it cuts overlap, the larger cut face wins (overlapping).
+                  'larger_wins': bool(properties.read(item).get('boolean_larger_wins'))}
         if str(channel(item, 'geoType', 'sphere')) == 'cumulus':
             warnings.append('The Render Boolean %s is a Cumulus: MoonRay cuts with a sphere of its radius.' % item.name)
         if bool(channel(item, 'useSrf', False)):
@@ -427,8 +429,9 @@ def overlapping(result, cutter, by_id):
     """Where two meshes a cutter cuts overlap (parts modelled through each other: a cable through its seal), their exact
     cut faces lay one over the other, and the renderers drew either, sample by sample (the user, 2026-12-13: "there
     shouldn't be a sampling race between the meshes"). The overlap goes to one: the mesh whose cut face is the smaller
-    (an inserted part - a cable, a pin, a screw - shows whole, what it passes through is cut around it; his choice), ties
-    by identity; the others' cut faces are made again without it (sdf_bake.exe cap with the winners)."""
+    (an inserted part - a cable, a pin, a screw - shows whole, what it passes through is cut around it; his choice), or
+    with the cutter's Reverse Mesh Priority (larger_wins) the larger, ties by identity; the others' cut faces are made
+    again without it (sdf_bake.exe cap with the winners)."""
     faces = {m.get('identity'): m for m in result.get('meshes') or [] if m.get('boolean_exact') and m.get('boolean_cutter') == cutter['identity']}
     if len(faces) < 2:
         return
@@ -439,7 +442,7 @@ def overlapping(result, cutter, by_id):
         if held is None or mesh is None:
             continue
         area = _kept(('cap area', face), (held['vertices'], held['faces']), None, lambda: _area(held['vertices'], held['faces']))
-        ranked.append(((area, str(face)), held, mesh, bounds(held['vertices'])))
+        ranked.append(((-area if cutter.get('larger_wins') else area, str(face)), held, mesh, bounds(held['vertices'])))
     ranked.sort(key=lambda entry: entry[0])
     gone = set()
     for at, (_, held, mesh, own) in enumerate(ranked):

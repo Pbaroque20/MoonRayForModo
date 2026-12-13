@@ -441,8 +441,9 @@ lx.bless(object_choice('curve_basis', curve_bases), 'moonray.object.curve_basis'
 lx.bless(object_text('crypto_name'), 'moonray.object.crypto_name')
 
 
-class BooleanHollow(Followed, lxu.command.BasicCommand):
-    """A Render Boolean's Hollow (render_booleans.py): what it cuts is left an empty shell, with no cut face."""
+class BooleanSwitch(Followed, lxu.command.BasicCommand):
+    """A Render Boolean's switch of its own (render_booleans.py), kept in its MoonRay settings under KEY."""
+    KEY = None
     # Its checkbox follows the selection and edits, through the notifiers Modo asks Python commands for (Followed).
     WATCHED = (('select.event', 'item +v'), ('scene.edit', ''))
 
@@ -463,16 +464,29 @@ class BooleanHollow(Followed, lxu.command.BasicCommand):
     def basic_Execute(self, msg, flags):
         from moonray_modo import properties
         for item in self.selected():
-            properties.write(item, dict(properties.read(item), boolean_hollow=bool(self.dyna_Int(0))))
+            properties.write(item, dict(properties.read(item), **{self.KEY: bool(self.dyna_Int(0))}))
 
     def cmd_Query(self, index, query):
         from moonray_modo import properties
         values = lx.object.ValueArray(query)
         for item in self.selected():
-            values.AddInt(int(bool(properties.read(item).get('boolean_hollow'))))
+            values.AddInt(int(bool(properties.read(item).get(self.KEY))))
+
+
+class BooleanHollow(BooleanSwitch):
+    """A Render Boolean's Hollow (render_booleans.py): what it cuts is left an empty shell, with no cut face."""
+    KEY = 'boolean_hollow'
+
+
+class BooleanLargerWins(BooleanSwitch):
+    """A Render Boolean's Reverse Mesh Priority (render_booleans.overlapping): where meshes it cuts overlap, the larger
+    cut face fills the overlap, not the smaller (the user, 2026-12-13: "we should have a checkbox in render booleans to
+    reverse mesh priority")."""
+    KEY = 'boolean_larger_wins'
 
 
 lx.bless(BooleanHollow, 'moonray.boolean.hollow')
+lx.bless(BooleanLargerWins, 'moonray.boolean.larger_wins')
 lx.bless(PreviewPage, 'moonray.page')
 lx.bless(SaveSceneSettings, 'moonray.sceneSettings')
 lx.bless(SaveObjectSettings, 'moonray.objectSettings')

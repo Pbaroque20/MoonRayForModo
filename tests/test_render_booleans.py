@@ -287,6 +287,23 @@ class ExactCap(unittest.TestCase):
             render_booleans.place(scene, [])
         self.assertEqual(calls, [])
 
+    def test_reverse_mesh_priority_gives_the_overlap_to_the_larger(self):
+        # The user, 2026-12-13: "we should have a checkbox in render booleans to reverse mesh priority".
+        box = box_mesh('box', (-1, -1, -1), (1, 1, 1))
+        rod = box_mesh('rod', (-0.2, -0.2, -1.5), (0.2, 0.2, 1.5))
+        _, faces = self.face([box, rod], dict(cutter((2, 0, 0), shape=1), radius=2.0, larger_wins=True))
+        by = {f['boolean_owner']: f for f in faces}
+        self.assertAlmostEqual(area_and_normals(by['box'])[0], 4.0, places=6)
+        self.assertAlmostEqual(area_and_normals(by['rod'])[0], 0.4 * 3.0 - 0.4 * 2.0, places=6)
+        commands = self.read_kit('lxserv/moonray_commands.py')
+        self.assertIn("lx.bless(BooleanLargerWins, 'moonray.boolean.larger_wins')", commands)
+        self.assertIn("KEY = 'boolean_larger_wins'", commands)
+        self.assertIn('cmd moonray.boolean.larger_wins ?', self.read_kit('render_booleans.cfg'))
+        self.assertIn("'larger_wins': bool(properties.read(item).get('boolean_larger_wins'))", self.read_kit('python/moonray_modo/render_booleans.py'))
+
+    def read_kit(self, path):
+        return (ROOT / 'kit/MoonRayForModo' / path).read_text(encoding='utf-8')
+
     def test_cut_faces_follow_a_mesh_moved_after_the_reading(self):
         # A move followed (incremental.refresh_transforms) places the meshes after the reading placed their cut faces:
         # again() places these anew where the meshes now stand.
