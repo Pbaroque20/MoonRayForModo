@@ -686,11 +686,32 @@ class _Quiet:
         pass
 
 
-def run(progress=None):
+def selected_materials(items, tree=None):
+    """The materials a selection in the Shader Tree means: each material selected, and every material inside a group
+    (mask) selected, however deep (a user, 2026-12-13: "Convert to MoonShine network on a per-MaterialGroup-Basis").
+    Their ids, in the tree's order."""
+    tree = tree if tree is not None else list(layers.ordered_items(modo.Scene().renderItem))
+    chosen = {item.id for item in items}
+    found = []
+    for item in tree:
+        if item.type != 'advancedMaterial':
+            continue
+        walk = item
+        while walk is not None:
+            if walk.id in chosen:
+                found.append(item.id)
+                break
+            walk = walk.parent
+    return found
+
+
+def run(progress=None, only=None):
     """Move the scene's Shader Tree images into MoonShine graphs (see the module's description); the Report.
     progress: a shader_tree_dialog.Progress (the one showing, by default). Its Cancel stops the run while the scene is
     still being read, and nothing has been changed (shader_tree_dialog.Cancelled); from the first change on it runs to
-    the end."""
+    the end. only: the ids of the materials to convert (selected_materials), the rest left as they are; None, all of
+    them and the environments. A layer above a group that also shades a material left out stays on (REACHED is worked
+    out over every material), and an image another layer still uses stays loaded (unload)."""
     from . import shader_tree_dialog
     progress = progress or shader_tree_dialog.CURRENT or _Quiet()
     scene = modo.Scene()
@@ -731,13 +752,15 @@ def run(progress=None):
             # The layers above its groups that reach it: switched off only where every material they reach holds them.
             for item in (lambda held: held.foreign + held.shared)(Row(material, render)):
                 REACHED.setdefault(item.id, set()).add(material.id)
+            if only is not None and material.id not in only:
+                continue  # reached by the layers above it all the same: they stay on for it
             job = read_job(scene, material, render, sources, report)
             if job is not None:
                 jobs.append(job)
     progress.hold()
     # The environments' layers into their own graphs (shader_tree_environment), their clips unloaded with the rest.
     from . import shader_tree_environment
-    environment_layers = shader_tree_environment.run(scene, report)
+    environment_layers = shader_tree_environment.run(scene, report) if only is None else None
     write(scene, jobs, sources, overrides, by_id, report, progress, environment_layers)
     return report
 

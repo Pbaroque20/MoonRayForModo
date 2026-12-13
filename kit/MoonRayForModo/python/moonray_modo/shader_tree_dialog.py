@@ -173,6 +173,37 @@ def run(choice=None, path=None, show=True):
     return lines
 
 
+def run_selected(show=True):
+    """Convert to MoonShine Network for the Shader Tree's selection (moonray.material.selectedToMoonShine): its materials
+    and those inside its groups, with the progress bar and summary of run(). Returns the summary lines."""
+    import lx
+    import modo
+    global CURRENT
+    from . import shader_tree_scene
+    chosen = shader_tree_scene.selected_materials(modo.Scene().selected)
+    if not chosen:
+        lines = ['Nothing to convert: select materials or material groups in the Shader Tree.']
+        lx.out('MoonRay: ' + lines[0])
+        if show:
+            summary(lines)
+        return lines
+    stopped = realtime_off('Realtime off: Convert to MoonShine Network is changing the scene.')
+    CURRENT = Progress('Reading the scene...')
+    try:
+        lx.eval('moonray.material.moveShaderTreeTextures true')
+        lines = list(shader_tree_scene.LAST_REPORT)
+    finally:
+        CURRENT.close()
+        CURRENT = None
+    lines = ['The %d material%s selected (with those in the groups selected); the rest of the Shader Tree is as it was.'
+             % (len(chosen), '' if len(chosen) == 1 else 's')] + lines
+    if stopped:
+        lines.append('Realtime was switched off while the scene was converted; press RT to switch it on again.')
+    if show:
+        summary(lines, 'Convert to MoonShine Network')
+    return lines
+
+
 def revert(show=True, ask=True):
     """MoonShine -> Shader Tree (Revert): asked first in a window (where there is one), then the open scene's converted
     graphs made Modo materials and texture layers again (shader_tree_revert), in one undoable step. The summary lines."""

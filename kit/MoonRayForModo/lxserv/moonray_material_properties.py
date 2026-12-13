@@ -329,13 +329,27 @@ class MoveShaderTreeTextures(lxu.command.BasicCommand):
     """MoonRay > Move Shader Tree Textures to MoonShine Graphs (shader_tree_scene): one undoable step. What it did is
     written to the Event Log; the last run's lines are kept in LAST_REPORT for probes."""
     LAST_REPORT=[]
+    def __init__(self):
+        super().__init__()
+        # selected: only the materials selected in the Shader Tree and those inside the groups selected there
+        # (shader_tree_scene.selected_materials); off, all of them.
+        self.dyna_Add('selected',lx.symbol.sTYPE_BOOLEAN)
+        self.basic_SetFlags(0,lx.symbol.fCMDARG_OPTIONAL)
     def cmd_Flags(self):return lx.symbol.fCMD_MODEL|lx.symbol.fCMD_UNDO
     def basic_Enable(self,msg):return True
     def basic_Execute(self,msg,flags):
+        import modo
         from moonray_modo import shader_tree_scene,shader_tree_dialog
+        only=None
+        if self.dyna_IsSet(0) and self.dyna_Bool(0):
+            only=set(shader_tree_scene.selected_materials(modo.Scene().selected))
+            if not only:
+                shader_tree_scene.LAST_REPORT[:]=['Nothing to convert: select materials or material groups in the Shader Tree.']
+                lx.out('MoonRay: '+shader_tree_scene.LAST_REPORT[0])
+                return
         # Realtime off first (as from the menu): it would render the scene edit by edit as it changes.
         shader_tree_dialog.realtime_off('Realtime off: Shader Tree -> MoonShine is changing the scene.')
-        try:report=shader_tree_scene.run()
+        try:report=shader_tree_scene.run(only=only)
         except shader_tree_dialog.Cancelled:
             # Stopped while the scene was being read: nothing was changed.
             shader_tree_scene.LAST_REPORT[:]=['Cancelled: the scene is as it was.']
@@ -385,6 +399,22 @@ class ShaderTreeToMoonShine(lxu.command.BasicCommand):
         shader_tree_dialog.run()
 
 lx.bless(ShaderTreeToMoonShine,'moonray.material.shaderTreeToMoonShine')
+
+
+class SelectedToMoonShine(lxu.command.BasicCommand):
+    """Convert to MoonShine Network (the Shader Tree's right-click menu and MoonRay > Shader Tree -> MoonShine (Selected)):
+    the selected materials, and every material inside the selected groups, the rest of the Shader Tree left as it is
+    (a user, 2026-12-13: "Convert to MoonShine network on a per-MaterialGroup-Basis"). One undoable step, with the
+    progress bar and the summary of the whole-scene conversion."""
+    def cmd_Flags(self):return lx.symbol.fCMD_UI
+    def basic_Enable(self,msg):
+        import modo
+        return any(item.type in ('advancedMaterial','mask') for item in modo.Scene().selected)
+    def basic_Execute(self,msg,flags):
+        from moonray_modo import shader_tree_dialog
+        shader_tree_dialog.run_selected()
+
+lx.bless(SelectedToMoonShine,'moonray.material.selectedToMoonShine')
 
 
 class RevertShaderTreeTextures(lxu.command.BasicCommand):
