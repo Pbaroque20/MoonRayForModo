@@ -18,6 +18,7 @@ import math
 import struct
 import subprocess
 from array import array
+from collections import OrderedDict
 from pathlib import Path
 
 PREFIX = 'modo_boolean:'
@@ -34,6 +35,48 @@ CELLS = 160
 def on():
     from .native import booleans
     return booleans()
+
+
+# What was worked out for a mesh (where it is, its cut faces, its field), kept while the mesh holds the very lists it
+# was worked out from: a preview update keeps the meshes it does not read again (host.snapshot), so showing or hiding
+# one part works out nothing again for the others. A tester, 2026-12-13: hiding a part took 40 s with Render Booleans,
+# more or less instant without; every mesh was moved into world space at every update, and each cut mesh packed and
+# hashed to find its cached field (3.2 M triangles: 8 s an update, the same scene with no booleans 0). One entry for
+# each mesh and what it is for, the newest replacing the one before (no stale mesh's lists held), the oldest let go past
+# KEPT_LIMIT.
+_KEPT = OrderedDict()
+KEPT_LIMIT = 512
+
+
+def _kept(key, held, extra, make, keep=lambda value: True, valid=lambda value: True):
+    entry = _KEPT.get(key)
+    if entry is not None and len(entry[0]) == len(held) and all(a is b for a, b in zip(entry[0], held)) and entry[1] == extra \
+            and valid(entry[2]):
+        _KEPT.move_to_end(key)
+        return entry[2]
+    value = make()
+    if keep(value):
+        _KEPT[key] = (tuple(held), extra, value)
+        _KEPT.move_to_end(key)
+        while len(_KEPT) > KEPT_LIMIT:
+            _KEPT.popitem(last=False)
+    else:
+        _KEPT.pop(key, None)
+    return value
+
+
+def _matrix_of(mesh):
+    return tuple(mesh.get('matrix') or (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
+
+
+def mesh_bounds(mesh, points=None):
+    """A captured mesh's bounds in world space (kept while the mesh is); points, where given, gives its points there."""
+    return _kept(('bounds', mesh.get('identity')), (mesh['vertices'],), _matrix_of(mesh),
+                 lambda: bounds((points or (lambda: world_mesh(mesh)[0]))()) if mesh['vertices'] else None)
+
+
+def _cutter_key(cutter):
+    return (cutter['shape'], float(cutter['radius']), float(cutter['height']), tuple(cutter['matrix']))
 
 
 # ---- Geometry ---------------------------------------------------------------------------------------------------
@@ -218,6 +261,7 @@ def place(result, warnings):
     the mesh's material). Remove Surface takes a cutter's own mesh out."""
     meshes = [m for m in result.get('meshes', []) if not m.get('volumetric') and not str(m.get('identity', '')).startswith(PREFIX)]
     by_id = {m.get('identity'): m for m in meshes}
+    in_world = {}
     removed = set()
     for cutter in result.get('render_booleans', []):
         if cutter['shape'] == MESH_GRID:
@@ -226,7 +270,7 @@ def place(result, warnings):
                 warnings.append('The Render Boolean %s uses a surface that is not rendered: it cuts nothing.' % cutter['name'])
                 cutter['cuts'], cutter['faces'] = [], []
                 continue
-            points, faces = world_mesh(own)
+            points, faces = _kept(('world', own.get('identity')), (own['vertices'], own['faces']), _matrix_of(own), lambda: world_mesh(own))
             cutter['surface_mesh'] = (points, faces)
             if cutter.get('remove_surface'):
                 removed.add(cutter['surface'])
@@ -243,12 +287,19 @@ def place(result, warnings):
             if mesh.get('identity') == cutter.get('surface'):
                 continue
             if mesh.get('instances') or mesh.get('instance_ids'):
-                placed = [transform(p, m) for m in mesh.get('instances') or [] for p in mesh['vertices']]
-                if placed and overlap(reach, bounds(placed)):
+                instances = tuple(tuple(m) for m in mesh.get('instances') or [])
+                placed = _kept(('instance bounds', mesh.get('identity')), (mesh['vertices'],), instances, lambda: bounds(
+                    [transform(p, m) for m in instances for p in mesh['vertices']]) if instances and mesh['vertices'] else None)
+                if placed and overlap(reach, placed):
                     warnings.append('The Render Boolean %s does not cut the instances of %s in MoonRay.' % (cutter['name'], mesh.get('name')))
                 continue
-            world, _ = world_mesh(mesh)
-            if not world or not overlap(reach, bounds(world)):
+            # Its points in world space, worked out once in this reading and only where something not kept needs them.
+            def points_of(mesh=mesh):
+                if id(mesh['vertices']) not in in_world:
+                    in_world[id(mesh['vertices'])] = world_mesh(mesh)[0]
+                return in_world[id(mesh['vertices'])]
+            own_bounds = mesh_bounds(mesh, points_of)
+            if own_bounds is None or not overlap(reach, own_bounds):
                 continue
             # Its materials' Enable Surface Clipping off: left whole (Modo's own say on what a boolean cuts).
             cut, mixed = clipped(mesh, result.get('materials') or {})
@@ -269,7 +320,11 @@ def place(result, warnings):
                     'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 'material': material, 'uvs': [], 'uv_sets': {},
                     'subdivision': False, 'subdivision_level': 1, 'object_override': False, 'geometry_settings': {},
                     'boolean_face': True}
-            exact = exact_cap(world, mesh['faces'], cutter) if cutter['shape'] != MESH_GRID else None
+            exact = None
+            if cutter['shape'] != MESH_GRID:
+                exact = _kept(('cap', mesh.get('identity'), cutter['identity']), (mesh['vertices'], mesh['faces']),
+                              (_matrix_of(mesh), _cutter_key(cutter)),
+                              lambda: exact_cap(points_of(), mesh['faces'], cutter), keep=lambda value: value is not None)
             if exact is not None:
                 cap_points, cap_faces, cap_normals = exact
                 if not cap_faces:
@@ -473,7 +528,8 @@ def description(scene, names):
         fields = ['cutter', cid, str(cutter['shape']), repr(cutter['radius']), repr(cutter['height'])] + [repr(float(v)) for v in rows]
         if cutter['shape'] == MESH_GRID:
             points, faces = cutter['surface_mesh']
-            fields.append(bake(points, faces).as_posix())
+            fields.append(_kept(('grid', cutter.get('surface')), (points, faces), CELLS, lambda: bake(points, faces),
+                                valid=Path.is_file).as_posix())
         lines.append('\t'.join(fields))
         for target in cutter['cuts']:
             for name in names.get(target, []):
@@ -488,12 +544,13 @@ def description(scene, names):
             if not (meshes.get(face) or {}).get('boolean_exact'):
                 # Its mesh's field where the cutter and the mesh both are (the grid's cells the finer for it): beyond
                 # it, outside.
-                points, faces = world_mesh(mesh)
-                own_lo, own_hi = bounds(points)
+                own_lo, own_hi = mesh_bounds(mesh)
                 own_pad = [0.02 * max(h - l for l, h in zip(own_lo, own_hi)) + 1e-4] * 3
                 region = ([max(l - p, m - q) for l, p, m, q in zip(lo, pad, own_lo, own_pad)],
                           [min(h + p, m + q) for h, p, m, q in zip(hi, pad, own_hi, own_pad)])
-                grid = bake(points, faces, region).as_posix()
+                grid = _kept(('field', target, cutter['identity']), (mesh['vertices'], mesh['faces']),
+                             (_matrix_of(mesh), tuple(map(tuple, region)), CELLS),
+                             lambda: bake(*world_mesh(mesh), region), valid=Path.is_file).as_posix()
             for name in names.get(face, []):
                 # An exact cut face (exact_cap) is its shape already: only its mesh's other cutters cut it.
                 if grid:

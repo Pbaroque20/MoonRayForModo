@@ -164,6 +164,7 @@ class ExactCap(unittest.TestCase):
     field (whose cells rounded corners and thin walls)."""
 
     def setUp(self):
+        render_booleans._KEPT.clear()
         self.folder = Path(tempfile.mkdtemp())
         for name, value in (('baker', lambda: BAKER), ('cache', lambda: self.folder)):
             patch = mock.patch.object(render_booleans, name, value)
@@ -243,6 +244,24 @@ class ExactCap(unittest.TestCase):
             sizes.append([(n[k] - 1) / to_grid[k * 5] for k in range(3)])
         face_grid = min(sizes, key=lambda s: s[0])
         self.assertLess(max(face_grid), 2.2)
+
+    def test_an_update_works_out_nothing_again_for_the_meshes_it_kept(self):
+        # A tester, 2026-12-13: hiding a part took 40 s with Render Booleans, more or less instant without. An update
+        # keeps the meshes it does not read again (the same lists): their bounds and cut faces are kept with them.
+        kept, other = cube_mesh(), cube_mesh('other', (0.5, 0, 0))
+        corner = dict(cutter((1, 1, 1), shape=1), radius=1.0)
+        self.face([dict(kept), dict(other)], dict(corner))
+        real = render_booleans.world_mesh
+        calls = []
+        with mock.patch.object(render_booleans, 'world_mesh', side_effect=lambda m: calls.append(m['identity']) or real(m)):
+            _, faces = self.face([dict(kept)], dict(corner))  # 'other' hidden
+            self.assertEqual((calls, len(faces), len(faces[0]['faces']) > 0), ([], 1, True))
+            # Read again (its own new lists), or cut by a cutter that moved: worked out again.
+            self.face([dict(kept, vertices=list(kept['vertices']))], dict(corner))
+            self.assertEqual(calls, ['cube'])
+            moved = dict(corner, matrix=corner['matrix'][:12] + [0.9, 1, 1, 1])
+            self.face([dict(kept, vertices=list(kept['vertices']))], moved)
+        self.assertEqual(calls, ['cube', 'cube'])
 
     def test_without_the_cap_the_whole_surface_is_kept_by_the_field(self):
         with mock.patch.object(render_booleans, 'baker', no_baker):
