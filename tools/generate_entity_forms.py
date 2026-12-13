@@ -233,6 +233,12 @@ for i, name in enumerate(sorted(catalog)):
                 control(groups[group], 'moonray.entity.volumeFile', 'Load VDB File...',
                         'Choose the .vdb file this volume shows. MoonRay keeps the file on the VDB shape (dwVdbGeometry) that '
                         'names this volume; one is made if there is none.')
+            if name == 'OceanPlaneGeometry' and group == 'Ocean':
+                # A starting point for the sea (moonray_modo.ocean_presets; the user, 2026-12-12).
+                control(groups[group], 'moonray.ocean.preset ?', 'Preset',
+                        'A starting point for the sea: Calm, Light Breeze, Open Sea, Rough Sea, Storm, Long Swell, Lake or '
+                        'Tropical Lagoon sets the wind, waves, swell, foam, colours and roughness below at once (one undo). '
+                        'Change any of them after; the popup then shows Custom.')
         label = spec.get('label', key.replace('_', ' '))
         tip = brief(spec.get('comment', ''))
         channel_control = 'item.channel %s$%s ?' % (entities.channel_owner(name), channel)

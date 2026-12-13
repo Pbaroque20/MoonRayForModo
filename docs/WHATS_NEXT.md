@@ -14,3 +14,5 @@
 - dwRainVolume's drops can also be as small as cloud droplets (Rain Rate 0), with the same glory and corona.
 
 Rendered in MoonRay and XPU2.
+
+- **dwOcean presets:** a Preset popup at the top of the Ocean settings starts a sea from Calm, Light Breeze, Open Sea, Rough Sea, Storm, Long Swell, Lake or Tropical Lagoon: the wind, waves, swell, foam, colours and roughness set at once, ready to change. Ctrl+Z undoes it.
