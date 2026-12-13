@@ -1,17 +1,39 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""Render booleans (render_booleans.py, booleans/sdf_booleans.h): what the kit places and describes, and that every
-engine is wired to the same description."""
+"""Render booleans (render_booleans.py, booleans/sdf_booleans.h): what the kit places and describes, that every
+engine is wired to the same description, and a primitive's exact cut faces (sdf_bake.exe cap, where it is built)."""
+import math
+import shutil
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 for name in ('modo', 'lx', 'lxifc', 'lxu'):
     sys.modules.setdefault(name, types.ModuleType(name))
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
 from moonray_modo import render_booleans  # noqa: E402
+
+BAKER = ROOT / 'build/native-avx/bin/sdf_bake.exe'
+
+
+def no_baker():
+    raise ValueError('no sdf_bake.exe here')
+
+
+def setUpModule():
+    # The cases below as a runtime without sdf_bake.exe's cap has them (the whole surface, kept by the field), unless
+    # one says otherwise.
+    global _patch
+    _patch = mock.patch.object(render_booleans, 'baker', no_baker)
+    _patch.start()
+
+
+def tearDownModule():
+    _patch.stop()
 
 
 def cube_mesh(identity='cube', at=(0.0, 0.0, 0.0)):
@@ -103,6 +125,130 @@ class Placing(unittest.TestCase):
         scene = {'meshes': [cube_mesh()], 'render_booleans': [cutter((9, 9, 9))]}
         render_booleans.place(scene, [])
         self.assertIsNone(render_booleans.description(scene, {'cube': ['/modo/mesh/0']}))
+
+
+def box_mesh(identity, lo, hi):
+    v = [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+    return dict(cube_mesh(identity), vertices=v, matrix=[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+
+
+def tube_mesh(identity='tube', outer=1.0, wall=0.02, half=1.0):
+    """A closed square tube along Z: its walls wall thick."""
+    inner = outer - wall
+    corners = [(1, 1), (-1, 1), (-1, -1), (1, -1)]
+    v = [(s * x, s * y, z) for z in (-half, half) for s in (outer, inner) for x, y in corners]
+    o0, i0, o1, i1 = 0, 4, 8, 12  # outer and inner squares at either end
+    f = []
+    for k in range(4):
+        n = (k + 1) % 4
+        f += [[o0 + k, o0 + n, o1 + n, o1 + k], [i0 + k, i1 + k, i1 + n, i0 + n],
+              [o0 + k, i0 + k, i0 + n, o0 + n], [o1 + k, o1 + n, i1 + n, i1 + k]]
+    return dict(cube_mesh(identity), vertices=v, faces=f, matrix=[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+
+
+def area_and_normals(mesh):
+    total, normals = 0.0, []
+    for t in mesh['faces']:
+        a, b, c = (mesh['vertices'][i] for i in t)
+        e, f = [b[k] - a[k] for k in range(3)], [c[k] - a[k] for k in range(3)]
+        n = (e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0])
+        total += 0.5 * math.sqrt(sum(x * x for x in n))
+        normals.append((n, tuple(sum(p[k] for p in (a, b, c)) / 3 for k in range(3))))
+    return total, normals
+
+
+@unittest.skipUnless(BAKER.is_file(), 'sdf_bake.exe is not built (tools/build_sdf_bake.py)')
+class ExactCap(unittest.TestCase):
+    """A user, 2026-12-13: "when using RenderBooleans, it looks like the cutted surfaces were SubDed". A primitive's
+    cut face is the exact part of its surface inside the mesh, not its whole surface kept by a grid of the mesh's
+    field (whose cells rounded corners and thin walls)."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        for name, value in (('baker', lambda: BAKER), ('cache', lambda: self.folder)):
+            patch = mock.patch.object(render_booleans, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.addCleanup(shutil.rmtree, self.folder, True)
+
+    def face(self, meshes, *cutters):
+        scene = {'meshes': meshes, 'render_booleans': list(cutters)}
+        render_booleans.place(scene, [])
+        return scene, [m for m in scene['meshes'] if m.get('boolean_face')]
+
+    def test_a_cube_at_a_corner_leaves_three_squares_facing_into_it(self):
+        _, faces = self.face([cube_mesh()], dict(cutter((1, 1, 1), shape=1), radius=1.0))
+        self.assertEqual(len(faces), 1)
+        self.assertTrue(faces[0]['boolean_exact'])
+        self.assertEqual((faces[0]['normals'], faces[0]['smooth']), ([], False))
+        total, normals = area_and_normals(faces[0])
+        self.assertAlmostEqual(total, 3.0, places=5)
+        for n, at in normals:
+            self.assertGreater(sum(n[k] * (1 - at[k]) for k in range(3)), 0)
+
+    def test_a_thin_wall_is_cut_to_its_own_thickness(self):
+        # A cutter ten times the part: the grid's cells were three times the wall's thickness.
+        _, faces = self.face([tube_mesh()], dict(cutter((5, 0, 0), shape=1), radius=5.0))
+        total, _ = area_and_normals(faces[0])
+        self.assertAlmostEqual(total, 2 * 0.02 * 2.0, places=6)
+        self.assertTrue(all(abs(abs(p[1]) - 0.99) <= 0.01 + 1e-6 and abs(p[0]) < 1e-6 for p in faces[0]['vertices']))
+
+    def test_a_cylinder_drills_a_slab_with_round_normals(self):
+        slab = box_mesh('slab', (-2, -0.05, -2), (2, 0.05, 2))
+        _, faces = self.face([slab], dict(cutter((0, 0, 0), shape=2), radius=0.5, height=4.0))
+        total, _ = area_and_normals(faces[0])
+        self.assertAlmostEqual(total, 96 * 2 * 0.5 * math.sin(math.pi / 96) * 0.1, places=6)
+        self.assertTrue(faces[0]['smooth'])
+        corners = [faces[0]['vertices'][i] for t in faces[0]['faces'] for i in t]
+        self.assertEqual(len(faces[0]['normals']), len(corners))
+        for n, p in zip(faces[0]['normals'], corners):
+            rho = math.hypot(p[0], p[2])
+            self.assertGreater(-(n[0] * p[0] + n[2] * p[2]) / rho, 0.9999)
+
+    def test_a_sphere_at_a_corner_leaves_an_eighth_of_itself(self):
+        _, faces = self.face([cube_mesh()], dict(cutter((1, 1, 1), shape=0), radius=1.0))
+        total, _ = area_and_normals(faces[0])
+        self.assertAlmostEqual(total / (math.pi / 2), 1.0, delta=0.002)
+
+    def test_a_mesh_inside_the_cutter_has_no_face(self):
+        scene, faces = self.face([cube_mesh()], dict(cutter((0, 0, 0)), radius=5.0))
+        self.assertEqual(scene['render_booleans'][0]['cuts'], ['cube'])
+        self.assertEqual(faces, [])
+
+    def test_an_exact_face_has_no_field_and_is_cut_by_the_others(self):
+        first, second = dict(cutter((1, 1, 1), shape=1), radius=1.0), dict(cutter((-1, -1, -1)), identity='b2')
+        scene, faces = self.face([cube_mesh()], first, second)
+        names = {'cube': ['/modo/mesh/0']}
+        names.update({f['identity']: ['/modo/face/%d' % k] for k, f in enumerate(faces)})
+        lines = [line.split('\t') for line in render_booleans.description(scene, names).splitlines()]
+        self.assertFalse([line for line in lines if line[0] == 'face'])
+        self.assertIn(['cut', 'c1', '/modo/face/0'], lines)
+        self.assertNotIn(['cut', 'c0', '/modo/face/0'], lines)
+        self.assertEqual(list(self.folder.glob('*.msdf')), [])
+
+    def test_a_mesh_cutters_field_covers_only_where_it_and_the_mesh_both_are(self):
+        # A mesh cutter keeps the field; baked over the cutter's reach alone, a cutter ten times the part made its
+        # cells ten times coarser on it.
+        blade = box_mesh('blade', (0, -5, -5), (10, 5, 5))
+        held = dict(cutter((0, 0, 0)), shape=render_booleans.MESH_GRID, surface='blade', remove_surface=True)
+        scene, faces = self.face([cube_mesh(), blade], held)
+        self.assertNotIn('boolean_exact', faces[0])
+        render_booleans.description(scene, {'cube': ['/modo/mesh/0'], faces[0]['identity']: ['/modo/face/0']})
+        import struct
+        sizes = []
+        for path in self.folder.glob('*.msdf'):
+            data = path.read_bytes()
+            n = struct.unpack_from('<3I', data, 5)
+            to_grid = struct.unpack_from('<12f', data, 17)
+            sizes.append([(n[k] - 1) / to_grid[k * 5] for k in range(3)])
+        face_grid = min(sizes, key=lambda s: s[0])
+        self.assertLess(max(face_grid), 2.2)
+
+    def test_without_the_cap_the_whole_surface_is_kept_by_the_field(self):
+        with mock.patch.object(render_booleans, 'baker', no_baker):
+            _, faces = self.face([cube_mesh()], dict(cutter((1, 1, 1), shape=1), radius=1.0))
+        self.assertNotIn('boolean_exact', faces[0])
+        self.assertEqual(len(faces[0]['faces']), 6)
 
 
 class Engines(unittest.TestCase):

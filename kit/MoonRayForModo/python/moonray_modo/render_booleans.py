@@ -7,7 +7,8 @@ A Render Boolean cuts away the surfaces it overlaps as the scene renders: its sh
 Cone; Cumulus read as a sphere) of its Radius and Height, placed by the item's own transform, or, with Use Surface, a
 mesh (which Remove Surface takes out of the render). Where a mesh is cut open its inside shows: the cutter's surface
 turned inward, kept only inside that mesh, written here as a mesh of its own for each mesh cut (a cut face) with that
-mesh's material.
+mesh's material. A primitive's cut face is the exact part of its surface inside the mesh (exact_cap, sdf_bake.exe
+cap); a mesh cutter's is its whole surface, kept where the cut mesh's baked field says inside.
 
 capture() reads the scene's Render Booleans as Modo has them (host.snapshot); emit() writes, for MoonRay, which meshes
 each one cuts and the fields the renderer asks: a mesh cutter's own, and each cut mesh's over the cutter's reach (both
@@ -16,6 +17,7 @@ import hashlib
 import math
 import struct
 import subprocess
+from array import array
 from pathlib import Path
 
 PREFIX = 'modo_boolean:'
@@ -263,12 +265,21 @@ def place(result, warnings):
             # polygon, its first.
             material = cutter.get('face_material') or surface_material(result, cutter) or mesh.get('material') or next(
                 (m for m in mesh.get('face_materials') or [] if m), '')
-            result['meshes'].append({'name': cutter['name'] + ' cut of ' + str(mesh.get('name')), 'identity': face,
-                                     'vertices': points, 'faces': [list(reversed(f)) for f in faces],
-                                     'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 'material': material,
-                                     'face_materials': [material] * len(faces), 'uvs': [], 'normals': [], 'uv_sets': {},
-                                     'smooth': cutter['shape'] != 1, 'subdivision': False, 'subdivision_level': 1, 'object_override': False,
-                                     'geometry_settings': {}, 'boolean_face': True})
+            held = {'name': cutter['name'] + ' cut of ' + str(mesh.get('name')), 'identity': face,
+                    'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 'material': material, 'uvs': [], 'uv_sets': {},
+                    'subdivision': False, 'subdivision_level': 1, 'object_override': False, 'geometry_settings': {},
+                    'boolean_face': True}
+            exact = exact_cap(world, mesh['faces'], cutter) if cutter['shape'] != MESH_GRID else None
+            if exact is not None:
+                cap_points, cap_faces, cap_normals = exact
+                if not cap_faces:
+                    continue  # none of the cutter's surface is inside this mesh
+                held.update(vertices=cap_points, faces=cap_faces, normals=cap_normals, smooth=bool(cap_normals),
+                            face_materials=[material] * len(cap_faces), boolean_exact=True)
+            else:
+                held.update(vertices=points, faces=[list(reversed(f)) for f in faces], normals=[],
+                            smooth=cutter['shape'] != 1, face_materials=[material] * len(faces))
+            result['meshes'].append(held)
             cutter['faces'].append((face, mesh['identity']))
     if removed:
         result['meshes'] = [m for m in result['meshes'] if m.get('identity') not in removed]
@@ -292,11 +303,142 @@ def baker():
         raise ValueError('This runtime has no sdf_bake.exe for render booleans and rounded edges where meshes meet')
 
 
+def _mesh_body(points, faces):
+    """A mesh as sdf_bake.exe reads it ("MMSH1"): its points and its polygons as triangles (fans)."""
+    tris = array('I')
+    for f in faces:
+        for i in range(1, len(f) - 1):
+            tris.extend((f[0], f[i], f[i + 1]))
+    flat = array('f', [c for p in points for c in p[:3]])
+    return b'MMSH1' + struct.pack('<II', len(points), len(tris) // 3) + flat.tobytes() + tris.tobytes()
+
+
+def cap_polygons(cutter, segments=96):
+    """A primitive cutter's surface as flat polygons (world space), each with what its normals are worked out by
+    ('flat', or the curved surface it lies on), and a point inside the cutter. The tessellation is primitive()'s, with
+    each end of a cylinder or cone one polygon."""
+    shape, radius, height = cutter['shape'], cutter['radius'], cutter['height']
+    polygons = []
+    if shape == 1:
+        local, faces = primitive(1, radius, height)
+        polygons = [([local[i] for i in f], 'flat') for f in faces]
+    elif shape in (2, 3):
+        bottom, top = (-0.5 * height, 0.5 * height) if shape == 2 else (0.0, height)
+        angles = [2 * math.pi * j / segments for j in range(segments)]
+        low = [(radius * math.cos(a), bottom, radius * math.sin(a)) for a in angles]
+        if shape == 2:
+            high = [(radius * math.cos(a), top, radius * math.sin(a)) for a in angles]
+            polygons = [([low[j], low[(j + 1) % segments], high[(j + 1) % segments], high[j]], 'cylinder') for j in range(segments)]
+            polygons.append((high, 'flat'))
+        else:
+            polygons = [([low[j], low[(j + 1) % segments], (0.0, top, 0.0)], 'cone') for j in range(segments)]
+        polygons.append((low, 'flat'))
+    else:
+        rings = segments // 2
+
+        def at(i, j):
+            th, ph = math.pi * i / rings, 2 * math.pi * j / segments
+            return (radius * math.sin(th) * math.cos(ph), radius * math.cos(th), radius * math.sin(th) * math.sin(ph))
+        polygons = [([at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)], 'sphere') for i in range(rings) for j in range(segments)]
+    inside = (0.0, 0.0, 0.0)
+    if shape == 3:
+        # Measured from its base (sdf_booleans.h); Modo's cone stands centred. A quarter up is inside it.
+        polygons = [([(x, y - 0.5 * height, z) for x, y, z in p], kind) for p, kind in polygons]
+        inside = (0.0, -0.25 * height, 0.0)
+    m = cutter['matrix']
+    return [([transform(p, m) for p in poly], kind) for poly, kind in polygons], transform(inside, m)
+
+
+def _cap_normal(kind, q, cutter, polygon, segments=96):
+    """The outward normal, in the cutter's own (Modo-centred) space, of the curved surface a point q of it lies on."""
+    if kind == 'sphere':
+        return q
+    if kind == 'cylinder':
+        return (q[0], 0.0, q[2])
+    rho = math.hypot(q[0], q[2])
+    if rho <= 1e-9 * max(cutter['radius'], 1e-12):
+        # The tip: the middle of the polygon's side.
+        a = 2 * math.pi * (polygon + 0.5) / segments
+        return (math.cos(a), cutter['radius'] / max(cutter['height'], 1e-12), math.sin(a))
+    return (q[0] / rho, cutter['radius'] / max(cutter['height'], 1e-12), q[2] / rho)
+
+
+def exact_cap(points, faces, cutter):
+    """A primitive cutter's cut face on a mesh (points in world space), exactly: the part of the cutter's surface
+    inside the mesh (sdf_bake.exe cap), facing into the cutter. Its points, triangles, and a normal at each corner
+    for a curved cutter (none for a cube's). None where the runtime's sdf_bake.exe cannot (one from before 0.6.4): the
+    whole surface is then kept where the mesh's baked field says inside, as before. Made once, kept in the cache folder
+    by what it is made of.
+
+    The baked field rounded a cut face's corners and thin walls by its cells (a cutter larger than the part made them
+    millimetres wide), which looked like a subdivided surface (a user, 2026-12-13)."""
+    try:
+        if '_cap_polygons' not in cutter:
+            cutter['_cap_polygons'] = cap_polygons(cutter)
+        polygons, inside = cutter['_cap_polygons']
+        body = _mesh_body(points, faces)
+        shape = b'MPOL1' + struct.pack('<3fI', *inside, len(polygons)) + b''.join(
+            struct.pack('<I', len(p)) + array('f', [c for q in p for c in q]).tobytes() for p, _ in polygons)
+        key = hashlib.sha256(b'cap1' + body + shape).hexdigest()
+        target = cache() / (key + '.mcap')
+        if not (target.is_file() and target.stat().st_size):
+            mesh, held = cache() / (key + '.mmsh'), cache() / (key + '.mpol')
+            mesh.write_bytes(body)
+            held.write_bytes(shape)
+            try:
+                subprocess.run([str(baker()), 'cap', str(mesh), str(held), str(target)], check=True, capture_output=True,
+                               timeout=600, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            finally:
+                for path in (mesh, held):
+                    try:
+                        path.unlink()
+                    except OSError:
+                        pass
+        data = target.read_bytes()
+        if data[:5] != b'MCAP1':
+            return None
+        nv, nt = struct.unpack_from('<II', data, 5)
+        flat, tris, of = array('f'), array('I'), array('I')
+        at = 13
+        flat.frombytes(data[at:at + 12 * nv])
+        at += 12 * nv
+        tris.frombytes(data[at:at + 12 * nt])
+        at += 12 * nt
+        of.frombytes(data[at:at + 4 * nt])
+        if len(flat) != 3 * nv or len(tris) != 3 * nt or len(of) != nt:
+            return None
+    except (ValueError, OSError, ImportError, subprocess.SubprocessError, struct.error):
+        return None
+    vertices = [(flat[i], flat[i + 1], flat[i + 2]) for i in range(0, len(flat), 3)]
+    triangles = [[tris[i], tris[i + 1], tris[i + 2]] for i in range(0, len(tris), 3)]
+    if all(kind == 'flat' for _, kind in polygons):
+        return vertices, triangles, []
+    # A curved cutter's normals: its surface's own at each corner (its polygons are flat), so that it shades round;
+    # its flat ends their own.
+    to_local = inverse(cutter['matrix'])
+    normals = []
+    for t, polygon in zip(triangles, of):
+        kind = polygons[polygon][1]
+        if kind == 'flat':
+            a, b, c = (vertices[i] for i in t)
+            e, f = [b[k] - a[k] for k in range(3)], [c[k] - a[k] for k in range(3)]
+            n = (e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0])
+            length = math.sqrt(sum(x * x for x in n)) or 1.0
+            normals += [tuple(x / length for x in n)] * 3
+            continue
+        for i in t:
+            q = transform(vertices[i], to_local)
+            local = _cap_normal(kind, q, cutter, polygon)
+            # Into world space by the inverse transpose, turned to face into the cutter.
+            n = [-sum(local[k] * to_local[j * 4 + k] for k in range(3)) for j in range(3)]
+            length = math.sqrt(sum(x * x for x in n)) or 1.0
+            normals.append(tuple(x / length for x in n))
+    return vertices, triangles, normals
+
+
 def bake(points, faces, region=None, cells=CELLS):
     """A mesh's signed distance grid (world space), over its bounds or the region given: its file, made once."""
-    tris = [t for f in faces for t in ([(f[0], f[i], f[i + 1]) for i in range(1, len(f) - 1)])]
-    body = b'MMSH1' + struct.pack('<II', len(points), len(tris)) + b''.join(struct.pack('<3f', *p) for p in points) + \
-        b''.join(struct.pack('<3I', *t) for t in tris)
+    body = _mesh_body(points, faces)
     args = [str(int(cells))] + (['%r' % float(v) for v in list(region[0]) + list(region[1])] if region else [])
     key = hashlib.sha256(body + ' '.join(args).encode()).hexdigest()
     target = cache() / (key + '.msdf')
@@ -338,15 +480,24 @@ def description(scene, names):
                 rest.append('\t'.join(['cut', cid, name]))
         lo, hi = cutter['reach']
         pad = [0.05 * (h - l) + 1e-4 for l, h in zip(lo, hi)]
-        region = ([l - p for l, p in zip(lo, pad)], [h + p for h, p in zip(hi, pad)])
         for face, target in cutter['faces']:
             mesh = meshes.get(target)
             if mesh is None:
                 continue
-            points, faces = world_mesh(mesh)
-            grid = bake(points, faces, region).as_posix()
+            grid = None
+            if not (meshes.get(face) or {}).get('boolean_exact'):
+                # Its mesh's field where the cutter and the mesh both are (the grid's cells the finer for it): beyond
+                # it, outside.
+                points, faces = world_mesh(mesh)
+                own_lo, own_hi = bounds(points)
+                own_pad = [0.02 * max(h - l for l, h in zip(own_lo, own_hi)) + 1e-4] * 3
+                region = ([max(l - p, m - q) for l, p, m, q in zip(lo, pad, own_lo, own_pad)],
+                          [min(h + p, m + q) for h, p, m, q in zip(hi, pad, own_hi, own_pad)])
+                grid = bake(points, faces, region).as_posix()
             for name in names.get(face, []):
-                rest.append('\t'.join(['face', cid, name, grid]))
+                # An exact cut face (exact_cap) is its shape already: only its mesh's other cutters cut it.
+                if grid:
+                    rest.append('\t'.join(['face', cid, name, grid]))
                 # A cut face is cut by its mesh's other cutters too.
                 for other, o in enumerate(scene.get('render_booleans', [])):
                     if other != k and target in o.get('cuts', []):

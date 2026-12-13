@@ -16,3 +16,9 @@
 Rendered in MoonRay and XPU2.
 
 - **dwOcean presets:** a Preset popup at the top of the Ocean settings starts a sea from Calm, Light Breeze, Open Sea, Rough Sea, Storm, Long Swell, Lake or Tropical Lagoon: the wind, waves, swell, foam, colours and roughness set at once, ready to change. Ctrl+Z undoes it.
+- **Sharp Render Boolean cuts:** where a Sphere, Cube, Cylinder or Cone Render Boolean cuts a mesh open, the cut face now follows the mesh exactly: thin walls, ribs, steps and corners stay sharp instead of looking rounded, like a subdivided surface.
+
+  ![The same section cut before (left: ribs and steps rounded off) and now (right: sharp)](images/render-booleans-exact-cut.png)
+
+- **Rounded Edge Width in your units:** the width shows in millimetres, centimetres, metres or inches, chosen per object with Width Unit; type a number, or a number with its own unit (5 mm, 0.2 in).
+- **Convert the selection to MoonShine:** MoonRay > Shader Tree -> MoonShine (Selected) converts only the materials selected, or every material in a selected material group; the rest of the Shader Tree stays as it is.
