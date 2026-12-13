@@ -64,9 +64,10 @@ def main():
     if not lxo2rdl.is_file():raise ValueError('Build lxo2rdl.exe first: tools/build_lxo2rdl.py')
     kit[prefix+'bin/lxo2rdl.exe']=lxo2rdl
     # The graph editor's live pictures of Modo procedural nodes (tools/build_procedural_preview.py, node_previews.library):
-    # without it a node's picture is MoonRay's render alone and does not follow a value as it is dragged.
-    preview=ROOT/'build/native-avx/bin/modo_procedural_preview.dll'
-    if not preview.is_file():raise ValueError('Build modo_procedural_preview.dll first: tools/build_procedural_preview.py')
+    # without it a node's picture is MoonRay's render alone and does not follow a value as it is dragged. The kit's own,
+    # committed with it (the only file of bin in Git), so that the package holds what the release commit does.
+    preview=ROOT/'kit/MoonRayForModo/bin/modo_procedural_preview.dll'
+    if not preview.is_file():raise ValueError('modo_procedural_preview.dll is missing from the kit: tools/build_procedural_preview.py')
     kit[prefix+'bin/modo_procedural_preview.dll']=preview
     # The Modo SDK's notice, for its C++ wrapper code compiled into MoonRayGeometry.lx (THIRD_PARTY.md): its license asks that
     # it go with every copy.

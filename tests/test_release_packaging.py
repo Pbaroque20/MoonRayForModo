@@ -3,6 +3,7 @@
 """What a release package ships beside the kit's tracked files (tools/package_development_release.py takes the kit's bin
 files one by one), and the one third-party text it carries (THIRD_PARTY.md, shipped as the kit's THIRD_PARTY.txt)."""
 import pathlib
+import subprocess
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -16,11 +17,13 @@ class ReleasePackaging(unittest.TestCase):
     def test_the_kit_ships_the_live_procedural_previews_and_the_sdk_notice(self):
         # No release up to 0.6.3.2 had them (the user, 2026-12-12: "yes" to shipping them).
         packager = read('tools/package_development_release.py')
-        self.assertIn("preview=ROOT/'build/native-avx/bin/modo_procedural_preview.dll'", packager)
+        # The kit's own copy, the one file of its bin in Git: the package holds what the release commit does.
+        self.assertIn("preview=ROOT/'kit/MoonRayForModo/bin/modo_procedural_preview.dll'", packager)
+        tracked = subprocess.run(['git', 'ls-files', 'kit/MoonRayForModo/bin'], cwd=ROOT, capture_output=True, text=True).stdout
+        self.assertIn('kit/MoonRayForModo/bin/modo_procedural_preview.dll', tracked.splitlines())
         self.assertIn("kit[prefix+'bin/modo_procedural_preview.dll']=preview", packager)
         self.assertIn("kit[prefix+'bin/SDK-NOTICE.txt']=ROOT/'native-modo/SDK-NOTICE.txt'", packager)
-        # Where its build puts it, and what the kit loads.
-        self.assertIn("TARGET = ROOT / 'build/native-avx/bin/modo_procedural_preview.dll'", read('tools/build_procedural_preview.py'))
+        # What the kit loads.
         self.assertIn("LIBRARY = 'modo_procedural_preview.dll'", read('kit/MoonRayForModo/python/moonray_modo/node_previews.py'))
         self.assertIn('The Foundry Group LLC', read('native-modo/SDK-NOTICE.txt'))
         # The package check fails a package without them.
