@@ -162,6 +162,62 @@ def overlap(a, b):
     return all(a[0][i] <= b[1][i] and b[0][i] <= a[1][i] for i in range(3))
 
 
+def inside_cutter(cutter, point):
+    """Whether a point (world space) is inside a cutter, as sdf_booleans.h's Cutter::distance is below 0: a primitive's
+    own shape (a cube's half side its radius; a cylinder centred, along Y; a cone's base at its foot); a mesh cutter's
+    surface by its crossings (inside_points). For picking in the preview (focus.hit)."""
+    if cutter['shape'] == MESH_GRID:
+        held = cutter.get('surface_mesh')
+        return bool(held) and inside_points(held[0], held[1], point)
+    try:
+        x, y, z = transform(point, inverse(cutter['matrix']))
+    except ValueError:
+        return False
+    r, h = float(cutter['radius']), float(cutter['height'])
+    if cutter['shape'] == 1:
+        return max(abs(x), abs(y), abs(z)) < r
+    if cutter['shape'] == 2:
+        return math.hypot(x, z) < r and abs(y) < 0.5 * h
+    if cutter['shape'] == 3:
+        y += 0.5 * h  # Modo's cone stands centred; measured from its base
+        return 0.0 < y < h and math.hypot(x, z) < r * (1.0 - y / max(h, 1e-12))
+    return x * x + y * y + z * z < r * r
+
+
+def inside_mesh(mesh, point):
+    """Whether a point (world space) is inside a captured mesh: an odd count of its surface crossed going one way."""
+    points, faces = world_mesh(mesh)
+    return inside_points(points, faces, point)
+
+
+def inside_points(points, faces, point):
+    # A way off the axes, so that it runs along no edge of a mesh made square to them.
+    dx, dy, dz = 1.0, 0.000123, 0.000457
+    ox, oy, oz = point
+    crossed = 0
+    for face in faces:
+        a = points[face[0]]
+        for n in range(1, len(face) - 1):
+            b, c = points[face[n]], points[face[n + 1]]
+            e1 = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+            e2 = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+            px, py, pz = dy * e2[2] - dz * e2[1], dz * e2[0] - dx * e2[2], dx * e2[1] - dy * e2[0]
+            det = e1[0] * px + e1[1] * py + e1[2] * pz
+            if abs(det) < 1e-18:
+                continue
+            tx, ty, tz = ox - a[0], oy - a[1], oz - a[2]
+            s = (tx * px + ty * py + tz * pz) / det
+            if s < 0.0 or s > 1.0:
+                continue
+            qx, qy, qz = ty * e1[2] - tz * e1[1], tz * e1[0] - tx * e1[2], tx * e1[1] - ty * e1[0]
+            w = (dx * qx + dy * qy + dz * qz) / det
+            if w < 0.0 or s + w > 1.0:
+                continue
+            if (e2[0] * qx + e2[1] * qy + e2[2] * qz) / det > 0.0:
+                crossed += 1
+    return crossed % 2 == 1
+
+
 def surface_material(scene, cutter):
     """Use Surface with Local Shader: the cut shows the surface mesh's own material, as Modo shades it (its help: "the
     intersecting surface gets its surface shading from the Mesh Item itself"). None otherwise."""
@@ -319,7 +375,8 @@ def place(result, warnings):
             held = {'name': cutter['name'] + ' cut of ' + str(mesh.get('name')), 'identity': face,
                     'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 'material': material, 'uvs': [], 'uv_sets': {},
                     'subdivision': False, 'subdivision_level': 1, 'object_override': False, 'geometry_settings': {},
-                    'boolean_face': True}
+                    # The mesh it is the cut face of, and the cutter: a pick of it selects that mesh (focus.hit, panel).
+                    'boolean_face': True, 'boolean_owner': mesh['identity'], 'boolean_cutter': cutter['identity']}
             exact = None
             if cutter['shape'] != MESH_GRID:
                 exact = _kept(('cap', mesh.get('identity'), cutter['identity']), (mesh['vertices'], mesh['faces']),

@@ -689,6 +689,9 @@ class Panel(Tools, QtWidgets.QWidget):
             if found is None:
                 self.status.setText('No mesh there.');return
             _,mesh,_,number=found
+            # A Render Boolean's cut face: the mesh it is the cut face of (render_booleans, boolean_owner).
+            if mesh.get('boolean_owner') is not None:
+                mesh=next((m for m in scene.get('meshes') or [] if m.get('identity')==mesh['boolean_owner']),mesh);number=0
             # The item: the instance met (its identifier first in the instance's own), else the last item the mesh's
             # identity names (an instance read apart has its own identifier after its mesh's).
             import modo

@@ -12,14 +12,26 @@ IDENTITY = [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]
 
 
 def ray(camera, width, height, u, v):
-    """The eye and the direction through (u, v), 0..1 from the image's top left. The direction
-    advances one unit along the view axis, so a distance along it is a depth from the camera."""
+    """Where the ray through (u, v), 0..1 from the image's top left, starts and its direction, as MoonRay's camera makes
+    it (rdla: film_width_aperture, the film offsets, the pixel aspect): a perspective camera's from its eye; an
+    orthographic one's (projection 'ortho', ortho_width across) all parallel, each from its own point of the camera's
+    plane. Taken from the eye through a perspective lens, an orthographic camera's rays went elsewhere but at the
+    middle of the picture, and Select Mesh Here took what they met: the ground under a part (a tester's scene,
+    2026-12-13). The direction advances one unit along the view axis, so a distance along it is a depth from the camera."""
     matrix = [float(value) for value in camera.get('matrix', IDENTITY)]
-    across = float(camera['film_mm']) / (2.0 * float(camera['focal_mm']))
-    up = across * height / max(1, width)
-    x, y = (2.0 * u - 1.0) * across, (1.0 - 2.0 * v) * up
+    orthographic = camera.get('projection', 'persp') == 'ortho'
+    across = float(camera.get('ortho_width') or 1.0) if orthographic else float(camera['film_mm'])
+    offset = camera.get('film_offset') or [0.0, 0.0]
+    aspect = float(camera.get('pixel_aspect') or 1.0)
+    half = across / 2.0
+    # The film's window, its offsets in the film's own units; MoonRay divides the whole height by the pixel aspect.
+    x = (2.0 * u - 1.0) * half + float(offset[0])
+    y = ((1.0 - 2.0 * v) * half * height / max(1, width) + float(offset[1])) / aspect
     # Rows of the matrix are the basis vectors; the camera looks down its local -Z axis.
-    return matrix[12:15], [x * matrix[a] + y * matrix[4 + a] - matrix[8 + a] for a in range(3)]
+    if orthographic:
+        return [matrix[12 + a] + x * matrix[a] + y * matrix[4 + a] for a in range(3)], [-matrix[8 + a] for a in range(3)]
+    focal = float(camera['focal_mm'])
+    return matrix[12:15], [(x * matrix[a] + y * matrix[4 + a]) / focal - matrix[8 + a] for a in range(3)]
 
 
 def inverse(m):
@@ -62,6 +74,7 @@ def hit(scene, u, v, placed=False):
     eye, direction = ray(scene['camera'], scene['width'], scene['height'], u, v)
     nearest = math.inf
     struck = None
+    kept = _boolean_filter(scene, eye, direction)
     for mesh in scene.get('meshes', []):
         vertices, faces = mesh.get('vertices') or [], mesh.get('faces') or []
         if not vertices or not faces:
@@ -101,8 +114,35 @@ def hit(scene, u, v, placed=False):
                     if w < 0.0 or s + w > 1.0:
                         continue
                     t = (e2x * qx + e2y * qy + e2z * qz) / det
-                    if 1e-6 < t < nearest:
+                    if 1e-6 < t < nearest and (kept is None or kept(mesh, t)):
                         nearest, struck = t, (mesh, index, number)
     if struck is None:
         return None
     return (nearest,) + (struck if placed else struck[:2])
+
+
+def _boolean_filter(scene, eye, direction):
+    """Render Booleans (render_booleans): whether a hit at depth t on a mesh is there as rendered, or None where the
+    scene has none. A mesh a cutter cuts is not there inside the cutter; a cut face (boolean_owner, the mesh it is of) is
+    there outside its mesh's other cutters and, where it is not exact (boolean_exact), inside its mesh. Not so, a pick
+    went on to select the surface a cutter had taken away, or a cut face, which Modo has no item for."""
+    cutters = [c for c in scene.get('render_booleans') or [] if c.get('cuts')]
+    if not cutters:
+        return None
+    from .render_booleans import inside_cutter, inside_mesh
+    cut_by = {}
+    for cutter in cutters:
+        for identity in cutter['cuts']:
+            cut_by.setdefault(identity, []).append(cutter)
+    meshes = {mesh.get('identity'): mesh for mesh in scene.get('meshes') or []}
+
+    def kept(mesh, t):
+        point = [eye[k] + direction[k] * t for k in range(3)]
+        owner = mesh.get('boolean_owner')
+        if owner is None:
+            return not any(inside_cutter(c, point) for c in cut_by.get(mesh.get('identity'), []))
+        if any(inside_cutter(c, point) for c in cut_by.get(owner, []) if c.get('identity') != mesh.get('boolean_cutter')):
+            return False
+        whole = meshes.get(owner)
+        return bool(mesh.get('boolean_exact')) or whole is None or inside_mesh(whole, point)
+    return kept
