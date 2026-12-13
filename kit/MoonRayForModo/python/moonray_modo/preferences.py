@@ -10,15 +10,21 @@ SIZES = (('320 px wide', 320), ('640 px wide', 640), ('960 px wide', 960), ('128
 # tall picture is made as small as a wide one. It took the place of a width in pixels (preview_size), which a tall
 # picture could stay full size under. MoonRay LS renders at it too (it had a Resolution of its own for a day, and a width
 # limit in pixels before).
-FRACTIONS = (('Full resolution', 1), ('1/2 resolution', 2), ('1/3 resolution', 3), ('1/4 resolution', 4),
-             ('1/8 resolution', 8), ('1/16 resolution', 16))
+# Fit to window (FIT): as large as the preview window shows the picture, in the screen's own pixels, never larger than
+# the render (panel._fit_width), made again when the window is made larger or smaller. A user, 2026-12-13: "Is it
+# possible to 'read' the size of the MoonRay preview monitor and adjust the preview resolution according to that? I have
+# scenes where I have a render resolution of 5K and always have to tinker with the preview sizes."
+FIT = -1
+FRACTIONS = (('Fit to window', FIT), ('Full resolution', 1), ('1/2 resolution', 2), ('1/3 resolution', 3),
+             ('1/4 resolution', 4), ('1/8 resolution', 8), ('1/16 resolution', 16))
 
 
 def fraction_of_width(width, reference=1920):
     """The share nearest a width in pixels once chosen (preview_size, 320 to 1280), taken of a render the reference
     wide: Full to a quarter, the shares there were when widths were left behind."""
     share = max(1.0, float(width)) / reference
-    return min((value for _, value in FRACTIONS[:4]), key=lambda divisor: abs(1.0 / divisor - share))
+    shares = [value for _, value in FRACTIONS if value > 0][:4]
+    return min(shares, key=lambda divisor: abs(1.0 / divisor - share))
 # key: (default, kind)
 KEYS = {
     'runtime': ('', str), 'cache_folder': ('', str), 'scene_cache': (True, bool), 'preview_engine': ('moonray', str), 'open_engine': ('moonray', str), 'preview_size': (640, int),
@@ -221,12 +227,12 @@ class Preferences:
                 return float(min(DRAFT_WIDTHS, key=lambda width: abs(width - float(value))))
             if key == 'preview_fraction' and kind(value) not in [v for _, v in FRACTIONS]:
                 # Not chosen yet: the width once chosen in pixels as the nearest share of a 1920-wide render (640 px, the
-                # old default, a third), a third where none was.
+                # old default, a third); Fit to window where none was.
                 held = self.store.value('preview_size')
                 try:
-                    return fraction_of_width(int(held)) if held is not None and int(held) > 0 else 3
+                    return fraction_of_width(int(held)) if held is not None and int(held) > 0 else FIT
                 except (TypeError, ValueError):
-                    return 3
+                    return FIT
             if key == 'preview_size' and kind(value) <= 0:
                 # Scene resolution, as it could once be set to: a realtime preview is no longer made that large.
                 return default
@@ -317,7 +323,9 @@ class Dialog(QtWidgets.QDialog):
                           'from cache... while it reads back what it kept.'))
         form.addRow('Realtime preview resolution', combo('preview_fraction', FRACTIONS,
                     "The realtime previews' size as a share of the render's resolution, tall or wide alike: MoonLightIPR, "
-                    "MoonRay LS, and RT with MoonRay XPU2 or XPU. Render makes the picture at its full resolution."))
+                    "MoonRay LS, and RT with MoonRay XPU2 or XPU. Fit to window makes them as large as the preview window "
+                    "shows them (never larger than the render), again each time the window is made larger or smaller. "
+                    "Render makes the picture at its full resolution."))
         self.realtime_held = realtime_share()
         self.realtime_share = QtWidgets.QSpinBox()
         self.realtime_share.setRange(1, 100)

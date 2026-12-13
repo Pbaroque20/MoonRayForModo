@@ -23,16 +23,23 @@ class Size(unittest.TestCase):
 
     def test_every_share_offered_is_taken(self):
         for _, share in preferences.FRACTIONS:
+            if share == preferences.FIT:
+                continue  # made a share by the panel from the preview window's size (panel._preview_share)
             scene_w, scene_h = 1920, 1080
             preview = (round(scene_w / share), round(scene_h / share))
             self.assertEqual(self.size(scene_w, scene_h, preview[0], preview[1], share), preview)
 
+    def test_a_fitted_share_is_taken(self):
+        # Fit to window: a 5K render shown 1700 wide.
+        self.assertEqual(self.size(5120, 2880, 1700, 956, 5120 / 1700), (1700, 956))
+
     def test_a_tall_picture_shrinks_as_a_wide_one(self):
         self.assertEqual(self.size(1180, 2000, 148, 250, 8), (148, 250))
 
-    def test_a_share_not_offered_is_refused(self):
-        with self.assertRaises(ValueError):
-            self.size(1920, 1080, 640, 360, 5)
+    def test_a_share_below_one_is_refused(self):
+        for share in (0.5, 0, -1, '2'):
+            with self.assertRaises(ValueError):
+                self.size(1920, 1080, 640, 360, share)
 
 
 if __name__ == '__main__':

@@ -37,10 +37,13 @@ def read(**stored):
 
 class PreviewFraction(unittest.TestCase):
     def test_the_choices(self):
-        self.assertEqual([value for _, value in preferences.FRACTIONS], [1, 2, 3, 4, 8, 16])
+        # Fit to window first (preferences.FIT; a user, 2026-12-13), then the shares.
+        self.assertEqual([value for _, value in preferences.FRACTIONS], [preferences.FIT, 1, 2, 3, 4, 8, 16])
+        self.assertEqual(preferences.FRACTIONS[0][0], 'Fit to window')
 
-    def test_a_third_where_nothing_was_chosen(self):
-        self.assertEqual(read(), 3)
+    def test_fit_to_window_where_nothing_was_chosen(self):
+        self.assertEqual(read(), preferences.FIT)
+        self.assertEqual(read(preview_fraction=str(preferences.FIT), preview_size='320'), preferences.FIT)
 
     def test_a_width_chosen_before_becomes_the_nearest_share(self):
         self.assertEqual(read(preview_size='640'), 3)
@@ -54,7 +57,7 @@ class PreviewFraction(unittest.TestCase):
 
     def test_nonsense_is_taken_as_not_chosen(self):
         self.assertEqual(read(preview_fraction='7', preview_size='960'), 2)
-        self.assertEqual(read(preview_size='wide'), 3)
+        self.assertEqual(read(preview_size='wide'), preferences.FIT)
 
 
 if __name__ == '__main__':

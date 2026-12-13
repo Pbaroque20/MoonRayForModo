@@ -377,10 +377,12 @@ class Tools:
             import modo
             # Never wider than the picture itself; a camera with a size of its own may narrow it further.
             widest = int(modo.Scene().renderItem.channel('resX').get())
+            tallest = int(modo.Scene().renderItem.channel('resY').get())
         except Exception:
-            widest = 8192
-        # The realtime preview's share of the picture's width to start from (Realtime preview resolution).
-        size = max(16, round(widest / max(1, int(self.preferences.get('preview_fraction') or 1))))
+            widest, tallest = 8192, 4608
+        # The realtime preview's share of the picture's width to start from (Realtime preview resolution; with Fit to
+        # window, the preview window's width).
+        size = max(16, round(widest / self._preview_share({'width': widest, 'height': tallest})))
         # Motion blur where the scene asks for it (the camera rendered through, or the render settings), as a render has it.
         motion = self._motion_wanted()
         dialog = PlayblastDialog(self.settings, size, widest, self.buffer.currentData() == 'denoised_beauty', self, motion=motion)

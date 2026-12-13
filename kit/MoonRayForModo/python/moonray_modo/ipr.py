@@ -27,7 +27,8 @@ def prepare(scene, width, height, sample_grid, width_cap=160, sample_cap=1, erro
     the width and height asked for (the realtime preview's)."""
     # 1024 wide and 1024 or 4096 samples: the MoonRay Widget's picture at its size, for fine tuning under XPU2.
     if share is not None:
-        if share not in (1,2,3,4,8,16):raise ValueError('Invalid MoonRay LS resolution share')
+        # A whole share, or with Fit to window the render's width over the preview window's (panel._preview_share).
+        if not (isinstance(share,(int,float)) and share>=1):raise ValueError('Invalid MoonRay LS resolution share')
         width_cap=max(16,round(float(scene['width'])/share)) # as the realtime preview rounds it (panel._dimensions)
     elif width_cap not in (80,160,240,320,640,960,1024,1280):
         raise ValueError('Invalid IPR quality preset')

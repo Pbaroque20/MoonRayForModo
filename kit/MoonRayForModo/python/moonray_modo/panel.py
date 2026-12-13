@@ -147,6 +147,9 @@ class Panel(Tools, QtWidgets.QWidget):
         self.display_timer.timeout.connect(self._out_of_commands(self._commit_exposure))
         self.preview_timer=QtCore.QTimer(self);self.preview_timer.setSingleShot(True);self.preview_timer.setInterval(150)
         self.preview_timer.timeout.connect(self._out_of_commands(lambda:self._preview_changed(0)))
+        # Fit to window: a resize of the preview window followed once it has stopped (_fit_resized).
+        self.fit_timer=QtCore.QTimer(self);self.fit_timer.setSingleShot(True);self.fit_timer.setInterval(400)
+        self.fit_timer.timeout.connect(self._out_of_commands(self._fit_resized))
         # Draft follows the scene by itself, whatever the engine and whether or not realtime is on: its outlines cost
         # next to nothing. This looks, thirty times a second, for something to redraw them for, and finds it at once
         # where Modo has told of nothing: only then is the scene looked into.
@@ -615,6 +618,8 @@ class Panel(Tools, QtWidgets.QWidget):
         # The mode's line keeps its place at the foot of the picture as the picture is made larger or smaller.
         if watched is self.preview and event.type()==QtCore.QEvent.Resize and hasattr(self,'hud') and self.hud.isVisible():self._hud_place()
         if watched is self.preview and event.type()==QtCore.QEvent.Resize and hasattr(self,'memory_meter'):self._meter_place()
+        # Fit to window: the preview made again at its new size once the window keeps it a moment (_fit_resized).
+        if watched is self.preview and event.type()==QtCore.QEvent.Resize and hasattr(self,'fit_timer'):self.fit_timer.start()
         # While Focus is armed, the next click in the image picks instead of panning.
         if watched is self.preview and self.focus_pick.isChecked() and event.type()==QtCore.QEvent.MouseButtonPress and event.button()==QtCore.Qt.LeftButton:
             point=event.pos()
@@ -1638,7 +1643,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 # As MoonRay LS has a scene prepared: no larger than its share of the render, and sampled to its own limit.
                 from .ipr import prepare
                 prepared,width,height=prepare({'width':scene_w,'height':scene_h,'render_settings':values['render']},width,height,
-                                              values['samples'],None,get('ipr/samples'),get('ipr/error'),get('ipr/sampling'),share=get('preview_fraction'))
+                                              values['samples'],None,get('ipr/samples'),get('ipr/error'),get('ipr/sampling'),share=self._preview_share({'width':scene_w,'height':scene_h}))
                 words=self._sampling_words('ls',prepared['render_settings'],pixel_samples=prepared.get('_uniform_grid',1)**2)
             else:
                 words=self._sampling_words('moonray',values['render'],pixel_samples=int(values['samples'])**2)
@@ -1861,16 +1866,51 @@ class Panel(Tools, QtWidgets.QWidget):
         self._seen_time=time
         return now-getattr(self,'_time_moved',0.0)>=PLAYBACK_REST
 
+    def _fit_width(self, scene_w, scene_h):
+        """The width a picture of the render's shape takes drawn as large as the preview window shows it, in the screen's
+        own pixels, never wider than the render (Fit to window); None where the window is not shown."""
+        try:
+            ratio=float(self.preview.devicePixelRatioF())
+            across,down=self.preview.width()*ratio,self.preview.height()*ratio
+        except Exception:return None
+        if across<64 or down<64:return None
+        return max(16,min(int(scene_w),int(across),int(down*scene_w/max(1,scene_h))))
+
+    def _preview_share(self, scene):
+        """The realtime previews' share of the render's resolution (Realtime preview resolution): a whole share, or with
+        Fit to window the render's width over the width the preview window shows it at (_fit_width); a third where
+        the window is not shown."""
+        from .preferences import FIT
+        chosen=self.preferences.get('preview_fraction')
+        if chosen==FIT:
+            fit=self._fit_width(scene['width'],scene['height'])
+            return max(1.0,float(scene['width'])/fit) if fit else 3
+        return max(1,int(chosen or 1))
+
+    def _fit_resized(self):
+        """The preview window made larger or smaller, Fit to window chosen: the preview made again at the size it now
+        shows, once the window has kept its size a moment, where that differs from the size it was made at."""
+        from .preferences import FIT
+        if self.disposed or self.preferences.get('preview_fraction')!=FIT or not self._following:return
+        made=getattr(self,'_fit_made',None)
+        if made is None:return
+        fit=self._fit_width(*made[1:])
+        if fit is None or abs(fit-made[0])<=max(2,0.02*made[0]):return
+        self._preview_changed(0)
+
     def _dimensions(self, scene, final=False):
         """The size a render is made at. MoonRay, chosen as the engine, renders the picture itself: at the camera's
         resolution, or the scene's where the camera does not override it. MoonRay LS, MoonLightIPR and RT are previews, at
-        the share of that resolution Realtime preview resolution asks for (a half, a third...), tall or wide alike."""
+        the share of that resolution Realtime preview resolution asks for (a half, a third...), tall or wide alike, or
+        as large as the preview window shows it (Fit to window, _preview_share)."""
         scene_w, scene_h = scene['width'], scene['height']
-        share=max(1,int(self.preferences.get('preview_fraction') or 1))
+        share=self._preview_share(scene)
         # A MoonLightIPR Render (realtime off) at the active camera's resolution, where Preview Preferences asks for it;
         # realtime keeps its share, as XPU2's does.
         if self._engine()=='moonlightipr' and self.preferences.get('moonlightipr/camera_resolution') and not getattr(self,'_following',False):share=1
         width = scene_w if final or not (self._live() or self._low() or (self.ipr_mode.isChecked() and self._rt_capable())) else max(16,round(scene_w/share))
+        # The size a fitted preview was made at, for a later resize to be measured against (_fit_resized).
+        if not final:self._fit_made=(width,scene_w,scene_h)
         # A playblast has a width of its own, whichever engine is chosen.
         blast=None if final else self._playblasting()
         if blast is not None:width=min(scene_w,blast.width)
@@ -2337,7 +2377,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # MoonRay LS is MoonRay within its quality limits. A draft's region is not held to them.
         if self._low() and not output and not scene.get('_draft'):
             from .ipr import prepare
-            scene,width,height=prepare(scene,width,height,values['samples'],None,get('ipr/samples'),get('ipr/error'),get('ipr/sampling'),share=get('preview_fraction'))
+            scene,width,height=prepare(scene,width,height,values['samples'],None,get('ipr/samples'),get('ipr/error'),get('ipr/sampling'),share=self._preview_share(scene))
         if refining:
             from .ipr import refine
             scene=refine(scene)
@@ -2422,7 +2462,8 @@ class Panel(Tools, QtWidgets.QWidget):
         dropped=('preview_buffer','display','aovs','moonlightipr_aovs','recovery','_geometry_revision','denoising','compositor')+(('time','frame') if timeless else ())
         render_scene={key:value for key,value in scene.items() if key not in dropped}
         stored=self._settings_values();get=self.preferences.get
-        values = [render_scene, self._clay(), self.runtime_path(), get('preview_fraction'), stored['samples'], stored['environment'], stored['threads'], get('persistent_preview'), self._following, get('ipr/samples'), get('ipr/error'), get('moonlightipr/samples'), self._engine()]
+        # The preview's share as it now is: with Fit to window, the window's size counts (a resize is a new picture).
+        values = [render_scene, self._clay(), self.runtime_path(), round(float(self._preview_share(scene)), 4), stored['samples'], stored['environment'], stored['threads'], get('persistent_preview'), self._following, get('ipr/samples'), get('ipr/error'), get('moonlightipr/samples'), self._engine()]
         # Keep Metallic Flakes asks the render for the flakes' light (a buffer of its own): switched with glitter in the
         # scene, the preview is rendered again for it.
         from . import denoising
