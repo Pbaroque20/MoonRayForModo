@@ -158,8 +158,8 @@ class Kit(unittest.TestCase):
         cube = next(m for m in scene['meshes'] if m['identity'] == 'cube')
         tab = options.object_values({'round_width': 0.04, 'round_angle': 30.0, 'round_same_surface': True, 'subdivision': True})
         kept = scene_setup.without_override(tab)
-        self.assertEqual(kept, {'override': False, 'round_width': 0.04, 'round_angle': 30.0, 'round_same_surface': True,
-                                'round_highlights': False})
+        self.assertEqual(kept, {'override': False, 'round_width': 0.04, 'round_width_unit': 0, 'round_angle': 30.0,
+                                'round_same_surface': True, 'round_highlights': False})
         self.assertEqual(len(round_edges.rounded(dict(cube, geometry_settings=kept), scene['materials'])[0]), 4)
         # No width: as before, nothing but the override (the scene's digest unchanged for every other object).
         self.assertEqual(scene_setup.without_override(options.object_values({'round_angle': 30.0})), {'override': False})
@@ -287,6 +287,46 @@ class MoonRayMode(unittest.TestCase):
         self.assertNotIn('XPU_NOTICE', render + panel)
 
 
+class WidthUnit(unittest.TestCase):
+    """The user, 2026-12-13: Rounded Edge Width "into a proper distance field, but also have the user choose a measurement
+    unit, along while coordinating the measurement abbreviation with the chosen unit type". Kept in metres."""
+    def test_shown_in_the_chosen_unit_with_its_abbreviation(self):
+        self.assertEqual([u[0] for u in round_edges.WIDTH_UNITS], ['mm', 'cm', 'm', 'in'])
+        self.assertEqual(round_edges.width_text(0.003, 0), '3 mm')
+        self.assertEqual(round_edges.width_text(0.003, 1), '0.3 cm')
+        self.assertEqual(round_edges.width_text(0.003, 2), '0.003 m')
+        self.assertEqual(round_edges.width_text(0.0254, 3), '1 in')
+        self.assertEqual(round_edges.width_text(0.0, 0), '0 mm')
+        self.assertEqual(round_edges.width_text(0.003, 9), '3 mm')  # out of range: millimetres
+
+    def test_typed_bare_in_the_unit_or_with_a_unit_of_its_own(self):
+        close = lambda a, b: self.assertAlmostEqual(a, b, places=12)
+        close(round_edges.width_typed('3', 0), 0.003)
+        close(round_edges.width_typed('3', 1), 0.03)
+        close(round_edges.width_typed('3 mm', 3), 0.003)
+        close(round_edges.width_typed('0.2in', 0), 0.00508)
+        close(round_edges.width_typed('1"', 0), 0.0254)
+        close(round_edges.width_typed(' 2,5 cm ', 0), 0.025)
+        close(round_edges.width_typed('0.1 M', 0), 0.1)
+        for bad in ('', 'abc', '3 parsecs', '-1 mm'):
+            with self.assertRaises(ValueError):
+                round_edges.width_typed(bad, 0)
+
+    def test_the_setting_and_the_tab(self):
+        from moonray_modo import options, scene_setup
+        self.assertEqual(options.OBJECT['round_width_unit'][0], 0)
+        self.assertIn('round_width_unit', scene_setup.ROUND_KEYS)
+        self.assertEqual(options.object_values({'round_width_unit': 7})['round_width_unit'], 3)
+        with self.assertRaises(ValueError):
+            options.object_values({'round_width_unit': 'mm'})
+        layout = (ROOT / 'kit/MoonRayForModo/layout.cfg').read_text(encoding='utf-8')
+        self.assertLess(layout.index('cmd moonray.object.round_width ?'), layout.index('cmd moonray.object.round_width_unit ?'))
+        commands = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_commands.py').read_text(encoding='utf-8')
+        self.assertIn("lx.bless(RoundWidth, 'moonray.object.round_width')", commands)
+        self.assertIn("lx.bless(RoundWidthUnit, 'moonray.object.round_width_unit')", commands)
+        self.assertNotIn("'dielectric_priority', 'round_width', 'round_angle'", commands)  # not the plain number any more
+
+
 class HighlightsOnly(unittest.TestCase):
     """The user, 2026-12-12: "yes the highlights only could work". An object's Highlights Only (its MoonRay tab): the
     reflections turn as across the fillet, the diffuse keeps the face's own normal (round_core GridHighlightsOnly)."""
@@ -381,7 +421,7 @@ class ObjectTab(unittest.TestCase):
                          [('Shadow Catcher', '1'), ('Rounded Edges', '0'), ('Glass', '0'), ('Subdivision and Shading', '0'),
                           ('Curves', '1'), ('Hair', '1')])
         held = {label: keys for label, _, keys in sections}
-        self.assertEqual(held['Rounded Edges'], ['round_width', 'round_angle', 'round_same_surface', 'round_highlights'])
+        self.assertEqual(held['Rounded Edges'], ['round_width', 'round_width_unit', 'round_angle', 'round_same_surface', 'round_highlights'])
         self.assertEqual(held['Glass'], ['dielectric_priority'])
         self.assertTrue(all(k.startswith('curve') for k in held['Curves']))
         self.assertTrue(all(k.startswith('hair') for k in held['Hair']))

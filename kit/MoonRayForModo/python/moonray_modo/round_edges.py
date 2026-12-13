@@ -285,6 +285,60 @@ def emit(scene, names, lines):
     return text
 
 
+# The units the width is shown and typed in on the MoonRay tab (options round_width_unit, its index): abbreviation, name,
+# metres in one. The width is kept in metres; the unit only shows it.
+WIDTH_UNITS = (('mm', 'Millimetres', 0.001), ('cm', 'Centimetres', 0.01), ('m', 'Metres', 1.0), ('in', 'Inches', 0.0254))
+# What may follow a typed number besides the units above: their other spellings, and feet.
+_TYPED = {'mm': 0.001, 'millimetre': 0.001, 'millimetres': 0.001, 'millimeter': 0.001, 'millimeters': 0.001,
+          'cm': 0.01, 'centimetre': 0.01, 'centimetres': 0.01, 'centimeter': 0.01, 'centimeters': 0.01,
+          'm': 1.0, 'metre': 1.0, 'metres': 1.0, 'meter': 1.0, 'meters': 1.0,
+          'in': 0.0254, 'inch': 0.0254, 'inches': 0.0254, '"': 0.0254, 'ft': 0.3048, 'foot': 0.3048, 'feet': 0.3048, "'": 0.3048,
+          'um': 1e-6, 'micron': 1e-6, 'microns': 1e-6}
+
+
+def width_unit(index):
+    """A unit by its index (round_width_unit), millimetres for one out of range."""
+    try:
+        return WIDTH_UNITS[int(index)]
+    except (TypeError, ValueError, IndexError):
+        return WIDTH_UNITS[0]
+
+
+def width_text(metres, unit):
+    """A width as the tab shows it, in the unit's own terms with its abbreviation: 0.003 m in mm is '3 mm'. Up to six
+    significant figures, no trailing zeros."""
+    abbreviation, _, scale = width_unit(unit)
+    value = float(metres) / scale
+    text = ('%.6g' % value) if value else '0'
+    if 'e' in text:  # very small or large: plain decimals still
+        text = ('%.9f' % value).rstrip('0').rstrip('.')
+    return '%s %s' % (text, abbreviation)
+
+
+def width_typed(text, unit):
+    """A typed width in metres: a number in the chosen unit ('3'), or with a unit of its own ('3 mm', '0.2in', '1/8 in'
+    is not taken). Raises ValueError for anything else, or below 0."""
+    raw = str(text).strip().lower().replace(',', '.')
+    if not raw:
+        raise ValueError('Type a width, such as 3 or 3 mm')
+    number = raw.rstrip('abcdefghijklmnopqrstuvwxyz"\' ')
+    suffix = raw[len(number):].strip()
+    try:
+        value = float(number)
+    except ValueError:
+        raise ValueError('Not a width: %s (type a number, such as 3 or 3 mm)' % text)
+    if suffix:
+        if suffix not in _TYPED:
+            raise ValueError('Unknown unit: %s (mm, cm, m or in)' % suffix)
+        scale = _TYPED[suffix]
+    else:
+        scale = width_unit(unit)[2]
+    metres = value * scale
+    if not math.isfinite(metres) or metres < 0:
+        raise ValueError('A width is 0 or more')
+    return metres
+
+
 def highlights_only(mesh):
     """Whether a mesh's rounded edges show in its highlights only (its MoonRay tab's Highlights Only, round_core.h's
     'highlights' line): the reflections turn as across the fillet, the diffuse keeps the face's own normal."""

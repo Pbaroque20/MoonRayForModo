@@ -211,6 +211,104 @@ def object_command(key):
     return ObjectSetting
 
 
+class RoundWidth(lxu.command.BasicCommand):
+    """Rounded Edge Width as a distance in the object's own unit (Width Unit; the user, 2026-12-13): shown as '3 mm',
+    typed as a bare number in that unit or with a unit of its own ('0.2 in'). Kept in metres (round_width)."""
+    def __init__(self):
+        super().__init__()
+        self.dyna_Add('value', lx.symbol.sTYPE_STRING)
+        self.basic_SetFlags(0, lx.symbol.fCMDARG_QUERY)
+
+    def cmd_Flags(self):
+        return lx.symbol.fCMD_MODEL | lx.symbol.fCMD_UNDO
+
+    def basic_Enable(self, msg):
+        from moonray_modo import properties
+        return bool(properties.selected_geometry())
+
+    def arg_UIValueHints(self, index):
+        return watched()
+
+    def basic_Execute(self, msg, flags):
+        from moonray_modo import properties, options, round_edges
+        text = self.dyna_String(0)
+        for item in properties.selected_geometry():
+            values = options.object_values(properties.read(item))
+            values['round_width'] = round_edges.width_typed(text, values['round_width_unit'])
+            properties.write(item, options.object_values(values))
+
+    def cmd_Query(self, index, query):
+        from moonray_modo import properties, options, round_edges
+        values = lx.object.ValueArray(query)
+        for item in properties.selected_geometry():
+            held = options.object_values(properties.read(item))
+            values.AddString(round_edges.width_text(held['round_width'], held['round_width_unit']))
+
+
+class UnitPopup(lxifc.UIValueHints):
+    """Width Unit's entries, and the events the popup follows (as watched())."""
+    def __init__(self, entries, notifiers):
+        self._entries, self._notifiers = entries, notifiers
+
+    def uiv_Flags(self):
+        return lx.symbol.fVALHINT_POPUPS
+
+    def uiv_PopCount(self):
+        return len(self._entries)
+
+    def uiv_PopUserName(self, index):
+        return self._entries[index][1]
+
+    def uiv_PopInternalName(self, index):
+        return self._entries[index][0]
+
+    def uiv_NotifierCount(self):
+        return len(self._notifiers)
+
+    def uiv_NotifierByIndex(self, index):
+        return self._notifiers[index]
+
+
+class RoundWidthUnit(lxu.command.BasicCommand):
+    """Width Unit: the unit Rounded Edge Width is shown and typed in. The width stays as it is: 3 mm becomes 0.3 cm."""
+    def __init__(self):
+        super().__init__()
+        self.dyna_Add('unit', lx.symbol.sTYPE_INTEGER)
+        self.basic_SetFlags(0, lx.symbol.fCMDARG_QUERY)
+
+    def cmd_Flags(self):
+        return lx.symbol.fCMD_MODEL | lx.symbol.fCMD_UNDO
+
+    def basic_Enable(self, msg):
+        from moonray_modo import properties
+        return bool(properties.selected_geometry())
+
+    def arg_UIValueHints(self, index):
+        from moonray_modo import property_notifications, round_edges
+        entries = [(abbreviation, '%s (%s)' % (name, abbreviation)) for abbreviation, name, _ in round_edges.WIDTH_UNITS]
+        return _same(UnitPopup, entries, (('select.event', 'item +v'), (property_notifications.NAME, '')))
+
+    def basic_Execute(self, msg, flags):
+        from moonray_modo import properties, options, round_edges
+        unit = self.dyna_Int(0)
+        if not 0 <= unit < len(round_edges.WIDTH_UNITS):
+            raise ValueError('No such unit')
+        for item in properties.selected_geometry():
+            values = options.object_values(properties.read(item))
+            values['round_width_unit'] = unit
+            properties.write(item, options.object_values(values))
+
+    def cmd_Query(self, index, query):
+        from moonray_modo import properties, options
+        values = lx.object.ValueArray(query)
+        for item in properties.selected_geometry():
+            values.AddInt(options.object_values(properties.read(item))['round_width_unit'])
+
+
+lx.bless(RoundWidth, 'moonray.object.round_width')
+lx.bless(RoundWidthUnit, 'moonray.object.round_width_unit')
+
+
 def object_text(key):
     """A text setting of an object, such as its Cryptomatte name."""
     class ObjectText(lxu.command.BasicCommand):
@@ -378,7 +476,7 @@ lx.bless(SaveObjectSettings, 'moonray.objectSettings')
 for _key in ('override', 'subdivision', 'level', 'smooth', 'normal_override', 'smoothing_angle', 'angular_tessellation', 'tessellation_angle', 'adaptive_error', 'share_instances', 'dynamic_tessellation',
              'curves', 'curve_root_width', 'curve_tip_width', 'curve_envelope', 'curve_samples', 'curve_uv', 'curve_round',
              'hair', 'hair_count', 'hair_width', 'hair_clump', 'hair_length', 'hair_seed', 'hair_guides', 'crypto_id',
-             'shadow_catcher', 'shadow_strength', 'dielectric_priority', 'round_width', 'round_angle', 'round_same_surface',
+             'shadow_catcher', 'shadow_strength', 'dielectric_priority', 'round_angle', 'round_same_surface',
              'round_highlights'):
     lx.bless(object_command(_key), 'moonray.object.' + _key)
 

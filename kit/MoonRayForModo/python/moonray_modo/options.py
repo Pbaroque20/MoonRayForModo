@@ -136,6 +136,9 @@ OBJECT = {
     # edges between two materials stay sharp. Modo's materials' own Rounded Edge Width is not read since 0.6.3.2; MoonRay >
     # Transfer Modo Rounded Edges Values to MoonRay Meshes (round_transfer.py) copies it here.
     'round_width': (0.0, 'Rounded edge width (0: none)'),
+    # The unit the width is shown and typed in on the MoonRay tab (round_edges.WIDTH_UNITS: 0 mm, 1 cm, 2 m, 3 in; the
+    # user, 2026-12-13). The width itself is kept in metres whatever the unit.
+    'round_width_unit': (0, 'Rounded edge width unit (0 mm, 1 cm, 2 m, 3 in)'),
     'round_angle': (40.0, 'Rounded edge angle (degrees)'),
     'round_same_surface': (False, 'Round same surface only'),
     # The rounded edges in the highlights only (the user, 2026-12-12): the reflections turn as across the fillet, the
@@ -234,7 +237,7 @@ def _object_values(values):
             raise ValueError('Invalid object setting: ' + key)
     result['crypto_name'] = result['crypto_name'].strip()
     # Numbers past their limits are brought back to them rather than refused.
-    for key, low, high in (('dielectric_priority', 0, 1000), ('curve_basis', 0, 2), ('hair_mode', 0, 1), ('hair_count', 1, 2000), ('hair_seed', 0, 1000000), ('crypto_id', 0, CRYPTO_ID_MAX)):
+    for key, low, high in (('dielectric_priority', 0, 1000), ('curve_basis', 0, 2), ('hair_mode', 0, 1), ('hair_count', 1, 2000), ('hair_seed', 0, 1000000), ('crypto_id', 0, CRYPTO_ID_MAX), ('round_width_unit', 0, 3)):
         if type(result[key]) is not int:
             raise ValueError('Invalid object setting: ' + key)
         result[key] = min(high, max(low, result[key]))
