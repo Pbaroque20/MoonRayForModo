@@ -165,15 +165,30 @@ class Session(unittest.TestCase):
         self.assertIn('#include "../../rhea/rhea_realtime.h"', text)
         self.assertIn('else if (rheaNow)', text)
         # An edit forgets Rhea's picture; the camera alone whose plan was made again (geometry tessellated for the camera)
-        # forgets only the probes, the last picture kept to move.
+        # keeps it all, the last picture kept to move.
         self.assertIn('if (rheaWanted && fresh && !scene.cameraFrom) {', text)
-        self.assertIn('if (scene.cameraEdit) rheaView.resetProbes();', text)
+        self.assertIn('if (!scene.cameraEdit) {', text)
         # (Its store set aside under the scene's key first: Rhea's radiance cache, rhea/rhea_cache.h, test_rhea_cache.)
         self.assertIn('rheaCache.park(rheaView.store);\n                        rheaView.reset();', text)
         # What it last showed is kept through the reset: a frame with nothing to warp fades XPU2 in over it.
         self.assertIn('rheaView.screenWarp(*scene.plan);', text)
         self.assertIn('MoonRay XPU2: realtime by Rhea (', text)
         self.assertIn("MoonRay XPU2: frames by XPU2 alone, not Rhea's: ", text)
+
+    def test_rheas_probe_frames_are_gone_from_xpu2(self):
+        # Off since 2026-11-22 ("probes off is better"), removed from XPU2 on 2026-12-12 (the user: "yes remove it"): no
+        # persistent probes, planes or Delaunay triangulation (Delaunator's) compiled into the session; they stay in rhea/
+        # for its research tools.
+        session = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
+        for gone in ('XPU2_SESSION_RHEA_PROBES', 'rheaView.prepare(', 'rheaView.finish(', 'rheaView.absorbRest(', 'resetProbes', 'probesOn'):
+            self.assertNotIn(gone, session)
+        engine = (ROOT / 'rhea/rhea_realtime.h').read_text(encoding='utf-8')
+        for gone in ('#include "persistent.h"', '#include "planes.h"', 'ProbeField field', 'BackPlane back'):
+            self.assertNotIn(gone, engine)
+        for header in ('object_warp.h', 'mesh_warp.h', 'view.h', 'bvd.h', 'scan.h', 'virtual_surface.h', 'rhea_cache.h'):
+            text = (ROOT / 'rhea' / header).read_text(encoding='utf-8')
+            for include in ('#include "persistent.h"', '#include "planes.h"', '#include "delaunay.h"'):
+                self.assertNotIn(include, text, header)
 
 
 if __name__ == '__main__':

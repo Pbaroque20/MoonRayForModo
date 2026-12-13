@@ -33,7 +33,7 @@ class ReleasePackaging(unittest.TestCase):
 
     def test_one_third_party_text(self):
         # The package's THIRD_PARTY.txt is THIRD_PARTY.md, and an install copies the kit's own THIRD_PARTY.txt. The two had
-        # drifted: 0.6.3.2 shipped without XPU2's OpenQMC credit, Rhea's Delaunator notice and Rhizome's.
+        # drifted: 0.6.3.2 shipped without XPU2's OpenQMC credit and Rhizome's.
         self.assertIn("('THIRD_PARTY.md','THIRD_PARTY.txt')", read('tools/package_development_release.py'))
         self.assertEqual(read('THIRD_PARTY.md'), read('kit/MoonRayForModo/THIRD_PARTY.txt'))
 
@@ -45,7 +45,9 @@ class ReleasePackaging(unittest.TestCase):
         self.assertIn('runtime-xpu2/OPENQMC_LICENSE.txt', openqmc)
         self.assertIn("'OPENQMC_LICENSE.txt', 'OPENQMC_LICENSE_NVIDIA.txt'", read('xpu2/interactive/build_session.py'))
         self.assertIn('`bin/SDK-NOTICE.txt`', text)
-        self.assertIn('Delaunator', text)
+        # Rhea in XPU2 has no Delaunator code since its probe frames went (2026-12-12): its notice stays with rhea/'s tools.
+        self.assertIn('`rhea/DELAUNATOR_LICENSE.txt`. Rhea in XPU2 uses none of it.', text)
+        self.assertNotIn('ISC License, Copyright (c) 2026, Mapbox', text)
         self.assertIn('## Rhizome', text)
         self.assertIn('## ISPC Texture Compressor', text)
 

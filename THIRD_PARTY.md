@@ -96,17 +96,9 @@ not DreamWorks Animation products and are not affiliated with or endorsed by Dre
 MoonRay's shading and runs on NVIDIA OptiX and CUDA, whose notices are above. Its own notices, for the MoonRay code it
 adapts and the libraries it compiles in, are in `runtime-xpu2/THIRD_PARTY_NOTICES.md`.
 
-Rhea's probe triangulation follows Delaunator (https://github.com/mapbox/delaunator) by Vladimir Agafonkin, under the
-ISC License, Copyright (c) 2026, Mapbox:
-
-Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby
-granted, provided that the above copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
+The research tools in this repository's `rhea` folder, which are not part of the plugin, include a triangulation that
+follows Delaunator (https://github.com/mapbox/delaunator, ISC License); its notice is kept beside it in
+`rhea/DELAUNATOR_LICENSE.txt`. Rhea in XPU2 uses none of it.
 
 ## Rhizome
 

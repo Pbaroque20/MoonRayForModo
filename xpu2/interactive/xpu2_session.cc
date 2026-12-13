@@ -2800,17 +2800,14 @@ int session(const Args& args, const fs::path& directory) {
     rhea::StoreCache rheaCache;
     bool rheaCacheSaid = false;
     std::string rheaRefused = "-";  // why the last realtime scene was XPU2's ("": Rhea's), said when it changes
-    const void* rheaGeometry = nullptr;
-    // A drag (rheaFrames): when the last camera move came, whether Rhea's frame for it was stopped by the next, and what
-    // Rhea's frame last cost.
+    // A drag (rheaFrames): when the last camera move came.
     std::chrono::steady_clock::time_point rheaLastMove{};
-    bool rheaMoveSeen = false, rheaFrameStopped = false;
+    bool rheaMoveSeen = false;
     // The last frame stopped before XPU2's picture had faded in whole: its warp, or the fade part way, still on screen.
     bool rheaUnfinished = false;
     // Whether the last phase one picture (the drag's, streamed) was drawn to its end, and how many of its pictures were shown.
     bool rheaPhaseOneDone = true;
     unsigned rheaStagesShown = 0;
-    double rheaFrameCost = 0;
     // Rhea's phase one shown ahead of the GPU this frame (rheaEarlyPhaseOne): rheaFrames does not make it again.
     bool rheaEarlyDone = false;
     // Phase one's picture faded in over the one on screen (FadingShared, rhea/DESIGN.md 33; the user, 2026-11-26: "have
@@ -3711,16 +3708,15 @@ int session(const Args& args, const fs::path& directory) {
                     };
                 scene.prepare();
                 scene.alongside = nullptr;
-                // XPU2 RT (Rhea): an edit other than the camera alone forgets the probes (their meshes or light may differ).
+                // XPU2 RT (Rhea): an edit other than the camera alone forgets what Rhea holds (its meshes or light may differ).
                 // The camera alone whose plan had to be made again (geometry tessellated for the camera: the user's dragon
-                // over a displaced sea, 2026-11-22, "there's no fade"): the probes forgotten, the last picture kept to warp.
+                // over a displaced sea, 2026-11-22, "there's no fade") keeps it all: the last picture to warp, the store.
                 // The kit's flush first (rhea/rhea_cache.h: Flush / Clear Radiance Cache), then the store forgotten at an edit
                 // set aside under its scene's key, and a realtime scene's store taken back where its key was kept.
                 if (rheaWanted && rheaCache.on() && rheaCache.flushAsked(rheaView.store))
                     std::printf("MoonRay XPU2: Rhea: radiance cache flushed\n");
                 if (rheaWanted && fresh && !scene.cameraFrom) {
-                    if (scene.cameraEdit) rheaView.resetProbes();
-                    else {
+                    if (!scene.cameraEdit) {
                         rheaCache.park(rheaView.store);
                         rheaView.reset();
                         rheaCache.liveKey.clear();
@@ -3770,7 +3766,7 @@ int session(const Args& args, const fs::path& directory) {
                     rheaFadeIn = true, rheaFadeSeconds = rheaCacheFade;
                 }
                 if (rheaWanted && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_EARLY", true) &&
-                    !envOn("XPU2_SESSION_RHEA_PROBES", false) && (rheaView.movedSince(*scene.plan) || rheaItemMoves()) &&
+                    (rheaView.movedSince(*scene.plan) || rheaItemMoves()) &&
                     rhea::unsupported(*scene.plan).empty())
                     rheaEarlyDone = rheaEarlyPhaseOne();
                 drainGpu();
@@ -4381,38 +4377,13 @@ int session(const Args& args, const fs::path& directory) {
                 const bool rheaNow = rheaFits();
                 auto rheaFrames = [&](const async::RenderOptions& base) {
                     async::RenderResult shown;
-                    // Other geometry than the probes were found on (the full plan after a coarse first pass, a camera move that
-                    // tessellates camera-dependent geometry again): the probes forgotten, the last picture kept for the warp.
-                    const void* geometry = scene.plan->meshes.empty() ? nullptr : static_cast<const void*>(scene.plan->meshes.front().data.get());
-                    if (geometry != rheaGeometry) rheaView.resetProbes();
-                    rheaGeometry = geometry;
                     // Rhea's CPU work on XPU2's threads but one of the machine's, left free for Modo as low latency leaves it
                     // (the user, 2026-12-06: "at least one thread could be free"; it was at most 8).
                     {
                         const unsigned machine = std::max(1u, std::thread::hardware_concurrency());
                         rheaView.op.threads = std::max(1u, std::min(unsigned(base.threads), machine > 1 ? machine - 1 : 1u));
                     }
-                    // Investigation switches: phase 1's weight (XPU2_SESSION_RHEA_M0; 0, Rhea's sample map with XPU2's
-                    // samples alone), the coverage rule (XPU2_SESSION_RHEA_COVERAGE=1: on), each frame's reconstruction
-                    // and masks written into a folder (XPU2_SESSION_RHEA_DEBUG).
-                    if (const char* m0 = std::getenv("XPU2_SESSION_RHEA_M0")) rheaView.op.m0 = rheaView.op.m0Directional = std::atof(m0);
-                    rheaView.op.coverage = envOn("XPU2_SESSION_RHEA_COVERAGE", false);
-                    rheaView.op.slant = envOn("XPU2_SESSION_RHEA_SLANT", true);
-                    rheaView.op.planeLight = envOn("XPU2_SESSION_RHEA_PLANE_LIGHT", true);
-                    rheaView.op.residentTextures = envOn("XPU2_SESSION_RHEA_RESIDENT_TEXTURES", true);
-                    // The virtual planes past the probes (rhea/planes.h): slanted planes, the back plane, and whether a pixel
-                    // either holds still asks for a probe.
-                    rheaView.op.planar = envOn("XPU2_SESSION_RHEA_PLANAR", true);
-                    rheaView.op.backPlane = envOn("XPU2_SESSION_RHEA_BACK_PLANE", true);
-                    rheaView.op.quietNeed = envOn("XPU2_SESSION_RHEA_QUIET_NEED", true);
-                    rheaView.op.backDemod = envOn("XPU2_SESSION_RHEA_BACK_DEMOD", false);
-                    rheaView.op.backGather = envOn("XPU2_SESSION_RHEA_BACK_GATHER", true);
-                    rheaView.op.prune = envOn("XPU2_SESSION_RHEA_PRUNE", true);
-                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_PLANAR_WEIGHT")) rheaView.op.planarWeight = std::atof(v);
-                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_BACK_WEIGHT")) rheaView.op.backWeight = std::atof(v);
-                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_PLANAR_SUPPORT")) rheaView.op.planarSupport = std::atof(v);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_DRAG_HOLD")) rheaView.op.dragHold = std::atof(v);
-                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_TRUSTED_SPP")) rheaView.op.trustedSpp = unsigned(std::atoi(v));
                     rheaView.op.warp = envOn("XPU2_SESSION_RHEA_WARP", true);
                     // The warp as a mesh gradient (rhea/mesh_warp.h), its cells, depth jump and soft share; whether a warp may
                     // be the next warp's source (it was: a long drag went black).
@@ -4515,21 +4486,14 @@ int session(const Args& args, const fs::path& directory) {
                     // Realtime's first frame: a first look from the hits' material colours (the user, 2026-11-22: "when RT
                     // gets turned on first, it doesn't use Rhea, it goes straight to standard RT XPU2").
                     rheaView.op.objectFirstLook = envOn("XPU2_SESSION_RHEA_FIRST_LOOK", true);
-                    if (const char* debug = std::getenv("XPU2_SESSION_RHEA_DEBUG")) rheaView.op.debugFolder = debug;
                     const auto began = Clock::now();
                     async::GpuLane* lane = gpu && gpuUsable ? gpu.get() : nullptr;
-                    // Rhea renders the camera's moves, XPU2 the camera at rest (rhea/DESIGN.md 24). A camera move with
-                    // probes in hand: one frame of Rhea's for where the camera now is, shown as soon as it lands. Else (a
-                    // new scene, an edit): the probes placed for the camera, lit by XPU2's frame below once it is done.
-                    // Probes off by default (the user tried both in Modo, 2026-11-22: "probes off is better"): the warp and
-                    // XPU2 alone - no probes placed, no frame of Rhea's, nothing learnt from XPU2's frames; a move is the
-                    // camera's change since the last frame. XPU2_SESSION_RHEA_PROBES=1: the probes, Rhea's frame, the planes.
-                    const bool probesOn = envOn("XPU2_SESSION_RHEA_PROBES", false);
+                    // Rhea draws the camera's moves (phase one, from the store), XPU2 the camera at rest (rhea/DESIGN.md 24): a
+                    // move is the camera's change since the last frame. (Rhea's own frames of persistent probes, off since the
+                    // user's 2026-11-22 "probes off is better", left XPU2 on 2026-12-12.)
                     // An item moved by its transform counts as a move (rheaItemMoves): phase one draws it where it now is.
-                    const bool moving = probesOn ? rheaView.hasProbes() && rheaView.cameraChanged(*scene.plan)
-                                                 : rheaView.movedSince(*scene.plan) || rheaItemMoves();
+                    const bool moving = rheaView.movedSince(*scene.plan) || rheaItemMoves();
                     rheaView.see(*scene.plan);
-                    double rheaSeconds = 0;
                     // Rhea's first pictures denoised in the Beauty view (rheaDenoiseNow): its frame, and XPU2's pictures folded
                     // into it or into the warp while XPU2's frame is short of rheaDenoiseBelow; the warp (a mesh gradient,
                     // already smooth) and XPU2's frame at rest as they are.
@@ -4559,10 +4523,6 @@ int session(const Args& args, const fs::path& directory) {
                     const auto moveBegan = Clock::now();
                     const double sinceLastMove = rheaMoveSeen ? std::chrono::duration<double>(moveBegan - rheaLastMove).count() : 1e9;
                     if (moving) rheaLastMove = moveBegan, rheaMoveSeen = true;
-                    // A drag: moves faster than Rhea's frame lands (the last one stopped by this move, or this move sooner
-                    // after the last than that frame took) take no frame of Rhea's: XPU2's frame at once, the warp folded in.
-                    // It lasts until XPU2's frame ends or runs longer than Rhea's would (rheaFrameStopped cleared below).
-                    const bool dragging = moving && (rheaFrameStopped || sinceLastMove < 1.2 * rheaFrameCost);
                     // Phase one for the camera: the drag's picture, streamed (the colours on the surfaces, rhea/object_warp.h:
                     // the coarse grid's picture, then ring by ring), each picture shown as it lands, the next move stopping it.
                     // finishing: the stream the last frame did not finish, for the camera where it stopped (the mouse let go),
@@ -4648,7 +4608,7 @@ int session(const Args& args, const fs::path& directory) {
                     if (moving) {
                         if (rheaEarlyDone) warpedNow = rheaView.hasWarp();  // shown ahead of the GPU
                         else if (phaseOne(false)) warpedNow = true;
-                        // In a drag (dragging, or this move within 0.15 s of the last), the next step looked for a moment before
+                        // In a drag (this move within 0.15 s of the last), the next step looked for a moment before
                         // any of the GPU's work: it comes about 60 ms after this one, and a GPU frame begun takes longer to stop
                         // than the warp takes (0.2 s at 720p). A move on its own goes to the GPU at once: held, the test
                         // scene's moves 0.3 s apart lost a quarter of XPU2's time and doubled their error.
@@ -4657,8 +4617,8 @@ int session(const Args& args, const fs::path& directory) {
                         // first hits. Held XPU2_SESSION_RHEA_DRAG_WAIT seconds at most (5): the mouse held still that long is a
                         // camera at rest, and XPU2's frame begins.
                         // (Not where the store is filling: XPU2's frame begins at once, rheaFillUnknown.)
-                        const bool dragAlone = warpedNow && rheaDragStep && !probesOn && rheaDragAlone && !rheaFilling;
-                        if (dragAlone || (!rheaFilling && warpedNow && rheaView.op.dragHold > 0 && (dragging || sinceLastMove < 0.15))) {
+                        const bool dragAlone = warpedNow && rheaDragStep && rheaDragAlone && !rheaFilling;
+                        if (dragAlone || (!rheaFilling && warpedNow && rheaView.op.dragHold > 0 && sinceLastMove < 0.15)) {
                             const double holdFor = dragAlone ? rheaDragWait : rheaView.op.dragHold;
                             const auto held = Clock::now();
                             while (std::chrono::duration<double>(Clock::now() - held).count() < holdFor) {
@@ -4673,78 +4633,27 @@ int session(const Args& args, const fs::path& directory) {
                             }
                         }
                     }
-                    bool rheaFramed = false;
-                    if (moving && !dragging && probesOn) {
-                        const auto frameBegan = Clock::now();
-                        auto plan = rheaView.prepare(scene.plan, *scene.cpuScene);
-                        if (lane) lane->updateCamera(plan);
-                        const auto prepared = Clock::now();
-                        async::RenderOptions o = base;
-                        async::Watch inner;
-                        inner.stop = watch.stop;
-                        o.watch = &inner;
-                        async::RenderResult r;
-                        {
-                            async::Renderer frame(plan, *scene.cpuScene, lane);
-                            r = frame.render(o);
+                    // No move, while the last frame stopped short with its warp (or its fade) on screen for this camera:
+                    // the mouse let go, Modo telling of the camera once more where the drag left it (the user,
+                    // 2026-11-22, "the fade should also occur on mouse release as well when XPU2 realtime takes over").
+                    // XPU2's frame fades in over what is on screen, as after a move; else it is XPU2's own.
+                    if (!moving) {
+                        const bool release = rheaUnfinished && rheaView.hasWarp();
+                        if (!release) {
+                            rheaView.dropWarp();
+                            // Nothing to warp (an edit, the scene told again): XPU2's frame fades in over what is on screen
+                            // for this camera, as after a move, not its first pictures black where its samples have not
+                            // reached (the user, 2026-11-22: "there are moments when black blocks start generating from
+                            // xpu2, which shouldn't occur").
+                            if (envOn("XPU2_SESSION_RHEA_EDIT_FADE", true)) rheaView.screenWarp(*scene.plan);
                         }
-                        const auto rendered = Clock::now();
-                        // The GPU's configuration back to the scene's own plan (no sample map) for XPU2's frame.
-                        if (lane) lane->updateCamera(scene.plan);
-                        if (r.failed) return r;
-                        if (r.cancelled) {
-                            // Stopped by the next move: the moves come faster than this frame lands (a drag).
-                            rheaFrameStopped = true;
-                            rheaFrameCost = std::max(rheaFrameCost, std::chrono::duration<double>(Clock::now() - frameBegan).count());
-                            shown.cancelled = true;
-                            return shown;
-                        }
-                        rheaView.finish(r, shown);
-                        rheaFramed = true;
-                        rheaView.publishedCopy(shown);
-                        rheaSeconds = std::chrono::duration<double>(Clock::now() - frameBegan).count();
-                        rheaFrameStopped = false, rheaFrameCost = rheaSeconds;
-                        std::printf("MoonRay XPU2: Rhea frame: probes %.3f s (%zu, %zu new), render %.3f s (%llu GPU samples, %llu CPU), finish %.3f s; "
-                                    "%.0f%% of the picture verified, phase 1 in %.0f%% (probes %.0f%%, slanted planes %.0f%% of %zu, back plane %.0f%%; "
-                                    "planes %.3f s, back plane kept %.3f s); probes made dormant %zu, woken %zu, dormant in view %zu\n",
-                                    std::chrono::duration<double>(prepared - frameBegan).count(), rheaView.probes, rheaView.spawned,
-                                    std::chrono::duration<double>(rendered - prepared).count(), (unsigned long long)r.gpuSamples,
-                                    (unsigned long long)r.cpuSamples, std::chrono::duration<double>(Clock::now() - rendered).count(),
-                                    rheaView.verified * 100.0, rheaView.trusted * 100.0, rheaView.shareFront * 100.0, rheaView.sharePlanar * 100.0,
-                                    rheaView.regions, rheaView.shareBack * 100.0, rheaView.planesSeconds, rheaView.storeSeconds, rheaView.pruned,
-                                    rheaView.woken, rheaView.dormant);
-                        std::fflush(stdout);
-                        publish(shown, 0.0, true);
-                        if (watch.stop && watch.stop()) {
-                            shown.cancelled = true;
-                            return shown;
-                        }
-                    } else {
-                        // The probes placed for the camera (a drag's step, a new scene, an edit), lit by XPU2's frame.
-                        if (probesOn) rheaView.place(scene.plan, *scene.cpuScene);
-                        // No move, while the last frame stopped short with its warp (or its fade) on screen for this camera:
-                        // the mouse let go, Modo telling of the camera once more where the drag left it (the user,
-                        // 2026-11-22, "the fade should also occur on mouse release as well when XPU2 realtime takes over").
-                        // XPU2's frame fades in over what is on screen, as after a move; else it is XPU2's own.
-                        if (!moving) {
-                            rheaFrameStopped = false;
-                            const bool release = rheaUnfinished && !probesOn && rheaView.hasWarp();
-                            if (!release) {
-                                rheaView.dropWarp();
-                                // Nothing to warp (an edit, the scene told again): XPU2's frame fades in over what is on screen
-                                // for this camera, as after a move, not its first pictures black where its samples have not
-                                // reached (the user, 2026-11-22: "there are moments when black blocks start generating from
-                                // xpu2, which shouldn't occur").
-                                if (!probesOn && envOn("XPU2_SESSION_RHEA_EDIT_FADE", true)) rheaView.screenWarp(*scene.plan);
-                            }
-                            // Phase one stopped part way by the release: it finishes first (the user, 2026-11-22: "rhea should
-                            // finish its phase one then have xpu2 gracefully follow"), then XPU2's frame fades in over it.
-                            else if (!rheaPhaseOneDone && phaseOne(true)) warpedNow = true;
-                        }
+                        // Phase one stopped part way by the release: it finishes first (the user, 2026-11-22: "rhea should
+                        // finish its phase one then have xpu2 gracefully follow"), then XPU2's frame fades in over it.
+                        else if (!rheaPhaseOneDone && phaseOne(true)) warpedNow = true;
                     }
                     rheaUnfinished = false;
-                    // The pictures of XPU2's frame: with Rhea's frame folded in where there was one, else the warp.
-                    const bool warpOnly = !rheaFramed && rheaView.hasWarp();
+                    // The pictures of XPU2's frame: the warp folded in where there is one.
+                    const bool warpOnly = rheaView.hasWarp();
                     // The completion fade (rhea/DESIGN.md 29, the user's design, 2026-11-22): after a move XPU2's frame
                     // finishes its seed region by region, the regions where the warp is likely worst first
                     // (RenderOptions::regionalBatch, Realtime::warpRegions); a region shows only once finished (every sample of
@@ -4912,7 +4821,7 @@ int session(const Args& args, const fs::path& directory) {
                         if (wanted && watch.previewResult) {
                             // Under the completion fade, the Beauty view shows XPU2's finished regions as XPU2 RT does (raw):
                             // denoised while they fade in and raw after, they would pop noisy; Denoised Beauty denoises it all.
-                            rheaDenoiseNow = rheaDenoise && !completion && (rheaFramed || warpOnly) && fraction < rheaDenoiseBelow;
+                            rheaDenoiseNow = rheaDenoise && !completion && warpOnly && fraction < rheaDenoiseBelow;
                             watch.previewResult(merged, fraction);
                             rheaDenoiseNow = false;
                         } else if (watch.preview) {
@@ -5224,7 +5133,7 @@ int session(const Args& args, const fs::path& directory) {
                             coverage = rheaView.lastShown;
                             sayLight(rheaView.lastShown);
                         } else if (warpOnly) coverage = rheaView.mergeWarp(sofar, fraction, merged);
-                        else rheaView.merge(sofar, fraction, merged);
+                        else merged = sofar;
                         struct Kept {
                             rhea::Realtime& view;
                             async::RenderResult& from;
@@ -5235,13 +5144,6 @@ int session(const Args& args, const fs::path& directory) {
                     };
                     async::RenderOptions o = base;
                     o.watch = &rest;
-                    // A drag's frame on the GPU alone, where the GPU renders the whole scene (no mesh left to the CPU lane,
-                    // no object the routing left to the CPU alone): in Modo, its CPU lane on (the kit's Auto), XPU2's frame
-                    // took 0.5 to 2.4 s to stop for the next step, waiting for the CPU's chunks; a launch of the GPU's stops
-                    // in its window. At rest the frame is XPU2's own, both devices.
-                    const bool gpuDrag = dragging && lane && o.mode == 2 && scene.plan->cpuOnlyMeshes == 0 && !sceneHasCpuAloneObjects &&
-                                         envOn("XPU2_SESSION_RHEA_DRAG_GPU_ONLY", true);
-                    if (gpuDrag) o.mode = 1;
                     if (completion && fade.regions) o.regionalBatch = fade.tileBatch, o.regionalCount = fade.regions;
                     o.passPictures = passMode;
                     if (draftRegion) {
@@ -5251,7 +5153,6 @@ int session(const Args& args, const fs::path& directory) {
                     }
                     // A stop leaves the GPU's launches out behind it: the next move's phase one comes first (drainGpu after).
                     o.abandonOnCancel = envOn("XPU2_SESSION_RHEA_EARLY", true);
-                    const auto restBegan = Clock::now();
                     rheaStatus(rheaKnown, true);  // XPU2 teaching the store
                     const async::RenderResult x = renderer->render(o);
                     const size_t pixels = size_t(width) * height;
@@ -5282,8 +5183,6 @@ int session(const Args& args, const fs::path& directory) {
                         fadeThread.join();
                     }
                     if (x.failed) return x;
-                    // The drag over: XPU2's frame ended, or ran longer than Rhea's frame takes (the moves have paused).
-                    if (!x.cancelled || std::chrono::duration<double>(Clock::now() - restBegan).count() > 1.2 * rheaFrameCost) rheaFrameStopped = false;
                     double coverage = 1.0;
                     // Stopped before XPU2's picture had faded in whole: what is on screen, for a frame with no move after it.
                     const bool cut = completion && (x.cancelled || fadeQuit);
@@ -5360,7 +5259,7 @@ int session(const Args& args, const fs::path& directory) {
                         sayLight(1.0);
                     } else if (progressive && rheaView.progressive(x, shown, progressivePrior)) coverage = rheaView.lastShown;
                     else if (warpOnly) coverage = rheaView.mergeWarp(x, x.cancelled || x.drained ? lastFraction : 1.0, shown);
-                    else rheaView.merge(x, x.cancelled || x.drained ? lastFraction : 1.0, shown);
+                    else shown = x;
                     shown.cancelled = x.cancelled, shown.drained = x.drained;
                     rheaView.objectWarp.op.vectorMix = 0;  // the next move's picture: the vector look again
                     // The picture as shown, for the next move's warp: the frame's own, or the last it published (a frame of
@@ -5373,29 +5272,15 @@ int session(const Args& args, const fs::path& directory) {
                     if (passMode && cut) rheaView.keepLast(*scene.plan);
                     else if (shown.rgba.size() == size_t(width) * height * 4) rheaView.keepShown(*scene.plan, shown, coverage);
                     else rheaView.keepLast(*scene.plan);
-                    // The probes learn from XPU2's frame, as far as it came (a move stopped it, or it ended): on a heavy
-                    // scene the first frame at rest may never end before a drag.
-                    if (probesOn) rheaView.absorbRest(x);
-                    if (!rheaView.op.debugFolder.empty()) {
-                        // An investigation: the camera, its name and node transform, for scripted moves.
-                        const rdl::SceneObject* cam = scene.source ? scene.source->getSceneVariables().get(rdl::SceneVariables::sCamera) : nullptr;
-                        if (std::FILE* fh = std::fopen((rheaView.op.debugFolder + "/camera.txt").c_str(), "w")) {
-                            std::fprintf(fh, "%s\n", cam ? cam->getName().c_str() : "");
-                            for (int i = 0; i < 4; ++i)
-                                for (int j = 0; j < 4; ++j) std::fprintf(fh, "%.9g%s", double(scene.plan->camera.cameraToRender.m[i][j]), i == 3 && j == 3 ? "\n" : " ");
-                            std::fprintf(fh, "probe weight %.6g\n", rheaView.fieldWeight());
-                            std::fclose(fh);
-                        }
-                    }
                     shown.seconds = std::chrono::duration<double>(Clock::now() - began).count();
                     if (x.cancelled)
                         std::printf("MoonRay XPU2: Rhea: XPU2's frame stopped in %.3f s (the CPU's workers %.3f s, the GPU's launches out %.3f s)\n",
                                     x.stopCpuSeconds + x.stopGpuSeconds, x.stopCpuSeconds, x.stopGpuSeconds);
-                    std::printf("MoonRay XPU2: realtime by Rhea: %s, then XPU2's frame at rest %s in %.2f s; %zu probes, back plane %.0f%% (kept in %.3f s); "
+                    std::printf("MoonRay XPU2: realtime by Rhea: %s, then XPU2's frame at rest %s in %.2f s; "
                                 "the store learned from %zu pixels' new samples%s (%zu cells, %.3f s learning so far)\n",
-                                rheaFramed ? "a frame for the camera's move" : moving ? (warpedNow ? "a move (the last picture moved)" : "a move (no picture to move)") : probesOn ? "the probes placed" : "the camera at rest",
+                                moving ? (warpedNow ? "a move (the last picture moved)" : "a move (no picture to move)") : "the camera at rest",
                                 x.cancelled ? "stopped" : x.drained ? "drained" : "done",
-                                shown.seconds - rheaSeconds, rheaView.probes, rheaView.backShare() * 100.0, rheaView.restStoreSeconds, learnedPixels,
+                                shown.seconds, learnedPixels,
                                 rheaFilling ? ", a drag's step filling it" : "", rheaView.store.cells(), rheaView.learnSeconds);
                     std::fflush(stdout);
                     return shown;

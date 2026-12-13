@@ -5,6 +5,9 @@ a scene rendered as a realtime frame by the session alone with Rhea (its masks w
 with XPU2, scored against a reference, each pixel binned by its facing |N.z| (the camera-space normal output's depth
 part: 1 facing the camera, 0 edge on).
 
+It needs Rhea's frames of persistent probes in the session, which left XPU2 on 2026-12-12 (off since 2026-11-22): run it
+with a moonray_xpu2.exe built before then.
+
 slant_study.py --exe <runtime-xpu2/moonray_xpu2.exe> --in <scene file> [--in <more>] --reference <film order .rgba>
                --width W --height H --output <new folder> [--samples 32] [--mode 1] [--cache <folder>]
                [--optix-cache <folder>] [--shader-marks <folder>] [--rhea-env KEY=VALUE ...]
