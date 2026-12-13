@@ -267,6 +267,26 @@ class ExactCap(unittest.TestCase):
             self.face([dict(kept, vertices=list(kept['vertices']))], moved)
         self.assertEqual(calls, ['cube', 'cube'])
 
+    def test_where_parts_overlap_the_smaller_cut_face_wins(self):
+        # The user, 2026-12-13: a cable modelled through its seal, both cut: "there shouldn't be a sampling race between
+        # the meshes". A rod through a box, both cut by one cube: the rod's cut face (the smaller) whole, the box's
+        # with the rod's section left out, no part of the plane held by both.
+        box = box_mesh('box', (-1, -1, -1), (1, 1, 1))
+        rod = box_mesh('rod', (-0.2, -0.2, -1.5), (0.2, 0.2, 1.5))
+        _, faces = self.face([box, rod], dict(cutter((2, 0, 0), shape=1), radius=2.0))
+        by = {f['boolean_owner']: f for f in faces}
+        self.assertAlmostEqual(area_and_normals(by['rod'])[0], 0.4 * 3.0, places=6)
+        self.assertAlmostEqual(area_and_normals(by['box'])[0], 4.0 - 0.4 * 2.0, places=6)
+        for _, (x, y, z) in area_and_normals(by['box'])[1]:
+            self.assertFalse(abs(y) < 0.2 and abs(z) < 1.0, (x, y, z))
+        # Again, with nothing changed: what was worked out is kept.
+        calls = []
+        real = render_booleans.exact_cap
+        with mock.patch.object(render_booleans, 'exact_cap', side_effect=lambda *a, **k: calls.append(1) or real(*a, **k)):
+            scene = {'meshes': [dict(box), dict(rod)], 'render_booleans': [dict(cutter((2, 0, 0), shape=1), radius=2.0)]}
+            render_booleans.place(scene, [])
+        self.assertEqual(calls, [])
+
     def test_cut_faces_follow_a_mesh_moved_after_the_reading(self):
         # A move followed (incremental.refresh_transforms) places the meshes after the reading placed their cut faces:
         # again() places these anew where the meshes now stand.

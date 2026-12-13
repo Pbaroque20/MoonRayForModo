@@ -112,6 +112,7 @@ static bool before(P2 a, P2 b) { return a.x < b.x || (a.x == b.x && a.y < b.y); 
 
 struct Seg {
     double x0, y0, x1, y1;  // x0 < x1
+    int owner = 0;          // the mesh it is of: 0 the one cut, 1 on those that win where they overlap it, -1 none
 };
 // Where a segment is at x: its own ends exactly there, so that what meets at an end meets at the same point.
 static double yAt(const Seg& s, double x) {
@@ -127,6 +128,13 @@ struct Brick {
 
 struct Polygon {
     std::vector<V> p;
+};
+
+// A mesh as the sweep reads it: its points, triangles, each point's welded twin, and its triangles in bricks.
+struct MeshSet {
+    std::vector<V> v;
+    std::vector<uint32_t> tri, weld;
+    std::vector<Brick> bricks;
 };
 
 struct Out {
@@ -154,8 +162,8 @@ static std::vector<P2> clip(const std::vector<P2>& in, P2 a, P2 b) {
     return out;
 }
 
-static void cutPolygon(const Polygon& poly, V centre, const std::vector<V>& v, const std::vector<uint32_t>& tri,
-                       const std::vector<uint32_t>& weld, const std::vector<Brick>& bricks, Out& out) {
+// The part of a polygon inside meshes[0] and outside every other mesh given (those that win where they overlap it).
+static void cutPolygon(const Polygon& poly, V centre, const std::vector<MeshSet>& meshes, Out& out) {
     // Its plane: the normal by Newell's sum, turned away from the cutter's centre (outward), and two axes across it.
     std::vector<V> p;
     for (const V& q : poly.p)
@@ -190,9 +198,13 @@ static void cutPolygon(const Polygon& poly, V centre, const std::vector<V>& v, c
     double X0 = 1e300, X1 = -1e300, Y1 = -1e300;
     for (const P2& q : shape) X0 = std::min(X0, q.x), X1 = std::max(X1, q.x), Y1 = std::max(Y1, q.y);
 
-    // The mesh's triangles across the plane, as segments; those beside the polygon or above it change nothing.
+    // Each mesh's triangles across the plane, as segments; those beside the polygon or above it change nothing.
     std::vector<Seg> segs;
-    for (const Brick& b : bricks) {
+    for (int owner = 0; owner < int(meshes.size()); ++owner) {
+    const std::vector<V>& v = meshes[owner].v;
+    const std::vector<uint32_t>& tri = meshes[owner].tri;
+    const std::vector<uint32_t>& weld = meshes[owner].weld;
+    for (const Brick& b : meshes[owner].bricks) {
         const V c = mul(add(b.lo, b.hi), 0.5), e = mul(sub(b.hi, b.lo), 0.5);
         if (std::fabs(dot(n, sub(c, o))) > std::fabs(n.x) * e.x + std::fabs(n.y) * e.y + std::fabs(n.z) * e.z) continue;
         const double cu = dot(u, sub(c, o)), ru = std::fabs(u.x) * e.x + std::fabs(u.y) * e.y + std::fabs(u.z) * e.z;
@@ -218,10 +230,12 @@ static void cutPolygon(const Polygon& poly, V centre, const std::vector<V>& v, c
             if (found < 2 || ends[0].x == ends[1].x) continue;  // along the sweep: it bounds no slab
             if (ends[1].x < ends[0].x) std::swap(ends[0], ends[1]);
             if (ends[1].x <= X0 || ends[0].x >= X1 || std::min(ends[0].y, ends[1].y) > Y1) continue;
-            segs.push_back({ends[0].x, ends[0].y, ends[1].x, ends[1].y});
+            segs.push_back({ends[0].x, ends[0].y, ends[1].x, ends[1].y, owner});
         }
     }
-    if (segs.empty()) return;
+    }
+    // Nothing of the mesh cut across the polygon: nothing of the polygon is inside it.
+    if (std::none_of(segs.begin(), segs.end(), [](const Seg& s) { return s.owner == 0; })) return;
     // Every end inside the polygon's span is where a slab begins; the points at each, for the bands' corners.
     std::vector<double> xs{X0, X1};
     std::vector<std::pair<double, double>> points;
@@ -237,13 +251,13 @@ static void cutPolygon(const Polygon& poly, V centre, const std::vector<V>& v, c
     std::vector<uint32_t> order(segs.size());
     for (uint32_t i = 0; i < order.size(); ++i) order[i] = i;
     std::sort(order.begin(), order.end(), [&](uint32_t l, uint32_t r) { return segs[l].x0 < segs[r].x0; });
-    // Those wholly above the polygon were left out: where a slab then has an odd count, its topmost band runs on above
-    // the polygon, and is closed by a line above them all (the polygon clips it).
+    // Those wholly above the polygon were left out: a band inside past the topmost segment runs on above the polygon,
+    // and is closed by a line above them all (the polygon clips it).
     double top = Y1;
     for (const Seg& s : segs) top = std::max(top, std::max(s.y0, s.y1));
     top += 1 + std::fabs(top);
     const uint32_t above = uint32_t(segs.size());
-    segs.push_back({X0, top, X1, top});
+    segs.push_back({X0, top, X1, top, -1});
 
     std::map<std::pair<double, double>, uint32_t> shared;  // a corner's point -> its vertex
     auto vertex = [&](P2 q) {
@@ -310,8 +324,8 @@ static void cutPolygon(const Polygon& poly, V centre, const std::vector<V>& v, c
         for (uint32_t s : active)
             if (segs[s].x0 <= xa && segs[s].x1 >= xb) at.push_back({yAt(segs[s], xm), s});
         std::sort(at.begin(), at.end());
-        if (at.size() % 2) at.push_back({top, above});
-        // Two that cross inside the slab: the slab is split where they cross.
+        at.push_back({top, above});
+        // Two that cross inside the slab (a mesh's outline and one that overlaps it): the slab is split where they cross.
         if (depth < 6) {
             std::vector<double> splits;
             for (size_t i = 0; i + 1 < at.size(); ++i) {
@@ -331,8 +345,17 @@ static void cutPolygon(const Polygon& poly, V centre, const std::vector<V>& v, c
                 return;
             }
         }
+        // Up the slab from below: each segment crossed turns its mesh's inside over; a band is kept where it is inside the
+        // mesh cut (meshes[0]) and outside every mesh that wins over it.
         std::map<std::pair<uint32_t, uint32_t>, double> now;
-        for (size_t i = 0; i + 1 < at.size(); i += 2) now[{at[i].second, at[i + 1].second}] = xa;
+        std::vector<char> inside(meshes.size(), 0);
+        for (size_t i = 0; i + 1 < at.size(); ++i) {
+            const int owner = segs[at[i].second].owner;
+            if (owner >= 0) inside[owner] ^= 1;
+            bool kept = inside[0] != 0;
+            for (size_t k = 1; kept && k < inside.size(); ++k) kept = !inside[k];
+            if (kept) now[{at[i].second, at[i + 1].second}] = xa;
+        }
         for (auto it = open.begin(); it != open.end();) {
             if (!now.count(it->first)) {
                 emit(segs[it->first.first], segs[it->first.second], it->second, xa);
@@ -352,41 +375,14 @@ static void cutPolygon(const Polygon& poly, V centre, const std::vector<V>& v, c
     for (const auto& [key, x] : open) emit(segs[key.first], segs[key.second], x, xs.back());
 }
 
-static int run(int argc, char** argv) {
-    if (argc < 5) {
-        std::fprintf(stderr, "usage: sdf_bake cap mesh.mmsh cutter.mpol out.mcap\n");
-        return 2;
-    }
-    std::vector<V> v;
-    std::vector<uint32_t> tri;
-    if (!readMesh(argv[2], v, tri)) return 1;
-    FILE* f = std::fopen(argv[3], "rb");
-    if (!f) return 1;
-    char magic[5];
-    float c[3];
-    uint32_t np = 0;
-    if (std::fread(magic, 1, 5, f) != 5 || std::memcmp(magic, "MPOL1", 5) || std::fread(c, 4, 3, f) != 3 || std::fread(&np, 4, 1, f) != 1) {
-        std::fclose(f);
-        return 1;
-    }
-    std::vector<Polygon> polys(np);
-    for (Polygon& poly : polys) {
-        uint32_t k = 0;
-        if (std::fread(&k, 4, 1, f) != 1 || k > 1000000) {
-            std::fclose(f);
-            return 1;
-        }
-        std::vector<float> q(size_t(k) * 3);
-        if (std::fread(q.data(), 4, q.size(), f) != q.size()) {
-            std::fclose(f);
-            return 1;
-        }
-        for (uint32_t i = 0; i < k; ++i) poly.p.push_back({q[i * 3], q[i * 3 + 1], q[i * 3 + 2]});
-    }
-    std::fclose(f);
-    const V centre{c[0], c[1], c[2]};
+// A mesh made ready for the sweep: its welded points and its triangles in bricks.
+static void prepare(MeshSet& mesh) {
+    const std::vector<V>& v = mesh.v;
+    const std::vector<uint32_t>& tri = mesh.tri;
     // Points at one place taken as one, so that an edge two triangles share is worked out alike for both.
-    std::vector<uint32_t> weld(v.size()), sorted(v.size());
+    std::vector<uint32_t>& weld = mesh.weld;
+    weld.assign(v.size(), 0);
+    std::vector<uint32_t> sorted(v.size());
     for (uint32_t i = 0; i < sorted.size(); ++i) sorted[i] = i;
     auto less = [&](uint32_t l, uint32_t r) {
         if (v[l].x != v[r].x) return v[l].x < v[r].x;
@@ -417,12 +413,49 @@ static int run(int argc, char** argv) {
         b0.lo = {std::min(b0.lo.x, tl.x), std::min(b0.lo.y, tl.y), std::min(b0.lo.z, tl.z)};
         b0.hi = {std::max(b0.hi.x, th.x), std::max(b0.hi.y, th.y), std::max(b0.hi.z, th.z)};
     }
-    std::vector<Brick> bricks;
     for (Brick& b : grid)
-        if (!b.tris.empty()) bricks.push_back(std::move(b));
+        if (!b.tris.empty()) mesh.bricks.push_back(std::move(b));
+}
+
+static int run(int argc, char** argv) {
+    if (argc < 5) {
+        std::fprintf(stderr, "usage: sdf_bake cap mesh.mmsh cutter.mpol out.mcap [winner.mmsh ...]\n");
+        return 2;
+    }
+    // The mesh cut, then those that win over it where they overlap it (the kit's choice: the smaller cut section).
+    std::vector<MeshSet> meshes(1 + size_t(argc - 5));
+    if (!readMesh(argv[2], meshes[0].v, meshes[0].tri)) return 1;
+    for (int i = 5; i < argc; ++i)
+        if (!readMesh(argv[i], meshes[i - 4].v, meshes[i - 4].tri)) return 1;
+    FILE* f = std::fopen(argv[3], "rb");
+    if (!f) return 1;
+    char magic[5];
+    float c[3];
+    uint32_t np = 0;
+    if (std::fread(magic, 1, 5, f) != 5 || std::memcmp(magic, "MPOL1", 5) || std::fread(c, 4, 3, f) != 3 || std::fread(&np, 4, 1, f) != 1) {
+        std::fclose(f);
+        return 1;
+    }
+    std::vector<Polygon> polys(np);
+    for (Polygon& poly : polys) {
+        uint32_t k = 0;
+        if (std::fread(&k, 4, 1, f) != 1 || k > 1000000) {
+            std::fclose(f);
+            return 1;
+        }
+        std::vector<float> q(size_t(k) * 3);
+        if (std::fread(q.data(), 4, q.size(), f) != q.size()) {
+            std::fclose(f);
+            return 1;
+        }
+        for (uint32_t i = 0; i < k; ++i) poly.p.push_back({q[i * 3], q[i * 3 + 1], q[i * 3 + 2]});
+    }
+    std::fclose(f);
+    const V centre{c[0], c[1], c[2]};
+    for (MeshSet& mesh : meshes) prepare(mesh);
     std::vector<Out> outs(polys.size());
 #pragma omp parallel for schedule(dynamic)
-    for (int i = 0; i < int(polys.size()); ++i) cutPolygon(polys[i], centre, v, tri, weld, bricks, outs[i]);
+    for (int i = 0; i < int(polys.size()); ++i) cutPolygon(polys[i], centre, meshes, outs[i]);
     std::vector<float> vertices;
     std::vector<uint32_t> triangles, of;
     for (uint32_t i = 0; i < outs.size(); ++i) {

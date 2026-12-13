@@ -403,8 +403,65 @@ def place(result, warnings):
                             smooth=cutter['shape'] != 1, face_materials=[material] * len(faces))
             result['meshes'].append(held)
             cutter['faces'].append((face, mesh['identity']))
+        overlapping(result, cutter, by_id)
     if removed:
         result['meshes'] = [m for m in result['meshes'] if m.get('identity') not in removed]
+
+
+def _area(points, triangles):
+    total = 0.0
+    for a, b, c in ((points[i], points[j], points[k]) for i, j, k in triangles):
+        e = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+        f = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+        total += math.sqrt((e[1] * f[2] - e[2] * f[1]) ** 2 + (e[2] * f[0] - e[0] * f[2]) ** 2 + (e[0] * f[1] - e[1] * f[0]) ** 2)
+    return 0.5 * total
+
+
+def _body_of(mesh):
+    """A mesh's points in world space and triangles as sdf_bake.exe reads them (kept while the mesh is)."""
+    return _kept(('body', mesh.get('identity')), (mesh['vertices'], mesh['faces']), _matrix_of(mesh),
+                 lambda: _mesh_body(world_mesh(mesh)[0], mesh['faces']))
+
+
+def overlapping(result, cutter, by_id):
+    """Where two meshes a cutter cuts overlap (parts modelled through each other: a cable through its seal), their exact
+    cut faces lay one over the other, and the renderers drew either, sample by sample (the user, 2026-12-13: "there
+    shouldn't be a sampling race between the meshes"). The overlap goes to one: the mesh whose cut face is the smaller
+    (an inserted part - a cable, a pin, a screw - shows whole, what it passes through is cut around it; his choice), ties
+    by identity; the others' cut faces are made again without it (sdf_bake.exe cap with the winners)."""
+    faces = {m.get('identity'): m for m in result.get('meshes') or [] if m.get('boolean_exact') and m.get('boolean_cutter') == cutter['identity']}
+    if len(faces) < 2:
+        return
+    ranked = []
+    for face, owner in cutter['faces']:
+        held = faces.get(face)
+        mesh = by_id.get(owner)
+        if held is None or mesh is None:
+            continue
+        area = _kept(('cap area', face), (held['vertices'], held['faces']), None, lambda: _area(held['vertices'], held['faces']))
+        ranked.append(((area, str(face)), held, mesh, bounds(held['vertices'])))
+    ranked.sort(key=lambda entry: entry[0])
+    gone = set()
+    for at, (_, held, mesh, own) in enumerate(ranked):
+        winners = [(m, h) for _, h, m, b in ranked[:at] if overlap(own, b)]
+        if not winners:
+            continue
+        made = _kept(('cap won', mesh.get('identity'), cutter['identity']),
+                     (mesh['vertices'], mesh['faces']) + tuple(m['vertices'] for m, _ in winners),
+                     (_matrix_of(mesh), _cutter_key(cutter), tuple((m.get('identity'), _matrix_of(m)) for m, _ in winners)),
+                     lambda: exact_cap(None, mesh['faces'], cutter, body=_body_of(mesh), winners=[_body_of(m) for m, _ in winners]),
+                     keep=lambda value: value is not None)
+        if made is None:
+            continue
+        cap_points, cap_faces, cap_normals = made
+        if not cap_faces:
+            gone.add(held['identity'])
+            continue
+        held.update(vertices=cap_points, faces=cap_faces, normals=cap_normals, smooth=bool(cap_normals),
+                    face_materials=[held['material']] * len(cap_faces))
+    if gone:
+        result['meshes'] = [m for m in result['meshes'] if m.get('identity') not in gone]
+        cutter['faces'] = [entry for entry in cutter['faces'] if entry[0] not in gone]
 
 
 # ---- Writing (MoonRay) --------------------------------------------------------------------------------------------
@@ -485,7 +542,7 @@ def _cap_normal(kind, q, cutter, polygon, segments=96):
     return (q[0] / rho, cutter['radius'] / max(cutter['height'], 1e-12), q[2] / rho)
 
 
-def exact_cap(points, faces, cutter):
+def exact_cap(points, faces, cutter, body=None, winners=()):
     """A primitive cutter's cut face on a mesh (points in world space), exactly: the part of the cutter's surface
     inside the mesh (sdf_bake.exe cap), facing into the cutter. Its points, triangles, and a normal at each corner
     for a curved cutter (none for a cube's). None where the runtime's sdf_bake.exe cannot (one from before 0.6.4): the
@@ -493,25 +550,34 @@ def exact_cap(points, faces, cutter):
     by what it is made of.
 
     The baked field rounded a cut face's corners and thin walls by its cells (a cutter larger than the part made them
-    millimetres wide), which looked like a subdivided surface (a user, 2026-12-13)."""
+    millimetres wide), which looked like a subdivided surface (a user, 2026-12-13).
+
+    body: the mesh as _mesh_body writes it, where it is at hand (points then unused); winners: the bodies of meshes that
+    overlap it and win there (overlapping), whose insides its cut face leaves out."""
     try:
         if '_cap_polygons' not in cutter:
             cutter['_cap_polygons'] = cap_polygons(cutter)
         polygons, inside = cutter['_cap_polygons']
-        body = _mesh_body(points, faces)
+        body = body if body is not None else _mesh_body(points, faces)
         shape = b'MPOL1' + struct.pack('<3fI', *inside, len(polygons)) + b''.join(
             struct.pack('<I', len(p)) + array('f', [c for q in p for c in q]).tobytes() for p, _ in polygons)
-        key = hashlib.sha256(b'cap1' + body + shape).hexdigest()
+        digest = hashlib.sha256(b'cap1' + body + shape)
+        for won in winners:
+            digest.update(b'won' + hashlib.sha256(won).digest())
+        key = digest.hexdigest()
         target = cache() / (key + '.mcap')
         if not (target.is_file() and target.stat().st_size):
             mesh, held = cache() / (key + '.mmsh'), cache() / (key + '.mpol')
+            others = [cache() / ('%s.w%d.mmsh' % (key, i)) for i in range(len(winners))]
             mesh.write_bytes(body)
             held.write_bytes(shape)
+            for path, won in zip(others, winners):
+                path.write_bytes(won)
             try:
-                subprocess.run([str(baker()), 'cap', str(mesh), str(held), str(target)], check=True, capture_output=True,
-                               timeout=600, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                subprocess.run([str(baker()), 'cap', str(mesh), str(held), str(target)] + [str(p) for p in others], check=True,
+                               capture_output=True, timeout=600, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             finally:
-                for path in (mesh, held):
+                for path in [mesh, held] + others:
                     try:
                         path.unlink()
                     except OSError:
