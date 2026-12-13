@@ -18,10 +18,38 @@ displaced them (and then every Shader Tree layer's channels and the images they 
 them), the render item's channels, Modo's version, the adapter and the kit's reading code. Not the moment: a plain
 mesh's fingerprint is taken at the moment read, and what is not a plain mesh is read again every time, so one kept
 reading serves every frame of an animation; it is written again only where a plain mesh changed."""
+import codecs
 import hashlib
 import os
 import pickle
 import threading
+
+
+def _system_code_page(error):
+    """A codecs error handler: bytes that are not UTF-8 read in Windows' own code page, as Modo gave them."""
+    raw = error.object
+    end = error.end
+    # The run of bytes past ASCII the bad one is in: a character of a two-byte code page (Japanese, Chinese) takes two.
+    while end < len(raw) and raw[end] >= 0x80:
+        end += 1
+    for name in ('mbcs', 'cp1252'):
+        try:
+            return raw[error.start:end].decode(name), end
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return raw[error.start:end].decode('latin-1'), end
+
+
+codecs.register_error('moonray-system-code-page', _system_code_page)
+
+
+def adapter_text(raw):
+    """Text the geometry adapter wrote (MR_geometry_snapshot_*'s JSON, MR_surfaces_bypass's names): UTF-8, but a polygon
+    tag, as Modo's render cache gives it (MaterialPTag, PartPTag), is in Windows' own code page. A tester's scene,
+    2026-12-13: a material tag 'SteckerSchwarz_Glänzend' came as 0xE4 for its 'ä', and the reading failed
+    (UnicodeDecodeError), or, read with replacements, matched no material of the Shader Tree."""
+    return raw.decode('utf-8', errors='moonray-system-code-page')
+
 
 # The form of what is kept: one kept in another is not taken.
 FORM = 2
@@ -545,7 +573,7 @@ def direct_prototypes(identity, noted, before, time):
         nonlocal at
         size = number()
         at += size
-        return held[at - size:at].decode('utf-8', errors='replace')
+        return adapter_text(held[at - size:at])
 
     def floats(count):
         nonlocal at

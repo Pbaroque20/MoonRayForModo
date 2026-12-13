@@ -638,8 +638,9 @@ def capture(time, path=None, displaced=True, only=None, before=None, kept=True, 
             error=_bridge.MR_geometry_snapshot_file(float(time),int(displaced),str(output).encode('utf-8'))
         if error:
             raise ValueError('Modo evaluated geometry: '+error.decode('utf-8',errors='replace'))
-        with output.open(encoding='utf-8') as stream:
-            data=json.load(stream)
+        # A polygon tag in Windows' own code page read as such (geometry_cache.adapter_text).
+        from .geometry_cache import adapter_text
+        data=json.loads(adapter_text(output.read_bytes()))
         if rows is not None:_unpack(data,memoryview(held.read_bytes()))
     if 'error' in data:
         raise ValueError('Modo evaluated geometry: ' + data['error'])
@@ -896,7 +897,8 @@ def _changes():
         return {}
     call.restype = ctypes.c_char_p
     try:
-        return json.loads((call() or b'{}').decode('utf-8', errors='replace'))
+        from .geometry_cache import adapter_text
+        return json.loads(adapter_text(call() or b'{}'))
     except ValueError:
         return {}
 
