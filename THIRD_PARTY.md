@@ -1,8 +1,10 @@
 # Third-party components
 
 The plugin's original project code is licensed under the Apache License 2.0 (see `LICENSE` and `NOTICE`; up to release 0.5.7.1 it was MIT). It uses
-Modo's installed `lx`, `lxifc`, `lxu`, `modo`, and PySide2 APIs. No Modo SDK or
-Foundry binaries are included in the plugin ZIP.
+Modo's installed `lx`, `lxifc`, `lxu`, `modo`, and PySide2 APIs. No Foundry binaries are included in the plugin ZIP. The
+geometry adapter, `bin/MoonRayGeometry.lx`, compiles the Modo SDK's C++ wrapper code (`native-modo`; the SDK itself is
+supplied by the user and not included), and the SDK's notice ships beside it as `bin/SDK-NOTICE.txt`: Copyright (c)
+2008-2022 The Foundry Group LLC, under a permissive license whose text that file holds.
 
 MoonRay is a separate open-source project under Apache-2.0:
 https://github.com/OpenMoonRay/openmoonray
@@ -44,12 +46,11 @@ Pinned archive checksums and the OptiX Git commit are in
 component directories and staged XPU runtime `licenses` folder. They are not
 relicensed under the plugin's license. No NVIDIA binaries are committed to this repo.
 
-## Development release 0.3.40
+## Release packages
 
-The runtime release asset contains the staged `xpu-adaptive-buckets-0332` build,
-not the historical community archive described above. Plugin source and the
-geometry adapter are supplied separately in the kit asset. No Modo application,
-SDK headers, CUDA toolkit, or NVIDIA driver is distributed.
+The runtime release asset contains the native Windows build of MoonRay made from the OpenMoonRay sources above, not
+the historical community archive described above. Plugin source and the geometry adapter are supplied separately in
+the kit asset. No Modo application, SDK headers, CUDA toolkit, or NVIDIA driver is distributed.
 
 The runtime ZIP retains CUDA/OptiX notices and includes collected upstream and
 MSYS2 dependency license files under `runtime/licenses`. Dependency package
@@ -57,6 +58,10 @@ metadata and source locations are recorded under `runtime/provenance`; native
 port source pins are also in `patches/native-windows/sources.json` in this repo.
 Third-party components retain their own licenses; the plugin's Apache 2.0 license does
 not relicense them. Bundled example assets retain their accompanying notices.
+
+Bundled library examples: unmodified OpenMoonRay/openmoonray testdata, Apache-2.0. See `assets/library/examples/LICENSE.txt`
+and `SOURCE.txt`. MoonRay's example scenes, in the separate content ZIP, each keep their own license in their folder's
+`LICENSE.txt`; they are not part of the kit ZIP.
 
 Release checksums identify the packaged files. They do not certify production
 readiness or compatibility with a clean Windows installation.
@@ -68,14 +73,49 @@ released under this project's Apache License 2.0. It is not a DreamWorks Animati
 with or endorsed by DreamWorks Animation. It runs on NVIDIA OptiX and CUDA, whose notices are above.
 
 MoonLightIPR's velvet lobe reads two tables taken unchanged from OpenMoonRay (`moonlightipr/src/device/velvet_tables.h`),
-Copyright 2023-2024 DreamWorks Animation LLC, under the Apache License 2.0; they keep that notice . See `moonlightipr/NOTICE.md`.
+Copyright 2023-2024 DreamWorks Animation LLC, under the Apache License 2.0; they keep that notice. See `moonlightipr/NOTICE.md`.
+
+## OpenQMC
 
 MoonLightIPR's kernel draws its samples from OpenQMC (https://github.com/AcademySoftwareFoundation/openqmc), an
 Academy Software Foundation project, version 0.7.1: the headers of its Owen-scrambled Sobol sampler are kept
-unchanged in `moonlightipr/third_party/openqmc` and compiled into `MoonLightIPRKernel.ptx`. Copyright Contributors
-to the OpenQMC Project, under the Apache License 2.0, with NVIDIA's covenant not to assert patents; both texts ship
-in the kit as `runtime/moonlightipr/licenses/OpenQMC-LICENSE.txt` and `OpenQMC-LICENSE-NVIDIA.txt`. Thanks to Framestore and
-the OpenQMC contributors for it.
+unchanged in `moonlightipr/third_party/openqmc` and compiled into `MoonLightIPRKernel.ptx`. XPU2, whose default
+sampling it is since 0.6.3.1 (Preferences > MoonRay > XPU2 > OpenQMC sampling), draws its samples from the same
+OpenQMC 0.7.1 sampler (its shuffled, Owen-scrambled Sobol sequence and PCG hashing), written out as plain integer
+arithmetic in `native-port/modo_openqmc.h` and compiled into runtime-xpu2's programs. Copyright Contributors to the
+OpenQMC Project, under the Apache License 2.0, with NVIDIA's covenant not to assert patents; both texts ship in the kit
+as `licenses/OpenQMC-LICENSE.txt` and `licenses/OpenQMC-LICENSE-NVIDIA.txt`, beside MoonLightIPR in
+`runtime/moonlightipr/licenses/`, and beside XPU2 as `runtime-xpu2/OPENQMC_LICENSE.txt` and
+`OPENQMC_LICENSE_NVIDIA.txt`. Thanks to Framestore and the OpenQMC contributors for it.
+
+## XPU2 and XPU2 Rhea
+
+XPU2, the asynchronous Monte Carlo path tracer, and XPU2 Rhea, its surface radiance cache projector, are not
+third-party software: they were designed by Raphael Tobar and are released under this project's Apache License 2.0. They are
+not DreamWorks Animation products and are not affiliated with or endorsed by DreamWorks Animation. XPU2 implements
+MoonRay's shading and runs on NVIDIA OptiX and CUDA, whose notices are above. Its own notices, for the MoonRay code it
+adapts and the libraries it compiles in, are in `runtime-xpu2/THIRD_PARTY_NOTICES.md`.
+
+Rhea's probe triangulation follows Delaunator (https://github.com/mapbox/delaunator) by Vladimir Agafonkin, under the
+ISC License, Copyright (c) 2026, Mapbox:
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby
+granted, provided that the above copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+## Rhizome
+
+Rhizome, the decentralized rendering that spreads XPU2's frames across a studio's machines (MoonRay > Rhizome: Render
+Across Machines, and `moonray_xpu2 rhizome`), is not third-party software: it was designed by Raphael Tobar and is
+released under this project's Apache License 2.0. It is not a DreamWorks Animation product and is not affiliated with or
+endorsed by DreamWorks Animation. It renders with XPU2 and MoonRay, whose notices are above. Its encryption (ECDH P-256
+key exchange, AES-256-GCM) and its network discovery use Windows' own Cryptography API: Next Generation and network
+libraries, which are part of Windows and are not shipped with the kit; it bundles no other third-party code.
 
 ## ISPC Texture Compressor
 

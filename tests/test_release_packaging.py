@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""What a release package ships beside the kit's tracked files (tools/package_development_release.py takes the kit's bin
+files one by one), and the one third-party text it carries (THIRD_PARTY.md, shipped as the kit's THIRD_PARTY.txt)."""
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def read(relative):
+    return (ROOT / relative).read_text(encoding='utf-8')
+
+
+class ReleasePackaging(unittest.TestCase):
+    def test_the_kit_ships_the_live_procedural_previews_and_the_sdk_notice(self):
+        # No release up to 0.6.3.2 had them (the user, 2026-12-12: "yes" to shipping them).
+        packager = read('tools/package_development_release.py')
+        self.assertIn("preview=ROOT/'build/native-avx/bin/modo_procedural_preview.dll'", packager)
+        self.assertIn("kit[prefix+'bin/modo_procedural_preview.dll']=preview", packager)
+        self.assertIn("kit[prefix+'bin/SDK-NOTICE.txt']=ROOT/'native-modo/SDK-NOTICE.txt'", packager)
+        # Where its build puts it, and what the kit loads.
+        self.assertIn("TARGET = ROOT / 'build/native-avx/bin/modo_procedural_preview.dll'", read('tools/build_procedural_preview.py'))
+        self.assertIn("LIBRARY = 'modo_procedural_preview.dll'", read('kit/MoonRayForModo/python/moonray_modo/node_previews.py'))
+        self.assertIn('The Foundry Group LLC', read('native-modo/SDK-NOTICE.txt'))
+        # The package check fails a package without them.
+        check = read('tools/check_release_package.py')
+        for name in ('bin/modo_procedural_preview.dll', 'bin/SDK-NOTICE.txt'):
+            self.assertIn("'%s'" % name, check)
+
+    def test_one_third_party_text(self):
+        # The package's THIRD_PARTY.txt is THIRD_PARTY.md, and an install copies the kit's own THIRD_PARTY.txt. The two had
+        # drifted: 0.6.3.2 shipped without XPU2's OpenQMC credit, Rhea's Delaunator notice and Rhizome's.
+        self.assertIn("('THIRD_PARTY.md','THIRD_PARTY.txt')", read('tools/package_development_release.py'))
+        self.assertEqual(read('THIRD_PARTY.md'), read('kit/MoonRayForModo/THIRD_PARTY.txt'))
+
+    def test_it_credits_what_the_release_holds(self):
+        text = read('THIRD_PARTY.md')
+        start = text.index('## OpenQMC')
+        openqmc = text[start:text.index('\n## ', start + 3)]
+        self.assertIn('XPU2', openqmc)
+        self.assertIn('runtime-xpu2/OPENQMC_LICENSE.txt', openqmc)
+        self.assertIn("'OPENQMC_LICENSE.txt', 'OPENQMC_LICENSE_NVIDIA.txt'", read('xpu2/interactive/build_session.py'))
+        self.assertIn('`bin/SDK-NOTICE.txt`', text)
+        self.assertIn('Delaunator', text)
+        self.assertIn('## Rhizome', text)
+        self.assertIn('## ISPC Texture Compressor', text)
+
+
+if __name__ == '__main__':
+    unittest.main()

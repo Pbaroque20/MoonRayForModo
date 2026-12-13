@@ -63,6 +63,14 @@ def main():
     lxo2rdl=ROOT/'build/native-avx/bin/lxo2rdl.exe'
     if not lxo2rdl.is_file():raise ValueError('Build lxo2rdl.exe first: tools/build_lxo2rdl.py')
     kit[prefix+'bin/lxo2rdl.exe']=lxo2rdl
+    # The graph editor's live pictures of Modo procedural nodes (tools/build_procedural_preview.py, node_previews.library):
+    # without it a node's picture is MoonRay's render alone and does not follow a value as it is dragged.
+    preview=ROOT/'build/native-avx/bin/modo_procedural_preview.dll'
+    if not preview.is_file():raise ValueError('Build modo_procedural_preview.dll first: tools/build_procedural_preview.py')
+    kit[prefix+'bin/modo_procedural_preview.dll']=preview
+    # The Modo SDK's notice, for its C++ wrapper code compiled into MoonRayGeometry.lx (THIRD_PARTY.md): its license asks that
+    # it go with every copy.
+    kit[prefix+'bin/SDK-NOTICE.txt']=ROOT/'native-modo/SDK-NOTICE.txt'
     for source,name in [('LICENSE','LICENSE.txt'),('THIRD_PARTY.md','THIRD_PARTY.txt'),('docs/INSTALLATION.md','INSTALLATION.md'),('README.md','README.md')]:kit[prefix+name]=ROOT/source
     # The About window's build number, stamped as the package is made.
     from build_number import FILE,number
