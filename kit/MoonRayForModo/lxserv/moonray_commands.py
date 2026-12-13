@@ -212,8 +212,9 @@ def object_command(key):
 
 
 class RoundWidth(lxu.command.BasicCommand):
-    """Rounded Edge Width as a distance in the object's own unit (Width Unit; the user, 2026-12-13): shown as '3 mm',
-    typed as a bare number in that unit or with a unit of its own ('0.2 in'). Kept in metres (round_width)."""
+    """Rounded Edge Width as a distance (the user, 2026-12-13): shown in the object's Width Unit ('3 mm'); typed as a
+    bare number in Modo's Default Unit, or with a unit of its own ('0.2 in'), Width Unit then that unit
+    (round_edges.width_entered). Kept in metres (round_width)."""
     def __init__(self):
         super().__init__()
         self.dyna_Add('value', lx.symbol.sTYPE_STRING)
@@ -231,10 +232,12 @@ class RoundWidth(lxu.command.BasicCommand):
 
     def basic_Execute(self, msg, flags):
         from moonray_modo import properties, options, round_edges
-        text = self.dyna_String(0)
+        metres, unit = round_edges.width_entered(self.dyna_String(0), round_edges.scene_unit())
         for item in properties.selected_geometry():
             values = options.object_values(properties.read(item))
-            values['round_width'] = round_edges.width_typed(text, values['round_width_unit'])
+            values['round_width'] = metres
+            if unit is not None:
+                values['round_width_unit'] = unit
             properties.write(item, options.object_values(values))
 
     def cmd_Query(self, index, query):

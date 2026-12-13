@@ -291,7 +291,10 @@ class WidthUnit(unittest.TestCase):
     """The user, 2026-12-13: Rounded Edge Width "into a proper distance field, but also have the user choose a measurement
     unit, along while coordinating the measurement abbreviation with the chosen unit type". Kept in metres."""
     def test_shown_in_the_chosen_unit_with_its_abbreviation(self):
-        self.assertEqual([u[0] for u in round_edges.WIDTH_UNITS], ['mm', 'cm', 'm', 'in'])
+        # Microns and feet after the first four (a scene's chosen unit keeps its index).
+        self.assertEqual([u[0] for u in round_edges.WIDTH_UNITS], ['mm', 'cm', 'm', 'in', 'um', 'ft'])
+        self.assertEqual(round_edges.width_text(0.00004, 4), '40 um')
+        self.assertEqual(round_edges.width_text(0.3048, 5), '1 ft')
         self.assertEqual(round_edges.width_text(0.003, 0), '3 mm')
         self.assertEqual(round_edges.width_text(0.003, 1), '0.3 cm')
         self.assertEqual(round_edges.width_text(0.003, 2), '0.003 m')
@@ -312,11 +315,35 @@ class WidthUnit(unittest.TestCase):
             with self.assertRaises(ValueError):
                 round_edges.width_typed(bad, 0)
 
+    def test_a_bare_number_in_modos_unit_one_with_a_unit_turns_the_tab_to_it(self):
+        # The user, 2026-12-13: "typing any number would default to metres (or whatever the modo scene units is), but if
+        # you put mm it'll turn to millimeters, and so on".
+        def entered(text, scene='meters'):
+            metres, unit = round_edges.width_entered(text, scene)
+            return round(metres, 12), unit
+        self.assertEqual(entered('0.003'), (0.003, 2))
+        self.assertEqual(entered('3', 'millimeters'), (0.003, 0))
+        self.assertEqual(entered('2', 'inches'), (0.0508, 3))
+        self.assertEqual(entered('1', 'kilometers'), (1000.0, None))  # no such width unit: the one shown is kept
+        self.assertEqual(entered('3', 'game units'), (3.0, 2))  # one it does not know: metres
+        self.assertEqual(entered('5 mm'), (0.005, 0))
+        self.assertEqual(entered('0.3 cm', 'inches'), (0.003, 1))
+        self.assertEqual(entered('0.2in'), (0.00508, 3))
+        self.assertEqual(entered('40 um'), (0.00004, 4))
+        self.assertEqual(entered("0.01'"), (0.003048, 5))
+        self.assertEqual(entered(' 2,5 Millimeters '), (0.0025, 0))
+        for bad in ('', 'abc', '3 parsecs', '-1 mm'):
+            with self.assertRaises(ValueError):
+                round_edges.width_entered(bad)
+        commands = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_commands.py').read_text(encoding='utf-8')
+        self.assertIn('round_edges.width_entered(self.dyna_String(0), round_edges.scene_unit())', commands)
+        self.assertEqual(round_edges.scene_unit(), 'meters')  # outside Modo
+
     def test_the_setting_and_the_tab(self):
         from moonray_modo import options, scene_setup
         self.assertEqual(options.OBJECT['round_width_unit'][0], 0)
         self.assertIn('round_width_unit', scene_setup.ROUND_KEYS)
-        self.assertEqual(options.object_values({'round_width_unit': 7})['round_width_unit'], 3)
+        self.assertEqual(options.object_values({'round_width_unit': 7})['round_width_unit'], 5)
         with self.assertRaises(ValueError):
             options.object_values({'round_width_unit': 'mm'})
         layout = (ROOT / 'kit/MoonRayForModo/layout.cfg').read_text(encoding='utf-8')

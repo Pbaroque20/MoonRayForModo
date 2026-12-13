@@ -332,14 +332,64 @@ def emit(scene, names, lines):
 
 
 # The units the width is shown and typed in on the MoonRay tab (options round_width_unit, its index): abbreviation, name,
-# metres in one. The width is kept in metres; the unit only shows it.
-WIDTH_UNITS = (('mm', 'Millimetres', 0.001), ('cm', 'Centimetres', 0.01), ('m', 'Metres', 1.0), ('in', 'Inches', 0.0254))
-# What may follow a typed number besides the units above: their other spellings, and feet.
-_TYPED = {'mm': 0.001, 'millimetre': 0.001, 'millimetres': 0.001, 'millimeter': 0.001, 'millimeters': 0.001,
-          'cm': 0.01, 'centimetre': 0.01, 'centimetres': 0.01, 'centimeter': 0.01, 'centimeters': 0.01,
-          'm': 1.0, 'metre': 1.0, 'metres': 1.0, 'meter': 1.0, 'meters': 1.0,
-          'in': 0.0254, 'inch': 0.0254, 'inches': 0.0254, '"': 0.0254, 'ft': 0.3048, 'foot': 0.3048, 'feet': 0.3048, "'": 0.3048,
-          'um': 1e-6, 'micron': 1e-6, 'microns': 1e-6}
+# metres in one. The width is kept in metres; the unit only shows it. Microns and feet after the first four, so that a
+# scene's chosen unit keeps its index.
+WIDTH_UNITS = (('mm', 'Millimetres', 0.001), ('cm', 'Centimetres', 0.01), ('m', 'Metres', 1.0), ('in', 'Inches', 0.0254),
+               ('um', 'Microns', 1e-6), ('ft', 'Feet', 0.3048))
+# What may follow a typed number: each unit's spellings, and the unit (its index) it is.
+_SPELLINGS = (('mm', 'millimetre', 'millimetres', 'millimeter', 'millimeters'),
+              ('cm', 'centimetre', 'centimetres', 'centimeter', 'centimeters'),
+              ('m', 'metre', 'metres', 'meter', 'meters'),
+              ('in', 'inch', 'inches', '"'),
+              ('um', 'micron', 'microns', 'micrometre', 'micrometres', 'micrometer', 'micrometers'),
+              ('ft', 'foot', 'feet', "'"))
+_TYPED_UNIT = {spelling: index for index, spellings in enumerate(_SPELLINGS) for spelling in spellings}
+_TYPED = {spelling: WIDTH_UNITS[index][2] for spelling, index in _TYPED_UNIT.items()}
+# Modo's distance units (Preferences > Accuracy and Units: Default Unit, pref units.default): metres in one, and the
+# width unit each is, where it is one.
+SCENE_UNITS = {'micrometers': (1e-6, 4), 'millimeters': (0.001, 0), 'centimeters': (0.01, 1), 'meters': (1.0, 2),
+               'kilometers': (1000.0, None), 'megameters': (1e6, None), 'mils': (2.54e-5, None), 'inches': (0.0254, 3),
+               'feet': (0.3048, 5)}
+
+
+def scene_unit():
+    """Modo's Default Unit (pref units.default), as SCENE_UNITS names it; metres where it cannot be read or is none of
+    them (Game Units)."""
+    try:
+        import lx
+        if str(lx.eval('pref.value units.system ?')).lower().startswith('game'):
+            return 'meters'
+        unit = str(lx.eval('pref.value units.default ?')).lower()
+    except Exception:
+        return 'meters'
+    return unit if unit in SCENE_UNITS else 'meters'
+
+
+def width_entered(text, scene='meters'):
+    """A width typed on the tab: (metres, the unit to show it in from now: its index, or None to keep the one shown). A
+    bare number is in Modo's Default Unit (scene, as SCENE_UNITS names it); one with a unit of its own is in that unit,
+    and the tab shows that unit from then on ('5 mm': millimetres). The user, 2026-12-13: "typing any number would
+    default to metres (or whatever the modo scene units is), but if you put mm it'll turn to millimeters". Raises
+    ValueError for anything else, or below 0."""
+    raw = str(text).strip().lower().replace(',', '.')
+    if not raw:
+        raise ValueError('Type a width, such as 0.003 or 3 mm')
+    number = raw.rstrip('abcdefghijklmnopqrstuvwxyz"\' ')
+    suffix = raw[len(number):].strip()
+    try:
+        value = float(number)
+    except ValueError:
+        raise ValueError('Not a width: %s (type a number, such as 0.003 or 3 mm)' % text)
+    if suffix:
+        if suffix not in _TYPED_UNIT:
+            raise ValueError('Unknown unit: %s (mm, cm, m, in, um or ft)' % suffix)
+        scale, unit = _TYPED[suffix], _TYPED_UNIT[suffix]
+    else:
+        scale, unit = SCENE_UNITS.get(scene, SCENE_UNITS['meters'])
+    metres = value * scale
+    if not math.isfinite(metres) or metres < 0:
+        raise ValueError('A width is 0 or more')
+    return metres, unit
 
 
 def width_unit(index):
@@ -375,7 +425,7 @@ def width_typed(text, unit):
         raise ValueError('Not a width: %s (type a number, such as 3 or 3 mm)' % text)
     if suffix:
         if suffix not in _TYPED:
-            raise ValueError('Unknown unit: %s (mm, cm, m or in)' % suffix)
+            raise ValueError('Unknown unit: %s (mm, cm, m, in, um or ft)' % suffix)
         scale = _TYPED[suffix]
     else:
         scale = width_unit(unit)[2]
