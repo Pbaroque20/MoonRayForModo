@@ -13,6 +13,7 @@ each engine reads it and turns the normal at a hit by the edges within the width
 any scale, a record an edge. Nothing is baked or cached for them: the crease where two separate meshes meet is left as
 modelled (the user, 2026-12-12: "rounded edges shouldn't bake")."""
 import math
+from collections import OrderedDict
 
 # Where MoonRay and XPU2 read the text: a UserData of this name (tools/port_round_edges.py, xpu2 cpu_scene.h).
 NAME = '/modo/round_edges'
@@ -240,37 +241,82 @@ def mitres(edges):
     return planes
 
 
+# Each rounding mesh's lines, kept while the mesh holds the very lists they were worked out from (host.snapshot keeps
+# the meshes it does not read again) and its place and rounding settings are the same. A tester, 2026-12-13: "Changes
+# on the scene graph take around 30 seconds to trigger an update" with rounded edges; every edge of every rounding mesh
+# was found and written again at every update (half a million ribbed polygons: 42 s, whatever changed). One entry for
+# each mesh and space, the newest replacing the one before, the oldest let go past KEPT_LIMIT.
+_KEPT = OrderedDict()
+KEPT_LIMIT = 512
+# The description last made in each space, and what it was made of: made of the same, the same text is given again (the
+# one object), which the scene text's escaping (rdla.string) and comparison (scene_delta) then take at once.
+_LAST = {}
+# Each record's line, its numbers to seven figures, made by one formatting each.
+_E_LINE = 'e ' + ' '.join(['%.7g'] * 18)
+_M_LINE = 'm ' + ' '.join(['%.7g'] * 6)
+_K_LINE = 'k ' + ' '.join(['%.7g'] * 17)
+
+
+def _mesh_lines(mesh, local):
+    """A rounding mesh's records (round_core.h's 'e', 'm' and 'k' lines) as one text, and how many edges and corners
+    they are; None where it has none."""
+    key = (str(mesh.get('identity', '')), bool(local))
+    held = (mesh.get('vertices'), mesh.get('faces'), mesh.get('face_materials'))
+    settings = mesh.get('geometry_settings') or {}
+    extra = (None if local else tuple(mesh.get('matrix') or ()), settings.get('round_width'), settings.get('round_angle', 40.0),
+             bool(settings.get('round_same_surface')), bool(mesh.get('subdivision')), bool(mesh.get('instances')))
+    entry = _KEPT.get(key)
+    if entry is not None and all(a is b for a, b in zip(entry[0], held)) and entry[1] == extra:
+        _KEPT.move_to_end(key)
+        return entry[2]
+    edges, corners = rounded(mesh, None, local)
+    value = None
+    if edges:
+        lines = []
+        for (a, b, n1, n2, width, c, radius, convex), planes in zip(edges, mitres(edges)):
+            lines.append(_E_LINE % (*a, *b, *n1, *n2, width, *c, radius, 1.0 if convex else 0.0))
+            if planes:
+                lines.append(_M_LINE % (*planes[0], *planes[1]))
+        lines += [_K_LINE % (*p, *c, radius, *ns[0], *ns[1], *ns[2], width) for p, c, radius, ns, width in corners]
+        value = (len(edges) + len(corners), '\n'.join(lines))
+    _KEPT[key] = (held, extra, value)
+    _KEPT.move_to_end(key)
+    while len(_KEPT) > KEPT_LIMIT:
+        _KEPT.popitem(last=False)
+    return value
+
+
 def description(scene, names, local=False):
     """rounding/round_core.h's text for the scene's rounding meshes: names maps a mesh's identity to the names it renders
     under (a mesh may be split into several). local: each mesh's edges once, in its own space, its other names the same
     ('same <name> <first>'): for a renderer that takes each ray into the instance's space at its moment (MoonLightIPR), so
     the fillets follow instances and motion blur."""
     materials = scene.get('materials') or {}
-    lines = []
+    parts = []
     for mesh in scene.get('meshes') or []:
-        edges, corners = rounded(mesh, materials, local)
-        if not edges:
+        made = _mesh_lines(mesh, local)
+        if made is None:
             continue
+        count, body = made
         identity = str(mesh.get('identity', ''))
         through = lets_light_through(mesh, materials)
         highlights = highlights_only(mesh)
         for at, name in enumerate(names.get(identity, [])):
             if local and at:
-                lines.append('same %s %s' % (name, names[identity][0]))
+                parts.append('same %s %s' % (name, names[identity][0]))
                 continue
-            lines.append('mesh %s %d' % (name, len(edges) + len(corners)))
+            parts.append('mesh %s %d' % (name, count))
             if through:
-                lines.append('through')
+                parts.append('through')
             if highlights:
-                lines.append('highlights')
-            ends = mitres(edges)
-            for (a, b, n1, n2, width, c, radius, convex), planes in zip(edges, ends):
-                lines.append('e %s' % ' '.join('%.7g' % v for v in (*a, *b, *n1, *n2, width, *c, radius, 1.0 if convex else 0.0)))
-                if planes:
-                    lines.append('m %s' % ' '.join('%.7g' % v for v in (*planes[0], *planes[1])))
-            lines += ['k %s' % ' '.join('%.7g' % v for v in (*p, *c, radius, *ns[0], *ns[1], *ns[2], width))
-                      for p, c, radius, ns, width in corners]
-    return '\n'.join(lines)
+                parts.append('highlights')
+            parts.append(body)
+    last = _LAST.get(bool(local))
+    if last is not None and len(last[0]) == len(parts) and all(a is b or a == b for a, b in zip(last[0], parts)):
+        return last[1]
+    text = '\n'.join(parts)
+    _LAST[bool(local)] = (parts, text)
+    return text
 
 
 def emit(scene, names, lines):

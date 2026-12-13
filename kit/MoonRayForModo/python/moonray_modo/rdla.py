@@ -46,10 +46,22 @@ def string(value):
     return _string(value)
 
 
+# The characters of an ASCII text written as numbers (_string), as the byte loop below writes them; but for the newline,
+# taken first, they are rare.
+_CONTROLS = re.compile('[\x00-\x1f\x7f]')
+
+
 @lru_cache(maxsize=1 << 18)   # a scene from Modo can name a hundred thousand objects
 def _string(value):
     # RDLA is Lua, not JSON; escape UTF-8 bytes, not JSON unicode escapes. The same names are written at every
     # render of a scene, thousands of them, so each is worked out once.
+    if value.isascii():
+        # By whole-text replacements, not a byte at a time: the rounded edges' and booleans' descriptions are tens of
+        # megabytes (a byte at a time, 2 s for each 12 MB at every update that changed them; str.translate, 35 s for 95).
+        escaped = value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\010')
+        if _CONTROLS.search(escaped):
+            escaped = _CONTROLS.sub(lambda found: '\\%03d' % ord(found.group()), escaped)
+        return '"' + escaped + '"'
     out = []
     for byte in value.encode('utf-8'):
         if byte == 34:
