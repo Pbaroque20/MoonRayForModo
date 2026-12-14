@@ -73,6 +73,10 @@ struct RenderOptions {
     // stopped frame (Rhea: the next camera move's picture comes from the CPU's scene, ahead of the GPU) and drains the lane
     // before the GPU takes anything new (GpuLane::inFlight, poll). On the user's car the launches out took 0.25 to 1.3 s.
     bool abandonOnCancel = false;
+    // A stop cuts the GPU's launches out short (GpuLane::cutShort): their remaining samples are not rendered, and the stop
+    // waits for the samples in hand alone. For a frame whose film nobody takes once it is cancelled (the session's coarse
+    // first pass, its pictures already shown).
+    bool cutShortOnCancel = false;
     // A preview session's watch over the frame (none: the frame runs to its end).
     struct Watch* watch = nullptr;
     // Partial shading: a GPU sample whose fine-detail tile is not resident finishes from the texture's next level up
@@ -678,6 +682,8 @@ public:
         };
 
         double gpuRate = 0;  // samples a second, timed on the device, smoothed
+        double lastLaunchSeconds = 0;  // the last launch collected: its time on the card and its samples (a cut's report)
+        U64 lastLaunchSamples = 0;
         U64 queuedSamples = 0, stalls = 0, lastParked = 0;
         // The GPU's cellular workers, each in its cell (async_grid.h choose): a launch's share each.
         std::vector<U32> gpuCells(useGpu ? std::max(1u, o.gpuWorkers) : 0u, ~0u);
@@ -837,6 +843,8 @@ public:
                         }
                     }
                     queuedSamples -= std::min(queuedSamples, c.samples);
+                    lastLaunchSeconds = c.deviceSeconds;
+                    lastLaunchSamples = c.samples;
                     // Every launch's rate, kept across frames for realtime's launch sizes (launchSize).
                     if (c.deviceSeconds > 0 && c.samples > 0) gpu_->noteRate(double(c.samples + c.parkedRun + c.refinesRun) / c.deviceSeconds);
                     // Launches too small to keep the GPU full understate its rate.
@@ -865,7 +873,9 @@ public:
                     grid.setRates(cardsRate, elapsed > 0.05 && cpuLane.threads() ? double(cpuLane.counters.samples.load()) / elapsed / workers : 0.0,
                                   workers, o.windowMs / 1000.0);
                 }
-                while (failure.empty() && gpu_->ready()) {
+                // A frame cut short on a stop holds one launch out, not two: a launch queued behind the running one begins
+                // before the cut's write reaches its counters (cutShort), its threads each with a sample in hand.
+                while (failure.empty() && gpu_->ready() && !(o.cutShortOnCancel && gpu_->inFlight())) {
                     const double claimStart = at();
                     // Provisional samples whose tiles have landed go back to the GPU first; with no chunk left and
                     // nothing in flight, any (their tiles are asked for again), so the frame never waits on the CPU.
@@ -1063,6 +1073,14 @@ public:
         // Stopped or drained: no more work is handed out; the workers' chunks in hand and the GPU's queued
         // launches finish (their parked samples are dropped).
         const double stopBegan = at();
+        if (cancelled && failure.empty() && o.cutShortOnCancel && useGpu && !o.abandonOnCancel) {
+            gpu_->cutShort();
+            for (Card& card : cards) {
+                card.lane->use();
+                card.lane->cutShort();
+            }
+            if (!cards.empty()) gpu_->use();
+        }
         if (!failure.empty() || cancelled || drained) cpuLane.cancel();
         cpuLane.finish();
         cpuLane.waitParked();  // the frame's grid and film outlive every worker's use
@@ -1074,8 +1092,14 @@ public:
         }
         if ((cancelled || drained) && useGpu && !(cancelled && o.abandonOnCancel)) {
             Completion c;
+            const bool cut = cancelled && o.cutShortOnCancel;
             while (gpu_->inFlight())
                 if (!gpu_->poll(c)) std::this_thread::yield();
+                else if (cut) {
+                    std::printf("MoonRay XPU2: a launch cut short: %.2f s on the card, out %.2f s after the stop (the one before it: %.2f s for %llu samples)\n",
+                                c.deviceSeconds, at() - stopBegan, lastLaunchSeconds, (unsigned long long)lastLaunchSamples);
+                    std::fflush(stdout);
+                }
             for (Card& card : cards) {
                 card.lane->use();
                 while (card.lane->inFlight())

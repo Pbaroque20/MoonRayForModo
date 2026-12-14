@@ -512,6 +512,28 @@ Follow-ups (2026-11-26, test files test-results/xpu2-followups):
   hits alone). The test scene with its wall as glass: 6 of 12 stand-ins in view (3 behind the glass) instead of 3, for
   under 10 ms of rays; the final picture the same to the bit either way.
 
+Renders and their first picture (2026-12-13, test files test-results/xpu2-blend; a dragon of 175,288 control triangles,
+displaced, subdivided to 5.6 M, 1280x720 at 16 samples, RTX 3090, cold cache):
+
+- **Renders take the coarse pass too.** Since 2026-12-11 they had waited for the full scene (the coarse frame rendered
+  nearly to its end and then started again). The full frame's pictures now go on from the coarse pass's, mixed with them
+  until they come as far (`carryOn`, `blendUntil`), so no picture seems to start again. The coarse pass renders on the
+  card alone (with no card, on half the processor's threads): rendered on both, the full geometry took 73 s instead of 36.
+- **Control-cage stand-ins.** A subdivision surface's stand-in in a coarse plan is its control cage as a plain mesh
+  (`cage`, cpu_scene.h), not displaced, made lighter where dense (`coarseMesh`), not MoonRay's subdivision at a quarter
+  of its resolution: that took 10.5 s of the coarse plan's 11 (one geometry thread), and the full plan began after it.
+  The coarse plan now takes 1.1 s. `XPU2_SESSION_COARSE_CAGE=0`: as before.
+- **Launches cut short.** The coarse pass stops when the full geometry is ready, and the card's launches out finished
+  first: 11.8 s of them (about 22K samples a second, two launches of 131K to 242K samples queued). A frame with
+  `RenderOptions::cutShortOnCancel` (the coarse pass) keeps one launch out, and its stop pushes that launch's claim
+  counters past its items from a stream of their own (`GpuLane::cutShort`), its threads ending after the samples in hand:
+  0.98 s. The write is sent at once (`cuEventQuery`): Windows' display driver held it in its batch until the launch had
+  ended. The next frame's `begin` clears the state behind the cut in the lane's stream.
+
+From the scene's arrival, against 0.6.3.2: first picture 3.6 s (43.4 s); the full frame begun at 41.8 s (40.0 s), as fast
+from there within about 5%. The same scene at 320x180 rendered to its end: the final picture the same to the bit
+(test-results/xpu2-blend/end-new and end-installed), done 3 s sooner.
+
 ## Order
 
 As of 2026-10-30, where it could be checked against the code:

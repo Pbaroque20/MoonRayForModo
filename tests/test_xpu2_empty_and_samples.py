@@ -84,12 +84,29 @@ class WhatRanOut(unittest.TestCase):
 
 
 class CoarseRenders(unittest.TestCase):
-    def test_renders_never_start_coarse(self):
-        # A final render starts with the full scene (the user, 2026-12-11: the coarse pass restarted the mosquito at 83%);
-        # its switch was taken out ("remove the coarse first picture option"). Realtime keeps its quick first picture.
+    def test_renders_start_coarse_without_restarting(self):
+        # 2026-12-11: the coarse pass restarted the mosquito at 83%, so renders waited for the full scene. 2026-12-13 (the
+        # user: "first pixel timing and accumulative updates without restart"; "you should have it viewable even for
+        # animation"): renders take the coarse first pass again, the full frame's pictures going on from its own (carryOn),
+        # its switch still gone ("remove the coarse first picture option").
         session = (XPU2 / 'xpu2_session.cc').read_text(encoding='utf-8')
-        self.assertIn('limits.coarse = coarseFirst && realtimeAsked() && !plan && heavyTessellation();', session)
+        self.assertIn('limits.coarse = coarseFirst && !plan && heavyTessellation();', session)
+        self.assertIn('carryOn(reached);', session)
         self.assertNotIn('XPU2_SESSION_COARSE_RENDERS', session)
+        # The coarse pass on the card alone, its launches cut short once the full geometry is ready (11.8 s to finish
+        # them on a heavy dragon), and a subdivision surface's stand-in its control cage, not MoonRay's subdivision.
+        self.assertIn('if (firstOptions.mode == 2) firstOptions.mode = 1;', session)
+        self.assertIn('firstOptions.cutShortOnCancel = true;', session)
+        render = (XPU2 / 'async_render.h').read_text(encoding='utf-8')
+        self.assertIn('if (cancelled && failure.empty() && o.cutShortOnCancel && useGpu && !o.abandonOnCancel) {', render)
+        self.assertIn('gpu_->ready() && !(o.cutShortOnCancel && gpu_->inFlight())', render)
+        gpu = (XPU2 / 'async_gpu.h').read_text(encoding='utf-8')
+        self.assertIn('void cutShort() {', gpu)
+        self.assertIn('driver.cuEventQuery_p(cutDone_->value);', gpu)
+        scene = (XPU2 / 'cpu_scene.h').read_text(encoding='utf-8')
+        self.assertIn('const bool cage=cageOn&&coarseTessellation()&&paths&&subdGeometry', scene)
+        self.assertIn('if(cage){displacementShader=nullptr;objectDisplaced=false;}', scene)
+        self.assertIn('if(paths&&get<rdl::Bool>(o,"is_subd")&&!cage){', scene)
         kit = ROOT / 'kit/MoonRayForModo'
         for name in ('python/moonray_modo/preferences.py', 'python/moonray_modo/native.py', 'preferences.cfg', 'lxserv/moonray_preferences.py'):
             text = (kit / name).read_text(encoding='utf-8')

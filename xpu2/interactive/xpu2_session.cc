@@ -1283,7 +1283,12 @@ struct Scene {
         }
         auto full = cpu::prepare(replica, frame, coarsePlan, limits, assetRoot(), cpu::Domain::SurfaceTextures, true, true);
         if (cancel && cancel->load()) throw cpu::Cancelled{};  // its CPU scene not built for nothing
-        return {full, std::make_unique<async::CpuScene>(full)};
+        // Where the full geometry's time went, beside the coarse first pass: the plan by its stages, then the CPU's scene.
+        const auto sceneBegan = std::chrono::steady_clock::now();
+        auto scene = std::make_unique<async::CpuScene>(full);
+        logPreparation(limits.coarse ? "the visible geometry prepared beside the coarse first pass" : "the full geometry prepared beside the coarse first pass",
+                       0.0, std::chrono::duration<double>(std::chrono::steady_clock::now() - sceneBegan).count());
+        return {full, std::move(scene)};
     }
     // The classification's summary for the log: objects by class, the GPU families the scene's objects need on
     // each side, the objects that send the scene to MoonRay.
@@ -4279,6 +4284,9 @@ int session(const Args& args, const fs::path& directory) {
                     // frame began that much later (2026-12-13). With no card, on half the processor's threads.
                     if (firstOptions.mode == 2) firstOptions.mode = 1;
                     else if (firstOptions.mode == 0) firstOptions.threads = std::max(1u, firstOptions.threads / 2);
+                    // Its launches out cut short when it stops (the full geometry ready, an edit): its pictures are shown
+                    // already, and the full frame waited behind them (11.8 s on the heavy dragon).
+                    firstOptions.cutShortOnCancel = true;
                     bool stopped = false;
                     async::RenderResult coarse;
                     for (;;) {
@@ -4332,8 +4340,9 @@ int session(const Args& args, const fs::path& directory) {
                         hideBelow = std::min(reached, 0.25);
                         frameShown = false;
                         carryOn(reached);
-                        std::printf("MoonRay XPU2: coarse first pass: %u meshes lighter, rendered to %.0f%%; the full geometry ready in %.2f s; "
-                                    "its picture goes on into the full frame's to %.0f%%\n", lighter, reached * 100.0, fullSeconds, blendUntil * 100.0);
+                        std::printf("MoonRay XPU2: coarse first pass: %u meshes lighter, rendered to %.0f%%, its launches out finished in %.2f s; "
+                                    "the full geometry ready in %.2f s; its picture goes on into the full frame's to %.0f%%\n", lighter, reached * 100.0,
+                                    coarse.stopGpuSeconds, fullSeconds, blendUntil * 100.0);
                         std::fflush(stdout);
                     }
                 }

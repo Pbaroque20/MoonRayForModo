@@ -1589,6 +1589,39 @@ public:
         return true;
     }
 
+    // Cuts the launches out short, for a frame cancelled whose remaining samples nobody wants (RenderOptions::
+    // cutShortOnCancel): each launch's claim counters are pushed past its items from a stream of the cut's own, through
+    // the copy engine beside the running launch, so that its threads stop after the samples in hand; a launch queued
+    // behind it the same as it begins (its counters are cleared in the lane's stream just before, launch()). What they
+    // leave reaches no film: the next frame's begin() clears the device's state, behind the cut in the lane's stream.
+    // A heavy dragon's coarse first pass took 11.8 s to finish its two launches out (131K samples each, about 22K a
+    // second) after its full geometry was ready (2026-12-13). Not the pass chain's launches (their own counter).
+    void cutShort() {
+        if (inFlight_.empty() || !state_ || !stream_) return;
+        if (!cutStream_) {
+            gpu::Driver::check(driver.cuStreamCreate_p(&cutStream_, CU_STREAM_NON_BLOCKING));
+            cutPast_ = pinned(sizeof(U32));
+            *static_cast<U32*>(cutPast_->host()) = 0x80000000u;  // past any launch's items, far from wrapping
+            cutDone_ = std::make_shared<TimingEvent>(driver);
+        }
+        bool cut = false;
+        for (const Flight& f : inFlight_) {
+            if (f.chain || !f.readback || !f.readback->begun) continue;
+            const size_t slot = size_t(f.launch % Slots) * sizeof(U32);
+            gpu::Driver::check(driver.cuStreamWaitEvent_p(cutStream_, f.readback->begun->value, 0));
+            for (const size_t at : {offsetof(DeviceState, refineClaimed), offsetof(DeviceState, unparked), offsetof(DeviceState, claimed)})
+                gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(state_->pointer + at + slot, cutPast_->host(), sizeof(U32), cutStream_));
+            cut = true;
+        }
+        if (!cut) return;
+        // What the lane's stream takes next (the next frame's state cleared), after the cut's writes.
+        gpu::Driver::check(driver.cuEventRecord_p(cutDone_->value, cutStream_));
+        gpu::Driver::check(driver.cuStreamWaitEvent_p(stream_, cutDone_->value, 0));
+        // Sent to the card now: Windows' display driver holds a stream's commands in a batch until something asks after
+        // them, and the writes waited there till the running launch had ended (8.35 s on the card, as long as one uncut).
+        driver.cuEventQuery_p(cutDone_->value);  // not ready yet, as expected
+    }
+
     // Collects the oldest launch if it has finished; never waits.
     bool poll(Completion& out) {
         if (inFlight_.empty() || !inFlight_.front().readback->done->ready()) return false;
@@ -4118,6 +4151,10 @@ private:
         for (auto& r : refineIn_) r.reset();
         if (stream_) driver.cuStreamDestroy_v2_p(stream_);
         stream_ = nullptr;
+        cutDone_.reset();
+        cutPast_.reset();
+        if (cutStream_) driver.cuStreamDestroy_v2_p(cutStream_);
+        cutStream_ = nullptr;
         if (chain_.module) driver.cuModuleUnload_p(chain_.module);
         chain_ = {};
         mapped_.destroy();
@@ -4139,6 +4176,10 @@ private:
     std::vector<double> chainRenders_;
     U64 chainsLaunched_ = 0, chainsCollected_ = 0;
     CUstream stream_ = nullptr;
+    // cutShort's stream, the value it writes past a launch's items (pinned) and its writes' end.
+    CUstream cutStream_ = nullptr;
+    B cutPast_;
+    std::shared_ptr<TimingEvent> cutDone_;
     B ring_, state_, parked_;
     // The deferred samples' ring (pinned), the host's place in it, and those read but not yet taken.
     B deferred_;

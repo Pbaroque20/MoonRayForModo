@@ -3907,6 +3907,19 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
    const auto& fc=o.get<rdl::IntVector>("face_vertex_count");
    polyGeometry=item.instancer||std::any_of(fc.begin(),fc.end(),[](int c){return c!=3;})||faceMask||get<rdl::Float>(o,"adaptive_error")>0.0f||get<rdl::Bool>(o,"reverse_normals")||
     !(get<rdl::Float>(o,"mesh_resolution")<=64.0f)||(mat&&(plan->materialRecords.at(materialIds.at(mat->getName())).flags&shade::MatPolyVertices));}
+  // The coarse first pass's stand-in for a subdivision surface: its control cage as a plain mesh, neither subdivided nor
+  // displaced, made lighter where it is dense as a plain mesh is (coarseMesh). MoonRay's subdivision at a quarter of the
+  // resolution cost most of what the full one does all the same (its topology), and the full geometry waited behind it
+  // (one geometry thread): a dragon of 175,288 control triangles, 10.5 s of its coarse plan's 11 (2026-12-13, the user:
+  // "let's try the control-cage stand-in"). Its parts each as a plain mesh's (faceMask). Not one an instancer places, one
+  // in motion, the bake camera's mesh or a volume's. XPU2_SESSION_COARSE_CAGE=0: subdivided at a quarter of its
+  // resolution, as before.
+  static const bool cageOn=[]{const char* v=std::getenv("XPU2_SESSION_COARSE_CAGE");return !(v&&v[0]=='0');}();
+  const bool cage=cageOn&&coarseTessellation()&&paths&&subdGeometry&&!item.instancer&&!item.moves&&!meshHasMotion(o)&&&o!=bakeGeometry&&
+                  !volumeShader;
+  // A stand-in is not displaced (its full plan's mesh is): a displaced cage of quads went to the plain mesh's displacement,
+  // which takes triangles alone, and the whole scene was left to MoonRay.
+  if(cage){displacementShader=nullptr;objectDisplaced=false;}
   need((paths||!layer.lookupDisplacement(id))&&(paths||!layer.lookupVolumeShader(id))&&(paths||!layer.lookupLightFilterSet(id))&&(paths||!layer.lookupShadowSet(id))&&(paths||!layer.lookupShadowReceiverSet(id)),o.getName()+": displacement/volume/filter/shadow links unsupported");
   int volumeIndex=-1;std::shared_ptr<MeshData> vdbBox;
   // A CutoutVolume: its indirect volume, held out on camera rays and read with no ray depth (none: no volume at all).
@@ -4094,12 +4107,12 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   // A displaced mesh MoonRay is about to tessellate uniformly (subdivision or PolyMesh): its size told from its faces and
   // mesh resolution first (about r x r times its triangles, 18 bytes a triangle with its share of vertices), so one the
   // machine cannot hold is refused now, not after its tessellation (an 8 M-triangle tyre took 30 s to be refused).
-  if(paths&&objectDisplaced&&(subdGeometry||polyGeometry)&&get<rdl::Float>(o,"adaptive_error")<=0.0f){
+  if(paths&&objectDisplaced&&(subdGeometry||polyGeometry)&&!cage&&get<rdl::Float>(o,"adaptive_error")<=0.0f){
    const auto& fc=o.get<rdl::IntVector>("face_vertex_count");size_t control=0;for(int n:fc)control+=n>=3?size_t(n-2):0;
    const double r=std::max(1.0,double(get<rdl::Float>(o,"mesh_resolution")));
    const size_t estimate=size_t(double(control)*r*r*18.0);
    need(plan->bytes+estimate<=limits.bytes+limits.bytes/4,geometryBudgetText(plan->bytes+estimate,limits.bytes)+" (estimated before tessellating "+o.getName()+")");}
-  if(paths&&get<rdl::Bool>(o,"is_subd")){
+  if(paths&&get<rdl::Bool>(o,"is_subd")&&!cage){
    // A subdivision surface: MoonRay's own tessellation (tessellateSubdivision), once for all its parts.
    // A displaced subdivision surface: MoonRay's displaceMesh in the tessellation, each vertex's value from its
    // assignment's displacement (subdDisplace), the textures its maps read decoded now.
@@ -4218,7 +4231,8 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
    else{PrepPart t{"polygon mesh from the tessellation"};data=polygonMesh(*surface,faceMask,meshName,std::move(sig),transform,polys);}
    ++plan->preparedMeshes;}
   }else{
-  need(!get<rdl::Bool>(o,"is_subd"),o.getName()+": subdivision unsupported");
+  // A subdivision surface only as the coarse pass's stand-in (cage), its control cage as it is.
+  need(cage||!get<rdl::Bool>(o,"is_subd"),o.getName()+": subdivision unsupported");
   // Supplied normals are the shading normals; on the path tracer a mesh without them smooths its own (PolyMeshCalcNv).
   if(spatial)need(!get<rdl::Bool>(o,"smooth_normal")||paths,"Spatial smooth normals unsupported");
   auto transform=shareInstance?rdl::Mat4d(scene_rdl2::math::one):item.instancer?instanceMatrix(item):spatial?affine(o):translation(o);if(!spatial)need(transform[3][2]==0,o.getName()+": only coplanar geometry supported");
