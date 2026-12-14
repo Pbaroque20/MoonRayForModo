@@ -10,15 +10,19 @@
 // uint32 each). The region: the mesh's bounds with three cells around them, or the box given. Inside or out by the
 // crossings of each grid row along X with the triangles (a watertight mesh: an odd count before a point is inside);
 // within three cells of a triangle the exact distance to the nearest one, beyond it three cells. Negative inside.
-// Written as sdf_booleans.h's GridFile reads it. With "cap" first: a primitive cutter's cut faces, exactly (below).
+// Written as sdf_booleans.h's GridFile reads it. With "cap" first: a primitive cutter's cut faces, exactly (below); with
+// "serve", the same for as long as the kit runs, its meshes kept made ready (below).
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <functional>
+#include <io.h>
 #include <map>
+#include <string>
 #include <vector>
 
 struct V {
@@ -64,26 +68,40 @@ static double distance2(V p, V a, V b, V c) {
     return dot(d, d);
 }
 
-// A mesh as the kit writes it ("MMSH1"); false where the file is not one.
-static bool readMesh(const char* path, std::vector<V>& v, std::vector<uint32_t>& tri) {
-    FILE* f = std::fopen(path, "rb");
-    if (!f) return false;
-    char magic[5];
+// A mesh as the kit writes it ("MMSH1"), from memory; false where the bytes are not one.
+static bool parseMesh(const char* data, size_t size, std::vector<V>& v, std::vector<uint32_t>& tri) {
     uint32_t nv = 0, nt = 0;
-    if (std::fread(magic, 1, 5, f) != 5 || std::memcmp(magic, "MMSH1", 5) || std::fread(&nv, 4, 1, f) != 1 || std::fread(&nt, 4, 1, f) != 1) {
-        std::fclose(f);
-        return false;
-    }
+    if (size < 13 || std::memcmp(data, "MMSH1", 5)) return false;
+    std::memcpy(&nv, data + 5, 4);
+    std::memcpy(&nt, data + 9, 4);
+    if (size != 13 + size_t(nv) * 12 + size_t(nt) * 12) return false;
     std::vector<float> vf(size_t(nv) * 3);
     tri.assign(size_t(nt) * 3, 0);
-    const bool read = std::fread(vf.data(), 4, vf.size(), f) == vf.size() && std::fread(tri.data(), 4, tri.size(), f) == tri.size();
-    std::fclose(f);
-    if (!read) return false;
+    std::memcpy(vf.data(), data + 13, vf.size() * 4);
+    std::memcpy(tri.data(), data + 13 + vf.size() * 4, tri.size() * 4);
     v.resize(nv);
     for (uint32_t i = 0; i < nv; ++i) v[i] = {vf[i * 3], vf[i * 3 + 1], vf[i * 3 + 2]};
     for (uint32_t t : tri)
         if (t >= nv) return false;
     return true;
+}
+
+static bool readFile(const char* path, std::vector<char>& bytes) {
+    FILE* f = std::fopen(path, "rb");
+    if (!f) return false;
+    std::fseek(f, 0, SEEK_END);
+    const long size = std::ftell(f);
+    std::fseek(f, 0, SEEK_SET);
+    bytes.resize(size > 0 ? size_t(size) : 0);
+    const bool read = size >= 0 && std::fread(bytes.data(), 1, bytes.size(), f) == bytes.size();
+    std::fclose(f);
+    return read;
+}
+
+// A mesh as the kit writes it ("MMSH1"); false where the file is not one.
+static bool readMesh(const char* path, std::vector<V>& v, std::vector<uint32_t>& tri) {
+    std::vector<char> bytes;
+    return readFile(path, bytes) && parseMesh(bytes.data(), bytes.size(), v, tri);
 }
 
 // ---- Cut faces ---------------------------------------------------------------------------------------------------
@@ -130,11 +148,35 @@ struct Polygon {
     std::vector<V> p;
 };
 
-// A mesh as the sweep reads it: its points, triangles, each point's welded twin, and its triangles in bricks.
+// A mesh as the sweep reads it: its points, triangles, each point's welded twin, its triangles in bricks, and its
+// bounds; all in its own space.
 struct MeshSet {
     std::vector<V> v;
     std::vector<uint32_t> tri, weld;
     std::vector<Brick> bricks;
+    V lo{0, 0, 0}, hi{0, 0, 0};
+};
+
+// A mesh where it stands: its own space to the world's, a 3x4 matrix by rows (world = m * (x, y, z, 1)). The cutter
+// stays in world space and each mesh is read through its matrix, so that a mesh moved keeps what was made ready of it
+// (its welds and bricks), and only the cut is worked out again (the user, 2026-12-13: "cut in the mesh's own space").
+struct Placed {
+    const MeshSet* mesh = nullptr;
+    double m[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    V world(V q) const {
+        return {m[0] * q.x + m[1] * q.y + m[2] * q.z + m[3], m[4] * q.x + m[5] * q.y + m[6] * q.z + m[7], m[8] * q.x + m[9] * q.y + m[10] * q.z + m[11]};
+    }
+    // A form on world space (d . world(q)) as one on the mesh's own: d . A q = (A^T d) . q.
+    V form(V d) const {
+        return {m[0] * d.x + m[4] * d.y + m[8] * d.z, m[1] * d.x + m[5] * d.y + m[9] * d.z, m[2] * d.x + m[6] * d.y + m[10] * d.z};
+    }
+    V origin() const { return {m[3], m[7], m[11]}; }
+    // A box of its own space (centre c, half sizes e) as one around it in world space.
+    void box(V c, V e, V& wc, V& we) const {
+        wc = world(c);
+        we = {std::fabs(m[0]) * e.x + std::fabs(m[1]) * e.y + std::fabs(m[2]) * e.z, std::fabs(m[4]) * e.x + std::fabs(m[5]) * e.y + std::fabs(m[6]) * e.z,
+              std::fabs(m[8]) * e.x + std::fabs(m[9]) * e.y + std::fabs(m[10]) * e.z};
+    }
 };
 
 struct Out {
@@ -162,8 +204,23 @@ static std::vector<P2> clip(const std::vector<P2>& in, P2 a, P2 b) {
     return out;
 }
 
-// The part of a polygon inside meshes[0] and outside every other mesh given (those that win where they overlap it).
-static void cutPolygon(const Polygon& poly, V centre, const std::vector<MeshSet>& meshes, Out& out) {
+// The part of a polygon (world space) inside meshes[0] and outside every other mesh given (those that win where they
+// overlap it). The plane and its sweep are the world's; each mesh's triangles are read in its own space through its
+// matrix (Placed), their crossings of the plane taken onto it by linear forms.
+static void cutPolygon(const Polygon& poly, V centre, const std::vector<Placed>& meshes, Out& out) {
+    // A polygon that nowhere reaches the mesh cut has nothing inside it.
+    {
+        V plo{1e300, 1e300, 1e300}, phi{-1e300, -1e300, -1e300};
+        for (const V& q : poly.p)
+            plo = {std::min(plo.x, q.x), std::min(plo.y, q.y), std::min(plo.z, q.z)}, phi = {std::max(phi.x, q.x), std::max(phi.y, q.y), std::max(phi.z, q.z)};
+        const MeshSet& cut = *meshes[0].mesh;
+        V mc, me;
+        meshes[0].box(mul(add(cut.lo, cut.hi), 0.5), mul(sub(cut.hi, cut.lo), 0.5), mc, me);
+        const double slack = 1e-9 * (1 + std::fabs(mc.x) + std::fabs(mc.y) + std::fabs(mc.z) + me.x + me.y + me.z);
+        if (plo.x > mc.x + me.x + slack || phi.x < mc.x - me.x - slack || plo.y > mc.y + me.y + slack || phi.y < mc.y - me.y - slack ||
+            plo.z > mc.z + me.z + slack || phi.z < mc.z - me.z - slack)
+            return;
+    }
     // Its plane: the normal by Newell's sum, turned away from the cutter's centre (outward), and two axes across it.
     std::vector<V> p;
     for (const V& q : poly.p)
@@ -201,11 +258,17 @@ static void cutPolygon(const Polygon& poly, V centre, const std::vector<MeshSet>
     // Each mesh's triangles across the plane, as segments; those beside the polygon or above it change nothing.
     std::vector<Seg> segs;
     for (int owner = 0; owner < int(meshes.size()); ++owner) {
-    const std::vector<V>& v = meshes[owner].v;
-    const std::vector<uint32_t>& tri = meshes[owner].tri;
-    const std::vector<uint32_t>& weld = meshes[owner].weld;
-    for (const Brick& b : meshes[owner].bricks) {
-        const V c = mul(add(b.lo, b.hi), 0.5), e = mul(sub(b.hi, b.lo), 0.5);
+    const Placed& placed = meshes[owner];
+    const std::vector<V>& v = placed.mesh->v;
+    const std::vector<uint32_t>& tri = placed.mesh->tri;
+    const std::vector<uint32_t>& weld = placed.mesh->weld;
+    // The plane's height, and the two axes across it, as forms on the mesh's own space.
+    const V at = sub(placed.origin(), o);
+    const V N = placed.form(n), U = placed.form(u), W = placed.form(w);
+    const double dn = dot(n, at), du = dot(u, at), dw = dot(w, at);
+    for (const Brick& b : placed.mesh->bricks) {
+        V c, e;
+        placed.box(mul(add(b.lo, b.hi), 0.5), mul(sub(b.hi, b.lo), 0.5), c, e);
         if (std::fabs(dot(n, sub(c, o))) > std::fabs(n.x) * e.x + std::fabs(n.y) * e.y + std::fabs(n.z) * e.z) continue;
         const double cu = dot(u, sub(c, o)), ru = std::fabs(u.x) * e.x + std::fabs(u.y) * e.y + std::fabs(u.z) * e.z;
         if (cu + ru < X0 || cu - ru > X1) continue;
@@ -214,7 +277,7 @@ static void cutPolygon(const Polygon& poly, V centre, const std::vector<MeshSet>
         for (uint32_t t : b.tris) {
             const uint32_t id[3] = {tri[t * 3], tri[t * 3 + 1], tri[t * 3 + 2]};
             double s[3];
-            for (int k = 0; k < 3; ++k) s[k] = dot(n, sub(v[id[k]], o));
+            for (int k = 0; k < 3; ++k) s[k] = dot(N, v[id[k]]) + dn;
             const bool up[3] = {s[0] >= 0, s[1] >= 0, s[2] >= 0};
             if (up[0] == up[1] && up[1] == up[2]) continue;
             P2 ends[2];
@@ -225,7 +288,8 @@ static void cutPolygon(const Polygon& poly, V centre, const std::vector<MeshSet>
                 // One edge, worked out from its ends in one order whichever triangle it is of.
                 if (weld[id[j]] < weld[id[i]]) std::swap(i, j);
                 const double f = s[i] / (s[i] - s[j]);
-                ends[found++] = flat(add(v[id[i]], mul(sub(v[id[j]], v[id[i]]), f)));
+                const V q = add(v[id[i]], mul(sub(v[id[j]], v[id[i]]), f));
+                ends[found++] = {dot(U, q) + du, dot(W, q) + dw};
             }
             if (found < 2 || ends[0].x == ends[1].x) continue;  // along the sweep: it bounds no slab
             if (ends[1].x < ends[0].x) std::swap(ends[0], ends[1]);
@@ -399,6 +463,9 @@ static void prepare(MeshSet& mesh) {
     const size_t nt = tri.size() / 3;
     V lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
     for (const V& q : v) lo = {std::min(lo.x, q.x), std::min(lo.y, q.y), std::min(lo.z, q.z)}, hi = {std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)};
+    if (v.empty()) lo = hi = {0, 0, 0};
+    mesh.lo = lo;
+    mesh.hi = hi;
     const int nb = std::max(1, std::min(32, int(std::cbrt(double(nt) / 128.0))));
     std::vector<Brick> grid(size_t(nb) * nb * nb);
     const V span{std::max(hi.x - lo.x, 1e-30), std::max(hi.y - lo.y, 1e-30), std::max(hi.z - lo.z, 1e-30)};
@@ -417,42 +484,90 @@ static void prepare(MeshSet& mesh) {
         if (!b.tris.empty()) mesh.bricks.push_back(std::move(b));
 }
 
-static int run(int argc, char** argv) {
-    if (argc < 5) {
-        std::fprintf(stderr, "usage: sdf_bake cap mesh.mmsh cutter.mpol out.mcap [winner.mmsh ...]\n");
-        return 2;
-    }
-    // The mesh cut, then those that win over it where they overlap it (the kit's choice: the smaller cut section).
-    std::vector<MeshSet> meshes(1 + size_t(argc - 5));
-    if (!readMesh(argv[2], meshes[0].v, meshes[0].tri)) return 1;
-    for (int i = 5; i < argc; ++i)
-        if (!readMesh(argv[i], meshes[i - 4].v, meshes[i - 4].tri)) return 1;
-    FILE* f = std::fopen(argv[3], "rb");
-    if (!f) return 1;
-    char magic[5];
+// A cutter's polygons ("MPOL1", above) from memory, at p, which it moves past them; false where they are not.
+static bool parsePolygons(const char*& p, const char* end, V& centre, std::vector<Polygon>& polys) {
     float c[3];
     uint32_t np = 0;
-    if (std::fread(magic, 1, 5, f) != 5 || std::memcmp(magic, "MPOL1", 5) || std::fread(c, 4, 3, f) != 3 || std::fread(&np, 4, 1, f) != 1) {
-        std::fclose(f);
-        return 1;
-    }
-    std::vector<Polygon> polys(np);
+    if (end - p < 21 || std::memcmp(p, "MPOL1", 5)) return false;
+    std::memcpy(c, p + 5, 12);
+    std::memcpy(&np, p + 17, 4);
+    p += 21;
+    polys.assign(np, {});
     for (Polygon& poly : polys) {
         uint32_t k = 0;
-        if (std::fread(&k, 4, 1, f) != 1 || k > 1000000) {
-            std::fclose(f);
-            return 1;
-        }
+        if (end - p < 4) return false;
+        std::memcpy(&k, p, 4);
+        p += 4;
+        if (k > 1000000 || size_t(end - p) < size_t(k) * 12) return false;
         std::vector<float> q(size_t(k) * 3);
-        if (std::fread(q.data(), 4, q.size(), f) != q.size()) {
-            std::fclose(f);
-            return 1;
-        }
+        std::memcpy(q.data(), p, q.size() * 4);
+        p += q.size() * 4;
         for (uint32_t i = 0; i < k; ++i) poly.p.push_back({q[i * 3], q[i * 3 + 1], q[i * 3 + 2]});
     }
-    std::fclose(f);
-    const V centre{c[0], c[1], c[2]};
-    for (MeshSet& mesh : meshes) prepare(mesh);
+    centre = {c[0], c[1], c[2]};
+    return true;
+}
+
+// How a curved cutter's cut face is shaded (the kit's _cap_normal): each polygon's kind (0 flat, 1 sphere, 2 cylinder,
+// 3 cone), the cutter's radius, height and segments, and its world-to-own matrix (the kit's: rows, a point a row
+// vector, translation last). Worked out here: the kit took 16 of a cutter move's 18 s doing it a corner at a time.
+struct Shading {
+    std::vector<uint8_t> kind;
+    double radius = 0, height = 0;
+    uint32_t segments = 96;
+    double toLocal[16] = {};
+};
+
+// A normal at each corner of the cut face's triangles, facing into the cutter: the curved surface's own where the
+// triangle is of a curved polygon, the triangle's own where it is of a flat one (3 floats a corner).
+static std::vector<float> normalsOf(const std::vector<float>& vertices, const std::vector<uint32_t>& triangles,
+                                    const std::vector<uint32_t>& of, const Shading& how) {
+    std::vector<float> normals;
+    normals.reserve(triangles.size() * 3);
+    const double* m = how.toLocal;
+    auto corner = [&](uint32_t i) { return V{vertices[i * 3], vertices[i * 3 + 1], vertices[i * 3 + 2]}; };
+    auto put = [&](V n) {
+        const double length = std::sqrt(dot(n, n));
+        n = length > 0 ? mul(n, 1 / length) : n;
+        normals.insert(normals.end(), {float(n.x), float(n.y), float(n.z)});
+    };
+    for (size_t t = 0; t < of.size(); ++t) {
+        const uint32_t polygon = of[t];
+        const uint8_t kind = polygon < how.kind.size() ? how.kind[polygon] : 0;
+        if (kind == 0) {
+            const V a = corner(triangles[t * 3]), b = corner(triangles[t * 3 + 1]), c = corner(triangles[t * 3 + 2]);
+            const V e = sub(b, a), f = sub(c, a);
+            const V n{e.y * f.z - e.z * f.y, e.z * f.x - e.x * f.z, e.x * f.y - e.y * f.x};
+            for (int k = 0; k < 3; ++k) put(n);
+            continue;
+        }
+        for (int k = 0; k < 3; ++k) {
+            const V w = corner(triangles[t * 3 + k]);
+            const V q{w.x * m[0] + w.y * m[4] + w.z * m[8] + m[12], w.x * m[1] + w.y * m[5] + w.z * m[9] + m[13], w.x * m[2] + w.y * m[6] + w.z * m[10] + m[14]};
+            V local = q;
+            if (kind == 2) {
+                local = {q.x, 0, q.z};
+            } else if (kind == 3) {
+                const double rho = std::hypot(q.x, q.z), slope = how.radius / std::max(how.height, 1e-12);
+                if (rho <= 1e-9 * std::max(how.radius, 1e-12)) {
+                    const double a = 2 * 3.14159265358979323846 * (polygon + 0.5) / std::max(how.segments, 1u);  // the tip: the side's middle
+                    local = {std::cos(a), slope, std::sin(a)};
+                } else {
+                    local = {q.x / rho, slope, q.z / rho};
+                }
+            }
+            // Into world space by the inverse transpose, turned to face into the cutter.
+            put({-(local.x * m[0] + local.y * m[1] + local.z * m[2]), -(local.x * m[4] + local.y * m[5] + local.z * m[6]),
+                 -(local.x * m[8] + local.y * m[9] + local.z * m[10])});
+        }
+    }
+    return normals;
+}
+
+// The cut face of meshes[0] by the polygons, outside the others ("MCAP1", above); with how != nullptr its normals after
+// it (normalsOf); with stats, then its area and bounds (7 doubles: the kit ranks overlapping faces by them).
+static std::string cut(const std::vector<Polygon>& polys, V centre, const std::vector<Placed>& meshes, const Shading* how = nullptr,
+                       bool stats = false) {
     std::vector<Out> outs(polys.size());
 #pragma omp parallel for schedule(dynamic)
     for (int i = 0; i < int(polys.size()); ++i) cutPolygon(polys[i], centre, meshes, outs[i]);
@@ -464,26 +579,192 @@ static int run(int argc, char** argv) {
         for (uint32_t t : outs[i].triangles) triangles.push_back(base + t);
         of.insert(of.end(), outs[i].triangles.size() / 3, i);
     }
+    const uint32_t counts[2] = {uint32_t(vertices.size() / 3), uint32_t(triangles.size() / 3)};
+    std::string bytes("MCAP1", 5);
+    bytes.append(reinterpret_cast<const char*>(counts), 8);
+    bytes.append(reinterpret_cast<const char*>(vertices.data()), vertices.size() * 4);
+    bytes.append(reinterpret_cast<const char*>(triangles.data()), triangles.size() * 4);
+    bytes.append(reinterpret_cast<const char*>(of.data()), of.size() * 4);
+    if (how) {
+        const std::vector<float> normals = normalsOf(vertices, triangles, of, *how);
+        bytes.append(reinterpret_cast<const char*>(normals.data()), normals.size() * 4);
+    }
+    if (stats) {
+        double numbers[7] = {0, 0, 0, 0, 0, 0, 0};
+        auto corner = [&](uint32_t i) { return V{vertices[i * 3], vertices[i * 3 + 1], vertices[i * 3 + 2]}; };
+        for (size_t t = 0; t < triangles.size(); t += 3) {
+            const V a = corner(triangles[t]), e = sub(corner(triangles[t + 1]), a), f = sub(corner(triangles[t + 2]), a);
+            const V n{e.y * f.z - e.z * f.y, e.z * f.x - e.x * f.z, e.x * f.y - e.y * f.x};
+            numbers[0] += 0.5 * std::sqrt(dot(n, n));
+        }
+        if (!vertices.empty()) {
+            V lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
+            for (size_t i = 0; i < vertices.size() / 3; ++i) {
+                const V q = corner(uint32_t(i));
+                lo = {std::min(lo.x, q.x), std::min(lo.y, q.y), std::min(lo.z, q.z)}, hi = {std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)};
+            }
+            const double box[6] = {lo.x, lo.y, lo.z, hi.x, hi.y, hi.z};
+            std::memcpy(numbers + 1, box, sizeof box);
+        }
+        bytes.append(reinterpret_cast<const char*>(numbers), sizeof numbers);
+    }
+    return bytes;
+}
+
+static int run(int argc, char** argv) {
+    if (argc < 5) {
+        std::fprintf(stderr, "usage: sdf_bake cap mesh.mmsh cutter.mpol out.mcap [winner.mmsh ...]\n");
+        return 2;
+    }
+    // The mesh cut, then those that win over it where they overlap it (the kit's choice: the smaller cut section); all
+    // in world space.
+    std::vector<MeshSet> meshes(1 + size_t(argc - 5));
+    if (!readMesh(argv[2], meshes[0].v, meshes[0].tri)) return 1;
+    for (int i = 5; i < argc; ++i)
+        if (!readMesh(argv[i], meshes[i - 4].v, meshes[i - 4].tri)) return 1;
+    std::vector<char> shape;
+    if (!readFile(argv[3], shape)) return 1;
+    const char* p = shape.data();
+    V centre;
+    std::vector<Polygon> polys;
+    if (!parsePolygons(p, shape.data() + shape.size(), centre, polys)) return 1;
+    std::vector<Placed> placed(meshes.size());
+    for (size_t i = 0; i < meshes.size(); ++i) prepare(meshes[i]), placed[i].mesh = &meshes[i];
+    const std::string bytes = cut(polys, centre, placed);
     FILE* o = std::fopen(argv[4], "wb");
     if (!o) return 1;
-    const uint32_t counts[2] = {uint32_t(vertices.size() / 3), uint32_t(triangles.size() / 3)};
-    std::fwrite("MCAP1", 1, 5, o);
-    std::fwrite(counts, 4, 2, o);
-    std::fwrite(vertices.data(), 4, vertices.size(), o);
-    std::fwrite(triangles.data(), 4, triangles.size(), o);
-    std::fwrite(of.data(), 4, of.size(), o);
+    std::fwrite(bytes.data(), 1, bytes.size(), o);
     std::fclose(o);
+    uint32_t counts[2];
+    std::memcpy(counts, bytes.data() + 5, 8);
     std::printf("%u %u\n", counts[0], counts[1]);
     return 0;
+}
+
+// ---- Serving the kit ---------------------------------------------------------------------------------------------
+//
+//   sdf_bake serve
+//
+// For as long as the kit runs (its pipe stays open): each mesh sent once and kept made ready (welded, in bricks) in its
+// own space, and cut as often as asked, wherever it and the cutter stand. A cut face was worked out from the mesh in
+// world space, written out, read back and made ready again by a process of its own at each move: 4 to 8 s a part moved
+// and 15 to 18 s a cutter moved on 3.2 M triangles (the user, 2026-12-13: "update live while dragging").
+//
+// Requests on the standard input, each a code of four bytes, a length (uint64) and that many bytes; each answered on
+// the standard output the same way:
+//   LOAD  uint32 handle, then a mesh ("MMSH1", its own space)        -> "OK  "
+//   DROP  uint32 handle                                              -> "OK  "
+//   CAP   a cutter ("MPOL1", world space), uint32 count, then for each mesh its uint32 handle and 12 doubles (its matrix
+//         by rows, its own space to the world's): the mesh cut first, then those that win over it -> "MCAP" (MCAP1).
+//         Then, for a curved cutter, "NRM1", uint32 count and each polygon's kind (a byte), radius and height (doubles),
+//         segments (uint32) and the world-to-own matrix (16 doubles, the kit's) -> "MCPN": MCAP1 and its normals
+//         (Shading, normalsOf). Either answer ends with the face's area and bounds (7 doubles).
+// Anything amiss -> "ERR " and a message.
+static bool readAll(void* to, size_t n) { return std::fread(to, 1, n, stdin) == n; }
+
+static void answer(const char* code, const std::string& bytes) {
+    const uint64_t n = bytes.size();
+    std::fwrite(code, 1, 4, stdout);
+    std::fwrite(&n, 8, 1, stdout);
+    if (n) std::fwrite(bytes.data(), 1, n, stdout);
+    std::fflush(stdout);
+}
+
+static int serve() {
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+    std::map<uint32_t, MeshSet> kept;
+    for (;;) {
+        char code[4];
+        uint64_t n = 0;
+        if (!readAll(code, 4) || !readAll(&n, 8)) return 0;  // the kit has gone
+        std::vector<char> payload(static_cast<size_t>(n));
+        if (n && !readAll(payload.data(), size_t(n))) return 0;
+        const char* p = payload.data();
+        const char* end = p + payload.size();
+        uint32_t handle = 0;
+        if (!std::memcmp(code, "LOAD", 4) || !std::memcmp(code, "DROP", 4)) {
+            if (payload.size() < 4) {
+                answer("ERR ", "short request");
+                continue;
+            }
+            std::memcpy(&handle, p, 4);
+            if (!std::memcmp(code, "DROP", 4)) {
+                kept.erase(handle);
+                answer("OK  ", "");
+                continue;
+            }
+            MeshSet mesh;
+            if (!parseMesh(p + 4, payload.size() - 4, mesh.v, mesh.tri)) {
+                kept.erase(handle);
+                answer("ERR ", "not a mesh");
+                continue;
+            }
+            prepare(mesh);
+            kept[handle] = std::move(mesh);
+            answer("OK  ", "");
+        } else if (!std::memcmp(code, "CAP ", 4)) {
+            V centre;
+            std::vector<Polygon> polys;
+            uint32_t count = 0;
+            if (!parsePolygons(p, end, centre, polys) || end - p < 4) {
+                answer("ERR ", "not a cutter");
+                continue;
+            }
+            std::memcpy(&count, p, 4);
+            p += 4;
+            std::vector<Placed> placed(count);
+            bool known = count > 0 && size_t(end - p) >= size_t(count) * (4 + 96);
+            for (uint32_t i = 0; known && i < count; ++i) {
+                std::memcpy(&handle, p, 4);
+                std::memcpy(placed[i].m, p + 4, 96);
+                p += 100;
+                const auto found = kept.find(handle);
+                known = found != kept.end();
+                if (known) placed[i].mesh = &found->second;
+            }
+            if (!known) {
+                answer("ERR ", "a mesh not sent");
+                continue;
+            }
+            if (p == end) {
+                answer("MCAP", cut(polys, centre, placed, nullptr, true));
+                continue;
+            }
+            Shading how;
+            uint32_t kinds = 0;
+            if (end - p < 8 || std::memcmp(p, "NRM1", 4)) {
+                answer("ERR ", "not a shading");
+                continue;
+            }
+            std::memcpy(&kinds, p + 4, 4);
+            p += 8;
+            if (kinds != polys.size() || size_t(end - p) != size_t(kinds) + 16 + 4 + 128) {
+                answer("ERR ", "not a shading");
+                continue;
+            }
+            how.kind.assign(reinterpret_cast<const uint8_t*>(p), reinterpret_cast<const uint8_t*>(p) + kinds);
+            p += kinds;
+            std::memcpy(&how.radius, p, 8);
+            std::memcpy(&how.height, p + 8, 8);
+            std::memcpy(&how.segments, p + 16, 4);
+            std::memcpy(how.toLocal, p + 20, 128);
+            answer("MCPN", cut(polys, centre, placed, &how, true));
+        } else {
+            answer("ERR ", "unknown request");
+        }
+    }
 }
 
 }  // namespace cap
 
 int main(int argc, char** argv) {
     if (argc >= 2 && std::strcmp(argv[1], "cap") == 0) return cap::run(argc, argv);
+    if (argc >= 2 && std::strcmp(argv[1], "serve") == 0) return cap::serve();
     if (argc < 4) {
         std::fprintf(stderr, "usage: sdf_bake mesh.mmsh out.msdf cells [minx miny minz maxx maxy maxz]\n"
-                             "       sdf_bake cap mesh.mmsh cutter.mpol out.mcap\n");
+                             "       sdf_bake cap mesh.mmsh cutter.mpol out.mcap [winner.mmsh ...]\n"
+                             "       sdf_bake serve\n");
         return 2;
     }
     std::vector<V> v;

@@ -175,6 +175,7 @@ class ExactCap(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.addCleanup(shutil.rmtree, self.folder, True)
+        self.addCleanup(render_booleans.stop_server)
 
     def face(self, meshes, *cutters):
         scene = {'meshes': meshes, 'render_booleans': list(cutters)}
@@ -255,17 +256,80 @@ class ExactCap(unittest.TestCase):
         kept, other = cube_mesh(), cube_mesh('other', (0.5, 0, 0))
         corner = dict(cutter((1, 1, 1), shape=1), radius=1.0)
         self.face([dict(kept), dict(other)], dict(corner))
-        real = render_booleans.world_mesh
-        calls = []
-        with mock.patch.object(render_booleans, 'world_mesh', side_effect=lambda m: calls.append(m['identity']) or real(m)):
+        cuts, real = [], render_booleans.cut_face
+        with mock.patch.object(render_booleans, 'cut_face', side_effect=lambda m, *a, **k: cuts.append(m['identity']) or real(m, *a, **k)), \
+                mock.patch.object(render_booleans, 'world_mesh', side_effect=AssertionError('a mesh taken into world space')):
             _, faces = self.face([dict(kept)], dict(corner))  # 'other' hidden
-            self.assertEqual((calls, len(faces), len(faces[0]['faces']) > 0), ([], 1, True))
+            self.assertEqual((cuts, len(faces), len(faces[0]['faces']) > 0), ([], 1, True))
             # Read again (its own new lists), or cut by a cutter that moved: worked out again.
-            self.face([dict(kept, vertices=list(kept['vertices']))], dict(corner))
-            self.assertEqual(calls, ['cube'])
+            again = dict(kept, vertices=list(kept['vertices']))
+            self.face([again], dict(corner))
+            self.assertEqual(cuts, ['cube'])
             moved = dict(corner, matrix=corner['matrix'][:12] + [0.9, 1, 1, 1])
-            self.face([dict(kept, vertices=list(kept['vertices']))], moved)
-        self.assertEqual(calls, ['cube', 'cube'])
+            self.face([dict(again)], moved)
+        self.assertEqual(cuts, ['cube', 'cube'])
+
+    def test_a_moved_turned_and_mirrored_mesh_is_cut_where_it_stands(self):
+        # The user, 2026-12-13: "cut in the mesh's own space". The running sdf_bake.exe holds the mesh in its own space
+        # and reads it through its matrix (turned, scaled unevenly, mirrored, moved): the face as the mesh taken into
+        # world space gives it.
+        c, s = math.cos(0.7), math.sin(0.7)
+        matrix = [c * 1.5, 0, -s * 1.5, 0, 0, 0.8, 0, 0, -s * 1.2, 0, -c * 1.2, 0, 0.3, -0.2, 0.4, 1]  # det < 0
+        mesh = dict(tube_mesh(), matrix=matrix)
+        knife = dict(cutter((0.9, 0.1, 0.2), shape=0), radius=0.9)
+        _, faces = self.face([mesh], dict(knife))
+        world = render_booleans.exact_cap(render_booleans.world_mesh(mesh)[0], mesh['faces'], dict(knife))
+        self.assertTrue(faces[0]['boolean_exact'])
+        served = area_and_normals(faces[0])[0]
+        alone = area_and_normals({'vertices': world[0], 'faces': world[1]})[0]
+        self.assertGreater(served, 0.1)
+        self.assertAlmostEqual(served, alone, places=5)
+        lo, hi = render_booleans.bounds(faces[0]['vertices'])
+        wlo, whi = render_booleans.bounds(world[0])
+        for k in range(3):
+            self.assertAlmostEqual(lo[k], wlo[k], places=5)
+            self.assertAlmostEqual(hi[k], whi[k], places=5)
+        # Facing into the cutter, mirrored or not.
+        centre = (0.9, 0.1, 0.2)
+        for n, at in area_and_normals(faces[0])[1]:
+            self.assertLess(sum(n[k] * (at[k] - centre[k]) for k in range(3)), 1e-9)
+
+    def test_a_part_moved_is_cut_again_alone_and_never_sent_again(self):
+        # A drag: the part's lists are the same, its matrix another. Only it is cut again, and the running sdf_bake.exe
+        # is not sent it again (it holds it in its own space); a cutter moved cuts each mesh again, sending none.
+        a, b = box_mesh('a', (-1, -1, -1), (0.1, 1, 1)), box_mesh('b', (0.3, -1, -1), (1.3, 1, 1))
+        knife = dict(cutter((0.5, 1, 0), shape=1), radius=0.5)
+        self.face([dict(a), dict(b)], dict(knife))
+        cuts, sent = [], []
+        real_cut, real_ask = render_booleans.cut_face, render_booleans._ask
+        with mock.patch.object(render_booleans, 'cut_face', side_effect=lambda m, *x, **k: cuts.append(m['identity']) or real_cut(m, *x, **k)), \
+                mock.patch.object(render_booleans, '_ask', side_effect=lambda code, p: (sent.append(code) if code == b'LOAD' else None) or real_ask(code, p)):
+            _, faces = self.face([dict(a), dict(b, matrix=I_AT(0.1, 0, 0))], dict(knife))
+            self.assertEqual((cuts, sent), (['b'], []))
+            self.assertAlmostEqual(max(p[0] for f in faces if f['boolean_owner'] == 'b' for p in f['vertices']), 1.0, places=6)
+            self.face([dict(a), dict(b, matrix=I_AT(0.1, 0, 0))], dict(knife, matrix=I_AT(0.4, 1, 0)))
+            self.assertEqual((cuts, sent), (['b', 'a', 'b'], []))
+
+    def test_the_running_cutters_normals_are_the_kits(self):
+        # Worked out in sdf_bake.exe (the kit took 16 of a cutter move's 18 s doing it a corner at a time): the same as
+        # the kit's own (exact_cap's, from a run of its own), a cone's tip included.
+        slab = box_mesh('slab', (-2, -0.3, -2), (2, 0.3, 2))
+        for shape, at, height in ((0, (0.3, 0.2, 0.1), 1.0), (2, (0.1, 0, 0.2), 4.0), (3, (0.2, 0.1, -0.1), 0.9)):
+            knife = dict(cutter(at, shape=shape), radius=0.6, height=height)
+            served = render_booleans.cut_face(dict(slab), dict(knife))
+            alone = render_booleans.exact_cap(slab['vertices'], slab['faces'], dict(knife))
+            self.assertEqual((served[0], served[1]), (alone[0], alone[1]), shape)
+            self.assertEqual(len(served[2]), len(alone[2]))
+            self.assertGreater(len(served[2]), 0)
+            for a, b in zip(served[2], alone[2]):
+                self.assertLess(max(abs(x - y) for x, y in zip(a, b)), 1e-5, (shape, a, b))
+
+    def test_without_a_running_cutter_each_face_is_cut_by_a_run_of_its_own(self):
+        # A runtime whose sdf_bake.exe cannot serve (or one that stopped): the same faces, by a run each.
+        with mock.patch.object(render_booleans, '_ask', return_value=None):
+            _, faces = self.face([cube_mesh()], dict(cutter((1, 1, 1), shape=1), radius=1.0))
+        self.assertTrue(faces[0]['boolean_exact'])
+        self.assertAlmostEqual(area_and_normals(faces[0])[0], 3.0, places=5)
 
     def test_where_parts_overlap_the_smaller_cut_face_wins(self):
         # The user, 2026-12-13: a cable modelled through its seal, both cut: "there shouldn't be a sampling race between
@@ -281,8 +345,8 @@ class ExactCap(unittest.TestCase):
             self.assertFalse(abs(y) < 0.2 and abs(z) < 1.0, (x, y, z))
         # Again, with nothing changed: what was worked out is kept.
         calls = []
-        real = render_booleans.exact_cap
-        with mock.patch.object(render_booleans, 'exact_cap', side_effect=lambda *a, **k: calls.append(1) or real(*a, **k)):
+        real = render_booleans.cut_face
+        with mock.patch.object(render_booleans, 'cut_face', side_effect=lambda *a, **k: calls.append(1) or real(*a, **k)):
             scene = {'meshes': [dict(box), dict(rod)], 'render_booleans': [dict(cutter((2, 0, 0), shape=1), radius=2.0)]}
             render_booleans.place(scene, [])
         self.assertEqual(calls, [])

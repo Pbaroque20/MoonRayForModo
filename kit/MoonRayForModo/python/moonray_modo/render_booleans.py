@@ -13,10 +13,12 @@ cap); a mesh cutter's is its whole surface, kept where the cut mesh's baked fiel
 capture() reads the scene's Render Booleans as Modo has them (host.snapshot); emit() writes, for MoonRay, which meshes
 each one cuts and the fields the renderer asks: a mesh cutter's own, and each cut mesh's over the cutter's reach (both
 baked by sdf_bake.exe, kept in the cache folder by what they are made of)."""
+import atexit
 import hashlib
 import math
 import struct
 import subprocess
+import threading
 from array import array
 from collections import OrderedDict
 from pathlib import Path
@@ -70,9 +72,16 @@ def _matrix_of(mesh):
 
 
 def mesh_bounds(mesh, points=None):
-    """A captured mesh's bounds in world space (kept while the mesh is); points, where given, gives its points there."""
-    return _kept(('bounds', mesh.get('identity')), (mesh['vertices'],), _matrix_of(mesh),
-                 lambda: bounds((points or (lambda: world_mesh(mesh)[0]))()) if mesh['vertices'] else None)
+    """A captured mesh's bounds in world space: its own bounds (kept while its points are) through its matrix, around
+    their eight corners. Moved, a mesh's points are not taken into world space again (3.2 M of them took seconds at
+    each step of a drag). points: unused (kept for callers)."""
+    local = _kept(('local bounds', mesh.get('identity')), (mesh['vertices'],), None,
+                  lambda: bounds(mesh['vertices']) if mesh['vertices'] else None)
+    if local is None:
+        return None
+    matrix = _matrix_of(mesh)
+    lo, hi = local
+    return bounds([transform((x, y, z), matrix) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
 
 
 def _cutter_key(cutter):
@@ -153,9 +162,8 @@ def world_mesh(mesh):
 
 
 def bounds(points):
-    lo = [min(p[i] for p in points) for i in range(3)]
-    hi = [max(p[i] for p in points) for i in range(3)]
-    return lo, hi
+    xs, ys, zs = zip(*((p[0], p[1], p[2]) for p in points))
+    return [min(xs), min(ys), min(zs)], [max(xs), max(ys), max(zs)]
 
 
 def overlap(a, b):
@@ -391,15 +399,19 @@ def place(result, warnings):
                     'boolean_face': True, 'boolean_owner': mesh['identity'], 'boolean_cutter': cutter['identity']}
             exact = None
             if cutter['shape'] != MESH_GRID:
+                # Worked out again only where the mesh (its lists, its place) or the cutter changed: a part dragged is cut
+                # again alone, with the meshes it overlaps (overlapping).
                 exact = _kept(('cap', mesh.get('identity'), cutter['identity']), (mesh['vertices'], mesh['faces']),
                               (_matrix_of(mesh), _cutter_key(cutter)),
-                              lambda: exact_cap(points_of(), mesh['faces'], cutter), keep=lambda value: value is not None)
+                              lambda: cut_face(mesh, cutter, points_of), keep=lambda value: value is not None)
             if exact is not None:
-                cap_points, cap_faces, cap_normals = exact
+                cap_points, cap_faces, cap_normals = exact[:3]
                 if not cap_faces:
                     continue  # none of the cutter's surface is inside this mesh
                 held.update(vertices=cap_points, faces=cap_faces, normals=cap_normals, smooth=bool(cap_normals),
                             face_materials=[material] * len(cap_faces), boolean_exact=True)
+                if len(exact) > 3 and exact[3]:
+                    held['boolean_measured'] = exact[3]  # its area and bounds, as sdf_bake.exe measured them (overlapping)
             else:
                 held.update(vertices=points, faces=[list(reversed(f)) for f in faces], normals=[],
                             smooth=cutter['shape'] != 1, face_materials=[material] * len(faces))
@@ -441,8 +453,13 @@ def overlapping(result, cutter, by_id):
         mesh = by_id.get(owner)
         if held is None or mesh is None:
             continue
-        area = _kept(('cap area', face), (held['vertices'], held['faces']), None, lambda: _area(held['vertices'], held['faces']))
-        ranked.append(((-area if cutter.get('larger_wins') else area, str(face)), held, mesh, bounds(held['vertices'])))
+        measured = held.get('boolean_measured')
+        if measured:
+            area, own = measured[0], (measured[1], measured[2])
+        else:
+            area = _kept(('cap area', face), (held['vertices'], held['faces']), None, lambda: _area(held['vertices'], held['faces']))
+            own = bounds(held['vertices'])
+        ranked.append(((-area if cutter.get('larger_wins') else area, str(face)), held, mesh, own))
     ranked.sort(key=lambda entry: entry[0])
     gone = set()
     for at, (_, held, mesh, own) in enumerate(ranked):
@@ -452,16 +469,17 @@ def overlapping(result, cutter, by_id):
         made = _kept(('cap won', mesh.get('identity'), cutter['identity']),
                      (mesh['vertices'], mesh['faces']) + tuple(m['vertices'] for m, _ in winners),
                      (_matrix_of(mesh), _cutter_key(cutter), tuple((m.get('identity'), _matrix_of(m)) for m, _ in winners)),
-                     lambda: exact_cap(None, mesh['faces'], cutter, body=_body_of(mesh), winners=[_body_of(m) for m, _ in winners]),
-                     keep=lambda value: value is not None)
+                     lambda: cut_face(mesh, cutter, winners=[m for m, _ in winners]), keep=lambda value: value is not None)
         if made is None:
             continue
-        cap_points, cap_faces, cap_normals = made
+        cap_points, cap_faces, cap_normals = made[:3]
         if not cap_faces:
             gone.add(held['identity'])
             continue
         held.update(vertices=cap_points, faces=cap_faces, normals=cap_normals, smooth=bool(cap_normals),
                     face_materials=[held['material']] * len(cap_faces))
+        if len(made) > 3 and made[3]:
+            held['boolean_measured'] = made[3]
     if gone:
         result['meshes'] = [m for m in result['meshes'] if m.get('identity') not in gone]
         cutter['faces'] = [entry for entry in cutter['faces'] if entry[0] not in gone]
@@ -545,12 +563,187 @@ def _cap_normal(kind, q, cutter, polygon, segments=96):
     return (q[0] / rho, cutter['radius'] / max(cutter['height'], 1e-12), q[2] / rho)
 
 
+def _shape(cutter):
+    """A primitive cutter's surface as sdf_bake.exe reads it ("MPOL1", world space), with its polygons
+    (cutter['_cap_polygons']); kept with the cutter as read, and from update to update while it stays as it is."""
+    if '_cap_shape' not in cutter:
+        def make():
+            polygons, inside = cap_polygons(cutter)
+            return (polygons, inside), b'MPOL1' + struct.pack('<3fI', *inside, len(polygons)) + b''.join(
+                struct.pack('<I', len(p)) + array('f', [c for q in p for c in q]).tobytes() for p, _ in polygons)
+        cutter['_cap_polygons'], cutter['_cap_shape'] = _kept(('cutter shape', cutter.get('identity')), (), _cutter_key(cutter), make)
+    return cutter['_cap_shape']
+
+
+# ---- The cutter kept running (sdf_bake.exe serve) -----------------------------------------------------------------
+# The user, 2026-12-13: Render Booleans should update faster on complex meshes, "cut in the mesh's own space" and "keep
+# the cutter process running". A cut face was made by a run of sdf_bake.exe of its own, the mesh written in world space,
+# read back and made ready again (welded, in bricks) at every move: 4 to 8 s a part moved, 15 to 18 s a cutter moved,
+# on 3.2 M triangles. Now each mesh is sent once in its own space and kept made ready in one process for the kit's life,
+# while its lists are the same; a cut sends the cutter and the meshes' matrices alone.
+SERVED_LIMIT = 48000000  # triangles kept made ready (about 1.6 GB), the least recently cut let go first
+_SERVER = {'process': None, 'path': None, 'refused': None, 'next': 1}
+_SERVED = OrderedDict()  # mesh identity -> (its vertices, its faces, handle, triangles)
+_LOCK = threading.RLock()
+
+
+def stop_server():
+    """The running sdf_bake.exe let go (it ends with its pipe), and what it held forgotten."""
+    with _LOCK:
+        process, _SERVER['process'] = _SERVER['process'], None
+        _SERVED.clear()
+    if process is not None:
+        try:
+            process.stdin.close()
+        except OSError:
+            pass
+        try:
+            process.wait(timeout=5)
+        except Exception:
+            process.kill()
+        try:
+            process.stdout.close()
+        except OSError:
+            pass
+
+
+atexit.register(stop_server)
+
+
+def _ask(code, payload):
+    """One request to the running sdf_bake.exe (started where needed): its answer's code and bytes, or None where this
+    runtime's cannot serve (one from before it could: not asked again) or it ended (started anew next time)."""
+    path = str(baker())
+    if _SERVER['refused'] == path:
+        return None
+    process = _SERVER['process']
+    if process is not None and (_SERVER['path'] != path or process.poll() is not None):
+        stop_server()
+        process = None
+    if process is None:
+        process = subprocess.Popen([path, 'serve'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        _SERVER.update(process=process, path=path)
+    try:
+        process.stdin.write(code + struct.pack('<Q', len(payload)) + payload)
+        process.stdin.flush()
+        head = process.stdout.read(12)
+        size = struct.unpack_from('<Q', head, 4)[0] if len(head) == 12 else -1
+        data = process.stdout.read(size) if size > 0 else b''
+        if size < 0 or len(data) < size:
+            raise OSError('sdf_bake.exe stopped serving')
+        return head[:4], data
+    except (OSError, ValueError, struct.error):
+        try:
+            ended = process.wait(timeout=2)
+        except Exception:
+            ended = None
+        if ended == 2:  # its usage: no "serve" in it
+            _SERVER['refused'] = path
+        stop_server()
+        return None
+
+
+def _rows(matrix):
+    """A kit matrix (rows, a point a row vector, translation last) as sdf_bake.exe's: 3x4 by rows, the point a column."""
+    m = matrix
+    return (m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14])
+
+
+def _load(mesh):
+    """The running sdf_bake.exe's handle of a captured mesh, sent in its own space where it does not hold these very
+    lists; None where it cannot be."""
+    key = mesh.get('identity') or id(mesh['vertices'])
+    entry = _SERVED.get(key)
+    if entry is not None and entry[0] is mesh['vertices'] and entry[1] is mesh['faces']:
+        _SERVED.move_to_end(key)
+        return entry[2]
+    if entry is not None:
+        handle = entry[2]
+    else:
+        handle = _SERVER['next']
+        _SERVER['next'] += 1
+    body = _mesh_body(mesh['vertices'], mesh['faces'])
+    answer = _ask(b'LOAD', struct.pack('<I', handle) + body)
+    if answer is None or answer[0] != b'OK  ':
+        _SERVED.pop(key, None)
+        return None
+    _SERVED[key] = (mesh['vertices'], mesh['faces'], handle, struct.unpack_from('<I', body, 9)[0])
+    _SERVED.move_to_end(key)
+    return handle
+
+
+def _let_go(keep):
+    """Past SERVED_LIMIT, the least recently cut meshes let go (those of the cut under way kept)."""
+    total = sum(entry[3] for entry in _SERVED.values())
+    for key in list(_SERVED):
+        if total <= SERVED_LIMIT:
+            break
+        if key in keep:
+            continue
+        entry = _SERVED.pop(key)
+        total -= entry[3]
+        _ask(b'DROP', struct.pack('<I', entry[2]))
+
+
+KINDS = {'flat': 0, 'sphere': 1, 'cylinder': 2, 'cone': 3}
+
+
+def _shading(cutter):
+    """How sdf_bake.exe shades a curved cutter's cut face (its normals, as _cap_normal): each polygon's kind, the
+    cutter's radius, height and segments, its world-to-own matrix. None for a cube's (its faces flat, no normals)."""
+    if '_cap_shading' not in cutter:
+        polygons = cutter['_cap_polygons'][0]
+        cutter['_cap_shading'] = None if all(kind == 'flat' for _, kind in polygons) else (
+            b'NRM1' + struct.pack('<I', len(polygons)) + bytes(KINDS[kind] for _, kind in polygons)
+            + struct.pack('<ddI', float(cutter['radius']), float(cutter['height']), 96) + struct.pack('<16d', *inverse(cutter['matrix'])))
+    return cutter['_cap_shading']
+
+
+def _served_cap(mesh, cutter, winners=()):
+    """A cut face from the running sdf_bake.exe ("MCAP1", and its normals for a curved cutter: "MCPN"): the mesh and
+    those that win over it each in its own space with its matrix, the cutter in world space. Its answer's code and
+    bytes, or None where it cannot."""
+    shape = _shape(cutter)
+    shading = _shading(cutter) or b''
+    with _LOCK:
+        meshes = [mesh] + list(winners)
+        handles = []
+        for m in meshes:
+            handle = _load(m)
+            if handle is None:
+                return None
+            handles.append(handle)
+        _let_go({m.get('identity') or id(m['vertices']) for m in meshes})
+        payload = shape + struct.pack('<I', len(meshes)) + b''.join(
+            struct.pack('<I12d', handle, *_rows(_matrix_of(m))) for handle, m in zip(handles, meshes)) + shading
+        answer = _ask(b'CAP ', payload)
+    return answer if answer is not None and answer[0] in (b'MCAP', b'MCPN') else None
+
+
+def cut_face(mesh, cutter, points_of=None, winners=()):
+    """A primitive cutter's exact cut face on a captured mesh (exact_cap's, below): from the running sdf_bake.exe, the
+    mesh kept made ready in its own space; else from a run of its own, the mesh in world space (the face then kept in
+    the cache folder); None where neither can. points_of: the mesh's points in world space, where the run needs them;
+    winners: the captured meshes that overlap it and win there (overlapping)."""
+    try:
+        answer = _served_cap(mesh, cutter, winners)
+    except (ValueError, OSError, ImportError, struct.error):
+        answer = None
+    made = _cap_result(answer[1], cutter, shaded=answer[0] == b'MCPN', stats=True) if answer is not None else None
+    if made is not None:
+        return made
+    if winners:
+        return exact_cap(None, mesh['faces'], cutter, body=_body_of(mesh), winners=[_body_of(m) for m in winners])
+    return exact_cap((points_of or (lambda: world_mesh(mesh)[0]))(), mesh['faces'], cutter)
+
+
 def exact_cap(points, faces, cutter, body=None, winners=()):
     """A primitive cutter's cut face on a mesh (points in world space), exactly: the part of the cutter's surface
     inside the mesh (sdf_bake.exe cap), facing into the cutter. Its points, triangles, and a normal at each corner
     for a curved cutter (none for a cube's). None where the runtime's sdf_bake.exe cannot (one from before 0.6.3.3): the
     whole surface is then kept where the mesh's baked field says inside, as before. Made once, kept in the cache folder
-    by what it is made of.
+    by what it is made of. A run of its own: the kit asks the running one first (cut_face).
 
     The baked field rounded a cut face's corners and thin walls by its cells (a cutter larger than the part made them
     millimetres wide), which looked like a subdivided surface (a user, 2026-12-13).
@@ -558,12 +751,8 @@ def exact_cap(points, faces, cutter, body=None, winners=()):
     body: the mesh as _mesh_body writes it, where it is at hand (points then unused); winners: the bodies of meshes that
     overlap it and win there (overlapping), whose insides its cut face leaves out."""
     try:
-        if '_cap_polygons' not in cutter:
-            cutter['_cap_polygons'] = cap_polygons(cutter)
-        polygons, inside = cutter['_cap_polygons']
+        shape = _shape(cutter)
         body = body if body is not None else _mesh_body(points, faces)
-        shape = b'MPOL1' + struct.pack('<3fI', *inside, len(polygons)) + b''.join(
-            struct.pack('<I', len(p)) + array('f', [c for q in p for c in q]).tobytes() for p, _ in polygons)
         digest = hashlib.sha256(b'cap1' + body + shape)
         for won in winners:
             digest.update(b'won' + hashlib.sha256(won).digest())
@@ -586,24 +775,43 @@ def exact_cap(points, faces, cutter, body=None, winners=()):
                     except OSError:
                         pass
         data = target.read_bytes()
+    except (ValueError, OSError, ImportError, subprocess.SubprocessError, struct.error):
+        return None
+    return _cap_result(data, cutter)
+
+
+def _cap_result(data, cutter, shaded=False, stats=False):
+    """A cut face from sdf_bake.exe's bytes ("MCAP1", with shaded its normals after them, with stats then its area and
+    bounds): its points, triangles, normals (exact_cap's), and [area, low corner, high corner] or None; None where the
+    bytes are not one."""
+    polygons = cutter['_cap_polygons'][0]
+    try:
         if data[:5] != b'MCAP1':
             return None
         nv, nt = struct.unpack_from('<II', data, 5)
-        flat, tris, of = array('f'), array('I'), array('I')
         at = 13
-        flat.frombytes(data[at:at + 12 * nv])
-        at += 12 * nv
-        tris.frombytes(data[at:at + 12 * nt])
-        at += 12 * nt
-        of.frombytes(data[at:at + 4 * nt])
-        if len(flat) != 3 * nv or len(tris) != 3 * nt or len(of) != nt:
+        end = at + 12 * nv + 16 * nt
+        measured = None
+        if stats:
+            if len(data) < 56:
+                return None
+            numbers = struct.unpack_from('<7d', data, len(data) - 56)
+            measured = [numbers[0], list(numbers[1:4]), list(numbers[4:7])]
+            data = data[:-56]
+        if len(data) != end + (36 * nt if shaded else 0):
             return None
-    except (ValueError, OSError, ImportError, subprocess.SubprocessError, struct.error):
+        vertices = list(struct.iter_unpack('<3f', data[at:at + 12 * nv]))
+        at += 12 * nv
+        triangles = [list(t) for t in struct.iter_unpack('<3I', data[at:at + 12 * nt])]
+        at += 12 * nt
+        of = array('I')
+        of.frombytes(data[at:at + 4 * nt])
+    except (ValueError, struct.error):
         return None
-    vertices = [(flat[i], flat[i + 1], flat[i + 2]) for i in range(0, len(flat), 3)]
-    triangles = [[tris[i], tris[i + 1], tris[i + 2]] for i in range(0, len(tris), 3)]
     if all(kind == 'flat' for _, kind in polygons):
-        return vertices, triangles, []
+        return vertices, triangles, [], measured
+    if shaded:
+        return vertices, triangles, list(struct.iter_unpack('<3f', data[end:])), measured
     # A curved cutter's normals: its surface's own at each corner (its polygons are flat), so that it shades round;
     # its flat ends their own.
     to_local = inverse(cutter['matrix'])
@@ -624,7 +832,7 @@ def exact_cap(points, faces, cutter, body=None, winners=()):
             n = [-sum(local[k] * to_local[j * 4 + k] for k in range(3)) for j in range(3)]
             length = math.sqrt(sum(x * x for x in n)) or 1.0
             normals.append(tuple(x / length for x in n))
-    return vertices, triangles, normals
+    return vertices, triangles, normals, measured
 
 
 def bake(points, faces, region=None, cells=CELLS):
