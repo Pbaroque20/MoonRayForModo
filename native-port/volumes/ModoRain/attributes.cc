@@ -36,10 +36,8 @@ RDL2_DSO_ATTR_DEFINE(scene_rdl2::rdl2::VolumeShader)
         "alike): the drops' cross-section times how many there are. Meteorological visibility V is about 3.9 / V.");
     attrDropRadius = sceneClass.declareAttribute<scene_rdl2::rdl2::Float>("drop_radius", 0.5f);
     sceneClass.setMetadata(attrDropRadius, "comment",
-        "With rain_rate 0: the drops' mean radius, in millimetres (0.001 to 1). Large drops give a bright bow of pure colours; small "
-        "ones a wider, paler bow, and fog's drops a white fogbow. Cloud and fog droplets (0.002 to 0.025) also show a glory, coloured "
-        "rings about the point opposite the sun (around the camera's shadow on the fog), and a corona, coloured rings about the sun "
-        "seen through them.");
+        "With rain_rate 0: the drops' mean radius, in millimetres (0.025 to 1). Large drops give a bright bow of pure colours; small "
+        "ones a wider, paler bow, and fog's drops a white fogbow.");
     attrDropSpread = sceneClass.declareAttribute<scene_rdl2::rdl2::Float>("drop_spread", 0.3f);
     sceneClass.setMetadata(attrDropSpread, "comment",
         "With rain_rate 0: how much the drops' sizes vary (the deviation of their natural logarithm): 0 for drops all alike, which "

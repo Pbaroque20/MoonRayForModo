@@ -144,8 +144,7 @@ def display(name):
     """A class as the user sees it: dwEnvLight, for DreamWorks, as the kit names its other MoonRay things; the kit's own
     (dwOcean, dwBackplate) named as the others in the MoonRay tab (the user, 2026-12-09)."""
     if catalog().get(name, {}).get('source') == 'kit':
-        return {'OceanPlaneGeometry': 'dwOcean', 'BackplateEnvironment': 'dwBackplate', 'FogVolume': 'dwFogVolume',
-                'IceCloudVolume': 'dwIceCloud'}.get(name, name)
+        return {'OceanPlaneGeometry': 'dwOcean', 'BackplateEnvironment': 'dwBackplate'}.get(name, name)
     return 'dw' + name
 
 
@@ -169,12 +168,6 @@ def override_off(name):
 def rainbow_table():
     """The water drops' optics a rain volume scatters by (rainbow/mie_tables.cpp), shipped with the kit."""
     return (Path(__file__).resolve().parents[2] / 'assets' / 'rainbow_phase.bin').as_posix()
-
-
-def ice_halo_table():
-    """Randomly oriented hexagonal ice crystals' optics an ice cloud scatters by (rainbow/ice_halo_tables.cpp: the 22 and
-    46 degree halos), in the rain table's format, its sizes the crystals' shapes; shipped with the kit."""
-    return (Path(__file__).resolve().parents[2] / 'assets' / 'ice_halo_phase.bin').as_posix()
 
 
 def replaces_environment(scene):
@@ -1107,8 +1100,8 @@ def proxy(name, number):
     if name == 'BoxGeometry':
         x, y, z = (max(number('size.' + axis), 1e-4) / 2 for axis in 'XYZ')
         return [('boxes', [((-x, -y, -z), (x, y, z))])]
-    if name in ('RainVolume', 'FogVolume', 'IceCloudVolume'):
-        # Its own curtain of rain, bank of fog or sheet of ice cloud (rain_curtain).
+    if name == 'RainVolume':
+        # Its own curtain of rain (rain_curtain).
         x, y, z = (max(number('modo_size.' + axis), 1e-4) / 2 for axis in 'XYZ')
         return [('boxes', [((-x, -y, -z), (x, y, z))])]
     if name == 'SphereGeometry':
@@ -1514,9 +1507,7 @@ SCALED_SIZES = {'RectLight': {'width': 'x', 'height': 'y'}, 'PortalLight': {'wid
                 'CylinderLight': {'radius': 'xz', 'height': 'y'}, 'SphereGeometry': {'radius': 'xyz'},
                 'RodLightFilter': {'width': 'x', 'height': 'y', 'depth': 'z'},
                 'BoxGeometry': {'size.X': 'x', 'size.Y': 'y', 'size.Z': 'z'},
-                'RainVolume': {'modo_size.X': 'x', 'modo_size.Y': 'y', 'modo_size.Z': 'z'},
-                'FogVolume': {'modo_size.X': 'x', 'modo_size.Y': 'y', 'modo_size.Z': 'z'},
-                'IceCloudVolume': {'modo_size.X': 'x', 'modo_size.Y': 'y', 'modo_size.Z': 'z'}}
+                'RainVolume': {'modo_size.X': 'x', 'modo_size.Y': 'y', 'modo_size.Z': 'z'}}
 
 
 def scaled_size(name, values, scale):
@@ -1545,7 +1536,7 @@ def proxy_inputs(name):
     inputs = [(key, CHANNEL_PREFIX + key) for key in wanted]
     if name == 'BoxGeometry':
         inputs = [('size.' + axis, CHANNEL_PREFIX + 'size.' + axis) for axis in 'XYZ']
-    if name in ('RainVolume', 'FogVolume', 'IceCloudVolume'):
+    if name == 'RainVolume':
         inputs = [('modo_size.' + axis, CHANNEL_PREFIX + 'modo_size.' + axis) for axis in 'XYZ']
     return inputs
 
@@ -2364,62 +2355,6 @@ def rain_place(camera_matrix, sun_matrix, size, distance=1500.0):
     x, z = float(camera_matrix[12]) + ax * distance, float(camera_matrix[14]) + az * distance
     # Its Z (its thin side) toward the camera: a turn about Y takes Z to (sin, 0, cos).
     return (x, float(size[1]) / 2, z), math.atan2(-ax, -az)
-
-
-# Meteorological visibility: the distance at which a dark object's contrast falls to 2% (Koschmieder), ln(50) / extinction.
-VISIBILITY_CONTRAST = 3.912
-
-
-def fog_as_rain(entity):
-    """A dwFogVolume (the user, 2026-12-11: Atmospherics) as the rain volume it renders as, in place: cloud and fog
-    droplets by their radius in micrometres and their visibility in metres, Rain Rate 0, the rest (its fog bank, sun,
-    feather, depth) as they are. MoonRay, XPU2 and MoonLightIPR then render it as any rain volume, the glory, corona and
-    fogbow coming from the droplets' own optics (rainbow/rainbow_phase.bin's cloud sizes). Other entities are left alone."""
-    if entity.get('class') == 'IceCloudVolume':
-        return ice_as_rain(entity)
-    if entity.get('class') != 'FogVolume':
-        return entity
-    radius_um = min(25.0, max(1.0, float(value(entity, 'droplet_radius'))))
-    spread = max(0.0, float(value(entity, 'droplet_spread')))
-    visibility = max(0.01, float(value(entity, 'visibility')))
-    parameters = {k: v for k, v in entity['parameters'].items() if k not in ('droplet_radius', 'droplet_spread', 'visibility')}
-    parameters.update(rain_rate=0.0, density=1.0, drop_radius=radius_um / 1000.0, drop_spread=spread,
-                      extinction=VISIBILITY_CONTRAST / visibility)
-    entity['class'] = 'RainVolume'
-    entity['fog'] = True
-    entity['parameters'] = parameters
-    return entity
-
-
-def ice_as_rain(entity):
-    """A dwIceCloud (the user, 2026-12-11: ice halos) as the rain volume it renders as, in place: the ice table
-    (ice_halo_table) in the drops' place, its crystals' shape where the drops' radius goes and their spread, its
-    visibility as extinction, Rain Rate 0, no bow bands and nothing hidden (both read rain's bows); the rest as it is."""
-    shape = min(10.0, max(0.05, float(value(entity, 'crystal_shape'))))
-    spread = max(0.0, float(value(entity, 'shape_spread')))
-    visibility = max(0.01, float(value(entity, 'visibility')))
-    parameters = {k: v for k, v in entity['parameters'].items() if k not in ('crystal_shape', 'shape_spread', 'visibility')}
-    parameters.update(rain_rate=0.0, density=1.0, drop_radius=shape, drop_spread=spread, extinction=VISIBILITY_CONTRAST / visibility,
-                      rainbow_table=ice_halo_table(), rainbow_bands=0, hide_drops=False)
-    entity['class'] = 'RainVolume'
-    entity['ice'] = True
-    entity['parameters'] = parameters
-    return entity
-
-
-def ice_place(camera_matrix, sun_matrix, distance=3000.0):
-    """Where a new ice cloud stands to show its halos: distance from the camera toward the sun, facing the camera.
-    ((x, y, z), (turn about X, turn about Y, 0) in radians, Modo's XYZ order). Matrices are Modo's rows (axes, then
-    place); a directional light shines down its -Z, so toward it is its +Z."""
-    toward = [float(sun_matrix[8]), float(sun_matrix[9]), float(sun_matrix[10])]
-    length = math.sqrt(sum(v * v for v in toward))
-    if length < 1e-6:
-        return None
-    toward = [v / length for v in toward]
-    where = tuple(float(camera_matrix[12 + k]) + toward[k] * distance for k in range(3))
-    # Its Z (its thin side) toward the camera: X then Y takes Z to (cos a sin b, -sin a, cos a cos b).
-    back = [-v for v in toward]
-    return where, (-math.asin(max(-1.0, min(1.0, back[1]))), math.atan2(back[0], back[2]), 0.0)
 
 
 def rain_fog(entity):
