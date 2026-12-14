@@ -14,3 +14,6 @@
 - dwRainVolume's drops can also be as small as cloud droplets (Rain Rate 0), with the same glory and corona.
 
 Rendered in MoonRay and XPU2.
+
+- **Fit to Camera**, under the curtain's size on dwRainVolume, dwFogVolume and dwIceCloud: one click sizes the curtain to fill the render camera's frame and centres it in the view, keeping its distance, depth and facing. The bows, rings and halos stay where they are in the sky; the curtain now shows them across the whole frame, with Feather fading out at its edges.
+- **The rainbow in the right place in every engine:** with the camera turned away from the scene's axes, XPU2 and MoonRay's final renders drew a Rain Volume's curtain, and its rainbow, off to one side (as far as the camera was turned), and a feathered curtain faded in the wrong place. All three engines now draw it where MoonLightIPR does.

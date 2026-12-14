@@ -213,6 +213,30 @@ def dicing_view(scene, identity, width, height, pixel_aspect, warnings, time=Non
             'pixel_aspect': moonray_pixel_aspect, 'focal_mm': float(channel(item, 'focalLen', .05)) * 1000, 'film_mm': aperture_x * 1000}
 
 
+def rendered_view(scene):
+    """The camera the renderers render through (rendered_camera) as the reading frames it (snapshot's 'camera': its
+    matrix, lens, film and its offset), and the picture's width over its height: (camera, aspect). None without a
+    camera, or for one whose projection is neither perspective nor orthographic."""
+    camera = rendered_camera(scene)
+    if camera is None:
+        return None
+    projection = channel(camera, 'projType', 'persp')
+    if projection not in ('persp', 'ortho'):
+        return None
+    width, height = picture_size(scene, camera)
+    pixel_aspect = float(channel(scene.renderItem, 'pAspect', 1))
+    if channel(camera, 'resOverride', 0):
+        pixel_aspect = float(channel(camera, 'pAspect', pixel_aspect))
+    from .camera import framing, offsets, ortho_width as seen_across
+    aperture_x, moonray_pixel_aspect = framing(width, height, float(channel(camera, 'apertureX', .036)), float(channel(camera, 'apertureY', .024)),
+                                               pixel_aspect, channel(camera, 'filmFit', 'fill'))
+    ortho_width = float(properties.read(camera).get('ortho_width', seen_across(aperture_x, channel(camera, 'focusDist', 4), channel(camera, 'focalLen', .05))))
+    return ({'matrix': world_matrix(camera), 'projection': projection, 'ortho_width': ortho_width, 'pixel_aspect': moonray_pixel_aspect,
+             'film_offset': offsets(float(channel(camera, 'offsetX', 0)), float(channel(camera, 'offsetY', 0)), projection, aperture_x, ortho_width, pixel_aspect),
+             'focal_mm': float(channel(camera, 'focalLen', .05)) * 1000, 'film_mm': aperture_x * 1000},
+            float(width) / float(height or 1))
+
+
 def painted_wanted(result):
     """The names of the weight and colour maps something in the scene reads (vertex_maps.named_in): a material's (a
     Weight Map Texture, a graph's attribute reader, a MoonRay material brought in from a scene file) or a primitive

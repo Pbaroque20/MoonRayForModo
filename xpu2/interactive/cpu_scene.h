@@ -1855,13 +1855,6 @@ inline const rainbow::Table* rainbowTable(const std::string& path){
  static std::mutex lock;static std::map<std::string,std::shared_ptr<rainbow::Table>> tables;
  std::lock_guard<std::mutex> guard(lock);auto f=tables.find(path);if(f!=tables.end())return f->second.get();
  auto t=std::make_shared<rainbow::Table>();if(!t->load(path))t.reset();tables[path]=t;return t.get();}
-// A feathered rain's render space to its curtain's: its world one after render to world (worldToRender is rigid, its
-// inverse the transpose).
-inline void rainToRender(volume::Shader& s,const float* w2r){
- if(!(s.rainFeather>0.0f))return;
- float r2w[12];for(int i=0;i<3;++i){for(int j=0;j<3;++j)r2w[4*i+j]=w2r[4*j+i];r2w[4*i+3]=-(w2r[i]*w2r[3]+w2r[4+i]*w2r[7]+w2r[8+i]*w2r[11]);}
- for(int i=0;i<3;++i){for(int j=0;j<3;++j)s.rainToLocal[4*i+j]=s.rainWorld[4*i]*r2w[j]+s.rainWorld[4*i+1]*r2w[4+j]+s.rainWorld[4*i+2]*r2w[8+j];
-  s.rainToLocal[4*i+3]=s.rainWorld[4*i]*r2w[3]+s.rainWorld[4*i+1]*r2w[7]+s.rainWorld[4*i+2]*r2w[11]+s.rainWorld[4*i+3];}}
 inline volume::Shader admitRainVolume(const rdl::SceneObject& o,unsigned lightSet,Plan& plan){
  std::set<std::string> all;for(auto i=o.getSceneClass().beginAttributes();i!=o.getSceneClass().endAttributes();++i)all.insert((*i)->getName());
  attributes(o,all);
@@ -1900,12 +1893,11 @@ inline volume::Shader admitRainVolume(const rdl::SceneObject& o,unsigned lightSe
     else{keep=V3{mixer->keep[0],mixer->keep[1],mixer->keep[2]};s.rainbow=unsigned(plan.rainbowViews.size());}}}}
  s.attenuationColor=keep;s.albedoColor=V3{1,1,1};s.intensity=overlay?0.0f:sigma;s.factor=1.0f;
  // Feathered (and a medium): uneven, its extinction times the fade (volume_core.h rainFade), marched in steps of a
- // tenth of the fade's narrowest reach.
+ // tenth of the fade's narrowest reach. Its frame is the kit's, world to the curtain's, as XPU2 marches in world space.
  if(!overlay&&curtain.feather>0.0f&&all.count("curtain_to_local")&&get<rdl::FloatVector>(o,"curtain_to_local").size()==12){
-  s.rainFeather=curtain.feather;for(int k=0;k<12;++k)s.rainWorld[k]=s.rainToLocal[k]=curtain.toLocal[k];
+  s.rainFeather=curtain.feather;for(int k=0;k<12;++k)s.rainToLocal[k]=curtain.toLocal[k];
   for(int k=0;k<3;++k)s.rainHalf[k]=curtain.half[k];
-  s.featureSize=std::max(1e-3f,0.1f*curtain.feather*std::min(curtain.half[0],curtain.half[1]));
-  rainToRender(s,plan.worldToRender);}
+  s.featureSize=std::max(1e-3f,0.1f*curtain.feather*std::min(curtain.half[0],curtain.half[1]));}
  s.g=s.rainbow?0.0f:std::min(std::max(f1("fallback_anisotropy"),-0.99f),0.99f);
  s.flags=0;s.lightSet=lightSet;
  {float ip[1]={0};shade::Color oc[1]={shade::Color{1,1,1}};float of[1]={1};unsigned it[1]={0};
@@ -3038,7 +3030,6 @@ inline bool updateCamera(Plan& plan,const rdl::SceneContext& context,std::string
  // A volume whose settings are mapped (a texture, a map) holds them as at the render origin, the camera's place
  // (originAttenuation, mappedAt): made again where the camera now is (the card's copy goes again, GpuLane::updateCamera).
  // An unmapped one's are its constants. A car's mapped glass had every move of the camera prepare the whole scene.
- for(auto& s:plan.volumes)rainToRender(s,plan.worldToRender);  // a feathered rain's frame where the camera now is
  for(auto& s:plan.volumes)if(s.mapped){
   const volume::Mapped m=mappedAt(plan,s,plan.renderOrigin);
   s.originAttenuation=(s.flags&volume::MatchAlbedo)?m.albedoColor:m.attenuationColor;s.originIntensity=m.attenuationIntensity;s.originFactor=m.attenuationFactor;}
@@ -3105,7 +3096,7 @@ inline bool placeVolume(Plan& plan,int volumeIndex,const rdl::Mat4d& was,const r
  toRows(di*fromRows(s.worldToGrid),s.worldToGrid);toRows(di*fromRows(s.worldToGrid1),s.worldToGrid1);
  toRows(fromRows(s.gridToWorld)*d,s.gridToWorld);toRows(fromRows(s.gridToWorld1)*d,s.gridToWorld1);
  // A rain's curtain moved with it: its feathering's frame, and its overlay's.
- if(s.rainFeather>0.0f){toRows(di*fromRows(s.rainWorld),s.rainWorld);rainToRender(s,plan.worldToRender);}
+ if(s.rainFeather>0.0f)toRows(di*fromRows(s.rainToLocal),s.rainToLocal);
  if(s.rainOverlay&&s.rainOverlay<=plan.rainOverlays.size()){float* m=plan.rainOverlays[s.rainOverlay-1].curtain.toLocal;toRows(di*fromRows(m),m);}
  // An emissive region's maps (four rows of three, row vectors).
  auto from43=[](const float* r){rdl::Mat4d m(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1);for(int i=0;i<4;++i)for(int j=0;j<3;++j)m[i][j]=r[3*i+j];return m;};

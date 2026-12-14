@@ -128,6 +128,14 @@ protected:
         mCurtain.sun[0] = irradiance.r, mCurtain.sun[1] = irradiance.g, mCurtain.sun[2] = irradiance.b;
         mCurtain.feather = clamp(get(attrFeather), 0.0f, 1.0f);
         mCurtain.infinite = get(attrInfiniteDepth) ? 1 : 0;
+        // The plugin gives the curtain and its sun in world space; MoonRay renders in its render space, the camera's
+        // (pbr/core/Scene.cc), where the overlay's rays (tools/port_rainbow.py) and extinct()'s points come. Both taken
+        // there, as MoonRay's OpenVdbMap reads render to world in update(). Left in world space, the curtain and its bow
+        // stood as far to one side as the camera was turned (the user, 2026-12-14: XPU2 and MoonLightIPR disagreed on
+        // where the bow stood). Render space moves only when the scene's camera becomes another object.
+        const SceneContext* context = getSceneClass().getSceneContext();
+        if (const scene_rdl2::math::Mat4d* render2World = context ? context->getRender2World() : nullptr)
+            toRenderSpace(*render2World, toLocal.size() == 12);
         mFeathered = mCurtain.feather > 0.0f && toLocal.size() == 12;
         if (!moonray::shading::modo_rainbow::enabled()) return;
         const std::string& path = get(attrRainbowTable);
@@ -156,6 +164,29 @@ protected:
     }
 
 private:
+    // The curtain's frame (world to its own, column rows) after render to world, when it has one, and its sun's direction
+    // by world to render. MoonRay's matrices take row vectors (p' = p M).
+    void toRenderSpace(const scene_rdl2::math::Mat4d& r2w, bool framed)
+    {
+        if (framed) {
+            const float* m = mCurtain.toLocal;
+            float out[12];
+            for (int i = 0; i < 3; ++i) {
+                for (int j = 0; j < 3; ++j)
+                    out[4 * i + j] = float(m[4 * i] * r2w[j][0] + m[4 * i + 1] * r2w[j][1] + m[4 * i + 2] * r2w[j][2]);
+                out[4 * i + 3] = float(m[4 * i] * r2w[3][0] + m[4 * i + 1] * r2w[3][1] + m[4 * i + 2] * r2w[3][2]) + m[4 * i + 3];
+            }
+            for (int k = 0; k < 12; ++k) mCurtain.toLocal[k] = out[k];
+        }
+        const scene_rdl2::math::Mat4d w2r = r2w.inverse();
+        const float* s = mCurtain.sunDirection;
+        float d[3];
+        for (int j = 0; j < 3; ++j) d[j] = float(s[0] * w2r[0][j] + s[1] * w2r[1][j] + s[2] * w2r[2][j]);
+        const float l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (l > 0.0f)
+            for (int j = 0; j < 3; ++j) mCurtain.sunDirection[j] = d[j] / l;
+    }
+
     rainbow::Curtain mCurtain;
     bool mOverlay = false;
     bool mFeathered = false;

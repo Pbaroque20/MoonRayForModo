@@ -103,10 +103,9 @@ struct Shader {
     // by g as MoonRay's volumes do).
     U32 rainbow;
     // A RainVolume feathered toward its curtain's sides (feather, rainbow/rain_overlay.h featherAt): no longer even, its
-    // extinction times the fade at each point (render space to the curtain's own, made again as the camera moves).
+    // extinction times the fade at each point (world space, where XPU2 marches, to the curtain's own).
     float rainFeather;
-    float rainToLocal[12];   // render space to the curtain's
-    float rainWorld[12];     // world to the curtain's (kept, to make rainToLocal again)
+    float rainToLocal[12];   // world to the curtain's, 3x4 rows
     float rainHalf[3];
     U32 rainOverlay;  // an overlay's place among the plan's rain overlays, plus one (0: none)
 };
@@ -116,7 +115,7 @@ struct RainOverlay {
     rainbow::Curtain curtain;
     U32 view;
 };
-// The fade of a feathered rain at render point p (1 where it is not feathered).
+// The fade of a feathered rain at world point p (1 where it is not feathered).
 X2_HD inline float rainFade(const Shader& s, V3 p) {
     if (!(s.rainFeather > 0.0f)) return 1.0f;
     const float* m = s.rainToLocal;

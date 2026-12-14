@@ -1325,16 +1325,12 @@ X2_CALL V3 volumeRadiance(const mixed::Config& c, const sample::Identity& root, 
     {
         // Rain curtains drawn as overlays (Infinite Depth, Hide Drops: rainbow/rain_overlay.h; MoonRay's in
         // computeRadianceVolume, tools/port_rainbow.py): the bow each adds to this ray before tfar, through the path. The
-        // curtains are in world space: the ray taken back there (worldToRender is rigid, its inverse the transpose).
+        // curtains are in world space, as XPU2 renders (camera_core.h): the ray as it is. (Taken "back" through
+        // worldToRender it was turned by the camera's own turn: the curtain and its bow stood as far to one side as the
+        // camera was turned; the user, 2026-12-14: "the rainbow in xpu2 would appear if you move the curtain to the left".)
         const volume::Grids og = backend.volumeGrids();
         if (og.rainOverlayCount && og.rainbows) {
-            const float* m = c.worldToRender;
-            const float rel[3] = {org.x - m[3], org.y - m[7], org.z - m[11]};
-            float wo[3], wd[3];
-            for (int i = 0; i < 3; ++i) {
-                wo[i] = m[i] * rel[0] + m[4 + i] * rel[1] + m[8 + i] * rel[2];
-                wd[i] = m[i] * dir.x + m[4 + i] * dir.y + m[8 + i] * dir.z;
-            }
+            const float wo[3] = {org.x, org.y, org.z}, wd[3] = {dir.x, dir.y, dir.z};
             float bow[3] = {0.0f, 0.0f, 0.0f};
             bool any = false;
             const volume::RainOverlay* overlays = static_cast<const volume::RainOverlay*>(og.rainOverlays);

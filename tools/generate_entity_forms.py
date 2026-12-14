@@ -286,6 +286,12 @@ for i, name in enumerate(sorted(catalog)):
                     'Render through this camera. Turning it on turns it off on the other MoonRay cameras; off, the Modo camera renders')
         else:
             control(groups[group], channel_control, label, tip)
+        if key == 'modo_size' and name in entities.CURTAINS:
+            # The curtain sized to the camera's frame (lxserv/moonray_volume_fit.py; the user, 2026-12-14).
+            control(groups[group], 'moonray.volume.fitCamera', 'Fit to Camera',
+                    "Size the curtain to fill the render camera's frame where it stands: its width and height made to the "
+                    "frame, and the curtain slid along its sides to stand centred in it. Its depth, distance and facing stay, "
+                    "and its bows, rings and halos stay where they are in the sky. One undo.")
 ET.indent(config)
 ET.ElementTree(config).write(str(kit / 'entities.cfg'), encoding='utf-8', xml_declaration=True)
 print('Generated the menu and forms for', len(catalog), 'MoonRay classes')

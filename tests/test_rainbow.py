@@ -295,6 +295,25 @@ class Engines(unittest.TestCase):
         self.assertIn('#include "../../../rainbow/rain_overlay.h"', kernel)
         self.assertIn('radiance += fogLight(here, -way, FogPhase{even, rain}', kernel)
 
+    def test_each_engine_meets_the_curtain_where_it_renders(self):
+        # The kit gives the curtain and its sun in world space (entities.rain_overlay). The user, 2026-12-14: XPU2's bow
+        # stood elsewhere than MoonLightIPR's ("the rainbow in xpu2 would appear if you move the curtain to the left"):
+        # XPU2, which renders in world space, turned its rays by the camera's turn first, and MoonRay, which renders in
+        # the camera's space, met the world's curtain with its rays as they were. Each was off by the camera's turn.
+        integrator = (ROOT / 'xpu2/interactive/async_integrator.h').read_text(encoding='utf-8')
+        overlay = integrator[integrator.index('Rain curtains drawn as overlays'):integrator.index('if (n == 0 && regions == 0) return radiance;')]
+        self.assertIn('const float wo[3] = {org.x, org.y, org.z}, wd[3] = {dir.x, dir.y, dir.z};', overlay)
+        self.assertNotIn('worldToRender', overlay[overlay.index('const volume::Grids og'):])
+        scene = (ROOT / 'xpu2/interactive/cpu_scene.h').read_text(encoding='utf-8')
+        self.assertNotIn('rainToRender', scene)  # a feathered rain's fade is met in world space too
+        self.assertIn('for(int k=0;k<12;++k)s.rainToLocal[k]=curtain.toLocal[k];', scene)
+        rain = (ROOT / 'native-port/volumes/ModoRain/RainVolume.cc').read_text(encoding='utf-8')
+        self.assertIn('context->getRender2World()', rain)
+        self.assertIn('toRenderSpace(*render2World, toLocal.size() == 12);', rain)
+        # MoonLightIPR renders in world space and meets the curtain as the kit gives it.
+        kernel = (ROOT / 'moonlightipr/src/device/kernel.cu').read_text(encoding='utf-8')
+        self.assertIn('rainbow::overlay(overlays[k].curtain, views[overlays[k].view], o3, d3,', kernel)
+
 
 if __name__ == '__main__':
     unittest.main()

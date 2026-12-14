@@ -2366,6 +2366,40 @@ def rain_place(camera_matrix, sun_matrix, size, distance=1500.0):
     return (x, float(size[1]) / 2, z), math.atan2(-ax, -az)
 
 
+# The volumes that bring their own curtain (a box of modo_size where the item stands), which Fit to Camera sizes.
+CURTAINS = ('RainVolume', 'FogVolume', 'IceCloudVolume')
+
+
+def curtain_fit(curtain_matrix, size, camera, aspect):
+    """A curtain sized to the camera's frame where it stands (the user, 2026-12-14: "a button to set the size of the
+    volume to fit in a camera's frame"): the frame's four corners, seen through the curtain's middle plane, give its
+    width and height in its own frame, and it slides along its own sides to stand centred on them. Its depth, distance
+    and facing stay; a rainbow stays where it is in the sky (the sun places it), the curtain only showing it across the
+    frame. camera as the reading has it (host.snapshot's: matrix, focal_mm, film_mm, film_offset, pixel_aspect,
+    projection, ortho_width), aspect the picture's width over its height. ((x, y, z) its new place in the world, [width,
+    height, depth] in its own units), or None where a corner of the frame does not meet the plane ahead of the camera
+    (the curtain edge-on to the view, or behind it)."""
+    from .backplate import card, inverse, transform, turn
+    matrix = [float(v) for v in curtain_matrix]
+    to_local = inverse(matrix)
+    # Each corner's ray: from the camera's own plane (its place, for a perspective camera) through the frame at 1.
+    near, _, _ = card(camera, aspect, 0.0)
+    far, _, _ = card(camera, aspect, 1.0)
+    xs, ys = [], []
+    for start, end in zip(near, far):
+        o = transform(to_local, start)
+        d = turn(to_local, [end[k] - start[k] for k in range(3)])
+        if abs(d[2]) < 1e-12:
+            return None
+        t = -o[2] / d[2]
+        if not t > 0.0:
+            return None
+        xs.append(o[0] + t * d[0])
+        ys.append(o[1] + t * d[1])
+    middle = [(min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0, 0.0]
+    return tuple(transform(matrix, middle)), [max(xs) - min(xs), max(ys) - min(ys), float(size[2])]
+
+
 # Meteorological visibility: the distance at which a dark object's contrast falls to 2% (Koschmieder), ln(50) / extinction.
 VISIBILITY_CONTRAST = 3.912
 
