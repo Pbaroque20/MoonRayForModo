@@ -1153,11 +1153,12 @@ struct Scene {
             cpu::Limits limits;
             limits.bytes = geometryBudget();
             limits.gpuBytes = gpuGeometryBudget();
-            // Realtime's first picture alone: a render (Render, to a file, an animation's frames) waits for the full
-            // geometry, where its coarse pass rendered nearly to the end and then started again (the user's mosquito,
-            // 2026-12-11: "restarts from coarse to fine"). Its switch, Coarse first picture in renders, was taken out
-            // (the user, 2026-12-11: "remove the coarse first picture option").
-            limits.coarse = coarseFirst && realtimeAsked() && !plan && heavyTessellation();
+            // A coarse first pass for realtime and renders alike. Renders waited for the full geometry from 2026-12-11, where
+            // their coarse pass rendered nearly to the end and then started again (the user's mosquito: "restarts from coarse
+            // to fine"); the full frame's pictures now go on from the coarse pass's, mixed with them till they are as far on
+            // (carryOn), so a render shows its first picture as soon as realtime does and never seems to start again (the
+            // user, 2026-12-13: "first pixel timing and accumulative updates without restart").
+            limits.coarse = coarseFirst && !plan && heavyTessellation();
             if (alongside) {
                 // The plan, and the CPU's scene where there is none to take over, on a worker from the canonical replica (as
                 // the full plan behind a coarse first pass is: refine), while this thread does its own work. The canonical
@@ -3936,6 +3937,27 @@ int session(const Args& args, const fs::path& directory) {
                 // held back keeps that picture, the one shown.
                 std::vector<float> heldPicture;
                 bool frameShown = false;
+                // Pictures that go on from one plan to the next (the coarse first pass, a visible-first plan, the full plan;
+                // the frame before a moved volume's grid): the picture on screen when the frame began again on another plan
+                // (blendFrom), and how far on it was (blendUntil). The new plan's pictures are shown mixed with it, each by
+                // its share of the samples - the earlier one's blendUntil - f, the new one's f - so that the picture on
+                // screen never goes back to fewer samples, the earlier plan's let go as the new one comes as far; the frame's
+                // film is the new plan's alone. Held back till then instead, as before (hideBelow), it stood still, and
+                // renders, which waited for the full geometry to have none of it, were long to show a first picture (the
+                // user, 2026-12-13: "the xpu2 first pixel timing and accumulative updates without restart"). onScreen: the
+                // picture shown last, kept only where a plan may change (keepOnScreen); blended: it was such a mix.
+                std::vector<float> blendFrom, onScreen;
+                double blendUntil = 0, onScreenLevel = 0;
+                bool blended = false;
+                const bool keepOnScreen = scene.coarse || !scene.pendingBakes.empty();
+                // The frame began again on another plan: what is on screen goes on into its pictures (reached: how far the
+                // plan before came).
+                auto carryOn = [&](double reached) {
+                    const std::vector<float>& from = onScreen.empty() ? heldPicture : onScreen;
+                    if (from.empty()) return;
+                    blendFrom = from;
+                    blendUntil = std::max(onScreenLevel, reached);
+                };
                 const auto frameStart = Clock::now();
                 // The film's rows are in MoonRay's order.
                 {
@@ -4145,10 +4167,28 @@ int session(const Args& args, const fs::path& directory) {
                     modoProtocolLine(progress.str());
                 };
                 watch.preview = [&](const std::vector<float>& rgb, U32 w, U32 h, double fraction) {
-                    // After a coarse first pass: its pictures stay until this frame's are as far on.
-                    if (fraction < hideBelow) return;
+                    // After a plan before this one (a coarse first pass): mixed with its last picture till this frame's are
+                    // as far on (carryOn); where there is none to mix with, its pictures stay till then.
+                    const bool mixing = blendUntil > 0 && blendFrom.size() == rgb.size();
+                    if (fraction < hideBelow && !mixing) return;
                     frameShown = true;
-                    publish(rgb, w, h);
+                    if (mixing && fraction < blendUntil) {
+                        // The new plan's share of the samples shown: f of blendUntil; the earlier one's the rest.
+                        const float a = float(std::max(0.0, fraction) / blendUntil);
+                        std::vector<float> mixed(rgb.size());
+                        for (size_t i = 0; i < rgb.size(); ++i) {
+                            const float now = std::isfinite(rgb[i]) ? rgb[i] : blendFrom[i];
+                            mixed[i] = blendFrom[i] + (now - blendFrom[i]) * a;
+                        }
+                        blended = true;
+                        if (keepOnScreen) onScreen = mixed, onScreenLevel = std::max(onScreenLevel, blendUntil);
+                        publish(mixed, w, h);
+                    } else {
+                        if (blendUntil > 0) blendUntil = 0, blendFrom.clear();
+                        blended = false;
+                        if (keepOnScreen) onScreen = rgb, onScreenLevel = std::max(onScreenLevel, fraction);
+                        publish(rgb, w, h);
+                    }
                     std::ostringstream progress;
                     progress << "@@MODO_PROGRESS " << id << " " << fraction;
                     modoProtocolLine(progress.str());
@@ -4203,8 +4243,10 @@ int session(const Args& args, const fs::path& directory) {
                     const auto shown = watch.preview;
                     // A visible-first plan's pictures (visibility_first.h) are held back as the full frame's are, till they are as
                     // far on as the pass before theirs (hideBelow, which shown reads too).
-                    first.preview = [&reached, &heldPicture, &hideBelow, shown](const std::vector<float>& rgb, U32 w, U32 h, double fraction) {
-                        if (fraction < hideBelow) return;
+                    first.preview = [&reached, &heldPicture, &hideBelow, &blendUntil, &blendFrom, shown](const std::vector<float>& rgb, U32 w, U32 h,
+                                                                                                         double fraction) {
+                        // Held back only where its pictures cannot be mixed with the pass before (shown mixes them: carryOn).
+                        if (fraction < hideBelow && !(blendUntil > 0 && blendFrom.size() == rgb.size())) return;
                         reached = std::max(reached, fraction);
                         heldPicture = rgb;
                         shown(rgb, w, h, fraction);
@@ -4232,6 +4274,11 @@ int session(const Args& args, const fs::path& directory) {
                     first.checkpointSeconds = 0;
                     async::RenderOptions firstOptions = options;
                     firstOptions.watch = &first;
+                    // On the card alone where there is one: the processor is left to the full geometry prepared meanwhile.
+                    // Rendered on both, a dragon of 5.6 M subdivided triangles took 73 s to prepare instead of 36, and its full
+                    // frame began that much later (2026-12-13). With no card, on half the processor's threads.
+                    if (firstOptions.mode == 2) firstOptions.mode = 1;
+                    else if (firstOptions.mode == 0) firstOptions.threads = std::max(1u, firstOptions.threads / 2);
                     bool stopped = false;
                     async::RenderResult coarse;
                     for (;;) {
@@ -4259,6 +4306,7 @@ int session(const Args& args, const fs::path& directory) {
                         if (!takeStage()) break;
                         renderAnew();
                         hideBelow = std::min(reached, 0.25);
+                        carryOn(reached);
                         std::printf("MoonRay XPU2: visibility first: the camera's geometry at full detail in %.2f s (%zu stand-ins left), "
                                     "the coarse pass rendered to %.0f%%\n",
                                     refining->stageSeconds, refining->stageStandIns, reached * 100.0);
@@ -4283,8 +4331,9 @@ int session(const Args& args, const fs::path& directory) {
                         // coarse frame done before the full geometry was ready would otherwise stand for the whole render.
                         hideBelow = std::min(reached, 0.25);
                         frameShown = false;
-                        std::printf("MoonRay XPU2: coarse first pass: %u meshes lighter, rendered to %.0f%%; the full geometry ready in %.2f s\n", lighter,
-                                    reached * 100.0, fullSeconds);
+                        carryOn(reached);
+                        std::printf("MoonRay XPU2: coarse first pass: %u meshes lighter, rendered to %.0f%%; the full geometry ready in %.2f s; "
+                                    "its picture goes on into the full frame's to %.0f%%\n", lighter, reached * 100.0, fullSeconds, blendUntil * 100.0);
                         std::fflush(stdout);
                     }
                 }
@@ -4349,6 +4398,7 @@ int session(const Args& args, const fs::path& directory) {
                         outlines.watch(renderer.get(), id, width, height);
                         hideBelow = std::min(reached, 0.25);
                         frameShown = false;
+                        carryOn(reached);
                         std::printf("MoonRay XPU2: %zu moved volumes' grids made again in %.2f s on a worker; the frame rendered to %.0f%% meanwhile\n",
                                     baking.size(), std::chrono::duration<double>(Clock::now() - bakeBegan).count(), reached * 100.0);
                         std::fflush(stdout);
@@ -5340,7 +5390,12 @@ int session(const Args& args, const fs::path& directory) {
                 // would show as flat blocks in its place.
                 const bool keepHeld = result.drained && !stoppedEarly && hideBelow > 0 && !frameShown &&
                                       heldPicture.size() == size_t(width) * height * 3 && result.rgba.size() == size_t(width) * height * 4;
+                // Stopped while the picture shown was still mixed with the plan before (carryOn): that picture is kept, as
+                // a held one is.
+                const bool keepMixed = !keepHeld && result.drained && !stoppedEarly && blended &&
+                                       onScreen.size() == size_t(width) * height * 3 && result.rgba.size() == size_t(width) * height * 4;
                 hideBelow = 0;
+                blendUntil = 0;
                 checkpoints.wait();  // a save under way is whole before the frame's own files, or another scene
                 if (renderer->deviceRatio() > 0) deviceRatio = renderer->deviceRatio();
                 if (result.seededCells)
@@ -5402,10 +5457,12 @@ int session(const Args& args, const fs::path& directory) {
                 }
                 // Stopped by hand: the picture as its previews showed it, no black where the frame had not come to yet.
                 if (result.drained && !result.cancelled) fillDrained(result, *scene.plan, renderer->aovTables().channels);
-                if (keepHeld) {
+                if (keepHeld || keepMixed) {
+                    const std::vector<float>& kept = keepHeld ? heldPicture : onScreen;
                     for (size_t i = 0; i < size_t(width) * height; ++i)
-                        for (int c = 0; c < 3; ++c) result.rgba[i * 4 + c] = heldPicture[i * 3 + c];
-                    std::printf("MoonRay XPU2: stopped before this frame's pictures came as far as the coarse first pass's: its picture kept\n");
+                        for (int c = 0; c < 3; ++c) result.rgba[i * 4 + c] = kept[i * 3 + c];
+                    std::printf(keepHeld ? "MoonRay XPU2: stopped before this frame's pictures came as far as the coarse first pass's: its picture kept\n"
+                                         : "MoonRay XPU2: stopped while this frame's pictures were mixed with the coarse first pass's: the picture shown kept\n");
                 }
                 if (!result.cancelled) {
                     std::vector<float> rgb(size_t(width) * height * 3);
