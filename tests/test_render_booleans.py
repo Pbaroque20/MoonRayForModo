@@ -49,6 +49,9 @@ def cutter(at, hollow=False, shape=0):
 
 
 class Placing(unittest.TestCase):
+    def setUp(self):
+        render_booleans._SLOTS.clear()
+
     def test_a_cutter_cuts_what_it_overlaps_and_adds_its_face(self):
         scene = {'meshes': [cube_mesh(), cube_mesh('far', (10, 0, 0))], 'render_booleans': [cutter((1, 1, 1))]}
         render_booleans.place(scene, [])
@@ -169,6 +172,7 @@ class ExactCap(unittest.TestCase):
 
     def setUp(self):
         render_booleans._KEPT.clear()
+        render_booleans._SLOTS.clear()
         self.folder = Path(tempfile.mkdtemp())
         for name, value in (('baker', lambda: BAKER), ('cache', lambda: self.folder)):
             patch = mock.patch.object(render_booleans, name, value)
@@ -324,6 +328,58 @@ class ExactCap(unittest.TestCase):
             for a, b in zip(served[2], alone[2]):
                 self.assertLess(max(abs(x - y) for x, y in zip(a, b)), 1e-5, (shape, a, b))
 
+    def test_an_emptied_cut_face_keeps_its_place_seen_by_nothing(self):
+        # The user, 2026-12-13: "do the incremental update for render booleans". A cut face that empties as its cutter
+        # moves keeps its place in the scene (a placeholder seen by nothing, written with the same lines), so that the
+        # move is a change to the scene a session takes, not a new scene (scene_delta).
+        a, b = box_mesh('a', (-1, -1, -1), (0, 1, 1)), box_mesh('b', (0.5, -1, -1), (1.5, 1, 1))
+        knife = dict(cutter((0.25, 1, 0), shape=0), radius=0.6)
+        scene, faces = self.face([dict(a), dict(b)], dict(knife))
+        self.assertEqual(sorted(f['boolean_owner'] for f in faces), ['a', 'b'])
+        order = [m['identity'] for m in scene['meshes']]
+        # Moved onto a alone: b's face empties.
+        scene, faces = self.face([dict(a), dict(b)], dict(knife, matrix=I_AT(-0.5, 1, 0)))
+        self.assertEqual([m['identity'] for m in scene['meshes']], order)
+        empty = [f for f in faces if f.get('boolean_empty')]
+        self.assertEqual([f['boolean_owner'] for f in empty], ['b'])
+        self.assertEqual((empty[0]['visibility'], len(empty[0]['faces'])), ([False] * 6, 1))
+        full = [f for f in faces if not f.get('boolean_empty')][0]
+        self.assertEqual(full['visibility'], [True] * 6)
+        # The same lines: its normals and smoothness as the face's (a sphere's: normals at each corner).
+        self.assertEqual((bool(empty[0]['normals']), empty[0]['smooth']), (True, True))
+        # Its part gone, its place goes with it.
+        scene, faces = self.face([dict(a)], dict(knife, matrix=I_AT(-0.5, 1, 0)))
+        self.assertEqual([f['boolean_owner'] for f in faces], ['a'])
+
+    def test_a_cutter_that_only_grazes_a_part_leaves_no_face(self):
+        # A part whose side lies on the cutter's: slivers of no area alone, which sent XPU2's scene to MoonRay ("no
+        # triangle of any area"). sdf_bake.exe leaves out every triangle of no area.
+        _, faces = self.face([cube_mesh()], dict(cutter((2, 0, 0), shape=1), radius=1.0))
+        self.assertFalse([f for f in faces if not f.get('boolean_empty')])
+
+    def test_a_move_is_a_change_a_session_that_reads_booleans_again_takes(self):
+        # The scene's text before and after a Render Boolean moved: a delta with booleans let through (marked LIVE, for
+        # XPU2's session), the whole scene without (MoonRay's).
+        from moonray_modo import rdla, scene_delta
+        a, b = box_mesh('a', (-1, -1, -1), (0, 1, 1)), box_mesh('b', (0.5, -1, -1), (1.5, 1, 1))
+        knife = dict(cutter((0.25, 1, 0), shape=0), radius=0.6)
+        texts = []
+        for at in (I_AT(0.25, 1, 0), I_AT(0.3, 1, 0), I_AT(-0.5, 1, 0)):
+            scene, _ = self.face([dict(a), dict(b)], dict(knife, matrix=at))
+            scene.update(camera={'matrix': I_AT(0, 0, 8), 'focal_mm': 50.0, 'film_mm': 36.0}, materials={'blue': {'color': [0, 0, 1]}},
+                         lights=[], environments=[])
+            with mock.patch.object(render_booleans, 'on', lambda: True):
+                texts.append(rdla.scene_text(scene, 64, 64, 1, 0.0))
+        for before, after in ((texts[0], texts[1]), (texts[1], texts[2])):
+            why = []
+            self.assertIsNone(scene_delta.difference(before, after, why=why))
+            delta = scene_delta.difference(before, after, booleans=True)
+            self.assertTrue(scene_delta.live(delta), why)
+            self.assertIn('UserData("/modo/render_booleans")', delta)
+        # The session gives such a change to XPU2 alone.
+        source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/persistent.py').read_text(encoding='utf-8')
+        self.assertIn("if delta is not None and not absolute and live(delta) and not getattr(self,'xpu2_active',False):", source)
+
     def test_without_a_running_cutter_each_face_is_cut_by_a_run_of_its_own(self):
         # A runtime whose sdf_bake.exe cannot serve (or one that stopped): the same faces, by a run each.
         with mock.patch.object(render_booleans, '_ask', return_value=None):
@@ -405,6 +461,16 @@ class Engines(unittest.TestCase):
         self.assertIn('setBooleans', self.read('moonlightipr/session/scene_loader.cpp'))
         self.assertIn('sdfb::kept', self.read('moonlightipr/src/device/kernel.cu'))
         self.assertIn("boolean_names", self.read('kit/MoonRayForModo/python/moonray_modo/moonlightipr_scene.py'))
+
+    def test_xpu2_takes_a_move_as_a_change(self):
+        # A Render Boolean or a part it cuts moved: XPU2's session takes the change (scene_delta's booleans) and prepares
+        # again, the rounded edges' description read once while its text is the same (1.3 s of 1.9 s on a tester's scene);
+        # its CPU lane judges an instance's hit (a part moved: placed anew) in world space, where the cutters are.
+        scene = self.read('xpu2/interactive/cpu_scene.h')
+        self.assertIn('if(kept&&keptText==v[0]){r=kept;fields=keptFields;fieldsRead=keptFieldsRead;}', scene)
+        cpu = self.read('xpu2/interactive/async_cpu.h')
+        self.assertIn('if (inst < plan.meshes.size() && plan.meshes[inst].instance) {', cpu)
+        self.assertIn('p = {p.x * o[0] + p.y * o[3] + p.z * o[6] + o[9]', cpu)
 
     def test_the_switch_is_a_source_override(self):
         native = self.read('kit/MoonRayForModo/python/moonray_modo/native.py')

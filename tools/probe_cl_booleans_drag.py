@@ -57,11 +57,38 @@ try:
         held = [m for m in scene['meshes'] if m.get('boolean_face')]
         return len(held), sum(len(m['faces']) for m in held)
 
+    written = {}
+
     def step(label, scene, start):
         took = time.perf_counter() - start
-        result['steps'].append({'step': label, 'seconds': round(took, 3), 'placing': round(sum(placing), 3),
-                                'cut faces': faces(scene)})
+        entry = {'step': label, 'seconds': round(took, 3), 'placing': round(sum(placing), 3), 'cut faces': faces(scene)}
         placing.clear()
+        if os.environ.get('PROBE_TEXT') == '1':
+            # The writer's share, as the preview's (render.SceneWriter): the scene's text with its geometry as binary,
+            # and the change against the scene before it, Render Booleans let through (scene_delta).
+            from moonray_modo import rdlb, scene_delta
+            began = time.perf_counter()
+            with rdlb.collecting() as sink:
+                text = rdla.scene_text(scene, 1280, 720, 4, 0.0, (out / 'main.exr').as_posix())
+            entry['text'] = round(time.perf_counter() - began, 3)
+            if 'text' in written:
+                began = time.perf_counter()
+                why = []
+                delta = scene_delta.difference(written['text'], text, sink.text_of, why=why, booleans=True)
+                entry['delta'] = round(time.perf_counter() - began, 3)
+                entry['delta_kb'] = None if delta is None else round(len(delta) / 1e3, 1)
+                entry['delta_kind'] = 'whole scene: ' + (why[0] if why else '?') if delta is None else ('live' if scene_delta.live(delta) else 'values')
+            written['text'] = text
+        if os.environ.get('PROBE_MOONLIGHT') == '1':
+            # MoonLightIPR's share (moonlightipr_session's writer): the scene packed, the meshes the running process holds
+            # (keys of the packs before) not sent again.
+            from moonray_modo import moonlightipr_scene
+            began = time.perf_counter()
+            payload, keys, _ = moonlightipr_scene.pack(scene, 1280, 720, 0.15, written.setdefault('known', set()), 256, True, None)
+            entry['moonlight'] = round(time.perf_counter() - began, 3)
+            entry['moonlight_kb'] = round(len(payload) / 1e3, 1)
+            written['known'] = set(keys)  # as the session holds them once a pack is acknowledged
+        result['steps'].append(entry)
 
     start = time.perf_counter()
     scene = host.snapshot(evaluated_geometry=evaluated)
@@ -86,6 +113,33 @@ try:
     result['cutter'], result['part'] = cutter['name'], by_id[largest].get('name')
     result['part_faces'] = len(by_id[largest]['faces'])
 
+    # PROBE_EXPORT=1: the scene as the preview writes it for MoonRay and XPU2 (text alone, no binary file): whole at the
+    # first reading (read.rdla), then each step's change against the step before (NN-step.delta.rdla, Render Booleans let
+    # through as for XPU2), or the whole scene where there is none to make (NN-step.rdla): for the engines' side outside
+    # Modo (session_harness.py --scene read.rdla --delta ...).
+    exported = {'count': 0}
+
+    def export(label, scene):
+        if os.environ.get('PROBE_EXPORT') != '1':
+            return
+        from moonray_modo import scene_delta
+        text = rdla.scene_text(scene, 1280, 720, 4, 0.0, (out / 'main.exr').as_posix())
+        if 'text' not in exported:
+            (out / 'read.rdla').write_text(text, encoding='utf-8')
+        else:
+            exported['count'] += 1
+            name = '%02d-%s' % (exported['count'], label.replace(' ', '-'))
+            why = []
+            delta = scene_delta.difference(exported['text'], text, why=why, booleans=True)
+            if delta is None:
+                (out / (name + '.rdla')).write_text(text, encoding='utf-8')
+            else:
+                (out / (name + '.delta.rdla')).write_text(delta, encoding='utf-8')
+            result.setdefault('exported', []).append([name, 'whole scene: ' + (why[0] if why else '?') if delta is None else
+                                                      ('live' if scene_delta.live(delta) else 'values'), round(len(delta or text) / 1e3, 1)])
+        exported['text'] = text
+    export('read', scene)
+
     def moved(item_id, label, scene):
         start = time.perf_counter()
         cache = dict(scene, meshes=[dict(m) for m in scene['meshes']])
@@ -94,6 +148,7 @@ try:
         if again.get('render_booleans'):
             render_booleans.again(again, again.setdefault('warnings', []))
         step(label, again, start)
+        export(label, again)
         return again
 
     def nudge(item_id):
@@ -110,6 +165,9 @@ try:
         nudge(part)
         scene = moved(part, 'part moved %d' % k, scene)
     scene = moved(None, 'nothing moved', scene)
+    if os.environ.get('PROBE_EXPORT') == '1':
+        # The last scene whole: a session that took the changes should render it as one that loads it.
+        (out / 'last.rdla').write_text(exported['text'], encoding='utf-8')
     # Its geometry as binary, as the preview loads it (rdlb, Load geometry as binary).
     from moonray_modo import rdlb
     start = time.perf_counter()

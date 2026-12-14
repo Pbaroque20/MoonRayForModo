@@ -137,6 +137,8 @@ def _boolean_filter(scene, eye, direction):
     meshes = {mesh.get('identity'): mesh for mesh in scene.get('meshes') or []}
 
     def kept(mesh, t):
+        if mesh.get('boolean_empty'):
+            return False  # an empty cut face's placeholder, seen by nothing (render_booleans._slots)
         point = [eye[k] + direction[k] * t for k in range(3)]
         owner = mesh.get('boolean_owner')
         if owner is None:

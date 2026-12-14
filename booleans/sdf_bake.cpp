@@ -575,9 +575,22 @@ static std::string cut(const std::vector<Polygon>& polys, V centre, const std::v
     std::vector<uint32_t> triangles, of;
     for (uint32_t i = 0; i < outs.size(); ++i) {
         const uint32_t base = uint32_t(vertices.size() / 3);
-        vertices.insert(vertices.end(), outs[i].vertices.begin(), outs[i].vertices.end());
-        for (uint32_t t : outs[i].triangles) triangles.push_back(base + t);
-        of.insert(of.end(), outs[i].triangles.size() / 3, i);
+        const std::vector<float>& v = outs[i].vertices;
+        vertices.insert(vertices.end(), v.begin(), v.end());
+        for (size_t t = 0; t + 2 < outs[i].triangles.size(); t += 3) {
+            // A triangle of no area in single precision (XPU2's surface::normalize of its edges' cross product) left
+            // out: a face of such slivers alone, where a part only grazes the cutter, sent XPU2's scene to MoonRay
+            // ("no triangle of any area").
+            const uint32_t* c = &outs[i].triangles[t];
+            const float ax = v[c[0] * 3], ay = v[c[0] * 3 + 1], az = v[c[0] * 3 + 2];
+            const float ex = v[c[1] * 3] - ax, ey = v[c[1] * 3 + 1] - ay, ez = v[c[1] * 3 + 2] - az;
+            const float fx = v[c[2] * 3] - ax, fy = v[c[2] * 3 + 1] - ay, fz = v[c[2] * 3 + 2] - az;
+            const float nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx;
+            const float l = nx * nx + ny * ny + nz * nz;
+            if (!std::isfinite(l) || l <= 0) continue;
+            triangles.insert(triangles.end(), {base + c[0], base + c[1], base + c[2]});
+            of.push_back(i);
+        }
     }
     const uint32_t counts[2] = {uint32_t(vertices.size() / 3), uint32_t(triangles.size() / 3)};
     std::string bytes("MCAP1", 5);

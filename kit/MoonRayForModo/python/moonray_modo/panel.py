@@ -3056,9 +3056,11 @@ class Panel(Tools, QtWidgets.QWidget):
     def _touches_booleans(self,items):
         """Whether an edit told of these items changes what a Render Boolean cuts, as the scene was last read: a Render
         Boolean item, its surface (Use Surface), a mesh it cuts, or a transform of one of them or of an item they hang
-        from. A drag of such is rendered once the mouse is let go, in every engine, Follow drags or not (the user,
-        2026-12-13: "we need to disable RT updates for render booleans, even if realtime drag is on for moonlightIPR and
-        for XPU2 Rhea"): each step worked the cuts out anew, and MoonRay and XPU2 loaded the scene again for it."""
+        from. A drag of such is rendered once the mouse is let go, Follow drags or not (the user, 2026-12-13: "we need to
+        disable RT updates for render booleans, even if realtime drag is on for moonlightIPR and for XPU2 Rhea"): each
+        step worked the cuts out anew, and MoonRay and XPU2 loaded the scene again for it. MoonLightIPR follows it again
+        since its cuts are made in a fraction of a second (the user, 2026-12-14: "moonlight IPR should follow drags live
+        again"); MoonRay and XPU2 RT still wait for the release."""
         cutters=(self._geometry_cache or {}).get('render_booleans') or []
         if not cutters or not items:return False
         involved=set()
@@ -3176,8 +3178,11 @@ class Panel(Tools, QtWidgets.QWidget):
             if not (full or items or changed or settling or released):
                 self._drag_count('nothing told');return
             self._drag_told(items)
-            if held and self._touches_booleans(items):
-                # A Render Boolean, or what it cuts, dragged: rendered once the mouse is let go (_touches_booleans).
+            if held and self._touches_booleans(items) and self._engine()!='moonlightipr':
+                # A Render Boolean, or what it cuts, dragged: rendered once the mouse is let go (_touches_booleans), but in
+                # MoonLightIPR, which follows it again (the user, 2026-12-14: "moonlight IPR should follow drags live
+                # again"): each step's cuts are worked out in a fraction of a second (render_booleans' running sdf_bake),
+                # and MoonLightIPR is sent the changed cut faces alone, not the meshes it holds.
                 self._drag_count('waited: a Render Boolean')
                 self.changes.full=self.changes.full or full;self.changes.items.update(items)
                 self.release_timer.start();return

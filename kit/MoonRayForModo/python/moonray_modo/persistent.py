@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide2 import QtCore
 from . import terminal
 from . import native
-from .scene_delta import difference
+from .scene_delta import difference, live
 
 
 def write_outlines(root):
@@ -56,12 +56,12 @@ class _Rediff(QtCore.QThread):
     where the writer made it against an earlier one and the text is too large to compare on Modo's thread. delta: the
     difference, or None where there is none to make (the structure changed: a reload), and why there is none.
     report: made only for why (the Render Log's line when the whole scene goes)."""
-    def __init__(self,applied,request,parent=None,report=False):
+    def __init__(self,applied,request,parent=None,report=False,booleans=True):
         super().__init__(parent)
-        self.applied,self.request,self.delta,self.why,self.report=applied,request,None,[],report
+        self.applied,self.request,self.delta,self.why,self.report,self.booleans=applied,request,None,[],report,booleans
     def run(self):
         heavy=(self.request.get('prepared') or {}).get('heavy')
-        try:self.delta=difference(self.applied['text'],self.request['text'],heavy,why=self.why)
+        try:self.delta=difference(self.applied['text'],self.request['text'],heavy,why=self.why,booleans=self.booleans)
         except Exception as error:self.delta=None;self.why.append(str(error) or type(error).__name__)
 
 
@@ -358,12 +358,17 @@ class Session(QtCore.QObject):
                     rediff.start()
                     return
                 delta=rediff.delta
-            else:delta=difference(self.applied['text'],request['text'],(prepared or {}).get('heavy')) if small else None
+            else:delta=difference(self.applied['text'],request['text'],(prepared or {}).get('heavy'),booleans=True) if small else None
             delta_bytes=None
+        # A delta that changes Render Booleans (a move of one, or of a part it cuts) goes to XPU2's session alone, which
+        # reads them again at each edit; MoonRay reads them only as its structures are built, and is sent the whole scene
+        # (scene_delta.LIVE).
+        if delta is not None and not absolute and live(delta) and not getattr(self,'xpu2_active',False):
+            delta=delta_bytes=None
         if delta is None and self.applied:
             # The whole scene goes: why, in the Render Log, found on a thread of its own (a drag of the camera should
             # only ever update the scene; one that reloads says what changed besides).
-            told=_Rediff(self.applied,request,self,report=True)
+            told=_Rediff(self.applied,request,self,report=True,booleans=getattr(self,'xpu2_active',False))
             told.finished.connect(lambda told=told:None if self.closed else self.output.emit(
                 'MoonRay session: the whole scene is loaded again: %s\n'%(told.why[0] if told.why else 'its text is the one loaded')))
             # Every one kept until it ends (an earlier one may still run when the next reload comes): close() sees them all.

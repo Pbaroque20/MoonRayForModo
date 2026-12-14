@@ -7,6 +7,7 @@ import re
 from functools import lru_cache
 from . import options, textures, outputs, __version__
 from . import rdlb, primitive_attributes, rows
+from .scene_delta import CUT_FACE
 from .serialization import array as _kept
 from array import array as numbers
 from itertools import chain
@@ -283,7 +284,9 @@ def _heavy_line(name, attribute, kind, source, written, klass='RdlMeshGeometry',
 
 
 def _list_text(kind, source):
-    """The text of one heavy list, as the scene would hold it: None for the lists whose change is structural."""
+    """The text of one heavy list, as the scene would hold it. Those whose change is structural (a mesh's corners,
+    counts and parts) too: a Render Boolean's cut face's may change from one scene to the next (scene_delta.CUT_FACE),
+    any other mesh's change is refused before its text is asked for."""
     if kind in ('vec3', 'vec2', 'rgb'):
         return vector_array(source, {'vec3': 'Vec3', 'vec2': 'Vec2', 'rgb': 'Rgb'}[kind])
     if kind == 'floats':
@@ -292,6 +295,12 @@ def _list_text(kind, source):
         return array(number(v[0]) for v in source)
     if kind == 'string':
         return array(string(str(v[0])) for v in source)
+    if kind == 'indices':
+        return mesh_array(source)
+    if kind == 'counts':
+        return mesh_array(source, True)
+    if kind == 'part_faces':
+        return array(str(f) for v in source.values() for f in v)
     return None
 
 
@@ -1000,6 +1009,8 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         if (subdivision or displaced) and mesh.get('adaptive_error'):
             by_view = True
         lines += ['do', '  local geometry = RdlMeshGeometry("/modo/mesh/%s") {' % index,
+                  # A Render Boolean's cut face: its lists may change from one scene to the next (scene_delta.CUT_FACE).
+                  *(['    ' + CUT_FACE] if mesh.get('boolean_face') else []),
                   '    ["node_xform"] = %s,' % node_matrix(mesh),
                   *_heavy_line('/modo/mesh/%s' % index, 'vertex_list_0', 'vec3', vertices, lambda: vector_array(vertices)),
                   *_heavy_line('/modo/mesh/%s' % index, 'vertices_by_index', 'indices', faces, lambda: mesh_array(faces)),

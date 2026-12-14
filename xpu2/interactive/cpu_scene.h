@@ -4531,16 +4531,29 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
  {const auto found=sorted.find("/modo/round_edges");
   if(modoSourceOverride("MOONRAY_MODO_ROUND_EDGES")&&found!=sorted.end()&&found->second->getSceneClass().getName()=="UserData"){
    const auto& v=get<rdl::StringVector>(*found->second,"string_values");
-   if(!v.empty()){auto r=std::make_shared<rnde::Scene>();
-    if(!r->read(v[0]))std::fprintf(stderr,"XPU2: rounded edges not read: %s\n",r->error.c_str());
-    else{std::vector<int> grids(plan->meshes.size(),-1);bool any=false;
+   if(!v.empty()){
+    // Read once while its text is the same, and shared by the plans made from it (never changed once read): a Render
+    // Boolean moved prepares the scene again, and reading a tester's rounding mesh's edges again took 1.3 s of that
+    // preparation's 1.9 s (2026-12-13, the user: "do the incremental update for render booleans").
+    std::shared_ptr<rnde::Scene> r;std::shared_ptr<rnde::BlendSet> fields;bool fieldsRead=false;
+    {static std::mutex lock;static std::string keptText;static std::shared_ptr<rnde::Scene> kept;static std::shared_ptr<rnde::BlendSet> keptFields;
+     static bool keptFieldsRead=false;
+     std::lock_guard<std::mutex> hold(lock);
+     if(kept&&keptText==v[0]){r=kept;fields=keptFields;fieldsRead=keptFieldsRead;}
+     else{auto made=std::make_shared<rnde::Scene>();
+      if(!made->read(v[0]))std::fprintf(stderr,"XPU2: rounded edges not read: %s\n",made->error.c_str());
+      else{r=made;
+       // Where two rounding meshes meet: their fields (world space, XPU2's).
+       if(!r->blends.empty()){fields=std::make_shared<rnde::BlendSet>();fieldsRead=fields->load(r->blends);
+        if(!fieldsRead)std::fprintf(stderr,"XPU2: rounded edges where meshes meet not read: %s\n",fields->error.c_str());}
+       keptText=v[0];kept=r;keptFields=fields;keptFieldsRead=fieldsRead;}}}
+    if(r){std::vector<int> grids(plan->meshes.size(),-1);bool any=false;
      for(size_t i=0;i<plan->meshes.size();++i){auto g=r->byName.find(plan->meshes[i].geometry);
       if(g!=r->byName.end()){grids[i]=int(g->second);any=true;}}
-     // Where two rounding meshes meet: their fields (world space, XPU2's), each blend's meshes by their names.
-     std::vector<rnde::Blend> blends;std::shared_ptr<rnde::BlendSet> fields;
-     if(!r->blends.empty()){fields=std::make_shared<rnde::BlendSet>();
-      if(!fields->load(r->blends))std::fprintf(stderr,"XPU2: rounded edges where meshes meet not read: %s\n",fields->error.c_str());
-      else for(size_t b=0;b<fields->blends.size();++b){rnde::Blend bl=fields->blends[b];
+     // Each blend's meshes by their names.
+     std::vector<rnde::Blend> blends;
+     if(fields&&fieldsRead)
+      for(size_t b=0;b<fields->blends.size();++b){rnde::Blend bl=fields->blends[b];
        for(size_t i=0;i<plan->meshes.size();++i){if(plan->meshes[i].geometry==fields->names[b].first)bl.first=int(i);
         if(plan->meshes[i].geometry==fields->names[b].second)bl.second=int(i);}
        if(bl.first<0||bl.second<0)continue;
@@ -4548,9 +4561,9 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
        auto ga=r->byName.find(fields->names[b].first),gb=r->byName.find(fields->names[b].second);
        bl.roundA=ga!=r->byName.end()?&r->grids[ga->second]:nullptr;bl.roundB=gb!=r->byName.end()?&r->grids[gb->second]:nullptr;
        bl.edges=r->edges.data();bl.corners=r->corners.data();bl.cells=r->cells.data();bl.list=r->list.data();
-       blends.push_back(bl);}}
-     if(any||!blends.empty()){plan->rounds=std::move(r);plan->roundMeshGrid=std::move(grids);
-      plan->roundFields=std::move(fields);plan->roundBlends=std::move(blends);}}}}}
+       blends.push_back(bl);}
+     if(any||!blends.empty()){plan->rounds=r;plan->roundMeshGrid=std::move(grids);
+      plan->roundFields=fields;plan->roundBlends=std::move(blends);}}}}}
  // The mapped volumes' extinction, and the emissive ones' regions from their maps (computeEmissionDistribution).
  if(!mappedVolumes.empty()){plan->volumeMaps=volume::MapEval{&runVolumeMaps,plan.get()};
   for(const auto& mv:mappedVolumes){

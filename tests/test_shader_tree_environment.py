@@ -166,6 +166,11 @@ class Harness(unittest.TestCase):
                    mock.patch.object(native, 'environment_projections', lambda: True),
                    mock.patch.object(properties, 'write', self.write),
                    mock.patch.object(sys.modules['lx'], 'eval', self.eval, create=True)]
+        # The lx shader_tree_scene holds, where another test module put another one in sys.modules after it was imported
+        # (the whole suite's order: it imported its own first).
+        from moonray_modo import shader_tree_scene
+        if shader_tree_scene.lx is not sys.modules['lx']:
+            patches.append(mock.patch.object(shader_tree_scene.lx, 'eval', self.eval, create=True))
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)

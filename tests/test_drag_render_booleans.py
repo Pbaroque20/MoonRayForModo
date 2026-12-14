@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""A drag of a Render Boolean, or of what it cuts, waits for the release in every engine, Follow drags or not
-(panel._touches_booleans; the user, 2026-12-13: "we need to disable RT updates for render booleans, even if realtime drag
-is on for moonlightIPR and for XPU2 Rhea")."""
+"""A drag of a Render Boolean, or of what it cuts, waits for the release, Follow drags or not (panel._touches_booleans;
+the user, 2026-12-13: "we need to disable RT updates for render booleans, even if realtime drag is on for moonlightIPR and
+for XPU2 Rhea"), but in MoonLightIPR, which follows it again once its cuts were made fast (2026-12-14: "moonlight IPR
+should follow drags live again")."""
 import sys
 import types
 import unittest
@@ -81,7 +82,7 @@ class DragRenderBooleans(unittest.TestCase):
 
     def test_the_live_tick_asks_it_before_any_step_is_followed(self):
         tick = source[source.index('    def _live_tick(self):'):]
-        asked = tick.index('if held and self._touches_booleans(items):')
+        asked = tick.index("if held and self._touches_booleans(items) and self._engine()!='moonlightipr':")
         self.assertLess(tick.index('self._drag_told(items)'), asked)
         self.assertLess(asked, tick.index('reuse=not full and not changed'))
         self.assertLess(asked, tick.index('self._submit('))

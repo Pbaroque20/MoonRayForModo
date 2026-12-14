@@ -1128,9 +1128,21 @@ struct CpuBackend {
         const U32 inst = RTCHitN_instID(args->hit, args->N, 0, 0);
         const U32 geom = inst != RTC_INVALID_GEOMETRY_ID ? inst : RTCHitN_geomID(args->hit, args->N, 0);
         const float t = RTCRayN_tfar(args->ray, args->N, 0);
-        const surface::V3 p{RTCRayN_org_x(args->ray, args->N, 0) + t * RTCRayN_dir_x(args->ray, args->N, 0),
-                            RTCRayN_org_y(args->ray, args->N, 0) + t * RTCRayN_dir_y(args->ray, args->N, 0),
-                            RTCRayN_org_z(args->ray, args->N, 0) + t * RTCRayN_dir_z(args->ray, args->N, 0)};
+        surface::V3 p{RTCRayN_org_x(args->ray, args->N, 0) + t * RTCRayN_dir_x(args->ray, args->N, 0),
+                      RTCRayN_org_y(args->ray, args->N, 0) + t * RTCRayN_dir_y(args->ray, args->N, 0),
+                      RTCRayN_org_z(args->ray, args->N, 0) + t * RTCRayN_dir_z(args->ray, args->N, 0)};
+        // A hit in an instanced scene comes with the ray in the instance's own space: its point taken into world space,
+        // where the cutters are, by the instance's transform (Mesh::objectToWorld, rows). A part moved after the scene was
+        // made (placed anew: an instance of its data from where it was made) was cut where it had stood, in the CPU's
+        // tiles alone (the user's scene, 2026-12-13, a Render Boolean's part moved as a change, not a reload).
+        if (inst != RTC_INVALID_GEOMETRY_ID) {
+            const auto& plan = *ctx->backend->s.plan;
+            if (inst < plan.meshes.size() && plan.meshes[inst].instance) {
+                const float* o = plan.meshes[inst].objectToWorld;
+                p = {p.x * o[0] + p.y * o[3] + p.z * o[6] + o[9], p.x * o[1] + p.y * o[4] + p.z * o[7] + o[10],
+                     p.x * o[2] + p.y * o[5] + p.z * o[8] + o[11]};
+            }
+        }
         if (!ctx->backend->booleanKept(geom, p)) {
             args->valid[0] = 0;
             return;

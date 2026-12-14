@@ -1770,7 +1770,8 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     objects = scene.get('production', {}).get('objects', {})
 
     used, meshes, instances, order = set(), [], [], {}
-    drawn = list(geometry.render_meshes(scene.get('meshes', []))) + [fog for fog, _, _ in fogs]
+    # (Not an empty cut face's placeholder, there for the scene text's sessions alone: render_booleans._slots.)
+    drawn = [m for m in geometry.render_meshes(scene.get('meshes', [])) if not m.get('boolean_empty')] + [fog for fog, _, _ in fogs]
     # How finely each subdivided and displaced mesh is cut: by its size on screen, coarser while the scene is being
     # edited (its _geometry_detail, from the preview window), never finer than Modo's level or the budget.
     from . import moonlightipr_detail

@@ -534,6 +534,23 @@ From the scene's arrival, against 0.6.3.2: first picture 3.6 s (43.4 s); the ful
 from there within about 5%. The same scene at 320x180 rendered to its end: the final picture the same to the bit
 (test-results/xpu2-blend/end-new and end-installed), done 3 s sooner.
 
+Render Booleans moved as changes (2026-12-14, the user: "do the incremental update for render booleans"; test files
+test-results/booleans-drag; a tester's scene of 30 CAD parts, 683 K triangles, a rounding mesh, one Render Boolean):
+
+- **The kit's delta.** A move of a Render Boolean, or of a part it cuts, reloaded the whole scene in every engine
+  (scene_delta: the cutters' UserData read as structures are built; a cut face's lists structural). Now the kit lets
+  both through as values (scene_delta's booleans, a cut face's block marked by rdla), keeps each cut face's place while
+  it is empty (a placeholder seen by nothing, render_booleans._slots), and sends such a change to XPU2 alone (LIVE;
+  MoonRay is sent the whole scene). XPU2 prepares again with its meshes kept: the CPU's scene taken over with the cut
+  faces alone made again (50-75 ms), the card's 0.15 s; scene ready in 0.42-0.65 s a move (3 s and a 200 MB parse).
+- **Rounded edges read once.** Their description (cpu_scene.h, the "/modo/round_edges" UserData) is kept with its
+  scene and fields while its text is the same: reading it again took 1.3 s of each preparation's 1.9 s.
+- **A moved part's cut on the CPU.** A part moved after the scene was made is an instance of its data placed anew
+  (placedAnew). Embree hands a filter the ray in an instance's own space, and the CPU lane's boolean filter cut that
+  part where it had stood, in its tiles alone; the hit point now goes through the instance's transform. Six moves sent
+  mid-frame, then rendered to the end: the same picture as the last scene loaded whole (0.00% mean, worst 16x16 block
+  0.0003 a pixel; 3.8% on the CPU lane before the fix).
+
 ## Order
 
 As of 2026-10-30, where it could be checked against the code:

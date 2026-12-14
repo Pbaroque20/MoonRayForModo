@@ -72,7 +72,7 @@ class PreparedSceneTests(unittest.TestCase):
         state = SimpleNamespace(latest=request, applied={'id': 2, 'text': 'other'}, _write_scene=write, root=Path('.'), scene_memory=True,
                                 command_channel=Mock(), status=Mock(), closed=False, output=Mock())
         state._dispatch = lambda: Session._dispatch(state)
-        def nothing(previous, current, heavy=None, why=None):
+        def nothing(previous, current, heavy=None, why=None, booleans=False):
             if why is not None: why.append('its text has 2 lines, the one before 1')
             return None
         with patch.dict(Session._dispatch.__globals__, difference=nothing, DIFF_HERE=2):
@@ -98,7 +98,8 @@ class PreparedSceneTests(unittest.TestCase):
                                 command_channel=Mock(), status=Mock())
         with patch.dict(Session._dispatch.__globals__, difference=Mock(return_value='again')) as held:
             Session._dispatch(state)
-            held['difference'].assert_called_once_with('other', 'full', lists)
+            # Render Booleans' changes let through (scene_delta.LIVE): sent to XPU2's session alone.
+            held['difference'].assert_called_once_with('other', 'full', lists, booleans=True)
         self.assertEqual(writes[1], ('delta', 'again', None))
         self.assertIn('\ndelta\n', state.command_channel.send.call_args[0][0])
 

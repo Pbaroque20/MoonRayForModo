@@ -100,14 +100,15 @@ class SceneWriter(QtCore.QThread):
                 from . import rdlb
                 with rdlb.collecting() as sink:
                     text = rdla.scene_text(*self.arguments)
-                delta = difference(self.applied['text'], text, sink.text_of) if self.applied else None
+                # Render Booleans' changes let through, marked (scene_delta.LIVE): the session decides (persistent._dispatch).
+                delta = difference(self.applied['text'], text, sink.text_of, booleans=True) if self.applied else None
                 binary = sink.payload() if sink.objects else None
                 # The lists as text (the binary file's), kept with the delta: a delta made again against a newer scene
                 # (persistent._dispatch) carries a changed list as this one does, rather than loading the scene again.
                 heavy = sink.text_of
             else:
                 text = rdla.scene_text(*self.arguments)
-                delta = difference(self.applied['text'], text) if self.applied else None
+                delta = difference(self.applied['text'], text, booleans=True) if self.applied else None
                 binary = None
                 heavy = None
             self.prepared = dict(base=self.applied, delta=delta, full_bytes=text.encode('utf-8'), heavy=heavy,

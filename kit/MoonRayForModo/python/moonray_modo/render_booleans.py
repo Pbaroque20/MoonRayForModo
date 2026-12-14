@@ -396,7 +396,10 @@ def place(result, warnings):
                     'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 'material': material, 'uvs': [], 'uv_sets': {},
                     'subdivision': False, 'subdivision_level': 1, 'object_override': False, 'geometry_settings': {},
                     # The mesh it is the cut face of, and the cutter: a pick of it selects that mesh (focus.hit, panel).
-                    'boolean_face': True, 'boolean_owner': mesh['identity'], 'boolean_cutter': cutter['identity']}
+                    'boolean_face': True, 'boolean_owner': mesh['identity'], 'boolean_cutter': cutter['identity'],
+                    # Seen as its mesh is; always said, so that its place in the scene's text holds as it empties
+                    # (_slots' placeholder, seen by nothing).
+                    'visibility': list(mesh.get('visibility') or [True] * 6)}
             exact = None
             if cutter['shape'] != MESH_GRID:
                 # Worked out again only where the mesh (its lists, its place) or the cutter changed: a part dragged is cut
@@ -420,6 +423,43 @@ def place(result, warnings):
         overlapping(result, cutter, by_id)
     if removed:
         result['meshes'] = [m for m in result['meshes'] if m.get('identity') not in removed]
+    _slots(result)
+
+
+# The cut faces' places in the scene, kept from update to update (the user, 2026-12-13: "do the incremental update for
+# render booleans"). A cut face once made keeps its place; one that empties (its cutter moved off its part, or the part
+# moved away) is written there as a placeholder seen by nothing, so that a move changes the scene's values alone and a
+# session takes it as a change (scene_delta's booleans), not as a new scene: each cut face that came or went renumbered
+# the meshes after it, and the whole scene was loaded again. Let go with its cutter or its mesh, or a cutter made Hollow.
+_SLOTS = OrderedDict()  # cut face identity -> its cutter's and its mesh's identities, its material, smooth, with normals
+
+
+def _slots(result):
+    cutters = {c['identity']: c for c in result.get('render_booleans') or []}
+    others = [m for m in result['meshes'] if not m.get('boolean_face')]
+    present = {m.get('identity') for m in others}
+    made = OrderedDict((m['identity'], m) for m in result['meshes'] if m.get('boolean_face'))
+    for identity, face in made.items():
+        _SLOTS[identity] = (face['boolean_cutter'], face['boolean_owner'], face.get('material', ''), bool(face.get('smooth')),
+                            bool(face.get('normals')))
+    for identity, (cutter, owner, _, _, _) in list(_SLOTS.items()):
+        if cutter not in cutters or owner not in present or cutters[cutter].get('hollow'):
+            del _SLOTS[identity]
+    result['meshes'] = others + [made.get(identity) or _placeholder(identity, cutters[slot[0]], *slot[1:])
+                                 for identity, slot in _SLOTS.items()]
+
+
+def _placeholder(identity, cutter, owner, material, smooth, normals):
+    """An empty cut face's place: a tiny triangle at its cutter's centre, seen by nothing, written as the face was
+    (its material, smoothness and normals), so that the scene's text keeps its lines."""
+    x, y, z = transform((0.0, 0.0, 0.0), cutter['matrix'])
+    size = 1e-4 * max(abs(float(cutter.get('radius') or 1.0)), 1e-6)
+    return {'name': cutter['name'] + ' cut (none)', 'identity': identity, 'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+            'material': material, 'vertices': [(x, y, z), (x + size, y, z), (x, y + size, z)], 'faces': [[0, 1, 2]],
+            'normals': [(0.0, 0.0, 1.0)] * 3 if normals else [], 'smooth': smooth, 'face_materials': [material], 'uvs': [],
+            'uv_sets': {}, 'subdivision': False, 'subdivision_level': 1, 'object_override': False, 'geometry_settings': {},
+            'boolean_face': True, 'boolean_empty': True, 'boolean_owner': owner, 'boolean_cutter': cutter['identity'],
+            'visibility': [False] * 6}
 
 
 def _area(points, triangles):
