@@ -548,7 +548,7 @@ def _cap_normal(kind, q, cutter, polygon, segments=96):
 def exact_cap(points, faces, cutter, body=None, winners=()):
     """A primitive cutter's cut face on a mesh (points in world space), exactly: the part of the cutter's surface
     inside the mesh (sdf_bake.exe cap), facing into the cutter. Its points, triangles, and a normal at each corner
-    for a curved cutter (none for a cube's). None where the runtime's sdf_bake.exe cannot (one from before 0.6.4): the
+    for a curved cutter (none for a cube's). None where the runtime's sdf_bake.exe cannot (one from before 0.6.3.3): the
     whole surface is then kept where the mesh's baked field says inside, as before. Made once, kept in the cache folder
     by what it is made of.
 
