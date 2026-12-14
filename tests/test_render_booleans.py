@@ -351,6 +351,15 @@ class ExactCap(unittest.TestCase):
         scene, faces = self.face([dict(a)], dict(knife, matrix=I_AT(-0.5, 1, 0)))
         self.assertEqual([f['boolean_owner'] for f in faces], ['a'])
 
+    def test_the_scene_stays_what_the_preview_can_write_as_text(self):
+        # The user, 2026-12-14: "Render unavailable: Object of type bytes is not JSON serializable", in MoonLightIPR and
+        # XPU2: the cutter's shape for sdf_bake.exe was kept in its record, which the preview writes as text.
+        import json
+        for shape in (0, 1, 2):
+            scene, faces = self.face([cube_mesh()], dict(cutter((1, 1, 1), shape=shape), radius=1.0))
+            self.assertTrue(faces)
+            json.dumps(scene)
+
     def test_a_cutter_that_only_grazes_a_part_leaves_no_face(self):
         # A part whose side lies on the cutter's: slivers of no area alone, which sent XPU2's scene to MoonRay ("no
         # triangle of any area"). sdf_bake.exe leaves out every triangle of no area.

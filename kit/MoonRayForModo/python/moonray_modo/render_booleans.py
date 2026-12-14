@@ -603,16 +603,20 @@ def _cap_normal(kind, q, cutter, polygon, segments=96):
     return (q[0] / rho, cutter['radius'] / max(cutter['height'], 1e-12), q[2] / rho)
 
 
+def _shaped(cutter):
+    """A primitive cutter's polygons and the point inside it (cap_polygons), and its surface as sdf_bake.exe reads it
+    ("MPOL1", world space): kept from update to update while the cutter stays as it is. Never written into the cutter's
+    own record, which the preview turns into text: bytes there stopped every engine ("Object of type bytes is not JSON
+    serializable", the user, 2026-12-14)."""
+    def make():
+        polygons, inside = cap_polygons(cutter)
+        return polygons, inside, b'MPOL1' + struct.pack('<3fI', *inside, len(polygons)) + b''.join(
+            struct.pack('<I', len(p)) + array('f', [c for q in p for c in q]).tobytes() for p, _ in polygons)
+    return _kept(('cutter shape', cutter.get('identity')), (), _cutter_key(cutter), make)
+
+
 def _shape(cutter):
-    """A primitive cutter's surface as sdf_bake.exe reads it ("MPOL1", world space), with its polygons
-    (cutter['_cap_polygons']); kept with the cutter as read, and from update to update while it stays as it is."""
-    if '_cap_shape' not in cutter:
-        def make():
-            polygons, inside = cap_polygons(cutter)
-            return (polygons, inside), b'MPOL1' + struct.pack('<3fI', *inside, len(polygons)) + b''.join(
-                struct.pack('<I', len(p)) + array('f', [c for q in p for c in q]).tobytes() for p, _ in polygons)
-        cutter['_cap_polygons'], cutter['_cap_shape'] = _kept(('cutter shape', cutter.get('identity')), (), _cutter_key(cutter), make)
-    return cutter['_cap_shape']
+    return _shaped(cutter)[2]
 
 
 # ---- The cutter kept running (sdf_bake.exe serve) -----------------------------------------------------------------
@@ -732,12 +736,12 @@ KINDS = {'flat': 0, 'sphere': 1, 'cylinder': 2, 'cone': 3}
 def _shading(cutter):
     """How sdf_bake.exe shades a curved cutter's cut face (its normals, as _cap_normal): each polygon's kind, the
     cutter's radius, height and segments, its world-to-own matrix. None for a cube's (its faces flat, no normals)."""
-    if '_cap_shading' not in cutter:
-        polygons = cutter['_cap_polygons'][0]
-        cutter['_cap_shading'] = None if all(kind == 'flat' for _, kind in polygons) else (
+    def make():
+        polygons = _shaped(cutter)[0]
+        return None if all(kind == 'flat' for _, kind in polygons) else (
             b'NRM1' + struct.pack('<I', len(polygons)) + bytes(KINDS[kind] for _, kind in polygons)
             + struct.pack('<ddI', float(cutter['radius']), float(cutter['height']), 96) + struct.pack('<16d', *inverse(cutter['matrix'])))
-    return cutter['_cap_shading']
+    return _kept(('cutter shading', cutter.get('identity')), (), _cutter_key(cutter), make)
 
 
 def _served_cap(mesh, cutter, winners=()):
@@ -824,7 +828,7 @@ def _cap_result(data, cutter, shaded=False, stats=False):
     """A cut face from sdf_bake.exe's bytes ("MCAP1", with shaded its normals after them, with stats then its area and
     bounds): its points, triangles, normals (exact_cap's), and [area, low corner, high corner] or None; None where the
     bytes are not one."""
-    polygons = cutter['_cap_polygons'][0]
+    polygons = _shaped(cutter)[0]
     try:
         if data[:5] != b'MCAP1':
             return None
