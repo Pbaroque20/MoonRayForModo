@@ -18,7 +18,16 @@ The plugin includes CPU, XPU and XPU2 rendering, a dockable live preview with a 
 https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 <p align="right"><i>Also by Pixelwerk: the Mustangs in flight, an animation rendered in MoonLightIPR</i></p><br>
 
-**Current version: 0.6.3.2 — pre-production hotfix.**
+**Current version: 0.6.3.3 — pre-production hotfix.**
+
+- **Sharp Render Boolean cuts:** the cut face follows the part exactly, thin walls and corners included; where cut parts overlap the smaller fills the overlap, or the larger with **Reverse Mesh Priority**
+- **Render Booleans and rounded edges update fast:** moving a Render Boolean or a part it cuts takes a fraction of a second on complex CAD parts; XPU2 takes it as a change to the scene, and MoonLightIPR follows the drag live
+- **XPU2 shows heavy scenes sooner:** a scene with heavy subdivision or displacement shows its first picture within seconds, renders and animations too, and goes on to full detail without starting again
+- **dwOcean presets:** a Preset popup starts a sea from Calm to Storm, a long swell, a lake or a tropical lagoon
+- **Rounded Edge Width in your units**: millimetres, centimetres, metres, inches, microns or feet; type "5 mm" and the field turns to it
+- **The preview fits its window** (Fit to window, the new default), and **Convert to MoonShine Network** for the materials selected in the Shader Tree (right-click)
+
+**0.6.3.2 brought:**
 
 - **Rounded Edge Overhaul:** rounded edges look right on CAD models, drawn in the shading in every engine, without dark bands, or notches at the corners of n-gons
 - **Highlights Only** for an object's rounded edges: they catch the light in their reflections, without darkening toward a face in shadow
@@ -35,7 +44,7 @@ https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 - **XPU2 renders scenes with more than 256 textures**, where it left them to MoonRay XPU
 - **Texture-driven replicators** stay in XPU2 when a copy's placement comes out undefined: that copy is left out
 
-**Coming next, in 0.6.3.3:** sharp Render Boolean cuts, dwOcean presets, Rounded Edge Width in your units, a preview that fits its window, and converting selected Shader Tree materials to MoonShine. **Then 0.6.4:** Atmospherics: fog and clouds with glories and coronas, and ice clouds with halos about the sun ([what's next](docs/WHATS_NEXT.md)).
+**Coming next, in 0.6.4:** Atmospherics: fog and clouds with glories and coronas, and ice clouds with halos about the sun ([what's next](docs/WHATS_NEXT.md)).
 
 **0.6.3 brought:**
 
@@ -110,7 +119,7 @@ More in [What's new in 0.6](docs/WHATS_NEW_06.md#new-in-063).
 
   Install the new runtime with it.
 
-· [Download 0.6.3.2: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6.3.2)
+· [Download 0.6.3.3: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6.3.3)
 
 · [Installation instructions](docs/INSTALLATION.md) 
 
@@ -165,6 +174,23 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 | **The graph editor**, with a MoonRay material | **Modo's Fur material** rendered by MoonRay |
 | ![The compositor](docs/images/compositor-editor.png) | ![Modern Hall, imported from MoonRay's scene files](docs/images/rdl-modern_hall.jpg) |
 | **The compositor**: the beauty graded, vignetted and sharpened | **An imported MoonRay scene**: its own render (left), after the trip through Modo (right). Modern Hall by NewSee2l035, CC BY |
+
+## New in 0.6.3.3
+
+- **Sharp Render Boolean cuts:** where a Sphere, Cube, Cylinder or Cone Render Boolean cuts a mesh open, the cut face now follows the mesh exactly: thin walls, ribs, steps and corners stay sharp instead of looking rounded, like a subdivided surface. Where cut parts overlap (a cable modelled through its seal), the smaller part's cut face fills the overlap, with no flicker between the two; **Reverse Mesh Priority** on the Render Boolean gives it to the larger.
+
+  ![The same section cut before (left: ribs and steps rounded off) and now (right: sharp)](docs/images/render-booleans-exact-cut.png)
+  <p align="right"><i>The same section cut in 0.6.3.2 (left: ribs and steps rounded off) and now (right)</i></p>
+
+- **Render Booleans and rounded edges update fast:** hiding, showing or editing parts no longer works out every cut and every rounded edge again; only what changed is. Moving a Render Boolean, or a part it cuts, recuts only what moved, in a fraction of a second on complex CAD parts where it took seconds, and XPU2 takes the move as a change to the scene instead of loading it all again. MoonLightIPR follows a drag of one live; MoonRay and XPU2's realtime update when you let go.
+- **XPU2 shows heavy scenes sooner:** a scene with heavy subdivision or displacement shows its first picture within seconds, in realtime and in renders and animations too, and goes on to full detail without starting again.
+- **dwOcean presets:** a Preset popup at the top of the Ocean settings starts a sea from Calm, Light Breeze, Open Sea, Rough Sea, Storm, Long Swell, Lake or Tropical Lagoon: the wind, waves, swell, foam, colours and roughness set at once, ready to change. Ctrl+Z undoes it.
+- **Rounded Edge Width in your units:** the width shows in millimetres, centimetres, metres, inches, microns or feet, chosen per object with Width Unit. Type a number in Modo's Default Unit, or a number with its own unit (5 mm, 0.2 in): Width Unit turns to the unit you typed in.
+- **Preview fits its window:** Preview Preferences > Realtime preview resolution > Fit to window (the default where none was chosen) renders the realtime preview as large as the preview window shows it, never larger than the render, and again when the window is made larger or smaller.
+- **Convert the selection to MoonShine:** right-click a material or a material group in the Shader Tree > Convert to MoonShine Network, or MoonRay > Shader Tree -> MoonShine (Selected): only the materials selected, or every material in a selected group, are converted; the rest of the Shader Tree stays as it is.
+- **Fixes:** Select Mesh Here picks the right part through an orthographic camera and through Render Booleans' cuts; a Render Boolean dragged with realtime on no longer stops the preview ("Render unavailable"); in XPU2 a part moved under a Render Boolean is cut where it now stands, and a Render Boolean that only grazes a part no longer leaves the scene to MoonRay; material names with accented letters no longer stop Evaluated geometry from being read.
+
+Install the new kit and runtime together. Coming from 0.6.3.2, XPU2's shaders need no compiling again; from an earlier release, choose **Compile XPU2 Shaders** once more (MoonRay > XPU2).
 
 ## New in 0.6.3.2
 
@@ -1011,7 +1037,7 @@ In each pair, MoonRay's render of the scene from its own files is on the left; o
 - Render outputs: configurable AOVs, Cryptomatte surface categories, buffer switching, deep EXR, texture baking, a compositor over the finished buffers, and denoising (OptiX or Open Image Denoise) that survives a stopped render.
 - Workflow tools: ACES/sRGB/OCIO view transforms and LUTs, animation output and recovery controls, an asset library with MoonRay's example scenes, and RDL scene import.
 
-## Known issues in 0.6.3.2
+## Known issues in 0.6.3.3
 
 The ones you are most likely to meet:
 
@@ -1138,7 +1164,7 @@ Comparison audit between Modo 16.1v9 and the current plugin: what of a Modo scen
 | Bump and normal maps | ![yes](docs/images/feature-yes.svg) | New in 0.5.5.1: in MoonLightIPR a material covers the bumps and normal maps of the materials under it, as in Modo and MoonRay; and Modo's procedural textures set to Bump (Noise, Checker and the rest) show their bump in every engine. |
 | Displacement and Stencil layers | ![yes](docs/images/feature-yes.svg) | Checked against Modo's renders. New in 0.5.5.1.1: a surface with materials stacked in the Shader Tree and no displacement is no longer subdivided for one (it rendered rounded). New in 0.5.6: with Surfaces set to Modo evaluated geometry, Modo's displaced meshes are no longer displaced a second time, and their bumps are lit. |
 | Other texture effects (Modo has 218) | ![partly](docs/images/feature-partly.svg) | Colour, amount, roughness, bump, normal, coat, transmission, subsurface, dissolve, anisotropy, masks, displacement and stencil; reflection, sheen, Fresnel and the rest are left out with a notice |
-| Rounded Edge Width | ![yes](docs/images/feature-yes.svg) | New in 0.6.3: truly rounded edges in light, shadow and reflections, in every engine, n-gons included, without bevelling the mesh; width, angle and Same Surface Only per object on its MoonRay tab. New in 0.6.3.2: drawn in the shading (the outline as modelled), MoonRay's XPU mode included, with Highlights Only; nothing baked, so the crease where two separate meshes meet is no longer rounded; set on the MoonRay tab alone, where MoonRay > Transfer Modo Rounded Edges Values to MoonRay Meshes copies Modo's material values. |
+| Rounded Edge Width | ![yes](docs/images/feature-yes.svg) | New in 0.6.3: truly rounded edges in light, shadow and reflections, in every engine, n-gons included, without bevelling the mesh; width, angle and Same Surface Only per object on its MoonRay tab. New in 0.6.3.2: drawn in the shading (the outline as modelled), MoonRay's XPU mode included, with Highlights Only; nothing baked, so the crease where two separate meshes meet is no longer rounded; set on the MoonRay tab alone, where MoonRay > Transfer Modo Rounded Edges Values to MoonRay Meshes copies Modo's material values. New in 0.6.3.3: the width in a unit of the object's choosing (mm, cm, m, in, µm, ft), typed in Modo's unit or with its own. |
 | A Shader's visibility (Visible to Camera, Indirect, Reflection and Refraction Rays) | ![yes](docs/images/feature-yes.svg) | New in 0.5.6.1: a Shader above a surface's base Shader, with Control Visibility on, hides the surface from those rays in every engine, as in Modo: unseen by the camera, still in reflections |
 | Shadow catcher | ![yes](docs/images/feature-yes.svg) | New in 0.5.6.1: Make as Shadow Catcher on an object's MoonRay tab, or the Backplate item's ground, in every engine: the object disappears, showing the environment behind it (or the Backplate's photo) darkened only by the shadows on it, the shadows in the alpha, seen through glass and in reflections too; with the environment hidden from the camera, the shadows alone in the alpha |
 | Group masks by material, Part and Selection Set | ![yes](docs/images/feature-yes.svg) | Checked against Modo's render |
