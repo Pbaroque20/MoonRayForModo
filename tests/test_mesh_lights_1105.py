@@ -139,6 +139,60 @@ class MissingUVMapIsANotice(unittest.TestCase):
         self.assertIn('Reifen_RL has no UV map TireSidewall, which material Tire reads', warnings[0])
 
 
+class PrototypeMeshLight(unittest.TestCase):
+    """A tester's Christmas tree (2026-12-14): a Modo Mesh Light carrying MoonRay's MeshLight package, with no mesh named
+    as its geometry, gave no light in any engine ("needs the name of one Modo mesh as its geometry"): the string of bulbs,
+    its Prototype, was dark in XPU2 and Rhea. It now shines from its Prototype, by MoonRay's own intensity and colour."""
+
+    def item(self, **changed):
+        from moonray_modo import entities
+        values = {}
+        for key, channel, plan, default, choices in entities.channels('MeshLight'):
+            if plan in ('color', 'xy', 'xyz'):
+                suffixes = entities.VECTORS[entities.catalog()['MeshLight']['attributes'][key]['type']][1:]
+                for suffix, part in zip(suffixes, changed.get(key, default)):
+                    values[channel + suffix] = part
+            else:
+                values[channel] = changed.get(key, default)
+
+        class Channel:
+            def __init__(self, held):
+                self.held = held
+
+            def get(self):
+                return self.held
+
+        class Item:
+            type = 'meshLight'
+            name = 'Mesh Light (2)'
+
+            def PackageTest(self, package):
+                return package == entities.package_of('MeshLight')
+
+            def channel(self, name):
+                return Channel(values.get(name, ''))
+        return Item()
+
+    def test_no_geometry_shines_from_the_prototype(self):
+        from moonray_modo import entities
+        self.assertTrue(entities.prototype_light(self.item(intensity=10.0)))
+        self.assertFalse(entities.prototype_light(self.item(geometry='Lichterkette')))
+        strength, colour, seen = entities.prototype_light_values(self.item(intensity=10.0, exposure=-1.0, color=[1.0, 0.5, 0.25]))
+        self.assertAlmostEqual(strength, 5.0)
+        self.assertEqual(colour, [1.0, 0.5, 0.25])
+        self.assertTrue(seen)
+        self.assertFalse(entities.prototype_light_values(self.item(visible_in_camera=0))[2])
+
+    def test_the_reading_takes_it_as_a_modo_mesh_light(self):
+        host = (KIT / 'moonray_modo/host.py').read_text(encoding='utf-8')
+        self.assertIn('if moonray_class(item) in NATIVE_LIGHTS and not prototyped:', host)
+        self.assertIn('light.update(intensity=strength, color=colour, camera_visible=seen)', host)
+        # MoonRay's intensity as it is: not converted from a Modo Radiance (light_units).
+        self.assertIn('if not prototyped:\n            light[\'intensity\']=moonray_intensity(', host)
+        entities_source = (KIT / 'moonray_modo/entities.py').read_text(encoding='utf-8')
+        self.assertIn("if name == 'MeshLight' and prototype_light(item):", entities_source)
+
+
 class NoPolygonCap(unittest.TestCase):
     """A tester (2026-12-14): a mesh light with many polygons gave no light. Its Prototype past 200,000 polygons was
     left out, said only in a notice; the user: "remove the 200,000 cap"."""

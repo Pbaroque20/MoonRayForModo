@@ -474,6 +474,9 @@ def collect(scene, warnings):
     for name in classes():
         for item in items_of(scene, name):
             try:
+                if name == 'MeshLight' and prototype_light(item):
+                    # Read as a Modo Mesh Light, by its Prototype (host.snapshot).
+                    continue
                 if render_visible(item):
                     from . import primitive_attributes
                     held = {'identity': item.id, 'name': item.name, 'class': name, 'matrix': world_matrix(item),
@@ -994,6 +997,29 @@ def cookie_record(matrix, texture, focal, film, aspect, density, invert, outside
 
 
 # ---- Mesh lights -------------------------------------------------------------------------------
+
+def prototype_light(item):
+    """Whether a Modo Mesh Light carrying MoonRay's MeshLight package names no mesh as its geometry: it then shines from
+    its Prototype, as a Modo Mesh Light does (host.snapshot reads it so, by prototype_light_values), not as a MoonRay item
+    (collect leaves it out). A tester's Christmas tree (2026-12-14): such a light, its Prototype the string of bulbs, gave
+    no light in any engine ("needs the name of one Modo mesh as its geometry"), so the bulbs were dark in XPU2 and Rhea."""
+    try:
+        if item.type != NATIVE_LIGHTS['MeshLight'] or class_of(item) != 'MeshLight':
+            return False
+        parameters = from_channels('MeshLight', lambda channel: item.channel(channel).get())
+        return not str(parameters.get('geometry') or '').strip()
+    except Exception:
+        return False
+
+
+def prototype_light_values(item):
+    """What a prototype_light shines by, MoonRay's own as a MeshLight keeps them (MODO_LOOK leaves it out): (its intensity
+    times two to its exposure, its colour, whether the camera sees it: unless Visible in Camera is forced off, 0)."""
+    entity = {'class': 'MeshLight', 'name': item.name,
+              'parameters': from_channels('MeshLight', lambda channel: item.channel(channel).get())}
+    intensity = float(value(entity, 'intensity')) * 2 ** float(value(entity, 'exposure'))
+    return intensity, [float(c) for c in value(entity, 'color')], int(value(entity, 'visible_in_camera')) != 0
+
 
 def mesh_lights(scene, warnings=None):
     """Hand each MeshLight item to the mesh it names.

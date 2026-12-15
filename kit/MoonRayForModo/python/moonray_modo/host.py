@@ -1565,13 +1565,15 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     if dirty_meshes and reuse_geometry:
         ranks={m['identity']:i for i,m in enumerate(reuse_geometry['meshes'])}
         result['meshes'].sort(key=lambda m:(ranks.get(m['identity'],len(ranks)),m['identity']))
-    from .entities import class_of as moonray_class, NATIVE_LIGHTS
+    from .entities import class_of as moonray_class, NATIVE_LIGHTS, prototype_light, prototype_light_values
     for item in scene.items('light'):
         if not render_visible(item):
             continue
         # A MoonRay light made a Modo light (its package, entities.NATIVE_LIGHTS) is a MoonRay item, read as one
-        # (entities.collect): not again as a Modo light.
-        if moonray_class(item) in NATIVE_LIGHTS:
+        # (entities.collect): not again as a Modo light. But a MoonRay MeshLight made a Modo Mesh Light that names no mesh
+        # as its geometry shines from its Prototype, read here as a Modo Mesh Light (entities.prototype_light).
+        prototyped = prototype_light(item)
+        if moonray_class(item) in NATIVE_LIGHTS and not prototyped:
             continue
         types = {'sunLight': 'DistantLight', 'pointLight': 'SphereLight', 'areaLight': 'RectLight', 'spotLight': 'SpotLight',
                  # A Mesh Light shines from its Prototype mesh's shape (mesh_light_shape), as MoonRay's MeshLight.
@@ -1605,6 +1607,10 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             if shape is None:
                 continue
             light.update(matrix=shape['matrix'], shape=shape, area=world_area(shape))
+            if prototyped:
+                # Its strength, colour and whether the camera sees it are its MoonRay settings, as a MeshLight keeps them.
+                strength, colour, seen = prototype_light_values(item)
+                light.update(intensity=strength, color=colour, camera_visible=seen)
             if not light['area'] > 0:
                 warnings.append('Mesh light %s gives no light: its Prototype has no area.' % item.name)
                 continue
@@ -1631,9 +1637,11 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             warnings.extend('The image %s on light %s is not drawn: %s.' % (name, item.name, why) for name, why in left_out)
         except (LookupError, RuntimeError, ValueError, OSError, TypeError, AttributeError) as exc:
             warnings.append('The images on light %s are not drawn: %s.' % (item.name, exc))
-        # Modo's radiance and MoonRay's intensity are different measures for every kind of light.
+        # Modo's radiance and MoonRay's intensity are different measures for every kind of light. A MoonRay MeshLight
+        # read by its Prototype (prototyped) has MoonRay's intensity already.
         from .light_units import intensity as moonray_intensity
-        light['intensity']=moonray_intensity('pointLight' if item.type == 'photometryLight' else item.type,light['intensity'],light,str(channel(item,'shape','rectangle')))
+        if not prototyped:
+            light['intensity']=moonray_intensity('pointLight' if item.type == 'photometryLight' else item.type,light['intensity'],light,str(channel(item,'shape','rectangle')))
         result['lights'].append(light)
     for kind in (('textureLayer',) if evaluated_geometry else ('replicator', 'textureLayer')):
         if scene.items(kind, superType=False):
