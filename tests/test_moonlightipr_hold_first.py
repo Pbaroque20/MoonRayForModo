@@ -87,6 +87,67 @@ class HeldAtFirstSamples(unittest.TestCase):
         self.assertFalse(r.moonlightipr_refine())
 
 
+class AltClickAnywhere(unittest.TestCase):
+    """Alt+click in Modo's 3D view as on the picture (the user, 2026-12-15: "in preview window and modo's 3d view"):
+    read from the mouse and keyboard as Windows has them, every 16 ms while a picture is held."""
+
+    def run_clicks(self, states, held=True, start=(100, 100), end=(101, 100), seconds=0.1):
+        import types
+        from unittest import mock
+        text = PANEL.read_text(encoding='utf-8')
+        tree = ast.parse(text)
+        panel_class = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Panel')
+        method = next(n for n in panel_class.body if isinstance(n, ast.FunctionDef) and n.name == '_poll_alt_click')
+        cursor = {'pos': start}
+
+        class Point:
+            def __init__(self, x, y):
+                self.x, self.y = x, y
+
+            def __sub__(self, other):
+                return Point(self.x - other.x, self.y - other.y)
+
+            def manhattanLength(self):
+                return abs(self.x) + abs(self.y)
+        qtgui = types.SimpleNamespace(QCursor=types.SimpleNamespace(pos=lambda: Point(*cursor['pos'])))
+        sequence = iter(states)
+        interaction = types.ModuleType('moonray_modo.interaction')
+        interaction.left_and_alt = lambda: next(sequence)
+        package = types.ModuleType('moonray_modo')
+        package.__path__ = []
+        namespace = {'QtGui': qtgui, '__package__': 'moonray_modo'}
+        exec(compile(ast.Module(body=[method], type_ignores=[]), str(PANEL), 'exec'), namespace)
+        refined = []
+        renderer = types.SimpleNamespace(moonlightipr_first_held=lambda: held, moonlightipr_refine=lambda: refined.append(1))
+        panel = types.SimpleNamespace(disposed=False, renderer=renderer, ALT_CLICK_SECONDS=0.6, ALT_CLICK_PIXELS=6)
+        clock = [100.0]
+        with mock.patch.dict(sys.modules, {'moonray_modo': package, 'moonray_modo.interaction': interaction}), \
+                mock.patch('time.monotonic', lambda: clock[0]):
+            for index in range(len(states)):
+                if index == len(states) - 1:
+                    cursor['pos'] = end
+                    clock[0] += seconds
+                namespace['_poll_alt_click'](panel)
+        return len(refined)
+
+    def test_an_alt_click_refines(self):
+        self.assertEqual(self.run_clicks([(True, True), (True, True), (False, True)]), 1)
+        self.assertEqual(self.run_clicks([(True, True), (False, False)]), 1)   # Alt let go with the button
+
+    def test_not_a_click_without_alt_or_moved_or_long(self):
+        self.assertEqual(self.run_clicks([(True, False), (False, True)]), 0)                  # Alt pressed after
+        self.assertEqual(self.run_clicks([(True, True), (False, True)], end=(160, 100)), 0)   # an orbit
+        self.assertEqual(self.run_clicks([(True, True), (False, True)], seconds=2.0), 0)      # held long
+        self.assertEqual(self.run_clicks([(True, True), (False, True)], held=False), 0)       # nothing held
+
+    def test_polled_from_the_start(self):
+        text = PANEL.read_text(encoding='utf-8')
+        self.assertIn('self.alt_click_timer=QtCore.QTimer(self);self.alt_click_timer.setInterval(16)', text)
+        self.assertIn('self.alt_click_timer.timeout.connect(self._poll_alt_click);self.alt_click_timer.start()', text)
+        interaction = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/interaction.py').read_text(encoding='utf-8')
+        self.assertIn('return bool(_key_state(1)&0x8000),bool(_key_state(0x12)&0x8000)', interaction)
+
+
 class Wiring(unittest.TestCase):
     def test_preference_off_by_default_and_shown(self):
         text = PREFERENCES.read_text(encoding='utf-8')

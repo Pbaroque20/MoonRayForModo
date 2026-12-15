@@ -149,6 +149,11 @@ class Panel(Tools, QtWidgets.QWidget):
         # MoonLightIPR's meshes cut finer once the scene has been left alone this long (moonlightipr_detail).
         self.detail_timer=QtCore.QTimer(self);self.detail_timer.setSingleShot(True);self.detail_timer.setInterval(1000)
         self.detail_timer.timeout.connect(self._out_of_commands(self._refine_detail))
+        # Alt+click in the preview window and in Modo's 3D view alike (the user, 2026-12-15: "it should work both ways",
+        # "in preview window and modo's 3d view"): a picture held at its first samples refined (_poll_alt_click). Nothing
+        # is looked at while none is held.
+        self.alt_click_timer=QtCore.QTimer(self);self.alt_click_timer.setInterval(16)
+        self.alt_click_timer.timeout.connect(self._poll_alt_click);self.alt_click_timer.start()
         self.display_timer=QtCore.QTimer(self);self.display_timer.setSingleShot(True);self.display_timer.setInterval(200)
         self.display_timer.timeout.connect(self._out_of_commands(self._commit_exposure))
         self.preview_timer=QtCore.QTimer(self);self.preview_timer.setSingleShot(True);self.preview_timer.setInterval(150)
@@ -650,6 +655,30 @@ class Panel(Tools, QtWidgets.QWidget):
             self.focus_at(point)
             return True
         return super().eventFilter(watched,event)
+
+    # An Alt+click: the left button pressed with Alt held and let go within this long, the pointer moved this little (an
+    # Alt-drag that turns the camera is no click, and gives a new picture of its own).
+    ALT_CLICK_SECONDS=0.6
+    ALT_CLICK_PIXELS=6
+
+    def _poll_alt_click(self):
+        """While MoonLightIPR's picture is held at its first samples (Hold at first samples), an Alt+click anywhere (Modo's
+        3D view, which tells the kit nothing of its clicks, as well as the picture) refines it. Read from the mouse and
+        keyboard as Windows has them (interaction.left_and_alt), as the drags are."""
+        renderer=getattr(self,'renderer',None)
+        if self.disposed or renderer is None or not renderer.moonlightipr_first_held():
+            self._alt_press=None;return
+        import time
+        from .interaction import left_and_alt
+        left,alt=left_and_alt()
+        pressed=getattr(self,'_alt_press',None)
+        if left and pressed is None:
+            # False: a press made without Alt, which is no Alt+click whatever is held at its release.
+            self._alt_press=(time.monotonic(),QtGui.QCursor.pos()) if alt else False
+        elif not left and pressed is not None:
+            self._alt_press=None
+            if pressed and time.monotonic()-pressed[0]<=self.ALT_CLICK_SECONDS and (QtGui.QCursor.pos()-pressed[1]).manhattanLength()<=self.ALT_CLICK_PIXELS:
+                renderer.moonlightipr_refine()
 
     def focus_at(self,point):
         """Set the render camera's focus distance to the surface under a point of the image."""
