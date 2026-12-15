@@ -44,7 +44,7 @@ https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 - **XPU2 renders scenes with more than 256 textures**, where it left them to MoonRay XPU
 - **Texture-driven replicators** stay in XPU2 when a copy's placement comes out undefined: that copy is left out
 
-**Coming next:** in 0.6.3.4, the rainbow in the right place in XPU2 and MoonRay with the camera turned, Fit to Camera for the rain curtain, Mesh Lights of any size, hidden meshes back in the preview when shown again, camera drags that keep up in XPU2 RT on heavy scenes, and fixes for XPU2 falling back to MoonRay XPU; in 0.6.4, Atmospherics: fog and clouds with glories and coronas, and ice clouds with halos about the sun ([what's next](docs/WHATS_NEXT.md)).
+**Coming next:** in 0.6.3.4, the rainbow in the right place in XPU2 and MoonRay with the camera turned, Fit to Camera for the rain curtain, Mesh Lights of any size, hidden meshes back in the preview when shown again, camera drags that keep up in XPU2 RT on heavy scenes, Report a Problem (a failed render reported on GitHub), and fixes for XPU2 falling back to MoonRay XPU; in 0.6.4, Atmospherics: fog and clouds with glories and coronas, and ice clouds with halos about the sun ([what's next](docs/WHATS_NEXT.md)).
 
 **0.6.3 brought:**
 
