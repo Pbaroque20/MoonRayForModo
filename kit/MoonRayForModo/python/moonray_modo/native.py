@@ -682,8 +682,21 @@ def drain_tiles():
 # a realtime camera move in a scene of heavy replicators back by seconds (2026-12-08). A write through the kit
 # (settings_store) lets go of what is kept at once; one made elsewhere is seen within SETTINGS_FRESH.
 SETTINGS_FRESH = 0.5
+# While a mouse button is held (a drag: interaction.dragging), up to this long: a step of a camera drag on the Christmas
+# Tree came every 0.3 s or so, past SETTINGS_FRESH, and each read every setting from the registry again (3.5 ms each,
+# 0.35 s of a 6 s drag; 2026-12-14). Nothing the kit writes is missed: settings_store lets go of what it wrote at once.
+SETTINGS_DRAG_FRESH = 10.0
 _SETTINGS_HELD = {}
 _MISSING = object()
+
+
+def _mouse_held():
+    """Whether a mouse button is held (interaction.dragging), where the kit's interaction module is loaded."""
+    interaction = sys.modules.get(__package__ + '.interaction') if __package__ else None
+    try:
+        return bool(interaction is not None and interaction.dragging())
+    except Exception:
+        return False
 
 
 def settings_value(key, default=None):
@@ -699,7 +712,7 @@ def settings_value(key, default=None):
     # Kept by the store's kind too: a test's stand-in for QSettings is never answered with what the real one held.
     place = (id(QtCore.QSettings), name, key)
     held = _SETTINGS_HELD.get(place)
-    if held is None or now - held[0] >= SETTINGS_FRESH:
+    if held is None or (now - held[0] >= SETTINGS_FRESH and (now - held[0] >= SETTINGS_DRAG_FRESH or not _mouse_held())):
         found = QtCore.QSettings('MoonRayForModo', name).value(key, None)
         held = (now, _MISSING if found is None else found)
         if len(_SETTINGS_HELD) >= 4096:

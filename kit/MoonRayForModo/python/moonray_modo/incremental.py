@@ -461,10 +461,17 @@ def out_of_place(scene,snapshot,loose=()):
 _NAMED={'key':None,'names':frozenset()}
 
 
+# Geometry held outside the meshes (a Mesh Light's Prototype shape, lights' 'shape': its 'vertices' and 'faces'): numbers
+# alone, never a name. Walked, the Christmas Tree's light string (306,176 polygons) held Modo 1.8 s at a drag's first step
+# (2026-12-14: "on a heavy scene like christmas tree ... camera drags update even quicker").
+_GEOMETRY=frozenset(('vertices','faces'))
+
+
 def _names(value,found):
     if isinstance(value,str):found.add(value.split('|')[0])
     elif isinstance(value,dict):
-        for entry in value.values():_names(entry,found)
+        for key,entry in value.items():
+            if key not in _GEOMETRY:_names(entry,found)
     elif isinstance(value,(list,tuple)):
         for entry in value:
             if isinstance(entry,(str,dict,list,tuple)):_names(entry,found)

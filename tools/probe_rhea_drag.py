@@ -30,6 +30,7 @@ SPAN = float(os.environ.get('MOONRAY_PROBE_SPAN', '4'))
 RELEASE = float(os.environ.get('MOONRAY_PROBE_RELEASE', '5'))
 STEP = float(os.environ.get('MOONRAY_PROBE_STEP', '0.01'))
 T0 = time.perf_counter()
+T0_WALL = time.time()
 result = {'engine': os.environ.get('MOONRAY_PROBE_RT_ENGINE', 'rhea'), 'moves': [], 'ticks': [], 'submits': [], 'pictures': [],
           'session': [], 'phases': {}}
 held = {'mover': None, 'profile': None, 'kept': {}}
@@ -69,6 +70,11 @@ def begin():
         panel.preferences.set('xpu2/renderer', 'xpu2')
         panel.preferences.set('xpu2/rt_engine', result['engine'])
         panel.preferences.set('xpu2/follow_drags', True)
+        # MOONRAY_PROBE_LIVE_REST: the rest after an update (panel.LIVE_REST), to compare.
+        from moonray_modo import panel as panel_module
+        if os.environ.get('MOONRAY_PROBE_LIVE_REST'):
+            panel_module.LIVE_REST = float(os.environ['MOONRAY_PROBE_LIVE_REST'])
+        result['live_rest'] = panel_module.LIVE_REST
         panel.preview_engine.setCurrentIndex(panel.preview_engine.findData('moonray'))
         QtWidgets.QApplication.processEvents()
         tick, submit = panel._live_tick, panel.renderer.submit
@@ -85,9 +91,28 @@ def begin():
                 result['ticks'].append([now(), round(1000 * (time.perf_counter() - started), 2)])
 
         def counted(*a, **k):
-            result['submits'].append([now(), bool(a and isinstance(a[0], dict) and a[0].get('_drag'))])
+            step = a[0] if a and isinstance(a[0], dict) else {}
+            # A drag's step (MoonLightIPR's _drag, XPU2 RT's _xpu2_drag), and whether it went as the camera's place alone.
+            result['submits'].append([now(), bool(step.get('_drag') or step.get('_xpu2_drag')), bool(step.get('_camera_delta'))])
             return submit(*a, **k)
         panel._live_tick, panel.renderer.submit = timed, counted
+        # Which parts of the scene a step's name check found new (incremental.named_elsewhere walks them all again when
+        # any is a new object: 165 ms a step on the Christmas Tree, 2026-12-14), and what each walk cost.
+        from moonray_modo import incremental
+        named = incremental.named_elsewhere
+        seen = {}
+
+        def watched_named(snapshot):
+            parts = {key: id(value) for key, value in snapshot.items() if key not in ('meshes', 'extra_geometry', 'camera')}
+            fresh = sorted(key for key, value in parts.items() if seen.get(key) != value)
+            seen.clear()
+            seen.update(parts)
+            started = time.perf_counter()
+            try:
+                return named(snapshot)
+            finally:
+                result.setdefault('named_elsewhere', []).append([now(), round(1000 * (time.perf_counter() - started), 2), fresh[:12]])
+        incremental.named_elsewhere = watched_named
         panel.timer.timeout.disconnect()
         panel.timer.timeout.connect(timed)
         result['tick_interval_ms'] = panel.timer.interval()
@@ -107,7 +132,9 @@ def begin():
 
 def wait_for_picture():
     pictures = result['pictures']
-    if (pictures and now() - pictures[0][0] >= REST) or now() > 120:
+    # (Waited for up to MOONRAY_PROBE_WAIT_MAX seconds: a heavy scene's first picture came after 114 to 119 s, and a
+    # two-minute cap began the drag before Rhea's store had learned anything.)
+    if (pictures and now() - pictures[0][0] >= REST) or now() > float(os.environ.get('MOONRAY_PROBE_WAIT_MAX', '300')):
         result['first_picture_at'] = pictures[0][0] if pictures else None
         drag()
         return
@@ -156,7 +183,8 @@ def drag():
         lx.eval('select.item {%s} set' % held['camera'])
         held['here'] = lx.eval('transform.channel pos.X ?')
         held['offset'] = 0.0
-        held['profile'] = cProfile.Profile()
+        # MOONRAY_PROBE_PROFILE=0: the ticks timed without the profiler, which more than doubled them.
+        held['profile'] = cProfile.Profile() if os.environ.get('MOONRAY_PROBE_PROFILE', '1') != '0' else None
 
         def move():
             started = time.perf_counter()
@@ -177,6 +205,10 @@ def release():
     try:
         if held['mover'] is not None:
             held['mover'].stop()
+        # The kit's own drag report (panel._drag_note, drag_timing), taken before the release ends it.
+        from moonray_modo import drag_timing
+        result['drag_timing'] = {part: [round(v, 2) for v in values] for part, values in drag_timing._times.items()}
+        result['drag_steps'] = dict(getattr(panel_widget(), '_drag_steps', None) or {})
         from moonray_modo import interaction
         interaction.dragging = lambda: False
         result['phases']['released'] = now()
@@ -207,12 +239,23 @@ def finish():
         result.setdefault('errors', []).append(traceback.format_exc())
     result['ended'] = now()
     save()
+    # The MoonRay Terminal's lines (every session's, a session made again included), as probe_gui_hide_unhide.py keeps them.
+    try:
+        from moonray_modo import terminal
+        lines = ['%8.3f %-7s %s: %s' % (when - T0_WALL, kind, source, text) for serial, when, kind, source, text in terminal.entries()
+                 if not text.startswith(('@@MODO_TILES', '@@MODO_WORKERS', '@@MODO_GPU_WORKERS', '@@MODO_PROGRESS'))]
+        (out / 'terminal.txt').write_text('\n'.join(lines), encoding='utf-8')
+    except Exception:
+        result.setdefault('errors', []).append('terminal: ' + traceback.format_exc())
+        save()
     lx.eval('!app.quit')
 
 
 try:
     if os.environ.get('MOONRAY_PROBE_SCENE'):
-        lx.eval('scene.open {%s} normal' % os.environ['MOONRAY_PROBE_SCENE'])
+        # Its dialogs answered as Modo's defaults would ('!!'): a scene naming a plug-in's items that are not installed
+        # (an Octane item) held a minimized test Modo for hours on its popup (2026-12-14).
+        lx.eval('!!scene.open {%s} normal' % os.environ['MOONRAY_PROBE_SCENE'])
     lx.eval('moonray.open')
 except Exception:
     result['error'] = traceback.format_exc()

@@ -103,12 +103,16 @@ def main():
     p.add_argument('--release', type=Path, default=None, help="with --drag: a delta sent after the steps as the mouse's release (no "
                    "fifth line), --stop-after seconds after the last step")
     p.add_argument('--view', default='', help="the buffer the kit shows (its view.txt), e.g. denoised_beauty for realtime's denoised pictures")
+    p.add_argument('--draft', default='', help="Rhea's outlines and style as the kit writes them (its draft.txt, persistent.write_outlines), "
+                   "e.g. 'on hybrid', the default look")
     a = p.parse_args()
     out = a.output.resolve()
     session = out / 'session'
     session.mkdir(parents=True, exist_ok=False)
     if a.view:
         (session / 'view.txt').write_text(a.view, encoding='ascii')
+    if a.draft:
+        (session / 'draft.txt').write_text(a.draft, encoding='ascii')
     extra = dict(v.split('=', 1) for v in a.env)
     env = environment(a.exe, extra)
     # MoonRay's two-stage EXR writer reads TMPDIR (as the kit sets it).

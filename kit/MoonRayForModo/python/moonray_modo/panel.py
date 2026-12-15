@@ -70,6 +70,9 @@ PLAYBACK_REST=0.35
 DRAFT_MOST=4500000
 # How long Modo's thread is left alone after an update of a followed scene, in lengths of that update.
 LIVE_REST=2.0
+# (Kept at twice an update for XPU2 RT's camera steps too, and the ticks at 60 ms through a drag: on the Christmas Tree,
+# 2026-12-14, a rest of one update sent steps 0.1 s apart, not 0.13, but Modo's thread, which draws the pictures, showed
+# half as many; ticks every 16 ms showed no more pictures than every 60.)
 # Whether MoonLightIPR follows a drag that only moves things (the camera, a viewport looking through it, items' places)
 # step by step is the Preview preference Follow drags (moonlightipr/follow_drags, _ipr_drags), off by default: a drag is
 # rendered once the mouse is let go. Followed from 2026-11-06 and switched off as a heavy scene's viewport lagged behind
@@ -3337,6 +3340,14 @@ class Panel(Tools, QtWidgets.QWidget):
                 # The viewport's camera alone moved, nothing else Modo told of: XPU2 RT's step is the camera's place alone
                 # (rdla.camera_delta), the scene not written again.
                 camera_alone=fast is not None and not others and bool(carried)
+                # The camera item itself moved (the Move tool on it, a rig that carries it) and nothing else of the scene
+                # with it: the same step, its place alone. Written whole, a step of the Christmas Tree (1.1 million
+                # polygons) took longer than the next came, each abandoned the one before, and none reached XPU2 during
+                # the drag (2026-12-14).
+                if fast is not None and not camera_alone and xdrag:
+                    kept=self._kept_capture
+                    camera_alone=(fast.get('camera') is not kept.get('camera') and
+                                  all(fast.get(part) is kept.get(part) for part in set(fast)|set(kept) if part!='camera'))
                 if fast is not None:moved.update(items);self._moves_only=getattr(self,'_moves_only',0)+1;self._drag_count('moves only')
                 else:
                     from .incremental import REFUSED

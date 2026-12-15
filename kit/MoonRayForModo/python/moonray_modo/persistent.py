@@ -24,11 +24,25 @@ def write_outlines(root):
     except (OSError,AttributeError,TypeError):pass
 
 
+# What supported found, by the runtime's files as they stood (their sizes and times): moonray.exe hashed again at every
+# submit took about 7 ms twice a step of a camera drag (2026-12-14, the Christmas Tree).
+_SUPPORTED={}
+
+
 def supported(runtime):
     try:
-        metadata=json.loads((Path(runtime)/'modo-session.json').read_text(encoding='utf-8'))
-        return metadata.get('protocol')==1 and metadata.get('executable_sha256')==hashlib.sha256((Path(runtime)/'moonray.exe').read_bytes()).hexdigest()
-    except (OSError,ValueError,TypeError):return False
+        root=Path(runtime);exe,meta=root/'moonray.exe',root/'modo-session.json'
+        key=(str(root),)+tuple((s.st_size,s.st_mtime_ns) for s in (exe.stat(),meta.stat()))
+    except (OSError,TypeError):return False
+    held=_SUPPORTED.get(key)
+    if held is None:
+        try:
+            metadata=json.loads(meta.read_text(encoding='utf-8'))
+            held=metadata.get('protocol')==1 and metadata.get('executable_sha256')==hashlib.sha256(exe.read_bytes()).hexdigest()
+        except (OSError,ValueError,TypeError):held=False
+        if len(_SUPPORTED)>=64:_SUPPORTED.clear()
+        _SUPPORTED[key]=held
+    return held
 
 
 # The most MoonRay takes of a scene through shared memory: the loaded renderer refuses more.
