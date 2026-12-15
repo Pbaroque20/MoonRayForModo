@@ -157,6 +157,26 @@ class Setup(unittest.TestCase):
         self.assertIn(__version__, rows[0][1])
 
 
+class FromTheMoonRayMenu(unittest.TestCase):
+    """MoonRay > Report a Problem... (the user, 2026-12-14: "add report a problem to moonray menu tab")."""
+
+    def test_the_menu_and_its_command(self):
+        layout = (ROOT / 'kit/MoonRayForModo/layout.cfg').read_text(encoding='utf-8')
+        self.assertIn('<list type="Control" val="cmd moonray.reportProblem"><atom type="Label">Report a Problem...</atom>', layout)
+        # Beside the Render Log and the Terminal.
+        self.assertLess(layout.index('cmd moonray.terminal'), layout.index('cmd moonray.reportProblem'))
+        commands = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_commands.py').read_text(encoding='utf-8')
+        self.assertIn("lx.bless(ReportProblem,'moonray.reportProblem')", commands)
+        self.assertIn('from moonray_modo.engine_report import show_from_menu', commands)
+
+    def test_made_without_the_preview_window(self):
+        reason, rows, render_log, terminal_log = engine_report.gather(None)
+        self.assertEqual(reason, '')
+        self.assertEqual(rows[0][0], 'MoonRay for Modo')
+        self.assertEqual(render_log, '')
+        self.assertIsInstance(terminal_log, str)
+
+
 class Wiring(unittest.TestCase):
     def test_the_panel_offers_it(self):
         panel = PANEL.read_text(encoding='utf-8')

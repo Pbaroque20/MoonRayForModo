@@ -7,6 +7,7 @@ Notices button; the Report a Problem window is opened from it, and the panel and
 report's text and the issue link it would open (never opened: no browser is started). Writes
 test-results/engine-report-gui/: panel.png, report.png, report.md, link.txt, result.json; then Modo quits."""
 import json
+import os
 import pathlib
 import traceback
 import lx
@@ -63,7 +64,7 @@ def look():
         (out / 'report.md').write_text(report, encoding='utf-8')
         title = dialog.findChildren(QtWidgets.QLineEdit)[0].text()
         from moonray_modo import engine_report
-        reason, rows, render_log, terminal_log = engine_report.gather(panel_widget())
+        reason, rows, render_log, terminal_log = engine_report.gather(engine_report.preview_panel())
         url, cut = engine_report.issue_link(title, reason, '', rows, render_log, terminal_log, 'engine-report-x.md')
         (out / 'link.txt').write_text(url, encoding='utf-8')
         result.update(title=title, rows=rows, report_chars=len(report), link_chars=len(url), link_cut=cut,
@@ -76,9 +77,26 @@ def look():
     save()
 
 
-try:
-    lx.eval('moonray.open')
-except Exception:
-    result['error_open'] = traceback.format_exc()
-save()
-QtCore.QTimer.singleShot(8000, begin)
+def from_menu():
+    """MOONRAY_PROBE_FROM_MENU=1: MoonRay > Report a Problem... (moonray.reportProblem) with no preview window open."""
+    try:
+        QtCore.QTimer.singleShot(1500, look)
+        lx.eval('moonray.reportProblem')
+        result['from_menu'] = True
+    except Exception:
+        result['error'] = traceback.format_exc()
+    save()
+    QtCore.QTimer.singleShot(500, lambda: lx.eval('!app.quit'))
+
+
+if os.environ.get('MOONRAY_PROBE_FROM_MENU') == '1':
+    out = out / 'from-menu'
+    out.mkdir(parents=True, exist_ok=True)
+    QtCore.QTimer.singleShot(5000, from_menu)
+else:
+    try:
+        lx.eval('moonray.open')
+    except Exception:
+        result['error_open'] = traceback.format_exc()
+    save()
+    QtCore.QTimer.singleShot(8000, begin)

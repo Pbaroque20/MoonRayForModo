@@ -260,6 +260,22 @@ def gather(panel):
             redact(terminal_text(terminal.entries())))
 
 
+def preview_panel():
+    """The preview window where it is open (its last failure and Render Log go in the report), else None."""
+    import sys
+    module = sys.modules.get(__package__ + '.panel')
+    if module is None:
+        return None
+    from PySide2 import QtWidgets
+    return next((w for w in QtWidgets.QApplication.allWidgets() if isinstance(w, module.Panel) and not getattr(w, 'disposed', False)), None)
+
+
+def show_from_menu():
+    """MoonRay > Report a Problem...: the window, made from the preview window where it is open, else from the Terminal
+    and the setup alone."""
+    show(preview_panel())
+
+
 def show(panel):
     """The Report a Problem window: the report to read and change, then sent through the browser to GitHub."""
     from PySide2 import QtCore, QtGui, QtWidgets

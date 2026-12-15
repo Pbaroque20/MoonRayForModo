@@ -796,6 +796,17 @@ class AboutMoonRay(lxu.command.BasicCommand):
 lx.bless(AboutMoonRay,'moonray.about')
 
 
+class ReportProblem(lxu.command.BasicCommand):
+    """MoonRay > Report a Problem...: the engine report window (engine_report), with the preview's last failure and
+    Render Log where the preview window is open."""
+    def cmd_Flags(self): return lx.symbol.fCMD_UI
+    def basic_Execute(self,msg,flags):
+        from moonray_modo.engine_report import show_from_menu
+        show_from_menu()
+
+lx.bless(ReportProblem,'moonray.reportProblem')
+
+
 class MoonRayTerminal(lxu.command.BasicCommand):
     def cmd_Flags(self): return lx.symbol.fCMD_UI
     def basic_Execute(self,msg,flags):
