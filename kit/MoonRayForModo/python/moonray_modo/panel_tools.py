@@ -71,7 +71,8 @@ class Tools:
         from .textures import source_tiles
         from .texture_manager_dialog import TextureManager
         try:
-            scene = self._capture()
+            # The reading realtime keeps, where it still holds: not the scene read whole again (_scene_now).
+            scene = self._scene_now()
             # Normal and bump maps in a section of their own, with their own default (moonlightipr_textures.relief_keys).
             from .moonlightipr_textures import relief_keys, texture_key
             relief = relief_keys(scene)

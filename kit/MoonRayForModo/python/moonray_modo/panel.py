@@ -2254,7 +2254,10 @@ class Panel(Tools, QtWidgets.QWidget):
         # button is greyed until the render is on its way and Stop can stop it.
         reading=not self._live()
         if reading:
-            self.status.setText(READING);self.status.setToolTip('')
+            # Said where the scene will be read whole: realtime switched on again over a reading that still holds reads
+            # little (_followed_reading), and a whole reading says so itself as it begins (_reading).
+            if not (self._kept_in_step() or self._unchanged_scene() is not None):
+                self.status.setText(READING);self.status.setToolTip('')
             self.start.setEnabled(False)
             self.status.repaint();self.start.repaint()
         try:self.render_once()
@@ -2367,6 +2370,9 @@ class Panel(Tools, QtWidgets.QWidget):
             # pixel sample"; "this is a bug since it's incoherent").
             try:self._kept_capture={key:value for key,value in scene.items() if key not in DRAG_MARKS} if any(mark in scene for mark in DRAG_MARKS) else scene;self._kept_key=self._capture_key()
             except Exception:self._kept_capture=None
+            # Whether realtime made it: the reading kept (_geometry_cache) is then in step with what Modo has told since
+            # (_kept_in_step). A render's reading may have been read with its shutter's ends, the scene kept as it was.
+            self._kept_followed=bool(self._following)
         # A render to files is shown as it comes, over a picture that was being held as well.
         if output:self._held=False
         if not output:
@@ -2794,7 +2800,9 @@ class Panel(Tools, QtWidgets.QWidget):
         try:
             scene=self._unchanged_scene()
             if scene is None:
-                scene=self._capture_preview()
+                # Realtime switched on again: what was edited meanwhile read alone where the reading kept still holds
+                # (_followed_reading); the scene read whole for it held Modo 3 s on the AC Cobra each time (2026-12-15).
+                scene=self._capture_preview(self._followed_reading())
                 # What Modo has told of up to now is in this reading of the scene.
                 self.changes.consume()
                 # And the moment and settings it was read at: following, the first tick found none, took the time for
@@ -2846,6 +2854,41 @@ class Panel(Tools, QtWidgets.QWidget):
             if self._capture_key()!=self._kept_key:return None
         except Exception:return None
         return scene
+
+    def _kept_in_step(self):
+        """Whether the reading kept (_geometry_cache) is in step with all Modo has told since (changes): the scene is
+        followed, the last picture was realtime's (_kept_followed: each reading it made took in what had been told up to
+        then), nothing told since needs the scene read whole, and it was read for the same scene, settings, time,
+        engine and runtime (_capture_key)."""
+        if not self._following or self._geometry_cache is None or not getattr(self,'_kept_followed',False):return False
+        if not self.changes.registered or self.changes.full:return False
+        try:
+            import modo
+            return modo.Scene().renderItem.id==self._scene_id and self._capture_key()==getattr(self,'_kept_key',None)
+        except Exception:return False
+
+    def _followed_reading(self):
+        """The scene read as an edit followed is (_live_tick), where the reading kept still holds (_kept_in_step): its
+        meshes kept, only what was told of since read again (incremental.classify), and a drag's items looked at again.
+        Asked when realtime is switched on again and by the tools that look at the scene (_scene_now). None where the
+        scene must be read whole. What was told is not taken off the list: realtime takes it up as ever."""
+        if not self._kept_in_step():return None
+        import modo
+        from .incremental import classify
+        items=set(self.changes.items)|set(getattr(self,'_drag_moved',None) or ())
+        try:reuse=classify(modo.Scene(),items,self._geometry_cache) if items else True
+        except Exception:return None
+        if not reuse:return None
+        return self._capture(reuse,items if reuse=='transforms' else None)
+
+    def _scene_now(self):
+        """The scene as it stands, for a tool that only looks at it (the Texture Manager's images): the reading the
+        picture on screen was made from where nothing has changed since (_unchanged_scene), else that reading with only
+        what was edited read again (_followed_reading), else the scene read whole. Each opening of the Texture Manager
+        read the AC Cobra whole, Modo held 3 s (the user, 2026-12-15: "it should read it once")."""
+        scene=self._unchanged_scene()
+        if scene is None:scene=self._followed_reading()
+        return scene if scene is not None else self._capture()
 
     def _drag_settle_later(self,tries=8):
         """Where a followed drag left things looked at once its release has been sent (_drag_settled), a moment after the
