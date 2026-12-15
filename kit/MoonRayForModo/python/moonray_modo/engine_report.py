@@ -266,8 +266,8 @@ def preview_panel():
     module = sys.modules.get(__package__ + '.panel')
     if module is None:
         return None
-    from PySide2 import QtWidgets
-    return next((w for w in QtWidgets.QApplication.allWidgets() if isinstance(w, module.Panel) and not getattr(w, 'disposed', False)), None)
+    # The panel's own list (live_panels), never a look through all of Modo's widgets, which crashed Modo as it quit.
+    return next(iter(module.live_panels()), None)
 
 
 def show_from_menu():
