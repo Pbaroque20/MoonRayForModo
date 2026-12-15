@@ -139,5 +139,88 @@ class MissingUVMapIsANotice(unittest.TestCase):
         self.assertIn('Reifen_RL has no UV map TireSidewall, which material Tire reads', warnings[0])
 
 
+class NoPolygonCap(unittest.TestCase):
+    """A tester (2026-12-14): a mesh light with many polygons gave no light. Its Prototype past 200,000 polygons was
+    left out, said only in a notice; the user: "remove the 200,000 cap"."""
+
+    def test_any_number_of_polygons_lights(self):
+        source = (KIT / 'moonray_modo/host.py').read_text(encoding='utf-8')
+        self.assertNotIn('MESH_LIGHT_POLYGONS', source)
+        self.assertNotIn('(the limit is %d)', source[source.index('def mesh_light_shape('):source.index('def world_area(')])
+        self.assertIn("'Mesh light %s gives no light: its Prototype %s has no polygons.'", source)
+
+    def test_its_triangles_are_cut_once(self):
+        source = (KIT / 'moonray_modo/lighting.py').read_text(encoding='utf-8')
+        emitting = source[source.index('def emit('):]
+        self.assertEqual(emitting.count('shape_triangles(shape)'), 1)
+        self.assertNotIn('light_triangles(', emitting)
+        shape = {'vertices': [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], 'faces': [[0, 1, 2, 3]], 'matrix': list(range(16))}
+        self.assertIs(lighting.shape_triangles(shape), lighting.shape_triangles(shape))
+        self.assertEqual(lighting.shape_triangles(shape), [[0, 1, 2], [0, 2, 3]])
+
+    def test_its_shape_goes_in_the_binary_file(self):
+        # As any mesh's lists (rdla._heavy_line): the user, 2026-12-14, "send the light's shape as binary like any other
+        # mesh". As text where no binary file is written, as before.
+        from moonray_modo import rdlb
+        shape = {'vertices': [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]], 'faces': [[0, 1, 2, 3]],
+                 'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 2, 0, 1]}
+        scene = {'lights': [{'identity': 'meshLight001', 'name': 'Panel Light', 'kind': 'MeshLight', 'color': [1, 1, 1],
+                             'intensity': 3.0, 'matrix': list(shape['matrix']), 'shape': shape}]}
+        lines = []
+        lighting.emit(scene, [], 0.0, lines)
+        text = '\n'.join(lines)
+        self.assertIn('["vertices_by_index"] = {0, 1, 2, 0, 2, 3},', text)
+        self.assertIn('["face_vertex_count"] = {3, 3},', text)
+        with rdlb.collecting() as sink:
+            lines = []
+            lighting.emit(scene, [], 0.0, lines)
+        text = '\n'.join(lines)
+        for attribute in ('vertex_list_0', 'vertices_by_index', 'face_vertex_count'):
+            self.assertRegex(text, r'-- rdlb \["%s"\] [0-9a-f]+' % attribute)
+        held = sink.objects['/modo/light/meshLight001/geometry']
+        self.assertEqual(held.klass, 'RdlMeshGeometry')
+        self.assertEqual(sink.text_of('RdlMeshGeometry("/modo/light/meshLight001/geometry")', 'face_vertex_count'), '{3, 3}')
+
+    def test_heavy_mesh_lights_are_named(self):
+        # The user, 2026-12-14: past 500,000 polygons, "make this clear in the status bar ... and tell the user which
+        # mesh/meshes is breaking that threshold". A Modo Mesh Light by its Prototype, an emitting mesh by its own parts.
+        many = lighting.HEAVY_LIGHT_POLYGONS + 1
+        self.assertEqual(lighting.HEAVY_LIGHT_POLYGONS, 500000)
+        scene = {'lights': [{'kind': 'MeshLight', 'name': 'Bulbs Light', 'shape': {'faces': [None] * many, 'prototype_name': 'Bulbs'}},
+                            {'kind': 'MeshLight', 'name': 'Panel Light', 'shape': {'faces': [None] * lighting.HEAVY_LIGHT_POLYGONS}},
+                            {'kind': 'SphereLight', 'name': 'Key'}],
+                 'meshes': [{'identity': 'mesh7|wood', 'name': 'Chain', 'faces': [None] * 300000},
+                            {'identity': 'mesh7|glass', 'name': 'Chain', 'faces': [None] * 300000},
+                            {'identity': 'mesh8', 'name': 'Floor', 'faces': [None] * many}],
+                 'production': {'objects': {'mesh7': {'mesh_light': True}}}}
+        found = lighting.heavy_lights(scene)
+        self.assertEqual(found, [('Bulbs Light (its Prototype Bulbs)', many), ('Chain', 600000)])
+        notice = lighting.heavy_lights_notice(found)
+        self.assertIn('2 mesh lights are past 500,000 polygons: Bulbs Light (its Prototype Bulbs), 500,001 polygons, Chain, 600,000 polygons.', notice)
+        self.assertIn('It still lights', notice)
+        self.assertEqual(lighting.heavy_lights({'lights': [], 'meshes': []}), [])
+
+    def test_the_window_names_them_in_its_status_bar(self):
+        panel = (KIT / 'moonray_modo/panel.py').read_text(encoding='utf-8')
+        self.assertIn("self.heavy_lights=ElidedLabel('');self.heavy_lights.setVisible(False)", panel)
+        self.assertIn('configured=self._configure_snapshot(scene)\n        self._show_heavy_lights(configured)', panel)
+        shown = panel[panel.index('def _show_heavy_lights(self,scene):'):panel.index('def _assets_signed(')]
+        self.assertIn("'Heavy mesh light: %s' if len(found)==1 else 'Heavy mesh lights: %s'", shown)
+        self.assertIn('self.heavy_lights.setVisible(bool(found))', shown)
+        host = (KIT / 'moonray_modo/host.py').read_text(encoding='utf-8')
+        self.assertIn("'prototype_name': prototype.name", host)
+
+    def test_heavy_shape_is_binary_too(self):
+        from moonray_modo import rdlb
+        shape = {'vertices': [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]], 'faces': [[0, 1, 2]],
+                 'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]}
+        with rdlb.collecting() as sink:
+            lighting.emit({'lights': [{'identity': 'm', 'name': 'L', 'kind': 'MeshLight', 'color': [1, 1, 1], 'intensity': 1.0,
+                                       'matrix': list(shape['matrix']), 'shape': shape}]}, [], 0.0, [])
+        held = sink.objects['/modo/light/m/geometry']
+        self.assertEqual(held.klass, 'RdlMeshGeometry')
+        self.assertEqual(sink.text_of('RdlMeshGeometry("/modo/light/m/geometry")', 'face_vertex_count'), '{3}')
+
+
 if __name__ == '__main__':
     unittest.main()

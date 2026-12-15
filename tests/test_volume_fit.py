@@ -26,6 +26,11 @@ def placed(x, y, z, turn_y=0.0, scale=(1.0, 1.0, 1.0)):
     return [c * sx, 0, -s * sx, 0, 0, sy, 0, 0, s * sz, 0, c * sz, 0, x, y, z, 1]
 
 
+def present():
+    """The curtain volumes this kit has: dwRainVolume, and dwFogVolume and dwIceCloud with Atmospherics (0.6.4)."""
+    return [name for name in entities.CURTAINS if name in entities.catalog()]
+
+
 def hits(matrix, camera, aspect):
     """Where the frame's corner rays cross the curtain's middle plane, in its own frame."""
     from moonray_modo.backplate import card
@@ -91,15 +96,17 @@ class Fit(unittest.TestCase):
         self.assertIsNone(entities.curtain_fit(placed(0, 0, -100, turn_y=math.radians(90)), [1, 1, 1], CAMERA, ASPECT))
 
     def test_every_curtain_volume_is_sized(self):
-        for name in entities.CURTAINS:
+        # dwRainVolume's always (0.6.3.4); dwFogVolume's and dwIceCloud's where Atmospherics are in (0.6.4).
+        self.assertIn('RainVolume', present())
+        for name in present():
             self.assertIn('modo_size', entities.catalog()[name]['attributes'], name)
 
 
 class Wiring(unittest.TestCase):
     def test_the_button_follows_each_curtain_size(self):
         form = (ROOT / 'kit/MoonRayForModo/entities.cfg').read_text(encoding='utf-8')
-        self.assertEqual(form.count('<list type="Control" val="cmd moonray.volume.fitCamera">'), len(entities.CURTAINS))
-        for name in entities.CURTAINS:
+        self.assertEqual(form.count('<list type="Control" val="cmd moonray.volume.fitCamera">'), len(present()))
+        for name in present():
             size = form.index('$%smodo_size ?">' % entities.CHANNEL_PREFIX, form.index('moonray.%s$' % name))
             self.assertLess(form.index('cmd moonray.volume.fitCamera', size) - size, 600, name)
 

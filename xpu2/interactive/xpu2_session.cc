@@ -311,6 +311,12 @@ ShaderStamp shaderStamp(const Programs& p) {
     }
     // So is a diagnostic build's with OptiX's exceptions (XPU2_OPTIX_EXCEPTIONS).
     if (std::getenv("XPU2_OPTIX_EXCEPTIONS")) mix("exceptions", 10);
+    // And the cache they are compiled into (async::optixCacheFolder: XPU2's own since 0.6.4, OptiX's shared one before):
+    // a mark of programs compiled into another cache says nothing of this one.
+    {
+        const std::string cache = async::optixCacheFolder();
+        mix(cache.data(), cache.size());
+    }
     stamp.programs = h;
     wchar_t system[MAX_PATH] = {};
     GetSystemDirectoryW(system, MAX_PATH);
@@ -3625,8 +3631,9 @@ int session(const Args& args, const fs::path& directory) {
             if (!left.empty())
                 std::printf("MoonRay XPU2: left out, its shaders not compiled (Compile XPU2 Shaders): %s\n", left.c_str());
         }
-        // Taken from OptiX's cache in a second or two. Its cache emptied (a driver update, its size limit),
-        // they would compile for an hour here: past a minute the session leaves the scene to MoonRay.
+        // Taken from XPU2's shader cache in a second or two. That cache emptied (cleared, or cleaned away), they would
+        // compile for an hour here: past a minute the session leaves the scene to MoonRay. (OptiX's shared cache, used
+        // before 0.6.4, let them go when other programs filled it: async::optixCacheFolder.)
         const auto made = Clock::now();
         std::atomic<bool> loaded{false};
         std::thread guard([&] {
@@ -3634,8 +3641,8 @@ int session(const Args& args, const fs::path& directory) {
             if (loaded.load()) return;
             std::error_code gone;
             fs::remove(shaderMark(p), gone);
-            fallback("OptiX's shader cache no longer holds XPU2's GPU programs (a new graphics driver?): "
-                     "Compile XPU2 Shaders again");
+            fallback("XPU2's shader cache no longer holds its GPU programs (" + async::optixCacheFolder() +
+                     " cleared?): Compile XPU2 Shaders again");
             std::fflush(stdout);
             TerminateProcess(GetCurrentProcess(), 0);
         });

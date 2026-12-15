@@ -371,7 +371,23 @@ def standing(data, time):
     if camera is not None:
         shading.update(camera.id.encode('utf-8'))
         _channels(shading, lx.object.Item(camera), read)
-    return {'places': places, 'shading': shading.hexdigest()}
+    return {'places': places, 'shading': shading.hexdigest(), 'shown': shown()}
+
+
+def shown():
+    """Which of the open scene's meshes and mesh instances Modo renders now (host.render_visible), as a digest. The
+    places (standing) are only those of the kept surfaces' items: a mesh shown again, absent from a reading kept while
+    it was hidden, changed none of them, and that reading was taken again without it (a tester, 2026-12-14: meshes
+    hidden with their group in realtime never came back when shown, until a mesh's Render was switched)."""
+    import modo
+    from .host import render_visible
+    digest = hashlib.blake2b(digest_size=16)
+    scene = modo.Scene()
+    for kind in ('mesh', 'meshInst'):
+        for item in scene.items(kind, superType=False):
+            if render_visible(item):
+                digest.update(item.id.encode('utf-8') + b';')
+    return digest.hexdigest()
 
 
 def load(held_key):

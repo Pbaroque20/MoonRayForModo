@@ -50,10 +50,13 @@ class CaptureKept(unittest.TestCase):
         patches = [mock.patch.object(evaluated, 'capture', fake), mock.patch.object(evaluated, '_load'),
                    mock.patch.object(geometry_cache, 'key', return_value=('k',)),
                    mock.patch.object(geometry_cache.threading, 'Thread', Inline),
-                   mock.patch.object(geometry_cache, 'standing', side_effect=lambda data, time: self.stood),
+                   mock.patch.object(geometry_cache, 'standing', side_effect=lambda data, time: None if self.stood is None else dict(self.stood, shown=self.shown)),
+                   mock.patch.object(geometry_cache, 'shown', side_effect=lambda: self.shown),
                    mock.patch.object(geometry_cache, 'session', side_effect=lambda *displaced: self.memory)]
         self.memory = None
         self.stood = {'places': {'a': 'here'}, 'shading': 's'}
+        # Which meshes Modo renders (geometry_cache.shown), as a digest.
+        self.shown = 'all'
         for each in patches:
             each.start()
             self.addCleanup(each.stop)
@@ -79,12 +82,38 @@ class CaptureKept(unittest.TestCase):
         with mock.patch.object(geometry_cache, 'fingerprints', return_value={'a': '1', 'b': '2'}):
             evaluated.capture(0.0)
         self.assertEqual(self.calls[-1], {evaluated.NO_ITEM})
-        self.assertEqual(geometry_cache.load(('k',))[2], self.stood)
+        self.assertEqual(geometry_cache.load(('k',))[2], dict(self.stood, shown=self.shown))
         # b edited: its surfaces alone read again, and the reading kept again with b's new fingerprint.
         with mock.patch.object(geometry_cache, 'fingerprints', return_value={'a': '1', 'b': '5'}):
             evaluated.capture(0.0)
         self.assertEqual(self.calls[-1], {'b'})
         self.assertEqual(geometry_cache.load(('k',))[0], {'a': '1', 'b': '5'})
+
+    def test_meshes_shown_or_hidden_read_whole(self):
+        # A tester (2026-12-14): a group hidden with its children, then shown again, left its meshes out until a mesh's
+        # Render was switched. The reading kept while they were hidden holds no surface of theirs, so neither their
+        # fingerprints nor where the kept surfaces stand told of them: which meshes render (shown) does.
+        with mock.patch.object(geometry_cache, 'fingerprints', return_value={'a': '1', 'b': '2'}):
+            evaluated.capture(0.0)
+            self.shown = 'the group hidden'
+            evaluated.capture(0.0)
+            self.assertEqual(self.calls, [None, None])
+            self.assertEqual(geometry_cache.LAST['refused'], 'meshes shown or hidden since it was kept')
+            self.shown = 'all'
+            evaluated.capture(0.0)
+            self.assertEqual(self.calls, [None, None, None])
+            # Then nothing changed: taken whole again, no render cache made.
+            evaluated.capture(0.0)
+        self.assertEqual(self.calls, [None, None, None])
+        self.assertIs(geometry_cache.LAST['render_cache'], False)
+        # A reading kept by a kit before this (its standing has no 'shown'): the first capture keeps one such (where the
+        # items stand otherwise: the render cache for their places), and the next, finding no 'shown', reads whole.
+        with mock.patch.object(geometry_cache, 'standing', side_effect=lambda data, time: dict(self.stood)):
+            with mock.patch.object(geometry_cache, 'fingerprints', return_value={'a': '1', 'b': '2'}):
+                evaluated.capture(0.0)
+                evaluated.capture(0.0)
+        self.assertEqual(self.calls, [None, None, None, {evaluated.NO_ITEM}, None])
+        self.assertEqual(geometry_cache.LAST['refused'], 'meshes shown or hidden since it was kept')
 
     def test_surfaces_only_the_render_cache_makes_are_never_taken_whole(self):
         # A replicator's or proxy's surfaces (standing None): the render cache is made every time.

@@ -83,6 +83,18 @@ struct TimingEvent {
     TimingEvent(const TimingEvent&) = delete;
 };
 
+// XPU2's own OptiX disk cache. OptiX's shared one (%LOCALAPPDATA%\NVIDIA\OptixCache) holds every OptiX program on the
+// machine, other renderers' and MoonLightIPR's kernels among them, under one size limit, and lets the least recently used
+// go past it: XPU2's programs (some 120 MB) could go, and an hour's compile with them (a tester, 2026-12-14: "OptiX's
+// shader cache no longer holds XPU2's GPU programs"). Kept apart, %LOCALAPPDATA%\MoonRayForModo\xpu2-optix-cache, with
+// room for 2 to 4 GB (XPU2's own older programs go first). OPTIX_CACHE_PATH and OPTIX_CACHE_MAXSIZE still rule, as OptiX
+// has them. The shader marks name it (xpu2_session.cc shaderStamp).
+inline std::string optixCacheFolder() {
+    if (const char* chosen = std::getenv("OPTIX_CACHE_PATH"); chosen && *chosen) return chosen;
+    const char* local = std::getenv("LOCALAPPDATA");
+    return std::string(local ? local : ".") + "\\MoonRayForModo\\xpu2-optix-cache";
+}
+
 class GpuLane {
 public:
     gpu::Driver driver;
@@ -120,6 +132,17 @@ public:
             ox(optixInit());
             OptixDeviceContextOptions context{};
             ox(optixDeviceContextCreate(driver.context, &context, &optix_));
+            // Its own disk cache (optixCacheFolder). Where that cannot be made OptiX turns its cache off, which would compile
+            // for an hour at every start: OptiX's shared one again, as before.
+            if (optixDeviceContextSetCacheLocation(optix_, optixCacheFolder().c_str()) == OPTIX_SUCCESS) {
+                optixDeviceContextSetCacheDatabaseSizes(optix_, size_t(2) << 30, size_t(4) << 30);
+            } else {
+                std::printf("MoonRay XPU2: its shader cache could not be made in %s: OptiX's shared cache holds its programs\n",
+                            optixCacheFolder().c_str());
+                const char* local = std::getenv("LOCALAPPDATA");
+                optixDeviceContextSetCacheLocation(optix_, (std::string(local ? local : ".") + "\\NVIDIA\\OptixCache").c_str());
+                optixDeviceContextSetCacheEnabled(optix_, 1);
+            }
             OptixModule modules[ModuleCount]{};
             const std::string* sources[ModuleCount] = {&ptx, &materialPtx, &options_.mapsPtx, &options_.lightsPtx, &options_.lobesPtx,
                                                        &options_.volumesPtx, &options_.dwaPtx, &options_.dwaLobesPtx, &options_.extrasPtx,

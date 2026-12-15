@@ -3473,8 +3473,10 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   plan->volumeAttenuationFactor=unit(get<rdl::Float>(sv,"volume_attenuation_factor"));
   plan->volumeContributionFactor=unit(get<rdl::Float>(sv,"volume_contribution_factor"));
   plan->volumePhaseAttenuationFactor=unit(get<rdl::Float>(sv,"volume_phase_attenuation_factor"));
+  // As MoonRay takes them (PathIntegrator: 1 / max(1e-5, quality)): 0, which the Quality fields allow, marches in its
+  // coarsest steps. Refused at 0, a scene left XPU2 for MoonRay XPU (a tester, 2026-12-14: "Invalid volume quality").
   {const float q=get<rdl::Float>(sv,"volume_quality"),sq=get<rdl::Float>(sv,"volume_shadow_quality");
-   need(std::isfinite(q)&&q>0.0f&&std::isfinite(sq)&&sq>0.0f,"Invalid volume quality");plan->volumeQuality=q;plan->volumeShadowQuality=sq;}
+   need(std::isfinite(q)&&std::isfinite(sq),"Invalid volume quality");plan->volumeQuality=std::max(1e-5f,q);plan->volumeShadowQuality=std::max(1e-5f,sq);}
  }else{
  need(get<rdl::Int>(sv,"bsdf_samples")==1&&get<rdl::Int>(sv,"light_samples")==1,"Primary splitting unsupported");
  if(domain==Domain::SurfaceTextures)need(depth==0&&diffuse==0,"Spatial textures require direct-only transport until secondary derivatives are qualified");

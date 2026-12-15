@@ -603,11 +603,6 @@ def camera_motion_blur(scene):
         return False
 
 
-# A Modo Mesh Light's shape is its Prototype mesh's (Properties > Prototype), read for the light alone: past this many
-# polygons it is left out, said in a notice.
-MESH_LIGHT_POLYGONS = 200000
-
-
 def mesh_light_prototypes(scene):
     """The ids of the meshes Modo's Mesh Lights take their shapes from. Modo never renders such a mesh as a surface: it
     is the light (tools/probe_cl_mesh_light_modo.py: seen with Visible to Camera off, it is not there at all)."""
@@ -646,9 +641,10 @@ def mesh_light_shape(light, warnings):
         return None
     mesh = modo.meshgeometry.MeshProvider.meshFromMeshChannel(prototype._item, 'deformed')
     count = mesh.PolygonCount()
-    if not count or count > MESH_LIGHT_POLYGONS:
-        warnings.append('Mesh light %s gives no light: its Prototype %s has %s polygons.' % (
-            light.name, prototype.name, 'no' if not count else '%d (the limit is %d)' % (count, MESH_LIGHT_POLYGONS)))
+    # However many polygons it has: past 200,000 it gave no light, said only in a notice (a tester, 2026-12-14; the
+    # user: "remove the 200,000 cap"). A 500,000-polygon prototype reads in some 3.5 s here.
+    if not count:
+        warnings.append('Mesh light %s gives no light: its Prototype %s has no polygons.' % (light.name, prototype.name))
         return None
     points = lx.object.Point(mesh.PointAccessor())
     vertices = []
@@ -670,7 +666,9 @@ def mesh_light_shape(light, warnings):
         warnings.append('Mesh light %s gives no light: its Prototype %s has no surface polygons.' % (light.name, prototype.name))
         return None
     own = bool(channel(light, 'useSrcXfrm', 1))
-    return {'vertices': vertices, 'faces': faces, 'matrix': world_matrix(prototype if own else light), 'prototype': prototype.id}
+    # The prototype's name too, for the preview's status bar where it is heavy (lighting.heavy_lights).
+    return {'vertices': vertices, 'faces': faces, 'matrix': world_matrix(prototype if own else light), 'prototype': prototype.id,
+            'prototype_name': prototype.name}
 
 
 def world_area(shape):

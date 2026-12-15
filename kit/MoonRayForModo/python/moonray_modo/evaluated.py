@@ -729,6 +729,17 @@ def _capture_kept(time, path, displaced):
         held_key = prints = held = None
     report['load_seconds'] = round(clock.perf_counter() - began, 3)
     data = None
+    if held is not None and isinstance(held[2], dict):
+        # Meshes shown or hidden since it was kept (geometry_cache.shown): read whole. A mesh shown again is in no kept
+        # surface, so nothing else here tells of it (the user's tester, 2026-12-14). Kept by an older kit (no 'shown'):
+        # read whole once.
+        try:
+            now_shown = geometry_cache.shown()
+        except Exception:
+            now_shown = None
+        if now_shown is None or held[2].get('shown') != now_shown:
+            report['refused'] = 'meshes shown or hidden since it was kept'
+            held = None
     if held is not None:
         again = geometry_cache.changed(held[0], prints, held[1])
         report['read_again'] = len(again)

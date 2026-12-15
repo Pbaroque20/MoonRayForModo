@@ -22,6 +22,58 @@ def light_triangles(vertices,faces):
         else:out+=[[face[0],face[k],face[k+1]] for k in range(1,len(face)-1)]
     return out
 
+# Mesh lights past this many polygons are named in the preview's status bar (the user, 2026-12-14: "when a mesh reaches
+# beyond the 500,000 cap, make this clear in the status bar for the user to know, and tell the user which mesh/meshes is
+# breaking that threshold"). No cap: they light as any, their shapes read and sent with every whole reading.
+HEAVY_LIGHT_POLYGONS=500000
+
+
+def heavy_lights(scene):
+    """The mesh lights past HEAVY_LIGHT_POLYGONS polygons, [(what to call it, polygons)]: a Modo Mesh Light by its
+    Prototype's polygons, a mesh emitting by its Object controls by its own (all its parts)."""
+    found=[]
+    for light in scene.get('lights') or []:
+        shape=light.get('shape')
+        if light.get('kind')!='MeshLight' or not shape:continue
+        count=len(shape.get('faces') or ())
+        if count>HEAVY_LIGHT_POLYGONS:
+            prototype=shape.get('prototype_name')
+            found.append(('%s (its Prototype %s)'%(light.get('name') or light.get('identity'),prototype) if prototype else str(light.get('name') or light.get('identity')),count))
+    objects=(scene.get('production') or {}).get('objects') or {}
+    emitting={}
+    for mesh in scene.get('meshes') or []:
+        identity=owner(mesh)
+        if not objects.get(identity,{}).get('mesh_light'):continue
+        name,count=emitting.get(identity,(mesh.get('name') or identity,0))
+        emitting[identity]=(name,count+len(mesh.get('faces') or ()))
+    found+=[(str(name),count) for name,count in emitting.values() if count>HEAVY_LIGHT_POLYGONS]
+    return found
+
+
+def heavy_lights_notice(found):
+    """What the notices say of heavy_lights(scene)'s mesh lights, one line for all of them."""
+    named=', '.join('%s, %s polygons'%(name,format(count,',')) for name,count in found)
+    return ('%s past %s polygons: %s. It still lights, but its shape is read and sent with the scene at every whole '
+            'reading, which slows the preview. A lighter mesh as its shape renders faster.'%(
+                'A mesh light is' if len(found)==1 else '%d mesh lights are'%len(found),format(HEAVY_LIGHT_POLYGONS,','),named))
+
+
+# A shape's triangles (light_triangles), kept by its lists while they are the same lists (an n-gon is cut by where its
+# points stand): the scene written again (a move, a light's colour) finds them, and with them the binary file's lists
+# made from them (serialization.array, kept by the very list). The newest few.
+_TRIANGLES={}
+
+
+def shape_triangles(shape):
+    vertices,faces=shape['vertices'],shape['faces']
+    held=_TRIANGLES.get((id(vertices),id(faces)))
+    if held is not None and held[0] is vertices and held[1] is faces:return held[2]
+    triangles=light_triangles(vertices,faces)
+    while len(_TRIANGLES)>=8:_TRIANGLES.pop(next(iter(_TRIANGLES)))
+    _TRIANGLES[(id(vertices),id(faces))]=(vertices,faces,triangles)
+    return triangles
+
+
 def dropped_link_notice(identity,lights):
     """What the render says when a light named in a Light Link is not there (disabled, hidden or deleted): it drops
     out of the link, as in Modo, and the object keeps its other linked lights."""
@@ -67,10 +119,17 @@ def emit(scene,meshes,environment,lines):
             shape=light.get('shape')
             if not shape:raise ValueError('Mesh light %s has no shape'%light.get('name',identity))
             geometry='RdlMeshGeometry(%s)'%string(name+'/geometry')
+            # Cut into triangles once (a large prototype's take a second or more), and its points and triangles in the
+            # scene's binary file where one is written, as any mesh's are (rdla._heavy_line): as text, a 500,000-polygon
+            # prototype was 54 MB of the scene, and each engine read it as text (the user, 2026-12-14: "send the
+            # light's shape as binary like any other mesh").
+            from .rdla import _heavy_line
+            vertices,triangles=shape['vertices'],shape_triangles(shape)
+            path=name+'/geometry'
             lines += ['%s {'%geometry,'  ["node_xform"] = %s,'%node_matrix({'matrix':shape['matrix']}),
-                      '  ["vertex_list_0"] = %s,'%array(vector(v) for v in shape['vertices']),
-                      '  ["vertices_by_index"] = %s,'%array(str(int(i)) for face in light_triangles(shape['vertices'],shape['faces']) for i in face),
-                      '  ["face_vertex_count"] = %s,'%array('3' for face in light_triangles(shape['vertices'],shape['faces'])),
+                      *_heavy_line(path,'vertex_list_0','vec3',vertices,lambda:array(vector(v) for v in vertices),'RdlMeshGeometry','  '),
+                      *_heavy_line(path,'vertices_by_index','indices',triangles,lambda:array(str(int(i)) for face in triangles for i in face),'RdlMeshGeometry','  '),
+                      *_heavy_line(path,'face_vertex_count','counts',triangles,lambda:array('3' for face in triangles),'RdlMeshGeometry','  '),
                       '  ["is_subd"] = false,','  ["smooth_normal"] = false,','}']
             attrs={'geometry':geometry,'color':attrs['color'],'intensity':attrs['intensity']}
         # MoonRay moves a light during the shutter only when the light says so.

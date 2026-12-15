@@ -589,6 +589,11 @@ class Panel(Tools, QtWidgets.QWidget):
         self.image_info=ElidedLabel('');self.image_info.setEnabled(False)
         right.addStretch(1)
         right.addWidget(self.image_info)
+        # The mesh lights past lighting.HEAVY_LIGHT_POLYGONS, named while the scene has them (_show_heavy_lights): the
+        # status line above is written over at every step of a render.
+        self.heavy_lights=ElidedLabel('');self.heavy_lights.setVisible(False)
+        self.heavy_lights.setStyleSheet('QLabel{background-color:#f2e3a3;color:#2b2610;border-radius:3px;padding:1px 6px;}')
+        right.addWidget(self.heavy_lights)
         self.notice_toggle=QtWidgets.QToolButton();self.notice_toggle.setText('Notices (0)');self.notice_toggle.setCheckable(True);self.notice_toggle.setAutoRaise(True)
         self.notice_toggle.setToolTip('What the renderer could not carry over from the scene')
         self.notice_toggle.toggled.connect(lambda visible:self.warnings.setVisible(visible))
@@ -1976,6 +1981,7 @@ class Panel(Tools, QtWidgets.QWidget):
         scene.pop('_evaluated_data',None)
         scene['_geometry_revision']=str(id(self))+':'+str(self._last_full_capture)
         configured=self._configure_snapshot(scene)
+        self._show_heavy_lights(configured)
         self._asset_scene=configured
         # Which files the scene names, and how they stand on disk, is looked into when the scene was read: not when
         # only where things stand was asked again, which names no new file. Looking walks the whole scene and asks the
@@ -1984,6 +1990,25 @@ class Panel(Tools, QtWidgets.QWidget):
             self._asset_signature=None
             self._assets_signed(configured,True)
         return configured
+
+    def _show_heavy_lights(self,scene):
+        """The mesh lights past lighting.HEAVY_LIGHT_POLYGONS polygons (heavy_lights), said in the status bar by name while
+        the scene read has them, and among its notices (the user, 2026-12-14). They light all the same."""
+        from .lighting import HEAVY_LIGHT_POLYGONS,heavy_lights,heavy_lights_notice
+        try:
+            found=heavy_lights(scene)
+        except Exception:
+            found=[]
+        if found:
+            notice=heavy_lights_notice(found)
+            warnings=scene.setdefault('warnings',[])
+            if notice not in warnings:warnings.append(notice)
+            names=', '.join(name for name,count in found)
+            self.heavy_lights.setText(('Heavy mesh light: %s' if len(found)==1 else 'Heavy mesh lights: %s')%names)
+            self.heavy_lights.setToolTip('Past %s polygons: %s.\nThey still light, but each whole reading of the scene reads and '
+                                         'sends their shapes, which slows the preview.'%(format(HEAVY_LIGHT_POLYGONS,','),
+                                         '; '.join('%s, %s polygons'%(name,format(count,',')) for name,count in found)))
+        self.heavy_lights.setVisible(bool(found))
 
     def _assets_signed(self,scene,baseline):
         """Which files the scene names and how they stand on disk (assets.signature), found on a thread of its own: on
