@@ -3855,6 +3855,11 @@ class Panel(Tools, QtWidgets.QWidget):
             if moved and self._rhea_rt():moved=False
         refinable=self._engine()=='moonlightipr' and moonlightipr_scene.LAST_REFINABLE
         if not (moved or refinable):return
+        # Once for a scene: sent again a second later, and again, while what was known of the cut was still the coarse
+        # one's, each time starting MoonLightIPR's picture over (the AC Cobra, 2026-12-15: five times after RT came on;
+        # the user, "it should read it once"). An edit since brings a scene of its own (_ipr_refine_scene).
+        if scene is getattr(self,'_detail_sent',None):return
+        self._detail_sent=scene
         self._detail_fine=True;self._detail_recut=moved
         try:self._submit(scene)
         except Exception as exc:self._failed(str(exc))
