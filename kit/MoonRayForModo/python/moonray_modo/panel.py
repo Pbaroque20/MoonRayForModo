@@ -2212,6 +2212,9 @@ class Panel(Tools, QtWidgets.QWidget):
     def _configure_snapshot(self, scene):
         from .scene_setup import configure
         configure(scene, self._settings_values())
+        # How often MoonLightIPR's On demand textures grew (_texture_demand): a reading after it is a new picture.
+        grown=getattr(self,'_texture_grown',0)
+        if grown:scene['_texture_grown']=grown
         self._set_notices(scene['warnings'])
         return scene
 
@@ -2499,11 +2502,35 @@ class Panel(Tools, QtWidgets.QWidget):
         self._rendered_scene=self._scene_key()
 
     def _texture_demand(self):
-        """A texture set to On demand (MoonLightIPR's Texture Manager) is read finer than it was given: the scene read and
-        packed again, the grown textures converted at their new size (only ever larger, so this comes a few times at
-        most)."""
-        self.changes.invalidate()
+        """A texture set to On demand (MoonLightIPR's Texture Manager; normal and bump maps start so) is read finer than it
+        was given: the picture sent again, its textures packed at their new size as it is made ready (the chooser reads
+        what the camera asked, moonlightipr_textures.DEMANDED), the grown ones converted (only ever larger, so this comes
+        a few times at most). Not Modo's scene read again: marked to be read whole, the AC Cobra held Modo 3 s each time
+        the camera came closer (the user, 2026-12-15: "this happens when i rotate the car in a large rotation", "it
+        happens erratically for no reason"), and, read as it was, it hashed as before and was not sent at all.
+        Every reading carries how often textures grew (_texture_grown, _configure_snapshot): an edit or a drag under way
+        is sent with them; with nothing under way, the picture on screen is sent again now, its cut kept."""
+        import time
+        self._texture_grown=getattr(self,'_texture_grown',0)+1
         self.status.setText('MoonLightIPR loads finer textures where the camera is close (Texture Manager: On demand).')
+        from .interaction import dragging
+        if (self.disposed or not self._following or self._engine()!='moonlightipr' or self.preview_lock.isChecked()
+                or self._output_busy() or dragging()):return
+        # The picture last sent, nothing told since, for the same settings and time. (Not _unchanged_scene: MoonLightIPR's
+        # preview counts as blurred for its motion vectors while realtime keeps its reading without the shutter's ends,
+        # and the picture was never sent again: the AC Cobra, 2026-12-15.)
+        scene=getattr(self,'_kept_capture',None)
+        try:same=self._capture_key()==getattr(self,'_kept_key',None)
+        except Exception:same=False
+        if scene is None or not same or not self.changes.registered or self.changes.full or self.changes.items:return
+        # A picture refined (Alt-click with Hold at first samples) goes on refining with its finer textures.
+        renderer=self.renderer
+        if getattr(renderer,'using_moonlightipr',False) and not renderer.moonlightipr_first_held():
+            from .render import REFINE_KEEP
+            renderer.moonlightipr_refine_until=time.monotonic()+REFINE_KEEP
+        self._detail_kept=True
+        try:self._submit(dict(scene,_texture_grown=self._texture_grown))
+        except Exception as exc:self._failed(str(exc))
 
     def _scene_key(self):
         """What tells the scene open in Modo from others: its name, its file and its render item."""

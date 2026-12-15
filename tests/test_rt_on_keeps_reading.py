@@ -126,6 +126,90 @@ class SceneNow(Stand):
         self.assertEqual(self.reads, [(False, None)])
 
 
+class TextureDemand(unittest.TestCase):
+    """On demand textures grown: the picture sent again, not Modo's scene read whole (the AC Cobra's 3 s each time the
+    camera came closer: the user, 2026-12-15, "this happens when i rotate the car in a large rotation")."""
+
+    def setUp(self):
+        self.held = False
+        self.dragging = False
+        package = types.ModuleType('moonray_modo')
+        package.__path__ = []
+        interaction = types.ModuleType('moonray_modo.interaction')
+        interaction.dragging = lambda: self.dragging
+        render = types.ModuleType('moonray_modo.render')
+        render.REFINE_KEEP = 2.0
+        self.kept = {name: sys.modules.get(name) for name in ('moonray_modo', 'moonray_modo.interaction', 'moonray_modo.render')}
+        sys.modules.update({'moonray_modo': package, 'moonray_modo.interaction': interaction, 'moonray_modo.render': render})
+        self.space = methods('_texture_demand', '_configure_snapshot')
+        self.sent = []
+        self.panel = SimpleNamespace(
+            disposed=False, _following=True, _engine=lambda: 'moonlightipr', preview_lock=SimpleNamespace(isChecked=lambda: False),
+            _output_busy=lambda: False, _kept_capture={'meshes': [1]}, _kept_key='key', _capture_key=lambda: 'key',
+            status=SimpleNamespace(setText=lambda text: None),
+            renderer=SimpleNamespace(using_moonlightipr=True, moonlightipr_first_held=lambda: self.held),
+            changes=SimpleNamespace(registered=True, full=False, items=set(),
+                                    invalidate=lambda: self.fail('the scene was marked to be read whole')),
+            _submit=lambda scene: self.sent.append((scene, self.panel._detail_kept)), _failed=lambda text: self.fail(text))
+
+    def tearDown(self):
+        for name, module in self.kept.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+
+    def demand(self):
+        self.space['_texture_demand'](self.panel)
+
+    def test_the_picture_on_screen_sent_again_with_its_cut(self):
+        self.demand()
+        self.assertEqual(self.sent, [({'meshes': [1], '_texture_grown': 1}, True)])
+        self.demand()
+        self.assertEqual(self.sent[-1][0]['_texture_grown'], 2)
+
+    def test_a_refined_picture_goes_on_refining(self):
+        self.demand()
+        self.assertGreater(self.panel.renderer.moonlightipr_refine_until, 0)
+        self.held = True
+        del self.panel.renderer.moonlightipr_refine_until
+        self.demand()
+        self.assertFalse(hasattr(self.panel.renderer, 'moonlightipr_refine_until'))
+
+    def test_an_edit_or_drag_under_way_carries_it(self):
+        self.panel.changes.items = {'camera'}
+        self.demand()
+        self.panel.changes.items = set()
+        self.panel.changes.full = True
+        self.demand()
+        self.panel.changes.full = False
+        self.panel._capture_key = lambda: 'other settings'
+        self.demand()
+        self.panel._capture_key = lambda: 'key'
+        self.dragging = True
+        self.demand()
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.panel._texture_grown, 4)
+
+    def test_sent_whether_or_not_the_preview_counts_as_blurred(self):
+        # MoonLightIPR's preview counts as blurred for its vectors, its reading kept without the shutter's ends.
+        self.panel._unchanged_scene = lambda: None
+        self.demand()
+        self.assertEqual(len(self.sent), 1)
+
+    def test_every_reading_carries_it(self):
+        scene_setup = types.ModuleType('moonray_modo.scene_setup')
+        scene_setup.configure = lambda scene, values: None
+        sys.modules['moonray_modo.scene_setup'] = scene_setup
+        try:
+            panel = SimpleNamespace(_settings_values=lambda: {}, _set_notices=lambda warnings: None)
+            self.assertNotIn('_texture_grown', self.space['_configure_snapshot'](panel, {'warnings': []}))
+            panel._texture_grown = 3
+            self.assertEqual(self.space['_configure_snapshot'](panel, {'warnings': []})['_texture_grown'], 3)
+        finally:
+            sys.modules.pop('moonray_modo.scene_setup', None)
+
+
 class Wired(unittest.TestCase):
     def test_rt_on_reads_through_it(self):
         self.assertIn('scene=self._capture_preview(self._followed_reading())', node(PANEL, 'render_once')[1])

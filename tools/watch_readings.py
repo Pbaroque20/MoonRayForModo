@@ -12,7 +12,7 @@ Each line: the time, what happened, how long it took and the panel's functions t
   detail pass's name panel._refine_detail), MOONLIGHTIPR (a scene handed to MoonLightIPR: its picture's number and
   samples), HOLD and REFINE (Hold at first samples); FULL (a notice of Modo's that marks the scene to be read whole:
   the notice, the item and channel it named) and WHY (before a whole reading: those notices, and the settings or time
-  found changed).
+  found changed); TOLD (what Modo told of, as it is taken up: the scene marked whole, and the items named).
 Run again, the same watcher stops; a newer one replaces an older one still running.
 Run it again to stop watching. Nothing of the scene or the preview is changed."""
 import inspect
@@ -108,7 +108,24 @@ def watch_changes(panel, write):
 
     def consume(self):
         state['consumed'], state['pending'] = state['pending'], []
-        return original.consume(self)
+        result = original.consume(self)
+        # What was told, taken up: the whole scene marked, and the items named (by name and type).
+        try:
+            if result[0] or result[1]:
+                import modo
+                scene = modo.Scene()
+                named = []
+                for identity in sorted(result[1])[:6]:
+                    try:
+                        item = scene.item(identity)
+                        named.append('%s (%s)' % (item.name, item.type))
+                    except Exception:
+                        named.append(str(identity))
+                write('TOLD', 'whole=%s items=%d: %s%s | %s' % (result[0], len(result[1]), ', '.join(named),
+                                                                ' ...' if len(result[1]) > 6 else '', callers()))
+        except Exception:
+            pass
+        return result
     members.update(full=property(get_full, set_full), consume=consume)
     watched = type('Watched' + original.__name__, (original,), members)
     changes.__dict__['_watched_full'] = changes.__dict__.pop('full', False)
