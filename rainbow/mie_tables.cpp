@@ -13,7 +13,7 @@
 // is taken out (delta-M): it is light going on as it was, which a renderer sees as transmission; the share taken out
 // is kept so the renderer scatters that much less.
 //
-// Build: g++ -O2 -fopenmp -std=c++17 mie_tables.cpp -o mie_tables ; run: mie_tables out.bin
+// Build: g++ -O2 -fopenmp -std=c++17 mie_tables.cpp -o mie_tables ; run: mie_tables out.bin [sizes below rain, 13] [waves]
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -103,16 +103,23 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "usage: mie_tables out.bin [radii] [wavelengths]\n");
         return 2;
     }
-    const int radii = argc > 2 ? std::atoi(argv[2]) : 16;
+    // Rain's sizes (16 from 0.025 to 1 mm, log-spaced) and, at the same spacing below them, cloud and fog droplets down
+    // to about 1 micrometre (13 more): their glory about the point opposite the sun and their corona about the sun.
+    const int rain = 16, below = argc > 2 ? std::atoi(argv[2]) : 13;
+    const int radii = rain + below;
     const int waves = argc > 3 ? std::atoi(argv[3]) : 101;
-    const double rMin = 0.025, rMax = 1.0;  // millimetres
+    const double rMax = 1.0, rMin = 0.025 * std::pow(rMax / 0.025, -double(below) / (rain - 1));  // millimetres
     const int sub = 5;                      // radii averaged within each entry's band
-    const double peak = 0.25;               // degrees: the diffraction peak taken out below it (delta-M)
-    // Scattering angles (degrees): coarse where the light changes slowly, fine around the bows (120 to 150).
+    const double peak = 0.25;               // degrees: rain's diffraction peak taken out below it (delta-M)
+    // Scattering angles (degrees): coarse where the light changes slowly, fine around the bows (120 to 150), and finer
+    // still where the small drops' rings are, the corona (0 to 15) and the glory (170 to 180). Every angle of the
+    // rain-only table (0.05 to 2, then 0.25) is still one, so rain reads as it did.
     std::vector<double> deg;
-    for (double t = 0.0; t < 120.0 - 1e-9; t += (t < 2.0 ? 0.05 : 0.25)) deg.push_back(t);
-    for (double t = 120.0; t < 150.0 - 1e-9; t += 0.02) deg.push_back(t);
-    for (double t = 150.0; t <= 180.0 + 1e-9; t += 0.25) deg.push_back(std::min(t, 180.0));
+    for (int i = 0; i < 1500; ++i) deg.push_back(0.01 * i);                   // 0 to 14.99
+    for (int i = 0; i < 420; ++i) deg.push_back(15.0 + 0.25 * i);             // 15 to 119.75
+    for (int i = 0; i < 1500; ++i) deg.push_back(120.0 + 0.02 * i);           // 120 to 149.98
+    for (int i = 0; i < 80; ++i) deg.push_back(150.0 + 0.25 * i);             // 150 to 169.75
+    for (int i = 0; i <= 1000; ++i) deg.push_back(std::min(170.0 + 0.01 * i, 180.0));  // 170 to 180
     std::vector<double> mu(deg.size());
     for (size_t k = 0; k < deg.size(); ++k) mu[k] = std::cos(deg[k] * PI / 180.0);
     const size_t A = deg.size();
@@ -170,7 +177,10 @@ int main(int argc, char** argv) {
             for (size_t k = 0; k < A; ++k)
                 for (int c = 0; c < 3; ++c) rgb[k * 3 + c] += part[size_t(job)][k] * w3[size_t(i) * 3 + c] / (white[c] * weight);
         }
-        // Negatives (colours past Rec.709) clipped; the diffraction peak taken out; each channel made whole again.
+        // Negatives (colours past Rec.709) clipped; the diffraction peak taken out; each channel made whole again. A
+        // cloud droplet's peak is its corona, several degrees wide (the first dark ring near 0.61 wavelength / radius):
+        // below rain's sizes only its core is taken out, the cut shrinking with the radius (0.01 degrees at 1 um).
+        const double cut = rc >= 0.025 ? peak : peak * rc / 0.025;
         for (int c = 0; c < 3; ++c) {
             double all = 0.0, kept = 0.0;
             for (size_t k = 0; k + 1 < A; ++k) {
@@ -178,14 +188,14 @@ int main(int argc, char** argv) {
                 const double v1 = std::max(0.0, rgb[k * 3 + c]), v2 = std::max(0.0, rgb[(k + 1) * 3 + c]);
                 const double piece = 0.5 * (v1 * std::sin(t1) + v2 * std::sin(t2)) * (t2 - t1) * 2.0 * PI;
                 all += piece;
-                if (deg[k] >= peak) kept += piece;
+                if (deg[k] >= cut) kept += piece;
             }
             // Each wavelength's phase integrates to 1 over the sphere and the channel's weights to 1, so what the
             // angles past the peak hold is the share scattered; the rest is the forward peak (and clipped colour).
             (void)all;
             removed[size_t(r) * 3 + c] = float(std::clamp(1.0 - kept, 0.0, 1.0));
             for (size_t k = 0; k < A; ++k) {
-                const double v = deg[k] < peak ? 0.0 : std::max(0.0, rgb[k * 3 + c]) / kept;
+                const double v = deg[k] < cut ? 0.0 : std::max(0.0, rgb[k * 3 + c]) / kept;
                 table[(size_t(r) * 3 + c) * A + k] = float(v);
             }
         }
