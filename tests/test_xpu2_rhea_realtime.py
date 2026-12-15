@@ -144,7 +144,9 @@ class Drags(unittest.TestCase):
         # Not with an Ocean Plane: its rings are made around the camera only by a reading of the scene.
         self.assertIn("and not ocean_plane and getattr(self,'_drag_scene',None) is not None", text)
         self.assertIn("ocean_plane=any(mesh.get('_ocean_plane') for mesh in", text)
-        self.assertIn("if fast is not None:release_move=True;moved.update(items);self._drag_count('released as a move alone')", text)
+        # (Checked by a reading at the next tick only where more than cameras and lights moved: test_release_after_drag.)
+        self.assertIn("release_move=True;self._drag_count('released as a move alone')", text)
+        self.assertIn("if reuse is not True:moved.update(items)", text)
         self.assertIn("elif release_move:", text)
         release = text.split('elif release_move:', 1)[1].split('elif fast is not None and xdrag:', 1)[0]
         self.assertIn('self._submit(scene,', release)
