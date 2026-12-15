@@ -527,6 +527,35 @@ class ChoiceField(QtWidgets.QComboBox):
         self.changed.emit(self.identity,self.key,self.layer,int(self.itemData(index)))
 
 
+# Switches shown as a box to tick rather than an Off/On list (the user, 2026-12-15: "let's have invert for image nodes
+# into a toggle instead of a drop-down to select between On/Off"): (node kind, parameter).
+TOGGLES={('image','invert'),('modo_environment_image','invert')}
+
+
+def toggled(kind,key,spec):
+    """Whether this switch is a box to tick (TOGGLES)."""
+    return spec.get('type')=='Bool' and (kind,key) in TOGGLES
+
+
+class ToggleField(QtWidgets.QCheckBox):
+    """A switch ticked on or off in one click, said as ChoiceField says it (changed: 0 or 1)."""
+    changed=QtCore.Signal(str,str,int,int)
+    def __init__(self,identity,key,layer,spec,value,parent=None,kind=None,connected=False):
+        super().__init__(parent)
+        self.identity,self.key,self.layer=identity,key,layer
+        self.spec,self.kind=spec,kind
+        on=value if isinstance(value,bool) else str(value).strip().lower() in ('1','true','on','yes')
+        self.setChecked(bool(on))
+        self.setAccessibleName(key);self.setFocusPolicy(QtCore.Qt.StrongFocus)
+        tint_value(self,value,spec,kind,key,connected)
+        # Only a click counts, not the value being set from the graph.
+        self.clicked.connect(self.publish)
+    @QtCore.Slot(bool)
+    def publish(self,checked):
+        tint_value(self,bool(checked),self.spec,self.kind,self.key)
+        self.changed.emit(self.identity,self.key,self.layer,int(bool(checked)))
+
+
 class IntegerField(ScrubIntBox):
     """A whole number that is always there to edit, dragged on as a NumericField is."""
     changed=QtCore.Signal(str,str,int,int)

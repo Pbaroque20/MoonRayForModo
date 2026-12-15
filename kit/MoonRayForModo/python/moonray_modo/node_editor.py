@@ -14,7 +14,7 @@ import uuid
 from PySide2 import QtCore,QtGui,QtWidgets
 from . import nodes,materialx,properties,shader_library,node_defaults,node_presets
 from .ramps import parts as ramps_parts
-from .node_widgets import (GraphView,ParameterDelegate,NumericField,RadialField,ChoiceField,IntegerField,VectorField,TextField,NameField,RampField,MatrixField,ramp_groups,QuickAdd,key_of,describe,hint,COLORS,HEADERS,NODE_BODY,NODE_EDGE,ACCENT,
+from .node_widgets import (GraphView,ParameterDelegate,NumericField,RadialField,ChoiceField,ToggleField,toggled,IntegerField,VectorField,TextField,NameField,RampField,MatrixField,ramp_groups,QuickAdd,key_of,describe,hint,COLORS,HEADERS,NODE_BODY,NODE_EDGE,ACCENT,
                            TEXT,TEXT_PORT,TEXT_DIM,GRID,MENU_STYLE,curve,file_parameter,tint_value)
 import lx
 
@@ -1851,7 +1851,8 @@ class Editor(QtWidgets.QDialog):
                 elif spec['type']=='Bool' or spec.get('enum') or spec['type'] in ('Int','Long'):
                     # Switches, named choices and whole numbers stay in place too, ready to click.
                     try:
-                        made=IntegerField if spec['type'] in ('Int','Long') and not spec.get('enum') else ChoiceField
+                        made=(IntegerField if spec['type'] in ('Int','Long') and not spec.get('enum') else
+                              ToggleField if toggled(node['type'],key,spec) else ChoiceField)
                         field=made(identity,key,layer,spec,value,self.table,kind=node['type'],connected=connected)
                     except (TypeError,ValueError):field=None
                     if field is not None:
