@@ -19,7 +19,8 @@ PREFERENCES = ROOT / 'kit/MoonRayForModo/python/moonray_modo/preferences.py'
 def methods(*names):
     text = RENDER.read_text(encoding='utf-8')
     nodes = [n for n in ast.walk(ast.parse(text)) if isinstance(n, ast.FunctionDef) and n.name in names]
-    namespace = {'DRAG_SAMPLES': 1}
+    import time
+    namespace = {'DRAG_SAMPLES': 1, 'REFINE_KEEP': 2.0, 'time': time}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(RENDER), 'exec'), namespace)
     return SimpleNamespace(**{name: namespace[name] for name in names})
 
@@ -78,6 +79,25 @@ class HeldAtFirstSamples(unittest.TestCase):
         # Its next frames, refining, are not held again (a Cobra in a test Modo was, at 6 samples).
         r._moonlightipr_hold_first(7)
         self.assertEqual(r.moonlightipr.calls, ['hold', 'resume'])
+
+    def test_a_picture_begun_just_after_an_alt_click_refines(self):
+        # "sometimes alt + click gets stuck, it tries to start but reverts back to hold at first sample" (2026-12-15): the
+        # detail pass, or the click taken for a move, began another picture, which was held again.
+        from unittest import mock
+        clock = [100.0]
+        with mock.patch('time.monotonic', lambda: clock[0]):
+            r, _ = renderer()
+            r._moonlightipr_hold_first(7)
+            self.assertTrue(r.moonlightipr_refine())
+            r.moonlightipr_serial = 8                     # the detail pass's picture, 1 s later
+            clock[0] += 1.0
+            r._moonlightipr_hold_first(8)
+            self.assertEqual(r.moonlightipr.calls, ['hold', 'resume'])
+            self.assertFalse(r.moonlightipr_first_held())
+            r.moonlightipr_serial = 9                     # an edit well after: held again
+            clock[0] += 5.0
+            r._moonlightipr_hold_first(9)
+            self.assertEqual(r.moonlightipr.calls, ['hold', 'resume', 'hold'])
 
     def test_a_newer_picture_is_not_refined_by_an_older_hold(self):
         r, _ = renderer()

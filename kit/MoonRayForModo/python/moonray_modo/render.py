@@ -21,6 +21,9 @@ MOONLIGHTIPR_SAMPLES = 256
 # then nothing more until the next step, so that each step is shown at once and Modo is left its drag; once the mouse is
 # let go, the scene is sampled to the end as any other.
 DRAG_SAMPLES = 1
+# How long after an Alt-click a new MoonLightIPR picture refines rather than holding at its first samples (Hold at first
+# samples): the detail pass comes a second after an edit, and a click in the 3D view may be taken for a move.
+REFINE_KEEP = 2.0
 
 
 COOKIE='A light with a cookie filter'
@@ -657,6 +660,12 @@ class Renderer(QtCore.QObject):
                 or getattr(self,'moonlightipr_first_seen',None)==serial or getattr(self,'moonlightipr_once',None) is not None
                 or getattr(self,'moonlightipr_gathering',None)==DRAG_SAMPLES or not self.active or self.active.get('output')):
             return
+        # Nor a picture begun just after an Alt-click (REFINE_KEEP): the click's own picture, made again by the detail
+        # pass a second after an edit or by the click in the 3D view taken for a move, refines as the click asked; held,
+        # the refine "tries to start but reverts back to hold at first sample" (the user, 2026-12-15).
+        if time.monotonic()<getattr(self,'moonlightipr_refine_until',0.0):
+            self.moonlightipr_first_seen=serial
+            return
         if self.moonlightipr.hold():
             self.moonlightipr_first=self.moonlightipr_first_seen=serial
             self.status.emit('Held at its first samples · Alt-click the picture to refine it')
@@ -668,6 +677,7 @@ class Renderer(QtCore.QObject):
                 or getattr(self,'moonlightipr_first',None)!=self.moonlightipr_serial):
             return False
         self.moonlightipr_first=None
+        self.moonlightipr_refine_until=time.monotonic()+REFINE_KEEP
         if self.moonlightipr.resume():
             self.status.emit('Refining · '+self.backend_status)
             return True
