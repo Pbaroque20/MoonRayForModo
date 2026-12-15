@@ -3808,7 +3808,11 @@ int session(const Args& args, const fs::path& directory) {
                 // held here until the next command, the next step or the release (the renderer made then), or for
                 // rheaDragWait: past it, the frame goes on to XPU2's.
                 rheaFilling = false;
-                if (rheaEarlyDone && rheaView.objectDrawn) rheaKnown = 1.0 - rheaView.objectWarp.unknown;
+                // What the store knew of the view: its own colours, not the first look's (the store empty). Counted as known,
+                // a cold start said "100% of the view known · learning" while nothing had been learned (a tester's P-51,
+                // 2026-12-15), as if Rhea were done and XPU2's picture had failed to come.
+                if (rheaEarlyDone && rheaView.objectDrawn)
+                    rheaKnown = std::max(0.0, 1.0 - rheaView.objectWarp.unknown - rheaView.objectWarp.firstLooks);
                 // A view the store hardly knows: XPU2's frame at once, the store learning from it (rheaFillUnknown).
                 if (rheaEarlyDone && rheaDragStep && rheaView.objectDrawn && rheaView.objectWarp.unknown > rheaFillUnknown) rheaFilling = true;
                 if (rheaEarlyDone) rheaStatus(rheaKnown, rheaFilling);
@@ -4647,7 +4651,7 @@ int session(const Args& args, const fs::path& directory) {
                         const double took = std::chrono::duration<double>(Clock::now() - warpBegan).count();
                         if (rheaView.objectDrawn) {
                             const rhea::ObjectWarp& ow = rheaView.objectWarp;
-                            rheaKnown = 1.0 - ow.unknown;
+                            rheaKnown = std::max(0.0, 1.0 - ow.unknown - ow.firstLooks);  // the store's own, not the first look
                             rheaStatus(rheaKnown, false);
                             std::printf("MoonRay XPU2: Rhea: %s from the surfaces' colours in %.3f s (first picture %.3f s, %u pictures%s; %zu rays, "
                                         "%zu of them at edges, every %u pixels%s, %zu on the graphics card in %.1f ms; %.0f%% of rays unknown to the store, "
@@ -5306,6 +5310,23 @@ int session(const Args& args, const fs::path& directory) {
                             }
                         }
                         coverage = rheaView.completeWarp(x, fade.alpha, shown);
+                        // The frame's end is XPU2's own picture (DESIGN.md 29), whatever its fade came to. Where the fade left
+                        // most of the view on phase one, XPU2's picture is shown as it is, and the session says so with what it
+                        // found, for the Render Log: a tester's P-51 under Radiance projection (2026-12-15) kept its first look
+                        // while XPU2's frame finished and the store learned from it (the next move showed it lit), "Rhea seems
+                        // to hang where the radiance cache doesn't solve or switch to phase two". Not where a move is coming.
+                        if (coverage < 0.5 && !(watch.stop && watch.stop())) {
+                            size_t sampled = 0;
+                            for (const auto c : x.counts) sampled += c > 0;
+                            std::printf("MoonRay XPU2: Rhea: the frame's end shown as XPU2's own picture: its fade had left %.1f%% of the "
+                                        "view XPU2's (%zu of %zu pixels sampled, %zu counts, %zu colours; %u of %u regions' passes retired)\n",
+                                        coverage * 100.0, sampled, pixels, x.counts.size(), x.rgba.size() / 4, renderer->retiredPasses(),
+                                        fade.regions);
+                            std::fflush(stdout);
+                            async::RenderResult own = x;
+                            showEnd(own);
+                            shown = x, coverage = 1.0;
+                        }
                         std::string when;
                         for (unsigned b = 0; b < fade.regions; ++b) {
                             char s[24];
