@@ -18,7 +18,17 @@ The plugin includes CPU, XPU and XPU2 rendering, a dockable live preview with a 
 https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 <p align="right"><i>Also by Pixelwerk: the Mustangs in flight, an animation rendered in MoonLightIPR</i></p><br>
 
-**Current version: 0.6.3.3 — pre-production hotfix.**
+**Current version: 0.6.3.4 — pre-production hotfix.**
+
+- **Camera drags keep up on heavy scenes:** XPU2 RT follows a drag of a million-polygon scene with five to ten pictures a second, and letting go no longer holds Modo, so you can go straight from orbiting to panning
+- **MoonLightIPR refines after a drag every time**, and **Hold at first samples** (Preview Preferences) keeps each change at its first samples until you Alt-click the picture or Modo's 3D view
+- **MoonLightIPR reads the scene once:** no more 3-second pauses when the camera comes close to a texture, RT is switched on again or the Texture Manager is opened
+- **Mesh Lights of any size, in every engine**, their shapes read many times faster; a MoonRay MeshLight with no Geometry shines from its Prototype
+- **The rainbow in the right place** in XPU2 and MoonRay with the camera turned, and **Fit to Camera** for the rain curtain
+- **Report a Problem** (MoonRay menu): a failed render reported on GitHub, with its logs, from your browser
+- **Fixes:** hidden meshes come back in the preview when shown again; XPU2 takes a Volume Quality of 0 and keeps its shaders in a cache of its own; DwaBaseMaterial starts at Roughness 0.5 again; Invert on Image nodes is a checkbox
+
+**0.6.3.3 brought:**
 
 - **Sharp Render Boolean cuts:** the cut face follows the part exactly, thin walls and corners included; where cut parts overlap the smaller fills the overlap, or the larger with **Reverse Mesh Priority**
 - **Render Booleans and rounded edges update fast:** moving a Render Boolean or a part it cuts takes a fraction of a second on complex CAD parts; XPU2 takes it as a change to the scene, and MoonLightIPR follows the drag live
@@ -44,7 +54,7 @@ https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 - **XPU2 renders scenes with more than 256 textures**, where it left them to MoonRay XPU
 - **Texture-driven replicators** stay in XPU2 when a copy's placement comes out undefined: that copy is left out
 
-**Coming next:** in 0.6.3.4, the rainbow in the right place in XPU2 and MoonRay with the camera turned, Fit to Camera for the rain curtain, Mesh Lights of any size, hidden meshes back in the preview when shown again, camera drags that keep up in XPU2 RT on heavy scenes, Report a Problem (a failed render reported on GitHub), and fixes for XPU2 falling back to MoonRay XPU; in 0.6.4, Atmospherics: fog and clouds with glories and coronas, and ice clouds with halos about the sun ([what's next](docs/WHATS_NEXT.md)).
+**Coming next, in 0.6.4:** Atmospherics: fog and clouds with glories and coronas, and ice clouds with halos about the sun ([what's next](docs/WHATS_NEXT.md)).
 
 **0.6.3 brought:**
 
@@ -119,7 +129,7 @@ More in [What's new in 0.6](docs/WHATS_NEW_06.md#new-in-063).
 
   Install the new runtime with it.
 
-· [Download 0.6.3.3: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6.3.3)
+· [Download 0.6.3.4: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6.3.4)
 
 · [Installation instructions](docs/INSTALLATION.md) 
 
@@ -174,6 +184,26 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 | **The graph editor**, with a MoonRay material | **Modo's Fur material** rendered by MoonRay |
 | ![The compositor](docs/images/compositor-editor.png) | ![Modern Hall, imported from MoonRay's scene files](docs/images/rdl-modern_hall.jpg) |
 | **The compositor**: the beauty graded, vignetted and sharpened | **An imported MoonRay scene**: its own render (left), after the trip through Modo (right). Modern Hall by NewSee2l035, CC BY |
+
+## New in 0.6.3.4
+
+- **The rainbow in the right place in every engine:** with the camera turned away from the scene's axes, XPU2 and MoonRay's final renders drew a Rain Volume's curtain, and its rainbow, off to one side (as far as the camera was turned), and a feathered curtain faded in the wrong place. All three engines now draw it where MoonLightIPR does.
+- **Fit to Camera**, under dwRainVolume's curtain size: one click sizes the curtain to fill the render camera's frame and centres it in the view, keeping its distance, depth and facing. The bows stay where they are in the sky; the curtain now shows them across the whole frame, with Feather fading out at its edges.
+- **Mesh Lights of any size:** a Modo Mesh Light whose Prototype had more than 200,000 polygons gave no light at all. It now lights however many polygons it has, and its shape goes to MoonRay and XPU2 as compactly as any mesh. Past 500,000 polygons, the preview's status bar names the mesh light, since a shape that heavy slows the preview down.
+- **MoonRay Mesh Lights shine from their Prototype:** a Modo Mesh Light made a MoonRay MeshLight with no mesh named as its Geometry gave no light at all, in any engine. It now shines from its Modo Prototype, by its MoonRay Intensity and Color.
+- **Shown again, rendered again:** meshes hidden with their group (H) and then shown again stayed out of the preview, in every engine, until a mesh's Render setting was switched. They now come back as soon as they are shown.
+- **Camera drags keep up in XPU2 RT on heavy scenes:** dragging the render camera in a scene of a million polygons no longer stalls Modo as the drag begins, and the preview now follows the drag with five to ten pictures a second, where it had shown nothing until the mouse was let go. Moving the camera item itself (with the Move tool, or a rig that carries it) is now as quick as navigating a viewport that looks through it. Letting go no longer holds Modo for seconds before the next drag can begin (8 seconds on a scene with a heavy Mesh Light), so you can go straight from orbiting to panning.
+- **MoonLightIPR refines after a drag again:** with Follow drags on, letting go sometimes left the picture at its first samples (or refined it only after starting over); it now refines to the end every time.
+- **Hold at first samples** (Preview Preferences, MoonLightIPR, off by default): realtime shows each change at its first samples and holds the picture there; Alt-click the picture, in the preview or in Modo's 3D view, to refine it.
+- **MoonLightIPR reads the scene once:** it no longer reads the whole scene from Modo again when the camera comes close to a texture set to On demand (normal and bump maps start so), when RT is switched on again, or when the Texture Manager is opened; on a detailed car each held Modo about 3 seconds, and seemed to come at random during large orbits. Nor does it start its picture over several times as a change settles.
+- **MoonLightIPR shows Mesh Lights of any size:** a Mesh Light past 50,000 triangles gave no light in MoonLightIPR; it now lights however many it has, as in the other engines. A heavy Mesh Light's shape is also read and measured many times faster, in every engine.
+- **Report a Problem**, in the MoonRay menu, the preview's menu and its Render Log window, and as a Report... button beside Notices when a render fails: it gathers why the render failed, your setup and the end of the Render Log and the Terminal into a report you can read and change, then opens a new issue on the project's GitHub page in your browser, filled in, for you to send from your own account. Your user name, computer name and home folder are taken out of it.
+- **Invert is a checkbox** on the Image and Environment Image nodes in the node editor, in place of an Off/On list.
+- **DwaBaseMaterial starts at Roughness 0.5** again, MoonRay's own default; Refractive and the other materials still start smooth, at 0.
+- **XPU2 takes a Volume Quality of 0** as MoonRay does (its coarsest steps), where the scene was handed to MoonRay XPU ("Invalid volume quality").
+- **XPU2's shaders kept apart:** XPU2 keeps its compiled shaders in a cache of its own, so other programs that use the graphics card no longer push them out ("OptiX's shader cache no longer holds XPU2's GPU programs", and an hour's compile again). Compile XPU2 Shaders once after updating.
+
+Install the new kit and runtime together, then choose **Compile XPU2 Shaders** once (MoonRay > XPU2): XPU2's programs changed for the rainbow, and its shaders now live in a cache of their own.
 
 ## New in 0.6.3.3
 
@@ -1041,7 +1071,7 @@ In each pair, MoonRay's render of the scene from its own files is on the left; o
 - Render outputs: configurable AOVs, Cryptomatte surface categories, buffer switching, deep EXR, texture baking, a compositor over the finished buffers, and denoising (OptiX or Open Image Denoise) that survives a stopped render.
 - Workflow tools: ACES/sRGB/OCIO view transforms and LUTs, animation output and recovery controls, an asset library with MoonRay's example scenes, and RDL scene import.
 
-## Known issues in 0.6.3.3
+## Known issues in 0.6.3.4
 
 The ones you are most likely to meet:
 
@@ -1095,7 +1125,7 @@ Comparison audit between MoonRay 2026.29.1's source and the current plugin.
 | Meshes, subdivision, curves, points, instancing | ![yes](docs/images/feature-yes.svg) | From Modo's geometry. Creases from Modo's Subdivision weights |
 | Box and sphere shapes | ![yes](docs/images/feature-yes.svg) | |
 | VDB volumes, base and cutout volumes | ![yes](docs/images/feature-yes.svg) | A VDB renders on XPU2's graphics card, glowing ones too, about five times faster; fire from a temperature or flames grid glows, in its blackbody colours where asked; numbered VDB files play as a sequence (static unticked); a dwVdbVolume asks for its VDB file |
-| Rain volume with rainbows | ![yes](docs/images/feature-yes.svg) | New in 0.6.3: dwRainVolume, rain whose drops make the primary and secondary rainbows from their own optics; Infinite Depth, Hide Drops, Feather and Rainbow Bands. |
+| Rain volume with rainbows | ![yes](docs/images/feature-yes.svg) | New in 0.6.3: dwRainVolume, rain whose drops make the primary and secondary rainbows from their own optics; Infinite Depth, Hide Drops, Feather and Rainbow Bands. New in 0.6.3.4: the bows where MoonLightIPR draws them in XPU2 and MoonRay too, with the camera turned, and Fit to Camera sizes the curtain to the camera's frame. |
 | Motion blur | ![yes](docs/images/feature-yes.svg) | Final renders and previews, with moving lights blurred too. New in 0.5.5: every engine, realtime included, blurs whenever the Motion Blur of the camera rendered through (the Camera Sequence's for the frame, a MoonRay camera chosen, else the render camera) or of the render settings is on, and the Preview Preferences' switches are gone; MoonLightIPR shows fast-turning parts where they stand at the frame, blurred along their turn. XPU2 traces moving objects on the GPU, subdivision surfaces that move or change shape among them. MoonLightIPR playblasts show it when it is active. |
 | Depth of field | ![yes](docs/images/feature-yes.svg) | A polygon or disc bokeh, by sides and angle, or an image. MoonRay's two bokeh weight settings, which it does not use, are marked as having no effect. With the Modo camera's lens, a bokeh image turns bokeh on. New in 0.5.5.1: MoonLightIPR's alpha and its other AOVs are blurred by depth of field as its picture is. |
 | DWA materials (base, metal, fabric, skin, layer, mix and the rest) | ![yes](docs/images/feature-yes.svg) | Two Sided and Color Correct take the other DWA materials as their inputs, and a layer or two-sided material missing an input no longer crashes MoonRay. New in 0.5.6.2: their glitter (metallic flakes) in MoonLightIPR, each flake where MoonRay puts it, and dense glitter no longer crashing MoonRay's Vector and XPU modes. New in 0.5.7: Shader Tree to MoonShine makes plain Modo materials DWA materials too, so the graph editor opens on them; MoonShine to Shader Tree turns them back into Modo materials and texture layers. |
@@ -1143,7 +1173,7 @@ Comparison audit between Modo 16.1v9 and the current plugin: what of a Modo scen
 | **Lights** | | |
 | Directional light, with the physical sun | ![yes](docs/images/feature-yes.svg) |  |
 | Point, spot and area lights | ![yes](docs/images/feature-yes.svg) | Their intensity measured against Modo per kind; new in 0.5.7: a light's own Shader Tree image colours its light, as in Modo |
-| Mesh lights | ![yes](docs/images/feature-yes.svg) | A Mesh Light shines from its shown Prototype mesh, of any polygons, in MoonRay, XPU2 and MoonLightIPR; a hidden Prototype gives no light, as in Modo, and a light hidden from the camera still shows in reflections |
+| Mesh lights | ![yes](docs/images/feature-yes.svg) | A Mesh Light shines from its shown Prototype mesh, of any polygons (new in 0.6.3.4: past 200,000, and in MoonLightIPR past 50,000 triangles, it gave no light; the status bar names one past 500,000), in MoonRay, XPU2 and MoonLightIPR; a hidden Prototype gives no light, as in Modo, and a light hidden from the camera still shows in reflections |
 | Cylinder, dome and photometric (IES) lights | ![partly](docs/images/feature-partly.svg) | Cylinder and dome lights skipped, with a notice; MoonRay's own cylinder and environment lights stand in. New in 0.5.7: photometric (IES) lights shine with their profiles, in every engine. New in 0.6.1: Convert to MoonRay Light turns a cylinder or dome light into MoonRay's cylinder or environment light in place |
 | Light linking (Modo's groups, include or exclude) | ![partly](docs/images/feature-partly.svg) | Experimental, with a notice; check it against Modo |
 | Light volumetrics, and fog | ![partly](docs/images/feature-partly.svg) | Point, spot and directional light volumetrics, and the environment's fog (new in 0.5); Layered fog has no falloff and a Base Shader's fog is left out, each with a notice; not yet compared with Modo's renders |
