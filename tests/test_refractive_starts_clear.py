@@ -21,14 +21,19 @@ class RefractiveStartsClear(unittest.TestCase):
     def test_a_saved_one_keeps_moonrays_default(self):
         self.assertNotIn('roughness', node_defaults.started('DwaRefractiveMaterial', {}))
 
-    def test_every_material_with_a_roughness_starts_smooth(self):
-        # "for all materials carrying that property" (the user, 2026-12-07).
+    def test_every_material_with_a_roughness_starts_smooth_but_base(self):
+        # "for all materials carrying that property" (the user, 2026-12-07), but DwaBaseMaterial: "set the dwBaseMaterial
+        # roughness back to 0.5 but for a refractive material set its roughness to 0" (2026-12-14).
         from moonray_modo import nodes
         kinds = [k for k in nodes.kinds() if nodes.category(k) == 'material' and 'roughness' in nodes.specs(k)]
-        self.assertTrue(kinds)
+        self.assertIn('DwaBaseMaterial', kinds)
         for kind in kinds:
-            self.assertEqual(node_defaults.parameters(kind)['roughness'], 0.0, kind)
+            self.assertEqual(node_defaults.parameters(kind)['roughness'], 0.5 if kind == 'DwaBaseMaterial' else 0.0, kind)
             self.assertNotIn('roughness', node_defaults.started(kind, {}), kind)
+
+    def test_base_starts_at_moonrays_default(self):
+        self.assertEqual(node_defaults.parameters('DwaBaseMaterial')['roughness'], 0.5)
+        self.assertNotIn('DwaBaseMaterial', node_defaults.NEW_STARTS)
 
     def test_the_shader_tree_path_uses_it(self):
         text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/materials.py').read_text(encoding='utf-8')

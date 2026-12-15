@@ -64,10 +64,12 @@ def value(spec):
 # the light; it starts the other way round, brightest facing the light, as Modo's toon is (issue 127).
 STARTS={'DwaToonMaterial':{'diffuse_model':1,'specular_model':2,
                            'colors':[[1.0,1.0,1.0],[0.75,0.75,0.75],[0.25,0.25,0.25],[0.0,0.0,0.0]]}}
-# Values a material is given as it is added (parameters), not filled in where a saved one left them (started): every
-# material with a Roughness starts smooth, at 0, where MoonRay's own default is 0.5 (the user, 2026-12-07: a Refractive
-# material first, then "for all materials carrying that property"). One saved before keeps the 0.5 it renders with.
-NEW_STARTS={kind:{'roughness':0.0} for kind in ('DwaBaseMaterial','DwaMetalMaterial','DwaRefractiveMaterial','DwaSkinMaterial',
+# Values a material is given as it is added (parameters), not filled in where a saved one left them (started): a material
+# with a Roughness starts smooth, at 0, where MoonRay's own default is 0.5 (the user, 2026-12-07: a Refractive material
+# first, then "for all materials carrying that property"), but DwaBaseMaterial, which starts at MoonRay's 0.5 again (the
+# user, 2026-12-14: "set the dwBaseMaterial roughness back to 0.5 but for a refractive material set its roughness to 0").
+# One saved before keeps the 0.5 it renders with.
+NEW_STARTS={kind:{'roughness':0.0} for kind in ('DwaMetalMaterial','DwaRefractiveMaterial','DwaSkinMaterial',
                                                  'DwaSolidDielectricMaterial','DwaToonMaterial','UsdPreviewSurface')}
 # Glitter starts in MoonRay's own reference space: each mesh is sent with its rest positions for it (reference_points),
 # so that the flakes stay put on a deforming surface.
