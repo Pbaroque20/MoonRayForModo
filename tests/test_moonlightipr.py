@@ -99,7 +99,7 @@ class EntityTests(unittest.TestCase):
 
     def test_values_are_checked_against_the_schema(self):
         from moonray_modo import entities
-        self.assertEqual(len(entities.classes()),54)  # 30, the 18 display filters, the kit's Ocean Plane, Backplate, tilt-shift camera, rain volume, fog volume and ice cloud
+        self.assertEqual(len(entities.classes()),52)  # 30, the 18 display filters, the kit's Ocean Plane, Backplate, tilt-shift camera and rain volume
         self.assertEqual(entities.validate('SpotLight',{'outer_cone_angle':40})['outer_cone_angle'],40.0)
         for name,parameters in (('SpotLight',{'outer_cone_angle':'wide'}),('SpotLight',{'no_such':1}),('NoSuchLight',{}),
                                 ('EnvLight',{'color':[1,1]}),('EnvLight',{'visible_in_camera':7})):
