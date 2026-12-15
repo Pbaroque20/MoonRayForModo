@@ -138,6 +138,9 @@ KEYS = {
     # MoonLightIPR follows a drag step by step, each step at its first sample, the picture still from the mouse pressed to
     # the release (opt-in); off, a drag is rendered once the mouse is let go.
     'moonlightipr/follow_drags': (False, bool),
+    # Realtime (RT on) held at its first samples after each change, Alt-click on the picture to refine it (the user,
+    # 2026-12-15); off, it refines by itself.
+    'moonlightipr/hold_first': (False, bool),
     # XPU2 RT's engine: XPU2 Rhea (a camera move shown at once from XPU2's light kept on the surfaces, XPU2's own picture
     # fading in over it; the default, asked 2026-11-20), or XPU2's realtime frames as before.
     'xpu2/rt_engine': ('rhea', str),
@@ -425,6 +428,9 @@ class Dialog(QtWidgets.QDialog):
                           'Realtime (RT on) follows a drag of the camera or of items as it happens: the picture stops sampling '
                           'when the mouse is pressed, shows each step of the drag at one sample a pixel, and samples to the end '
                           'once the mouse is let go. Off, the picture is rendered once the mouse is let go'))
+        form.addRow(check('moonlightipr/hold_first', 'Hold at first samples',
+                          'Realtime (RT on) shows each change at its first samples and holds the picture there. Alt-click '
+                          'the picture to refine it to its RT pixel samples. Off, the picture refines by itself'))
         heading = QtWidgets.QLabel('MoonRay LS quality')
         heading.setStyleSheet('font-weight: bold; margin-top: 8px')
         form.addRow(heading)

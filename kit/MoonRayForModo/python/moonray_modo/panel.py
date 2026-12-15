@@ -70,6 +70,9 @@ PLAYBACK_REST=0.35
 DRAFT_MOST=4500000
 # How long Modo's thread is left alone after an update of a followed scene, in lengths of that update.
 LIVE_REST=2.0
+# What marks a scene sent as a step of a drag (MoonLightIPR's _drag, XPU2 RT's _xpu2_drag and _camera_delta): left out of
+# the scene kept as the one sent (_kept_capture), from which later scenes are made.
+DRAG_MARKS=('_drag','_xpu2_drag','_camera_delta')
 # (Kept at twice an update for XPU2 RT's camera steps too, and the ticks at 60 ms through a drag: on the Christmas Tree,
 # 2026-12-14, a rest of one update sent steps 0.1 s apart, not 0.13, but Modo's thread, which draws the pictures, showed
 # half as many; ticks every 16 ms showed no more pictures than every 60.)
@@ -634,6 +637,12 @@ class Panel(Tools, QtWidgets.QWidget):
         if watched is self.preview and event.type()==QtCore.QEvent.Resize and hasattr(self,'memory_meter'):self._meter_place()
         # Fit to window: the preview made again at its new size once the window keeps it a moment (_fit_resized).
         if watched is self.preview and event.type()==QtCore.QEvent.Resize and hasattr(self,'fit_timer'):self.fit_timer.start()
+        # Alt-click on the picture: MoonLightIPR's realtime picture held at its first samples (Hold at first samples) refined.
+        if (watched is self.preview and event.type()==QtCore.QEvent.MouseButtonPress and event.button()==QtCore.Qt.LeftButton
+                and event.modifiers()&QtCore.Qt.AltModifier and getattr(self,'renderer',None) is not None
+                and self.renderer.moonlightipr_first_held()):
+            self.renderer.moonlightipr_refine()
+            return True
         # While Focus is armed, the next click in the image picks instead of panning.
         if watched is self.preview and self.focus_pick.isChecked() and event.type()==QtCore.QEvent.MouseButtonPress and event.button()==QtCore.Qt.LeftButton:
             point=event.pos()
@@ -2306,6 +2315,8 @@ class Panel(Tools, QtWidgets.QWidget):
             scene=dict(scene,execution_mode='xpu' if realtime_mode=='xpu' else 'vectorized')
         # And gathers as many samples a pixel as the preferences say; a playblast has its own number.
         self.renderer.moonlightipr_preview_samples=self.preferences.get('moonlightipr/samples')
+        # Realtime held at its first samples, for Alt-click to refine (Preview Preferences > Hold at first samples).
+        self.renderer.moonlightipr_hold_wanted=bool(self._following and not output and self.preferences.get('moonlightipr/hold_first'))
         # A scene read with the shutter's ends for the motion vectors alone (blur off) is held at the frame's moment.
         self.renderer.moonlightipr_blur=self._moonlightipr_blur()
         # Render with MoonLightIPR (realtime off): Render samples a pixel, as fast as the card can, and it stops.
@@ -2321,7 +2332,11 @@ class Panel(Tools, QtWidgets.QWidget):
             # followed): the one that may be used again while nothing changes. Kept only from here, so that it is
             # never an older one than the picture on screen was made from.
             # (Without a drag step's mark: the scenes made from it later are not steps.)
-            try:self._kept_capture={key:value for key,value in scene.items() if key not in ('_xpu2_drag','_camera_delta')} if '_xpu2_drag' in scene else scene;self._kept_key=self._capture_key()
+            # MoonLightIPR's mark (_drag: its first samples alone, render.DRAG_SAMPLES) as well as XPU2's: kept on, the release
+            # made from this scene (move_only, _drag_scene) went out marked too, and MoonLightIPR stopped at one sample a pixel
+            # after a drag, until something else had the scene read again (the user, 2026-12-15: "it freezes at its lowest
+            # pixel sample"; "this is a bug since it's incoherent").
+            try:self._kept_capture={key:value for key,value in scene.items() if key not in DRAG_MARKS} if any(mark in scene for mark in DRAG_MARKS) else scene;self._kept_key=self._capture_key()
             except Exception:self._kept_capture=None
         # A render to files is shown as it comes, over a picture that was being held as well.
         if output:self._held=False

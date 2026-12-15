@@ -65,8 +65,11 @@ def begin():
         faulthandler.enable(file=held['crash'], all_threads=True)
         panel = panel_widget()
         store = panel.preferences.store
-        for key in ('xpu2/rt_engine', 'xpu2/follow_drags', 'xpu2/renderer', 'moonlightipr/follow_drags'):
+        for key in ('xpu2/rt_engine', 'xpu2/follow_drags', 'xpu2/renderer', 'moonlightipr/follow_drags', 'moonlightipr/hold_first'):
             held['kept'][key] = store.value(key)
+        # MOONRAY_PROBE_HOLD_FIRST=1: MoonLightIPR's Hold at first samples on, and each release's picture refined
+        # (renderer.moonlightipr_refine, as Alt-click on the picture does) MOONRAY_PROBE_REFINE_AFTER seconds after it.
+        panel.preferences.set('moonlightipr/hold_first', os.environ.get('MOONRAY_PROBE_HOLD_FIRST') == '1')
         panel.preferences.set('xpu2/renderer', 'xpu2')
         # MOONRAY_PROBE_RT_ENGINE=moonlightipr: MoonLightIPR's realtime with its Follow drags on, in place of XPU2 RT.
         moonlightipr = result['engine'] == 'moonlightipr'
@@ -253,6 +256,12 @@ def release():
     except Exception:
         result.setdefault('errors', []).append(traceback.format_exc())
     save()
+    if os.environ.get('MOONRAY_PROBE_HOLD_FIRST') == '1':
+        def refine():
+            renderer = panel_widget().renderer
+            result.setdefault('refines', []).append([now(), renderer.moonlightipr_first_held(), renderer.moonlightipr_refine()])
+            save()
+        QtCore.QTimer.singleShot(int(1000 * float(os.environ.get('MOONRAY_PROBE_REFINE_AFTER', '4'))), refine)
     # MOONRAY_PROBE_DRAGS: drags one after another (the second's release finds what the first's read), each RELEASE
     # seconds after the last was let go.
     if len(result['drags']) < int(os.environ.get('MOONRAY_PROBE_DRAGS', '1')):

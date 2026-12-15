@@ -350,8 +350,11 @@ class Renderer(QtCore.QObject):
         return self.moonlightipr.hold()
 
     def moonlightipr_resume(self):
-        """The mouse let go having moved nothing: the preview held is sampled on from where it stopped."""
+        """The mouse let go having moved nothing: the preview held is sampled on from where it stopped. Not one held at
+        its first samples (Hold at first samples): Alt-click takes that up (moonlightipr_refine), not any click."""
         if self.closed or self.canceled or not self.active or not getattr(self,'using_moonlightipr',False):
+            return False
+        if self.moonlightipr_first_held():
             return False
         return self.moonlightipr.resume()
 
@@ -642,6 +645,37 @@ class Renderer(QtCore.QObject):
         self._picture_seen(('moonlightipr',packet[0]),packet[2],packet[3])
         self.moonlightipr_frame=packet
         self._moonlightipr_flush()
+        self._moonlightipr_hold_first(packet[0])
+
+    def _moonlightipr_hold_first(self,serial):
+        """Preview Preferences > Hold at first samples (moonlightipr/hold_first; the user, 2026-12-15: "when let go the
+        renderer doesn't continue accumulating pixel samples, it freezes at its lowest pixel sample, but when the user
+        alt-click, the renderer will start accumulating"): a realtime picture (not Render's, not a drag's step) held at
+        its first frame, until moonlightipr_refine."""
+        # Once a picture: refined by Alt-click, its next frames are not held again (moonlightipr_first_seen).
+        if (not getattr(self,'moonlightipr_hold_wanted',False) or serial!=self.moonlightipr_serial
+                or getattr(self,'moonlightipr_first_seen',None)==serial or getattr(self,'moonlightipr_once',None) is not None
+                or getattr(self,'moonlightipr_gathering',None)==DRAG_SAMPLES or not self.active or self.active.get('output')):
+            return
+        if self.moonlightipr.hold():
+            self.moonlightipr_first=self.moonlightipr_first_seen=serial
+            self.status.emit('Held at its first samples · Alt-click the picture to refine it')
+
+    def moonlightipr_refine(self):
+        """Alt-click on the picture: a realtime picture held at its first samples (Hold at first samples) sampled on to
+        the end. Returns whether one was."""
+        if (self.closed or self.canceled or not getattr(self,'using_moonlightipr',False)
+                or getattr(self,'moonlightipr_first',None)!=self.moonlightipr_serial):
+            return False
+        self.moonlightipr_first=None
+        if self.moonlightipr.resume():
+            self.status.emit('Refining · '+self.backend_status)
+            return True
+        return False
+
+    def moonlightipr_first_held(self):
+        """Whether the picture now is held at its first samples (Hold at first samples), for Alt-click alone to take up."""
+        return getattr(self,'moonlightipr_first',None)==getattr(self,'moonlightipr_serial',None) and getattr(self,'using_moonlightipr',False)
 
     def _moonlightipr_flush(self,*args):
         """Show the newest frame once the display is free, so the final one is never dropped."""

@@ -30,6 +30,27 @@ class PolledCameraNotKeptForTheRelease(unittest.TestCase):
         self.assertNotIn('if fast is not None:moved.update(items);self._moves_only', body)
 
 
+class KeptWithoutDragMarks(unittest.TestCase):
+    """The scene kept as the one sent (_kept_capture) leaves out every drag mark, MoonLightIPR's _drag among them: kept,
+    the release made from it (move_only, _drag_scene) was marked too, and MoonLightIPR stopped at one sample a pixel after
+    a drag (the user, 2026-12-15: "it freezes at its lowest pixel sample", "this is a bug since it's incoherent")."""
+
+    def test_every_mark_left_out(self):
+        text = PANEL.read_text(encoding='utf-8')
+        self.assertIn("DRAG_MARKS=('_drag','_xpu2_drag','_camera_delta')", text)
+        body, _ = source(PANEL, '_submit')
+        self.assertIn('self._kept_capture={key:value for key,value in scene.items() if key not in DRAG_MARKS} if any(mark in scene for mark in DRAG_MARKS) else scene', body)
+
+    def test_a_moonlightipr_step_kept_unmarked(self):
+        marks = ('_drag', '_xpu2_drag', '_camera_delta')
+        step = {'camera': {'matrix': [1]}, 'meshes': [], '_drag': True}
+        kept = {key: value for key, value in step.items() if key not in marks} if any(mark in step for mark in marks) else step
+        self.assertNotIn('_drag', kept)
+        self.assertIs(kept['meshes'], step['meshes'])    # the same parts, so that move_only finds them unchanged
+        plain = {'camera': {}}
+        self.assertIs({key: value for key, value in plain.items() if key not in marks} if any(m in plain for m in marks) else plain, plain)
+
+
 class NoCheckAfterACameraRelease(unittest.TestCase):
     """A release sent as a move alone is read again at the next tick to check it, but not where only cameras and lights
     moved (classify: True): that reading held Modo about a second after every camera drag and found nothing new."""
