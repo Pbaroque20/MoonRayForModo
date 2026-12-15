@@ -7,12 +7,35 @@ from .working_space import color as working_color
 
 LIGHT_KINDS=('','DistantLight','SphereLight','RectLight','SpotLight','DiskLight','CylinderLight','PortalLight','MeshLight')
 
+def _light_triangles_natively(vertices,faces):
+    """light_triangles' triangles of faces the geometry adapter read (rows.Faces), cut by the adapter as they are cut
+    here (polygons.triangulate: every face, an n-gon ear-clipped by the same rules), as rows.Faces of triangles; None
+    where it cannot (lists, no adapter). A Python loop over the Christmas Tree's light string (306,176 polygons) took
+    seconds at its first reading (2026-12-14)."""
+    from array import array
+    from hashlib import blake2b
+    from . import rows
+    from .polygons import triangulate
+    if rows.corners(faces) is None:return None
+    made=triangulate(vertices,faces,False)
+    if made is None:return None
+    places,_,sizes,run=made
+    picked=rows.gather(run,4,places)
+    if picked is None or (len(sizes) and (rows.least(sizes)!=3 or rows.most(sizes)!=3)):return None
+    corners=array('i');corners.frombytes(picked.tobytes())
+    counts=array('i',[3])*len(sizes)
+    mark=blake2b(memoryview(corners),digest_size=16).hexdigest()
+    return rows.Faces(corners,counts,'light-triangles:'+mark)
+
+
 def light_triangles(vertices,faces):
     """A mesh light's faces as triangles, each three corners into vertices. MoonRay never cuts a mesh light's geometry
     (it is outside the layer), and reads its corners in steps of three, or four where it thinks the mesh quads: a face
     of another size shifts every face after it, so that an n-gon, or quads beside triangles, shine from triangles that
     are not the mesh's (tools/probe_mesh_light_all_engines.py). Cut here, every face is read as it is. An n-gon is
     ear-clipped as the kit cuts one for rendering (polygons.ear_clip), any other face fanned."""
+    native=_light_triangles_natively(vertices,faces)
+    if native is not None:return native
     from .polygons import ear_clip
     out=[]
     for face in faces:

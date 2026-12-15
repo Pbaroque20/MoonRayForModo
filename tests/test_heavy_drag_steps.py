@@ -110,6 +110,25 @@ def qt(values, reads):
 class SettingsKeptThroughADrag(unittest.TestCase):
     def setUp(self):
         native.settings_forget()
+        native._HELD_AT[0] = None
+
+    def test_kept_a_moment_after_the_mouse_is_let_go(self):
+        # The check a released drag reads came 1.5 s after the release (native.SETTINGS_AFTER_DRAG).
+        reads = []
+        state = {'held': True}
+        interaction = types.SimpleNamespace(dragging=lambda: state['held'])
+        with mock.patch.dict(sys.modules, {'PySide2': qt({'k': 'v'}, reads), 'moonray_modo.interaction': interaction}):
+            clock = [100.0]
+            with mock.patch('time.monotonic', lambda: clock[0]):
+                native.settings_value('k')
+                clock[0] += 0.7
+                native.settings_value('k')          # held past the moment: kept, and seen held now
+                state['held'] = False
+                clock[0] += 1.5
+                native.settings_value('k')          # let go 1.5 s ago: kept
+                clock[0] += native.SETTINGS_AFTER_DRAG
+                native.settings_value('k')          # long after: read again
+        self.assertEqual(len(reads), 2)
 
     def read_twice(self, held, after):
         reads = []

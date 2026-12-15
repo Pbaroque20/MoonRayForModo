@@ -646,6 +646,92 @@ def mesh_light_shape(light, warnings):
     if not count:
         warnings.append('Mesh light %s gives no light: its Prototype %s has no polygons.' % (light.name, prototype.name))
         return None
+    # Read by the geometry adapter in one call, as any mesh is (mesh_reader: its points and surface polygons of three
+    # corners or more, as rows.Rows and rows.Faces): a polygon at a time from Python, the Christmas Tree's light string
+    # (306,176 polygons) took 4 s of every whole reading (2026-12-14: "wouldn't it be better to have all that native
+    # c++?"). The slow way where the adapter cannot.
+    # And kept while Modo tells of no edit of the prototype (geometry_cache's listener, _kept_shapes): a reading that finds
+    # it as it was (the check after every camera drag, a light's colour changed) takes the shape read before, the same
+    # lists, so that its triangles and binary lists are found again too (lighting.shape_triangles, serialization.array).
+    # The adapter's digest of the mesh, tried first, took 0.9 s itself (2026-12-14).
+    kept = _kept_shapes()
+    time = _now()
+    held = kept.get(prototype.id) if kept is not None else None
+    if held is not None and held[0] == time:
+        vertices, faces = held[1], held[2]
+    else:
+        from . import mesh_reader
+        whole = mesh_reader.read(mesh)
+        if whole is not None:
+            vertices, faces = whole.vertices, whole.faces()
+        else:
+            vertices, faces = _mesh_light_shape_slowly(mesh, count)
+        if kept is not None and _shape_is_its_own(prototype):
+            kept[prototype.id] = (time, vertices, faces)
+    if not faces:
+        warnings.append('Mesh light %s gives no light: its Prototype %s has no surface polygons.' % (light.name, prototype.name))
+        return None
+    own = bool(channel(light, 'useSrcXfrm', 1))
+    # The prototype's name too, for the preview's status bar where it is heavy (lighting.heavy_lights).
+    return {'vertices': vertices, 'faces': faces, 'matrix': world_matrix(prototype if own else light), 'prototype': prototype.id,
+            'prototype_name': prototype.name}
+
+
+def _kept_shapes():
+    """The open scene's Mesh Light prototype shapes as last read, by prototype: (time, points, faces). Let go where Modo
+    told of anything since but cameras, lights and their transforms (a camera dragged, a light's colour), or where
+    anything may have changed or nothing was listening. None where none can be kept."""
+    try:
+        import modo
+        from . import geometry_cache
+        slot = geometry_cache._slot('mesh-lights')
+        if slot is None:
+            return None
+        shapes = slot.setdefault('shapes', {})
+        heard = geometry_cache._EDITS.heard(slot)
+        if heard is None or not _harmless(modo.Scene(), heard):
+            shapes.clear()
+        return shapes
+    except Exception:
+        return None
+
+
+def _harmless(scene, identities):
+    """Whether items edited leave every mesh's shape as it was: cameras and lights (a Mesh Light among them), and the
+    transforms of such items alone."""
+    from .incremental import LIGHTS, MOVES
+    kinds = LIGHTS | {'meshLight'}
+    for identity in identities:
+        item = scene.item(identity)
+        if item.type in kinds:
+            continue
+        if item.type in MOVES and all(owner.type in kinds for owner in item.itemGraph('xfrmCore').forward()):
+            continue
+        return False
+    return True
+
+
+def _now():
+    try:
+        return float(lx.service.Selection().GetTime())
+    except Exception:
+        return None
+
+
+def _shape_is_its_own(prototype):
+    """Whether a prototype's shape may be kept: nothing deforms it (a deformer's falloff may follow a camera or a light)."""
+    try:
+        import modo
+        from .incremental import deformed_meshes
+        bent = deformed_meshes(modo.Scene())
+        return bent is not None and prototype.id not in bent
+    except Exception:
+        return False
+
+
+def _mesh_light_shape_slowly(mesh, count):
+    """A Mesh Light's prototype read a polygon at a time through Modo's accessors: its points, and its surface polygons
+    of three corners or more."""
     points = lx.object.Point(mesh.PointAccessor())
     vertices = []
     for index in range(mesh.PointCount()):
@@ -662,17 +748,16 @@ def mesh_light_shape(light, warnings):
             points.Select(polygons.VertexByIndex(corner))
             corners.append(points.Index())
         faces.append(corners)
-    if not faces:
-        warnings.append('Mesh light %s gives no light: its Prototype %s has no surface polygons.' % (light.name, prototype.name))
-        return None
-    own = bool(channel(light, 'useSrcXfrm', 1))
-    # The prototype's name too, for the preview's status bar where it is heavy (lighting.heavy_lights).
-    return {'vertices': vertices, 'faces': faces, 'matrix': world_matrix(prototype if own else light), 'prototype': prototype.id,
-            'prototype_name': prototype.name}
+    return vertices, faces
 
 
 def world_area(shape):
-    """The area of a shape's polygons where its matrix puts them (rows are the basis vectors, as in the snapshot)."""
+    """The area of a shape's polygons where its matrix puts them (rows are the basis vectors, as in the snapshot): by the
+    geometry adapter where the adapter read the shape (rows.world_area), else here."""
+    from .rows import world_area as worked
+    found = worked(shape['vertices'], shape['faces'], shape['matrix'])
+    if found is not None:
+        return found
     m = shape['matrix']
     world = [[v[0] * m[0 + a] + v[1] * m[4 + a] + v[2] * m[8 + a] + m[12 + a] for a in range(3)] for v in shape['vertices']]
     area = 0.0

@@ -65,17 +65,21 @@ def begin():
         faulthandler.enable(file=held['crash'], all_threads=True)
         panel = panel_widget()
         store = panel.preferences.store
-        for key in ('xpu2/rt_engine', 'xpu2/follow_drags', 'xpu2/renderer'):
+        for key in ('xpu2/rt_engine', 'xpu2/follow_drags', 'xpu2/renderer', 'moonlightipr/follow_drags'):
             held['kept'][key] = store.value(key)
         panel.preferences.set('xpu2/renderer', 'xpu2')
-        panel.preferences.set('xpu2/rt_engine', result['engine'])
+        # MOONRAY_PROBE_RT_ENGINE=moonlightipr: MoonLightIPR's realtime with its Follow drags on, in place of XPU2 RT.
+        moonlightipr = result['engine'] == 'moonlightipr'
+        if not moonlightipr:
+            panel.preferences.set('xpu2/rt_engine', result['engine'])
         panel.preferences.set('xpu2/follow_drags', True)
+        panel.preferences.set('moonlightipr/follow_drags', True)
         # MOONRAY_PROBE_LIVE_REST: the rest after an update (panel.LIVE_REST), to compare.
         from moonray_modo import panel as panel_module
         if os.environ.get('MOONRAY_PROBE_LIVE_REST'):
             panel_module.LIVE_REST = float(os.environ['MOONRAY_PROBE_LIVE_REST'])
         result['live_rest'] = panel_module.LIVE_REST
-        panel.preview_engine.setCurrentIndex(panel.preview_engine.findData('moonray'))
+        panel.preview_engine.setCurrentIndex(panel.preview_engine.findData('moonlightipr' if moonlightipr else 'moonray'))
         QtWidgets.QApplication.processEvents()
         tick, submit = panel._live_tick, panel.renderer.submit
 
@@ -113,6 +117,21 @@ def begin():
             finally:
                 result.setdefault('named_elsewhere', []).append([now(), round(1000 * (time.perf_counter() - started), 2), fresh[:12]])
         incremental.named_elsewhere = watched_named
+        # MOONRAY_PROBE_CHANNELS=1: every channel Modo tells of (its item's type and the channel's name), and when, to
+        # learn what a release tells of the camera item itself ("not a move: camera", 2026-12-14).
+        if os.environ.get('MOONRAY_PROBE_CHANNELS') == '1':
+            changes = panel.changes
+            told = changes.sil_ChannelValue
+
+            def channel_value(action, item, index, told=told):
+                try:
+                    import lx as lx_module
+                    found = lx_module.object.Item(item)
+                    result.setdefault('channels', []).append([now(), found.Type(), found.ChannelName(index)])
+                except Exception:
+                    pass
+                return told(action, item, index)
+            changes.sil_ChannelValue = channel_value
         panel.timer.timeout.disconnect()
         panel.timer.timeout.connect(timed)
         result['tick_interval_ms'] = panel.timer.interval()
@@ -149,6 +168,10 @@ def hook_session():
         return
     held['hooked'] = True
     session.memory_image.connect(lambda packet: result['pictures'].append([now(), packet[0] if isinstance(packet, (list, tuple)) else None]))
+    # MoonLightIPR's pictures come from its own session (render.MoonLightIPRSession).
+    moonlightipr = getattr(panel_widget().renderer, 'moonlightipr', None)
+    if moonlightipr is not None and hasattr(moonlightipr, 'memory_image'):
+        moonlightipr.memory_image.connect(lambda *packet: result['pictures'].append([now(), 'moonlightipr']))
     words = ('Rhea', 'realtime by', 'APPLIED', 'CANCELED', 'DONE', 'FALLBACK', 'exception', 'XPU2 preview session', 'frames by XPU2',
              '@@MODO_WORKERS', 'out of the memory')
 
@@ -178,6 +201,8 @@ def hook_session():
 def drag():
     try:
         result['phases']['drag_began'] = now()
+        # Each drag's beginning and release (MOONRAY_PROBE_DRAGS drags one after another).
+        result.setdefault('drags', []).append({'began': now()})
         from moonray_modo import interaction
         interaction.dragging = lambda: True
         lx.eval('select.item {%s} set' % held['camera'])
@@ -212,21 +237,44 @@ def release():
         from moonray_modo import interaction
         interaction.dragging = lambda: False
         result['phases']['released'] = now()
+        result['drags'][-1]['released'] = now()
         if held['profile'] is not None:
             text = io.StringIO()
             pstats.Stats(held['profile'], stream=text).sort_stats('cumulative').print_stats(40)
             (out / 'tick_profile.txt').write_text(text.getvalue())
             held['profile'] = None
+        # MOONRAY_PROBE_PROFILE_RELEASE=1: the ticks after the release profiled (one held Modo 7.9 s on the Christmas
+        # Tree, 2026-12-14: "Rhea upon letting go stalls responsiveness"), written at the end as release_profile.txt.
+        # (After the last drag's release alone, where there are several: what the earlier ones read is then kept.)
+        if (os.environ.get('MOONRAY_PROBE_PROFILE_RELEASE') == '1' and held.get('profile') is None
+                and len(result['drags']) >= int(os.environ.get('MOONRAY_PROBE_DRAGS', '1'))):
+            held['profile'] = cProfile.Profile()
+            held['release_profiled'] = True
     except Exception:
         result.setdefault('errors', []).append(traceback.format_exc())
     save()
-    QtCore.QTimer.singleShot(int(1000 * RELEASE), finish)
+    # MOONRAY_PROBE_DRAGS: drags one after another (the second's release finds what the first's read), each RELEASE
+    # seconds after the last was let go.
+    if len(result['drags']) < int(os.environ.get('MOONRAY_PROBE_DRAGS', '1')):
+        QtCore.QTimer.singleShot(int(1000 * RELEASE), drag)
+    else:
+        QtCore.QTimer.singleShot(int(1000 * RELEASE), finish)
 
 
 def finish():
     try:
         panel = panel_widget()
         result['frames_shown'] = getattr(panel.renderer, 'frames_shown', None)
+        if held.get('release_profiled') and held['profile'] is not None:
+            held['profile'].disable()
+            text = io.StringIO()
+            pstats.Stats(held['profile'], stream=text).sort_stats('cumulative').print_stats(60)
+            (out / 'release_profile.txt').write_text(text.getvalue())
+            held['profile'] = None
+        # How the release went (panel._drag_count after it: released as a move alone, or read the usual way and why).
+        result['steps_at_end'] = dict(getattr(panel, '_drag_steps', None) or {})
+        from moonray_modo import incremental
+        result['refused'] = list(getattr(incremental, 'REFUSED', []) or [])
         result['status'] = panel.status.text() if hasattr(panel, 'status') and hasattr(panel.status, 'text') else None
         panel.stop()
         store = panel.preferences.store

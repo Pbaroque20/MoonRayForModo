@@ -30,6 +30,7 @@ def qt(values, reads):
 class Kept(unittest.TestCase):
     def setUp(self):
         native.settings_forget()
+        native._HELD_AT[0] = None
 
     def test_read_once_within_the_moment(self):
         reads = []

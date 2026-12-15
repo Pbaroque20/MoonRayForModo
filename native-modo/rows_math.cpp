@@ -2,6 +2,7 @@
 // Copyright 2026 Raphael Tobar
 // Arithmetic on the rows of numbers the adapter hands over (moonray_modo/rows.py), for the plugin's Python: the same
 // operations in the same order as its own code, on whole rows at once, so that the numbers come out the same.
+#include <cmath>
 #include <cstdint>
 
 // coordinates.transform_uv: each corner's UV through a texture layer's UV matrix (a..f), rotation and scale, worked
@@ -96,5 +97,83 @@ extern "C" __declspec(dllexport) int MR_mask_corners(const float* in, long long 
         else for(long long k=0;k<n*width;++k) to[k]=0.0f;
         at+=n;
     }
+    return at==total?0:-1;
+}
+
+// host.world_area: a Mesh Light's area where its matrix puts it, as the plugin's Python works it: each point through the
+// matrix (rows the basis vectors and the place, a point as a row: p' = x m0 + y m1 + z m2 + m3), each polygon fanned from
+// its first corner, each triangle's area half its edges' cross product's length, summed in doubles. Python's loop over
+// a Christmas tree's light string (306,176 polygons) held Modo's thread 5.5 s at every whole reading (2026-12-14).
+// points: pointCount x 3 floats; corners: each polygon's points, one after another (total of them); counts: each
+// polygon's number of corners. Returns 0 with the area in *out, or -1 where a count or a corner is out of range.
+extern "C" __declspec(dllexport) int MR_world_area(const float* points, long long pointCount, const int32_t* corners, long long total,
+                                                   const int32_t* counts, long long faceCount, const double* m, double* out) {
+    double area=0.0;
+    long long at=0;
+    double a[3], b[3], c[3];
+    auto place=[&](int32_t index, double* p) -> bool {
+        if(index<0 || (long long)index>=pointCount) return false;
+        const float* v=points+(long long)index*3;
+        for(int k=0;k<3;++k) p[k]=double(v[0])*m[0+k]+double(v[1])*m[4+k]+double(v[2])*m[8+k]+m[12+k];
+        return true;
+    };
+    for(long long f=0;f<faceCount;++f) {
+        const long long n=counts[f];
+        if(n<0 || at+n>total) return -1;
+        if(n>=3) {
+            if(!place(corners[at],a)) return -1;
+            if(!place(corners[at+1],c)) return -1;
+            for(long long i=1;i+1<n;++i) {
+                for(int k=0;k<3;++k) b[k]=c[k];
+                if(!place(corners[at+i+1],c)) return -1;
+                const double e1[3]={b[0]-a[0],b[1]-a[1],b[2]-a[2]}, e2[3]={c[0]-a[0],c[1]-a[1],c[2]-a[2]};
+                const double x=e1[1]*e2[2]-e1[2]*e2[1], y=e1[2]*e2[0]-e1[0]*e2[2], z=e1[0]*e2[1]-e1[1]*e2[0];
+                area+=0.5*std::sqrt(x*x+y*y+z*z);
+            }
+        }
+        at+=n;
+    }
+    *out=area;
+    return at==total?0:-1;
+}
+// moonlightipr_scene.emitter: a mesh light's triangles where its matrix puts them, as MoonLightIPR takes them: each
+// polygon fanned from its first corner (as the plugin's Python fans it), each triangle its three corners' world places as
+// 32-bit floats (nine to a triangle) in out, and their summed area in *area, worked in doubles as Python works them. The
+// Python loop held MoonLightIPR to 50,000 triangles; the Christmas Tree's light string is 612,000 (2026-12-14).
+// points, corners, total, counts, faceCount, m: as MR_world_area. room: the floats out can hold. Returns 0 with the
+// triangles written in *made, or -1 where a count or a corner is out of range or out is too small.
+extern "C" __declspec(dllexport) int MR_world_triangles(const float* points, long long pointCount, const int32_t* corners, long long total,
+                                                        const int32_t* counts, long long faceCount, const double* m, float* out,
+                                                        long long room, long long* made, double* area) {
+    double sum=0.0;
+    long long at=0, written=0;
+    double a[3], b[3], c[3];
+    auto place=[&](int32_t index, double* p) -> bool {
+        if(index<0 || (long long)index>=pointCount) return false;
+        const float* v=points+(long long)index*3;
+        for(int k=0;k<3;++k) p[k]=double(v[0])*m[0+k]+double(v[1])*m[4+k]+double(v[2])*m[8+k]+m[12+k];
+        return true;
+    };
+    for(long long f=0;f<faceCount;++f) {
+        const long long n=counts[f];
+        if(n<0 || at+n>total) return -1;
+        if(n>=3) {
+            if(!place(corners[at],a) || !place(corners[at+1],c)) return -1;
+            for(long long i=1;i+1<n;++i) {
+                for(int k=0;k<3;++k) b[k]=c[k];
+                if(!place(corners[at+i+1],c)) return -1;
+                if((written+1)*9>room) return -1;
+                float* to=out+written*9;
+                for(int k=0;k<3;++k) { to[k]=float(a[k]); to[3+k]=float(b[k]); to[6+k]=float(c[k]); }
+                const double e1[3]={b[0]-a[0],b[1]-a[1],b[2]-a[2]}, e2[3]={c[0]-a[0],c[1]-a[1],c[2]-a[2]};
+                const double x=e1[1]*e2[2]-e1[2]*e2[1], y=e1[2]*e2[0]-e1[0]*e2[2], z=e1[0]*e2[1]-e1[1]*e2[0];
+                sum+=0.5*std::sqrt(x*x+y*y+z*z);
+                ++written;
+            }
+        }
+        at+=n;
+    }
+    *made=written;
+    *area=sum;
     return at==total?0:-1;
 }

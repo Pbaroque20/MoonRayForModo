@@ -55,7 +55,6 @@ ENVIRONMENT_BAKE = (256, 128)       # layered environments are composed in Pytho
 GRADIENTS = ('constant', 'grad2', 'grad4', 'overcast')
 LOCAL_LIGHTS = {'SphereLight': 0, 'RectLight': 1, 'DiskLight': 2, 'SpotLight': 3, 'CylinderLight': 4, 'PortalLight': 5}
 MESH_LIGHT = 6
-MESH_LIGHT_TRIANGLES = 50000
 _packed = {}
 # A mesh of this many faces or more is kept by the Scene cache once packed (cache_folder); and the form of a packed mesh,
 # so that one kept in another form is not taken.
@@ -656,21 +655,29 @@ def emitter(mesh, settings, warnings):
     signature = (content(mesh['vertices']), content(mesh['faces']), tuple(matrix))
     cached = _emitters.get(signature)
     if cached is None:
-        triangles = sum(len(face) - 2 for face in mesh['faces'])
-        if not 0 < triangles <= MESH_LIGHT_TRIANGLES:
-            warnings.append('MoonLightIPR skips mesh light %s, which has %d triangles (the limit is %d).' % (mesh['name'], triangles, MESH_LIGHT_TRIANGLES))
+        # However many triangles: past 50,000 a mesh light was skipped here, its triangles made by the loop below (the
+        # user, 2026-12-14: "raise the limit ... or remove it as for the other engines"; the GPU finds one by a binary
+        # search over their areas). A shape the adapter read is made by the adapter in one call (rows.world_triangles).
+        from .rows import world_triangles
+        native = world_triangles(mesh['vertices'], mesh['faces'], matrix)
+        if native is not None:
+            corners, area, triangles = native
+        else:
+            triangles = sum(len(face) - 2 for face in mesh['faces'] if len(face) >= 3)
+            # Rows of the matrix are the basis vectors, as elsewhere in the snapshot.
+            world = [[v[0] * matrix[0 + a] + v[1] * matrix[4 + a] + v[2] * matrix[8 + a] + matrix[12 + a] for a in range(3)]
+                     for v in mesh['vertices']]
+            corners, area = array('f'), 0.0
+            for face in mesh['faces']:
+                for i in range(1, len(face) - 1):
+                    a, b, c = world[face[0]], world[face[i]], world[face[i + 1]]
+                    e1, e2 = [b[k] - a[k] for k in range(3)], [c[k] - a[k] for k in range(3)]
+                    normal = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
+                    area += .5 * math.sqrt(sum(v * v for v in normal))
+                    corners.extend(a + b + c)
+        if not triangles > 0:
+            warnings.append('MoonLightIPR skips mesh light %s, which has no polygons.' % mesh['name'])
             return None
-        # Rows of the matrix are the basis vectors, as elsewhere in the snapshot.
-        world = [[v[0] * matrix[0 + a] + v[1] * matrix[4 + a] + v[2] * matrix[8 + a] + matrix[12 + a] for a in range(3)]
-                 for v in mesh['vertices']]
-        corners, area = array('f'), 0.0
-        for face in mesh['faces']:
-            for i in range(1, len(face) - 1):
-                a, b, c = world[face[0]], world[face[i]], world[face[i + 1]]
-                e1, e2 = [b[k] - a[k] for k in range(3)], [c[k] - a[k] for k in range(3)]
-                normal = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
-                area += .5 * math.sqrt(sum(v * v for v in normal))
-                corners.extend(a + b + c)
         if not area > 0 or not math.isfinite(area):
             warnings.append('MoonLightIPR skips mesh light %s, which has no area.' % mesh['name'])
             return None

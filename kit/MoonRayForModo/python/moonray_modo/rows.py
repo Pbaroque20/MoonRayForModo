@@ -63,6 +63,54 @@ def _native():
     return NATIVE if NATIVE is not None and hasattr(NATIVE, 'MR_gather') and hasattr(NATIVE, 'MR_iota') else None
 
 
+def world_area(vertices, faces, matrix):
+    """The area of faces read by the adapter (Rows and Faces) where matrix puts them, worked by the adapter
+    (MR_world_area) as host.world_area works it: each face fanned from its first corner, summed in doubles. None where it
+    cannot (lists, no adapter or an older one, a corner out of range). The Christmas Tree's light string (306,176
+    polygons) took 5.5 s in Python at every whole reading (2026-12-14)."""
+    native = _native()
+    function = getattr(native, 'MR_world_area', None) if native is not None else None
+    points, run, sizes = numbers(vertices, 3), corners(faces), counts(faces)
+    if function is None or points is None or run is None or sizes is None or run.itemsize != 4 or sizes.itemsize != 4:
+        return None
+    if function.argtypes is None:
+        function.argtypes = [ctypes.c_void_p, ctypes.c_longlong, ctypes.c_void_p, ctypes.c_longlong, ctypes.c_void_p,
+                             ctypes.c_longlong, ctypes.c_void_p, ctypes.c_void_p]
+        function.restype = ctypes.c_int
+    if not len(sizes):
+        return 0.0
+    m = (ctypes.c_double * 16)(*[float(v) for v in matrix])
+    out = ctypes.c_double()
+    if function(_address(points), len(points) // 3, _address(run), len(run), _address(sizes), len(sizes), ctypes.addressof(m), ctypes.byref(out)):
+        return None
+    return out.value
+
+
+def world_triangles(vertices, faces, matrix):
+    """A mesh light's triangles where matrix puts them, as MoonLightIPR takes them (moonlightipr_scene.emitter): each face
+    read by the adapter (Rows and Faces) fanned from its first corner, its corners' world places as 32-bit floats, nine to
+    a triangle, by the adapter (MR_world_triangles): (those floats, the triangles' summed area, their number). None where
+    it cannot (lists, no adapter or an older one, a corner out of range)."""
+    native = _native()
+    function = getattr(native, 'MR_world_triangles', None) if native is not None else None
+    points, run, sizes = numbers(vertices, 3), corners(faces), counts(faces)
+    if function is None or points is None or run is None or sizes is None or run.itemsize != 4 or sizes.itemsize != 4:
+        return None
+    if function.argtypes is None:
+        function.argtypes = [ctypes.c_void_p, ctypes.c_longlong, ctypes.c_void_p, ctypes.c_longlong, ctypes.c_void_p, ctypes.c_longlong,
+                             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_longlong, ctypes.c_void_p, ctypes.c_void_p]
+        function.restype = ctypes.c_int
+    # A face of n corners is n - 2 triangles.
+    room = 9 * max(0, len(run) - 2 * len(sizes))
+    out = array('f', bytes(4 * max(room, 1)))
+    m = (ctypes.c_double * 16)(*[float(v) for v in matrix])
+    made, area = ctypes.c_longlong(), ctypes.c_double()
+    if function(_address(points), len(points) // 3, _address(run), len(run), _address(sizes), len(sizes), ctypes.addressof(m),
+                _address(out), room, ctypes.byref(made), ctypes.byref(area)):
+        return None
+    return out[:9 * made.value], area.value, made.value
+
+
 def gather(values, width, places):
     """The items of values (an array, width bytes each) at places (whole numbers), one after another, as an array of
     the same kind, by the adapter, away from Python's lock; None where it cannot (no adapter, a place beyond them)."""

@@ -257,8 +257,9 @@ def estimate_session():
     return _slot('estimate')
 
 
-# The slots held for each open scene beside its displaced reading's (session).
-_SLOTS = ('undisplaced', 'estimate')
+# The slots held for each open scene beside its displaced reading's (session): and its Mesh Lights' prototype shapes
+# (host.mesh_light_shape), kept while nothing is heard of their meshes.
+_SLOTS = ('undisplaced', 'estimate', 'mesh-lights')
 
 
 def _slot(name):

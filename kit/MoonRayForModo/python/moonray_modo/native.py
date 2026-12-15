@@ -690,13 +690,23 @@ _SETTINGS_HELD = {}
 _MISSING = object()
 
 
+# And for this long after the mouse is let go: the check a released drag reads (panel._live_tick) came 1.5 s after the
+# release and read every setting from the registry again (0.4 s of Modo's thread, 2026-12-14).
+SETTINGS_AFTER_DRAG = 5.0
+_HELD_AT = [None]
+
+
 def _mouse_held():
-    """Whether a mouse button is held (interaction.dragging), where the kit's interaction module is loaded."""
+    """Whether a mouse button is held (interaction.dragging), where the kit's interaction module is loaded, or was
+    within SETTINGS_AFTER_DRAG seconds."""
     interaction = sys.modules.get(__package__ + '.interaction') if __package__ else None
     try:
-        return bool(interaction is not None and interaction.dragging())
+        if interaction is not None and interaction.dragging():
+            _HELD_AT[0] = time.monotonic()
+            return True
     except Exception:
-        return False
+        pass
+    return _HELD_AT[0] is not None and time.monotonic() - _HELD_AT[0] < SETTINGS_AFTER_DRAG
 
 
 def settings_value(key, default=None):

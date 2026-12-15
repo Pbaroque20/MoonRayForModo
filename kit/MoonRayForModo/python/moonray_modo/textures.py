@@ -330,8 +330,27 @@ def _convert(args, staged, target, source, runtime):
             staged.unlink()
 
 
+# What resolve_scene_source found, by what it was asked, for RESOLVED_FRESH seconds: each path made absolute takes Windows
+# about 10 ms, and a reading of the Christmas Tree after every camera drag resolved its textures 38 times (0.38 s of
+# Modo's thread, 2026-12-14). A texture relinked in Modo is asked by its new name.
+RESOLVED_FRESH=5.0
+_RESOLVED={}
+
+
 def resolve_scene_source(filename,scene_filename=None):
     """Recover relocated directory suffixes only when exactly one match exists."""
+    import time
+    key=(str(filename),str(scene_filename) if scene_filename else None)
+    held=_RESOLVED.get(key)
+    if held is not None and time.monotonic()-held[0]<RESOLVED_FRESH:
+        return held[1]
+    found=_resolve_scene_source(filename,scene_filename)
+    if len(_RESOLVED)>=4096:_RESOLVED.clear()
+    _RESOLVED[key]=(time.monotonic(),found)
+    return found
+
+
+def _resolve_scene_source(filename,scene_filename=None):
     text=str(filename).replace('\\','/')
     path=Path(text)
     folder=Path(scene_filename).parent if scene_filename else None

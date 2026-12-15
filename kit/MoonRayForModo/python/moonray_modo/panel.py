@@ -1928,6 +1928,14 @@ class Panel(Tools, QtWidgets.QWidget):
         # realtime keeps its share, as XPU2's does.
         if self._engine()=='moonlightipr' and self.preferences.get('moonlightipr/camera_resolution') and not getattr(self,'_following',False):share=1
         width = scene_w if final or not (self._live() or self._low() or (self.ipr_mode.isChecked() and self._rt_capable())) else max(16,round(scene_w/share))
+        # Fit to window: the size made at kept while the window shows the picture within what _fit_resized lets pass (2
+        # pixels, or 2%), the render's resolution the same. The preview window a pixel narrower after a camera drag made
+        # the picture 431 wide where it had been 432, and XPU2 read the Christmas Tree whole again for it (7 s, "image_width
+        # changed"; 2026-12-14).
+        made=getattr(self,'_fit_made',None)
+        if not final and made is not None and made[1:]==(scene_w,scene_h) and width!=made[0] and abs(width-made[0])<=max(2,0.02*made[0]):
+            from .preferences import FIT
+            if self.preferences.get('preview_fraction')==FIT:width=made[0]
         # The size a fitted preview was made at, for a later resize to be measured against (_fit_resized).
         if not final:self._fit_made=(width,scene_w,scene_h)
         # A playblast has a width of its own, whichever engine is chosen.
@@ -3181,6 +3189,12 @@ class Panel(Tools, QtWidgets.QWidget):
             # the drag's start for a step (the user, 2026-12-05).
             carried=self._drag_carried(held,polled)
             if held:drag_timing.add('look',drag_timing.now()-looked)
+            # What Modo itself told of, apart from the cameras found moved by looking at the viewport (polled): only those
+            # are kept for the release (_drag_moved, below). A camera kept as found by looking was handed to the release
+            # as an item of its own, which move_only refuses ("not a move: camera"), and the release read the Christmas
+            # Tree's scene whole, holding Modo 8 s after every drag (2026-12-14: "Rhea upon letting go stalls
+            # responsiveness"). Modo tells of the camera's own channels when it moves the camera at the release.
+            told=set(items)
             items|=polled
             # A drag the preview was kept from following, said now that Modo has told what it moved (_drag_note).
             # A drag the preview could not follow is no longer said in the preview window (the user, 2026-12-03: remove
@@ -3359,7 +3373,7 @@ class Panel(Tools, QtWidgets.QWidget):
                     kept=self._kept_capture
                     camera_alone=(fast.get('camera') is not kept.get('camera') and
                                   all(fast.get(part) is kept.get(part) for part in set(fast)|set(kept) if part!='camera'))
-                if fast is not None:moved.update(items);self._moves_only=getattr(self,'_moves_only',0)+1;self._drag_count('moves only')
+                if fast is not None:moved.update(told);self._moves_only=getattr(self,'_moves_only',0)+1;self._drag_count('moves only')
                 else:
                     from .incremental import REFUSED
                     self._drag_count('read the usual way: '+(REFUSED[0] if REFUSED else '?'))
@@ -3378,7 +3392,12 @@ class Panel(Tools, QtWidgets.QWidget):
                     and not ocean_plane and getattr(self,'_drag_scene',None) is not None and getattr(self,'_kept_capture',None) is not None):
                 from .incremental import move_only
                 fast=move_only(modo.Scene(),self._kept_capture,list(items),loose=(self._geometry_cache or {}).get('_loose_items') or ())
-                if fast is not None:release_move=True;moved.update(items);self._drag_count('released as a move alone')
+                # Checked by a reading the usual way at the next tick (moved), but where only cameras and lights moved
+                # (reuse True): what move_only cannot tell of it refuses, and that reading found nothing new, holding Modo
+                # about a second after every camera drag of the Christmas Tree (2026-12-14).
+                if fast is not None:
+                    release_move=True;self._drag_count('released as a move alone')
+                    if reuse is not True:moved.update(items)
                 else:
                     from .incremental import REFUSED
                     self._drag_count('released, read the usual way: '+(REFUSED[0] if REFUSED else '?'))
