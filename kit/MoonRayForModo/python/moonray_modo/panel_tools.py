@@ -798,6 +798,15 @@ class Tools:
             self._premultiplied(frame, frame['files']['beauty'], written)
         return [str(written)], failed
 
+    def report_problem(self):
+        """The Report a Problem window (engine_report): the last failure's reason, the Render Log and the Terminal, read
+        and changed by the artist, then filed as an issue on GitHub through their browser."""
+        try:
+            from . import engine_report
+            engine_report.show(self)
+        except Exception as exc:
+            self.status.setText('Cannot make the report: %s' % exc)
+
     def show_log(self):
         dialog = QtWidgets.QDialog(self)
         dialog.setWindowTitle('MoonRay render log')
@@ -841,6 +850,11 @@ class Tools:
                 except OSError as exc:
                     QtWidgets.QMessageBox.warning(dialog, 'Cannot save log', str(exc))
         save.clicked.connect(save_log)
+        # The log, the Terminal and the last failure's reason as an issue on GitHub (engine_report).
+        report = QtWidgets.QPushButton('Report a Problem...')
+        report.setToolTip('Report a problem on GitHub with this log, the Terminal and the reason a render failed')
+        report.clicked.connect(self.report_problem)
+        footer.addWidget(report)
         follow = QtWidgets.QCheckBox('Follow live output')
         follow.setChecked(True)
         footer.addWidget(follow)

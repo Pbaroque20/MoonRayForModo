@@ -483,6 +483,7 @@ class Panel(Tools, QtWidgets.QWidget):
         menu.addAction('Convert LXO to RDL...',self.export_moonray_scene)
         menu.addSeparator()
         menu.addAction('Render Log...',self.show_log)
+        menu.addAction('Report a Problem...',self.report_problem)
         return menu
 
     def _image_menu(self,point=None):
@@ -601,6 +602,11 @@ class Panel(Tools, QtWidgets.QWidget):
         self.notice_toggle.setToolTip('What the renderer could not carry over from the scene')
         self.notice_toggle.toggled.connect(lambda visible:self.warnings.setVisible(visible))
         right.addWidget(self.notice_toggle)
+        # Shown where a render failed or XPU2 left the scene to MoonRay XPU (_set_notices): the engine report window.
+        self.report_button=QtWidgets.QToolButton();self.report_button.setText('Report...');self.report_button.setAutoRaise(True)
+        self.report_button.setToolTip('Report this problem on GitHub: the reason, the Render Log and the Terminal, to read before sending')
+        self.report_button.clicked.connect(self.report_problem);self.report_button.setVisible(False)
+        right.addWidget(self.report_button)
         return lines
 
     def _renderer_processes(self):
@@ -1785,6 +1791,8 @@ class Panel(Tools, QtWidgets.QWidget):
         read the line that flashed by in the status, nor find it in the Render Log."""
         self._fallback_notice=('XPU2 left this scene to MoonRay XPU: %s. Fix that and the preview goes back to XPU2.'%reason.rstrip('.')
                                if reason else None)
+        # Kept for a report (engine_report) once XPU2 has the preview again.
+        if self._fallback_notice:self._last_failure=self._fallback_notice
         self._set_notices(getattr(self,'_notices_given',[]))
 
     def _set_notices(self,messages):
@@ -1807,6 +1815,9 @@ class Panel(Tools, QtWidgets.QWidget):
         self.notice_toggle.setStyleSheet(NOTICE_STYLE%(('#e9938c','#2a0f0d') if failed else ('#f2e3a3','#2b2610')) if unique or failed else '')
         self.notice_toggle.setToolTip('A render failed, or a notice is an error: open to read it.' if failed else
                                       'The renderer has something to say about the scene: open to read it.' if unique else 'Nothing to report.')
+        # A render failed or XPU2 left the scene: Report... beside the button, for an engine report (engine_report).
+        report=getattr(self,'report_button',None)
+        if report is not None:report.setVisible(bool(getattr(self,'_failure',None) or fell))
         # Where the preferences ask for it, the notices open by themselves when there is something to read.
         if unique and not self.notice_toggle.isChecked() and self.preferences.get('notices_open'):self.notice_toggle.setChecked(True)
 
@@ -3581,6 +3592,8 @@ class Panel(Tools, QtWidgets.QWidget):
         self.status.setToolTip(message)
         # Said among the notices too, with the button gone red, so that it is not missed once the status moves on.
         self._failure=str(message)
+        # And kept for a report (engine_report) after the next render has begun.
+        self._last_failure=self._failure
         snapshot=(self.renderer.active or {}).get('snapshot',{})
         self._set_notices(['Render unavailable: '+str(message)]+list(snapshot.get('warnings',[])))
 
