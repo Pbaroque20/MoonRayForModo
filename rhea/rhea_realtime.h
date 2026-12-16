@@ -74,6 +74,9 @@ struct RealtimeOptions {
     bool learnSpecular = false;
     double specMax = 1.5, specShare = 0.3, specBlur = 0.15;
     bool specTrace = false;
+    // A first look lit by the scene's lights (ObjectWarp::Options::firstLight).
+    bool firstLight = false;
+    int firstLightSamples = 1, firstLightPick = 4;
     // Edges by object and crease (DESIGN.md 38): ObjectWarp::Options::objectEdges, and cells of one object each
     // (ObjectStore::Options::byObject; learning traces each pixel's first hit for its object).
     bool objectEdges = false, storeObjects = false;
@@ -336,6 +339,7 @@ public:
         wo.lookupUp = op.objectLookupUp, wo.fillDepth = op.objectFillDepth;
         wo.adaptive = op.objectAdaptive, wo.adaptColour = op.objectAdaptColour;
         wo.specular = op.specular && o.diffuse >= 0, wo.specMax = op.specMax, wo.specShare = op.specShare, wo.specBlur = op.specBlur, wo.specTrace = op.specTrace;
+        wo.firstLight = op.firstLight, wo.firstLightSamples = op.firstLightSamples, wo.firstLightPick = op.firstLightPick;
         wo.objectEdges = op.objectEdges, wo.creaseCos = op.creaseCos;
         wo.smooth = op.smooth, wo.smoothPasses = op.smoothPasses, wo.smoothDepth = op.smoothDepth, wo.smoothNormal = op.smoothNormal,
         wo.smoothLight = op.smoothLight;

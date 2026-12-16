@@ -4481,11 +4481,17 @@ int session(const Args& args, const fs::path& directory) {
                     // View-dependent light (rhea/DESIGN.md 35): a surface's specular light made again for each view from the
                     // light reflected toward it (needs the /rhea_diffuse output). Its reflectance's most and the share of a
                     // cell's samples that must know their reflection.
-                    rheaView.op.specular = envOn("XPU2_SESSION_RHEA_SPECULAR", false);
+                    // On by default since 2026-12-16 (rhea/DESIGN.md 49): the error 13% lower on the car, 37 to 88% behind it,
+                    // 4% on the dragon, against XPU2's own frames; its time the same.
+                    rheaView.op.specular = envOn("XPU2_SESSION_RHEA_SPECULAR", true);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPEC_MAX")) rheaView.op.specMax = std::max(0.0, std::atof(v));
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPEC_SHARE")) rheaView.op.specShare = std::clamp(std::atof(v), 0.0, 1.0);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPEC_BLUR")) rheaView.op.specBlur = std::clamp(std::atof(v), 0.0, 3.0);
                     rheaView.op.specTrace = envOn("XPU2_SESSION_RHEA_SPEC_TRACE", false);
+                    // A first look lit by the scene's lights, shadows by a shadow ray a sample (ObjectWarp::Options::firstLight).
+                    rheaView.op.firstLight = envOn("XPU2_SESSION_RHEA_FIRST_LIGHT", false);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_FIRST_LIGHT_SAMPLES")) rheaView.op.firstLightSamples = std::clamp(std::atoi(v), 1, 16);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_FIRST_LIGHT_PICK")) rheaView.op.firstLightPick = std::clamp(std::atoi(v), 1, 64);
                     // Edges by object and crease (rhea/DESIGN.md 38), and cells of one object each.
                     rheaView.op.objectEdges = envOn("XPU2_SESSION_RHEA_OBJECT_EDGES", false);
                     rheaView.op.storeObjects = envOn("XPU2_SESSION_RHEA_STORE_OBJECTS", true);
