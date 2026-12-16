@@ -807,6 +807,32 @@ class ReportProblem(lxu.command.BasicCommand):
 lx.bless(ReportProblem,'moonray.reportProblem')
 
 
+class ResetPreview(lxu.command.BasicCommand):
+    """MoonRay > Reset Preview Window...: the preview window closed, its settings backed up and cleared
+    (preview_reset), and opened again with its defaults: for a window stuck in a state it cannot show (a tester's,
+    empty with its toolbar in a corner, 2026-12-16)."""
+    def cmd_Flags(self): return lx.symbol.fCMD_UI
+    def basic_Execute(self,msg,flags):
+        if lx.service.Platform().IsHeadless():
+            lx.throw(lx.symbol.e_CMD_DISABLED)
+        import modo
+        asked=modo.dialogs.yesNo('Reset Preview Window',
+            'Close the MoonRay Preview window and put its settings back to their defaults (engine, runtime, realtime, '
+            'display and cache folder among them)? They are saved to a backup file first. A MoonRay view docked in a '
+            'Modo layout takes the defaults when Modo starts again.')
+        if asked!='yes':return
+        try:lx.eval('layout.createOrClose MoonRayForModoWindow MoonRayForModoLayout false')
+        except RuntimeError:pass
+        from moonray_modo.preview_reset import reset
+        path,count=reset()
+        lx.eval('moonray.open')
+        modo.dialogs.alert('Reset Preview Window',
+            ('The preview window opened with its defaults. Its %d settings were saved to %s.'%(count,path)) if path else
+            'The preview window opened with its defaults (it had no settings saved).','info')
+
+lx.bless(ResetPreview,'moonray.preview.reset')
+
+
 class MoonRayTerminal(lxu.command.BasicCommand):
     def cmd_Flags(self): return lx.symbol.fCMD_UI
     def basic_Execute(self,msg,flags):
