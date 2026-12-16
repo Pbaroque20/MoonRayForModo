@@ -71,7 +71,7 @@ Install the new kit and runtime together, then **Compile XPU2 Shaders** once mor
 
 ## New in 0.6.3.1
 
-- **XPU2 renders about twice as fast by default:** [OpenQMC](https://github.com/AcademySoftwareFoundation/openqmc) sampling (Preferences) is on, and Generation Samples (Render Settings > XPU2 Sampling) starts at 8 instead of 16: with OpenQMC, 8 looks nearly the same as 16 in about half the time (pictured under 0.6.3 below). Scenes saved with their own Generation Samples keep them.
+- **XPU2 renders about twice as fast by default:** Generation Samples (Render Settings > XPU2 Sampling) starts at 8 instead of 16: 8 looks nearly the same as 16 in about half the time (pictured under 0.6.3 below). [OpenQMC](https://github.com/AcademySoftwareFoundation/openqmc) sampling (Preferences) is on. Scenes saved with their own Generation Samples keep them.
 - **XPU2's final renders no longer restart:** Render, renders to a file and animation frames start with the full scene, where XPU2 rendered a coarse picture almost to the end and then started again. Realtime keeps its quick first picture. This is the switch **Coarse first picture in renders** (Preferences > MoonRay > XPU2), off by default: leave it off and renders do not restart. Turn it on only if you want a quicker first picture and don't mind the render starting over once.
 - **XPU2 renders scenes with more than 256 textures**, where it left them to MoonRay XPU.
 - **Texture-driven replicators:** a copy whose placement comes out undefined is left out, where XPU2 left the whole scene to MoonRay XPU ("Singular instance transform").
@@ -119,7 +119,7 @@ Install the new kit and runtime together. XPU2's graphics card programs did not 
 - **Rounded edges:** the rounding follows the surface's smoothing, so where a rounded edge meets smooth-shaded faces there is no visible seam. The width, angle and Same Surface Only set on an object's MoonRay tab take effect, and changing a material's Rounded Edge Width updates the preview at once.
 - **Render booleans** leave alone a mesh whose material has Enable Surface Clipping off, as Modo's clipping does.
 - **Compile XPU2 Shaders** takes about half as long.
-- **OpenQMC sampling (XPU2)**, in Preferences, off by default: XPU2 draws its light and bounce samples from OpenQMC's sequence, which leaves less noise at the same samples. With it, Generation Samples 8 looks nearly the same as 16 in about half the time.
+- **OpenQMC sampling (XPU2)**, in Preferences, off by default: XPU2 draws its light and bounce samples from OpenQMC's sequence. Generation Samples 8 looks nearly the same as 16 in about half the time.
 
   ![Four P-51 Mustangs over the sea in XPU2 with OpenQMC: Generation Samples 16 in 39 seconds, 12 in 32 seconds and 8 in 21 seconds, all but the same](images/xpu2-openqmc-generations-16-12-8.jpg)
 
