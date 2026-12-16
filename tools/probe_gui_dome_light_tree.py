@@ -84,8 +84,15 @@ def begin():
         step('!!texture.new clip:{%s}' % clip.id)
         made = next((i for i in scene.items('imageMap')), None)
         # On the dome, above its light material, as Modo's Shader Tree puts a light's layer.
-        if made is not None:
-            step('!!texture.parent {%s} 1 item:{%s}' % (dome.id, made.id))
+        # MOONRAY_PROBE_AS_ENVIRONMENT=1: the picture on the scene's environment instead, the dome taken away (to compare).
+        as_environment = os.environ.get('MOONRAY_PROBE_AS_ENVIRONMENT') == '1'
+        owner = next(iter(scene.items('environment')), None) if as_environment else dome
+        if made is not None and owner is not None:
+            step('!!texture.parent {%s} 1 item:{%s}' % (owner.id, made.id))
+            if as_environment:
+                step('item.channel effect envColor item:{%s}' % made.id)
+                # Its light turned to nothing (deleted, Modo crashed saving the scene after it).
+                step('item.channel radiance 0.0 item:{%s}' % dome.id)
         made = next((i for i in scene.items('imageMap')), None)
         # Spherical (latitude/longitude), as a dome's HDRI is laid (MOONRAY_PROBE_PROJECTION; texture.new made it Front).
         if made is not None:
@@ -148,7 +155,7 @@ def shot():
     try:
         from moonray_modo.panel import live_panels
         panel = next(iter(live_panels()))
-        panel.preview.image.save(str(out / ('dome-%s.png' % os.environ.get('MOONRAY_PROBE_ENGINE', 'moonray'))))
+        panel.preview.image.save(str(out / ('%s-%s.png' % ('environment' if os.environ.get('MOONRAY_PROBE_AS_ENVIRONMENT') == '1' else 'dome', os.environ.get('MOONRAY_PROBE_ENGINE', 'moonray')))))
         panel.stop()
     except Exception:
         result['error_shot'] = traceback.format_exc()

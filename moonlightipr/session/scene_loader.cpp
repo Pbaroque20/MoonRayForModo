@@ -1400,7 +1400,18 @@ SceneSettings SceneLoader::apply(const std::string& path) {
             if (!used[p]) continue;
             pixels[p].resize(size_t(environment.width) * environment.height * 3);
             for (uint32_t y = 0; y < environment.height; ++y) {
-                const float* row = &parts[p].rows[size_t(std::min<uint64_t>(uint64_t(y) * rowCount / environment.height, rowCount - 1)) * 3];
+                // The column's rows blended at this row's height (between the two nearest row centres): taken nearest, a
+                // map as tall as an image (1024 rows over 64) showed the gradient in flat bands (a Modo Dome Light's
+                // picture beside a scene's gradient environment, 2026-12-15).
+                const float at = (float(y) + 0.5f) * float(rowCount) / float(environment.height) - 0.5f;
+                const float below = std::floor(at);
+                const uint32_t r0 = uint32_t(std::clamp(below, 0.0f, float(rowCount - 1)));
+                const uint32_t r1 = std::min<uint32_t>(r0 + 1, rowCount - 1);
+                const float t = at < 0.0f ? 0.0f : std::clamp(at - below, 0.0f, 1.0f);
+                const float* upper = &parts[p].rows[size_t(r0) * 3];
+                const float* lower = &parts[p].rows[size_t(r1) * 3];
+                float row[3];
+                for (int c = 0; c < 3; ++c) row[c] = upper[c] + (lower[c] - upper[c]) * t;
                 for (uint32_t x = 0; x < environment.width; ++x) {
                     const size_t i = (size_t(y) * environment.width + x) * 3;
                     for (int c = 0; c < 3; ++c)
