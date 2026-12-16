@@ -79,8 +79,7 @@ Copyright 2023-2024 DreamWorks Animation LLC, under the Apache License 2.0; they
 
 MoonLightIPR's kernel draws its samples from OpenQMC (https://github.com/AcademySoftwareFoundation/openqmc), an
 Academy Software Foundation project, version 0.7.1: the headers of its Owen-scrambled Sobol sampler are kept
-unchanged in `moonlightipr/third_party/openqmc` and compiled into `MoonLightIPRKernel.ptx`. (XPU2 drew some of its
-samples from it from 0.6.3 to 0.6.3.4.1; from 0.6.4 it draws them from its own sampler alone.) Copyright Contributors
+unchanged in `moonlightipr/third_party/openqmc` and compiled into `MoonLightIPRKernel.ptx`. Copyright Contributors
 to the OpenQMC Project, under the Apache License 2.0, with NVIDIA's covenant not to assert patents; both texts ship in
 the kit as `licenses/OpenQMC-LICENSE.txt` and `licenses/OpenQMC-LICENSE-NVIDIA.txt`, and beside MoonLightIPR in
 `runtime/moonlightipr/licenses/`. Thanks to Framestore and the OpenQMC contributors for it.
