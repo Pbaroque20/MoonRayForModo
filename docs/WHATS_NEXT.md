@@ -9,6 +9,12 @@
 - **Modo Dome Lights render:** a Modo Dome Light lights the scene in every engine, beside the environment as in Modo, by its colour and strength, and by its picture where it has one (an Image Map of Light Color on it, laid Spherical). It was skipped ("Skipped unsupported light").
 - **Correction: OpenQMC in XPU2:** earlier notes said XPU2's OpenQMC sampling leaves less noise at the same samples. Measured against a converged reference, it makes no measurable difference, with light straight from an environment or bounced about a sunlit room. XPU2 already spreads the samples that make most of the noise evenly with its own Sobol sampler (the pixel, the lens and the first bounce's light and direction); OpenQMC changes only the later bounces, which add too little noise to show. The speed-up of 0.6.3.1 comes from Generation Samples 8, which looks nearly the same as 16 in about half the time. Pictures and render times are unchanged. MoonLightIPR's OpenQMC sampling, which draws all of its samples, is unaffected.
 
+  ![XPU2's sunlit room at 16 samples a pixel: OpenQMC off, OpenQMC on and both bounces drawn jointly leave the same noise (100%, 100% and 99% of the error off), beside a 2304-sample reference](images/xpu2-openqmc-room-comparison.png)
+  <p align="right"><i>XPU2, a sunlit room at 16 samples a pixel: OpenQMC off, on, both bounces drawn jointly (a test), and the 2304-sample reference</i></p>
+
+  ![XPU2's HDR-lit stage at 16 samples a pixel: OpenQMC off and on leave the same noise (100% and 102% of the error off), beside a 2304-sample reference](images/xpu2-openqmc-stage-comparison.png)
+  <p align="right"><i>XPU2, an HDR-lit stage at 16 samples a pixel: OpenQMC off, on, and the 2304-sample reference</i></p>
+
 ## 0.6.4
 
 - **Atmospherics**, a new group under MoonRay > Add MoonRay Item, for the sky's own effects: dwRainVolume moves there, beside two new items.
