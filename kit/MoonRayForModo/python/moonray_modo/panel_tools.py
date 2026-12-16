@@ -255,6 +255,19 @@ class Tools:
         mode.setToolTip('Where each point of the surface is looked at from. Down the normal bakes what does not depend on the view;\n'
                         'from the camera keeps the highlights and reflections the render camera would see.')
         form.addRow('Looked at', mode)
+        # The rounded edges (round_edges.py): baked into the picture as MoonRay renders them, or left out (the mesh's
+        # edges as modelled). Only where the Source Override is on: off, nothing rounds them.
+        from . import round_edges
+        rounding = QtWidgets.QCheckBox('Include rounded edges')
+        if round_edges.on():
+            rounding.setChecked(self.settings.value('bake/round_edges', 'true') in (True, 'true', '1', 1))
+            rounding.setToolTip('On: the rounding of the edges (Rounded Edge Width on the materials, or the object\'s MoonRay tab) is baked\n'
+                                'into the picture as the render shows it. Off: the mesh\'s edges are baked as modelled.')
+        else:
+            rounding.setChecked(False)
+            rounding.setEnabled(False)
+            rounding.setToolTip('Rounded edges are off: turn on Rounded edges in Preferences > MoonRay > Source Overrides to bake them.')
+        form.addRow(rounding)
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
@@ -265,9 +278,12 @@ class Tools:
         if not path:
             return
         self.settings.setValue('bake/size', size.currentData())
+        if rounding.isEnabled():
+            self.settings.setValue('bake/round_edges', 'true' if rounding.isChecked() else 'false')
         self.stop()
         try:
-            self._submit(bake.scene(self._capture_output(), chosen[0].id, size.currentData(), udim.value(), mode.currentData()), path)
+            self._submit(bake.scene(self._capture_output(), chosen[0].id, size.currentData(), udim.value(), mode.currentData(),
+                                    round_edges=rounding.isChecked()), path)
         except Exception as exc:
             self._failed(str(exc))
 

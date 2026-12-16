@@ -320,8 +320,9 @@ def description(scene, names, local=False):
 
 
 def emit(scene, names, lines):
-    """The UserData MoonRay and XPU2 read (tools/port_round_edges.py, xpu2 cpu_scene.h)."""
-    if not on():
+    """The UserData MoonRay and XPU2 read (tools/port_round_edges.py, xpu2 cpu_scene.h). None for a scene that leaves them
+    out (_no_round_edges: Bake Selected Mesh to Texture with Include rounded edges off)."""
+    if not on() or scene.get('_no_round_edges'):
         return ''
     text = description(scene, names)
     if text:
