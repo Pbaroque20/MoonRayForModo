@@ -156,6 +156,7 @@ class Session(QtCore.QObject):
         self.workspace = tempfile.TemporaryDirectory(prefix='MoonLightIPRSession-')
         self.root = Path(self.workspace.name)
         self.latest = None; self.sent = None; self.current = None; self.directory = None; self.toon = None; self.glass = None
+        self.held_pack = None
         # Mesh keys the running process is known to hold; their data is not sent again.
         self.known = set()
         self.partial = ''; self.stopping = False; self.closed = False
@@ -196,7 +197,7 @@ class Session(QtCore.QObject):
     def _launch(self):
         request = self.latest
         if not request or self.closed: return
-        self.partial = ''; self.sent = None; self.known = set(); self.directory = request['directory']
+        self.partial = ''; self.sent = None; self.known = set(); self._drop_held(True); self.directory = request['directory']
         self.toon = native.toon_terminator()
         self.glass = native.glass_alpha()
         self.thin_glass = native.thin_glass_shadows()
@@ -233,12 +234,15 @@ class Session(QtCore.QObject):
         if self.packer is not None: self.packer.abandoned = True
 
     def _dispatch(self):
-        """Begin making the newest scene ready. One at a time: a newer one waits in latest and takes its turn when
-        this one has been sent and applied, so edits that come faster than they can be shown are run together."""
+        """Begin making the newest scene ready. One packed at a time, and one sent: a newer one waits in latest. The
+        next is packed while the one sent is applied and rendered (held in held_pack, sent the moment it is applied),
+        against the meshes the session will know by then: one after the other, a drag's step took its packing (about
+        50 ms), the session's applying (20) and its rendering (20) end to end, about ten steps a second (2026-12-16)."""
         request = self.latest
-        if not request or self.sent is not None or self.packer is not None: return
+        if not request or self.packer is not None or getattr(self, 'held_pack', None) is not None: return
         self.latest = None
-        self.packer = Packer(request, self.known, self.root / ('%d.mls' % request['id']), self)
+        known = self.sent['keys'] if self.sent is not None and self.sent.get('keys') is not None else self.known
+        self.packer = Packer(request, known, self.root / ('%d.mls' % request['id']), self)
         self.packer.finished.connect(self._packed)
         self.packer.start()
         from . import drag_timing
@@ -281,6 +285,28 @@ class Session(QtCore.QObject):
             return
         if error:
             self.failed.emit('MoonLightIPR cannot preview this scene: ' + error); return
+        if self.sent is not None:
+            # Packed while the one before is applied: sent once it is (_read).
+            self.held_pack = (request, path, keys, warnings)
+            return
+        self._send(request, path, keys, warnings)
+
+    def _drop_held(self, again):
+        """A scene packed while the one before was applied, let go: packed against meshes a new process does not hold.
+        again: packed anew in its turn, where no newer scene waits."""
+        held, self.held_pack = getattr(self, 'held_pack', None), None
+        if held is None: return
+        try: held[1].unlink()
+        except OSError: pass
+        if again and self.latest is None: self.latest = held[0]
+
+    def _send(self, request, path, keys, warnings):
+        """Hands a packed scene to the session."""
+        from . import drag_timing
+        if self.closed or self.stopping or not self.running():
+            try: path.unlink()
+            except OSError: pass
+            return
         self.warnings.emit(warnings)
         # The AOV looked at, said before every scene: a session newly started has not been told, and one told already
         # passes it over.
@@ -366,7 +392,17 @@ class Session(QtCore.QObject):
                     from . import drag_timing
                     if sent.get('written') is not None: drag_timing.add('apply', drag_timing.now() - sent['written'])
                     self.known = sent['keys']; self.acknowledged.emit(generation)
-                else: self.failed.emit(rejected(getattr(self, 'rejection', '')))
+                    # The next, packed meanwhile, sent at once.
+                    held, self.held_pack = getattr(self, 'held_pack', None), None
+                    if held is not None: self._send(*held)
+                else:
+                    # Packed against meshes the session did not take: packed again, unless a newer one waits.
+                    held, self.held_pack = getattr(self, 'held_pack', None), None
+                    if held is not None:
+                        try: held[1].unlink()
+                        except OSError: pass
+                        if self.latest is None: self.latest = held[0]
+                    self.failed.emit(rejected(getattr(self, 'rejection', '')))
                 self._dispatch()
             elif parts[1] == 'DONE' and not self.latest and generation == self.current:
                 # A render done has nothing to hold (hold).
@@ -377,13 +413,13 @@ class Session(QtCore.QObject):
 
     def _error(self, error):
         if error == QtCore.QProcess.FailedToStart and not self.stopping and not self.closed:
-            self.sent = None
+            self.sent = None; self._drop_held(False)
             self.failed.emit('Cannot start MoonLightIPR: ' + self.process.errorString())
 
     def _exit(self, code, status):
         self.idle.cancel()
         self._read()
-        self.sent = None; self.known = set()
+        self.sent = None; self.known = set(); self._drop_held(True)
         # What was being made ready for this process is made ready again for the next, which holds nothing yet.
         if self.packer is not None and not self.packer.abandoned:
             self.packer.abandoned = True
@@ -460,7 +496,7 @@ class Session(QtCore.QObject):
         """End the process and free the GPU, for when another renderer takes over or its scene closes: told to quit,
         and ended outright if it has not within grace milliseconds."""
         self.idle.cancel()
-        self.latest = None; self.sent = None; self.current = None; self._abandon()
+        self.latest = None; self.sent = None; self.current = None; self._drop_held(False); self._abandon()
         if not self.running(): return
         self.stopping = True
         if self.process.write(b'quit\n') < 0:
