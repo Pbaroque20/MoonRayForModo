@@ -146,12 +146,6 @@ judges them against each other:
 - **Still open:** an HDRI on a dome laid along Z (tipped on its side) still differs between the engines; not a usual
   setup.
 
-**The environment lost after a larger scene** (a tester's report: every later scene rendered without its environment
-until Modo restarted) did not happen here. A new scene with a sphere kept its environment (an image-based gradient, and a dwEnvLight) after
-the tester's kitchen in MoonRay XPU, XPU2 and MoonLightIPR, and after the Lamborghini and the dragon in XPU2. It also kept it with the kitchen's XPU2 session, MoonLightIPR's and the material editor's live preview all
-loaded at once. 0.6.3.4.1 adds safeguards for it, and the Render Log says why when an environment does not reach the
-renderers.
-
 ## The final runs before the release (2026-12-03 and 2026-12-04)
 
 - **Round 65, the final re-judgment** (2026-12-03): every suite captured again with the staged kit and judged with that
