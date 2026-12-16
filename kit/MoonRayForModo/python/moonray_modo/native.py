@@ -97,7 +97,7 @@ def environment(directory):
     env['MOONRAY_MODO_WIREFRAME_PRESENCE'] = '1' if wireframe_presence() else '0'
     # An 8-bit texture turned linear by the sRGB curve, as Modo does, not a power of 2.2 (srgb_curve).
     env['MOONRAY_MODO_SRGB_CURVE'] = '1' if srgb_curve() else '0'
-    # XPU2's samples past the first hit from OpenQMC (openqmc): off unless switched on.
+    # XPU2's samples past the first hit from OpenQMC (openqmc): on unless switched off in the preferences.
     env['MOONRAY_MODO_OPENQMC'] = '1' if openqmc() else '0'
     # PATH entries that are not folders passed over as MoonRay looks for itself (dso_search).
     env['MOONRAY_MODO_DSO_SEARCH'] = '1' if dso_search() else '0'
