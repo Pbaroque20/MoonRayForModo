@@ -271,7 +271,9 @@ class ModoDomeLight(unittest.TestCase):
         env = dome(item, warnings)
         self.assertEqual((env['kind'], env['zenith'], env['intensity'], env['camera']), ('constant', [0.2, 0.4, 0.8], 2.5, False))
         self.assertEqual(warnings, [])
-        channels['enable'] = 0
+        channels['radiance'] = 0.0
+        self.assertIsNone(dome(item, warnings))      # no strength: left out, as an environment of none is
+        channels['radiance'], channels['enable'] = 2.5, 0
         self.assertIsNone(dome(item, warnings))
 
     def test_its_pictures_read_as_an_environments(self):

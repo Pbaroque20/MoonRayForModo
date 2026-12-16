@@ -318,6 +318,9 @@ def dome_light(item, warnings):
     if material is not None and not channel(material, 'enable', 1):
         warnings.append('Light %s gives no light: its light material is switched off in the Shader Tree.' % item.name)
         return None
+    # No strength, no light: left out, as an environment of none is (environments.read_environment).
+    if float(channel(item, 'radiance', 1)) <= 0:
+        return None
     # Its pictures: the layers beside its light material (Light Color, as Modo's Shader Tree puts an Image Map on a light),
     # read as an environment's are (environments.read_environment: spherical images, gradients, procedurals, stacks).
     from .layers import ordered_items
