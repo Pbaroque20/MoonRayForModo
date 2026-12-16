@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Raphael Tobar
-// OpenQMC sampling in MoonRay and XPU2 (Source Override MOONRAY_MODO_OPENQMC, tools/port_openqmc.py).
+// OpenQMC sampling in XPU2 (MOONRAY_MODO_OPENQMC; MoonRay's own port was paused and never shipped: MoonRay keeps its sampler).
 //
 // The integrator's samples drawn from OpenQMC's shuffled, Owen-scrambled Sobol sequence: OpenQMC 0.7.1 (Apache-2.0,
 // vendored in moonlightipr/third_party/openqmc), its oqmc::shuffledScrambledSobol, pcg and helpers, written out here as
