@@ -97,7 +97,7 @@ def environment(directory):
     env['MOONRAY_MODO_WIREFRAME_PRESENCE'] = '1' if wireframe_presence() else '0'
     # An 8-bit texture turned linear by the sRGB curve, as Modo does, not a power of 2.2 (srgb_curve).
     env['MOONRAY_MODO_SRGB_CURVE'] = '1' if srgb_curve() else '0'
-    # XPU2's samples past the first hit from OpenQMC (openqmc): on unless switched off in the preferences.
+    # XPU2's samples past the first hit from OpenQMC (openqmc): off unless switched on in the preferences.
     env['MOONRAY_MODO_OPENQMC'] = '1' if openqmc() else '0'
     # PATH entries that are not folders passed over as MoonRay looks for itself (dso_search).
     env['MOONRAY_MODO_DSO_SEARCH'] = '1' if dso_search() else '0'
@@ -508,15 +508,15 @@ def surface_projections():
 
 def openqmc():
     """Whether XPU2 draws its light and BSDF samples past the first hit from OpenQMC's Owen-scrambled Sobol sequence
-    (native-port/modo_openqmc.h; xpu2 cpu_scene.h qmcDepth), spread across a pixel's samples: less noise at the same
-    samples, the same picture converged. XPU2 only; on by default since 2026-12-11 (the user, with Generation Samples 8),
-    off where switched off in the preferences.
+    (native-port/modo_openqmc.h; xpu2 cpu_scene.h qmcDepth), spread across a pixel's samples. Measured against a
+    converged reference it leaves the same noise as without (XPU2's own Sobol sequence already draws the first hit), so
+    it is off by default since 0.6.3.4.1 (on from 0.6.3.1), on where switched on in the preferences. XPU2 only.
     Outside Modo, from MOONRAY_MODO_OPENQMC as it stands, off when that is not set."""
     try:
         from PySide2 import QtCore  # noqa: F401
     except ImportError:
         return os.environ.get('MOONRAY_MODO_OPENQMC', '0') == '1'
-    return str(settings_value('openqmc', True)).lower() in ('true', '1')
+    return str(settings_value('openqmc', False)).lower() in ('true', '1')
 
 
 def srgb_curve():
