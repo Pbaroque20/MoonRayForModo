@@ -72,7 +72,7 @@ class Release(unittest.TestCase):
         state = SimpleNamespace(running=lambda: True, idle=SimpleNamespace(cancel=lambda: calls.append('cancel')),
                                 xpu2_refused='x', latest={'id': 1}, sent=None, applied={'id': 1}, stopping=False,
                                 command_channel=None, root=pathlib.Path(folder.name),
-                                process=SimpleNamespace(kill=lambda: calls.append('kill'), state=lambda: 1))
+                                process=SimpleNamespace(kill=lambda: calls.append('kill'), state=lambda: 1, processId=lambda: 7))
         timer = SimpleNamespace(singleShot=lambda ms, slot: timers.append((ms, slot)))
         with mock.patch.dict(Session.release.__globals__, {'QtCore': SimpleNamespace(QTimer=timer, QProcess=SimpleNamespace(NotRunning=0))}):
             Session.release(state, 10000)
