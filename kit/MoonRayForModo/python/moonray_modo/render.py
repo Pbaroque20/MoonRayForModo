@@ -539,6 +539,44 @@ class Renderer(QtCore.QObject):
             self.process.kill()
         self.status.emit('Stopped')
 
+    def kit_note(self, text):
+        """An event of the kit's own (a safeguard that stepped in), in the Render Log and the MoonRay Terminal: written
+        into the log shown now, and held for the next render's, whose start clears the log (the user, 2026-12-15: "add
+        the diagnostic so that when it triggers it'll fire the event in the render log"). Report a Problem sends both."""
+        from . import terminal
+        terminal.note('Preview', text)
+        line = 'MoonRay for Modo: ' + text + '\n'
+        # At the head of the log shown now, which its trimming keeps (_logged): XPU2 writes 64 KB of the log in
+        # seconds, and a note at its top was gone before the render ended.
+        log, head = getattr(self, 'log', ''), getattr(self, '_kit_head', '')
+        if not log.startswith(head):
+            head = ''
+        self._kit_head = head + line
+        self.log = self._kit_head + log[len(head):]
+        self._notes_held = (getattr(self, '_notes_held', []) + [line])[-20:]
+
+    def _logged(self, text):
+        """The renderer's words added to the log, its last 64 KB kept after the kit's notes at its head (kit_note)."""
+        head = getattr(self, '_kit_head', '')
+        if not self.log.startswith(head):
+            head = self._kit_head = ''
+        self.log = head + (self.log[len(head):] + text)[-65536:]
+
+    def _held_notes(self):
+        """The kit's notes made since the last render began (kit_note), to begin the next render's log with."""
+        held, self._notes_held = getattr(self, '_notes_held', []), []
+        # And the environment's safeguard, as the scene was written (environments._guarded).
+        try:
+            from . import environments, terminal
+            for text in environments.take_events():
+                terminal.note('Preview', text)
+                held.append('MoonRay for Modo: ' + text + '\n')
+        except Exception:
+            pass
+        # The head of the next render's log, kept there as its log is trimmed (_logged).
+        self._kit_head = ''.join(held)
+        return self._kit_head
+
     def release_engines(self):
         """The renderers kept loaded between previews let go, their memory freed: the scene they hold is closed
         (Panel._scene_closed). Each is told to quit and ended if it does not (Session.release)."""
@@ -584,14 +622,14 @@ class Renderer(QtCore.QObject):
         self.passes = [target]
         # The estimate of the time left is of the whole render: it is told what passes there are, by their samples.
         self.progress_state.plan([side*side for side in self.passes],adaptive)
-        self.log = ''
+        self.log = self._held_notes()
         self.bucket_partial = ''
         self._begin_pass(self.active['generation'])
 
     def _begin_moonlightipr(self):
         """Hand the snapshot to the GPU preview; it accumulates and publishes frames itself."""
         request=self.active
-        self.passes=[];self.log='';self.bucket_partial='';self.backend_log=''
+        self.passes=[];self.log=self._held_notes();self.bucket_partial='';self.backend_log=''
         self.phase='render';self.using_session=False;self.gpu_error=False
         self.original_published=False;self.post_jobs=[];self.denoise_result=None
         # With the graphics card it runs on, where the machine says which.
@@ -1021,7 +1059,7 @@ class Renderer(QtCore.QObject):
                     getattr(self,signal).emit(value)
         self.bucket_partial=self.bucket_partial[-65536:]
 
-        self.log = (self.log + text)[-65536:]
+        self._logged(text)
         if self.phase=='render' and getattr(self,'safe_files',None) and self.active and not self.closed and not self.canceled:
             # A safe render's saves are followed as MoonRay reports them: which files of the save now being made
             # are written, and whether a whole save has been made yet.
