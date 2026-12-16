@@ -88,6 +88,12 @@ def has_alpha(path):
         return True
 
 
+# Shrunk with oiiotool's sharp filter, a picture's very bright spots ring: an 8K HDRI's sun (16,000) left light of -756 about
+# it in the map, which MoonRay sampled as black and white speckles, XPU2 darker and MoonLightIPR brighter (a Modo Dome
+# Light's HDRI, the lights suite, 2026-12-15). No light is below none: clamped as it is shrunk.
+CLAMPED = ['--clamp:min=0']
+
+
 def image_pixels(layer, folder, width, height):
     converter=native.tool('oiiotool.exe');runtime=converter.parent
     # Shrunk straight from the image, its colours taken to linear as prepare takes them (textures.color_conversion):
@@ -132,8 +138,8 @@ def image_pixels(layer, folder, width, height):
     if channel in ('use','only'):
         index=alpha_index(info)
         if index>=0:
-            alpha=read([source,'--ch',','.join([str(index)]*3),'--resize','%dx%d!'%(width,height)])[::3]
-    args=[source]+grey+colour+['--resize','%dx%d!'%(width,height),'--unpremult','--ch','R,G,B']
+            alpha=read([source,'--ch',','.join([str(index)]*3),'--resize','%dx%d!'%(width,height)]+CLAMPED)[::3]
+    args=[source]+grey+colour+['--resize','%dx%d!'%(width,height)]+CLAMPED+['--unpremult','--ch','R,G,B']
     if channel=='only':
         if alpha is None:alpha=(1.0,)*(width*height)
         # Alpha is linear data; never apply an input color transform to it.
@@ -393,7 +399,7 @@ def texture(environment, width=512, height=256, renderer=True):
     # A stack with a layer laid by one of Modo's other projections is named by their arithmetic's version too.
     from .environment_projections import VERSION
     projected = VERSION + '|' if any(layer.get('projection') for layer in environment['layers']) else ''
-    digest = hashlib.sha256(('stack-v10-daylight|%s%dx%d|'%(projected,width,height)+json.dumps([environment,textures._policy.get()],sort_keys=True)).encode()).hexdigest()
+    digest = hashlib.sha256(('stack-v11-clamped|%s%dx%d|'%(projected,width,height)+json.dumps([environment,textures._policy.get()],sort_keys=True)).encode()).hexdigest()
     folder = cache_root() / 'Environments'
     folder.mkdir(parents=True,exist_ok=True)
     target = folder/(digest+'.pfm')

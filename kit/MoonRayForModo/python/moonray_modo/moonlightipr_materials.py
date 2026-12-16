@@ -2037,6 +2037,10 @@ class Compiler:
             # Its own shape, its longer side at the limit: --fit pads to the square, and Dose's 2103x1673 label filled
             # only the middle of its UVs, the can dark above and below it.
             args += ['--resize', '%dx%d' % fitted(width, height, self.side if side is None else side)]
+            if hdr:
+                # An HDR image's very bright spots ring below zero as it is shrunk (an 8K HDRI's sun left -889 about it):
+                # no light, nor colour, is below none (environment_layers.CLAMPED).
+                args += ['--clamp:min=0']
         target.parent.mkdir(parents=True, exist_ok=True)
         staged = target.with_name(target.stem + '-' + uuid.uuid4().hex + target.suffix)
         try:

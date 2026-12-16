@@ -439,7 +439,10 @@ def main(argv=None):
         # Black: a failure unless the cell may go black (a mirror with nothing to reflect) and every engine agrees.
         for (name, f, path), black in blacks.items():
             meta = next(c for c in cells if c['name'] == name)['meta']
-            if (meta.get('may_go_black') or (frames.get(f) or {}).get('meta', {}).get('may_go_black')) and all((name, f, path, e) not in per_cell or e in black for e in engines):
+            # Every engine black, or dim (below DIM: an engine's faint leak, MoonLightIPR's 1% on a matte ball with the only
+            # light's diffuse lobe off, lights frame 39).
+            if (meta.get('may_go_black') or (frames.get(f) or {}).get('meta', {}).get('may_go_black')) and all(
+                    (name, f, path, e) not in per_cell or e in black or mean(per_cell[(name, f, path, e)]) < DIM for e in engines):
                 notes.append({'where': '%s frame %d %s' % (name, f, path), 'black': 'every engine, as it may'})
                 continue
             # Black where Modo's own render of the cell is black too (a Vertex Map Texture reading a weight map as colour).

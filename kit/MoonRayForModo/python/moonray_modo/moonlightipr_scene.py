@@ -200,14 +200,15 @@ def environment_image(item, runtime, full=False):
     # A Render's full-size environment is named anew ('full-rows'): one made before pfm_files had its bands out of order
     # (an 8K HDRI's ceiling lights below its floor); realtime's, made smaller, was right.
     digest = hashlib.sha256(repr((str(source.resolve()), stat.st_size, stat.st_mtime_ns, space, ocio, working, 'full-rows' if full else ENVIRONMENT_IMAGE,
-                                  'moonlightipr-env-v3')).encode()).hexdigest()
+                                  'moonlightipr-env-v4')).encode()).hexdigest()
     target = cache_folder() / (digest + '.pfm')
     if not target.is_file() or not target.stat().st_size:
         compiler = Compiler(runtime)
         steps = ((['--colorconvert', 'sRGB', 'linear'] if space == 'sRGB' else [])
                  + (['--ccmatrix', matrix_argument(TO_AP1)] if working else [])
-                 # A Render's at its own size, realtime's fitted to ENVIRONMENT_IMAGE.
-                 + ([] if full else ['--resize', '%dx%d' % ENVIRONMENT_IMAGE]))
+                 # A Render's at its own size, realtime's fitted to ENVIRONMENT_IMAGE: clamped at none as it is shrunk, its
+                 # very bright spots ringing below zero otherwise (environment_layers.CLAMPED).
+                 + ([] if full else ['--resize', '%dx%d' % ENVIRONMENT_IMAGE, '--clamp:min=0']))
         if not ocio:
             compiler.convert(source, target, True, steps)
         else:
