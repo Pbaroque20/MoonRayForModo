@@ -12,6 +12,7 @@ from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
+import moonray_modo  # noqa: E402  (the package itself, before load's stand-ins: patch.dict takes back what it adds)
 
 
 def load():
