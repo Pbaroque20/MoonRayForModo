@@ -369,7 +369,12 @@ using PlanView=std::shared_ptr<const Plan>;
 // camera's visible geometry first (visibility_first.h); a stand-in of the plan before is taken over as it is.
 // cancel: set, the preparation ends (Cancelled) before its next geometry, never inside a tessellation: the session's
 // quit, or a scene loaded anew, abandons the full plan behind a coarse first pass without waiting for it.
-struct Limits {size_t vertices=16000000,triangles=16000000,bytes=1ull<<30,objects=1000000,pixels=size_t(16384)*16384,gpuBytes=~size_t(0);bool coarse=false;
+// The most vertices or triangles a scene may have (Limits::vertices, ::triangles): OptiX's most primitives in one
+// acceleration structure (2^29). The session sets the scene's own from the card's memory (geometryCountFor).
+constexpr size_t HardGeometryCount=size_t(1)<<29;
+// The count the default Limits allow, and the least a card's memory sets (a smaller card keeps what it had).
+constexpr size_t DefaultGeometryCount=16000000;
+struct Limits {size_t vertices=DefaultGeometryCount,triangles=DefaultGeometryCount,bytes=1ull<<30,objects=1000000,pixels=size_t(16384)*16384,gpuBytes=~size_t(0);bool coarse=false;
  std::shared_ptr<const std::set<std::string>> fullDetail;std::shared_ptr<const std::atomic<bool>> cancel;};
 // A preparation abandoned (Limits::cancel).
 struct Cancelled:std::exception{const char* what()const noexcept override{return "preparation abandoned";}};
@@ -3351,7 +3356,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
  need(bool(frame),"Missing canonical snapshot");{auto& l=prepLaps();l.laps.clear();l.parts.clear();l.last=std::chrono::steady_clock::now();}subdTimes().reset();
  {auto& c=geometryCacheCounts();c.reused=0;c.saved=0;c.reusedBytes=0;}
  const Limits hard{};
- need(limits.vertices>0&&limits.vertices<=hard.vertices&&limits.triangles>0&&limits.triangles<=hard.triangles&&
+ need(limits.vertices>0&&limits.vertices<=HardGeometryCount&&limits.triangles>0&&limits.triangles<=HardGeometryCount&&
       limits.bytes>0&&limits.bytes<=HardGeometryBytes&&limits.objects>0&&limits.objects<=hard.objects&&limits.pixels>0&&limits.pixels<=hard.pixels,"Invalid preparation limits");
  auto plan=std::make_shared<Plan>();plan->source=frame;plan->domain=domain;need(domain==Domain::Planar||domain==Domain::DiffuseMesh||gpuTextures(domain),"Unknown scene domain");bool spatial=isSpatial(domain);
  const auto& sv=context.getSceneVariables();
@@ -3371,7 +3376,13 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   if(o->getSceneClass().getName()=="RdlMeshGeometry"){
    auto& v=o->get<rdl::Vec3fVector>("vertex_list");auto& t=o->get<rdl::IntVector>("face_vertex_count");auto& ind=o->get<rdl::IntVector>("vertices_by_index");
    size_t faces=0,corners=0;for(int n:t){faces+=n>=3?size_t(n-2):0;corners+=n>0?size_t(n):0;}need(corners==ind.size(),o->getName()+": face vertex counts ("+std::to_string(corners)+" corners in "+std::to_string(t.size())+" faces) do not match the vertex indices ("+std::to_string(ind.size())+")");
-   need(v.size()<=limits.vertices-verts&&faces<=limits.triangles-tris,"Geometry count budget");verts+=v.size();tris+=faces;
+   if(!(v.size()<=limits.vertices-verts&&faces<=limits.triangles-tris)){
+    // Said with its numbers (the user, 2026-12-16: a replicator's copies passed it with no word of how far): the scene's
+    // count so far and what this card holds.
+    auto m=[](size_t n){char b[32];std::snprintf(b,sizeof b,"%.1f M",double(n)/1e6);return std::string(b);};
+    throw Unsupported("Geometry count budget: "+m(tris+faces)+" triangles and "+m(verts+v.size())+" vertices by "+o->getName()+
+                      ", this card holds "+m(limits.triangles)+" of each");}
+   verts+=v.size();tris+=faces;
   }
  }
  need(verts*sizeof(V3)+tris*sizeof(Tri)<=limits.bytes,geometryBudgetText(verts*sizeof(V3)+tris*sizeof(Tri),limits.bytes));

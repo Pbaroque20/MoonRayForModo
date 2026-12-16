@@ -46,6 +46,32 @@ class Replicator(unittest.TestCase):
         self.assertEqual(identities[0], 'replicator035|m|0')
         motion.indexed(meshes, 'meshes')  # no 'Motion blur requires unique meshes identities'
 
+    def projected(self, object_space):
+        layer = {'coordinate_key': 'planar0', 'projection': 'planar', 'axis': 'z',
+                 'locator_matrix': list(rdla.IDENTITY), 'object_space': object_space}
+        surfaces = [surface(1, 'replicator035', i, 1, x=i) for i in range(4)]
+        return evaluated.meshes(data(surfaces), {'m': {'layers': [layer]}}, [])
+
+    def test_object_space_projections_keep_the_copies_instances(self):
+        # The same on every copy: one mesh and its 4 instances, its projected coordinates made once (the user's
+        # replicator of 2,652 copies went to XPU2 as as many meshes, 2026-12-16).
+        meshes = self.projected(True)
+        self.assertEqual(len(meshes), 1)
+        self.assertEqual(len(meshes[0]['instances']), 4)
+        self.assertIn('planar0', meshes[0]['uv_sets'])
+
+    def test_world_space_projections_give_each_copy_its_own_mesh(self):
+        # Each copy stands elsewhere in the world, so its coordinates are its own.
+        meshes = self.projected(False)
+        self.assertEqual(len(meshes), 4)
+        self.assertNotIn('instances', meshes[0])
+        self.assertNotEqual(meshes[0]['uv_sets']['planar0'], meshes[1]['uv_sets']['planar0'])
+
+    def test_front_projections_give_each_copy_its_own_mesh(self):
+        self.assertTrue(evaluated._per_copy({'projection': 'front', 'object_space': True}))
+        self.assertFalse(evaluated._per_copy({'projection': 'planar', 'object_space': True}))
+        self.assertFalse(evaluated._per_copy({'projection': 'uv'}))
+
 
 if __name__ == '__main__':
     unittest.main()
