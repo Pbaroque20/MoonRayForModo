@@ -29,6 +29,13 @@ NAMES = tuple(['nothing touched'] + [word + ' dragged' for word in os.environ.ge
 
 
 def save():
+    # MoonLightIPR's own lines from the Terminal (a session that crashes says why there: "terminate called ...").
+    try:
+        from moonray_modo import terminal
+        result['moonlightipr_terminal'] = [[str(x)[:300] for x in e] for e in list(terminal._entries)
+                                           if 'MoonLightIPR' in str(e[3:4]) or 'terminate' in str(e[4:5]) or 'crashed' in str(e[4:5])][-40:]
+    except Exception as exc:
+        result['moonlightipr_terminal'] = ['not read: %s' % exc]
     (out / 'report.json').write_text(json.dumps(result, indent=1, default=str))
 
 

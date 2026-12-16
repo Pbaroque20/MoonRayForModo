@@ -367,6 +367,8 @@ struct Renderer::Impl {
     // (DeviceGlitter::flakes); the materials' paint slots as uploaded, and which hold glitter, whose flakes pointer is set
     // as a render starts (flakeTarget).
     bool keepFlakes = false;
+    bool lightPickScene = false;   // more than four lights: one picked a sample (setLights)
+    bool dragShading = false;      // a followed drag's step (setDragShading)
     Buffer flakes, instancers, rests;
     DevicePtr instancersAt = 0, restsAt = 0;
     std::vector<DeviceIridescence> paintSlots;
@@ -2468,7 +2470,8 @@ void Renderer::setLights(const Light* lights, size_t count) {
         light.cumulative = running += light.pick;
     }
     if (!table.empty()) table.back().cumulative = 1.0f;
-    impl->params.lightPick = count > 4;
+    impl->lightPickScene = count > 4;
+    impl->params.lightPick = impl->lightPickScene || (impl->dragShading && count > 1);   // params.lightCount is set below
     impl->lightDistributions.upload(distributions);
     for (size_t i = 0; i < count; ++i)
         if (distributionStart[i] != size_t(-1)) table[i].distribution = impl->lightDistributions.ptr + distributionStart[i] * sizeof(float);
@@ -2594,6 +2597,16 @@ void Renderer::setSampleClamp(float value, uint32_t depth) {
 
 void Renderer::setMaxSubsurface(uint32_t perPath) {
     impl->params.maxSubsurface = perPath;
+    impl->restart();
+}
+
+void Renderer::setDragShading(bool on) {
+    // One light a sample, picked by power, while a drag is followed (as a scene of more than four lights always is):
+    // only with two lights or more. The kernel reads the light it picks, and with none (a scene lit by its environment
+    // alone, the AC Cobra) that read was past the table's end: CUDA error 700 on the first drag step.
+    if (impl->dragShading == on) return;
+    impl->dragShading = on;
+    impl->params.lightPick = impl->lightPickScene || (on && impl->params.lightCount > 1);
     impl->restart();
 }
 

@@ -163,7 +163,10 @@ int main(int argc, char** argv) {
         renderer.setAovs(true);
         moonlightipr::SceneLoader loader(renderer);
         std::cout << "MoonLightIPR GPU preview on " << renderer.deviceName() << std::endl;
-        Commands commands;
+        // Kept for the life of the process, never destroyed: its reader thread is detached and still blocked on standard
+        // input when the session ends, and a failure's return used to destroy its lock under it, the thread then
+        // throwing std::system_error ("Invalid argument") and the process ending 0xC0000409 with the failure unsaid.
+        Commands& commands = *new Commands;
         ModoSharedImage sharedImage;
         std::vector<float> pixels;
 

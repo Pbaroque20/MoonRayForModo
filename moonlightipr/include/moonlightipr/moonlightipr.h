@@ -595,6 +595,8 @@ public:
     // presenceShadows: whether a surface that is partly absent casts a lighter shadow, or a whole one as MoonRay's does unless asked.
     // mirrorBounces: smooth glass crossings past Total bounces, with MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL on (MoonRay's
     // max_mirror_depth).
+    // A step of a followed drag shaded as a material preview: one light a sample (the session also cuts the bounces).
+    void setDragShading(bool on);
     void setMaxDepth(uint32_t bounces, uint32_t diffuseBounces = 2, uint32_t glossyBounces = 2, uint32_t volumeBounces = 1, bool presenceShadows = true,
                      uint32_t mirrorBounces = 4);
     // What the camera's rays read each image at, as rendered so far: the most texels across each image (by its index),
