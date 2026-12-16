@@ -1005,18 +1005,23 @@ def displacement_inputs(material):
 
 
 def displaced(mesh, key, flags, payload, materials, material_index, warnings, limit=None, camera=None, width=0, moonray_cap=True,
-              even_budget=None, cap=None):
+              even_budget=None, cap=None, programs=None):
     """A mesh as the session displaces it, where one of its materials displaces it (form 'L'): after its data, how many
     times to split each triangle into four, the material its instances give it, and each displacing material's
     program (moonlightipr_materials.displacement_tree), as its count and its operations. The key then names the
-    displacement too, which a change to it makes again."""
+    displacement too, which a change to it makes again. programs: each material's program by its tag, worked out once
+    a pack and shared (moonlightipr_scene._pack)."""
     from .moonlightipr_materials import displacement
+    programs = {} if programs is None else programs
     tags = face_tags.worn(mesh)
     distances = []
     read = b''
     for tag in sorted(tags):
-        held = materials.get(tag if tag in materials else '')
-        program = displacement(held) if held else None
+        name = tag if tag in materials else ''
+        held = materials.get(name)
+        if name not in programs:
+            programs[name] = displacement(held) if held else None
+        program = programs[name]
         if program:
             read += displacement_inputs(held)
         if program:
@@ -1825,10 +1830,17 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     from . import moonlightipr_detail
     from .moonlightipr_materials import displacement as displacement_program
 
+    # Whether each material displaces, worked out once a pack: asked mesh by mesh, a car's 320 meshes worked out its
+    # 25 materials' programs 456 times (about 20 ms of each step of a drag).
+    displacing = {}
+
     def displaces(mesh):
         for tag in face_tags.worn(mesh):
-            held = materials.get(tag if tag in materials else '')
-            if held and displacement_program(held):
+            name = tag if tag in materials else ''
+            if name not in displacing:
+                held = materials.get(name)
+                displacing[name] = displacement_program(held) if held else None
+            if displacing[name]:
                 return True
         return False
     global LAST_REFINABLE
@@ -1927,7 +1939,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
                                         cutting if scene.get('_draft') and wears_ocean(mesh, materials, seas)
                                         else sea_camera if sea_camera is not None else scene.get('camera'), width,
                                         not wears_ocean(mesh, materials, seas), even_budget,
-                                        None if wears_ocean(mesh, materials, seas) else cap)
+                                        None if wears_ocean(mesh, materials, seas) else cap, programs=displacing)
         if key not in order:
             order[key] = len(meshes)
             # Send the data once per session; later scenes refer to it by key.

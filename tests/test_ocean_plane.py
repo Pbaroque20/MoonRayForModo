@@ -208,7 +208,7 @@ class DraftSplit(unittest.TestCase):
         seen = {}
         real = moonlightipr_scene.displaced
 
-        def displaced(mesh, *args):
+        def displaced(mesh, *args, **kwargs):
             seen[mesh['name']] = args[7]    # the camera: after key, flags, payload, materials, index, warnings, limit
             return real(mesh, *args)
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(ocean, 'folder', return_value=pathlib.Path(folder)), \
@@ -251,7 +251,7 @@ class RealtimeSeaOnce(unittest.TestCase):
         keys = {}
         real = moonlightipr_scene.displaced
 
-        def displaced(mesh, key, *args):
+        def displaced(mesh, key, *args, **kwargs):
             made = real(mesh, key, *args)
             if made[0] != key:
                 keys[mesh['name']] = made[0]
