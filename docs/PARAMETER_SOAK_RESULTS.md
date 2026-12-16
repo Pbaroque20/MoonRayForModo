@@ -54,6 +54,7 @@ This page records what each run found and what was done about it, newest run fir
 | render_settings | 12 | 2026-12-03 | SHIPPABLE (0 failures; was 8) | Round 65 |
 | source_overrides | 23 | 2026-12-03 | SHIPPABLE (0 failures) | Round 65; 8-bit textures follow the sRGB curve (Source Override, 20172887) |
 | lights | 91 | 2026-12-03 | SHIPPABLE (0 failures; was 51 on 11-30) | Round 65. [Round 50](#lights-round-50-shippable-0-failures-was-51-on-2026-11-30): MoonLightIPR's Modo Mesh Light at full strength, a link to the environment names a MoonRay EnvLight, Rect Spread in MoonLightIPR |
+| lights: environment | 18 frames | 2026-12-15 | SHIPPABLE (0 failures; was 4) | For 0.6.3.4.1: Modo Dome Lights and dwEnvLight parameters ([below](#environments-and-dome-lights-for-06341-2026-12-15)) |
 | outputs | — | 2026-12-03 | SHIPPABLE (0 failures; was 11) | Round 65, fresh renders |
 | session | — | not run | — | Modo's own Save / Don't Save dialog stops the probe |
 | processing | 142 | 2026-12-03 | SHIPPABLE (0 failures against Modo's own render; was 501) | Round 65. EasyGrad gives the first colour under Cusp 1 before any span, as Modo; Process Bias and Gain followed. [Details](#processing-round-46-judged-2026-12-02-against-modos-own-render-501-failures) |
@@ -122,6 +123,34 @@ MoonLightIPR; now (bottom), all three alike.
 now (right column).
 
 ![Tiles against Modo](images/parameter-soak/tiles-against-modo.jpg)
+
+## Environments and dome lights, for 0.6.3.4.1 (2026-12-15)
+
+The lights suite's environment group, new for 0.6.3.4.1, renders each frame in MoonRay, XPU2 and MoonLightIPR and
+judges them against each other:
+
+- **Modo Dome Light:** on, Radiance, colour, Visible to Camera, and a Spherical HDRI on it.
+- **dwEnvLight:** intensity, exposure, colour, visible in camera, Replace Modo Environment off, the diffuse lobe off;
+  with an HDRI, turned and desaturated.
+
+**First judgment: 4 failures. Final (round 4): SHIPPABLE, 0 failures.**
+
+- **A textured dome's HDRI disagreed between the engines** (XPU2 0.35 of MoonRay's brightness, MoonLightIPR 1.29, and
+  MoonRay speckled black and white). Shrunk for the environment, the HDRI's sun (about 16,000) rang below zero around
+  it, down to -889. Fixed: every shrunk environment image is clamped at zero, in the kit's environment and in
+  MoonLightIPR's. With the HDRI laid along Y, as HDRIs are, the engines agree (the frame changes by 0.50, 0.50 and 0.50 of the frame it is judged against).
+- **The diffuse lobe off** turns a matte ball black, as it should; the judge now accepts it. MoonLightIPR leaves about
+  1% of the light on it, too little to matter.
+- **Changes too small to judge** (30-32, 42): the same in every engine, and each parameter is shown to work in another
+  frame.
+- **Still open:** an HDRI on a dome laid along Z (tipped on its side) still differs between the engines; not a usual
+  setup.
+
+**The environment lost after a larger scene** (a tester's report: every later scene rendered without its environment
+until Modo restarted) did not happen here. A new scene with a sphere kept its environment (an image-based gradient, and a dwEnvLight) after
+the tester's kitchen in MoonRay XPU, XPU2 and MoonLightIPR, and after the Lamborghini and the dragon in XPU2. It also kept it with the kitchen's XPU2 session, MoonLightIPR's and the material editor's live preview all
+loaded at once. 0.6.3.4.1 adds safeguards for it, and the Render Log says why when an environment does not reach the
+renderers.
 
 ## The final runs before the release (2026-12-03 and 2026-12-04)
 
