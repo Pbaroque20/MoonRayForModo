@@ -1750,7 +1750,7 @@ inline volume::Shader admitVdbVolume(const rdl::SceneObject& g,const rdl::SceneO
  s.interpolation=unsigned(std::min(std::max(get<rdl::Int>(g,"interpolation"),0),2));
  auto rgb=[&](const char* n){auto c=get<rdl::Rgb>(o,n);need(std::isfinite(c.r)&&std::isfinite(c.g)&&std::isfinite(c.b),o.getName()+": invalid "+n);return V3{c.r,c.g,c.b};};
  if(rainOn){const volume::Shader r=admitRainVolume(o,lightSet,plan);
-  s.gain=V3{r.attenuationColor.x*r.intensity,r.attenuationColor.y*r.intensity,r.attenuationColor.z*r.intensity};s.colorMult=V3{1,1,1};s.incandescence=V3{0,0,0};
+  s.gain=V3{r.attenuationColor.x*r.intensity,r.attenuationColor.y*r.intensity,r.attenuationColor.z*r.intensity};s.colorMult=r.albedoColor;s.incandescence=V3{0,0,0};
   s.rainbow=r.rainbow;s.rainSizes=r.rainSizes;s.rainDepthGrid=r.rainDepthGrid;s.rainCoreDepth=r.rainCoreDepth;for(int k=0;k<12;++k)s.rainToLocal[k]=r.rainToLocal[k];}
  else{s.gain=rgb("opacity_gain_mult");s.colorMult=rgb("color_mult");s.incandescence=rgb("incandescence_gain_mult");}
  // The same as a mapped volume's base values (mappedAt): extinction gain, albedo, emission.
@@ -1877,7 +1877,7 @@ inline volume::Shader admitRainVolume(const rdl::SceneObject& o,unsigned lightSe
  for(unsigned k=0;k<volume::MappedCount;++k)s.regs[k]=shade::MapNoRegister;
  const float rate=f1("rain_rate"),density=std::max(0.0f,f1("density"));
  const float sigma=rate>0.0f?float(rainbow::Mixer::marshallPalmerExtinction(rate))*density:std::max(0.0f,f1("extinction"))*density;
- V3 keep{1,1,1};
+ V3 keep{1,1,1},hazeAlbedo{1,1,1};
  // Its curtain (set by the kit: rainbow/rain_overlay.h): world to its own frame, half sizes, fade, and its sun.
  rainbow::Curtain curtain;
  if(all.count("curtain_to_local")){const auto& m=get<rdl::FloatVector>(o,"curtain_to_local");if(m.size()==12)for(int k=0;k<12;++k)curtain.toLocal[k]=m[k];}
@@ -1903,7 +1903,9 @@ inline volume::Shader admitRainVolume(const rdl::SceneObject& o,unsigned lightSe
      curtain.sigma=sigma*(mixer->keep[0]+mixer->keep[1]+mixer->keep[2])/3.0f;
      plan.rainOverlays.push_back(volume::RainOverlay{curtain,unsigned(plan.rainbowViews.size()-1)});overlay=true;
      s.rainOverlay=unsigned(plan.rainOverlays.size());}
-    else{keep=V3{mixer->keep[0],mixer->keep[1],mixer->keep[2]};s.rainbow=unsigned(plan.rainbowViews.size());
+    else{keep=V3{mixer->keep[0]*mixer->extinction[0],mixer->keep[1]*mixer->extinction[1],mixer->keep[2]*mixer->extinction[2]};s.rainbow=unsigned(plan.rainbowViews.size());
+     // A haze (its table's albedo: smoke and dust take some of what they scatter; RainVolume.cc albedo).
+     hazeAlbedo=V3{mixer->albedo[0],mixer->albedo[1],mixer->albedo[2]};
      // An iridescent cloud (edge_drop_radius, RainVolume.cc makeSizes): its droplets from the edge's size to the
      // core's, a phase each side by side in the rainbows (volume_core.h rainAt picks one by the extinction there), the
      // extinction the core's. Its one phase above stays first's place-holder: the sizes follow it.
@@ -1934,7 +1936,7 @@ inline volume::Shader admitRainVolume(const rdl::SceneObject& o,unsigned lightSe
          s.rainDepthGrid=unsigned(plan.volumeGrids.size());plan.volumeGrids.push_back(std::move(g));plan.volumeGridViews.push_back(view);
          const auto& m=get<rdl::FloatVector>(o,"curtain_to_local");for(int k=0;k<12;++k)s.rainToLocal[k]=m[k];
          s.rainCoreDepth=std::max(1e-6f,f1("core_depth"));}}}}}}}}
- s.attenuationColor=keep;s.albedoColor=V3{1,1,1};s.intensity=overlay?0.0f:sigma;s.factor=1.0f;
+ s.attenuationColor=keep;s.albedoColor=hazeAlbedo;s.intensity=overlay?0.0f:sigma;s.factor=1.0f;
  // Feathered (and a medium): uneven, its extinction times the fade (volume_core.h rainFade), marched in steps of a
  // tenth of the fade's narrowest reach. Its frame is the kit's, world to the curtain's, as XPU2 marches in world space.
  if(!overlay&&curtain.feather>0.0f&&all.count("curtain_to_local")&&get<rdl::FloatVector>(o,"curtain_to_local").size()==12){

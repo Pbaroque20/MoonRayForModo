@@ -1989,7 +1989,8 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
                 rainMixers.push_back(std::move(mixer));
                 rainOverlays.push_back(o);
             } else if (made) {
-                for (int c = 0; c < 3; ++c) fog.extinction[c] *= mixer.keep[c];
+                // A haze takes each colour by its own and absorbs some of what it stops (its table: RainVolume.cc's).
+                for (int c = 0; c < 3; ++c) fog.extinction[c] *= mixer.keep[c] * mixer.extinction[c], fog.albedo[c] *= mixer.albedo[c];
                 rainViews.push_back(mixer.view());
                 rainMixers.push_back(std::move(mixer));
                 fog.rainbow = unsigned(rainViews.size());

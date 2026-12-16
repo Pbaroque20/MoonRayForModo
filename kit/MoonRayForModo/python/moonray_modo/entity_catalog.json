@@ -8298,20 +8298,35 @@
     "placed": false,
     "source": "kit",
     "attributes": {
+      "particles": {
+        "name": "particles",
+        "type": "Int",
+        "default": 0,
+        "group": "Fog",
+        "label": "particles",
+        "enum": {
+          "water droplets": 0,
+          "dust": 1,
+          "smoke": 2,
+          "sea salt": 3,
+          "sulfate": 4
+        },
+        "comment": "What the fog or haze is made of. Water droplets: fog and cloud, with their glory, corona and fogbow. Dust, smoke, sea salt and sulfate: haze, whose colour comes from its particles' size and what they are made of: fine particles take more blue than red, so the sun seen through them reddens and the haze looks bluish from the side; particles near 1 micrometre can make a blue sun or moon. Smoke and dust absorb some light: darker, browner haze. A haze shows nothing with Hide Drops on, which keeps only the colours of the glory, corona and fogbow."
+      },
       "droplet_radius": {
         "name": "droplet_radius",
         "type": "Float",
         "default": 10.0,
         "group": "Fog",
-        "label": "droplet radius (um)",
-        "comment": "The droplets' mean radius, in micrometres (1 to 25; fog and cloud about 10). Seen from the sun's side, they make a glory: coloured rings about the point opposite the sun, around the camera's shadow on the fog. Looking toward the sun, a corona: coloured rings about the sun. Smaller droplets give wider rings, and a broader, whiter fogbow."
+        "label": "particle radius (um)",
+        "comment": "The particles' mean radius, in micrometres: water droplets 1 to 25, haze 0.02 to 5. Small water droplets show wide coronas and glories; large ones narrow rings and a white fogbow. Haze below about 0.3 reddens the sun; around 1, the haze is grey-white."
       },
       "droplet_spread": {
         "name": "droplet_spread",
         "type": "Float",
         "default": 0.1,
         "group": "Fog",
-        "label": "droplet spread",
+        "label": "particle spread",
         "comment": "How much the droplets' sizes vary (the deviation of their natural logarithm): 0 for droplets all alike, the most rings; about 0.1 in a fresh fog; larger washes the rings out."
       },
       "visibility": {
@@ -8375,10 +8390,10 @@
         "type": "Vec3f"
       },
       "modo_sun": {
-        "comment": "The directional light that is the sun. The rainbow forms around the point opposite it, 42 degrees out: place the curtain on the far side of the scene from the sun to see it.",
+        "comment": "The directional light that is the sun. The rainbow forms around the point opposite it, 42 degrees out: place the curtain on the far side of the scene from the sun to see it. A directional light standing for the moon works the same: a moonbow, a lunar corona or halo, as faint as its light.",
         "group": "Fog",
         "interface": "LIGHT",
-        "label": "sun",
+        "label": "sun or moon",
         "name": "modo_sun",
         "type": "SceneObject*"
       },
@@ -8511,10 +8526,10 @@
         "type": "Vec3f"
       },
       "modo_sun": {
-        "comment": "The directional light that is the sun. The rainbow forms around the point opposite it, 42 degrees out: place the curtain on the far side of the scene from the sun to see it.",
+        "comment": "The directional light that is the sun. The rainbow forms around the point opposite it, 42 degrees out: place the curtain on the far side of the scene from the sun to see it. A directional light standing for the moon works the same: a moonbow, a lunar corona or halo, as faint as its light.",
         "group": "Ice",
         "interface": "LIGHT",
-        "label": "sun",
+        "label": "sun or moon",
         "name": "modo_sun",
         "type": "SceneObject*"
       },
@@ -8625,10 +8640,10 @@
         "type": "Vec3f"
       },
       "modo_sun": {
-        "comment": "The directional light that is the sun. The rainbow forms around the point opposite it, 42 degrees out: place the curtain on the far side of the scene from the sun to see it.",
+        "comment": "The directional light that is the sun. The rainbow forms around the point opposite it, 42 degrees out: place the curtain on the far side of the scene from the sun to see it. A directional light standing for the moon works the same: a moonbow, a lunar corona or halo, as faint as its light.",
         "group": "Rain",
         "interface": "LIGHT",
-        "label": "sun",
+        "label": "sun or moon",
         "name": "modo_sun",
         "type": "SceneObject*"
       },
@@ -8833,10 +8848,10 @@
         "type": "String"
       },
       "modo_sun": {
-        "comment": "The directional light that is the sun. The cloud's colours show within about 10 to 30 degrees of it: made, the cloud stands between the camera and the sun.",
+        "comment": "The directional light that is the sun. The cloud's colours show within about 10 to 30 degrees of it: made, the cloud stands between the camera and the sun. A directional light standing for the moon works the same: a moonbow, a lunar corona or halo, as faint as its light.",
         "group": "Cloud",
         "interface": "LIGHT",
-        "label": "sun",
+        "label": "sun or moon",
         "name": "modo_sun",
         "type": "SceneObject*"
       },

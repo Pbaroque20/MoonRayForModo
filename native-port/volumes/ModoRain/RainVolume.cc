@@ -78,7 +78,8 @@ public:
 
     Color albedo(moonray::shading::TLState*, const moonray::shading::State&, const Color&, float) const override
     {
-        return sWhite;  // water takes almost none of the light it scatters
+        // Water takes almost none of the light it scatters; a haze's smoke or dust some (its table's albedo).
+        return mMixer ? Color(mMixer->albedo[0], mMixer->albedo[1], mMixer->albedo[2]) : sWhite;
     }
 
     Color emission(moonray::shading::TLState*, const moonray::shading::State&, const Color&) const override
@@ -166,8 +167,10 @@ protected:
             moonray::shading::modo_rainbow::setOverlay(this, &mCurtain, &mView);
             return;
         }
-        // The forward peak goes on as it was: only the rest is taken out of the light, and scattered.
-        mExtinction = Color(sigma * mMixer->keep[0], sigma * mMixer->keep[1], sigma * mMixer->keep[2]);
+        // The forward peak goes on as it was: only the rest is taken out of the light, and scattered. A haze takes each
+        // colour by its own (its table's extinction over green's: sigma is green's).
+        mExtinction = Color(sigma * mMixer->keep[0] * mMixer->extinction[0], sigma * mMixer->keep[1] * mMixer->extinction[1],
+                            sigma * mMixer->keep[2] * mMixer->extinction[2]);
         moonray::shading::modo_rainbow::set(this, &mView);
         if (mCloud && !overlay) makeSizes(*table, sigma);
     }

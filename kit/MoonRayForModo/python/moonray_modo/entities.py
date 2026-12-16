@@ -177,6 +177,16 @@ def ice_halo_table():
     return (Path(__file__).resolve().parents[2] / 'assets' / 'ice_halo_phase.bin').as_posix()
 
 
+# dwFogVolume's Particles past water (the user, 2026-12-16: coloured haze and sunsets): each its own table
+# (rainbow/mie_tables.cpp haze mode: its extinction and albedo per colour), shipped with the kit.
+HAZES = {1: 'dust', 2: 'smoke', 3: 'salt', 4: 'sulfate'}
+
+
+def haze_table(kind):
+    """The table a haze of one kind (HAZES' names) scatters by, in the kit's assets."""
+    return (Path(__file__).resolve().parents[2] / 'assets' / ('haze_%s_phase.bin' % kind)).as_posix()
+
+
 def replaces_environment(scene):
     """Whether a MoonRay environment light is set to stand in for Modo's own environments: one that is on, and whose
     picture (where it names one) is a file there to read. One whose picture is missing or empty lit nothing and left the
@@ -2488,12 +2498,21 @@ def fog_as_rain(entity):
         return cloud_as_rain(entity)
     if entity.get('class') != 'FogVolume':
         return entity
-    radius_um = min(25.0, max(1.0, float(value(entity, 'droplet_radius'))))
+    # Water droplets, or a haze's particles (Particles: dust, smoke, sea salt, sulfate), each kind its own table and sizes.
+    try:
+        kind = HAZES.get(int(value(entity, 'particles') or 0))
+    except (TypeError, ValueError):
+        kind = None
+    low, high = (0.02, 5.0) if kind else (1.0, 25.0)
+    radius_um = min(high, max(low, float(value(entity, 'droplet_radius'))))
     spread = max(0.0, float(value(entity, 'droplet_spread')))
     visibility = max(0.01, float(value(entity, 'visibility')))
-    parameters = {k: v for k, v in entity['parameters'].items() if k not in ('droplet_radius', 'droplet_spread', 'visibility')}
+    parameters = {k: v for k, v in entity['parameters'].items() if k not in ('droplet_radius', 'droplet_spread', 'visibility', 'particles')}
     parameters.update(rain_rate=0.0, density=1.0, drop_radius=radius_um / 1000.0, drop_spread=spread,
                       extinction=VISIBILITY_CONTRAST / visibility)
+    if kind:
+        parameters['rainbow_table'] = haze_table(kind)
+        entity['haze'] = kind
     entity['class'] = 'RainVolume'
     entity['fog'] = True
     entity['parameters'] = parameters
