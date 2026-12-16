@@ -60,6 +60,8 @@ class BufferCache(QtCore.QObject):
         # Pictures in memory converted through Qt's process pipes, on Modo's own thread (display_async), not a Python
         # thread that first waits for Python's lock: made when first used.
         self.stream=None
+        # A picture shown ready to draw (show_ready): nothing converted is shown over it until the next picture comes.
+        self.ready_shown=False
         from .cached_denoise import CachedDenoise
         self.denoiser=CachedDenoise(self)
         from .cached_composite import CachedComposite
@@ -114,8 +116,21 @@ class BufferCache(QtCore.QObject):
         try:self.publish_memory(*held)
         except ValueError:pass
 
+    def show_ready(self,width,height,data):
+        """A picture that came ready to draw (8-bit RGBA, rows top to bottom: MoonLightIPR's drag steps, display_table),
+        shown as it is. A conversion under way is dropped (the serial moves on), and none is begun until a picture to
+        convert comes (ready_shown)."""
+        if self.closed or len(data)!=width*height*4:return
+        from . import drag_timing
+        began=drag_timing.now()
+        self.ready_shown=True;self.serial+=1;self.held_memory=None
+        image=QtGui.QImage(data,width,height,width*4,QtGui.QImage.Format_RGBA8888).copy()
+        drag_timing.add('ready',drag_timing.now()-began)
+        self.image_object.emit(image)
+
     def publish_memory(self,key,width,height,pixels,runtime,snapshot,backend):
         if self.closed:return
+        self.ready_shown=False
         if self.worker is not None or self.process.state()!=QtCore.QProcess.NotRunning:
             # Held, the newest in place of any before it, and shown when the converter is done (_release_held).
             self.held_memory=(key,width,height,pixels,runtime,snapshot,backend)
@@ -134,6 +149,7 @@ class BufferCache(QtCore.QObject):
         self.serial+=1;self._request();self._prune()
 
     def publish(self,files,runtime,snapshot,backend,partial=False):
+        self.ready_shown=False
         if partial and (self.worker is not None or (self.job and self.process.state()!=QtCore.QProcess.NotRunning)):return
         folder=self.root/uuid.uuid4().hex;folder.mkdir();copied={}
         try:
@@ -158,7 +174,7 @@ class BufferCache(QtCore.QObject):
         if not partial:self.compositor.again()
 
     def _request(self):
-        if self.closed:return
+        if self.closed or self.ready_shown:return
         if self.worker is not None:return
         if self.process.state()!=QtCore.QProcess.NotRunning:
             # Only stop our display converter; never stop the renderer or denoiser.

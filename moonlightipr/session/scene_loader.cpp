@@ -1439,6 +1439,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     // preview, its direct light and one bounce, one light a sample, two glass crossings, no fog scattering. The release's
     // full render is a scene of its own, without the flag, so the settings come back with it.
     const bool drag = (sceneFlags & SCENE_DRAG) != 0;
+    settings.drag = drag;
     renderer.setDragShading(drag);
     if (drag)
         renderer.setMaxDepth(std::min(maxDepth, 1u), std::min(maxDiffuseDepth, 1u), std::min(maxGlossyDepth, 1u), 0u,

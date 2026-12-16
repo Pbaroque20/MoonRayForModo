@@ -55,8 +55,21 @@ DEFAULTS = {
 _COMPLETE = {}
 
 
-def complete(stored):
-    """Every setting, with the default for each one the scene has not set."""
+def _clone(value):
+    """A copy of settings (dicts, lists and plain values), nothing shared: several times quicker than copy.deepcopy,
+    which went through every value generically (about a millisecond a copy, ten copies a drag's step)."""
+    if isinstance(value, dict):
+        return {key: _clone(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_clone(item) for item in value]
+    if isinstance(value, (str, int, float, bool, type(None), tuple)):
+        return value if not isinstance(value, tuple) else tuple(_clone(item) for item in value)
+    return copy.deepcopy(value)
+
+
+def complete(stored, copied=True):
+    """Every setting, with the default for each one the scene has not set. copied=False: the answer kept, for those who
+    only read it (a copy of every setting was about a millisecond, ten times a drag's step)."""
     import json
     try:
         from .preferences import Preferences
@@ -76,7 +89,7 @@ def complete(stored):
             _COMPLETE.clear()
         _COMPLETE[key] = held
     # A copy: those who ask may change what they are given.
-    return copy.deepcopy(held)
+    return _clone(held) if copied else held
 
 
 def _complete(stored):

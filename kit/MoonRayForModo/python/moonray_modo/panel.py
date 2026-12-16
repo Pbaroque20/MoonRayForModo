@@ -1753,7 +1753,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # The AOVs ticked in Render Settings, each engine's own: XPU and XPU2 Outputs (AOVs), MoonLightIPR Outputs (AOVs).
         # A buffer not ticked is not listed (nor rendered, outputs.rendered); Alpha alone in a new scene.
         from . import moonlightipr_aovs,outputs
-        try:values=scene_settings.complete(self._settings_values_stored())
+        try:values=scene_settings.complete(self._settings_values_stored(),copied=False)
         except Exception:values={}
         ticked=moonlightipr_aovs.listed(values) if only else outputs.listed(values)
         for row in range(1,self.buffer.count()):
@@ -1795,7 +1795,7 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _denoiser_on(self):
         """Whether Render Settings > Denoiser names a denoiser. Off is off everywhere: no denoised beauty in the list."""
-        try:return scene_settings.complete(self._settings_values_stored())['denoising']['engine']!='off'
+        try:return scene_settings.complete(self._settings_values_stored(),copied=False)['denoising']['engine']!='off'
         except Exception:return True
 
     def _moonlightipr_denoises(self):
@@ -3303,7 +3303,10 @@ class Panel(Tools, QtWidgets.QWidget):
             if getattr(self,'_drag_followed',False):
                 self._drag_followed=False;self._drag_settle_later()
         import time as clock
-        began=clock.monotonic()
+        # The precise clock: monotonic moves in Windows' 15.6 ms steps, so a few milliseconds' tick that crossed one was
+        # counted 16 ms and rested 31 (the user's drags, 2026-12-16: the kit's work a look, median 16 ms; 24 of 70 looks
+        # rested, a step about every 140 ms).
+        began=clock.perf_counter()
         if began<getattr(self,'_live_rest',0.0):
             self._drag_count('rested');return
         # Keep host reads from competing with the Python writer during a drag. Notices stay queued.
@@ -3623,7 +3626,7 @@ class Panel(Tools, QtWidgets.QWidget):
         finally:
             # Following is done on Modo's own thread, which cannot move the view while it is at it. After each
             # update the thread is left to Modo for twice as long as the update took, so that a drag stays Modo's.
-            done=clock.monotonic()
+            done=clock.perf_counter()
             if done-began>0.004:self._live_rest=done+min(LIVE_REST*(done-began),0.2)
             # During a drag, the kit's own work for the drag report (_drag_note).
             if getattr(self,'_drag_steps',None) is not None:self.__dict__.setdefault('_drag_ticks',[]).append(1000.0*(done-began))

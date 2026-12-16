@@ -299,6 +299,7 @@ class Renderer(QtCore.QObject):
             if not (chosen==self.buffers.key and dict(shown)==self.buffers.display):
                 self.buffers.select(chosen,shown)
             else:self._select_view(chosen)
+            if moonlightipr:self._moonlightipr_display_table(snapshot,shown)
         self.buckets.emit(None)
         self.bucket_partial = ''
         self.generation += 1
@@ -685,9 +686,37 @@ class Renderer(QtCore.QObject):
         return (not self.closed and not self.canceled and self.using_moonlightipr
                 and getattr(self,'moonlightipr_newest',0)<=packet[0]<=self.moonlightipr_serial)
 
+    def _moonlightipr_display_table(self,snapshot,shown):
+        """The display table MoonLightIPR draws a followed drag's pictures through (display_table), for the display as the
+        preview converts its pictures: made once for each display setting."""
+        try:
+            from .display_table import table
+            from .moonlightipr_materials import cache_folder
+            display=dict(shown,working_space=snapshot.get('asset_settings',{}).get('working_space','rec709'))
+            if display['working_space']=='acescg' and display.get('view')=='ocio' and display.get('source')=='Linear Rec.709 (sRGB)':display['source']='ACEScg'
+            runtime=self.active['runtime'] if getattr(self,'active',None) else None
+            if runtime is None or self.moonlightipr is None:return
+            # Looked up once for each display and runtime, not at each step of a drag (5 ms a step: the processor's
+            # command and its files read again).
+            import json
+            key=(json.dumps(display,sort_keys=True,default=str),str(runtime))
+            known=self.__dict__.setdefault('_display_tables',{})
+            if key not in known:
+                if len(known)>=4:known.clear()
+                known[key]=table(display,runtime,cache_folder())
+            made=known[key]
+            self.moonlightipr.display_table=str(made) if made else None
+        except Exception:pass
+
     def _moonlightipr_memory(self,packet):
         if not self._moonlightipr_shown(packet):return
         self._picture_seen(('moonlightipr',packet[0]),packet[2],packet[3])
+        if packet[1].startswith('display8_'):
+            # A drag's step sent ready to draw (display_table): shown at once, not converted.
+            self.moonlightipr_frame=None;self.moonlightipr_newest=packet[0]
+            self.buffers.show_ready(packet[2],packet[3],packet[4])
+            self.frames_shown=getattr(self,'frames_shown',0)+1
+            return
         self.moonlightipr_frame=packet
         self._moonlightipr_flush()
         self._moonlightipr_hold_first(packet[0])

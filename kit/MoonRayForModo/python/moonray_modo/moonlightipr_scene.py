@@ -1419,6 +1419,43 @@ def light_sets(scene, named, linked, instances, warnings):
     return words, table
 
 
+# The materials of the last scene packed, as compiled (the compiler's state after them, and their records), by what they
+# were compiled from. A step of a camera drag changes none of it, and compiling every material again was two thirds of
+# its packing: about 140 of 210 ms on a car of 25 materials (the user's drags, 2026-12-16), which held a followed drag to
+# about seven steps a second. Lights and the rest add to the compiler after the materials, never changing what is there.
+_MATERIALS_HELD = {}
+_COMPILER_STATE = ('textures', 'slots', 'grids', 'layers', 'tiles', 'tile_runs', 'missing')
+
+
+def _materials_compiled(compiler, materials, runtime, side, textures, width):
+    """The materials' records, compiled into compiler; taken from the last pack where nothing they come from changed."""
+    import json
+    try:
+        key = json.dumps([materials, str(runtime), side, textures, width], sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        key = None
+    held = _MATERIALS_HELD.get('state') if key is not None and _MATERIALS_HELD.get('key') == key else None
+    if held is not None:
+        for name, value in held.items():
+            setattr(compiler, name, _copied(value))
+        return list(_MATERIALS_HELD['records'])
+    records = [compiler.material(materials[tag], tag or 'base material') for tag in sorted(materials)]
+    _MATERIALS_HELD.clear()
+    if key is not None:
+        _MATERIALS_HELD.update(key=key, records=list(records),
+                               state={name: _copied(getattr(compiler, name)) for name in _COMPILER_STATE})
+    return records
+
+
+def _copied(value):
+    """A copy of a compiler container: its own dicts and lists, the records in them shared (they are not changed)."""
+    if isinstance(value, dict):
+        return {k: (list(v) if isinstance(v, list) else v) for k, v in value.items()}
+    if isinstance(value, list):
+        return list(value)
+    return value
+
+
 def pack(scene, width, height, environment=0.15, known=(), samples=256, denoise=True, runtime=None):
     # Ocean nodes' tiles are made for the frame being packed (ocean.writing), with the kit's modo_ocean.dll.
     from . import ocean
@@ -1760,7 +1797,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     if not (dielectrics.on(scene.get('render_settings')) and dielectrics_override()):
         materials = {tag: ({k: v for k, v in m.items() if k != dielectrics.KEY} if isinstance(m, dict) and m.get(dielectrics.KEY) else m)
                      for tag, m in materials.items()}
-    records = [compiler.material(materials[tag], tag or 'base material') for tag in sorted(materials)]
+    records = _materials_compiled(compiler, materials, runtime, realtime_side, scene.get('_moonlightipr_textures'), width)
     # Lights now, since a filter's ramp or a light's picture adds to the images.
     # Where each light is when the shutter closes: lights move as the camera and the meshes do.
     closing = {'distant': [], 'local': []}

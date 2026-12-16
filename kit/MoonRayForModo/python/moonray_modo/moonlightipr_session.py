@@ -103,6 +103,9 @@ class Packer(QtCore.QThread):
 
     @forgotten
     def run(self):
+        import time
+        # When the packing began and ended (the drag report: moonlightipr_session._packed).
+        self.began = time.perf_counter(); self.ended = None
         request = self.request
         try:
             from .serialization import WRITING
@@ -110,6 +113,7 @@ class Packer(QtCore.QThread):
                 payload, keys, warnings = moonlightipr_scene.pack(request['snapshot'], request['width'], request['height'],
                     request['environment'], self.known, request['samples'], request['denoise'], request['runtime'])
             self.path.write_bytes(payload)
+            self.ended = time.perf_counter()
             self.outcome = (keys, warnings, '')
         except Exception as exc:
             # Said with its kind and where it was raised: a missing key alone read "273" (a report, 2026-12-07), nothing
@@ -237,6 +241,8 @@ class Session(QtCore.QObject):
         self.packer = Packer(request, self.known, self.root / ('%d.mls' % request['id']), self)
         self.packer.finished.connect(self._packed)
         self.packer.start()
+        from . import drag_timing
+        self.packer.asked = drag_timing.now()
         # A scene made ready for longer than a second says what it is doing: caching, where the Scene cache did not
         # hold its meshes (a heavy scene's first load, or new meshes); loading from the cache, where all it asked for
         # was kept; else preparing it.
@@ -259,6 +265,12 @@ class Session(QtCore.QObject):
         self.packer_poll.stop()
         self.packer = None
         request, path = worker.request, worker.path
+        # A drag's step: before its packing began, the packing, and after it ended (drag_timing).
+        from . import drag_timing
+        asked, began, ended = getattr(worker, 'asked', None), getattr(worker, 'began', None), getattr(worker, 'ended', None)
+        if asked is not None and began is not None and ended is not None:
+            now = drag_timing.now()
+            drag_timing.add('pack_wait', began - asked); drag_timing.add('pack', ended - began); drag_timing.add('pack_handover', now - ended)
         keys, warnings, error = worker.outcome or (None, None, 'The scene was not made ready')
         worker.deleteLater()
         if self.closed: return
@@ -274,8 +286,12 @@ class Session(QtCore.QObject):
         # passes it over.
         self.process.write(('aov %d %s\n' % self.aov_now).encode('utf-8'))
         self.process.write(('vectors %d %.6f\n' % self.vectors_now).encode('utf-8'))
+        # The display table a followed drag's pictures are drawn through (display_table), said before every scene as the
+        # AOV is: the session reads it once.
+        table = getattr(self, 'display_table', None)
+        if table: self.process.write(('display 0 %s\n' % table).encode('utf-8'))
         self.process.write(('scene %d %s\n' % (request['id'], path)).encode('utf-8'))
-        self.sent = dict(request, keys=keys, path=path)
+        self.sent = dict(request, keys=keys, path=path, written=drag_timing.now())
         self.current = request['id']
         # A step of a drag (render.DRAG_SAMPLES): its one frame comes after the next step is sent, so it is shown even
         # though replaced (_read), never older than a frame shown already.
@@ -347,6 +363,8 @@ class Session(QtCore.QObject):
                 try: sent['path'].unlink()
                 except OSError: pass
                 if parts[1] == 'APPLIED':
+                    from . import drag_timing
+                    if sent.get('written') is not None: drag_timing.add('apply', drag_timing.now() - sent['written'])
                     self.known = sent['keys']; self.acknowledged.emit(generation)
                 else: self.failed.emit(rejected(getattr(self, 'rejection', '')))
                 self._dispatch()

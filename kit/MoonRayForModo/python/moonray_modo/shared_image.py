@@ -24,7 +24,8 @@ def receive(line,pid):
  api.UnmapViewOfFile.argtypes=[ctypes.c_void_p];api.CloseHandle.argtypes=[wintypes.HANDLE];api.SetEvent.argtypes=[wintypes.HANDLE]
  ack=api.OpenEventW(2,False,name+'_ack');mapping=None;view=None
  try:
-  size=width*height*12
+  # A picture ready to draw (display8_..., MoonLightIPR's drag steps: display_table) is 8-bit RGBA; others three floats.
+  size=width*height*(4 if key.startswith('display8_') else 12)
   if generation<0 or not 0<width<=16384 or not 0<height<=16384 or not re.fullmatch('[A-Za-z0-9_]{1,64}',key):raise ValueError('Invalid image dimensions or buffer key')
   if not ack:raise Withdrawn('Image acknowledgment event unavailable')
   mapping=api.OpenFileMappingW(4,False,name)
