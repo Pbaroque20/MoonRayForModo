@@ -76,6 +76,7 @@ struct RealtimeOptions {
     bool specTrace = false;
     // A first look lit by the scene's lights (ObjectWarp::Options::firstLight).
     bool firstLight = false;
+    double storeSmoothSamples = 0;  // ObjectStore::Options::smoothSamples (XPU2_SESSION_RHEA_CACHE_SMOOTH)
     int firstLightSamples = 1, firstLightPick = 4;
     // Edges by object and crease (DESIGN.md 38): ObjectWarp::Options::objectEdges, and cells of one object each
     // (ObjectStore::Options::byObject; learning traces each pixel's first hit for its object).
@@ -720,6 +721,7 @@ public:
         store.op.grazing = op.storeGrazing, store.op.albedo = op.storeAlbedo;
         store.op.byObject = op.storeObjects;
         store.op.sparse = op.storeSparse, store.op.sparseTolerance = op.storeSparseTolerance, store.op.sparseMinWeight = op.storeSparseMinWeight;
+        store.op.smoothSamples = op.storeSmoothSamples;
     }
     // scene: the CPU lane's scene, for each learned pixel's own first hit (its object, the light reflected toward it:
     // op.storeObjects, op.specular); none: neither.

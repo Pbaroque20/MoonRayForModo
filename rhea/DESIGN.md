@@ -1800,6 +1800,21 @@ learned: during a drag phase one traces no shadow rays to make cheaper.
 
 **Smoothing** (section 39) did not run in these drags: the fine grid is drawn in three rings, and the smoothing is in
 the one-ring adaptive pass alone; with one ring (`XPU2_SESSION_RHEA_RINGS=1`) its other condition was not met either
-("smoothed in 0.00 ms"), and where it runs it is on the CPU (60 ms a pass) here. Smoothing the cache itself, not each
-picture, is left to be done.
+("smoothed in 0.00 ms"), and where it runs it is on the CPU (60 ms a pass) here.
+
+**The cache smoothed by what it has learned** (`XPU2_SESSION_RHEA_CACHE_SMOOTH=<samples>`, off): a lookup's trilinear
+cells at a size give the share of their weight they lack of that many samples to the sizes above (`rheastore::means`,
+`ObjectStore::means`; `View::smoothSamples`, in the place of a pad). Measured on the build without OpenQMC (relMSE: all,
+plain surfaces, edges, grazing):
+
+| | off | 1 | 2 | 4 | 16 |
+|---|---|---|---|---|---|
+| car | 0.307 / 0.247 / 1.61 / 0.67 | 0.304 / 0.249 / 1.52 / 0.57 | 0.345 / 0.302 / 1.32 / 0.50 | 0.379 / 0.340 / 1.30 / 0.48 | 0.409 / 0.371 / 1.35 / 0.48 |
+| behind the car | 0.462 / 0.391 / 1.85 / 1.04 | 0.455 / 0.388 / 1.78 / 0.98 | 0.478 / 0.426 / 1.56 / 0.87 | 0.502 / 0.458 / 1.45 / 0.81 | 0.527 / 0.487 / 1.41 / 0.79 |
+| dragon | 1.924 | 1.932 | | 1.930 | 1.968 |
+
+Edges and grazing surfaces, where a fine cell has few samples, gain up to a fifth and a quarter; plain surfaces lose:
+there a fine cell's few samples are the light's own detail (a contact shadow, a falloff), which the coarser sizes blur.
+At one sample everything moves about 1%, the car and behind it better, the dragon worse. **Off by default**; a smoothing
+that tells noise from detail (each cell's variance, not its count) is what would be worth having on.
 

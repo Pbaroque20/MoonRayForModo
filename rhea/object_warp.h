@@ -257,6 +257,7 @@ public:
         // (of sparseMinWeight at least) does not foresee its light within sparseTolerance (relative): fine cells where the
         // light changes (shadows' edges, highlights), coarse ones where it is smooth. Cells there already keep learning.
         bool sparse = false;
+        double smoothSamples = 0;  // the cache smoothed by what it has learned (means); 0: off
         double sparseTolerance = 0.08, sparseMinWeight = 2.0;
     };
     // What a learning picture's pixel adds besides its outputs (Realtime::learn, from its own first hit): its object, and
@@ -725,6 +726,7 @@ public:
     // The lookups' view for the card (its options' part).
     void cardView(xpu2::interactive::rheastore::View& v) const {
         v.levels = op.levels, v.byObject = op.byObject ? 1 : 0, v.scale = op.scale, v.grazing = op.grazing;
+        v.smoothSamples = float(op.smoothSamples);
     }
     // The environment's colour in a direction (trace space): false where no picture has shown it.
     bool skyAt(const D3& d, float rgb[3]) const {
@@ -947,7 +949,9 @@ private:
                 lsum += tri * e->v[VW];
             }
             if (wsum <= 0) continue;
-            const double take = (1.0 - have) * std::min(1.0, wsum / 0.5);
+            // The cache smoothed by what it has learned (Options::smoothSamples; rheastore::means, the card's, the same).
+            double take = (1.0 - have) * std::min(1.0, wsum / 0.5);
+            if (op.smoothSamples > 0 && k + 1 < levels) take *= std::min(1.0, lsum / wsum / op.smoothSamples);
             for (int q = 0; q < nv; ++q) acc[q] += take * c[q] / wsum;
             if (have == 0) {
                 confidence = float(std::min(1.0, wsum));
