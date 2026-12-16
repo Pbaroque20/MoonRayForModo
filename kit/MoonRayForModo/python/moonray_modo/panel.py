@@ -2495,6 +2495,7 @@ class Panel(Tools, QtWidgets.QWidget):
             # picture MoonLightIPR sends must be the one the list names (a tester saw the denoised picture under Beauty,
             # and choosing Denoised Beauty then changed nothing).
             self.renderer.moonlightipr_wanted=self.buffer.currentData()=='denoised_beauty'
+        self._fresh_engines_for_scene()
         self.renderer.submit(scene, self.runtime_path(), width, height, grid,
                              values['environment'], values['threads'], output, persistent_preview=get('persistent_preview'), engine=engine, resume=resume)
         if resume:self.status.setText('Continuing the stopped render.')
@@ -2539,6 +2540,26 @@ class Panel(Tools, QtWidgets.QWidget):
             scene=modo.Scene()
             return (scene.name,scene.filename,scene.renderItem.id)
         except Exception:return None
+
+    def _fresh_engines_for_scene(self):
+        """The renderers kept loaded between previews (MoonRay's and XPU2's session, MoonLightIPR's) started fresh for a
+        scene other than the one they last rendered: another opened or made while that one stays open in Modo, where
+        _scene_closed never comes. A tester (2026-12-15): once a larger scene had been rendered, every scene after it in
+        that Modo, new ones included, rendered without its environment, in MoonRay and MoonLightIPR alike, until Modo was
+        restarted ("it breaks for the whole instance of MODO"). Not reproduced here: whatever a renderer held of one scene
+        is not carried into the next. Said in the Render Log when it steps in (renderer.kit_note). A Save As counts as
+        another scene (its name and file change): the renderers start once more then."""
+        key=self._scene_key()
+        last,self._engines_scene=getattr(self,'_engines_scene',None),key
+        if last is None or key is None or key==last:return
+        renderer=self.renderer
+        loaded=[name for name,session in (('MoonRay',getattr(renderer,'session',None)),('MoonLightIPR',getattr(renderer,'moonlightipr',None)))
+                if session is not None and session.running()]
+        if not loaded or renderer.output_busy():return
+        renderer.release_engines()
+        renderer.kit_note('Safeguard: another scene (%s) is rendered after %s: %s, kept loaded between previews, started fresh '
+                          'for it, so that nothing it held of the last scene is carried into this one.'
+                          %(key[0] or 'unnamed',last[0] or 'unnamed',' and '.join(loaded)))
 
     def _rt_off_for_closed(self):
         """RT switched off as the scene it followed closes (the button, the mode and the follow alike)."""

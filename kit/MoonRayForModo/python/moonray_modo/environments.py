@@ -321,6 +321,96 @@ def gradient_texture(environment):
     return textures.prepare(target,False,mipmaps=False,light=True)
 
 
+# Each time the environment's safeguard stepped in (_guarded), for the Render Log: the renderer takes them as its next
+# render's log begins (render.Renderer._held_notes, kit_note). A tester (2026-12-15): MoonRay and MoonLightIPR went on
+# rendering without the environment, with nothing said, once a larger scene had been opened, until Modo was restarted.
+EVENTS = []
+_EVENTS_LOCK = __import__('threading').Lock()
+# The first bytes of what MoonRay reads an environment from: a TIFF texture (.tx), an EXR, a PFM.
+_HEADS = (b'II*\x00', b'MM\x00*', b'\x76\x2f\x31\x01')
+
+
+def _event(text):
+    with _EVENTS_LOCK:
+        EVENTS.append(text)
+        del EVENTS[:-20]
+
+
+def take_events():
+    """The safeguard's events since last asked, oldest first."""
+    with _EVENTS_LOCK:
+        held = list(EVENTS)
+        EVENTS.clear()
+    return held
+
+
+def usable(path):
+    """Whether an environment's texture is a file MoonRay can read: there, not empty, and a TIFF, EXR or PFM by its first
+    bytes. A UDIM set's name is not a file: taken as it is."""
+    try:
+        target = Path(str(path))
+        if '<UDIM>' in target.name:
+            return True
+        if target.stat().st_size <= 64:
+            return False
+        with target.open('rb') as f:
+            head = f.read(4)
+        return head in _HEADS or head[:2] in (b'PF', b'Pf')
+    except (OSError, ValueError):
+        return False
+
+
+def _average(environment):
+    """The environment's colour on average, to light by where its texture cannot be read: a gradient's colours over the
+    sky's heights; anything else (an image, a stack) mid grey."""
+    if environment.get('kind') in ('grad2', 'grad4', 'gradient') or 'zenith' in environment and environment.get('kind') != 'image':
+        try:
+            samples = [gradient_color(environment, -1.0 + 2.0 * (i + 0.5) / 32) for i in range(32)]
+            return [sum(c[k] for c in samples) / len(samples) for k in range(3)]
+        except Exception:
+            pass
+    return [0.5, 0.5, 0.5]
+
+
+def _guarded(make, environment, what):
+    """The environment's texture as make() gives it, where MoonRay can read it (usable). Where it cannot: the file, the
+    kit's own in its Cache folder, removed and made again; where it still cannot, None (the caller lights by the
+    environment's average colour). Each step said in the Render Log and the MoonRay Terminal (EVENTS), never left silent."""
+    from .conversions import finished
+
+    def ready(path):
+        # A conversion still under way as the scene is written (conversions.together) is waited for first: its file is
+        # not there until it ends.
+        try:
+            finished(path)
+        except Exception as exc:
+            _event('Safeguard: the environment "%s" texture could not be made: %s' % (environment.get('name') or 'Environment', exc))
+            return False
+        return usable(path)
+    path = make()
+    if ready(path):
+        return path
+    name = environment.get('name') or 'Environment'
+    _event('Safeguard: the environment "%s" (%s) texture %s could not be read; it was made again.' % (name, what, path))
+    try:
+        from .cache_folder import root
+        target = Path(str(path))
+        if root() in target.resolve().parents and target.exists():
+            target.unlink()
+    except (OSError, ValueError):
+        pass
+    try:
+        path = make()
+    except Exception as exc:
+        path = None
+        _event('Safeguard: making the environment "%s" texture again failed: %s' % (name, exc))
+    if path is not None and ready(path):
+        return path
+    _event('Safeguard: the environment "%s" texture still could not be read: it lights the scene by its average colour '
+           'until it can be made (see the Cache folder in the preferences).' % name)
+    return None
+
+
 def emit(environments, lines):
     from .rdla import string,number,vector,matrix
     from .working_space import color as working_color,texture as working_texture
@@ -338,22 +428,32 @@ def emit(environments, lines):
                 # Baked at rest once; turning it turns the light (environment_layers.held_placement).
                 baked,placement=held
                 size = NATIVE_SIZE if native_layers(baked['layers']) else (512, 256)
-                attributes['texture'] = string(textures.register(working_texture(texture(baked, *size))))
+                made = _guarded(lambda: textures.register(working_texture(texture(baked, *size))), environment, 'layers')
                 attributes['node_xform'] = matrix(placement)
             else:
                 # Laid by the adapter, at the size a render shows (MoonRay's renders and its preview alike).
                 size = NATIVE_SIZE if native_layers(environment['layers']) else (512, 256)
-                attributes['texture'] = string(textures.register(working_texture(texture(environment, *size))))
-            attributes['texture_filter'] = '1'
+                made = _guarded(lambda: textures.register(working_texture(texture(environment, *size))), environment, 'layers')
+            if made is not None:
+                attributes['texture'] = string(made)
+                attributes['texture_filter'] = '1'
+            else:
+                attributes['color'] = vector(working_color(_average(environment)), 'Rgb')
         elif environment['kind']=='constant':
             attributes['color']=vector(working_color(environment['zenith']),'Rgb')
         else:
-            path=(textures.prepare(environment['path'],environment.get('srgb',False),mipmaps=False,color_space=environment.get('color_space',''),light=True)
-                  if environment['kind']=='image' else gradient_texture(environment))
-            attributes['texture']=string(textures.register(working_texture(path)))
-            # EnvLight's importance distribution rejects the terminal 1x1 mip.
-            # Use a full-resolution tiled image with bilinear filtering.
-            attributes['texture_filter']='1'
+            def made_texture(environment=environment):
+                path=(textures.prepare(environment['path'],environment.get('srgb',False),mipmaps=False,color_space=environment.get('color_space',''),light=True)
+                      if environment['kind']=='image' else gradient_texture(environment))
+                return textures.register(working_texture(path))
+            made=_guarded(made_texture,environment,'image' if environment['kind']=='image' else 'gradient')
+            if made is not None:
+                attributes['texture']=string(made)
+                # EnvLight's importance distribution rejects the terminal 1x1 mip.
+                # Use a full-resolution tiled image with bilinear filtering.
+                attributes['texture_filter']='1'
+            else:
+                attributes['color']=vector(working_color(_average(environment)),'Rgb')
         if 'matrix' in environment:
             placed=environment['matrix']
             if environment['kind']=='image':
