@@ -66,6 +66,8 @@ MENU = (
     # after Terminal and Rhizome as those are put in (terminal_entry, rhizome_entry).
     ('cmd moonray.reportProblem', 'Report a Problem...', 'report_problem'),
     ('cmd moonray.preview.reset', 'Reset Preview Window...', 'reset_preview'),
+    ('cmd moonray.cache.clear', 'Clear Caches (Keep Shaders)...', 'clear_caches'),
+    ('cmd moonray.cache.clearAll', 'Clear All Caches...', 'clear_all_caches'),
     ('cmd moonray.about', 'About MoonRay for Modo...', 'about'))
 DIVIDER = '      <list type="Control" val="div "><atom type="Hash">MoonRayMenu_divider%d:control</atom></list>'
 # Modo's menu drew these as stray letters and bars.

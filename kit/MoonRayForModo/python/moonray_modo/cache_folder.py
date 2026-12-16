@@ -68,22 +68,43 @@ def missed():
 # What the kit makes in the folder, each a folder of its own: what Clear Cache empties (clear). Not Diagnostics (logs), and
 # not MoonLightIPR's compiled programs (OptixCache), which take minutes to make again and do not go stale.
 CLEARED = ('Scenes', 'Geometry', 'Alpha', 'MoonLightIPR', 'Simplified', 'Textures', 'Environments', 'Procedurals', 'GraphBakes', 'Fur',
-           'Ocean', 'Rhea')
+           'Ocean', 'Rhea', 'Booleans', 'EnvLightBakes', 'xpu2-geometry')
+# The compiled GPU programs, which Clear All Caches empties only where asked (clear(programs=True)): MoonLightIPR's and
+# XPU2's OptiX caches, and XPU2's marks of its compiled shaders (Compile XPU2 Shaders makes them again, about 15 minutes).
+PROGRAMS = ('OptixCache', 'xpu2-optix-cache', 'xpu2-shaders')
+PROGRAM_FILES = ('xpu2-shaders.log', 'xpu2-shaders.took')
 # XPU2 RT (Rhea)'s radiance cache (rhea/rhea_cache.h): its files (<scene key>.rhea) and the stamp the running XPU2 reads to
 # drop what it holds (rhea_flush).
 RHEA = 'Rhea'
 RHEA_STAMP = 'flush.stamp'
 
 
-def clear():
+def clear(programs=False):
     """Empty what the kit keeps in the folder (CLEARED), and what this Modo holds of it in memory: everything is made
     anew as it is next needed. Only those folders: the cache folder may be one the user chose, with things of their
-    own in it. A file a render has open is left. Returns (files removed, bytes freed, files left)."""
+    own in it. A file a render has open is left. programs: the compiled GPU programs too (PROGRAMS; MoonRay > Clear All
+    Caches, where asked). Returns (files removed, bytes freed, files left)."""
     removed = freed = left = 0
     base = root()
     rhea_kept = (base / RHEA).is_dir()
-    for kind in CLEARED:
-        folder = base / kind
+    # XPU2's shader marks are kept beside the folder's own (LOCALAPPDATA's, native.xpu2_shader_marks), wherever the
+    # cache folder is: both looked in.
+    local = Path(os.environ.get('LOCALAPPDATA', tempfile.gettempdir())) / 'MoonRayForModo'
+    if programs:
+        for name in PROGRAM_FILES:
+            for where in {base, local}:
+                try:
+                    path = where / name
+                    if path.is_file():
+                        size = path.stat().st_size
+                        path.unlink()
+                        removed, freed = removed + 1, freed + size
+                except OSError:
+                    left += 1
+    folders = [base / kind for kind in CLEARED]
+    if programs:
+        folders += sorted({where / kind for kind in PROGRAMS for where in (base, local)})
+    for folder in folders:
         if not folder.is_dir():
             continue
         for path in sorted(folder.rglob('*'), key=lambda p: len(p.parts), reverse=True):
