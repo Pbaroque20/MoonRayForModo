@@ -26,6 +26,56 @@ def scene_motion():
         return False
 
 
+def camera_switches(item):
+    """A camera's own Motion Blur and Depth of Field (Modo's motionBlur and dof; a MoonRay camera item's own dof):
+    (motion, dof)."""
+    from .host import channel
+    motion = bool(int(channel(item, 'motionBlur', 0) or 0))
+    dof = bool(int(channel(item, 'dof', 0) or 0))
+    if not dof:
+        try:
+            from . import entities
+            if entities.class_of(item) is not None:
+                dof = bool(int(channel(item, entities.CHANNEL_PREFIX + 'dof', 0) or 0))
+        except Exception:
+            pass
+    return motion, dof
+
+
+def camera_status(first, last, step=1):
+    """What the frames first to last (by step) will be rendered with, for Render Animation's window (the user,
+    2026-12-16: "show the user the status of motion blur and depth of field for the active camera"): the camera rendered
+    through (a Camera Sequence's for each frame, else the MoonRay camera chosen, else the render camera), whether it
+    blurs and has depth of field, and Motion Blur in Render Settings, which blurs every camera. Text, a line a camera."""
+    import modo
+    from . import properties
+    scene = modo.Scene()
+    every = bool(properties.scene_settings().get('final_motion'))
+    runs = []  # [camera name, motion, dof, first frame, last frame]
+    try:
+        from . import camera_sequence
+        frames = list(range(int(first), int(last) + 1, max(1, int(step))))[:5000]
+        for frame in frames:
+            keyed = camera_sequence.keyed(scene, frame)
+            item = keyed[0] if keyed is not None else host.rendered_camera(scene)
+            motion, dof = camera_switches(item)
+            if runs and runs[-1][0] == item.name and runs[-1][1:3] == [motion, dof]:
+                runs[-1][4] = frame
+            else:
+                runs.append([item.name, motion, dof, frame, frame])
+    except Exception:
+        item = host.rendered_camera(scene)
+        motion, dof = camera_switches(item)
+        runs = [[item.name, motion, dof, first, last]]
+    def said(name, motion, dof):
+        blur = 'on (Render Settings)' if every else ('on (camera)' if motion else 'off')
+        return '%s: motion blur %s, depth of field %s' % (name, blur, 'on' if dof else 'off')
+    if len(runs) == 1:
+        return said(*runs[0][:3])
+    return '\n'.join('%s (frames %d-%d)' % (said(*run[:3]), run[3], run[4]) for run in runs[:8]) + \
+        ('\n... and %d more cuts' % (len(runs) - 8) if len(runs) > 8 else '')
+
+
 def capture_frame(time, evaluated=False, motion=False, fps=24, preview=False, frame=None):
     """frame: the scene as already read at this moment (the preview's reading of an edit), taken for the frame in place
     of reading it whole again; the shutter's ends are read as ever. motion None: as the scene asks at this frame

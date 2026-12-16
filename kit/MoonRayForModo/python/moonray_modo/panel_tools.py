@@ -330,7 +330,8 @@ class Tools:
         from .sequence_plan import window_values
         scene = self._animation_scene()
         stored = self._settings_values().get('animation_output')
-        dialog = AnimationDialog(self.settings, self, window_values(stored, scene))
+        from .animation import camera_status
+        dialog = AnimationDialog(self.settings, self, window_values(stored, scene), camera_status=camera_status)
         if not dialog.exec_():
             return
         directory = dialog.folder.text().strip()
