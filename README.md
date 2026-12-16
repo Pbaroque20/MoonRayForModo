@@ -18,7 +18,14 @@ The plugin includes CPU, XPU and XPU2 rendering, a dockable live preview with a 
 https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 <p align="right"><i>Also by Pixelwerk: the Mustangs in flight, an animation rendered in MoonLightIPR</i></p><br>
 
-**Current version: 0.6.3.4 — pre-production hotfix.**
+**Current version: 0.6.3.4.1 — pre-production hotfix.**
+
+- **The environment never silently lost:** previews start fresh when another scene is rendered, an unreadable environment picture is made again, and the Render Log says why an environment is missing
+- **Modo Dome Lights render** in every engine, by their colour, strength and picture
+- **An HDRI's bright sun no longer speckles the picture**, and the three engines agree on it; MoonLightIPR's background gradient is smooth beside a picture
+- **Rhea always ends on XPU2's picture**, and its status counts only what it has learned
+
+**0.6.3.4 brought:**
 
 - **Camera drags keep up on heavy scenes:** XPU2 RT follows a drag of a million-polygon scene with five to ten pictures a second, and letting go no longer holds Modo, so you can go straight from orbiting to panning
 - **MoonLightIPR refines after a drag every time**, and **Hold at first samples** (Preview Preferences) keeps each change at its first samples until you Alt-click the picture or Modo's 3D view
@@ -129,7 +136,7 @@ More in [What's new in 0.6](docs/WHATS_NEW_06.md#new-in-063).
 
   Install the new runtime with it.
 
-· [Download 0.6.3.4: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6.3.4)
+· [Download 0.6.3.4.1: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6.3.4.1)
 
 · [Installation instructions](docs/INSTALLATION.md) 
 
@@ -184,6 +191,18 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 | **The graph editor**, with a MoonRay material | **Modo's Fur material** rendered by MoonRay |
 | ![The compositor](docs/images/compositor-editor.png) | ![Modern Hall, imported from MoonRay's scene files](docs/images/rdl-modern_hall.jpg) |
 | **The compositor**: the beauty graded, vignetted and sharpened | **An imported MoonRay scene**: its own render (left), after the trip through Modo (right). Modern Hall by NewSee2l035, CC BY |
+
+## New in 0.6.3.4.1
+
+Install the new kit and runtime together. XPU2's programs are the same as 0.6.3.4's: no need to compile XPU2 Shaders again.
+
+- **Rhea always ends on XPU2's picture:** a tester saw Rhea's first look (Radiance projection, just after switching from XPU2 RT) stay on screen while XPU2's frame finished underneath, until the camera moved. The frame now always ends on XPU2's finished picture, and if Rhea had to step in, the Render Log says why (Report a Problem sends it with the report).
+- **Rhea's status tells what it really knows:** "of the view known" counts only what Rhea has learned. Starting cold it said "100% of the view known" from the first second; it now starts at 0% and rises as XPU2 teaches it.
+- **The environment never silently lost:** a tester's MoonRay and MoonLightIPR renders went on without their environment light, with no error, after a larger scene had been opened, until Modo was restarted. The renderers kept loaded between previews now start fresh when another scene is rendered, and an environment's picture that cannot be read is made again (or the scene is lit by its average colour); each time, the Render Log says so (Report a Problem sends it).
+- **Why an environment is missing, said:** where a scene has an environment and none reaches the renderers, the Render Log says why for each (not render-visible, replaced by a MoonRay environment light, no layer drawn). A MoonRay environment light set to replace Modo's environment no longer leaves the scene with none when its picture is missing: Modo's environment is kept, and the Render Log says so.
+- **Modo Dome Lights render:** a Modo Dome Light lights the scene in every engine, beside the environment as in Modo, by its colour and strength, and by its picture where it has one (an Image Map of Light Color on it, laid Spherical). It was skipped ("Skipped unsupported light").
+- **An HDRI's bright sun no longer speckles the picture:** an environment or Dome Light picture laid by any projection but plain Spherical along Y is shrunk into the environment's composed map, and around a very bright sun the shrinking rang below zero. MoonRay drew it as black and white speckles, XPU2 rendered the scene darker and MoonLightIPR brighter. It is now clamped at zero, and the three engines agree.
+- **MoonLightIPR's background gradient smooth beside a picture:** with an environment picture or a textured Dome Light, a gradient environment beside it showed bands in MoonLightIPR. It is smooth again.
 
 ## New in 0.6.3.4
 
@@ -1078,7 +1097,7 @@ In each pair, MoonRay's render of the scene from its own files is on the left; o
 - Render outputs: configurable AOVs, Cryptomatte surface categories, buffer switching, deep EXR, texture baking, a compositor over the finished buffers, and denoising (OptiX or Open Image Denoise) that survives a stopped render.
 - Workflow tools: ACES/sRGB/OCIO view transforms and LUTs, animation output and recovery controls, an asset library with MoonRay's example scenes, and RDL scene import.
 
-## Known issues in 0.6.3.4
+## Known issues in 0.6.3.4.1
 
 The ones you are most likely to meet:
 
@@ -1181,7 +1200,7 @@ Comparison audit between Modo 16.1v9 and the current plugin: what of a Modo scen
 | Directional light, with the physical sun | ![yes](docs/images/feature-yes.svg) |  |
 | Point, spot and area lights | ![yes](docs/images/feature-yes.svg) | Their intensity measured against Modo per kind; new in 0.5.7: a light's own Shader Tree image colours its light, as in Modo |
 | Mesh lights | ![yes](docs/images/feature-yes.svg) | A Mesh Light shines from its shown Prototype mesh, of any polygons (new in 0.6.3.4: past 200,000, and in MoonLightIPR past 50,000 triangles, it gave no light; the status bar names one past 500,000), in MoonRay, XPU2 and MoonLightIPR; a hidden Prototype gives no light, as in Modo, and a light hidden from the camera still shows in reflections |
-| Cylinder, dome and photometric (IES) lights | ![partly](docs/images/feature-partly.svg) | Cylinder and dome lights skipped, with a notice; MoonRay's own cylinder and environment lights stand in. New in 0.5.7: photometric (IES) lights shine with their profiles, in every engine. New in 0.6.1: Convert to MoonRay Light turns a cylinder or dome light into MoonRay's cylinder or environment light in place |
+| Cylinder, dome and photometric (IES) lights | ![partly](docs/images/feature-partly.svg) | Cylinder lights skipped, with a notice (dome lights too before 0.6.3.4.1); MoonRay's own cylinder and environment lights stand in. New in 0.5.7: photometric (IES) lights shine with their profiles, in every engine. New in 0.6.1: Convert to MoonRay Light turns a cylinder or dome light into MoonRay's cylinder or environment light in place New in 0.6.3.4.1: Modo Dome Lights render in every engine, by their colour, strength and Spherical picture, beside the environment as in Modo. |
 | Light linking (Modo's groups, include or exclude) | ![partly](docs/images/feature-partly.svg) | Experimental, with a notice; check it against Modo |
 | Light volumetrics, and fog | ![partly](docs/images/feature-partly.svg) | Point, spot and directional light volumetrics, and the environment's fog (new in 0.5); Layered fog has no falloff and a Base Shader's fog is left out, each with a notice; not yet compared with Modo's renders |
 | **Environment** | | |
