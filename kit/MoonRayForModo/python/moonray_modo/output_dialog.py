@@ -64,7 +64,8 @@ class AnimationDialog(QtWidgets.QDialog):
         self.type.currentIndexChanged.connect(self.update_summary)
         form.addRow('Frames as',self.type)
         self.settings=settings
-        self.motion=QtWidgets.QCheckBox('Include motion blur');self.motion.setChecked(bool(values.get('motion',False)));form.addRow(self.motion)
+        # No motion blur switch of its own (the user, 2026-12-16): each frame is blurred as Render blurs it, by Motion Blur in
+        # Render Settings or on the camera rendered through at that frame (animation.scene_motion).
         # Off: the frames premultiplied, the visible environment taken out (black where the alpha is 0, the sky its own
         # layer), as the MoonRay Source Override "Premultiplied OpenEXR alpha" makes them. On: as they render, opaque.
         self.environment=QtWidgets.QCheckBox('Keep environment background in the beauty');self.environment.setChecked(bool(values.get('environment',False)))
@@ -99,7 +100,7 @@ class AnimationDialog(QtWidgets.QDialog):
     def kept(self):
         """What the window has now, as it is kept with the scene for the next time it opens."""
         return {'engine':self.engine.currentData(),'folder':self.folder.text().strip(),'prefix':self.prefix.text(),'digits':self.digits.value(),'first':self.first.value(),
-                'last':self.last.value(),'step':self.step.value(),'fps':self.fps.value(),'motion':self.motion.isChecked(),
+                'last':self.last.value(),'step':self.step.value(),'fps':self.fps.value(),
                 'environment':self.environment.isChecked()}
 
     def export_as(self):

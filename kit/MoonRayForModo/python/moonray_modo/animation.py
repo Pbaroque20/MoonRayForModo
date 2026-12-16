@@ -13,13 +13,29 @@ from . import host
 active = None
 
 
+def scene_motion():
+    """Whether the scene asks for motion blur now: Motion Blur in its render settings, or on the camera rendered through
+    at this moment (host.rendered_camera: a Camera Sequence's for the frame), as Render takes it (panel._motion_wanted)."""
+    try:
+        from . import properties
+        if properties.scene_settings().get('final_motion'):
+            return True
+        import modo
+        return host.camera_motion_blur(modo.Scene())
+    except Exception:
+        return False
+
+
 def capture_frame(time, evaluated=False, motion=False, fps=24, preview=False, frame=None):
     """frame: the scene as already read at this moment (the preview's reading of an edit), taken for the frame in place
-    of reading it whole again; the shutter's ends are read as ever."""
+    of reading it whole again; the shutter's ends are read as ever. motion None: as the scene asks at this frame
+    (scene_motion; Render Animation has no switch of its own, the user, 2026-12-16)."""
     selection = lx.service.Selection()
     original = selection.GetTime()
     try:
         selection.SetTime(float(time))
+        if motion is None:
+            motion = scene_motion()
         from . import properties
         from .extra_geometry import attach
         import copy
@@ -144,10 +160,13 @@ class Sequence(QtCore.QObject):
         self.signature=hashlib.sha256(json.dumps([source,settings,asset_signature(snapshot)],sort_keys=True).encode()).hexdigest()
         # What Render missing frames finds changed since the frames already there were rendered: said, not refused.
         self.notices=[]
-        self.pending_frames,self.completed=plan(self.directory,first,last,step,prefix,fps,motion,missing,settings.get('denoising',{}).get('final',True) and settings.get('denoising',{}).get('engine','off')!='off',self.signature,self.digits,self.picture,self.notices)
+        self.motion_started=scene_motion() if motion is None else bool(motion)
+        self.pending_frames,self.completed=plan(self.directory,first,last,step,prefix,fps,self.motion_started,missing,settings.get('denoising',{}).get('final',True) and settings.get('denoising',{}).get('engine','off')!='off',self.signature,self.digits,self.picture,self.notices)
         # Frames of the sequence outside this range stay in its record.
         self.earlier=earlier_frames(self.directory,prefix,first,last,step) if missing else []
         self.directory.mkdir(parents=True,exist_ok=True)
+        # motion None: each frame as the scene asks at it (capture_frame); what it asks at the start is recorded with the
+        # sequence (its manifest's motion_blur, which Render missing frames compares).
         self.frame, self.last, self.fps, self.motion = first,last,fps,motion
         self.running = False
         if self.pending_frames:self.frame=self.pending_frames.pop(0)
@@ -259,7 +278,7 @@ class Sequence(QtCore.QObject):
         from .sequence_plan import manifest_path
         path = manifest_path(self.directory,self.prefix)
         staged = path.with_suffix('.json.tmp')
-        staged.write_text(json.dumps({'signature':self.signature,'status':status,'fps':self.fps,'first':self.first,'last':self.last,'step':self.step,'prefix':self.prefix,'digits':self.digits,'picture':self.picture,'motion_blur':self.motion,'total_frames':self.total,'frames':sorted(list(self.completed)+list(getattr(self,'earlier',[])),key=lambda value:value['frame'])},indent=2),encoding='utf-8')
+        staged.write_text(json.dumps({'signature':self.signature,'status':status,'fps':self.fps,'first':self.first,'last':self.last,'step':self.step,'prefix':self.prefix,'digits':self.digits,'picture':self.picture,'motion_blur':self.motion if self.motion is not None else getattr(self,'motion_started',None),'total_frames':self.total,'frames':sorted(list(self.completed)+list(getattr(self,'earlier',[])),key=lambda value:value['frame'])},indent=2),encoding='utf-8')
         staged.replace(path)
 
     def failed(self, message):

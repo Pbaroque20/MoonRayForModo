@@ -348,13 +348,13 @@ class Tools:
                 denoise = self._denoiser_on() and self._settings_values().get('denoising', {}).get('final', True)
                 candidate = MoonLightIPRAnimation(self, directory, dialog.first.value(), dialog.last.value(), dialog.fps.value(),
                                                   step=dialog.step.value(), prefix=dialog.prefix.text(), width=widest,
-                                                  samples=moonlightipr_render_samples(), motion=dialog.motion.isChecked(),
+                                                  samples=moonlightipr_render_samples(), motion=None,
                                                   digits=dialog.digits.value(), export_as=dialog.export_as(), missing=dialog.missing.isChecked(),
                                                   denoise=denoise, keep_environment=dialog.environment.isChecked())
             else:
                 # MoonRay (XPU) or MoonRay (XPU2), chosen in the window.
                 candidate = Sequence(self, directory, dialog.first.value(), dialog.last.value(),
-                                     dialog.fps.value(), dialog.motion.isChecked(),
+                                     dialog.fps.value(), None,
                                      step=dialog.step.value(), prefix=dialog.prefix.text(), missing=dialog.missing.isChecked(),
                                      export_as=dialog.export_as(), digits=dialog.digits.value(), engine=dialog.engine.currentData(),
                                      keep_environment=dialog.environment.isChecked())
