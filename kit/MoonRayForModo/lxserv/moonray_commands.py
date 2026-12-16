@@ -854,12 +854,21 @@ def cache_command(programs):
                        'MoonLightIPR compiles its programs again when it next starts (a few minutes).')
             else:
                 what+='\n\nThe compiled GPU programs are kept: nothing has to be compiled again.'
-            if modo.dialogs.yesNo(title,what+'\n\nClear them now?')!='yes':return
+            # Qt's own box, its text wrapped at a fixed width: Modo's dialogs grew as wide as the longest line.
+            from PySide2 import QtWidgets
+            def box(text,question):
+                shown=QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question if question else QtWidgets.QMessageBox.Information,title,text)
+                shown.setStandardButtons(QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No if question else QtWidgets.QMessageBox.Ok)
+                if question:shown.setDefaultButton(QtWidgets.QMessageBox.No)
+                label=shown.findChild(QtWidgets.QLabel,'qt_msgbox_label')
+                if label is not None:label.setWordWrap(True);label.setFixedWidth(420)
+                return shown.exec_()
+            if box(what+'\n\nClear them now?',True)!=QtWidgets.QMessageBox.Yes:return
             removed,freed,left=cache_folder.clear(programs=programs)
             said=('%d files removed, %.1f GB freed.'%(removed,freed/1024**3) if freed>=1024**3
                   else '%d files removed, %.0f MB freed.'%(removed,freed/1024**2))
             if left:said+='\n%d files in use by a render were left; clear again once it is done.'%left
-            modo.dialogs.alert(title,said,'info')
+            box(said,False)
     return ClearCaches
 
 

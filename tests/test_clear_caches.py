@@ -54,10 +54,13 @@ class ClearCaches(unittest.TestCase):
         for name in KEPT:
             self.assertTrue(self.there(name), name)
 
-    def test_in_the_menu(self):
-        layout = (ROOT / 'kit/MoonRayForModo/layout.cfg').read_text(encoding='utf-8')
-        self.assertIn('cmd moonray.cache.clear"><atom type="Label">Clear Caches (Keep Shaders)...', layout)
-        self.assertIn('cmd moonray.cache.clearAll"><atom type="Label">Clear All Caches...', layout)
+    def test_in_system_preferences(self):
+        # On the MoonRay page of Modo's System Preferences (the user, 2026-12-16), not in the MoonRay menu.
+        prefs = (ROOT / 'kit/MoonRayForModo/preferences.cfg').read_text(encoding='utf-8')
+        self.assertIn('<list type="Control" val="cmd moonray.cache.clear">', prefs)
+        self.assertIn('<list type="Control" val="cmd moonray.cache.clearAll">', prefs)
+        self.assertIn('val="sub MoonRayCaches:sheet"', prefs)
+        self.assertNotIn('moonray.cache.clear', (ROOT / 'kit/MoonRayForModo/layout.cfg').read_text(encoding='utf-8'))
         commands = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_commands.py').read_text(encoding='utf-8')
         self.assertIn("lx.bless(cache_command(False),'moonray.cache.clear')", commands)
         self.assertIn("lx.bless(cache_command(True),'moonray.cache.clearAll')", commands)
