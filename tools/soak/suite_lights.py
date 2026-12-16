@@ -30,9 +30,11 @@ Frames:
     Casts Shadows off, an IES profile against none;
   - 10-19: sun: off (baseline: the environment alone), on, radiance, spread (soft shadows), direction, physical
     (Sun Position), haze, low elevation; MoonRay DistantLight and its angular extent;
-  - 30-32: environment radiance and colour, a MoonRay EnvLight replacing it.
-Group 'gaps' (off unless named; what the kit does not convert today, each expected to fail): Modo's Cylinder and Dome
-lights, a light's Shadow Type None (frames 20 sun, 21/22 spot), and the light material's Affect Diffuse / Specular.
+  - 30-32: environment radiance and colour, a MoonRay EnvLight replacing it;
+  - 33, 44-47: a Modo Dome Light: on, radiance, colour, Visible to Camera, a Spherical HDRI on it (MOONRAY_SOAK_HDRI);
+  - 34-42: the EnvLight's intensity, exposure, colour, visible in camera, replacing off, diffuse lobe off; an EnvLight
+    with an HDRI, turned, desaturated.
+Group 'gaps' (off unless named; what the kit does not convert today, each expected to fail): Modo's Cylinder light, a light's Shadow Type None (frames 20 sun, 21/22 spot), and the light material's Affect Diffuse / Specular.
 
 Captures are configured as a render's are (scene_setup.configure: the Render item's settings, its 'production' among
 them, which grid.capture leaves out); path 'form' only. MOONRAY_SOAK_GROUPS: modo,entities,converted,filters,links,sun,
@@ -577,11 +579,19 @@ def whole_pictures(g, groups):
             shown.append(f)
         sun_frames = {f for f, _, _ in cases if f not in (18, 19)}
     if 'environment' in groups:
-        cases = [(30, 'environment radiance 3', 10), (31, 'environment colour warm', 10), (32, 'MoonRay EnvLight replaces it', 10)]
-        if 'gaps' in groups:
-            cases.append((33, "Modo's Dome light (gap: not converted)", 10))
+        cases = [(30, 'environment radiance 3', 10), (31, 'environment colour warm', 10), (32, 'MoonRay EnvLight replaces it', 10),
+                 # A Modo Dome Light (rendered since 2026-12-15, host.dome_light) and each of its settings.
+                 (33, "Modo Dome Light on", 10), (44, 'Dome Light radiance 3', 33), (45, 'Dome Light colour warm', 33),
+                 (46, 'Dome Light Visible to Camera', 33), (47, 'Dome Light with a Spherical HDRI', 33),
+                 # A MoonRay EnvLight's (dwEnvLight's) settings, against it replacing the environment (32).
+                 (34, 'EnvLight intensity 3', 32), (35, 'EnvLight exposure +1', 32), (36, 'EnvLight colour blue', 32),
+                 (37, 'EnvLight visible in camera', 32), (38, 'EnvLight not replacing Modo environment', 32),
+                 (39, 'EnvLight diffuse lobe off', 32),
+                 # A textured EnvLight, and its picture's placement and corrections.
+                 (40, 'EnvLight with an HDRI', 10), (41, 'EnvLight HDRI turned 90 degrees', 40), (42, 'EnvLight saturation 0', 40)]
         for f, label, base_frame in cases:
-            g.frame_case(f, label, against=base_frame)
+            # The diffuse lobe off of the only light: a matte ball goes black, as it should (the glossy one stays lit).
+            g.frame_case(f, label, against=base_frame, meta={'may_go_black': True} if f == 39 else None)
             shown.append(f)
     if shown:
         for name, ball in (('stage_matte', None), ('stage_glossy', GLOSSY)):
@@ -613,13 +623,51 @@ def whole_pictures(g, groups):
         env = dw_item(g, None, 'EnvLight', (0.0, 0.0, 0.0), (0.0, 0.0, 0.0),
                       {'intensity': 1.0, 'color': [1.0, 0.6, 0.3], 'modo_replace_environment': True, 'visible_in_camera': 0},
                       'soak_EnvLight')
-        held(env, 'render', {32: 'on'}, 'off')
-        if 'gaps' in groups:
-            try:
-                dome = modo_light(g, None, 'domeLight', (0.0, 5.0, 0.0), (0.0, 0.0, 0.0), {'radiance': 1.0})  # 'radiance' UNVERIFIED
-                held(dome, 'render', {33: 'on'}, 'off')
-            except Exception:
-                g.report['errors'].append('dome light: ' + traceback.format_exc(limit=2))
+        env_frames = (32, 34, 35, 36, 37, 38, 39)
+        held(env, 'render', {f: 'on' for f in env_frames}, 'off')
+        held(env, 'mr_intensity', {34: 3.0}, 1.0)
+        held(env, 'mr_exposure', {35: 1.0}, 0.0)
+        for axis, warm, blue in zip('RGB', (1.0, 0.6, 0.3), (0.3, 0.5, 1.0)):
+            held(env, 'mr_color.' + axis, {36: blue}, warm)
+        held(env, 'mr_visible_in_camera', {37: 1}, 0)
+        held(env, 'mr_modo_replace_environment', {38: 0}, 1)
+        held(env, 'mr_visible_diffuse_reflection', {39: 0}, 1)
+        # An HDRI on a second EnvLight (a picture's name is not keyed): its turn and saturation keyed.
+        hdri = os.environ.get('MOONRAY_SOAK_HDRI', r'C:\Users\Raphael Tobar\Downloads\transfer-01a261ea\loc00184-22-8k.exr')
+        pictured = dw_item(g, None, 'EnvLight', (0.0, 0.0, 0.0), (0.0, 0.0, 0.0),
+                           {'intensity': 1.0, 'modo_replace_environment': True, 'visible_in_camera': 0, 'texture': hdri},
+                           'soak_EnvLight_hdri')
+        held(pictured, 'render', {40: 'on', 41: 'on', 42: 'on'}, 'off')
+        held(pictured, 'mr_texture_rotation', {41: 90.0}, 0.0)
+        held(pictured, 'mr_saturation.R', {42: 0.0}, 1.0)
+        held(pictured, 'mr_saturation.G', {42: 0.0}, 1.0)
+        held(pictured, 'mr_saturation.B', {42: 0.0}, 1.0)
+        try:
+            dome = modo_light(g, None, 'domeLight', (0.0, 5.0, 0.0), (0.0, 0.0, 0.0), {'radiance': 1.0})
+            dome_frames = (33, 44, 45, 46, 47)
+            held(dome, 'render', {f: 'on' for f in dome_frames}, 'off')
+            held(dome, 'radiance', {44: 3.0}, 1.0)
+            held(dome, 'visCam', {46: 1}, 0)
+            material = next(c for c in dome.children() if c.type == 'lightMaterial')
+            for axis, v in zip('RGB', (1.0, 0.6, 0.3)):
+                held(material, 'lightCol.' + axis, {45: v}, 1.0)
+            # Its picture: an Image Map of Light Color on it, laid Spherical (as tools/probe_gui_dome_light_tree.py).
+            lx.eval('clip.addStill {%s}' % hdri)
+            clip = [i for i in g.scene.items('videoStill') if i.channel('filename') is not None and str(i.channel('filename').get()).lower() == hdri.lower()][-1]
+            lx.eval('select.item {%s} set' % material.id)
+            before = {i.id for i in g.scene.items('imageMap')}
+            lx.eval('!!texture.new clip:{%s}' % clip.id)
+            picture = next(i for i in g.scene.items('imageMap') if i.id not in before)
+            lx.eval('!!texture.parent {%s} 1 item:{%s}' % (dome.id, picture.id))
+            lx.eval('item.channel effect lightColor item:{%s}' % picture.id)
+            locator = next(i for i in picture.itemGraph('shadeLoc').forward() if i.type == 'txtrLocator')
+            lx.eval('item.channel projType spherical item:{%s}' % locator.id)
+            # Along Y, as an HDRI is laid (texture.new made it along Z: tipped on its side, its sun near the pole of the
+            # map baked from it, where every engine samples it differently).
+            lx.eval('item.channel projAxis 1 item:{%s}' % locator.id)
+            held(picture, 'enable', {47: 1}, 0)
+        except Exception:
+            g.report['errors'].append('dome light: ' + traceback.format_exc(limit=3))
     if 'gaps' in groups:
         # A spot's Shadow Type None ('none': tools/probe_cl_blob_shading.py): it passes through walls, so frames of its own.
         g.frame_case(21, 'spot with shadows')
