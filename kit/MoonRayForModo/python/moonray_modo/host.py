@@ -30,7 +30,7 @@ class held_channels:
 
     def __exit__(self, *exc):
         global _CHANNELS
-        held_channels._depth -= 1
+        held_channels._depth = max(0, held_channels._depth - 1)
         if held_channels._depth == 0:
             _CHANNELS = None
         return False
@@ -306,6 +306,36 @@ def evaluated_extras(found, scene, warnings):
         warnings.append('Curves and points of line meshes were not read: %s' % exc)
         return list(found)
     return list(found) + [entry for entry in more if str(entry.get('source_item') or '') not in given]
+
+
+def dome_light(item, warnings):
+    """A Modo Dome Light as an environment: its pictures (Light Color layers on it, Modo's textured dome; a list of the
+    environments read from them, environments.read_environment), else one colour (environments' kind 'constant'): its
+    light material's colour. Its radiance is the environment's intensity (as a Modo environment's radiance is); it is
+    seen by the camera, in reflections and refractions and by indirect light as its Visible to switches say. None where its
+    light material is off."""
+    material = next((child for child in item.children() if child.type == 'lightMaterial'), None)
+    if material is not None and not channel(material, 'enable', 1):
+        warnings.append('Light %s gives no light: its light material is switched off in the Shader Tree.' % item.name)
+        return None
+    # Its pictures: the layers beside its light material (Light Color, as Modo's Shader Tree puts an Image Map on a light),
+    # read as an environment's are (environments.read_environment: spherical images, gradients, procedurals, stacks).
+    from .layers import ordered_items
+    pictures = [layer for layer in ordered_items(item) if layer.type not in ('lightMaterial', 'mask')
+                and channel(layer, 'effect', '') in ('lightColor', 'envColor') and channel(layer, 'enable', 1)
+                and channel(layer, 'render', 1) and channel(layer, 'opacity', 1) > 0]
+    rgb = color(material, 'lightCol') if material is not None else [1.0, 1.0, 1.0]
+    if pictures:
+        from .environments import read_environment
+        made = read_environment(modo.Scene(), item, warnings, children=pictures)
+        if made:
+            if [round(float(v), 4) for v in rgb] != [1.0, 1.0, 1.0]:
+                warnings.append('Dome Light %s: its picture is rendered without its light colour tint.' % item.name)
+            return [dict(entry, dome_light=True) for entry in made]
+    return {'identity': item.id, 'name': item.name, 'kind': 'constant', 'zenith': list(rgb), 'nadir': list(rgb),
+            'intensity': float(channel(item, 'radiance', 1)), 'camera': bool(channel(item, 'visCam', 1)),
+            'indirect': bool(channel(item, 'visInd', 1)), 'reflection': bool(channel(item, 'visRefl', 1)),
+            'refraction': bool(channel(item, 'visRefr', 1)), 'indirect_seen': bool(channel(item, 'visInd', 1)), 'dome_light': True}
 
 
 def render_visible(item):
@@ -975,8 +1005,20 @@ def snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fals
     """The scene as MoonRay is to be given it. The Shader Tree's order and its layer masks are found once for the
     reading (layers.held_tree), not again for each material's stack."""
     from .layers import held_tree
-    with held_tree(), held_channels():
-        return _snapshot(evaluated_geometry,reuse_geometry,refresh_materials,dirty_meshes,shading_kept)
+    from . import environment_diagnosis as diagnosis
+    # What one reading holds, found still held from an earlier one, said and let go of (environment_diagnosis).
+    try:diagnosis.stale_caches()
+    except Exception:pass
+    diagnosis.READINGS[0]+=1
+    try:
+        with held_tree(), held_channels():
+            result=_snapshot(evaluated_geometry,reuse_geometry,refresh_materials,dirty_meshes,shading_kept)
+    finally:
+        diagnosis.READINGS[0]-=1
+    # A scene with an environment that reaches no renderer: why, in the Render Log (environment_diagnosis.explain).
+    try:diagnosis.explain(modo.Scene(),result)
+    except Exception:pass
+    return result
 
 
 def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=False,dirty_meshes=None,shading_kept=False):
@@ -1651,6 +1693,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         ranks={m['identity']:i for i,m in enumerate(reuse_geometry['meshes'])}
         result['meshes'].sort(key=lambda m:(ranks.get(m['identity'],len(ranks)),m['identity']))
     from .entities import class_of as moonray_class, NATIVE_LIGHTS, prototype_light, prototype_light_values
+    dome_lights = []
     for item in scene.items('light'):
         if not render_visible(item):
             continue
@@ -1659,6 +1702,14 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         # as its geometry shines from its Prototype, read here as a Modo Mesh Light (entities.prototype_light).
         prototyped = prototype_light(item)
         if moonray_class(item) in NATIVE_LIGHTS and not prototyped:
+            continue
+        if item.type == 'domeLight':
+            # A Modo Dome Light (not a MoonRay one, read with the MoonRay items): an environment light of its colour and
+            # strength, beside the scene's environment as in Modo, in every engine. It was skipped ("Skipped unsupported
+            # light"), so a scene lit by one rendered without it (the user, 2026-12-15: "see if the dome light could be
+            # fixed"). A picture on its light material is not used yet: said.
+            made = dome_light(item, warnings)
+            dome_lights.extend(made if isinstance(made, list) else [made])
             continue
         types = {'sunLight': 'DistantLight', 'pointLight': 'SphereLight', 'areaLight': 'RectLight', 'spotLight': 'SpotLight',
                  # A Mesh Light shines from its Prototype mesh's shape (mesh_light_shape), as MoonRay's MeshLight.
@@ -1735,7 +1786,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         if not properties.scene_settings().get('production',{}).get('objects',{}).get(volume.id,{}).get('geometry_file'):
             warnings.append('Volume '+volume.name+': attach a VDB file in MoonRay > Light Links, Emitters and Volumes (Objects / geometry).')
     from .environments import collect as collect_environments
-    result['environments'] = collect_environments(scene, warnings)
+    result['environments'] = collect_environments(scene, warnings) + [d for d in dome_lights if d]
     # With every light hidden the scene is still lit where an environment is: said, since Modo's own renderer
     # leaves such a scene dark unless Global Illumination is on.
     lit=[environment for environment in result['environments'] if environment.get('indirect',True)

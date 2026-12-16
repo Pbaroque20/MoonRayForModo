@@ -14,9 +14,14 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
-for name in ('lx', 'lxu', 'lxu.command', 'lxu.select', 'lxifc', 'modo'):
-    sys.modules.setdefault(name, types.ModuleType(name))
-from moonray_modo import environments  # noqa: E402
+# Modo's modules stood in for while the kit's are imported, then taken away again: left in place, other tests found a
+# stand-in lxu without its utils.
+_STOOD = [name for name in ('lx', 'lxu', 'lxu.command', 'lxu.select', 'lxifc', 'modo') if name not in sys.modules]
+for name in _STOOD:
+    sys.modules[name] = types.ModuleType(name)
+from moonray_modo import environments, environment_diagnosis, entities  # noqa: E402,F401
+for name in _STOOD:
+    sys.modules.pop(name, None)
 
 PANEL = ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py'
 RENDER = ROOT / 'kit/MoonRayForModo/python/moonray_modo/render.py'
@@ -163,3 +168,123 @@ class RenderLog(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class StaleCaches(unittest.TestCase):
+    """What one reading holds (channel values by item identity, the Shader Tree's order), found still held as the next
+    begins: Modo gives every scene's items the same identities, so it read later scenes with an earlier one's values."""
+
+    def setUp(self):
+        self.host = types.ModuleType('moonray_modo.host')
+        self.host.held_channels = type('held_channels', (), {'_depth': 0})
+        self.host._CHANNELS = None
+        self.layers = types.ModuleType('moonray_modo.layers')
+        self.layers._DEPTH, self.layers._HELD = 0, None
+        import moonray_modo
+        self.package = moonray_modo
+        self.kept = {n: sys.modules.get('moonray_modo.' + n) for n in ('host', 'layers')}
+        self.kept_attributes = {n: getattr(moonray_modo, n, None) for n in ('host', 'layers')}
+        for n, module in (('host', self.host), ('layers', self.layers)):
+            sys.modules['moonray_modo.' + n] = module
+            setattr(moonray_modo, n, module)
+        self.d = environment_diagnosis
+        self.d._SAID.clear()
+        self.d.READINGS[0] = self.d.MOVES[0] = 0
+        environments.take_events()
+
+    def tearDown(self):
+        for n, m in self.kept.items():
+            if m is None:
+                sys.modules.pop('moonray_modo.' + n, None)
+            else:
+                sys.modules['moonray_modo.' + n] = m
+            if self.kept_attributes[n] is None:
+                if hasattr(self.package, n):
+                    delattr(self.package, n)
+            else:
+                setattr(self.package, n, self.kept_attributes[n])
+
+    def test_none_held_nothing_said(self):
+        self.assertEqual(self.d.stale_caches(), [])
+        self.assertEqual(environments.take_events(), [])
+
+    def test_held_ones_said_and_let_go(self):
+        self.host.held_channels._depth, self.host._CHANNELS = 1, {('environment016', 'radiance'): 0.0}
+        self.layers._DEPTH, self.layers._HELD = 1, {('ordered', 'polyRender010'): []}
+        found = self.d.stale_caches()
+        self.assertEqual(len(found), 2)
+        self.assertEqual((self.host.held_channels._depth, self.host._CHANNELS, self.layers._DEPTH, self.layers._HELD), (0, None, 0, None))
+        self.assertIn('still held', environments.take_events()[0])
+
+    def test_not_while_a_reading_or_a_move_holds_them(self):
+        self.host.held_channels._depth, self.host._CHANNELS = 1, {}
+        for counter in (self.d.READINGS, self.d.MOVES):
+            counter[0] = 1
+            self.assertEqual(self.d.stale_caches(), [])
+            counter[0] = 0
+        self.assertEqual(self.host.held_channels._depth, 1)
+
+    def test_the_reading_asks_first_and_explains_after(self):
+        text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/host.py').read_text(encoding='utf-8')
+        body = text[text.index('def snapshot('):text.index('def _snapshot(')]
+        self.assertLess(body.index('diagnosis.stale_caches()'), body.index('with held_tree(), held_channels():'))
+        self.assertIn('diagnosis.explain(modo.Scene(),result)', body)
+        self.assertIn('held_channels._depth = max(0, held_channels._depth - 1)', text)
+
+
+class ReplacingEnvLight(unittest.TestCase):
+    def scene(self, texture):
+        return {'entities': [{'class': 'EnvLight', 'name': 'dwEnvLight', 'identity': 'domeLight001',
+                              'parameters': {'modo_replace_environment': True, 'texture': texture}}]}
+
+    def test_a_missing_picture_does_not_replace_modos_environment(self):
+        from moonray_modo import entities
+        environments.take_events()
+        self.assertFalse(entities.replaces_environment(self.scene(r'C:\nowhere\gone.exr')))
+        self.assertIn("Modo's environment is kept", environments.take_events()[-1])
+
+    def test_a_picture_there_or_none_replaces_it(self):
+        from moonray_modo import entities
+        folder = Path(tempfile.mkdtemp())
+        there = folder / 'sky.exr'
+        there.write_bytes(b'\x76\x2f\x31\x01' + b'\0' * 100)
+        self.assertTrue(entities.replaces_environment(self.scene(str(there))))
+        self.assertTrue(entities.replaces_environment(self.scene('')))
+
+
+class ModoDomeLight(unittest.TestCase):
+    def test_an_environment_of_its_colour_and_strength(self):
+        dome, _ = method(ROOT / 'kit/MoonRayForModo/python/moonray_modo/host.py', 'dome_light')
+        channels = {'radiance': 2.5, 'visCam': 0, 'visInd': 1, 'visRefl': 1, 'visRefr': 1, 'enable': 1}
+        dome.__globals__['channel'] = lambda item, name, default=None: channels.get(name, default)
+        dome.__globals__['color'] = lambda item, prefix, default=(1, 1, 1): [0.2, 0.4, 0.8]
+        layers = types.ModuleType('moonray_modo.layers')
+        layers.ordered_items = lambda item: []                     # no pictures on it
+        kept = sys.modules.get('moonray_modo.layers')
+        sys.modules['moonray_modo.layers'] = layers
+        self.addCleanup(lambda: sys.modules.__setitem__('moonray_modo.layers', kept) if kept is not None
+                        else sys.modules.pop('moonray_modo.layers', None))
+        dome.__globals__['__package__'] = 'moonray_modo'
+        material = SimpleNamespace(type='lightMaterial', children=lambda: [])
+        item = SimpleNamespace(id='domeLight001', name='Dome Light', children=lambda: [material])
+        warnings = []
+        env = dome(item, warnings)
+        self.assertEqual((env['kind'], env['zenith'], env['intensity'], env['camera']), ('constant', [0.2, 0.4, 0.8], 2.5, False))
+        self.assertEqual(warnings, [])
+        channels['enable'] = 0
+        self.assertIsNone(dome(item, warnings))
+
+    def test_its_pictures_read_as_an_environments(self):
+        text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/host.py').read_text(encoding='utf-8')
+        body = text[text.index('def dome_light('):text.index('def render_visible(')]
+        self.assertIn("channel(layer, 'effect', '') in ('lightColor', 'envColor')", body)
+        self.assertIn('read_environment(modo.Scene(), item, warnings, children=pictures)', body)
+        env = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/environments.py').read_text(encoding='utf-8')
+        self.assertIn("if effect=='lightColor':effect='envColor'", env)
+        self.assertIn('stop_type=environment.type', env)
+        self.assertIn('result.extend(read_environment(scene, environment, warnings, lights, read))', env)
+
+    def test_read_with_the_environments(self):
+        text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/host.py').read_text(encoding='utf-8')
+        self.assertIn("if item.type == 'domeLight':", text)
+        self.assertIn("collect_environments(scene, warnings) + [d for d in dome_lights if d]", text)
