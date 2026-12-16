@@ -72,6 +72,13 @@ Install the new kit and runtime together, then **Compile XPU2 Shaders** once mor
 ## New in 0.6.3.1
 
 - **XPU2 renders about twice as fast by default:** Generation Samples (Render Settings > XPU2 Sampling) starts at 8 instead of 16: 8 looks nearly the same as 16 in about half the time (pictured under 0.6.3 below). [OpenQMC](https://github.com/AcademySoftwareFoundation/openqmc) sampling (Preferences) is on. *Correction (December 2026): earlier notes said OpenQMC leaves less noise at the same samples, and credited it with Generation Samples 8 looking like 16; measured against a converged reference, OpenQMC makes no measurable difference to XPU2's noise, with light straight from an environment or bounced about a sunlit room. XPU2 already spreads the samples that make most of the noise evenly with its own Sobol sampler (the pixel, the lens and the first bounce's light and direction); OpenQMC changes only the later bounces, which add too little noise to show.* Scenes saved with their own Generation Samples keep them.
+
+  ![XPU2's sunlit room at 16 samples a pixel: OpenQMC off, OpenQMC on and both bounces drawn jointly leave the same noise (100%, 100% and 99% of the error off), beside a 2304-sample reference](images/xpu2-openqmc-room-comparison.png)
+  <p align="right"><i>XPU2, a sunlit room at 16 samples a pixel: OpenQMC off, on, both bounces drawn jointly (a test), and the 2304-sample reference</i></p>
+
+  ![XPU2's HDR-lit stage at 16 samples a pixel: OpenQMC off and on leave the same noise (100% and 102% of the error off), beside a 2304-sample reference](images/xpu2-openqmc-stage-comparison.png)
+  <p align="right"><i>XPU2, an HDR-lit stage at 16 samples a pixel: OpenQMC off, on, and the 2304-sample reference</i></p>
+
 - **XPU2's final renders no longer restart:** Render, renders to a file and animation frames start with the full scene, where XPU2 rendered a coarse picture almost to the end and then started again. Realtime keeps its quick first picture. This is the switch **Coarse first picture in renders** (Preferences > MoonRay > XPU2), off by default: leave it off and renders do not restart. Turn it on only if you want a quicker first picture and don't mind the render starting over once.
 - **XPU2 renders scenes with more than 256 textures**, where it left them to MoonRay XPU.
 - **Texture-driven replicators:** a copy whose placement comes out undefined is left out, where XPU2 left the whole scene to MoonRay XPU ("Singular instance transform").
