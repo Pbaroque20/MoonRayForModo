@@ -171,9 +171,37 @@ def rainbow_table():
 
 
 def replaces_environment(scene):
-    """Whether a MoonRay environment light is set to stand in for Modo's own environments."""
-    return any(e['class'] == 'EnvLight' and e.get('parameters', {}).get('modo_replace_environment') and value(e, 'on')
-               for e in checked(scene))
+    """Whether a MoonRay environment light is set to stand in for Modo's own environments: one that is on, and whose
+    picture (where it names one) is a file there to read. One whose picture is missing or empty lit nothing and left the
+    scene with no environment at all, in every engine, its reflections and refractions black, Modo's environment's
+    intensity no help (a tester, 2026-12-15): Modo's environments are kept then, and the Render Log says why."""
+    found = [e for e in checked(scene) if e['class'] == 'EnvLight' and e.get('parameters', {}).get('modo_replace_environment')
+             and value(e, 'on')]
+    standing = [e for e in found if _picture_there(value(e, 'texture'))]
+    if found and not standing:
+        try:
+            from .environment_diagnosis import _say
+            _say(('unread envlight',) + tuple(str(value(e, 'texture')) for e in found),
+                 'Safeguard: %s set to replace Modo\'s environment, but its picture cannot be read (%s): Modo\'s environment is '
+                 'kept in its place.' % (', '.join(str(e.get('name') or e.get('identity')) for e in found),
+                                          ', '.join(str(value(e, 'texture')) for e in found)))
+        except Exception:
+            pass
+    return bool(standing)
+
+
+def _picture_there(texture):
+    """Whether an environment light's picture can be read: none named (its colour alone), or a file that is there and
+    not empty (a UDIM set's name, its first tile)."""
+    if not texture:
+        return True
+    try:
+        path = Path(str(texture))
+        if '<UDIM>' in path.name:
+            return any(path.parent.glob(path.name.replace('<UDIM>', '1???')))
+        return path.is_file() and path.stat().st_size > 0
+    except (OSError, ValueError):
+        return False
 
 
 def kept_environments(environments):

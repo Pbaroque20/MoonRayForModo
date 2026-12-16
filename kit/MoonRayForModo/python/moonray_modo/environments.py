@@ -14,6 +14,170 @@ from . import textures
 from .channel_values import rgb
 
 
+def read_environment(scene, environment, warnings, lights=True, read=None, children=None):
+    """One environment as the renderers are given it, a list (empty where it gives nothing): an environment item, or a
+    Modo Dome Light (host.dome_light), whose channels are an environment's (radiance, Visible to Camera, Indirect,
+    Reflection, Refraction) and whose pictures are layers of Light Color, given as children. lights: whether it lights
+    the scene (collect: Global Illumination where the preferences follow Modo); read: as collect's."""
+    from .host import channel, color, world_matrix, render_visible
+    out = []
+    intensity = float(channel(environment, 'radiance', 1))
+    if intensity <= 0:
+        return out
+    item = {'identity':environment.id,'name':environment.name, 'intensity':intensity,
+            'camera':bool(channel(environment,'visCam',1)),
+            'indirect':bool(channel(environment,'visInd',1)) and lights,
+            'reflection':bool(channel(environment,'visRefl',1)),
+            'refraction':bool(channel(environment,'visRefr',1)),
+            # Whether it is Visible to Indirect at all, Global Illumination on or off: it still hides the ones under it.
+            'indirect_seen':bool(channel(environment,'visInd',1))}
+    from .layers import ordered_items,texture_groups
+    # An environment whose layers were moved into its MoonShine graph is drawn from the graph (shader_tree_environment).
+    from .shader_tree_environment import drawn_layers
+    if children is None:
+        children = read(environment) if read is not None else drawn_layers(scene, environment, warnings)
+    if children is None:
+        children = [i for i in ordered_items(environment) if i.type!='mask'
+                    and channel(i,'enable',1) and channel(i,'render',1) and channel(i,'opacity',1)>0]
+    stack = []
+    for index, layer in enumerate(children):
+        try:
+            effect=channel(layer,'effect','envColor')
+            # A Dome Light's picture (host.dome_light): Light Color, the light's colour as an environment's.
+            if effect=='lightColor':effect='envColor'
+            if effect not in {'envColor','groupMask','layerMask'}|textures.INTERNAL_EFFECTS:
+                raise ValueError('unsupported environment effect '+str(effect))
+            scopes=texture_groups(layer,channel,stop_type=environment.type)
+            if scopes is None:continue
+            parent=layer.parent
+            while parent and parent.type!=environment.type:
+                if channel(parent,'ptag','') or parent.itemGraph('shadeLoc').forward():
+                    raise ValueError('Item/tag masks cannot be evaluated on a direction-only environment')
+                parent=parent.parent
+            from .layers import BLENDS
+            mode = channel(layer,'blend','normal')
+            if mode not in BLENDS:
+                raise ValueError('unsupported environment blend '+mode)
+            opacity = float(channel(layer,'opacity',1))
+            entry = dict(item, layer_identity=layer.id, effect=effect, groups=scopes, opacity=opacity, blend=mode, invert=bool(channel(layer,'invert',0)))
+            if effect=='layerMask':
+                siblings=list(reversed(list(layer.parent.children())))
+                above=next(i for i,v in enumerate(siblings) if v.id==layer.id)-1
+                entry['mask_target']=siblings[above].id if above>=0 else ''
+            if layer.type == 'envMaterial':
+                kind = channel(layer,'type','grad4')
+                if kind not in ('constant','grad2','grad4','overcast','physical'):
+                    raise ValueError('unsupported environment material type '+str(kind))
+                entry.update(kind=kind,zenith=color(layer,'zenColor'),sky=color(layer,'skyColor'),
+                    ground=color(layer,'gndColor'),nadir=color(layer,'nadColor'),
+                    sky_exponent=float(channel(layer,'skyExp',4)),
+                    ground_exponent=float(channel(layer,'gndExp',4)))
+                if kind=='physical':
+                    from . import properties
+                    sun_id = properties.read(environment).get('sun_item')
+                    linked=[item for item in layer.itemGraph('shadeLoc').forward() if item.type=='sunLight']
+                    suns = [scene.item(sun_id)] if sun_id else linked or list(scene.items('sunLight',superType=False))
+                    if len(suns)!=1:
+                        raise ValueError('physical sky requires one Sun Light or an explicit MoonRay sun_item setting')
+                    sun = suns[0]
+                    if not render_visible(sun):
+                        # A sky lit by a sun that is hidden is dark: no sun, so no daylight either.
+                        black=[0.0,0.0,0.0]
+                        entry.update(kind='constant',zenith=black,sky=black,ground=black,nadir=black,dark=True)
+                        warnings.append('The physical sky of %s is dark: its sun, %s, is hidden.'%(environment.name,sun.name))
+                if entry['kind']=='physical':
+                    from .sun import direction as sun_direction
+                    entry.update(sun_direction=sun_direction(sun),
+                                 normalize=bool(channel(layer,'normalize',False)),
+                                 sky_gamma=max(.01,float(channel(layer,'clampedGamma',1))),
+                                 haze=float(channel(sun,'haze',1)),
+                                 ground_albedo=rgb(channel(layer,'albedo',.2),'Physical sky ground albedo'))
+                    # The solar disc is the sun light itself, seen by the camera; see host.solar_discs.
+                    entry.update(sun_identity=sun.id,solar_disc=max(0.0,float(channel(layer,'disc',1))),
+                                 inscatter=min(1.0,max(0.0,float(channel(layer,'inscatter',0)))))
+            elif layer.type=='gradient':
+                from .gradients import capture
+                data=capture(layer,channel,effect=='envColor')
+                if data['input'] not in textures.INTERNAL_EFFECTS|{'groupMask'}:raise ValueError('Environment gradient requires a Driver or Group Mask input')
+                entry.update(kind='gradient',gradient=data)
+                warnings.append('Environment gradient '+layer.name+': sampled over 0..1; outside values clamp.')
+            elif layer.type=='constant':
+                entry.update(kind='color',color=color(layer,'color',(0,0,0)) if effect=='envColor' else [float(channel(layer,'value',1))]*3)
+            elif layer.type in ('grid','dots'):
+                from .procedurals import capture
+                entry.update(kind='procedural',procedural=capture(layer,channel,color,effect=='envColor'))
+                locator=next((i for i in layer.itemGraph('shadeLoc').forward() if i.type=='txtrLocator'),None)
+                projected=projection(locator,channel,world_matrix,True)
+                if projected:entry['projection']=projected
+                elif not locator or channel(locator,'projType')!='spherical':raise ValueError('Environment procedurals require a spherical Texture Locator')
+                entry.update(matrix=world_matrix(locator),scale=[float(channel(locator,'wrapU',1)),float(channel(locator,'wrapV',1))],rotation=float(channel(locator,'uvRotation',0)),
+                    uv_matrix=[float(channel(locator,k,v)) for k,v in zip(('m00','m01','m02','m10','m11','m12'),(1,0,0,0,1,0))])
+            elif layer.type == 'imageMap':
+                connected = layer.itemGraph('shadeLoc').forward()
+                locator = next((i for i in connected if i.type=='txtrLocator'),None)
+                clip = next((i for i in connected if i.type=='videoStill'),None)
+                projected=projection(locator,channel,world_matrix)
+                if projected:entry['projection']=projected
+                elif not locator or channel(locator,'projType') != 'spherical':
+                    raise ValueError('environment images require Spherical projection (latitude/longitude)')
+                if not clip:
+                    raise ValueError('environment images require a still image')
+                from .texture_controls import capture
+                # Kept only where they change something: neutral ones would send a plain HDRI to the layered path.
+                corrections=capture(layer,channel)
+                if corrections!={'gamma':1.0,'brightness':1.0,'contrast':1.0}:entry['corrections']=corrections
+                entry['image_channel']=channel(layer,'rgba','use') if channel(layer,'swizzling',0) else channel(layer,'alpha','use')
+                entry['flips']=[bool(channel(layer,c+'Inv',0)) for c in ('red','green','blue')]
+                if channel(locator,'randOffset','none')!='none':
+                    raise ValueError('environment random offsets are unsupported')
+                entry.update(uv_matrix=[float(channel(locator,k,v)) for k,v in zip(
+                    ('m00','m01','m02','m10','m11','m12'),(1,0,0,0,1,0))],
+                    rotation=float(channel(locator,'uvRotation',0)),
+                    scale=[float(channel(locator,'wrapU',1)),float(channel(locator,'wrapV',1))])
+                entry['transformed']=entry['uv_matrix']!=[1,0,0,0,1,0] or entry['rotation']!=0 or entry['scale']!=[1,1] or bool(projected)
+                path = Path(channel(clip,'filename',''))
+                if not path.is_absolute() and getattr(scene,'filename',None):
+                    path = Path(scene.filename).parent/path
+                if not path.is_file():
+                    raise ValueError('missing image '+str(path))
+                space = channel(clip,'colorspace','(default)')
+                if entry['image_channel']=='use':
+                    # Modo's image layers use their alpha by default; an image with none (any HDR) has nothing to use.
+                    from .environment_layers import has_alpha
+                    if not has_alpha(path):entry['image_channel']='ignore'
+                entry.update(kind='image',color_space=space,path=str(path.resolve()),mtime=path.stat().st_mtime_ns,
+                    size=path.stat().st_size, matrix=world_matrix(locator),
+                    srgb=space=='sRGB' or (space=='(default)' and path.suffix.lower() not in ('.exr','.hdr','.tx')))
+                flips=None if projected else flipped_across(entry)
+                if flips:
+                    # Horizontal or Vertical Wrap -1 (or both), nothing else changed: the image mirrored at its full
+                    # size (mirrored_image), rather than baked small with the layered environments, which smeared an
+                    # HDRI's sun and lit the scene wrongly; and a vertical flip there smeared the top row over the sky.
+                    mirrored=mirrored_image(path,*flips)
+                    entry.update(path=str(mirrored),mtime=mirrored.stat().st_mtime_ns,size=mirrored.stat().st_size,
+                                 scale=[1.0,1.0],transformed=False,mirrored_from=str(path.resolve()))
+            else:
+                raise ValueError('unsupported environment layer type '+layer.type)
+            stack.append(entry)
+            # Keep lower rows: nested groups and Layer Masks can expose them.
+        except (ValueError, LookupError, OSError) as exc:
+            warnings.append('Environment %s: %s.' % (layer.name,exc))
+    if read is not None:
+        out.append(dict(item,kind='stack',layers=stack))
+        return out
+    if len(stack)>1 and covers(stack[0]) and not any(layer.get('groups') or layer.get('effect')!='envColor' for layer in stack):
+        # An opaque image on top hides every layer under it (as an HDRI over Modo's own environment material):
+        # it is the environment alone, sent whole rather than baked with what cannot be seen.
+        stack=stack[:1]
+    if stack:
+        if len(stack)==1 and not stack[0].get('groups') and stack[0].get('effect')=='envColor' and stack[0]['kind'] not in ('physical','color','procedural','gradient') and stack[0]['opacity']==1 and stack[0]['blend']=='normal' and not stack[0]['invert'] and not stack[0].get('transformed') and not stack[0].get('corrections') and not any(stack[0].get('flips') or []) and stack[0].get('image_channel','ignore') not in ('use','only'):
+            from .environment_layout import laid_out  # the image as Modo shows it (environment_layout)
+            out.append(laid_out(stack[0]))
+        else:
+            out.append(dict(item,kind='stack',layers=stack))
+    return out
+
+
 def collect(scene, warnings, read=None):
     """The scene's environments as the renderers are given them. read (Move Shader Tree Textures to MoonShine Graphs,
     shader_tree_environment): environment item -> the layers to read for it, each environment's layers then returned
@@ -33,157 +197,7 @@ def collect(scene, warnings, read=None):
     for environment in scene.items('environment', superType=False):
         if not render_visible(environment) or viewport_only(environment):
             continue
-        intensity = float(channel(environment, 'radiance', 1))
-        if intensity <= 0:
-            continue
-        item = {'identity':environment.id,'name':environment.name, 'intensity':intensity,
-                'camera':bool(channel(environment,'visCam',1)),
-                'indirect':bool(channel(environment,'visInd',1)) and lights,
-                'reflection':bool(channel(environment,'visRefl',1)),
-                'refraction':bool(channel(environment,'visRefr',1)),
-                # Whether it is Visible to Indirect at all, Global Illumination on or off: it still hides the ones under it.
-                'indirect_seen':bool(channel(environment,'visInd',1))}
-        from .layers import ordered_items,texture_groups
-        # An environment whose layers were moved into its MoonShine graph is drawn from the graph (shader_tree_environment).
-        from .shader_tree_environment import drawn_layers
-        children = read(environment) if read is not None else drawn_layers(scene, environment, warnings)
-        if children is None:
-            children = [i for i in ordered_items(environment) if i.type!='mask'
-                        and channel(i,'enable',1) and channel(i,'render',1) and channel(i,'opacity',1)>0]
-        stack = []
-        for index, layer in enumerate(children):
-            try:
-                effect=channel(layer,'effect','envColor')
-                if effect not in {'envColor','groupMask','layerMask'}|textures.INTERNAL_EFFECTS:
-                    raise ValueError('unsupported environment effect '+str(effect))
-                scopes=texture_groups(layer,channel,stop_type='environment')
-                if scopes is None:continue
-                parent=layer.parent
-                while parent and parent.type!='environment':
-                    if channel(parent,'ptag','') or parent.itemGraph('shadeLoc').forward():
-                        raise ValueError('Item/tag masks cannot be evaluated on a direction-only environment')
-                    parent=parent.parent
-                from .layers import BLENDS
-                mode = channel(layer,'blend','normal')
-                if mode not in BLENDS:
-                    raise ValueError('unsupported environment blend '+mode)
-                opacity = float(channel(layer,'opacity',1))
-                entry = dict(item, layer_identity=layer.id, effect=effect, groups=scopes, opacity=opacity, blend=mode, invert=bool(channel(layer,'invert',0)))
-                if effect=='layerMask':
-                    siblings=list(reversed(list(layer.parent.children())))
-                    above=next(i for i,v in enumerate(siblings) if v.id==layer.id)-1
-                    entry['mask_target']=siblings[above].id if above>=0 else ''
-                if layer.type == 'envMaterial':
-                    kind = channel(layer,'type','grad4')
-                    if kind not in ('constant','grad2','grad4','overcast','physical'):
-                        raise ValueError('unsupported environment material type '+str(kind))
-                    entry.update(kind=kind,zenith=color(layer,'zenColor'),sky=color(layer,'skyColor'),
-                        ground=color(layer,'gndColor'),nadir=color(layer,'nadColor'),
-                        sky_exponent=float(channel(layer,'skyExp',4)),
-                        ground_exponent=float(channel(layer,'gndExp',4)))
-                    if kind=='physical':
-                        from . import properties
-                        sun_id = properties.read(environment).get('sun_item')
-                        linked=[item for item in layer.itemGraph('shadeLoc').forward() if item.type=='sunLight']
-                        suns = [scene.item(sun_id)] if sun_id else linked or list(scene.items('sunLight',superType=False))
-                        if len(suns)!=1:
-                            raise ValueError('physical sky requires one Sun Light or an explicit MoonRay sun_item setting')
-                        sun = suns[0]
-                        if not render_visible(sun):
-                            # A sky lit by a sun that is hidden is dark: no sun, so no daylight either.
-                            black=[0.0,0.0,0.0]
-                            entry.update(kind='constant',zenith=black,sky=black,ground=black,nadir=black,dark=True)
-                            warnings.append('The physical sky of %s is dark: its sun, %s, is hidden.'%(environment.name,sun.name))
-                    if entry['kind']=='physical':
-                        from .sun import direction as sun_direction
-                        entry.update(sun_direction=sun_direction(sun),
-                                     normalize=bool(channel(layer,'normalize',False)),
-                                     sky_gamma=max(.01,float(channel(layer,'clampedGamma',1))),
-                                     haze=float(channel(sun,'haze',1)),
-                                     ground_albedo=rgb(channel(layer,'albedo',.2),'Physical sky ground albedo'))
-                        # The solar disc is the sun light itself, seen by the camera; see host.solar_discs.
-                        entry.update(sun_identity=sun.id,solar_disc=max(0.0,float(channel(layer,'disc',1))),
-                                     inscatter=min(1.0,max(0.0,float(channel(layer,'inscatter',0)))))
-                elif layer.type=='gradient':
-                    from .gradients import capture
-                    data=capture(layer,channel,effect=='envColor')
-                    if data['input'] not in textures.INTERNAL_EFFECTS|{'groupMask'}:raise ValueError('Environment gradient requires a Driver or Group Mask input')
-                    entry.update(kind='gradient',gradient=data)
-                    warnings.append('Environment gradient '+layer.name+': sampled over 0..1; outside values clamp.')
-                elif layer.type=='constant':
-                    entry.update(kind='color',color=color(layer,'color',(0,0,0)) if effect=='envColor' else [float(channel(layer,'value',1))]*3)
-                elif layer.type in ('grid','dots'):
-                    from .procedurals import capture
-                    entry.update(kind='procedural',procedural=capture(layer,channel,color,effect=='envColor'))
-                    locator=next((i for i in layer.itemGraph('shadeLoc').forward() if i.type=='txtrLocator'),None)
-                    projected=projection(locator,channel,world_matrix,True)
-                    if projected:entry['projection']=projected
-                    elif not locator or channel(locator,'projType')!='spherical':raise ValueError('Environment procedurals require a spherical Texture Locator')
-                    entry.update(matrix=world_matrix(locator),scale=[float(channel(locator,'wrapU',1)),float(channel(locator,'wrapV',1))],rotation=float(channel(locator,'uvRotation',0)),
-                        uv_matrix=[float(channel(locator,k,v)) for k,v in zip(('m00','m01','m02','m10','m11','m12'),(1,0,0,0,1,0))])
-                elif layer.type == 'imageMap':
-                    connected = layer.itemGraph('shadeLoc').forward()
-                    locator = next((i for i in connected if i.type=='txtrLocator'),None)
-                    clip = next((i for i in connected if i.type=='videoStill'),None)
-                    projected=projection(locator,channel,world_matrix)
-                    if projected:entry['projection']=projected
-                    elif not locator or channel(locator,'projType') != 'spherical':
-                        raise ValueError('environment images require Spherical projection (latitude/longitude)')
-                    if not clip:
-                        raise ValueError('environment images require a still image')
-                    from .texture_controls import capture
-                    # Kept only where they change something: neutral ones would send a plain HDRI to the layered path.
-                    corrections=capture(layer,channel)
-                    if corrections!={'gamma':1.0,'brightness':1.0,'contrast':1.0}:entry['corrections']=corrections
-                    entry['image_channel']=channel(layer,'rgba','use') if channel(layer,'swizzling',0) else channel(layer,'alpha','use')
-                    entry['flips']=[bool(channel(layer,c+'Inv',0)) for c in ('red','green','blue')]
-                    if channel(locator,'randOffset','none')!='none':
-                        raise ValueError('environment random offsets are unsupported')
-                    entry.update(uv_matrix=[float(channel(locator,k,v)) for k,v in zip(
-                        ('m00','m01','m02','m10','m11','m12'),(1,0,0,0,1,0))],
-                        rotation=float(channel(locator,'uvRotation',0)),
-                        scale=[float(channel(locator,'wrapU',1)),float(channel(locator,'wrapV',1))])
-                    entry['transformed']=entry['uv_matrix']!=[1,0,0,0,1,0] or entry['rotation']!=0 or entry['scale']!=[1,1] or bool(projected)
-                    path = Path(channel(clip,'filename',''))
-                    if not path.is_absolute() and getattr(scene,'filename',None):
-                        path = Path(scene.filename).parent/path
-                    if not path.is_file():
-                        raise ValueError('missing image '+str(path))
-                    space = channel(clip,'colorspace','(default)')
-                    if entry['image_channel']=='use':
-                        # Modo's image layers use their alpha by default; an image with none (any HDR) has nothing to use.
-                        from .environment_layers import has_alpha
-                        if not has_alpha(path):entry['image_channel']='ignore'
-                    entry.update(kind='image',color_space=space,path=str(path.resolve()),mtime=path.stat().st_mtime_ns,
-                        size=path.stat().st_size, matrix=world_matrix(locator),
-                        srgb=space=='sRGB' or (space=='(default)' and path.suffix.lower() not in ('.exr','.hdr','.tx')))
-                    flips=None if projected else flipped_across(entry)
-                    if flips:
-                        # Horizontal or Vertical Wrap -1 (or both), nothing else changed: the image mirrored at its full
-                        # size (mirrored_image), rather than baked small with the layered environments, which smeared an
-                        # HDRI's sun and lit the scene wrongly; and a vertical flip there smeared the top row over the sky.
-                        mirrored=mirrored_image(path,*flips)
-                        entry.update(path=str(mirrored),mtime=mirrored.stat().st_mtime_ns,size=mirrored.stat().st_size,
-                                     scale=[1.0,1.0],transformed=False,mirrored_from=str(path.resolve()))
-                else:
-                    raise ValueError('unsupported environment layer type '+layer.type)
-                stack.append(entry)
-                # Keep lower rows: nested groups and Layer Masks can expose them.
-            except (ValueError, LookupError, OSError) as exc:
-                warnings.append('Environment %s: %s.' % (layer.name,exc))
-        if read is not None:
-            result.append(dict(item,kind='stack',layers=stack))
-            continue
-        if len(stack)>1 and covers(stack[0]) and not any(layer.get('groups') or layer.get('effect')!='envColor' for layer in stack):
-            # An opaque image on top hides every layer under it (as an HDRI over Modo's own environment material):
-            # it is the environment alone, sent whole rather than baked with what cannot be seen.
-            stack=stack[:1]
-        if stack:
-            if len(stack)==1 and not stack[0].get('groups') and stack[0].get('effect')=='envColor' and stack[0]['kind'] not in ('physical','color','procedural','gradient') and stack[0]['opacity']==1 and stack[0]['blend']=='normal' and not stack[0]['invert'] and not stack[0].get('transformed') and not stack[0].get('corrections') and not any(stack[0].get('flips') or []) and stack[0].get('image_channel','ignore') not in ('use','only'):
-                from .environment_layout import laid_out  # the image as Modo shows it (environment_layout)
-                result.append(laid_out(stack[0]))
-            else:
-                result.append(dict(item,kind='stack',layers=stack))
+        result.extend(read_environment(scene, environment, warnings, lights, read))
     if getattr(scene,'renderItem',None) is not None:
         from .layers import ordered_items
         try:

@@ -738,6 +738,16 @@ def selected_materials(items, tree=None):
 
 
 def run(progress=None, only=None):
+    """_run, counted while it holds the readings' caches (environment_diagnosis.MOVES): not taken for caches left held."""
+    from . import environment_diagnosis
+    environment_diagnosis.MOVES[0] += 1
+    try:
+        return _run(progress, only)
+    finally:
+        environment_diagnosis.MOVES[0] -= 1
+
+
+def _run(progress=None, only=None):
     """Move the scene's Shader Tree images into MoonShine graphs (see the module's description); the Report.
     progress: a shader_tree_dialog.Progress (the one showing, by default). Its Cancel stops the run while the scene is
     still being read, and nothing has been changed (shader_tree_dialog.Cancelled); from the first change on it runs to

@@ -180,7 +180,11 @@ def opened(path, then):
         try:
             lx.eval('!!scene.open {%s} normal' % path)
             if os.environ.get('MOONRAY_PROBE_ENVLIGHT_HEAVY'):
-                add_envlight()
+                # Its own dwEnvLight where it has one; else one added.
+                own = [i.name for i in modo.Scene().items('moonray.EnvLight')]
+                result.setdefault('heavy_envlights', []).append([path, own])
+                if not own:
+                    add_envlight()
         except Exception:
             result.setdefault('errors', []).append('open: ' + traceback.format_exc())
         QtCore.QTimer.singleShot(5000, then)
@@ -223,6 +227,10 @@ def begin(tries=0):
     try:
         hook(panel)
         hook_session()
+        # MOONRAY_PROBE_NO_SAFEGUARD=1: the loaded renderers kept across scenes, as before 0.6.3.4.1 (to see the bug itself).
+        if os.environ.get('MOONRAY_PROBE_NO_SAFEGUARD') == '1':
+            panel._fresh_engines_for_scene = lambda: None
+            result['safeguard'] = False
         # MOONRAY_PROBE_RENDERER: the MoonRay engine's renderer (xpu2, or moonray: MoonRay's own on the processor).
         if os.environ.get('MOONRAY_PROBE_RENDERER'):
             panel.preferences.set('xpu2/renderer', os.environ['MOONRAY_PROBE_RENDERER'])

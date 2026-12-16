@@ -35,7 +35,7 @@ class held_tree:
 
     def __exit__(self, *args):
         global _HELD, _DEPTH
-        _DEPTH -= 1
+        _DEPTH = max(0, _DEPTH - 1)
         if _DEPTH == 0:
             _HELD = None
         return False

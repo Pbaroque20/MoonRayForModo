@@ -144,7 +144,8 @@ class Entries(unittest.TestCase):
 
     def test_plain_modo_hdris_are_laid_out(self):
         source = (KIT / 'python/moonray_modo/environments.py').read_text(encoding='utf-8')
-        self.assertIn('result.append(laid_out(stack[0]))', source)
+        # In read_environment since 2026-12-15 (a Modo Dome Light's pictures read as an environment's).
+        self.assertIn('out.append(laid_out(stack[0]))', source)
 
 
 class Item:
