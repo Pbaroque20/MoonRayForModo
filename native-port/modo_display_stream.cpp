@@ -14,7 +14,18 @@
 #include <fcntl.h>
 #include <thread>
 #include <io.h>
+#include <windows.h>
 using namespace OIIO;
+// The shared-memory request (the kit's display_async; it looks for this text in the program before it asks): the
+// picture in one named mapping, its 8-bit result written to another, and only a few bytes through the pipes. Through
+// the pipes a drag's picture went in Qt's chunks, each when Modo's busy event loop let it: 112 to 172 ms a picture.
+static const char sharedRequest[]="modo-display-shared-v1";
+// A named mapping of at least bytes, its view, or nullptr.
+static void* openShared(const std::string& name,size_t bytes,HANDLE& handle){
+ handle=OpenFileMappingA(FILE_MAP_READ|FILE_MAP_WRITE,FALSE,name.c_str());if(!handle)return nullptr;
+ void* view=MapViewOfFile(handle,FILE_MAP_READ|FILE_MAP_WRITE,0,0,bytes);if(!view){CloseHandle(handle);handle=nullptr;}
+ return view;
+}
 static bool readBytes(void* p,size_t n){return bool(std::cin.read(static_cast<char*>(p),n));}
 // [begin, end) of n items on every core, a share each: a drag's pictures come one after another and the processor is
 // free while MoonLightIPR renders on the graphics card.
@@ -39,9 +50,28 @@ int main(int argc,char** argv){
   try{
    uint32_t w=header[0],h=header[1],pathBytes=header[2];
    ImageBuf source;std::vector<float> rgb;
+   // shared: "<sharedRequest> <input mapping> <output mapping> <width> <height>" after a header of 0, 0 and its length.
+   // A request of 0, 0 and a text is a file's path, or the shared request where the text begins with its tag.
+   std::string outputName,request;
    if(pathBytes){
     if(pathBytes>32768 || w || h)throw std::runtime_error("Invalid file request");
-    std::string path(pathBytes,'\0');if(!readBytes(path.data(),pathBytes))return 3;
+    request.assign(pathBytes,'\0');if(!readBytes(request.data(),pathBytes))return 3;
+   }
+   if(request.compare(0,sizeof(sharedRequest)-1,sharedRequest)==0){
+    std::istringstream words(request);std::string tag,inputName;words>>tag>>inputName>>outputName>>w>>h;
+    if(tag!=sharedRequest || inputName.empty() || outputName.empty() || !w || !h || uint64_t(w)*h>512*1024*1024/12)
+     throw std::runtime_error("Invalid shared display request");
+    HANDLE handle=nullptr;const size_t bytes=size_t(w)*h*12;
+    const float* input=static_cast<const float*>(openShared(inputName,bytes,handle));
+    if(!input)throw std::runtime_error("Cannot open the shared picture "+inputName);
+    // Rows bottom to top, as through the pipe.
+    rgb.resize(size_t(w)*h*3);
+    for(unsigned y=0;y<h;++y)std::copy(input+size_t(y)*w*3,input+size_t(y+1)*w*3,rgb.begin()+size_t(h-1-y)*w*3);
+    UnmapViewOfFile(input);CloseHandle(handle);
+    pathBytes=0;
+   }
+   else if(pathBytes){
+    const std::string& path=request;
     ImageBuf input(path);if(!input.init_spec(path,0,0))throw std::runtime_error(input.geterror());
     const auto spec=input.spec();w=spec.width;h=spec.height;
     if(!w || !h || uint64_t(w)*h>512*1024*1024/12 || spec.deep)throw std::runtime_error("Display image exceeds memory limit or is deep");
@@ -74,7 +104,7 @@ int main(int argc,char** argv){
       for(size_t i=0;i<size_t(w)*h;++i)for(int c=0;c<3;++c)
         rgb[i*3+c]=raw[i*input.nchannels()+std::min(c,input.nchannels()-1)];
     }
-   }else{
+   }else if(outputName.empty()){
     // A picture of any size, as the renderers hand it over (modo_shared_image.h).
     if(!w || !h)throw std::runtime_error("Invalid pixel dimensions");
     rgb.resize(size_t(w)*h*3);std::vector<float> row(size_t(w)*3);
@@ -138,6 +168,14 @@ int main(int argc,char** argv){
      result[i*4+3]=255;
     }
    });
+   if(!outputName.empty()){
+    // Written into the output mapping; the pipe says only that it is there (status 2).
+    HANDLE handle=nullptr;void* output=openShared(outputName,result.size(),handle);
+    if(!output)throw std::runtime_error("Cannot open the shared result "+outputName);
+    std::memcpy(output,result.data(),result.size());UnmapViewOfFile(output);CloseHandle(handle);
+    uint32_t response[]={2,w,h};std::cout.write(reinterpret_cast<char*>(response),sizeof(response));std::cout.flush();
+    continue;
+   }
    uint32_t response[]={1,w,h};std::cout.write(reinterpret_cast<char*>(response),sizeof(response));
    std::cout.write(reinterpret_cast<char*>(result.data()),result.size());std::cout.flush();
   }catch(const std::exception& e){

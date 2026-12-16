@@ -291,10 +291,14 @@ class Renderer(QtCore.QObject):
             # MoonRay's realtime (CPU, XPU or XPU2) shows its picture as it renders: no word on buffers to come.
             self.buffers.quiet=bool(snapshot.get('_realtime') or snapshot.get('_ipr'))
             chosen,shown=snapshot.get('preview_buffer','beauty'),snapshot.get('display',{})
-            # A draft redrawn with the same buffer shown the same way has nothing to choose: choosing converts the
-            # picture already up once more, and the new one then waits behind that.
-            if not (snapshot.get('_draft') and chosen==self.buffers.key and dict(shown)==self.buffers.display):
+            # A render with the same buffer shown the same way has nothing to choose: choosing converts the picture
+            # already up once more, dropping the conversion under way, and the new one then waits behind that. Each step
+            # of a followed drag is a render: its pictures waited 100 to 1200 ms to be shown, converted again two to six
+            # times (the user's drags, 2026-12-16; it was done for drafts alone before).
+            # The renderer is still told which buffer is looked at (a session started anew knows none).
+            if not (chosen==self.buffers.key and dict(shown)==self.buffers.display):
                 self.buffers.select(chosen,shown)
+            else:self._select_view(chosen)
         self.buckets.emit(None)
         self.bucket_partial = ''
         self.generation += 1

@@ -57,6 +57,9 @@ class BufferCache(QtCore.QObject):
         self.held_memory=None
         self.worker_poll=QtCore.QTimer(self);self.worker_poll.setSingleShot(True)
         self.worker_poll.setInterval(10);self.worker_poll.timeout.connect(self._memory_finished)
+        # Pictures in memory converted through Qt's process pipes, on Modo's own thread (display_async), not a Python
+        # thread that first waits for Python's lock: made when first used.
+        self.stream=None
         from .cached_denoise import CachedDenoise
         self.denoiser=CachedDenoise(self)
         from .cached_composite import CachedComposite
@@ -166,6 +169,8 @@ class BufferCache(QtCore.QObject):
         self._start()
 
     def _start(self):
+        from . import drag_timing
+        started=drag_timing.now()
         key=self.key
         if key=='denoised_beauty' and key not in self.progressive_frames and 'beauty' in self.progressive_frames:
             # While a render goes on there is no denoised picture of it yet: the beauty as it comes on is shown,
@@ -174,6 +179,7 @@ class BufferCache(QtCore.QObject):
         frame=self.progressive_frames.get(key,self.frame)
         if key=='denoised_beauty' and frame is not None and key not in frame['files'] and self.denoiser.job is not None:
             # Being made: shown when the denoiser is done with it.
+            if frame.get('arrived') is not None:frame.setdefault('starts',[]).append((started,'denoising'))
             self.notice.emit('Denoising...');return
         if frame is None or (key not in frame['files'] and key not in frame.get('linear',{})):
             self.notice.emit('Choose a Denoiser in Render Settings to process the completed pass.' if key=='denoised_beauty'
@@ -184,6 +190,9 @@ class BufferCache(QtCore.QObject):
         signature=hashlib.sha256(json.dumps([key,self.display,made],sort_keys=True).encode('utf-8')).hexdigest()
         destination=frame['folder']/(signature+'.png')
         self.job=dict(frame=frame,key=key,serial=self.serial,destination=destination)
+        # A drag's picture, from its arrival to this choice of what to show (drag_timing 'chosen').
+        if frame.get('arrived') is not None and 'chosen' not in frame:frame['chosen']=started
+        if frame.get('arrived') is not None:frame.setdefault('starts',[]).append((started,'chosen'))
         if destination.is_file():self._show();self.job=None;self._prune();return
         try:
             display=dict(self.display,working_space=frame['snapshot'].get('asset_settings',{}).get('working_space','rec709'))
@@ -201,6 +210,10 @@ class BufferCache(QtCore.QObject):
             if available(frame['runtime']):
                 from .memory_display import Worker
                 width,height,pixels=frame.get('linear',{}).get(key,(0,0,None))
+                if pixels is not None and kind!='cryptomatte':
+                    from .display_async import Stream
+                    if self.stream is None:self.stream=Stream(self)
+                    self.worker=self.stream.convert(pixels,width,height,kind,display,frame['runtime'],self._converted);return
                 self.worker=Worker(pixels,width,height,kind,display,frame['runtime'],self,source=frame['files'].get(key) if pixels is None else None)
                 self.worker.finished.connect(self._memory_finished);self.worker.start();return
             if key in frame.get('linear',{}):
@@ -220,7 +233,12 @@ class BufferCache(QtCore.QObject):
             self.process.setProgram(str(frame['runtime']/'oiiotool.exe'))
             self.process.setArguments(args);self.log='';self.process.start()
         except Exception as exc:
+            if frame is not None and frame.get('arrived') is not None:frame.setdefault('starts',[]).append((drag_timing.now(),'failed: '+str(exc)[:120]))
             self.job=None;self.notice.emit('Cannot display buffer: '+str(exc));self._prune()
+
+    def _converted(self,job):
+        """A picture back from the display stream (display_async), taken as a worker's is."""
+        if self.worker is job:self._memory_finished()
 
     @QtCore.Slot()
     def _memory_finished(self):
@@ -251,7 +269,19 @@ class BufferCache(QtCore.QObject):
                 arrived=job['frame'].get('arrived')
                 if arrived is not None:
                     from . import drag_timing
-                    drag_timing.add('ready',drag_timing.now()-arrived)
+                    now=drag_timing.now()
+                    drag_timing.add('ready',now-arrived)
+                    # Where that time went: before the conversion began, the conversion, and after it ended.
+                    began,ended=getattr(worker,'began',None),getattr(worker,'ended',None)
+                    chosen=job['frame'].get('chosen')
+                    if chosen is not None and began is not None:
+                        drag_timing.add('to_start',chosen-arrived);drag_timing.add('in_start',began-chosen)
+                    # A picture that waited long: each time the display took it up, and why it stopped (the drag log).
+                    if began is not None and began-arrived>0.05 and drag_timing.logging():
+                        drag_timing.log('picture waited %.0f ms: %s; converted after %.0f ms'%(1000*(began-arrived),
+                            ', '.join('%.0f ms %s'%(1000*(when-arrived),why) for when,why in job['frame'].get('starts',[])) or 'never taken up',1000*(began-arrived)))
+                    if began is not None and ended is not None:
+                        drag_timing.add('queued',began-arrived);drag_timing.add('convert',ended-began);drag_timing.add('handover',now-ended)
                 self.image_object.emit(image)
         else:self._request()
         self._prune()
@@ -306,6 +336,7 @@ class BufferCache(QtCore.QObject):
     def close(self):
         if self.closed:return
         self.closed=True;self.worker_poll.stop();self.denoiser.close();self.compositor.close()
+        if self.stream is not None:self.stream.stop()
         retired=False
         if self.worker is not None:
             worker=self.worker;self.worker=None

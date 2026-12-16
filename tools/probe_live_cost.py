@@ -33,7 +33,7 @@ def save():
     try:
         from moonray_modo import terminal
         result['moonlightipr_terminal'] = [[str(x)[:300] for x in e] for e in list(terminal._entries)
-                                           if 'MoonLightIPR' in str(e[3:4]) or 'terminate' in str(e[4:5]) or 'crashed' in str(e[4:5])][-40:]
+                                           if 'MoonLightIPR' in str(e[3:4]) or 'terminate' in str(e[4:5]) or 'crashed' in str(e[4:5]) or 'drag of' in str(e[4:5])][-60:]
     except Exception as exc:
         result['moonlightipr_terminal'] = ['not read: %s' % exc]
     (out / 'report.json').write_text(json.dumps(result, indent=1, default=str))
@@ -326,6 +326,16 @@ def begin_phase(index):
 
 def drag(index):
     held['in_drag'] = None
+    # The drag report's timings (drag_timing), as a mouse-held drag gathers them: the last phase's said, this one's begun.
+    try:
+        from moonray_modo import drag_timing
+        said = drag_timing.end()
+        if said:
+            result.setdefault('drag_timings', []).append([NAMES[index - 1], said])
+        if index and NAMES[index] != 'release settle':
+            drag_timing.begin()
+    except Exception:
+        result.setdefault('errors', []).append(traceback.format_exc())
     if NAMES[index]=='release settle':return
     if index:
         held['in_drag'], held['pack_profiled'] = NAMES[index].split()[0], 0

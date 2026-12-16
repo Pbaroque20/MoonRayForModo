@@ -16,7 +16,29 @@ PARTS = (('look', 'the viewport looked at'),
          ('dispatch', 'sent to the session'),
          ('read', 'a picture read'),
          ('ready', 'a picture read to ready to draw'),
+         ('queued', 'of that, a picture waiting for its conversion'),
+         ('to_start', 'of the wait, until the display chose what to show'),
+         ('in_start', 'of the wait, from that choice to the conversion'),
+         ('convert', 'of that, its conversion'),
+         ('handover', 'of that, the converted picture waiting for Modo'),
          ('draw', 'a picture drawn'))
+
+
+def logging():
+    """Whether a drag is being timed now."""
+    return _on
+
+
+def log(text):
+    """A line in the drag log (test-results/drag-report.log, where the plugin's source folder is on this machine)."""
+    try:
+        from pathlib import Path
+        folder = Path(r'C:\Users\Raphael Tobar\MoonRayForModo\test-results')
+        if folder.is_dir():
+            with open(folder / 'drag-report.log', 'a', encoding='utf-8') as stream:
+                stream.write(time.strftime('%H:%M:%S ') + text + '\n')
+    except Exception:
+        pass
 
 
 def begin():
