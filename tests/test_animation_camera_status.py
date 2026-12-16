@@ -57,7 +57,12 @@ def cam(name, blur=0, dof=0):
 
 class CameraStatus(unittest.TestCase):
     def run_status(self, stubs, first=1, last=10, step=1):
-        with mock.patch.dict(sys.modules, stubs), mock.patch.object(animation, 'host', stubs['moonray_modo.host']):
+        # The package's own attributes too: `from . import properties` takes the attribute where another test has already
+        # imported the real module (the full suite).
+        package = sys.modules['moonray_modo']
+        names = {name.split('.')[1]: module for name, module in stubs.items() if name.startswith('moonray_modo.')}
+        with mock.patch.dict(sys.modules, stubs), mock.patch.object(animation, 'host', stubs['moonray_modo.host']), \
+                mock.patch.multiple(package, create=True, **names):
             return animation.camera_status(first, last, step)
 
     def test_one_camera(self):
