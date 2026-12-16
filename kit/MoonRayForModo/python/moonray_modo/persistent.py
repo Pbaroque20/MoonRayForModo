@@ -542,8 +542,11 @@ class Session(QtCore.QObject):
                 staged=self.root/'command.tmp';staged.write_text(command,encoding='utf-8');staged.replace(self.root/'command.txt')
         except (OSError,ValueError,AttributeError):
             self.process.kill();return
+        # Ended outright only if it is still the run told to quit (moonlightipr_session.overdue): the process object is
+        # kept for the next run, which a scene switch may already have started.
+        from .moonlightipr_session import overdue
         process=self.process
-        QtCore.QTimer.singleShot(grace,lambda:process.kill() if process.state()!=QtCore.QProcess.NotRunning else None)
+        QtCore.QTimer.singleShot(grace,lambda run=process.processId():overdue(process,run))
 
     def close(self):
         self.closed=True

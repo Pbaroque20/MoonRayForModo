@@ -90,6 +90,12 @@ def warm_up(runtime=None):
 PREPARING = 'Preparing the MoonLightIPR scene'
 
 
+def overdue(process, run):
+    """End a process told to quit that has not, if it is still that run (run: its process ID when told): a QProcess is
+    started again for the next run, which must not be ended by the last one's deadline."""
+    if process.state() != QtCore.QProcess.NotRunning and process.processId() == run:
+        process.kill()
+
 class Packer(QtCore.QThread):
     """A snapshot made into what the session reads, away from Modo's own thread: the snapshot is plain data, and
     making it into bytes asks Modo nothing. Modo is then free to move its view while a followed edit is on its way."""
@@ -501,8 +507,11 @@ class Session(QtCore.QObject):
         self.stopping = True
         if self.process.write(b'quit\n') < 0:
             self.process.kill(); return
+        # Ended outright only if it is still the run told to quit (overdue): the process object is kept for the next run,
+        # which a scene switch starts at once (the safeguard, panel._fresh_engines_for_scene), and the kill meant for the
+        # last run ended that one 5 s in, as "MoonLightIPR exited (0x0000F291)" (the user's Cobra, 2026-12-16).
         process = self.process
-        QtCore.QTimer.singleShot(grace, lambda: process.kill() if process.state() != QtCore.QProcess.NotRunning else None)
+        QtCore.QTimer.singleShot(grace, lambda run=process.processId(): overdue(process, run))
 
     def close(self):
         self.closed = True; self.release(2000)
