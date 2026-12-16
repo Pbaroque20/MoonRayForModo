@@ -126,6 +126,99 @@ def _made(path, grid):
     return digest, target
 
 
+def extent(path, grid):
+    """How large a file's grid is in its own units (its active voxels' box, along X, Y and Z), from the coarse copy's
+    header (_made: the rows that take the unit cube into the grid's space); None where it cannot be read."""
+    import struct
+    made = _made(path, grid)
+    if made is None:
+        return None
+    with open(made[1], 'rb') as stream:
+        head = stream.read(84)
+    if len(head) < 84 or head[:3] != b'MLV':
+        return None
+    rows = struct.unpack('<16f', head[20:84])
+    return tuple(sum(v * v for v in rows[4 * r:4 * r + 3]) ** 0.5 for r in range(3))
+
+
+# Where an iridescent cloud is outside itself: its density, blurred over CLOUD_BLUR cells either way (a noisy cloud's
+# thin pockets inside it are not its edge), below this share of its thickest (depth_block).
+CLOUD_EDGE = 0.1
+CLOUD_BLUR = 2
+
+
+def depth_block(path, grid, scale=(1.0, 1.0, 1.0)):
+    """An iridescent cloud's depth (rainbow/cloud_depth.h; the user, 2026-12-16): the coarse copy of its VDB's grid
+    (_made) as each cell's distance in from the cloud's outside, in the scene's units (the grid's times scale, the
+    item's along X, Y and Z), as an MLV1 block in the cache beside it with the same rows: (its file, the rows) or None
+    where the grid cannot be read. Outside is where the density is under CLOUD_EDGE of its thickest, and beyond the
+    block. Two sweeps of a chamfer distance (its 26 neighbours, by their real distances), a second or two at 40 cells."""
+    import math
+    import struct
+    from array import array
+    made = _made(path, grid)
+    if made is None:
+        return None
+    source = made[1]
+    scale = tuple(abs(float(v)) or 1.0 for v in scale)
+    key = hashlib.sha256(repr((made[0], scale, CLOUD_EDGE, CLOUD_BLUR, 'cloud-depth-v2')).encode()).hexdigest()
+    target = source.with_name(key + '.depth.mlv')
+    with open(source, 'rb') as stream:
+        head = stream.read(84)
+        if len(head) < 84 or head[:4] != b'MLV1':
+            return None
+        nx, ny, nz = struct.unpack('<3I', head[4:16])
+        rows = struct.unpack('<16f', head[20:84])
+        if target.is_file() and target.stat().st_size:
+            return target, rows
+        values = array('f')
+        values.frombytes(stream.read(4 * nx * ny * nz))
+    if len(values) != nx * ny * nz:
+        return None
+    # Blurred along each axis in turn (a box of 2 CLOUD_BLUR + 1 cells, the block's outside as nothing).
+    for axis, (stride, count) in enumerate(((1, nx), (nx, ny), (nx * ny, nz))):
+        blurred = array('f', bytes(4 * len(values)))
+        for i in range(len(values)):
+            at = (i // stride) % count
+            total = 0.0
+            for k in range(max(0, at - CLOUD_BLUR), min(count, at + CLOUD_BLUR + 1)):
+                total += values[i + (k - at) * stride]
+            blurred[i] = total / (2 * CLOUD_BLUR + 1)
+        values = blurred
+    thickest = max(values) if values else 0.0
+    # A cell's size in the scene's units along each axis: its row's length over its count, times the scale.
+    cell = [math.sqrt(sum(v * v for v in rows[4 * r:4 * r + 3])) / n * s for r, (n, s) in enumerate(zip((nx, ny, nz), scale))]
+    far = 1e30
+    edge = thickest * CLOUD_EDGE
+    depth = array('f', (far if v > edge else 0.0 for v in values))
+    steps = [(dx, dy, dz, math.sqrt((dx * cell[0]) ** 2 + (dy * cell[1]) ** 2 + (dz * cell[2]) ** 2))
+             for dz in (-1, 0, 1) for dy in (-1, 0, 1) for dx in (-1, 0, 1) if (dz, dy, dx) < (0, 0, 0)]
+    def sweep(order, sign):
+        for z in order[2]:
+            for y in order[1]:
+                row = (z * ny + y) * nx
+                for x in order[0]:
+                    i = row + x
+                    d = depth[i]
+                    if d == 0.0:
+                        continue
+                    for dx, dy, dz, w in steps:
+                        X, Y, Z = x + sign * dx, y + sign * dy, z + sign * dz
+                        # Beyond the block is outside: half a cell's step to it.
+                        n = depth[(Z * ny + Y) * nx + X] if 0 <= X < nx and 0 <= Y < ny and 0 <= Z < nz else -w * 0.5
+                        if n + w < d:
+                            d = n + w
+                    depth[i] = d
+    sweep((range(nx), range(ny), range(nz)), 1)
+    sweep((range(nx - 1, -1, -1), range(ny - 1, -1, -1), range(nz - 1, -1, -1)), -1)
+    staged = target.with_suffix('.part')
+    with open(staged, 'wb') as out:
+        out.write(b'MLV1' + struct.pack('<3I', nx, ny, nz) + struct.pack('<f', max(depth) if depth else 0.0) + head[20:84])
+        out.write(depth.tobytes())
+    staged.replace(target)
+    return target, rows
+
+
 def _read(path, grid):
     bridge = _adapter()
     if bridge is None:

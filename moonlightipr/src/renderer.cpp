@@ -1951,7 +1951,7 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
                 usedGrids.push_back(glow);
             }
         }
-        if (materials[i].volumeRain && materials[i].volumeGrid < 0) {
+        if (materials[i].volumeRain) {
             // Rain (Rainbows in rain): its drops' table mixed for its rain, as MoonRay's RainVolume mixes it; what of
             // the drops' scattering is their forward peak goes on as it was, so the fog stops that much less.
             static std::mutex tablesLock;
@@ -1993,6 +1993,28 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
                 rainViews.push_back(mixer.view());
                 rainMixers.push_back(std::move(mixer));
                 fog.rainbow = unsigned(rainViews.size());
+                // An iridescent cloud (form 'm'): its droplets from the edge's size to the core's, a table each after the
+                // one above (which stays first's place-holder: the sizes follow it), picked by its depth grid in the kernel.
+                const float edge = materials[i].volumeRainEdgeRadius;
+                const int32_t depth = materials[i].volumeRainDepthGrid;
+                if (edge > 0.0f && materials[i].volumeRainRate <= 0.0f && depth >= 0 && size_t(depth) < impl->grids.size() && impl->grids[depth]) {
+                    constexpr int n = 16;
+                    const double e = std::max(1e-4f, edge), core = std::max(1e-4f, materials[i].volumeDropRadius);
+                    const unsigned first = unsigned(rainViews.size());
+                    bool all = true;
+                    for (int k = 0; k < n && all; ++k) {
+                        rainbow::Mixer sized;
+                        all = sized.make(*held, float(e * std::pow(core / e, double(k) / (n - 1))), materials[i].volumeDropSpread);
+                        if (all) rainViews.push_back(sized.view()), rainMixers.push_back(std::move(sized));
+                    }
+                    if (all) {
+                        fog.rainbow = first + 1, fog.rainSizes = n;
+                        fog.depth = static_cast<unsigned long long>(impl->grids[depth]->object);
+                        std::copy(materials[i].volumeRainDepthRows, materials[i].volumeRainDepthRows + 12, fog.depthRows);
+                        fog.coreDepth = std::max(1e-6f, materials[i].volumeRainCoreDepth);
+                        usedGrids.push_back(depth);
+                    }
+                }
             }
         }
         table[i].flags = (table[i].flags & ~MATERIAL_HAIR) | MATERIAL_VOLUME;

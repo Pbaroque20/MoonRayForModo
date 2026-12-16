@@ -18,6 +18,9 @@ volume integrator use it:
   anisotropy over their own scattering; every phase evaluation takes the colour, and every sampled scattering
   direction weighs the path by weight().
 
+- PathIntegratorVolume.cc again: an iridescent cloud's phase is chosen at each step by the point (modo_rainbow::at),
+  its droplets growing with depth into the cloud (rainbow/cloud_depth.h).
+
 With MOONRAY_MODO_RAINBOW=0 no RainVolume sets a table, and every volume scatters as MoonRay's source has it.
 
 Run on the upstream tree before building; it can be run again (each step checks it is done)."""
@@ -358,6 +361,38 @@ if 'modo_rainbow::addOverlays' not in overlay_text:
         return modoOverlaid;
     }''', what='overlay')
     write(VOLUME, overlay_text)
+
+# Iridescent clouds (the user, 2026-12-16): a cloud's droplets grow with depth into it, from small at its edges to
+# larger in its core (RainVolume's edge_drop_radius, rainbow/cloud_depth.h), so each point takes the phase of its own
+# droplets: corona colours that change across the cloud. The registry (modo_rainbow::at) picks it by the point; any
+# other rain volume gets back the phase it had. (A first version picked it by the extinction there: taken out.)
+CLOUD_OLD = '''        if (modoRb) {
+            // Modo: an iridescent cloud's droplets by its density here (tools/port_rainbow.py).
+            modoRb = shading::modo_rainbow::at(volumeShader, modoRb, scene_rdl2::math::luminance(sigmaTLocal));
+            if (modoRbs) {
+                modoRbs[i] = modoRb;
+            }
+        }
+'''
+CLOUD_NEW = '''        if (modoRb) {
+            // Modo: an iridescent cloud's droplets by depth into it here (tools/port_rainbow.py).
+            const scene_rdl2::math::Vec3f modoP = state.getP();
+            const float modoAt[3] = {modoP.x, modoP.y, modoP.z};
+            modoRb = shading::modo_rainbow::at(volumeShader, modoRb, modoAt);
+            if (modoRbs) {
+                modoRbs[i] = modoRb;
+            }
+        }
+'''
+cloud_text = VOLUME.read_text(encoding='utf-8')
+if CLOUD_OLD in cloud_text:
+    cloud_text = cloud_text.replace(CLOUD_OLD, CLOUD_NEW)
+    write(VOLUME, cloud_text)
+elif 'modo_rainbow::at(' not in cloud_text:
+    cloud_text = edit(cloud_text, '''        scene_rdl2::math::Color sigmaTLocal = extinction;
+''', '''        scene_rdl2::math::Color sigmaTLocal = extinction;
+''' + CLOUD_NEW, what='cloud')
+    write(VOLUME, cloud_text)
 
 for path in CHANGED:
     print('changed', path.relative_to(ROOT))

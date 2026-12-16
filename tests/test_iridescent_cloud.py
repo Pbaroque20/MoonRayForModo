@@ -1,0 +1,174 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""dwIridescentCloud (the user, 2026-12-16: iridescent clouds from the Mie table, a VDB cloud, droplets by depth into
+it): the kit's item as the RainVolume it renders as (entities.cloud_as_rain), its depth block's frame (cloud_to_unit),
+its VDB written in place of a curtain (emit_geometry), and MoonLightIPR's fog of it (moonlightipr_volumes.clouds)
+packed in form 'm'. The droplets' sizes themselves are each engine's (rainbow/cloud_depth.h)."""
+import pathlib
+import struct
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
+from moonray_modo import entities, vdb_preview  # noqa: E402
+
+IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+# A depth block's rows (unit cube to the grid's space): 4 x 2 x 6 units, from (-2, -1, -3).
+ROWS = (4, 0, 0, 0, 0, 2, 0, 0, 0, 0, 6, 0, -2, -1, -3, 1)
+
+
+def cloud(matrix=IDENTITY, **parameters):
+    return {'class': 'IridescentCloudVolume', 'identity': 'veil', 'name': 'Veil', 'matrix': list(matrix), 'attributes': {},
+            'parameters': dict({'model': 'C:\\clouds\\veil.vdb', 'density_grid': 'density', 'edge_droplet_size': 3.0,
+                                'core_droplet_size': 12.0, 'core_droplet_depth': 40.0, 'droplet_spread': 0.05,
+                                'visibility': 2000.0}, **parameters)}
+
+
+def transform(rows12, p):
+    return [rows12[4 * i] * p[0] + rows12[4 * i + 1] * p[1] + rows12[4 * i + 2] * p[2] + rows12[4 * i + 3] for i in range(3)]
+
+
+class AsRain(unittest.TestCase):
+    def made(self, **kw):
+        with mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: ('C:/cache/veil.depth.mlv', ROWS)):
+            return entities.fog_as_rain(cloud(**kw))
+
+    def test_the_rain_volume_it_renders_as(self):
+        held = self.made()
+        p = held['parameters']
+        self.assertEqual(held['class'], 'RainVolume')
+        self.assertEqual((p['rain_rate'], p['density']), (0.0, 1.0))
+        self.assertAlmostEqual(p['edge_drop_radius'], 0.003)   # micrometres to millimetres
+        self.assertAlmostEqual(p['core_drop_radius'], 0.012)
+        self.assertAlmostEqual(p['drop_radius'], 0.012)        # the core's: the rain's own phase, the sizes' last
+        self.assertAlmostEqual(p['extinction'], 3.912 / 2000.0)
+        self.assertEqual((p['core_depth'], p['drop_spread']), (40.0, 0.05))
+        self.assertEqual(p['cloud_depth_file'], 'C:/cache/veil.depth.mlv')
+        for own in ('model', 'density_grid', 'edge_droplet_size', 'core_droplet_size', 'core_droplet_depth', 'visibility'):
+            self.assertNotIn(own, p)
+        self.assertEqual(held['cloud']['model'], 'C:/clouds/veil.vdb')
+        self.assertEqual(held['cloud']['density_grid'], 'density')
+
+    def test_sizes_held_to_cloud_droplets(self):
+        p = self.made(edge_droplet_size=0.1, core_droplet_size=90.0)['parameters']
+        self.assertAlmostEqual(p['edge_drop_radius'], 0.001)
+        self.assertAlmostEqual(p['core_drop_radius'], 0.025)
+
+    def test_the_frame_takes_the_world_into_the_blocks_unit_cube(self):
+        # The item scaled by 100 and moved: a point of the grid's space at the block's far corner is (1, 1, 1).
+        matrix = [100, 0, 0, 0, 0, 100, 0, 0, 0, 0, 100, 0, 50, 60, 70, 1]
+        to_unit = self.made(matrix=matrix)['cloud']['to_unit']
+        for unit in ((0, 0, 0), (1, 1, 1), (0.5, 0.25, 0.75)):
+            grid = [ROWS[12 + k] + sum(unit[i] * ROWS[4 * i + k] for i in range(3)) for k in range(3)]
+            world = [matrix[12 + k] + sum(grid[i] * matrix[4 * i + k] for i in range(3)) for k in range(3)]
+            for got, want in zip(transform(to_unit, world), unit):
+                self.assertAlmostEqual(got, want, places=9)
+
+    def test_without_a_depth_block_no_depth_file(self):
+        with mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: None):
+            held = entities.fog_as_rain(cloud())
+        self.assertNotIn('cloud_depth_file', held['parameters'])
+        self.assertNotIn('to_unit', held['cloud'])
+
+    def test_named_and_listed_as_atmospherics(self):
+        self.assertEqual(entities.display('IridescentCloudVolume'), 'dwIridescentCloud')
+        for key in ('edge_drop_radius', 'core_drop_radius', 'cloud_depth_file', 'core_depth'):
+            self.assertIn(key, entities.UNSHOWN)  # the rain volume's, which the cloud sets
+        attributes = entities.catalog()['IridescentCloudVolume']['attributes']
+        self.assertTrue(attributes['model'].get('filename'))
+        for key in ('core_droplet_depth', 'edge_droplet_size', 'core_droplet_size', 'modo_sun'):
+            self.assertIn(key, attributes)
+        sys.path.insert(0, str(ROOT / 'tools'))
+        forms = (ROOT / 'kit/MoonRayForModo/entities.cfg').read_text(encoding='utf-8')
+        self.assertIn('moonray.entity.add IridescentCloudVolume', forms)
+
+
+class Written(unittest.TestCase):
+    def test_its_vdb_in_place_of_a_curtain(self):
+        with mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: ('C:/cache/veil.depth.mlv', ROWS)):
+            held = entities.fog_as_rain(cloud())
+        self.assertNotIn(held, entities.rain_curtains([held]))
+        lines = []
+        with mock.patch.object(entities, 'checked', lambda scene: [held]), \
+                mock.patch.object(entities, 'rain_overlay', lambda e, lights: {'curtain_to_local': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+                                                                                'curtain_half': [1, 1, 1], 'sun_direction': [0, 1, 0],
+                                                                                'sun_irradiance': [0, 0, 0]}), \
+                mock.patch.object(entities, 'rainbow_table', lambda: 'C:/kit/rainbow_phase.bin'):
+            entities.emit_geometry({'entities': [held], 'lights': []}, {}, lines)
+        text = '\n'.join(lines)
+        self.assertIn('VdbGeometry("/modo/entity/veil/cloud")', text)
+        self.assertIn('["model"] = "C:/clouds/veil.vdb"', text)
+        self.assertNotIn('/curtain', text)
+        self.assertIn('["edge_drop_radius"]', text)
+        self.assertIn('["cloud_depth_file"] = "C:/cache/veil.depth.mlv"', text)
+        # Its frame is the depth block's, not the curtain's.
+        self.assertIn('["curtain_to_local"] = {%s}' % ', '.join('%r' % float(v) for v in held['cloud']['to_unit']), text)
+
+
+class MoonLightIPR(unittest.TestCase):
+    def test_a_fog_on_its_grid_with_the_cloud(self):
+        from moonray_modo import moonlightipr_volumes, native
+        with mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: ('C:/cache/veil.depth.mlv', ROWS)):
+            held = entities.fog_as_rain(cloud())
+        unit = [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, -1, -1, -1, 1]
+        with mock.patch.object(moonlightipr_volumes, 'dense', lambda path, grid, runtime, colours=False: ('C:/cache/veil.mlv', unit)), \
+                mock.patch.object(native, 'rainbow', lambda: True):
+            made = moonlightipr_volumes.clouds({'entities': [held]}, None, [])
+        self.assertEqual(len(made), 1)
+        mesh, tag, material = made[0]
+        fog = material['_volume']
+        self.assertEqual(fog['grid'], 'C:/cache/veil.mlv')
+        self.assertAlmostEqual(fog['extinction'][0], 3.912 / 2000.0)
+        self.assertEqual(fog['rain']['cloud']['depth'], 'C:/cache/veil.depth.mlv')
+        self.assertAlmostEqual(fog['rain']['cloud']['edge'], 0.003)
+        self.assertEqual(fog['rain']['cloud']['core_depth'], 40.0)
+        self.assertEqual(fog['rain']['cloud']['rows'], held['cloud']['to_unit'])
+
+    def test_the_packer_hands_the_items_on(self):
+        # The packer made the items into what is drawn and let their list go before the fogs: a cloud's was never made.
+        source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/moonlightipr_scene.py').read_text(encoding='utf-8')
+        self.assertIn('fogs = vdb_fogs(dict(scene, entities=listed), runtime, warnings)', source)
+
+    def test_form_m_carries_the_cloud(self):
+        loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
+        self.assertIn('material.volumeRainEdgeRadius = in.value<float>();', loader)
+        self.assertIn('if (mark != 0x6d534c4d)', loader)
+        writer = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/moonlightipr_materials.py').read_text(encoding='utf-8')
+        self.assertIn("struct.pack('<fi12ff'", writer)
+
+
+class DepthBlock(unittest.TestCase):
+    def test_a_ball_is_deepest_in_its_middle(self):
+        # A coarse copy written as modo_vdb_grid writes it (_made stood in for): a ball of density, 12 cells across a
+        # 12-unit cube, scaled by 10 into the scene.
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        n = 12
+        values = []
+        for z in range(n):
+            for y in range(n):
+                for x in range(n):
+                    r = ((x + .5 - n / 2) ** 2 + (y + .5 - n / 2) ** 2 + (z + .5 - n / 2) ** 2) ** .5
+                    values.append(1.0 if r < 5 else 0.0)
+        rows = (12, 0, 0, 0, 0, 12, 0, 0, 0, 0, 12, 0, -6, -6, -6, 1)
+        source = pathlib.Path(folder.name) / 'ball.mlv'
+        source.write_bytes(b'MLV1' + struct.pack('<3I', n, n, n) + struct.pack('<f', 1.0) + struct.pack('<16f', *rows)
+                           + struct.pack('<%df' % len(values), *values))
+        with mock.patch.object(vdb_preview, '_made', lambda path, grid: ('ball', source)):
+            held = vdb_preview.depth_block('ball.vdb', 'density', (10, 10, 10))
+        data = pathlib.Path(held[0]).read_bytes()
+        depth = struct.unpack('<%df' % (n ** 3), data[84:])
+        middle = depth[(n // 2 * n + n // 2) * n + n // 2]
+        corner = depth[0]
+        self.assertEqual(corner, 0.0)
+        # About the ball's radius in (5 cells of 10 units each), less the blur's softening of its edge.
+        self.assertGreater(middle, 25.0)
+        self.assertLess(middle, 60.0)
+        self.assertEqual(held[1], rows)
+
+
+if __name__ == '__main__':
+    unittest.main()

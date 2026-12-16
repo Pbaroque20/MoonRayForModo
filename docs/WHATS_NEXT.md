@@ -13,7 +13,7 @@
 - **Bake Selected Mesh to Texture: Include rounded edges,** to bake the rounding of the mesh's edges into the picture as the render shows it, or leave it out.
 - **Render Animation blurs as Render does:** its Include motion blur switch is gone. Each frame has motion blur where Motion Blur is on in Render Settings, or on the camera rendered through at that frame, so a Camera Sequence can cut between blurred and sharp cameras. The window shows the camera the frames are rendered through, with its motion blur and depth of field, each camera of a Camera Sequence with its frames.
 - **Motion Blur in RT** (preview Options menu): realtime's own motion blur switch, on by default. On, RT blurs where the scene asks for it; off, RT shows no motion blur while you work, and renders and animations still blur as the scene and its camera ask.
-- **Atmospherics**, a new group under MoonRay > Add MoonRay Item, for the sky's own effects: dwRainVolume moves there, beside two new items.
+- **Atmospherics**, a new group under MoonRay > Add MoonRay Item, for the sky's own effects: dwRainVolume moves there, beside three new items.
 - **dwFogVolume:** fog or cloud of water droplets, by their size in micrometres and how far you see through it. Seen with the sun behind you, it shows a **glory**, coloured rings around your shadow on the fog; looking toward the sun, a **corona**, coloured rings about the sun; and a white fogbow. It picks or makes its sun when you create it, as dwRainVolume does.
 
   ![A glory (left): coloured rings about the point opposite the sun in a fog of 10 micrometre droplets; a corona (right): coloured rings about the sun seen through the same fog](images/rain-volume-glory-corona.png)
@@ -22,7 +22,8 @@
 
   ![An ice cloud before the sun: the bright 22 degree halo, red on its inner edge, and the faint 46 degree halo around it](images/ice-cloud-halos.png)
 
+- **dwIridescentCloud:** a cloud from an OpenVDB file (EmberGen, Houdini, Blender) whose water droplets grow from small at its edges to larger in its core, so that near the sun its edges show **iridescence**: pastel pinks and greens in bands that follow the cloud's edges, as in a cap cloud over a storm cloud. Its droplet sizes at the edge and the core, how deep the core is in metres, and how far you see through it are its own; made, it asks for its VDB file and its sun, stands toward the sun and is sized about a kilometre across. Colours show best in a thin cloud a few degrees beside a sun hidden behind another cloud.
 - dwRainVolume's drops can also be as small as cloud droplets (Rain Rate 0), with the same glory and corona.
 - Fit to Camera sizes dwFogVolume's and dwIceCloud's curtains too.
 
-Rendered in MoonRay and XPU2.
+Rendered in MoonRay and XPU2, and dwIridescentCloud in MoonLightIPR too.

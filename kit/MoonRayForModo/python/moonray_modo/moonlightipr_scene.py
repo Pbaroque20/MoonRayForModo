@@ -1680,7 +1680,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     # (camera_clip, dome_eye, frame_noise).
     # Form 'h': a material may have a back material, MoonRay's DwaTwoSidedMaterial (moonlightipr_layered.two_sided).
     # Form 'k': the render booleans' cuts (render_booleans.description), after the light sets.
-    parts = [b'MLSl',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
+    parts = [b'MLSm',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
                                   | (SCENE_WORKING_SPACE if working else 0) | (SCENE_MOTION if motion else 0)
                                   # See-through surfaces cast whole shadows unless the scene asks for lighter ones, as in MoonRay.
                                   | (SCENE_PRESENCE_SHADOWS if settings.get('enable_presence_shadows') else 0)
@@ -1780,7 +1780,9 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
             warnings.append('MoonLightIPR shows %s without the fog MoonRay fills it with.' % (held.get('name') or tag))
     # VDB volumes: each a unit cube over its grid, in a material that is the fog.
     from .moonlightipr_volumes import fogs as vdb_fogs
-    fogs = vdb_fogs(scene, runtime, warnings)
+    # With the MoonRay items as the scene had them (listed): preview_entities made them into what is drawn and let the
+    # list go, and an iridescent cloud's fog is its item's (moonlightipr_volumes.clouds).
+    fogs = vdb_fogs(dict(scene, entities=listed), runtime, warnings)
     for _, tag, fog in fogs:
         materials[tag] = fog
     materials = solid_regions(scene.get('meshes', []), materials)

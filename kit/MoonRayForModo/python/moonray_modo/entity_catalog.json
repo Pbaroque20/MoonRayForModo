@@ -8688,6 +8688,38 @@
         "group": "Volume",
         "name": "surface_opacity_threshold",
         "type": "Float"
+      },
+      "edge_drop_radius": {
+        "name": "edge_drop_radius",
+        "type": "Float",
+        "default": 0.0,
+        "group": "Cloud",
+        "label": "edge drop radius",
+        "comment": "An iridescent cloud: its droplets' radius at its thin edges, in millimetres (0: every droplet drop_radius). Set by dwIridescentCloud."
+      },
+      "core_drop_radius": {
+        "name": "core_drop_radius",
+        "type": "Float",
+        "default": 0.012,
+        "group": "Cloud",
+        "label": "core drop radius",
+        "comment": "With edge_drop_radius: the droplets' radius where the cloud is as dense as core_density or more, in millimetres."
+      },
+      "cloud_depth_file": {
+        "name": "cloud_depth_file",
+        "type": "String",
+        "default": "",
+        "group": "Cloud",
+        "label": "cloud depth file",
+        "comment": "Set by dwIridescentCloud: the cloud's depth, a block of each place's distance from its outside (MLV1)."
+      },
+      "core_depth": {
+        "name": "core_depth",
+        "type": "Float",
+        "default": 1.0,
+        "group": "Cloud",
+        "label": "core depth",
+        "comment": "With edge_drop_radius: how deep into the cloud its droplets reach core_drop_radius, in the depth file's units."
       }
     },
     "category": "volume",
@@ -8695,5 +8727,141 @@
     "override": "rainbow",
     "placed": false,
     "source": "native-port/volumes/ModoRain/attributes.cc"
+  },
+  "IridescentCloudVolume": {
+    "category": "volume",
+    "category_label": "Volumes",
+    "override": "rainbow",
+    "placed": false,
+    "source": "kit",
+    "attributes": {
+      "model": {
+        "name": "model",
+        "type": "String",
+        "default": "",
+        "filename": true,
+        "group": "Cloud",
+        "label": "VDB file",
+        "comment": "The cloud: an OpenVDB file with a density grid (EmberGen, Houdini, Blender's). The item's scale sizes it; a cloud's iridescence shows at hundreds of metres to kilometres across."
+      },
+      "density_grid": {
+        "name": "density_grid",
+        "type": "String",
+        "default": "density",
+        "group": "Cloud",
+        "label": "density grid",
+        "comment": "The name of the file's density grid."
+      },
+      "edge_droplet_size": {
+        "name": "edge_droplet_size",
+        "type": "Float",
+        "default": 4.0,
+        "group": "Cloud",
+        "label": "edge droplet size (um)",
+        "comment": "The droplets' radius where the cloud is thin, in micrometres (1 to 25): a cloud's newest droplets, at its edges, are small and alike. Their corona's rings are wide; as the droplets grow toward the core the rings narrow, so the colours change across the cloud: iridescence."
+      },
+      "core_droplet_size": {
+        "name": "core_droplet_size",
+        "type": "Float",
+        "default": 12.0,
+        "group": "Cloud",
+        "label": "core droplet size (um)",
+        "comment": "The droplets' radius Core Depth or more into the cloud, in micrometres (1 to 25)."
+      },
+      "core_droplet_depth": {
+        "name": "core_droplet_depth",
+        "type": "Float",
+        "default": 100.0,
+        "group": "Cloud",
+        "label": "core depth (m)",
+        "comment": "How far into the cloud, in metres, its droplets reach the core's size: they grow from the edge's size at its outside to the core's this deep. The colours follow the cloud's edges, in a band about this wide."
+      },
+      "droplet_spread": {
+        "name": "droplet_spread",
+        "type": "Float",
+        "default": 0.1,
+        "group": "Cloud",
+        "label": "droplet spread",
+        "comment": "How much the droplets' sizes vary at any one place (the deviation of their natural logarithm): low, as iridescence needs droplets alike; higher washes the colours out."
+      },
+      "visibility": {
+        "name": "visibility",
+        "type": "Float",
+        "default": 2000.0,
+        "group": "Cloud",
+        "label": "visibility (m)",
+        "comment": "How far one would see through the cloud where its density is 1, in metres (meteorological visibility): lower is a thicker, whiter cloud. Iridescence shows best in thin cloud."
+      },
+      "bake_divisions": {
+        "comment": "Divide widest axis by this many divisions",
+        "default": 100,
+        "group": "Volume Baking",
+        "name": "bake_divisions",
+        "type": "Int"
+      },
+      "bake_resolution_mode": {
+        "comment": "Method to specify grid resolution of baked density grid. Choices are: \\t\\t\"default\": For shaders that are bound to vdb volumes, use vdb resolution. \\t\\t\\t\\t\\t\\tFor shaders that are bounds to mesh geometries use 100 divisions \\t\\t\"divisions\": Specify number of divisions. \\t\\t\"voxel size\": Specify voxel size.",
+        "default": 0,
+        "enum": {
+          "default": 0,
+          "divisions": 1,
+          "voxel size": 2
+        },
+        "group": "Volume Baking",
+        "label": "bake resolution mode",
+        "name": "bake_resolution_mode",
+        "type": "Int"
+      },
+      "bake_voxel_size": {
+        "comment": "Size of voxel in world space",
+        "default": 10.0,
+        "group": "Volume Baking",
+        "name": "bake_voxel_size",
+        "type": "Float"
+      },
+      "fallback_anisotropy": {
+        "comment": "How forward the rain scatters where it shows no rainbow (MOONRAY_MODO_RAINBOW=0 or no table): MoonRay's own Henyey-Greenstein phase.",
+        "default": 0.85,
+        "group": "Cloud",
+        "name": "fallback_anisotropy",
+        "type": "Float"
+      },
+      "label": {
+        "comment": "label used in light aovs",
+        "default": "",
+        "name": "label",
+        "type": "String"
+      },
+      "modo_sun": {
+        "comment": "The directional light that is the sun. The cloud's colours show within about 10 to 30 degrees of it: made, the cloud stands between the camera and the sun.",
+        "group": "Cloud",
+        "interface": "LIGHT",
+        "label": "sun",
+        "name": "modo_sun",
+        "type": "SceneObject*"
+      },
+      "feather": {
+        "comment": "How softly the rain and its rainbow fade out toward the curtain's sides, top and bottom: the fade's share of the curtain's half width and half height (0: hard edges, 1: from the middle).",
+        "default": 0.0,
+        "group": "Cloud",
+        "name": "feather",
+        "type": "Float"
+      },
+      "infinite_depth": {
+        "comment": "The curtain has no back: its rainbow shows as an endless curtain's would, whatever its depth, like part of the environment. The rain then neither dims nor hazes what is behind it.",
+        "default": false,
+        "group": "Cloud",
+        "label": "infinite depth",
+        "name": "infinite_depth",
+        "type": "Bool"
+      },
+      "surface_opacity_threshold": {
+        "comment": "Accumulated opacity that's considered the 'surface' for computing surface position and Z",
+        "default": 0.5,
+        "group": "Volume",
+        "name": "surface_opacity_threshold",
+        "type": "Float"
+      }
+    }
   }
 }

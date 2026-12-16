@@ -96,6 +96,54 @@ bool addOverlays(const float o[3], const float d[3], float tHit, float out[3])
     return any;
 }
 
+namespace {
+std::atomic<const void*> sSizeKeys[Slots];
+::rainbow::View sSizeViews[Slots][MaxSizes];
+int sSizeCounts[Slots];
+::rainbow::CloudDepth sDepths[Slots];
+std::atomic<int> sSizesUsed{0};
+}  // namespace
+
+void setSizes(const void* shader, const ::rainbow::View* views, int count, const ::rainbow::CloudDepth& depth)
+{
+    if (!shader) return;
+    std::lock_guard<std::mutex> lock(sWrite);
+    const int used = sSizesUsed.load(std::memory_order_relaxed);
+    int slot = -1, free = -1;
+    for (int i = 0; i < used; ++i) {
+        const void* key = sSizeKeys[i].load(std::memory_order_relaxed);
+        if (key == shader) slot = i;
+        else if (!key && free < 0) free = i;
+    }
+    const bool shown = views && count > 0;
+    if (slot < 0) {
+        if (!shown) return;
+        slot = free >= 0 ? free : used;
+        if (slot >= Slots) return;  // more clouds than slots: the rest take their core's phase throughout
+    }
+    sSizeKeys[slot].store(nullptr, std::memory_order_release);
+    if (shown) {
+        const int n = count < MaxSizes ? count : MaxSizes;
+        for (int k = 0; k < n; ++k) sSizeViews[slot][k] = views[k];
+        sSizeCounts[slot] = n;
+        sDepths[slot] = depth;
+        sSizeKeys[slot].store(shader, std::memory_order_release);
+    }
+    if (slot >= used) sSizesUsed.store(slot + 1, std::memory_order_release);
+}
+
+const ::rainbow::View* at(const void* shader, const ::rainbow::View* given, const float p[3])
+{
+    if (!given) return given;
+    const int used = sSizesUsed.load(std::memory_order_acquire);
+    for (int i = 0; i < used; ++i) {
+        if (sSizeKeys[i].load(std::memory_order_acquire) != shader) continue;
+        const int k = ::rainbow::cloudSize(::rainbow::cloudShare(sDepths[i], p), sSizeCounts[i]);
+        return sSizeViews[i][k].valid() ? &sSizeViews[i][k] : given;
+    }
+    return given;
+}
+
 bool enabled()
 {
     static const bool on = [] {

@@ -395,9 +395,10 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     // place of reading each other's scenes wrongly.
     const uint32_t mark = in.value<uint32_t>();
     if ((mark & 0x00ffffff) != 0x00534c4d) throw std::runtime_error("Not a MoonLightIPR scene: " + path);
-    if (mark != 0x6c534c4d)
+    // 'm' since a rain fog may be an iridescent cloud on a grid (its edge droplets, depth grid and core depth).
+    if (mark != 0x6d534c4d)
         throw std::runtime_error("This MoonLightIPR and the plugin are of different versions (the scene is form '" + std::string(1, char(mark >> 24))
-                                 + "', this MoonLightIPR reads 'l'). Install the kit and its runtime from the same release.");
+                                 + "', this MoonLightIPR reads 'm'). Install the kit and its runtime from the same release.");
     ++generation;
     SceneSettings settings;
     settings.width = in.value<uint32_t>();
@@ -748,6 +749,14 @@ SceneSettings SceneLoader::apply(const std::string& path) {
                 in.floats(material.volumeRainHalf, 3);
                 in.floats(material.volumeRainSunDirection, 3);
                 in.floats(material.volumeRainSun, 3);
+                // An iridescent cloud (form 'm', rainbow/cloud_depth.h): its edge droplets' radius, its depth grid and the
+                // rows into it, and how deep the core is.
+                material.volumeRainEdgeRadius = in.value<float>();
+                const int32_t depth = in.value<int32_t>();
+                if (depth >= int32_t(gridIndices.size())) throw std::runtime_error("MoonLightIPR scene volume refers to a missing grid");
+                material.volumeRainDepthGrid = depth < 0 ? -1 : int32_t(gridIndices[depth]);
+                in.floats(material.volumeRainDepthRows, 12);
+                material.volumeRainCoreDepth = in.value<float>();
             }
         }
         if (materialFlags & (1u << 16)) {

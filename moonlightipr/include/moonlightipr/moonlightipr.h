@@ -134,6 +134,13 @@ struct Material {
     float volumeRainHalf[3] = {1, 1, 1};
     float volumeRainSunDirection[3] = {0, 1, 0};
     float volumeRainSun[3] = {0, 0, 0};
+    // An iridescent cloud (form 'm', rainbow/cloud_depth.h): its droplets' radius at its edges (millimetres; 0: every
+    // droplet volumeDropRadius), growing to volumeDropRadius volumeRainCoreDepth into it, by its depth grid (from addGrid,
+    // each cell its depth in) read through volumeRainDepthRows (the scene to that grid's unit cube). -1: no depth grid.
+    float volumeRainEdgeRadius = 0.0f;
+    int32_t volumeRainDepthGrid = -1;
+    float volumeRainDepthRows[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    float volumeRainCoreDepth = 1.0f;
     // MoonRay's iridescence (DwaBaseMaterial's): the specular reflection, or with iridescenceCoat the clear coat's,
     // multiplied by a colour that depends on the angle. Its index, |1 - cos|^exponent * thickness wrapped into 0 to 1,
     // picks the colour from iridescenceColors (IRIDESCENCE_STEPS colours from index 0 to 1, three numbers each), which

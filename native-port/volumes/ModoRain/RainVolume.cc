@@ -17,6 +17,7 @@
 
 #include <moonray/rendering/shading/MaterialApi.h>
 
+#include <cstdio>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -49,6 +50,7 @@ public:
     {
         moonray::shading::modo_rainbow::set(this, nullptr);
         moonray::shading::modo_rainbow::setOverlay(this, nullptr, nullptr);
+        moonray::shading::modo_rainbow::setSizes(this, nullptr, 0, rainbow::CloudDepth{});
     }
 
     finline unsigned getProperties() const override
@@ -56,6 +58,8 @@ public:
         // An overlay (Infinite Depth, Hide Drops) is no medium: its rays come through the integrator only to have the
         // bow added (tools/port_rainbow.py, rainbow/rain_overlay.h). Feathered rain thins toward the curtain's edges.
         if (mOverlay) return IS_EXTINCTIVE | HOMOGENOUS_EXTINC;
+        // A cloud is as dense as its grid (a VdbGeometry's density): uneven.
+        if (mCloud) return IS_EXTINCTIVE | IS_SCATTERING | HOMOGENOUS_ALBEDO;
         return mFeathered ? IS_EXTINCTIVE | IS_SCATTERING | HOMOGENOUS_ALBEDO
                           : IS_EXTINCTIVE | HOMOGENOUS_EXTINC | IS_SCATTERING | HOMOGENOUS_ALBEDO;
     }
@@ -111,9 +115,13 @@ protected:
                                         : max(0.0f, get(attrExtinction)) * density;
         mExtinction = Color(sigma);
         mMixer.reset();
+        mSizes.clear();
         moonray::shading::modo_rainbow::set(this, nullptr);
         moonray::shading::modo_rainbow::setOverlay(this, nullptr, nullptr);
+        moonray::shading::modo_rainbow::setSizes(this, nullptr, 0, rainbow::CloudDepth{});
         mOverlay = false;
+        mCloud = rate <= 0.0f && get(attrEdgeDropRadius) > 0.0f;
+        mDepth.clear();
         // The curtain (set by the plugin): its frame, size and fade, and the sun for an overlay.
         const FloatVector& toLocal = get(attrCurtainToLocal);
         mCurtain = rainbow::Curtain{};
@@ -161,9 +169,61 @@ protected:
         // The forward peak goes on as it was: only the rest is taken out of the light, and scattered.
         mExtinction = Color(sigma * mMixer->keep[0], sigma * mMixer->keep[1], sigma * mMixer->keep[2]);
         moonray::shading::modo_rainbow::set(this, &mView);
+        if (mCloud && !overlay) makeSizes(*table, sigma);
     }
 
 private:
+    // An iridescent cloud's droplets, from the edge's size to the core's (log-spaced, MaxSizes of them, each spread as
+    // drop_spread has it), each a phase the integrator takes where the cloud is that dense (modo_rainbow::at, by the
+    // extinction there). The extinction is the core's: the forward peak's share differs little between them.
+    void makeSizes(const rainbow::Table& table, float sigma)
+    {
+        // Its depth (rainbow/cloud_depth.h): the block the plugin made, its unit cube through the curtain's frame (render
+        // space, as toRenderSpace took it). Without one, every droplet is the core's.
+        rainbow::CloudDepth depth;
+        if (loadDepth(get(attrCloudDepthFile), depth)) {
+            for (int k = 0; k < 12; ++k) depth.toLocal[k] = mCurtain.toLocal[k];
+            depth.coreDepth = max(1e-6f, get(attrCoreDepth));
+        }
+        const int n = moonray::shading::modo_rainbow::MaxSizes;
+        const double edge = max(1e-4f, get(attrEdgeDropRadius)), core = max(1e-4f, get(attrCoreDropRadius));
+        const float spread = max(0.0f, get(attrDropSpread));
+        mSizes.resize(n);
+        std::vector<rainbow::View> views(n);
+        for (int k = 0; k < n; ++k) {
+            const double radius = edge * std::pow(core / edge, double(k) / double(n - 1));
+            if (!mSizes[k].make(table, float(radius), spread)) return;
+            views[k] = mSizes[k].view();
+        }
+        mExtinction = Color(sigma * mSizes[n - 1].keep[0], sigma * mSizes[n - 1].keep[1], sigma * mSizes[n - 1].keep[2]);
+        moonray::shading::modo_rainbow::setSizes(this, views.data(), n, depth);
+    }
+
+    // An MLV1 block (modo_vdb_grid's: "MLV1", three counts, the largest value, sixteen floats, the values x fastest).
+    bool loadDepth(const std::string& path, rainbow::CloudDepth& depth)
+    {
+        if (path.empty()) return false;
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) return false;
+        char magic[4];
+        unsigned counts[3];
+        float largest, rows[16];
+        bool ok = std::fread(magic, 1, 4, f) == 4 && std::string(magic, 4) == "MLV1" && std::fread(counts, 4, 3, f) == 3 &&
+                  std::fread(&largest, 4, 1, f) == 1 && std::fread(rows, 4, 16, f) == 16 && counts[0] && counts[1] && counts[2];
+        if (ok) {
+            mDepth.resize(size_t(counts[0]) * counts[1] * counts[2]);
+            ok = std::fread(mDepth.data(), 4, mDepth.size(), f) == mDepth.size();
+        }
+        std::fclose(f);
+        if (!ok) {
+            mDepth.clear();
+            return false;
+        }
+        depth.cells = mDepth.data();
+        for (int k = 0; k < 3; ++k) depth.n[k] = int(counts[k]);
+        return true;
+    }
+
     // The curtain's frame (world to its own, column rows) after render to world, when it has one, and its sun's direction
     // by world to render. MoonRay's matrices take row vectors (p' = p M).
     void toRenderSpace(const scene_rdl2::math::Mat4d& r2w, bool framed)
@@ -190,6 +250,9 @@ private:
     rainbow::Curtain mCurtain;
     bool mOverlay = false;
     bool mFeathered = false;
+    bool mCloud = false;
+    std::vector<rainbow::Mixer> mSizes;
+    std::vector<float> mDepth;
     Color mExtinction = Color(0.0f);
     std::unique_ptr<rainbow::Mixer> mMixer;
     rainbow::View mView;

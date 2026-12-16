@@ -1723,15 +1723,19 @@ inline void meshEmissionRegion(Plan& plan,const MeshData& mesh,unsigned volumeIn
 // and anisotropy; its feature size (cube root of a voxel's render-space volume, VdbVolume::initializePhase2) and its
 // world to grid world transform. Its boundary: the active voxels' index box grown by the quadratic sampler's reach
 // (the density is zero outside), through the grid's and the node's transforms, as a closed mesh facing out.
+inline volume::Shader admitRainVolume(const rdl::SceneObject& o,unsigned lightSet,Plan& plan);
 inline volume::Shader admitVdbVolume(const rdl::SceneObject& g,const rdl::SceneObject& o,unsigned lightSet,Plan& plan,const Plan* previous,
                                      std::shared_ptr<MeshData>& box){
+ // An iridescent cloud (a RainVolume on the VDB: its density times the rain's extinction, scattered by the droplets'
+ // phases, RainVolume.cc): the rain's own values on the grid, as MoonRay bakes a volume shader onto its VDB.
+ const bool rainOn=o.getSceneClass().getName()=="RainVolume";
  {std::set<std::string> allowed{"model","interpolation","density_grid","emission_grid","velocity_grid","velocity_scale","velocity_sample_rate",
    "emission_sample_rate","node_xform","primitive_attributes"};
   // Its node transform may move over the shutter (s.moving: the world to grid lerped by the ray's time, as MoonRay's
   // VdbVolume lerps its render to index transforms).
   allowed.insert(geometryVisibilityAttributes().begin(),geometryVisibilityAttributes().end());attributes(g,allowed,{},{"node_xform"});}
  const std::string cls=o.getSceneClass().getName();
- need(cls=="VdbVolume",g.getName()+": a "+cls+" on a VDB geometry is not rendered yet");
+ need(cls=="VdbVolume"||rainOn,g.getName()+": a "+cls+" on a VDB geometry is not rendered yet");
  {std::set<std::string> all;for(auto i=o.getSceneClass().beginAttributes();i!=o.getSceneClass().endAttributes();++i)all.insert((*i)->getName());attributes(o,all,all);}
  // Bound attributes: their map program after the maps' admission (admitVdbMaps); a bound incandescence's emissive
  // region with it (bakeVdbVolume).
@@ -1745,10 +1749,14 @@ inline volume::Shader admitVdbVolume(const rdl::SceneObject& g,const rdl::SceneO
  s.emissionGrid=emissionGrid.empty()?volume::NoGrid:vdbGrid(plan,previous,path,emissionGrid,true,g.getName());
  s.interpolation=unsigned(std::min(std::max(get<rdl::Int>(g,"interpolation"),0),2));
  auto rgb=[&](const char* n){auto c=get<rdl::Rgb>(o,n);need(std::isfinite(c.r)&&std::isfinite(c.g)&&std::isfinite(c.b),o.getName()+": invalid "+n);return V3{c.r,c.g,c.b};};
- s.gain=rgb("opacity_gain_mult");s.colorMult=rgb("color_mult");s.incandescence=rgb("incandescence_gain_mult");
+ if(rainOn){const volume::Shader r=admitRainVolume(o,lightSet,plan);
+  s.gain=V3{r.attenuationColor.x*r.intensity,r.attenuationColor.y*r.intensity,r.attenuationColor.z*r.intensity};s.colorMult=V3{1,1,1};s.incandescence=V3{0,0,0};
+  s.rainbow=r.rainbow;s.rainSizes=r.rainSizes;s.rainDepthGrid=r.rainDepthGrid;s.rainCoreDepth=r.rainCoreDepth;for(int k=0;k<12;++k)s.rainToLocal[k]=r.rainToLocal[k];}
+ else{s.gain=rgb("opacity_gain_mult");s.colorMult=rgb("color_mult");s.incandescence=rgb("incandescence_gain_mult");}
  // The same as a mapped volume's base values (mappedAt): extinction gain, albedo, emission.
  s.attenuationColor=s.gain;s.albedoColor=s.colorMult;s.emissionColor=s.incandescence;s.emissionIntensity=1.0f;s.intensity=1.0f;s.factor=1.0f;
- {const float a=get<rdl::Float>(o,"anisotropy");need(std::isfinite(a),o.getName()+": invalid anisotropy");s.g=std::min(std::max(a,-1.0f),1.0f);}
+ if(rainOn){const float a=get<rdl::Float>(o,"fallback_anisotropy");s.g=s.rainbow?0.0f:std::min(std::max(std::isfinite(a)?a:0.0f,-0.99f),0.99f);}
+ else{const float a=get<rdl::Float>(o,"anisotropy");need(std::isfinite(a),o.getName()+": invalid anisotropy");s.g=std::min(std::max(a,-1.0f),1.0f);}
  // A moving geometry (its node transform at the shutter's ends): its grid point at the ray's time.
  const rdl::Mat4d node=plan.motion.on?xformAt(g,0.0f):affine(g),node1=plan.motion.on?xformAt(g,1.0f):node;
  s.moving=plan.motion.on&&!(node==node1)?1u:0u;
@@ -1895,7 +1903,37 @@ inline volume::Shader admitRainVolume(const rdl::SceneObject& o,unsigned lightSe
      curtain.sigma=sigma*(mixer->keep[0]+mixer->keep[1]+mixer->keep[2])/3.0f;
      plan.rainOverlays.push_back(volume::RainOverlay{curtain,unsigned(plan.rainbowViews.size()-1)});overlay=true;
      s.rainOverlay=unsigned(plan.rainOverlays.size());}
-    else{keep=V3{mixer->keep[0],mixer->keep[1],mixer->keep[2]};s.rainbow=unsigned(plan.rainbowViews.size());}}}}
+    else{keep=V3{mixer->keep[0],mixer->keep[1],mixer->keep[2]};s.rainbow=unsigned(plan.rainbowViews.size());
+     // An iridescent cloud (edge_drop_radius, RainVolume.cc makeSizes): its droplets from the edge's size to the
+     // core's, a phase each side by side in the rainbows (volume_core.h rainAt picks one by the extinction there), the
+     // extinction the core's. Its one phase above stays first's place-holder: the sizes follow it.
+     const float edge=all.count("edge_drop_radius")?f1("edge_drop_radius"):0.0f;
+     if(rate<=0.0f&&edge>0.0f){
+      constexpr int n=16;const double e=std::max(1e-4f,edge),c=std::max(1e-4f,f1("core_drop_radius"));
+      const float spread=std::max(0.0f,f1("drop_spread"));const unsigned first=unsigned(plan.rainbowViews.size());bool all16=true;
+      std::vector<std::shared_ptr<rainbow::Mixer>> sizes;
+      for(int k=0;k<n&&all16;++k){auto m=std::make_shared<rainbow::Mixer>();all16=m->make(*table,float(e*std::pow(c/e,double(k)/(n-1))),spread);sizes.push_back(m);}
+      if(all16){
+       for(auto& m:sizes){plan.rainbowMixers.push_back(m);plan.rainbowViews.push_back(m->view());}
+       keep=V3{sizes.back()->keep[0],sizes.back()->keep[1],sizes.back()->keep[2]};
+       s.rainbow=first+1;s.rainSizes=n;s.rainDepthGrid=volume::NoGrid;
+       // Its depth (cloud_depth_file, rainbow/cloud_depth.h; MLV1 as modo_vdb_grid writes it): a dense grid, the depth
+       // in each cell's first float, read through its curtain's frame (world to the block's unit cube).
+       const std::string depthFile=all.count("cloud_depth_file")?get<rdl::String>(o,"cloud_depth_file"):std::string();
+       if(FILE* f=depthFile.empty()?nullptr:std::fopen(depthFile.c_str(),"rb")){
+        char magic[4];unsigned counts[3];float largest,rows[16];
+        bool ok=std::fread(magic,1,4,f)==4&&std::memcmp(magic,"MLV1",4)==0&&std::fread(counts,4,3,f)==3&&std::fread(&largest,4,1,f)==1&&
+                std::fread(rows,4,16,f)==16&&counts[0]&&counts[1]&&counts[2]&&size_t(counts[0])*counts[1]*counts[2]<=(size_t(1)<<24);
+        std::vector<float> cells;
+        if(ok){cells.resize(size_t(counts[0])*counts[1]*counts[2]);ok=std::fread(cells.data(),4,cells.size(),f)==cells.size();}
+        std::fclose(f);
+        if(ok&&all.count("curtain_to_local")&&get<rdl::FloatVector>(o,"curtain_to_local").size()==12){
+         auto g=std::make_shared<VdbGridData>();g->key="cloud-depth|"+depthFile;g->dense.assign(cells.size()*3,0.0f);
+         for(size_t i=0;i<cells.size();++i)g->dense[3*i]=cells[i];
+         volume::Grid view;view.dense=g->dense.data();view.vec3=1;for(int a=0;a<3;++a)view.dims[a]=int(counts[a]);
+         s.rainDepthGrid=unsigned(plan.volumeGrids.size());plan.volumeGrids.push_back(std::move(g));plan.volumeGridViews.push_back(view);
+         const auto& m=get<rdl::FloatVector>(o,"curtain_to_local");for(int k=0;k<12;++k)s.rainToLocal[k]=m[k];
+         s.rainCoreDepth=std::max(1e-6f,f1("core_depth"));}}}}}}}}
  s.attenuationColor=keep;s.albedoColor=V3{1,1,1};s.intensity=overlay?0.0f:sigma;s.factor=1.0f;
  // Feathered (and a medium): uneven, its extinction times the fade (volume_core.h rainFade), marched in steps of a
  // tenth of the fade's narrowest reach. Its frame is the kit's, world to the curtain's, as XPU2 marches in world space.
@@ -3936,7 +3974,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
    volumeIndex=int(plan->volumes.size());
    if(o.getSceneClass().getName()=="VdbGeometry"){need(volumeInner,o.getName()+": a VDB geometry under a cutout of no volume");
     plan->volumes.push_back(admitVdbVolume(o,*volumeInner,plan->meshLights.back(),*plan,previous.get(),vdbBox));
-    admitVdbMaps(plan->volumes.back(),*volumeInner,*plan,textureContext);}
+    if(volumeInner->getSceneClass().getName()!="RainVolume")admitVdbMaps(plan->volumes.back(),*volumeInner,*plan,textureContext);}
    else if(!volumeInner){
     // A cutout of no volume: nothing (extinct, albedo and emission all zero).
     volume::Shader z{};z.kind=volume::KindBase;z.densityGrid=z.emissionGrid=z.bakedGrid=volume::NoGrid;z.program=shade::NoMapProgram;z.lightSet=plan->meshLights.back();

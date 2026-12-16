@@ -11,6 +11,7 @@
 #pragma once
 
 #include "rain_overlay.h"
+#include "cloud_depth.h"
 
 namespace moonray {
 namespace shading {
@@ -23,6 +24,15 @@ const ::rainbow::View* of(const void* shader);
 void set(const void* shader, const ::rainbow::View* view);
 // Whether the override is on: MOONRAY_MODO_RAINBOW unset or anything but 0.
 bool enabled();
+
+// A cloud whose droplets grow with depth into it (RainVolume's edge_drop_radius: iridescent clouds, the user
+// 2026-12-16): its phases from the edge's droplet size to the core's (count of them, at most MaxSizes), and its depth
+// (rainbow/cloud_depth.h, render space). Copied; the views' and the depth's arrays stay the caller's, as for set().
+// count 0 takes them away.
+constexpr int MaxSizes = 16;
+void setSizes(const void* shader, const ::rainbow::View* views, int count, const ::rainbow::CloudDepth& depth);
+// The phase at a point p (render space): a cloud's for its droplets there, else given (what of() gave).
+const ::rainbow::View* at(const void* shader, const ::rainbow::View* given, const float p[3]);
 
 // A rain volume drawn as an overlay (rainbow/rain_overlay.h: Infinite Depth or Hide Drops): its curtain and phase under
 // its address (curtain nullptr: none). Kept as set, copies, the view's arrays the caller's as for set().

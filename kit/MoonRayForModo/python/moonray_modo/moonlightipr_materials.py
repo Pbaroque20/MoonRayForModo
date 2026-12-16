@@ -2742,7 +2742,8 @@ class Compiler:
             if len(glow) != 12 or not all(math.isfinite(v) for v in glow):
                 raise ValueError('Material %s has an invalid volume transform' % name)
             # And how it is lit (form 'd', moonlightipr_volumes.switches): without shadows, without the environment.
-            rain = fog.get('rain') if not fog.get('grid') else None
+            # Rain on a grid too (form 'm'): an iridescent cloud is its VDB's density (moonlightipr_volumes.clouds).
+            rain = fog.get('rain')
             record += struct.pack('<10fi12fi12fI', *numbers, self.grid(fog['grid']) if fog.get('grid') else -1, *rows,
                                   self.grid(fog['glow']) if fog.get('glow') and fog.get('grid') else -1, *glow,
                                   (int(fog.get('switches', 0)) & 3) | (FOG_RAIN if rain else 0)
@@ -2763,6 +2764,14 @@ class Compiler:
                 if not all(math.isfinite(v) for v in numbers):
                     raise ValueError('Material %s has a rain curtain that cannot be read' % name)
                 record += struct.pack('<I22f', flags, *numbers)
+                # An iridescent cloud (form 'm', rainbow/cloud_depth.h): its edge droplets' radius (millimetres; 0: none),
+                # its depth grid (-1: none) and the rows that take the scene into it, and how deep its core is.
+                cloud = rain.get('cloud') or {}
+                rows = [float(v) for v in cloud.get('rows') or [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]]
+                numbers = [float(cloud.get('edge', 0.0))] + rows + [float(cloud.get('core_depth', 1.0))]
+                if len(rows) != 12 or not all(math.isfinite(v) for v in numbers):
+                    raise ValueError('Material %s has an iridescent cloud that cannot be read' % name)
+                record += struct.pack('<fi12ff', numbers[0], self.grid(cloud['depth']) if cloud.get('depth') else -1, *rows, numbers[-1])
         if shimmer:
             # The lobe it tints (0 the specular, 1 the coat), its strength, exponent, thickness and its strength at 0 and
             # 90 degrees, then its colours from index 0 to 1.

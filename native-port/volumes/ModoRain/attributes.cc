@@ -19,6 +19,10 @@ RDL2_DSO_ATTR_DECLARE
     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Vec3f>  attrCurtainHalf;
     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Vec3f>  attrSunDirection;
     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Rgb>    attrSunIrradiance;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrEdgeDropRadius;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrCoreDropRadius;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::String> attrCloudDepthFile;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrCoreDepth;
 
 RDL2_DSO_ATTR_DEFINE(scene_rdl2::rdl2::VolumeShader)
 
@@ -86,6 +90,31 @@ RDL2_DSO_ATTR_DEFINE(scene_rdl2::rdl2::VolumeShader)
     sceneClass.setMetadata(attrSunDirection, "comment", "Set by the plugin: toward the rain's sun (render space), for the overlay.");
     attrSunIrradiance = sceneClass.declareAttribute<scene_rdl2::rdl2::Rgb>("sun_irradiance", scene_rdl2::rdl2::Rgb(0.0f));
     sceneClass.setMetadata(attrSunIrradiance, "comment", "Set by the plugin: the rain's sun's irradiance, for the overlay.");
+
+    attrEdgeDropRadius = sceneClass.declareAttribute<scene_rdl2::rdl2::Float>("edge_drop_radius", 0.0f);
+    sceneClass.setMetadata(attrEdgeDropRadius, "label", "edge drop radius");
+    sceneClass.setMetadata(attrEdgeDropRadius, "comment",
+        "An iridescent cloud: its droplets' radius at its thin edges, in millimetres (0.001 to 0.025; 0: every droplet "
+        "drop_radius, as rain and fog). The droplets grow with depth into the cloud to core_drop_radius at core_depth, "
+        "so the corona's colours change across the cloud: pastel pinks and greens where it is thin, near the sun. On a "
+        "VdbGeometry's density, with cloud_depth_file.");
+    attrCoreDropRadius = sceneClass.declareAttribute<scene_rdl2::rdl2::Float>("core_drop_radius", 0.012f);
+    sceneClass.setMetadata(attrCoreDropRadius, "label", "core drop radius");
+    sceneClass.setMetadata(attrCoreDropRadius, "comment",
+        "With edge_drop_radius: the droplets' radius core_depth or more into the cloud, in millimetres.");
+    attrCloudDepthFile = sceneClass.declareAttribute<scene_rdl2::rdl2::String>("cloud_depth_file", "");
+    sceneClass.setMetadata(attrCloudDepthFile, "label", "cloud depth file");
+    sceneClass.setMetadata(attrCloudDepthFile, "comment",
+        "With edge_drop_radius, set by the plugin: the cloud's depth (rainbow/cloud_depth.h), a block of each place's "
+        "distance from the cloud's outside (MLV1, as modo_vdb_grid writes), whose unit cube curtain_to_local takes points to.");
+    attrCoreDepth = sceneClass.declareAttribute<scene_rdl2::rdl2::Float>("core_depth", 1.0f);
+    sceneClass.setMetadata(attrCoreDepth, "label", "core depth");
+    sceneClass.setMetadata(attrCoreDepth, "comment",
+        "With edge_drop_radius: how deep into the cloud its droplets reach core_drop_radius, in the depth file's units.");
+    sceneClass.setGroup("Cloud", attrEdgeDropRadius);
+    sceneClass.setGroup("Cloud", attrCoreDropRadius);
+    sceneClass.setGroup("Cloud", attrCloudDepthFile);
+    sceneClass.setGroup("Cloud", attrCoreDepth);
 
     sceneClass.setGroup("Rain", attrInfiniteDepth);
     sceneClass.setGroup("Rain", attrHideDrops);
