@@ -69,9 +69,11 @@ class EveryEngineFollowsIt(unittest.TestCase):
 
     def test_moonlightipr_and_xpu2_realtime_blur_by_the_camera(self):
         panel = self.read('panel.py')
-        self.assertIn("not self.ipr_mode.isChecked() or not self._motion_wanted():return False", panel)
+        self.assertIn("not self.ipr_mode.isChecked() or not self._rt_blur() or not self._motion_wanted():return False", panel)
         body = panel[panel.index('def _moonlightipr_blur'):panel.index('def _moonlightipr_vectors')]
         self.assertIn('return self._motion_wanted()', body)
+        # In realtime only where Motion Blur in RT is on (Options; the user, 2026-12-16).
+        self.assertIn('if self.ipr_mode.isChecked() and not self._rt_blur():return False', body)
         self.assertNotIn('preview_motion', panel)
         self.assertNotIn('xpu2_motion', panel)
 

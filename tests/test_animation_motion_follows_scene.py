@@ -42,5 +42,24 @@ class MotionFollowsScene(unittest.TestCase):
         self.assertIn('self.motion = None if motion is None else bool(motion)', read('playblast.py'))
 
 
+class MotionBlurInRT(unittest.TestCase):
+    """Options > Motion Blur in RT: realtime's own switch (the user, 2026-12-16: "a user can have it OFF while RT is
+    on"), on by default; renders and animations blur as the scene asks whatever it says."""
+    def test_a_switch_of_its_own_on_by_default(self):
+        self.assertIn("'rt_motion_blur': (True, bool)", read('preferences.py'))
+        panel = read('panel.py')
+        self.assertIn("self.rt_motion=checkable(menu,'Motion Blur in RT')", panel)
+        self.assertIn("self.preferences.set('rt_motion_blur',bool(on))", panel)
+
+    def test_realtime_alone_takes_it(self):
+        panel = read('panel.py')
+        # XPU2's realtime and MoonLightIPR's, while RT is on.
+        self.assertIn('not self.ipr_mode.isChecked() or not self._rt_blur() or not self._motion_wanted():return False', panel)
+        self.assertIn('if self.ipr_mode.isChecked() and not self._rt_blur():return False', panel)
+        # A render's own reading asks the scene alone.
+        wanted = panel[panel.index('def _motion_wanted'):panel.index('def _preview_blurred')]
+        self.assertNotIn('_rt_blur', wanted)
+
+
 if __name__ == '__main__':
     unittest.main()
