@@ -6,8 +6,8 @@ build_rhea.py --source <MoonRayForModo development tree: toolchain, build, upstr
             --output <new folder> [--gpu]
 
 With --gpu the GPU program (async_gpu.ptx and its modules, laid out as build_async.py lays them out) is compiled from
-this tree with XPU2_OPENQMC: phase 2's frame cache and OpenQMC draws (async_integrator.h) are in it, off unless the
-engine's phase 2 turns them on. build.json's "ptx" then names it; without --gpu, pass the engine an asynchronous build
+this tree: phase 2's frame cache (async_integrator.h) is in it, off unless the engine's phase 2 turns it on (XPU2_OPENQMC
+and OpenQMC's headers are still passed, and no longer used: XPU2's OpenQMC draws were removed for 0.6.4). build.json's "ptx" then names it; without --gpu, pass the engine an asynchronous build
 whose GPU program sources match this tree's. The host is always built with XPU2_OPENQMC and OpenQMC's headers
 (moonlightipr/third_party/openqmc). Never installs or publishes anything."""
 import argparse

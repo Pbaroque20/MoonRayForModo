@@ -46,7 +46,7 @@ struct Options {
     unsigned repeats = 3;            // timed runs after one warm-up
     std::vector<unsigned> xpu2Spp;  // XPU2 frames to time in the same process (samples a pixel)
     // Phase 2's frame cache (mixed::Config::frameCache): on, the chance a bounce that reaches it goes on, the depth
-    // tolerance; OpenQMC past the first hit (qmc_depth: vertices of nonMirrorDepth below it), and in XPU2's frames too.
+    // tolerance.
     bool gather = true;  // probe frames over gather tiles (Plan::gather; needs a GPU program with them)
     bool oneFrame = true;  // probes and phase 2 in one frame (a depth limit per pixel, Plan::fullSamples)
     // Probes carry the whole light (full paths), not the direct light alone: phase 1 reconstructs the beauty and phase 2
@@ -61,7 +61,6 @@ struct Options {
     int curvSpan = 4;       // its second differences across neighbours this many strides away
     bool cache = false;  // off by default: it needs the engine's own GPU program (build_rhea.py --gpu)
     double cacheP = 0.25, cacheTol = 0.02;
-    unsigned qmcDepth = 0, xpu2Qmc = 0;
     // A sequence of frames along a camera path (DESIGN.md 11): frames, the camera's yaw swing in degrees (frame k at
     // swing sin(2 pi k / frames)), and XPU2's samples a pixel on the same path. Run in sequence, then pipelined (the CPU
     // prepares the next frame's geometry and finishes the last while the GPU renders this one).
@@ -202,8 +201,6 @@ int main(int argc, char** argv) {
             else if (k == "cache") op.cache = v != "0";
             else if (k == "cache_p") op.cacheP = std::stod(v);
             else if (k == "cache_tol") op.cacheTol = std::stod(v);
-            else if (k == "qmc_depth") op.qmcDepth = unsigned(std::stoul(v));
-            else if (k == "xpu2_qmc") op.xpu2Qmc = unsigned(std::stoul(v));
             else if (k == "xpu2_spp") {
                 for (size_t a = 0, b; a < v.size(); a = b + 1) {
                     b = v.find(',', a);
@@ -463,7 +460,6 @@ int main(int argc, char** argv) {
                                      float(frame.ey.x), float(frame.ey.y), float(frame.det)};
             std::copy(raster, raster + 8, p2->cacheRaster);
         }
-        p2->qmcDepth = op.qmcDepth;
         const int offEmit = aovOffset(*p2, "/rhea_emission"), offDirect = aovOffset(*p2, "/rhea_direct");
         cpu::need(offEmit >= 0 && offDirect >= 0, "The scene needs the outputs /rhea_emission and /rhea_direct (run_rhea.py adds them)");
         async::RenderOptions o2;
@@ -713,7 +709,7 @@ int main(int argc, char** argv) {
         o["light_tol"] = op.surface.lightTol, o["light_passes"] = op.surface.lightPasses, o["gather"] = op.gather, o["gather2"] = op.gather2, o["progressive"] = op.progressive, o["probe_full"] = op.probeFull, o["chunk"] = op.chunkSamples, o["one_frame"] = op.oneFrame, o["frames"] = op.frames, o["orbit"] = op.orbit, o["jitter"] = op.jitter, o["accumulate"] = op.accumulate, o["accum_power"] = op.accumPower, o["seed"] = op.seed, o["floor_area"] = op.surface.floorArea, o["floor_spp"] = op.floorSpp, o["demod"] = op.demod, o["phase2_max"] = op.phase2Max, o["persist"] = op.persist, o["keep_spp"] = op.keepSpp, o["seq_ref"] = op.seqRef, o["clean_absorb"] = op.cleanAbsorb, o["denoise"] = op.denoise, o["realtime"] = op.realtime, o["cell"] = op.cell,
         o["gap_passes"] = op.gapPasses, o["fade"] = op.fade, o["curvature"] = op.curvature, o["curv_span"] = op.curvSpan;
         o["mode"] = op.mode, o["p1mode"] = op.p1mode, o["threads"] = op.threads;
-        o["cache"] = op.cache, o["cache_p"] = op.cacheP, o["cache_tol"] = op.cacheTol, o["qmc_depth"] = op.qmcDepth, o["xpu2_qmc"] = op.xpu2Qmc;
+        o["cache"] = op.cache, o["cache_p"] = op.cacheP, o["cache_tol"] = op.cacheTol;
         report["options"] = o;
         report["probes"] = Json::UInt64(vs.sites.size());
         report["probes_hit"] = Json::UInt64(hit);
@@ -897,7 +893,6 @@ int main(int argc, char** argv) {
                 s.plan->pixelSamples = s.total;
                 if (!op.probeFull && !s.vs.floored) s.plan->fullSamples = s.nCount;
                 s.plan->spp = *std::max_element(s.total.begin(), s.total.end());
-                s.plan->qmcDepth = op.qmcDepth;
                 std::vector<unsigned> order(N);
                 for (size_t i = 0; i < N; ++i) order[i] = unsigned(i);
                 std::stable_sort(order.begin(), order.end(), [&](unsigned a, unsigned b) { return s.total[a] > s.total[b]; });
@@ -1074,7 +1069,6 @@ int main(int argc, char** argv) {
                 s.plan->pixelSamples = s.total;
                 if (!op.probeFull) s.plan->fullSamples = s.nCount;
                 s.plan->spp = *std::max_element(s.total.begin(), s.total.end());
-                s.plan->qmcDepth = op.qmcDepth;
                 std::vector<unsigned> order(N);
                 for (size_t i = 0; i < N; ++i) order[i] = unsigned(i);
                 std::stable_sort(order.begin(), order.end(), [&](unsigned a, unsigned b) { return s.total[a] > s.total[b]; });
@@ -1449,7 +1443,6 @@ int main(int argc, char** argv) {
             cpu::need(n >= 1 && n <= 16384, "xpu2_spp");
             auto px = std::make_shared<cpu::Plan>(*plan);
             px->spp = n;
-            px->qmcDepth = op.xpu2Qmc;
             Json::Value times(Json::arrayValue);
             async::RenderResult rx;
             for (unsigned rep = 0; rep <= op.repeats; ++rep) {

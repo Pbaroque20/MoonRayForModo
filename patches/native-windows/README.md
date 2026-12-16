@@ -15,8 +15,8 @@ off; `tools/port_switches_default_on.py` turns that reading into the new one in 
 
 ## Switches on the Source Overrides page that change no source
 
-Eleven switches on Preferences > MoonRay Source Overrides are the plugin's own, with no patch behind them. Each but
-OpenQMC sampling is on by default; off does as MoonRay itself does.
+Ten switches on Preferences > MoonRay Source Overrides are the plugin's own, with no patch behind them. Each is on
+by default; off does as MoonRay itself does.
 
 - **Low-latency rendering**: MoonRay runs below Modo's priority and leaves one processor thread free.
 - **Load geometry as binary**: the scene's geometry goes to MoonRay as a binary file beside the scene text.
@@ -52,11 +52,6 @@ OpenQMC sampling is on by default; off does as MoonRay itself does.
   0.6.3.4.1): oiiotool's resize filter rang below zero around a very bright sun (-889 beside an 8K HDRI's 16,000),
   which MoonRay drew as speckles. A Modo Dome Light's picture is laid the same way. Off, such a layer is left out with the notice it had before ("environment images
   require Spherical projection"). The plain Spherical image along Y is unchanged either way.
-- **OpenQMC sampling (XPU2)** (`MOONRAY_MODO_OPENQMC`), the one switch here that is off by default (since 0.6.3.4.1;
-  on from 0.6.3.1): XPU2 draws its light and bounce samples after the first bounce from OpenQMC's Owen-scrambled Sobol
-  sequence (`native-port/modo_openqmc.h`, `qmcPair` in `xpu2/interactive/async_integrator.h`) instead of Philox. XPU2's
-  own Owen-scrambled Sobol sequence already draws the pixel position, lens, shutter time and first hit, and measured
-  against a converged reference the switch changes no noise. It changes neither MoonRay nor MoonLightIPR.
 - **Imported Alembic meshes read from their files**: a mesh Modo's own Alembic import streams (an `AlembicMesh` item, or a
   mesh with an `ABCStreamingDeformer`, beside an `AlembicFile` item) is read again from the .abc by the kit's reader (`native-port/modo_abc_reader.cpp`,
   `extra_geometry.imported_alembic`), with the file's points, faces and velocities. Modo hands a render a mesh of fixed

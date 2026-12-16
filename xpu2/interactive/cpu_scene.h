@@ -316,9 +316,9 @@ struct Plan {
     float textureDiffScale=1;
     // The camera's pixel sample map (uniform sampling): each pixel's sample count, rows from the bottom; empty: none.
     std::vector<unsigned> pixelSamples;
-    // Rhea's phase 2 (mixed::Config's frameCache ... qmcDepth; rhea/DESIGN.md); qmcDepth also XPU2's OpenQMC sampling (prepare).
+    // Rhea's phase 2 (mixed::Config's frameCache ...; rhea/DESIGN.md).
     std::shared_ptr<const std::vector<float>> frameCache;float cacheToCamera[12]={};float cacheRaster[8]={};
-    float cacheContinue=1.0f,cacheDepthTolerance=0.02f;unsigned qmcDepth=0;
+    float cacheContinue=1.0f,cacheDepthTolerance=0.02f;
     // Path guiding (guide_core.h): the CPU's table, shared by the plans made from this one (a camera move's clears it,
     // Host::forPlan); none: off.
     std::shared_ptr<guide::Host> guide;
@@ -3457,10 +3457,6 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   plan->enableSss=get<rdl::Bool>(sv,"enable_subsurface_scattering")?1u:0u;
   plan->mirrorOutsideTotal=modoSourceOverride("MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL")?1u:0u;
   plan->wireframePresence=modoSourceOverride("MOONRAY_MODO_WIREFRAME_PRESENCE")?1u:0u;
-  // OpenQMC sampling in XPU2 (its preference, off by default; MOONRAY_MODO_OPENQMC set to 1 by the kit): every vertex past
-  // the first draws its light and BSDF pairs from OpenQMC's Owen-scrambled Sobol sequence, spread across the pixel's
-  // samples (async_integrator.h qmcPair). Unset or 0: Philox, as MoonRay's source draws past its first bounces.
-  {const char* q=std::getenv("MOONRAY_MODO_OPENQMC");plan->qmcDepth=q&&q[0]=='1'?4096u:0u;}
   // The volume settings (RenderContext's integrator parameters): the transmittance threshold from the opacity one, the
   // factors clamped to [0, 1]. Volume quality only steps heterogeneous volumes (none are admitted).
   int maxVolumeDepth=get<rdl::Int>(sv,"max_volume_depth"),illumination=get<rdl::Int>(sv,"volume_illumination_samples"),overlap=get<rdl::Int>(sv,"volume_overlap_mode");
