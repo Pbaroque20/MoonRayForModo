@@ -50,6 +50,25 @@ class Moves(unittest.TestCase):
         self.assertAlmostEqual(y[1], 1.0, places=9)  # still upright
         self.assertAlmostEqual(abs(p[0]), 4.0, places=9)
 
+    def test_tumble_about_the_selection_wherever_it_is(self):
+        # A pivot off to the side and below (after a pan): the camera orbits it, its distance kept, the pivot where it was
+        # in the view.
+        pivot = [1.5, 0.2, -1.0]
+        def seen(m):
+            x, y, z, p = rows(m)
+            d = [pivot[i] - p[i] for i in range(3)]
+            return [dot(d, x), dot(d, y), dot(d, z)]
+        before = seen(CAMERA)
+        for yaw, pitch in ((30, 0), (-45, 0), (0, 25), (60, -15)):
+            m = nav.tumbled_about(CAMERA, yaw, pitch, pivot)
+            self.assertOrthonormal(m)
+            self.assertAlmostEqual(nav.distance_to(m, pivot), nav.distance_to(CAMERA, pivot), places=9)
+            if pitch == 0:
+                for a, b in zip(seen(m), before):
+                    self.assertAlmostEqual(a, b, places=9)
+        stepped = nav.step(CAMERA, 'tumble', 20, 0, 100, 4.0, 1.0, pivot)
+        self.assertAlmostEqual(nav.distance_to(stepped, pivot), nav.distance_to(CAMERA, pivot), places=9)
+
     def test_pan_and_dolly(self):
         m = nav.panned(CAMERA, 2.0, -1.0)
         self.assertEqual(rows(m)[3], [2.0, 0.0, 4.0])
@@ -85,6 +104,18 @@ class Wiring(unittest.TestCase):
         self.assertIn("moonray.preview.placeCamera", panel)
         commands = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_commands.py').read_text(encoding='utf-8')
         self.assertIn("lx.bless(PlaceCamera, 'moonray.preview.placeCamera')", commands)
+        self.assertIn("self.dyna_Add('camera', lx.symbol.sTYPE_STRING)", commands)
+
+    def test_the_preview_has_its_own_camera(self):
+        # The camera list is the preview's own (host.through), not the scene's render camera; RT's camera watch and the
+        # navigation follow it; the tumble turns about the selection.
+        panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
+        self.assertIn("host.through(self._preview_camera())", panel)
+        self.assertNotIn("lx.eval('moonray.camera %d'%index)", panel)
+        self.assertIn("identity=self._preview_camera() or camera_choice.current(scene)", panel)
+        self.assertIn("camera_navigation.selection_centre(scene)", panel)
+        host = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/host.py').read_text(encoding='utf-8')
+        self.assertIn("keyed = preview_keyed(scene) or camera_sequence.keyed(", host)
 
 
 if __name__ == '__main__':

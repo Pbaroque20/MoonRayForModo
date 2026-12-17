@@ -44,11 +44,18 @@ def _unit(v):
 def tumbled(m, yaw, pitch, distance):
     """The camera turned yaw degrees about the world's up and pitch degrees about its own X, both through the point
     distance ahead of it (down its -Z), as Modo's viewport tumbles."""
-    x, y, z, p = _rows(m)
-    sx, sy, sz = (math.sqrt(sum(c * c for c in r)) for r in (x, y, z))
+    _, _, z, p = _rows(m)
     distance = max(NEAREST_PIVOT, float(distance))
     forward = _unit([-c for c in z])
-    pivot = [p[i] + forward[i] * distance for i in range(3)]
+    return tumbled_about(m, yaw, pitch, [p[i] + forward[i] * distance for i in range(3)])
+
+
+def tumbled_about(m, yaw, pitch, pivot):
+    """The camera turned yaw degrees about the world's up and pitch degrees about its own X, both through pivot (a point
+    in the world: the selection's centre, wherever it now is in the view, as Modo's viewport orbits the selection)."""
+    x, y, z, p = _rows(m)
+    sx, sy, sz = (math.sqrt(sum(c * c for c in r)) for r in (x, y, z))
+    pivot = [float(v) for v in pivot]
     offset = [p[i] - pivot[i] for i in range(3)]
     # About the world's up.
     x, y, z, offset = (_turn(v, UP, yaw) for v in (x, y, z, offset))
@@ -73,10 +80,22 @@ def dollied(m, forward):
     return _matrix(x, y, z, [p[i] - uz[i] * forward for i in range(3)])
 
 
-def step(m, kind, dx, dy, height, distance, fov):
+def distance_to(m, point):
+    """How far a point is from the camera's position."""
+    p = _rows(m)[3]
+    return math.sqrt(sum((float(point[i]) - p[i]) ** 2 for i in range(3)))
+
+
+def step(m, kind, dx, dy, height, distance, fov, pivot=None):
     """The camera after a mouse move of dx, dy pixels (y down the window) in a preview height pixels tall: kind 'tumble',
-    'pan' or 'dolly'. distance is how far ahead the camera's point of interest is; fov its vertical angle (radians)."""
+    'pan' or 'dolly'. distance is how far ahead the camera's point of interest is; fov its vertical angle (radians). pivot:
+    a point the tumble turns about (the selection's centre), and the pan and dolly go by its distance; None, the point
+    distance ahead."""
+    if pivot is not None:
+        distance = max(NEAREST_PIVOT, distance_to(m, pivot))
     if kind == 'tumble':
+        if pivot is not None:
+            return tumbled_about(m, -dx * TUMBLE_DEGREES, -dy * TUMBLE_DEGREES, pivot)
         return tumbled(m, -dx * TUMBLE_DEGREES, -dy * TUMBLE_DEGREES, distance)
     across = 2.0 * max(NEAREST_PIVOT, distance) * math.tan(max(1e-3, fov) / 2.0)  # the view's height at that distance
     per = across / max(1.0, float(height))
@@ -85,6 +104,31 @@ def step(m, kind, dx, dy, height, distance, fov):
     if kind == 'dolly':
         return dollied(m, (dx - dy) * per * DOLLY_SHARE)
     return list(m)
+
+
+def selection_centre(scene):
+    """The middle of the selected items in the world (each mesh by its bounding box, any other item by its place), or
+    None where nothing is selected but cameras and lights. In Modo."""
+    from .host import world_matrix
+    points = []
+    for item in scene.selected:
+        try:
+            if item.type in ('camera',) or 'light' in item.type.lower():
+                continue
+            world = world_matrix(item)
+            centre = [0.0, 0.0, 0.0]
+            if item.type == 'mesh':
+                try:
+                    low, high = item.geometry.boundingBox
+                    centre = [(float(low[i]) + float(high[i])) / 2.0 for i in range(3)]
+                except Exception:
+                    pass
+            points.append([sum(centre[k] * world[4 * k + j] for k in range(3)) + world[12 + j] for j in range(3)])
+        except Exception:
+            continue
+    if not points:
+        return None
+    return [sum(p[i] for p in points) / len(points) for i in range(3)]
 
 
 def _inverse(m):

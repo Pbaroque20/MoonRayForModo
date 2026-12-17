@@ -44,7 +44,8 @@ class Fakes:
 
 def panel_class():
     namespace = {'__package__': 'moonray_modo', '__name__': 'moonray_modo.panel'}
-    exec('class Panel:\n    views = []\n    def _view_matrices(self):\n        return list(self.views)\n' + source[start:end], namespace)
+    # The preview's own camera (panel._preview_camera): none here, the render camera watched.
+    exec('class Panel:\n    views = []\n    def _view_matrices(self):\n        return list(self.views)\n    def _preview_camera(self):\n        return \'\'\n' + source[start:end], namespace)
     return namespace['Panel']
 
 

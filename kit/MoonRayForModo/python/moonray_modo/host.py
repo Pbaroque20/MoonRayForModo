@@ -613,11 +613,13 @@ def picture_size(scene, camera=None):
 def rendered_camera(scene):
     """The camera the renderers render through now, as the reading takes it (snapshot): the one keyed for this frame in
     the Camera Sequence, else the MoonRay camera chosen to render through (camera_choice), else Modo's render camera."""
-    try:
-        from . import camera_sequence
-        keyed = camera_sequence.keyed(scene, round(lx.service.Selection().GetTime() * float(scene.fps)))
-    except Exception:
-        keyed = None
+    keyed = preview_keyed(scene)
+    if keyed is None:
+        try:
+            from . import camera_sequence
+            keyed = camera_sequence.keyed(scene, round(lx.service.Selection().GetTime() * float(scene.fps)))
+        except Exception:
+            keyed = None
     if keyed is not None:
         return keyed[0]
     try:
@@ -857,6 +859,36 @@ def by_engine(engine):
         _MODO_DISPLACES.reset(token)
 
 
+# The preview window's own camera (its camera list; the user, 2026-12-17: separate from the render camera, and the one
+# Camera Navigation in RT moves): readings inside through() render through it, as a Camera Sequence key does, the scene
+# left as it is. '' or None: the scene's own.
+_THROUGH = _contextvars.ContextVar('moonray_preview_camera', default=None)
+
+
+@_contextlib.contextmanager
+def through(identity):
+    """Readings made inside render through the camera identity names (the preview's), where it is one of the scene's."""
+    token = _THROUGH.set(identity or None)
+    try:
+        yield
+    finally:
+        _THROUGH.reset(token)
+
+
+def preview_keyed(scene):
+    """The preview's own camera, as a Camera Sequence key is given: (item, whether it is one of MoonRay's camera items),
+    or None where there is none or it is gone."""
+    identity = _THROUGH.get()
+    if not identity:
+        return None
+    try:
+        item = scene.item(identity)
+    except Exception:
+        return None
+    from . import entities
+    return item, entities.class_of(item) is not None
+
+
 def displacing_layers(scene):
     """The identities of the Shader Tree's enabled layers whose effect is Displacement."""
     from .layers import ordered_items
@@ -1057,7 +1089,8 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     # The camera keyed for this frame in the Camera Sequence, where one is: one of Modo's renders in place of the
     # render camera, and one of MoonRay's camera items is the one rendered through (below, with the MoonRay items).
     from . import camera_sequence
-    keyed = camera_sequence.keyed(scene, round(lx.service.Selection().GetTime() * float(scene.fps)))
+    # The preview's own camera first (through), as a key is: then the Camera Sequence's key.
+    keyed = preview_keyed(scene) or camera_sequence.keyed(scene, round(lx.service.Selection().GetTime() * float(scene.fps)))
     if keyed is not None:
         # The keyed camera, a Modo camera or one of MoonRay's (also a Modo camera), as rendered_camera names it.
         camera = keyed[0]

@@ -307,11 +307,12 @@ class Panel(Tools, QtWidgets.QWidget):
         from . import main_thread_gc;main_thread_gc.install()
         row.addWidget(self.rt)
         row.addWidget(self.preview_engine)
-        # The camera rendered through: Modo's, or a MoonRay camera item such as a fisheye.
+        # The preview's own camera (host.through; the user, 2026-12-17: separate from the render camera, and the one Camera
+        # Navigation in RT moves): the render camera, or any of the scene's.
         self.camera=QtWidgets.QComboBox()
-        self.camera.setToolTip('The camera the scene is rendered through. MoonRay camera items are added from MoonRay > Add MoonRay Item.')
+        self.camera.setToolTip("The camera this preview looks through: the render camera, or any of the scene's cameras. It is the preview's own: the scene's render camera, Render to a File and Render Animation are not changed. Camera Navigation in RT moves it. MoonRay camera items are added from MoonRay > Add MoonRay Item.")
         # A long camera name is cut short in a narrow window: the whole of it is in the tip.
-        self.camera.currentTextChanged.connect(lambda text:self.camera.setToolTip((text+'\n' if text else '')+'The camera the scene is rendered through. MoonRay camera items are added from MoonRay > Add MoonRay Item.'))
+        self.camera.currentTextChanged.connect(lambda text:self.camera.setToolTip((text+'\n' if text else '')+"The camera this preview looks through: the render camera, or any of the scene's cameras. It is the preview's own: the scene's render camera, Render to a File and Render Animation are not changed. Camera Navigation in RT moves it. MoonRay camera items are added from MoonRay > Add MoonRay Item."))
         self.camera.activated.connect(self._camera_chosen)
         row.addWidget(self.camera)
         self.buffer = QtWidgets.QComboBox()
@@ -672,7 +673,9 @@ class Panel(Tools, QtWidgets.QWidget):
             try:
                 import modo
                 from .host import world_matrix
-                camera=modo.Scene().renderCamera
+                # The preview's own camera (its camera list), else the render camera.
+                scene=modo.Scene();chosen=self._preview_camera()
+                camera=scene.item(chosen) if chosen else scene.renderCamera
                 if camera is None:return False
                 def channel(name,default):
                     try:return float(camera.channel(name).get())
@@ -684,7 +687,12 @@ class Panel(Tools, QtWidgets.QWidget):
             mods=event.modifiers();button=event.button()
             move=('pan' if (button==QtCore.Qt.MiddleButton or mods&QtCore.Qt.ShiftModifier) else
                   'dolly' if (button==QtCore.Qt.RightButton or mods&QtCore.Qt.ControlModifier) else 'tumble')
-            self._nav={'kind':move,'start':event.pos(),'last':event.pos(),'matrix':world_matrix(camera),'distance':distance,'fov':fov,
+            # The selection's centre, the point a tumble turns about wherever panning and dollying have left it (the user,
+            # 2026-12-17); nothing selected, the point at the camera's distance ahead.
+            from . import camera_navigation
+            try:pivot=camera_navigation.selection_centre(scene)
+            except Exception:pivot=None
+            self._nav={'kind':move,'start':event.pos(),'last':event.pos(),'matrix':world_matrix(camera),'distance':distance,'fov':fov,'camera':camera.id,'pivot':pivot,
                        'sent':0.0,'pending':False,'moved':False}
             return True
         if nav is None:return False
@@ -693,8 +701,8 @@ class Panel(Tools, QtWidgets.QWidget):
             pos=event.pos();dx,dy=pos.x()-nav['last'].x(),pos.y()-nav['last'].y();nav['last']=pos
             if dx or dy:
                 nav['moved']=True
-                nav['matrix']=camera_navigation.step(nav['matrix'],nav['kind'],dx,dy,max(1,self.preview.height()),nav['distance'],nav['fov'])
-                if nav['kind']=='dolly':nav['distance']=max(camera_navigation.NEAREST_PIVOT,nav['distance']-(dx-dy)*2.0*nav['distance']*math.tan(nav['fov']/2.0)*camera_navigation.DOLLY_SHARE/max(1,self.preview.height()))
+                nav['matrix']=camera_navigation.step(nav['matrix'],nav['kind'],dx,dy,max(1,self.preview.height()),nav['distance'],nav['fov'],nav.get('pivot'))
+                if nav['kind']=='dolly' and nav.get('pivot') is None:nav['distance']=max(camera_navigation.NEAREST_PIVOT,nav['distance']-(dx-dy)*2.0*nav['distance']*math.tan(nav['fov']/2.0)*camera_navigation.DOLLY_SHARE/max(1,self.preview.height()))
                 nav['pending']=True
                 if time.monotonic()-nav['sent']>=NAVIGATION_STEP_MS/1000.0:self._navigation_send()
             return True
@@ -712,7 +720,7 @@ class Panel(Tools, QtWidgets.QWidget):
         nav=getattr(self,'_nav',None)
         if not nav:return
         nav['pending']=False;nav['sent']=time.monotonic()
-        try:lx.eval('moonray.preview.placeCamera {%s}'%' '.join('%.9g'%v for v in nav['matrix']))
+        try:lx.eval('moonray.preview.placeCamera {%s} {%s}'%(' '.join('%.9g'%v for v in nav['matrix']),nav.get('camera','')))
         except Exception as exc:
             self._nav=None
             self.status.setText('Camera navigation stopped: %s'%exc)
@@ -1254,16 +1262,28 @@ class Panel(Tools, QtWidgets.QWidget):
         self.image_info.setText('%d x %d'%(whole.width(),whole.height()))
 
     def _camera_chosen(self,index):
-        try:lx.eval('moonray.camera %d'%index)
-        except Exception as exc:self.status.setText('Cannot change the camera: '+str(exc));return
+        # The preview's own camera: nothing in the scene changes (host.through).
+        self.preferences.set('preview_camera',str(self.camera.itemData(index) or ''))
         self._sync_cameras()
         if self._following:self.preview_timer.start()
-        else:self.status.setText('Applies to the next render.')
+        else:self.status.setText('Applies to the next render in this window.')
+
+    def _preview_camera(self):
+        """The preview's own camera's identity, '' for the render camera (a camera of another scene, or gone: '')."""
+        try:chosen=str(self.preferences.get('preview_camera') or '')
+        except Exception:return ''
+        if not chosen:return ''
+        try:
+            import modo
+            modo.Scene().item(chosen)
+            return chosen
+        except Exception:
+            return ''
 
     def _sync_cameras(self):
-        """List the cameras the scene can be rendered through, with the one in use chosen."""
+        """List the cameras the preview can look through, with its own chosen."""
         from . import camera_choice
-        try:entries,current=camera_choice.choices(),camera_choice.current()
+        try:entries,current=camera_choice.preview_choices(),self._preview_camera()
         except Exception:return
         if entries==getattr(self,'_cameras',None) and current==self.camera.currentData():return
         self._cameras=entries;blocker=QtCore.QSignalBlocker(self.camera)
@@ -2080,8 +2100,9 @@ class Panel(Tools, QtWidgets.QWidget):
         self.status.setText(READING);self.status.setToolTip('');self.status.repaint()
 
     def _capture(self,reuse=False,transform_items=None):
-        # Read as the engine takes the scene: undisplaced for MoonLightIPR, which displaces the meshes itself.
-        with host.by_engine(self._engine()):
+        # Read as the engine takes the scene: undisplaced for MoonLightIPR, which displaces the meshes itself. Through the
+        # preview's own camera (host.through).
+        with host.by_engine(self._engine()),host.through(self._preview_camera()):
             return self._capture_read(reuse,transform_items)
 
     def _capture_read(self,reuse=False,transform_items=None):
@@ -2258,8 +2279,9 @@ class Panel(Tools, QtWidgets.QWidget):
     def _capture_preview(self,frame=None):
         """frame: the scene as just read at this moment (_capture), where it was: the shutter's ends are asked of it, the
         scene not read whole again."""
-        # Read as the engine takes the scene: undisplaced for MoonLightIPR, which displaces the meshes itself.
-        with host.by_engine(self._engine()):
+        # Read as the engine takes the scene: undisplaced for MoonLightIPR, which displaces the meshes itself. Through the
+        # preview's own camera (host.through).
+        with host.by_engine(self._engine()),host.through(self._preview_camera()):
             return self._capture_preview_read(frame)
 
     def _capture_preview_read(self,frame=None):
@@ -3229,7 +3251,8 @@ class Panel(Tools, QtWidgets.QWidget):
             from . import camera_choice
             from .host import world_matrix
             scene=modo.Scene()
-            identity=camera_choice.current(scene) or scene.renderCamera.id
+            # The preview's own camera where it has one (host.through), else the one rendered through.
+            identity=self._preview_camera() or camera_choice.current(scene) or scene.renderCamera.id
             matrix=world_matrix(scene.item(identity))
         except Exception:return set()
 
