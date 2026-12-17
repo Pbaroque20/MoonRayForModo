@@ -42,7 +42,7 @@ def camera_switches(item):
     return motion, dof
 
 
-def camera_status(first, last, step=1):
+def camera_status(first, last, step=1, camera=None):
     """What the frames first to last (by step) will be rendered with, for Render Animation's window (the user,
     2026-12-16: "show the user the status of motion blur and depth of field for the active camera"): the camera rendered
     through (a Camera Sequence's for each frame, else the MoonRay camera chosen, else the render camera), whether it
@@ -55,9 +55,10 @@ def camera_status(first, last, step=1):
     try:
         from . import camera_sequence
         frames = list(range(int(first), int(last) + 1, max(1, int(step))))[:5000]
+        chosen = scene.item(camera) if camera else None  # Render Animation's own camera (host.through), every frame
         for frame in frames:
-            keyed = camera_sequence.keyed(scene, frame)
-            item = keyed[0] if keyed is not None else host.rendered_camera(scene)
+            keyed = camera_sequence.keyed(scene, frame) if chosen is None else None
+            item = chosen if chosen is not None else keyed[0] if keyed is not None else host.rendered_camera(scene)
             motion, dof = camera_switches(item)
             if runs and runs[-1][0] == item.name and runs[-1][1:3] == [motion, dof]:
                 runs[-1][4] = frame
@@ -176,8 +177,10 @@ def shutter_moves(snapshot, evaluated=False):
 
 class Sequence(QtCore.QObject):
     def __init__(self, panel, directory, first, last, fps, motion=False, step=1, prefix="frame", missing=False, export_as=None, digits=None, engine=None,
-                 keep_environment=False):
+                 keep_environment=False, through=None):
         super().__init__(panel)
+        # The camera every frame is rendered through (Render Animation's own, host.through); None, the scene's.
+        self.through=through or None
         # Keep the environment background (output_dialog): each frame saved opaque, the sky in it (render.py).
         self.keep_environment=bool(keep_environment)
         # The Render Animation window's engine: 'xpu' (MoonRay, never XPU2), 'xpu2' (XPU2 by name, render.xpu2_output),
@@ -210,7 +213,8 @@ class Sequence(QtCore.QObject):
         self.signature=hashlib.sha256(json.dumps([source,settings,asset_signature(snapshot)],sort_keys=True).encode()).hexdigest()
         # What Render missing frames finds changed since the frames already there were rendered: said, not refused.
         self.notices=[]
-        self.motion_started=scene_motion() if motion is None else bool(motion)
+        with host.through(self.through):  # the camera the frames are rendered through decides, as in capture_frame
+            self.motion_started=scene_motion() if motion is None else bool(motion)
         self.pending_frames,self.completed=plan(self.directory,first,last,step,prefix,fps,self.motion_started,missing,settings.get('denoising',{}).get('final',True) and settings.get('denoising',{}).get('engine','off')!='off',self.signature,self.digits,self.picture,self.notices)
         # Frames of the sequence outside this range stay in its record.
         self.earlier=earlier_frames(self.directory,prefix,first,last,step) if missing else []
@@ -261,7 +265,7 @@ class Sequence(QtCore.QObject):
             self.panel.renderer.resume_denoise(destination,self.panel.runtime_path(),values['denoising'],alpha='alpha' in (values.get('aovs') or []))
             return
         # Read as the engine takes the scene: undisplaced for MoonLightIPR, which displaces the meshes itself.
-        with host.by_engine(self.panel._engine()):
+        with host.by_engine(self.panel._engine()),host.through(self.through):
             snapshot = capture_frame(self.frame/self.fps, self.panel._settings_values()['surface']==2,
                                      self.motion, self.fps)
         snapshot['frame']=self.frame;snapshot['fps']=self.fps

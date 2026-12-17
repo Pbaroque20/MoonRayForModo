@@ -3245,7 +3245,8 @@ extern "C" __global__ void __raygen__moonlightipr() {
     bool viaMirror = false;   // the last bounce was a mirror lobe (offMirror)
     bool roughThrough = false;  // the last refraction was through a rough surface (offThrough)
     // The fog the ray is in, as its entry among the volumes, and how many edges of fog the path has crossed.
-    int medium = -1;
+    // A camera inside a fog's box starts there (params.cameraMedium), as it never crosses that box's edge going in.
+    int medium = params.cameraMedium && params.cameraMedium <= params.volumeCount ? int(params.cameraMedium) - 1 : -1;
     unsigned crossings = 0;
     // Overlapping dielectrics (mediaStep): the priority media the path is inside; and, from the surface last left, the
     // list past it and its face toward where the ray came from, taken up if the ray went on through it.
@@ -3636,6 +3637,14 @@ extern "C" __global__ void __raygen__moonlightipr() {
             }
         }
         if (!hit.valid) break;
+        // Modo's Double Sided off (MATERIAL_SINGLE_SIDED; tools/port_sidedness.py): the camera does not see a face's back.
+        // The ray goes on past it, as past a fog's edge; shadows and every other ray still meet it.
+        if (camera && (hit.flags & MATERIAL_SINGLE_SIDED) && dot(hit.ng, direction) > 0.0f) {
+            if (++crossings > 64) break;
+            origin = offsetOrigin(hit.p, hit.ng, direction);
+            --depth;
+            continue;
+        }
         seedPhase(seed, QMC_LIGHTS, 0, 12);
         if (ML_HAS(FEATURE_FOG) && (hit.flags & MATERIAL_VOLUME) && !emerged) {
             // A surface in the plane of the fog's edge, as the floor under a box of fog standing on it, is met as far

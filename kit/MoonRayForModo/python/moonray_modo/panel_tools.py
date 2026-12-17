@@ -261,8 +261,9 @@ class Tools:
         rounding = QtWidgets.QCheckBox('Include rounded edges')
         if round_edges.on():
             rounding.setChecked(self.settings.value('bake/round_edges', 'true') in (True, 'true', '1', 1))
-            rounding.setToolTip('On: the rounding of the edges (Rounded Edge Width on the materials, or the object\'s MoonRay tab) is baked\n'
-                                'into the picture as the render shows it. Off: the mesh\'s edges are baked as modelled.')
+            rounding.setToolTip('On: the edges are baked rounded as the object\'s MoonRay tab sets them (Rounded Edge Width, Angle,\n'
+                                'Same Surface Only), as the render shows them. Modo\'s material Rounded Edge Width is not used.\n'
+                                'Off: the mesh\'s edges are baked as modelled.')
         else:
             rounding.setChecked(False)
             rounding.setEnabled(False)
@@ -347,7 +348,13 @@ class Tools:
         scene = self._animation_scene()
         stored = self._settings_values().get('animation_output')
         from .animation import camera_status
-        dialog = AnimationDialog(self.settings, self, window_values(stored, scene), camera_status=camera_status)
+        from .camera_choice import preview_choices
+        try:
+            # The render camera (Camera Sequence keys kept), then every camera of the scene.
+            cameras = [('Render camera (Camera Sequence kept)', '')] + preview_choices()[1:]
+        except Exception:
+            cameras = None
+        dialog = AnimationDialog(self.settings, self, window_values(stored, scene), camera_status=camera_status, cameras=cameras)
         if not dialog.exec_():
             return
         directory = dialog.folder.text().strip()
@@ -367,14 +374,15 @@ class Tools:
                                                   step=dialog.step.value(), prefix=dialog.prefix.text(), width=widest,
                                                   samples=moonlightipr_render_samples(), motion=None,
                                                   digits=dialog.digits.value(), export_as=dialog.export_as(), missing=dialog.missing.isChecked(),
-                                                  denoise=denoise, keep_environment=dialog.environment.isChecked())
+                                                  denoise=denoise, keep_environment=dialog.environment.isChecked(),
+                                                  through=dialog.through.currentData() or None)
             else:
                 # MoonRay (XPU) or MoonRay (XPU2), chosen in the window.
                 candidate = Sequence(self, directory, dialog.first.value(), dialog.last.value(),
                                      dialog.fps.value(), None,
                                      step=dialog.step.value(), prefix=dialog.prefix.text(), missing=dialog.missing.isChecked(),
                                      export_as=dialog.export_as(), digits=dialog.digits.value(), engine=dialog.engine.currentData(),
-                                     keep_environment=dialog.environment.isChecked())
+                                     keep_environment=dialog.environment.isChecked(), through=dialog.through.currentData() or None)
             self.settings.setValue('output/animation', directory)
             if self.ipr_mode.isChecked():
                 self.ipr_mode.setChecked(False)

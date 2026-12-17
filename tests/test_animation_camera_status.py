@@ -47,7 +47,7 @@ def world(cameras, render, keys=None, every=False):
     entities.class_of = lambda item: None
     entities.CHANNEL_PREFIX = 'mr_'
     modo = types.ModuleType('modo')
-    modo.Scene = lambda: SimpleNamespace()
+    modo.Scene = lambda: SimpleNamespace(item=lambda identity: cameras[identity])
     return {'moonray_modo.host': host, 'moonray_modo.properties': properties, 'moonray_modo.camera_sequence': sequence,
             'moonray_modo.entities': entities, 'modo': modo}
 
@@ -57,14 +57,14 @@ def cam(name, blur=0, dof=0):
 
 
 class CameraStatus(unittest.TestCase):
-    def run_status(self, stubs, first=1, last=10, step=1):
+    def run_status(self, stubs, first=1, last=10, step=1, camera=None):
         # The package's own attributes too: `from . import properties` takes the attribute where another test has already
         # imported the real module (the full suite).
         package = sys.modules['moonray_modo']
         names = {name.split('.')[1]: module for name, module in stubs.items() if name.startswith('moonray_modo.')}
         with mock.patch.dict(sys.modules, stubs), mock.patch.object(animation, 'host', stubs['moonray_modo.host']), \
                 mock.patch.multiple(package, create=True, **names):
-            return animation.camera_status(first, last, step)
+            return animation.camera_status(first, last, step, camera=camera)
 
     def test_one_camera(self):
         cameras = {'Camera': cam('Camera', blur=1, dof=0)}
@@ -81,12 +81,23 @@ class CameraStatus(unittest.TestCase):
         self.assertEqual(text.splitlines(), ['Wide: motion blur on (camera), depth of field off (frames 1-4)',
                                              'Close: motion blur off, depth of field on (frames 5-10)'])
 
+    def test_a_camera_chosen_for_every_frame(self):
+        # Render Animation's Render through (the user, 2026-12-17): one camera for every frame, past a Camera Sequence.
+        cameras = {'Wide': cam('Wide', blur=1), 'Close': cam('Close', dof=1)}
+        text = self.run_status(world(cameras, 'Wide', keys=lambda f: 'Wide' if f <= 4 else 'Close'), camera='Close')
+        self.assertEqual(text, 'Close: motion blur off, depth of field on')
+
     def test_in_the_window(self):
         dialog = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/output_dialog.py').read_text(encoding='utf-8')
         self.assertIn("form.addRow('Camera',self.camera)", dialog)
-        self.assertIn('self.camera_status(self.first.value(),self.last.value(),self.step.value())', dialog)
+        self.assertIn("form.addRow('Render through',self.through)", dialog)
+        self.assertIn('self.camera_status(self.first.value(),self.last.value(),self.step.value(),camera=self.through.currentData() or None)', dialog)
+        self.assertIn("'camera':self.through.currentData() or ''", dialog)
         tools = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel_tools.py').read_text(encoding='utf-8')
-        self.assertIn('camera_status=camera_status)', tools)
+        self.assertIn('camera_status=camera_status, cameras=cameras)', tools)
+        self.assertEqual(tools.count('through=dialog.through.currentData() or None'), 2)
+        anim = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/animation.py').read_text(encoding='utf-8')
+        self.assertIn('with host.by_engine(self.panel._engine()),host.through(self.through):', anim)
 
 
 if __name__ == '__main__':

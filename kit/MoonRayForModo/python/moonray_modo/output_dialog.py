@@ -11,7 +11,7 @@ ONLY='only:'
 
 
 class AnimationDialog(QtWidgets.QDialog):
-    def __init__(self, settings, parent=None, values=None, camera_status=None):
+    def __init__(self, settings, parent=None, values=None, camera_status=None, cameras=None):
         super().__init__(parent)
         # What it opens with: sequence_plan.window_values, the scene's settings and what it last rendered with.
         values=values or {}
@@ -68,6 +68,15 @@ class AnimationDialog(QtWidgets.QDialog):
         # Render Settings or on the camera rendered through at that frame (animation.scene_motion). What the camera
         # rendered through has on is shown instead, for the frames chosen (camera_status: animation.camera_status).
         self.camera_status=camera_status
+        # The camera the frames are rendered through (the user, 2026-12-17: the preview window has its own camera, so Render
+        # Animation chooses too): the render camera, a Camera Sequence's keys kept, or any camera of the scene for every
+        # frame (host.through), the scene left as it is.
+        self.through=QtWidgets.QComboBox()
+        for label,identity in (cameras or [('Render camera', '')]):self.through.addItem(label,identity)
+        self.through.setCurrentIndex(max(0,self.through.findData(str(values.get('camera','') or ''))))
+        self.through.setToolTip('The camera every frame is rendered through. Render camera: the scene\'s render camera, or a Camera Sequence\'s '
+                                'camera at each frame where the scene has one. Another camera: that one for every frame; the scene is not changed.')
+        form.addRow('Render through',self.through)
         self.camera=QtWidgets.QLabel();self.camera.setWordWrap(True)
         self.camera.setToolTip('The camera the frames are rendered through (a Camera Sequence\'s for each frame) and what it has on. '
                                'Change them on the camera, or Motion Blur in Render Settings for every camera.')
@@ -87,13 +96,14 @@ class AnimationDialog(QtWidgets.QDialog):
         buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);form.addRow(buttons)
         for control in (self.first,self.last,self.step,self.digits):control.valueChanged.connect(self.update_summary)
         for control in (self.first,self.last,self.step):control.valueChanged.connect(self.update_camera)
+        self.through.currentIndexChanged.connect(self.update_camera)
         self.update_camera()
         self.prefix.textChanged.connect(self.update_summary);self.update_summary()
 
     def update_camera(self,*args):
         if self.camera_status is None:
             self.camera.setText('As the scene asks at each frame.');return
-        try:self.camera.setText(self.camera_status(self.first.value(),self.last.value(),self.step.value()))
+        try:self.camera.setText(self.camera_status(self.first.value(),self.last.value(),self.step.value(),camera=self.through.currentData() or None))
         except Exception as exc:self.camera.setText('Could not be read: %s'%exc)
 
     def browse(self):
@@ -115,7 +125,7 @@ class AnimationDialog(QtWidgets.QDialog):
         """What the window has now, as it is kept with the scene for the next time it opens."""
         return {'engine':self.engine.currentData(),'folder':self.folder.text().strip(),'prefix':self.prefix.text(),'digits':self.digits.value(),'first':self.first.value(),
                 'last':self.last.value(),'step':self.step.value(),'fps':self.fps.value(),
-                'environment':self.environment.isChecked()}
+                'environment':self.environment.isChecked(),'camera':self.through.currentData() or ''}
 
     def export_as(self):
         """The other type each frame is saved in, {'type', 'quality', 'only'}, or None for OpenEXR only. only: in that type

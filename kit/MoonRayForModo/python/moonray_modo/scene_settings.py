@@ -249,6 +249,7 @@ GROUPS = [
         render_field('dicing_frame', 'Dicing Frame', "The frame the fixed dicing camera is held at. -1: the scene's first frame"),
         render_field('enable_subsurface_scattering', 'Subsurface Scattering', 'Off renders subsurface materials with plain diffuse light, which is quicker'),
         render_field('enable_shadowing', 'Shadows', 'Off casts no shadows anywhere: lights reach everything they face'),
+        render_field('double_sided_always', 'Double Sided Always', "On: every face is seen from both sides, whatever its material's Double Sided says. Off: as in Modo's own render, a face turned away from the camera is drawn only where its material is Double Sided (its shadow is cast either way)"),
         render_field('overlapping_dielectrics', 'Overlapping Dielectrics', "Glass, water and other see-through materials that overlap, such as a drink in a glass, are rendered by each object's Dielectric Priority, set on the object's MoonRay tab: where two overlap, the higher priority (the lower number, 1 the highest) is what is there, and the other is left out inside it. Off: priorities are ignored, and overlaps render as they are modelled"),
         render_field('lights_visible_in_camera', 'Lights Seen by the Camera', 'On shows lights to the camera as glowing shapes. Each MoonRay light can say otherwise for itself'),
         render_field('enable_max_geometry_resolution', 'Limit Geometry Resolution', 'Caps how finely subdivision surfaces and displacement are tessellated'),

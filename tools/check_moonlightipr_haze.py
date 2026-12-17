@@ -4,8 +4,7 @@
 150 m deep and 16 km long, starting 500 m ahead, a low sun (3 degrees) beyond it, seen from 30 m up, for fine smoke
 (0.1 micrometres), dust (0.6) and water (10). Fine smoke reddens the light that crosses the most of it: the haze's band
 at the horizon is orange (its rows' red over blue half as much again as water's). Through the kit's own fog
-(entities.fog_as_rain) and packer. (The camera stands outside the slab: MoonLightIPR draws no fog around a camera inside
-its box.)
+(entities.fog_as_rain) and packer. And inside: the camera within the slab, which MoonLightIPR once drew none of (Renderer's updateCameraMedium).
 Writes test-results/moonlightipr-haze/<case>.pfm/.ppm and report.json."""
 import json
 import math
@@ -23,19 +22,19 @@ folder.mkdir(parents=True, exist_ok=True)
 SUN = 3.0
 
 
-def haze(particles, radius_um):
+def haze(particles, radius_um, z=-8500.0):
     made = {'class': 'FogVolume', 'identity': 'haze', 'name': 'Haze',
-            'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 75, -8500, 1], 'attributes': {},
+            'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 75, z, 1], 'attributes': {},
             'parameters': {'particles': particles, 'droplet_radius': radius_um, 'droplet_spread': 0.2, 'visibility': 4875.0,
                            'modo_size': [16000.0, 150.0, 16000.0], 'modo_sun': 'Sun'}}
     return entities.fog_as_rain(made)
 
 
-def scene(particles, radius_um):
+def scene(particles, radius_um, z=-8500.0):
     sun_dir = [0.0, math.sin(math.radians(SUN)), -math.cos(math.radians(SUN))]
     return {
         'camera': {'matrix': fixture.look_at([0, 30, 0], [0, 30 + 1000 * math.tan(math.radians(3)), -1000]), 'focal_mm': 20.0, 'film_mm': 36.0},
-        'materials': {}, 'meshes': [], 'entities': [haze(particles, radius_um)],
+        'materials': {}, 'meshes': [], 'entities': [haze(particles, radius_um, z)],
         'lights': [{'kind': 'DistantLight', 'identity': 'sun', 'name': 'Sun', 'color': [1, 1, 1], 'intensity': 1.5, 'angle': 2.5,
                     'matrix': fixture.look_at([0, 0, 0], [-v for v in sun_dir])}],
         'environments': [{'kind': 'constant', 'name': 'Sky', 'intensity': 0.25, 'zenith': [.12, .25, .6], 'nadir': [.12, .25, .6]}]}
@@ -60,8 +59,11 @@ def main():
     session = fixture.Session(folder)
     report = {}
     try:
-        for name, particles, radius in (('smoke01', 2, 0.1), ('dust06', 1, 0.6), ('water10', 0, 10.0)):
-            result = session.submit(scene(particles, radius))
+        # inside: the camera within the slab (the user, 2026-12-16: a fog or ice cloud around the camera showed nothing in
+        # MoonLightIPR; Renderer's updateCameraMedium starts camera paths in it).
+        for name, particles, radius, z in (('smoke01', 2, 0.1, -8500.0), ('dust06', 1, 0.6, -8500.0), ('water10', 0, 10.0, -8500.0),
+                                           ('inside', 2, 0.1, 0.0)):
+            result = session.submit(scene(particles, radius, z))
             fixture.write_images(folder / name, result['pixels'])
             report[name] = dict(measure(result['pixels']), seconds=round(result['done_ms'] / 1000, 2))
             print('%-8s %s' % (name, report[name]))
@@ -70,6 +72,8 @@ def main():
     (folder / 'report.json').write_text(json.dumps(report, indent=1))
     if not report['smoke01']['reddest_row_red_over_blue'] > 1.5 * report['water10']['reddest_row_red_over_blue']:
         raise SystemExit('fine smoke did not redden the light through it more than water')
+    if not report['inside']['reddest_row_red_over_blue'] > 1.5 * report['water10']['reddest_row_red_over_blue']:
+        raise SystemExit('the camera inside the haze saw none of it')
 
 
 if __name__ == '__main__':

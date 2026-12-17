@@ -171,6 +171,8 @@ struct Material {
     bool worldNormal = false;
     // The clear coat reflects about its own normal map (form 'i'; MoonRay's independent_clearcoat_normal).
     bool coatNormal = false;
+    // Modo's Double Sided off (MATERIAL_SINGLE_SIDED): a face's back is not seen by the camera, its shadow cast as before.
+    bool singleSided = false;
     // MoonRay's glitter (DwaBaseMaterial's show_glitter, its metallic flakes), with MoonRay's attributes: the amount
     // (glitter), the space (4 object, 5 reference: the mesh's own points as its rest), the seed, the flakes' orientation
     // randomness, density, jitter and level-of-detail quality, whether a reference space's stretch is compensated, whether

@@ -331,6 +331,36 @@ def mesh_array(values,counts=False):
 _APART = {}
 
 
+def double_sided(material):
+    """Whether a material is Modo's Double Sided (host: dblSided; the topmost of a stack decides). A material that does not
+    say (a scene not read from Modo's materials) is: it renders from both sides, as everything did before."""
+    if not isinstance(material, dict):
+        return True
+    stack = material.get('material_stack')
+    if stack:
+        material = stack[-1]
+    return bool(material.get('double_sided', True))
+
+
+def sidedness_followed(scene):
+    """Whether materials' Double Sided decides how faces are seen (Render Settings, Double Sided Always off); on, the
+    default, every face is seen from both sides as before."""
+    try:
+        return not int((scene.get('render_settings') or {}).get('double_sided_always', 1))
+    except (TypeError, ValueError):
+        return False
+
+
+def single_sided(mesh, materials):
+    """Whether a mesh renders single-sided (MoonRay's side_type 1, tools/port_sidedness.py: its back faces unseen by the
+    camera, their shadows cast): none of the materials it wears is Double Sided. A fog's mesh never is."""
+    tags = set(mesh.get('face_materials') or [mesh.get('material', '')])
+    found = [materials.get(tag) for tag in tags]
+    if any(isinstance(m, dict) and (m.get('volume_only') or m.get('moonray_volume')) for m in found):
+        return False
+    return bool(found) and not any(double_sided(m) for m in found)
+
+
 def apart(meshes, filled):
     """Give every part of a mesh that holds a volume a mesh of its own.
 
@@ -774,6 +804,16 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
               '  table.insert(assignments, a)', 'end']
     from . import geometry
     render_meshes = apart(render_meshes, {tag for tag, medium in media.items() if medium is not None})
+    # Modo's Double Sided, per material (single_sided): a mesh wearing both kinds is written as pieces, the Double Sided
+    # materials' faces each a piece of their own, the rest single-sided.
+    followed = sidedness_followed(scene)
+    doubles = {tag for tag, material in (scene.get('materials') or {}).items() if double_sided(material)}
+    def mixed(mesh):
+        if not followed:
+            return False
+        tags = set(mesh.get('face_materials') or [])
+        return bool(tags & doubles) and bool(tags - doubles)
+    render_meshes = [piece for mesh in render_meshes for piece in (apart([mesh], doubles) if mixed(mesh) else [mesh])]
     from . import reference_points
     if reference_points.wanted(scene.get('materials')):
         render_meshes = [reference_points.with_rest(mesh) for mesh in render_meshes]
@@ -1035,7 +1075,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                   '    ["is_subd"] = %s,' % ('true' if subdivision else 'false'),
                   *(['    ["mesh_resolution"] = %d,' % min(mesh.get('mesh_resolution',2 ** level), resolution_cap or 2 ** 31)] if subdivision or displaced else []),
                   *(['    ["adaptive_error"] = %s,' % number(mesh['adaptive_error'])] if (subdivision or displaced) and 'adaptive_error' in mesh else []),
-                  '    ["smooth_normal"] = %s,' % ('true' if mesh.get('smooth', True) else 'false')]
+                  '    ["smooth_normal"] = %s,' % ('true' if mesh.get('smooth', True) else 'false'),
+                  # Modo's Double Sided off (single_sided): its back faces unseen by the camera (tools/port_sidedness.py).
+                  *(['    ["side_type"] = 1,'] if followed and single_sided(mesh, scene.get('materials') or {}) else [])]
         if 'vertices_close' in mesh:
             if len(mesh['vertices_close']) != len(vertices):
                 raise ValueError('Motion samples must have equal vertex counts')

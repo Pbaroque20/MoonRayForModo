@@ -10,6 +10,8 @@ from PySide2 import QtCore
 from . import terminal
 from . import native
 from .scene_delta import difference, live
+from .session_files import swap_in
+
 
 
 def write_outlines(root):
@@ -20,7 +22,7 @@ def write_outlines(root):
         return
     try:
         staged=Path(root)/'draft.tmp';staged.write_text(('on' if native.xpu2_rhea_outlines() else 'off')+' '+native.xpu2_rhea_style(),encoding='ascii')
-        staged.replace(Path(root)/'draft.txt')
+        swap_in(staged,Path(root)/'draft.txt')
     except (OSError,AttributeError,TypeError):pass
 
 
@@ -175,18 +177,22 @@ class Session(QtCore.QObject):
         self.view=key
         # XPU2's realtime denoises its pictures where Denoised Beauty is chosen; MoonRay kept loaded hands over its beauty.
         if key=='denoised_beauty' and not getattr(self,'xpu2_active',False):key='beauty'
-        staged=self.root/'view.tmp';staged.write_text(key,encoding='ascii');staged.replace(self.root/'view.txt')
+        # Written only when it changes: it was written again at every picture of a drag, each time a chance to meet the
+        # session reading it (swap_in).
+        if getattr(self,'_view_written',None)==key and (self.root/'view.txt').exists():return
+        staged=self.root/'view.tmp';staged.write_text(key,encoding='ascii');swap_in(staged,self.root/'view.txt')
+        self._view_written=key
 
     def drain(self):
         """Have the render now going finish with what it has in hand and end as a finished one."""
         if not self.latest or not self.running():return False
-        staged=self.root/'drain.tmp';staged.write_text(str(self.latest['id']),encoding='ascii');staged.replace(self.root/'drain.txt')
+        staged=self.root/'drain.tmp';staged.write_text(str(self.latest['id']),encoding='ascii');swap_in(staged,self.root/'drain.txt')
         return True
 
     def hold(self,keys):
         """Have these views of the render now going handed over, one after another, in the order given."""
         if not self.latest:return False
-        staged=self.root/'hold.tmp';staged.write_text('%d %s'%(self.latest['id'],' '.join(keys)),encoding='ascii');staged.replace(self.root/'hold.txt')
+        staged=self.root/'hold.tmp';staged.write_text('%d %s'%(self.latest['id'],' '.join(keys)),encoding='ascii');swap_in(staged,self.root/'hold.txt')
         return True
 
     def running(self):return self.process.state()!=QtCore.QProcess.NotRunning
@@ -208,7 +214,7 @@ class Session(QtCore.QObject):
         self.idle.cancel()
         # Whether the render takes the tiles with the most in them first: read by MoonRay as each render begins.
         try:
-            staged=self.root/'important.tmp';staged.write_text('1' if important else '0',encoding='ascii');staged.replace(self.root/'important.txt')
+            staged=self.root/'important.tmp';staged.write_text('1' if important else '0',encoding='ascii');swap_in(staged,self.root/'important.txt')
         except (OSError,AttributeError):pass
         write_outlines(getattr(self,'root',None))
         request=dict(text=text,runtime=Path(runtime),threads=threads,mode=mode,id=generation,bucket_size=bucket_size,prepared=prepared,
@@ -402,7 +408,7 @@ class Session(QtCore.QObject):
         if request.get('drag') and getattr(self,'xpu2_active',False) and mode=='delta':command+='drag\n'
         if self.command_channel:self.command_channel.send(command)
         else:
-            staged.write_text(command,encoding='utf-8');staged.replace(self.root/'command.txt')
+            staged.write_text(command,encoding='utf-8');swap_in(staged,self.root/'command.txt')
         self.sent=request
         # Nothing is said of it: "Reloading scene structure" told nothing the picture does not, and took the place of what
         # the status says of the engine rendering (a tester's report).
@@ -522,7 +528,7 @@ class Session(QtCore.QObject):
         if self.idle.since is not None:return True   # its last frame ended: idle already
         if not drains(frame['runtime']):return False
         try:
-            staged=self.root/'drain.tmp';staged.write_text(str(frame['id']),encoding='ascii');staged.replace(self.root/'drain.txt')
+            staged=self.root/'drain.tmp';staged.write_text(str(frame['id']),encoding='ascii');swap_in(staged,self.root/'drain.txt')
         except OSError:return False
         return True
 
@@ -539,7 +545,7 @@ class Session(QtCore.QObject):
         try:
             if self.command_channel:self.command_channel.send(command)
             else:
-                staged=self.root/'command.tmp';staged.write_text(command,encoding='utf-8');staged.replace(self.root/'command.txt')
+                staged=self.root/'command.tmp';staged.write_text(command,encoding='utf-8');swap_in(staged,self.root/'command.txt')
         except (OSError,ValueError,AttributeError):
             self.process.kill();return
         # Ended outright only if it is still the run told to quit (as moonlightipr_session.overdue): the process object

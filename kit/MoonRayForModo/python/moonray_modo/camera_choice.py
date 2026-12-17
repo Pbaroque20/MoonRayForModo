@@ -41,6 +41,19 @@ def choices(scene=None):
     return [('Modo camera: ' + name, '')] + moonray
 
 
+def preview_choices(scene=None):
+    """(label, item id) for the preview window's own camera (host.through): the render camera (''), then each Modo camera
+    and each MoonRay camera item. The preview renders through the one chosen; the scene's render camera is not changed."""
+    scene = scene or modo.Scene()
+    try:
+        name = scene.renderCamera.name
+    except Exception:
+        name = 'none'
+    modo_cameras = sorted(entities.modo_cameras(scene), key=lambda item: item.name.casefold())
+    return ([('Render camera: ' + name, '')] + [('Modo camera: ' + item.name, item.id) for item in modo_cameras]
+            + [(label(item), item.id) for item in cameras(scene)])
+
+
 def dicing_choices(scene=None):
     """(label, item id) for every camera adaptive tessellation can be worked out for: the render camera (''), then each
     Modo camera and each MoonRay camera item."""

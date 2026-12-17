@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""Navigating the render camera from the preview window with RT on (the user, 2026-12-17: camera navigation in the
+preview), as Modo's viewports navigate: Alt and the left button tumbles about a point ahead of the camera, with Shift it
+pans, with Ctrl it dollies; the wheel dollies. Each step places the camera (place) as a viewport's navigation through it
+would, and RT follows it as it follows a viewport's drag.
+
+Matrices are the kit's: 16 numbers, row by row, a point times the matrix (the rows are the camera's X, Y and Z axes and
+its position; it looks down -Z), as host.world_matrix reads them."""
+import math
+
+UP = (0.0, 1.0, 0.0)
+# Degrees of tumble for each pixel the mouse moves; of the view's height, the share a pan or dolly moves.
+TUMBLE_DEGREES = 0.3
+PAN_SHARE = 1.0
+DOLLY_SHARE = 2.0
+# The nearest the point tumbled about comes, in scene units, where the camera says nothing nearer.
+NEAREST_PIVOT = 0.01
+
+
+def _rows(m):
+    return [list(m[0:3]), list(m[4:7]), list(m[8:11]), list(m[12:15])]
+
+
+def _matrix(x, y, z, p):
+    return [x[0], x[1], x[2], 0.0, y[0], y[1], y[2], 0.0, z[0], z[1], z[2], 0.0, p[0], p[1], p[2], 1.0]
+
+
+def _turn(v, axis, degrees):
+    """v turned about a unit axis through the origin (Rodrigues)."""
+    a = math.radians(degrees)
+    c, s = math.cos(a), math.sin(a)
+    k = axis
+    d = k[0] * v[0] + k[1] * v[1] + k[2] * v[2]
+    cross = (k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0])
+    return [v[i] * c + cross[i] * s + k[i] * d * (1.0 - c) for i in range(3)]
+
+
+def _unit(v):
+    n = math.sqrt(sum(c * c for c in v))
+    return [c / n for c in v] if n > 0 else list(v)
+
+
+def tumbled(m, yaw, pitch, distance):
+    """The camera turned yaw degrees about the world's up and pitch degrees about its own X, both through the point
+    distance ahead of it (down its -Z), as Modo's viewport tumbles."""
+    _, _, z, p = _rows(m)
+    distance = max(NEAREST_PIVOT, float(distance))
+    forward = _unit([-c for c in z])
+    return tumbled_about(m, yaw, pitch, [p[i] + forward[i] * distance for i in range(3)])
+
+
+def tumbled_about(m, yaw, pitch, pivot):
+    """The camera turned yaw degrees about the world's up and pitch degrees about its own X, both through pivot (a point
+    in the world: the selection's centre, wherever it now is in the view, as Modo's viewport orbits the selection)."""
+    x, y, z, p = _rows(m)
+    sx, sy, sz = (math.sqrt(sum(c * c for c in r)) for r in (x, y, z))
+    pivot = [float(v) for v in pivot]
+    offset = [p[i] - pivot[i] for i in range(3)]
+    # About the world's up.
+    x, y, z, offset = (_turn(v, UP, yaw) for v in (x, y, z, offset))
+    # About the camera's own X as it now stands.
+    axis = _unit(x)
+    y, z, offset = (_turn(v, axis, pitch) for v in (y, z, offset))
+    x, y, z = ([c * s / (math.sqrt(sum(c * c for c in v)) or 1.0) for c in v] for v, s in ((x, sx), (y, sy), (z, sz)))
+    return _matrix(x, y, z, [pivot[i] + offset[i] for i in range(3)])
+
+
+def panned(m, right, up):
+    """The camera moved along its own X by right and its Y by up (scene units)."""
+    x, y, z, p = _rows(m)
+    ux, uy = _unit(x), _unit(y)
+    return _matrix(x, y, z, [p[i] + ux[i] * right + uy[i] * up for i in range(3)])
+
+
+def dollied(m, forward):
+    """The camera moved forward (down its -Z) by forward scene units; back where it is negative."""
+    x, y, z, p = _rows(m)
+    uz = _unit(z)
+    return _matrix(x, y, z, [p[i] - uz[i] * forward for i in range(3)])
+
+
+def distance_to(m, point):
+    """How far a point is from the camera's position."""
+    p = _rows(m)[3]
+    return math.sqrt(sum((float(point[i]) - p[i]) ** 2 for i in range(3)))
+
+
+def step(m, kind, dx, dy, height, distance, fov, pivot=None):
+    """The camera after a mouse move of dx, dy pixels (y down the window) in a preview height pixels tall: kind 'tumble',
+    'pan' or 'dolly'. distance is how far ahead the camera's point of interest is; fov its vertical angle (radians). pivot:
+    a point the tumble turns about (the selection's centre), and the pan and dolly go by its distance; None, the point
+    distance ahead."""
+    if pivot is not None:
+        distance = max(NEAREST_PIVOT, distance_to(m, pivot))
+    if kind == 'tumble':
+        if pivot is not None:
+            return tumbled_about(m, -dx * TUMBLE_DEGREES, -dy * TUMBLE_DEGREES, pivot)
+        return tumbled(m, -dx * TUMBLE_DEGREES, -dy * TUMBLE_DEGREES, distance)
+    across = 2.0 * max(NEAREST_PIVOT, distance) * math.tan(max(1e-3, fov) / 2.0)  # the view's height at that distance
+    per = across / max(1.0, float(height))
+    if kind == 'pan':
+        return panned(m, -dx * per * PAN_SHARE, dy * per * PAN_SHARE)
+    if kind == 'dolly':
+        return dollied(m, (dx - dy) * per * DOLLY_SHARE)
+    return list(m)
+
+
+def selection_centre(scene):
+    """The middle of the selected items in the world (each mesh by its bounding box, any other item by its place), or
+    None where nothing is selected but cameras and lights. In Modo."""
+    from .host import world_matrix
+    points = []
+    for item in scene.selected:
+        try:
+            if item.type in ('camera',) or 'light' in item.type.lower():
+                continue
+            world = world_matrix(item)
+            centre = [0.0, 0.0, 0.0]
+            if item.type == 'mesh':
+                try:
+                    low, high = item.geometry.boundingBox
+                    centre = [(float(low[i]) + float(high[i])) / 2.0 for i in range(3)]
+                except Exception:
+                    pass
+            points.append([sum(centre[k] * world[4 * k + j] for k in range(3)) + world[12 + j] for j in range(3)])
+        except Exception:
+            continue
+    if not points:
+        return None
+    return [sum(p[i] for p in points) / len(points) for i in range(3)]
+
+
+def _inverse(m):
+    from .render_booleans import inverse
+    return inverse([float(v) for v in m])
+
+
+def _times(a, b):
+    return [sum(a[4 * i + k] * b[4 * k + j] for k in range(4)) for i in range(4) for j in range(4)]
+
+
+def local_of(world, parent_world):
+    """The matrix that, under a parent at parent_world, stands at world (a point times local times parent)."""
+    return list(world) if parent_world is None else _times(world, _inverse(parent_world))
+
+
+def place(item, world):
+    """The item put at a world matrix through its parent, in its own rotation order, its scale kept. In Modo (a command's
+    body: the channels are written as the command's edits)."""
+    import modo
+    from .host import world_matrix
+    parent = item.parent
+    local = local_of(world, world_matrix(parent) if parent is not None else None)
+    x, y, z, p = _rows(local)
+    rows = [_unit(x), _unit(y), _unit(z)]
+    try:
+        order = str(item.rotation.channel('order').get()) if item.rotation is not None else 'xyz'
+    except Exception:
+        order = 'xyz'
+    order = order.lower() if len(order) == 3 and set(order.lower()) == set('xyz') else 'xyz'
+    turned = modo.Matrix4([row + [0.0] for row in rows] + [[0.0, 0.0, 0.0, 1.0]])
+    item.position.set(p)
+    item.rotation.set(list(turned.asEuler(order=order)))

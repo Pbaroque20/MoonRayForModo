@@ -1798,6 +1798,9 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     from .moonlightipr_textures import chooser
     realtime_side = 0 if scene.get('_full_textures') else MAX_TEXTURE_SIDE
     compiler = Compiler(runtime, realtime_side, chooser(scene.get('_moonlightipr_textures'), width, realtime_side))
+    # Materials' Double Sided decides only with Double Sided Always off (rdla.sidedness_followed).
+    from .rdla import sidedness_followed
+    compiler.sidedness = sidedness_followed(scene)
     # Overlapping dielectrics (dielectrics.py): the priorities while Render Settings has them on, none otherwise.
     from . import dielectrics
     from .native import dielectrics as dielectrics_override

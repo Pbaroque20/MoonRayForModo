@@ -123,7 +123,12 @@ struct Mesh {
     std::array<int32_t, UV_SLOTS> uvSlots = noUvSlots();
     bool ownsMaterials = false;
     uint32_t maxMaterial = 0;
+    // A small mesh's points and triangles kept on the host too (up to HOST_MESH_TRIANGLES): a fog's box, for finding the
+    // fog the camera stands in (Impl::updateCameraMedium).
+    std::vector<float> hostPositions;
+    std::vector<uint32_t> hostIndices;
 };
+const size_t HOST_MESH_TRIANGLES = 100000;
 
 // OptiX's test of a ray against a curve is made for one set of build flags, so every set of curves is built with
 // these, whether or not it changes shape during the shutter.
@@ -282,6 +287,7 @@ DeviceMaterial toDevice(const Material& m) {
     d.priority = m.priority;
     if (m.worldNormal && !m.volume && !m.hair) d.flags |= MATERIAL_WORLD_NORMAL;
     if (m.coatNormal && !m.volume && !m.hair) d.flags |= MATERIAL_COAT_NORMAL;
+    if (m.singleSided && !m.volume && !m.hair) d.flags |= MATERIAL_SINGLE_SIDED;
     d.layerStart = m.layerStart;
     d.layerCount = m.layerCount;
     return d;
@@ -342,6 +348,44 @@ struct Renderer::Impl {
     std::vector<int32_t> lightTextures;     // and those the lights and their filters use
     std::vector<int32_t> distantTextures;
     std::vector<Instance> instances;
+    // Each material's fog among the volumes (its DeviceMaterial's hair where MATERIAL_VOLUME), -1 for none.
+    std::vector<int32_t> materialVolume;
+
+    // The fog the camera stands in (the user, 2026-12-16: an ice cloud or fog around the camera showed nothing): a path
+    // goes into a fog only by crossing its edge, and a camera inside one never does. Of the fogs' instances whose mesh
+    // is kept on the host, the one around the camera by the parity of a ray's crossings; 1 + its volume, 0 for none.
+    void updateCameraMedium() {
+        params.cameraMedium = 0;
+        const float* eye = camera.eye;
+        const double d[3] = {0.5773502691896258, 0.5773502691896258 + 1.3e-4, 0.5773502691896258 - 2.1e-4};
+        for (const Instance& in : instances) {
+            if (in.material >= materialVolume.size() || materialVolume[in.material] < 0 || in.mesh >= meshes.size() || !meshes[in.mesh]) continue;
+            const Mesh& m = *meshes[in.mesh];
+            if (m.hostIndices.empty() || m.ownsMaterials) continue;
+            const float* x = in.transform;
+            auto world = [&](uint32_t v, double out[3]) {
+                const float* p = &m.hostPositions[size_t(v) * 3];
+                for (int r = 0; r < 3; ++r) out[r] = double(x[4 * r]) * p[0] + double(x[4 * r + 1]) * p[1] + double(x[4 * r + 2]) * p[2] + x[4 * r + 3];
+            };
+            unsigned crossings = 0;
+            for (size_t t = 0; t + 2 < m.hostIndices.size(); t += 3) {
+                double a[3], b[3], c[3];
+                world(m.hostIndices[t], a), world(m.hostIndices[t + 1], b), world(m.hostIndices[t + 2], c);
+                const double e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+                const double p[3] = {d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
+                const double det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
+                if (std::fabs(det) < 1e-18) continue;
+                const double s[3] = {eye[0] - a[0], eye[1] - a[1], eye[2] - a[2]};
+                const double u = (s[0] * p[0] + s[1] * p[1] + s[2] * p[2]) / det;
+                if (u < 0.0 || u > 1.0) continue;
+                const double q[3] = {s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]};
+                const double v = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det;
+                if (v < 0.0 || u + v > 1.0) continue;
+                if ((e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det > 0.0) ++crossings;
+            }
+            if (crossings & 1u) params.cameraMedium = unsigned(materialVolume[in.material]) + 1u;
+        }
+    }
     size_t materialCount = 0, layerCount = 0, lightCount = 0;
     // What the camera reads each image at (LaunchParams::textureDemand), a slot an image then one a UDIM set.
     Buffer textureDemand;
@@ -907,6 +951,7 @@ struct Renderer::Impl {
     // ends: the camera at the shutter's two ends as well, for the motion vectors (not while setTime places it between).
     void updateCamera(bool ends = true) {
         if (!params.width || !params.height) return;
+        updateCameraMedium();
         float frame[12];
         cameraFrame(camera, frame);
         std::copy(frame, frame + 3, params.cameraOrigin);
@@ -1418,6 +1463,10 @@ uint32_t Renderer::addMesh(const MeshDesc& desc) {
     }
     mesh->triangleCount = uint32_t(desc.triangleCount);
     mesh->vertexCount = desc.vertexCount;
+    if (desc.triangleCount <= HOST_MESH_TRIANGLES) {
+        mesh->hostPositions.assign(desc.positions, desc.positions + desc.vertexCount * 3);
+        mesh->hostIndices.assign(desc.indices, desc.indices + desc.triangleCount * 3);
+    }
     if (desc.closePositions) {
         mesh->open.assign(desc.positions, desc.positions + desc.vertexCount * 3);
         mesh->close.assign(desc.closePositions, desc.closePositions + desc.vertexCount * 3);
@@ -1497,6 +1546,7 @@ void Renderer::setInstances(const Instance* instances, size_t count) {
         impl->meshesMove = impl->meshesMove || !impl->meshes[instance.mesh]->close.empty();
     }
     impl->buildInstances();
+    impl->updateCameraMedium();  // the fogs' boxes may have moved
     impl->restart();
 }
 
@@ -1788,6 +1838,7 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
     }
     impl->specialize(features);
     std::vector<DeviceMaterial> table(count);
+    impl->materialVolume.assign(count, -1);
     std::transform(materials, materials + count, table.begin(), toDevice);
     std::vector<DeviceHair> hairs;
     for (size_t i = 0; i < count; ++i) {
@@ -2040,6 +2091,7 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
         }
         table[i].flags = (table[i].flags & ~MATERIAL_HAIR) | MATERIAL_VOLUME;
         table[i].hair = unsigned(volumes.size());
+        impl->materialVolume[i] = int32_t(volumes.size());
         volumes.push_back(fog);
     }
     // The rain tables on the card: each one's arrays, then the views pointing at them.
@@ -2067,6 +2119,7 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
     impl->volumeGrids = std::move(usedGrids);
     impl->params.volumes = impl->volumeTable.ptr;
     impl->params.volumeCount = unsigned(volumes.size());
+    impl->updateCameraMedium();  // the fogs may be others now
     // Layers and textures are followed on the GPU without checks, so settle them here.
     for (const DeviceMaterial& material : table)
         if (size_t(material.layerStart) + material.layerCount > layerCount) throw std::runtime_error("MoonLightIPR material refers to missing layers");
@@ -2907,6 +2960,7 @@ void Renderer::reshapeMesh(uint32_t index, const float* positions, const float* 
     Mesh& mesh = *impl->meshes[index];
     ML_CHECK(cudaDeviceSynchronize());  // a queued launch may still read the mesh
     mesh.positions.upload(positions, mesh.vertexCount * 3 * sizeof(float));
+    if (!mesh.hostIndices.empty()) mesh.hostPositions.assign(positions, positions + mesh.vertexCount * 3);
     // A mesh that changes shape is blended between these for each moment of the shutter.
     if (closePositions) {
         mesh.open.assign(positions, positions + mesh.vertexCount * 3);

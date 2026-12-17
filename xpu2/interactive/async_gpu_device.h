@@ -350,8 +350,11 @@ struct GpuBackend {
     __device__ resume::Hit traceSurfaces(const surface::Ray& ray) { return traceSurfacesOnce(ray); }
     __device__ __noinline__ resume::Hit traceSurfacesOnce(const surface::Ray& ray) {
         unsigned instance = ~0u, primitive = 0;
+        // Modo's Double Sided off (tools/port_sidedness.py): a single-sided instance's back faces (it alone lets the
+        // card cull, buildTops) are culled for camera rays alone (mask CAMERA, 1).
         optixTrace(params.traversable, f3(ray.origin), f3(ray.direction), ray.nearT, ray.farT, time, ray.mask & 0xffu,
-                   anyHitFlag() | OPTIX_RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0, 1, 0, instance, primitive);
+                   anyHitFlag() | ((ray.mask & 0xffu) == 1u ? OPTIX_RAY_FLAG_CULL_BACK_FACING_TRIANGLES : OPTIX_RAY_FLAG_NONE), 0, 1, 0,
+                   instance, primitive);
         resume::Hit h;
         if (instance == ~0u || instance >= params.config->meshes) return h;
         h.geom = instance;
@@ -561,7 +564,7 @@ struct GpuBackend {
         unsigned occluded = 1, unused = 0;
         optixTrace(params.traversable, f3(o), f3(d), near, distance, time, 2u,  // SHADOW
                    anyHitFlag() | OPTIX_RAY_FLAG_DISABLE_CLOSESTHIT |
-                       OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT | OPTIX_RAY_FLAG_CULL_BACK_FACING_TRIANGLES,
+                       OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT,  // single-sided faces cast their shadows (Modo)
                    0, 1, 1, occluded, unused);
         // Unoccluded by what the GPU renders: a stand-in on the way could occlude it, so the CPU decides.
         if (occluded == 0 && params.standInTraversable && standInBetween(o, d, near, distance)) deferFlag = true;
