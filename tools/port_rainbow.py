@@ -394,6 +394,19 @@ elif 'modo_rainbow::at(' not in cloud_text:
 ''' + CLOUD_NEW, what='cloud')
     write(VOLUME, cloud_text)
 
+# ---- VolumePhase again: oriented ice crystals ------------------------------------------------------------------
+# dwIceCloud's Crystal Orientation (the user, 2026-12-16: sundogs, the circumzenithal arc, tangent arcs): settled
+# crystals scatter the sun's light by direction, not by the scattering angle alone (rainbow::View::evalDirections, its
+# light travelling along -wi and leaving along wo). The table's own phase where there are none, as before.
+PHASE_OLD = '''        mRainbow->eval(-scene_rdl2::math::dot(wo, wi), rgb);'''
+PHASE_NEW = '''        const float travel[3] = {-wi.x, -wi.y, -wi.z}, leave[3] = {wo.x, wo.y, wo.z};
+        mRainbow->evalDirections(travel, leave, rgb);'''
+oriented_text = PHASE.read_text(encoding='utf-8')
+if PHASE_OLD in oriented_text:
+    write(PHASE, oriented_text.replace(PHASE_OLD, PHASE_NEW))
+elif 'evalDirections' not in oriented_text:
+    raise SystemExit('VolumePhase.h: the rainbow phase evaluation was not found')
+
 for path in CHANGED:
     print('changed', path.relative_to(ROOT))
 if not CHANGED:

@@ -40,6 +40,21 @@ std::shared_ptr<const rainbow::Table> tableAt(const std::string& path)
     tables[path] = held;
     return held;
 }
+
+// Oriented crystals' maps by path, their headers read once a process (the maps themselves as a sun needs them).
+std::shared_ptr<const rainbow::HaloMaps> haloMapsAt(const std::string& path)
+{
+    static std::mutex lock;
+    static std::map<std::string, std::shared_ptr<const rainbow::HaloMaps>> found;
+    std::lock_guard<std::mutex> guard(lock);
+    auto at = found.find(path);
+    if (at != found.end()) return at->second;
+    auto maps = std::make_shared<rainbow::HaloMaps>();
+    std::shared_ptr<const rainbow::HaloMaps> held;
+    if (maps->load(path)) held = maps;
+    found[path] = held;
+    return held;
+}
 }  // namespace
 
 RDL2_DSO_CLASS_BEGIN(RainVolume, VolumeShader)
@@ -121,6 +136,7 @@ protected:
         moonray::shading::modo_rainbow::setOverlay(this, nullptr, nullptr);
         moonray::shading::modo_rainbow::setSizes(this, nullptr, 0, rainbow::CloudDepth{});
         mOverlay = false;
+        mUp[0] = 0.0f, mUp[1] = 1.0f, mUp[2] = 0.0f;
         mCloud = rate <= 0.0f && get(attrEdgeDropRadius) > 0.0f;
         mDepth.clear();
         // The curtain (set by the plugin): its frame, size and fade, and the sun for an overlay.
@@ -158,6 +174,12 @@ protected:
         const bool made = rate > 0.0f ? mixer->makeRain(*table, rate)
                                       : mixer->make(*table, get(attrDropRadius), max(0.0f, get(attrDropSpread)));
         if (!made) return;
+        // Oriented ice crystals: their phase for the sun's light, the sun and the world's up in render space.
+        const float plates = max(0.0f, get(attrHaloPlates)), columns = max(0.0f, get(attrHaloColumns));
+        if (!overlay && plates + columns > 0.0f && sunLength > 0.0f) {
+            if (std::shared_ptr<const rainbow::HaloMaps> maps = haloMapsAt(get(attrHaloMaps)))
+                mixer->orient(*maps, plates, columns, get(attrHaloWobble), mCurtain.sunDirection, mUp);
+        }
         mMixer = std::move(mixer);
         mView = mMixer->view();
         if (overlay) {
@@ -242,6 +264,12 @@ private:
             for (int k = 0; k < 12; ++k) mCurtain.toLocal[k] = out[k];
         }
         const scene_rdl2::math::Mat4d w2r = r2w.inverse();
+        // The world's up (Modo's y) in render space, for oriented crystals.
+        float u[3];
+        for (int j = 0; j < 3; ++j) u[j] = float(w2r[1][j]);
+        const float ul = sqrtf(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+        if (ul > 0.0f)
+            for (int j = 0; j < 3; ++j) mUp[j] = u[j] / ul;
         const float* s = mCurtain.sunDirection;
         float d[3];
         for (int j = 0; j < 3; ++j) d[j] = float(s[0] * w2r[0][j] + s[1] * w2r[1][j] + s[2] * w2r[2][j]);
@@ -251,6 +279,7 @@ private:
     }
 
     rainbow::Curtain mCurtain;
+    float mUp[3] = {0.0f, 1.0f, 0.0f};
     bool mOverlay = false;
     bool mFeathered = false;
     bool mCloud = false;

@@ -60,7 +60,9 @@ https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 - **XPU2 renders scenes with more than 256 textures**, where it left them to MoonRay XPU
 - **Texture-driven replicators** stay in XPU2 when a copy's placement comes out undefined: that copy is left out
 
-**Coming next, in 0.6.4:** Atmospherics: fog and clouds with glories and coronas, ice clouds with halos about the sun, and iridescent clouds ([what's next](docs/WHATS_NEXT.md)).
+**Coming next, in 0.6.4:** Atmospherics: fog and clouds with glories and coronas, coloured haze and smoky sunsets, ice clouds with halos, sundogs and arcs, iridescent clouds, and all of it by moonlight too ([what's next](docs/WHATS_NEXT.md)).
+
+![An ice cloud under a low sun: the 22 degree halo, sundogs, the upper tangent arc and the circumzenithal arc](docs/images/ice-cloud-sundogs-arcs.png)
 
 **0.6.3 brought:**
 

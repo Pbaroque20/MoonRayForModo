@@ -395,10 +395,11 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     // place of reading each other's scenes wrongly.
     const uint32_t mark = in.value<uint32_t>();
     if ((mark & 0x00ffffff) != 0x00534c4d) throw std::runtime_error("Not a MoonLightIPR scene: " + path);
-    // 'm' since a rain fog may be an iridescent cloud on a grid (its edge droplets, depth grid and core depth).
-    if (mark != 0x6d534c4d)
+    // 'm' since a rain fog may be an iridescent cloud on a grid (its edge droplets, depth grid and core depth); 'n' since
+    // it may hold oriented ice crystals (their shares, wobble and maps).
+    if (mark != 0x6e534c4d)
         throw std::runtime_error("This MoonLightIPR and the plugin are of different versions (the scene is form '" + std::string(1, char(mark >> 24))
-                                 + "', this MoonLightIPR reads 'm'). Install the kit and its runtime from the same release.");
+                                 + "', this MoonLightIPR reads 'n'). Install the kit and its runtime from the same release.");
     ++generation;
     SceneSettings settings;
     settings.width = in.value<uint32_t>();
@@ -757,6 +758,11 @@ SceneSettings SceneLoader::apply(const std::string& path) {
                 material.volumeRainDepthGrid = depth < 0 ? -1 : int32_t(gridIndices[depth]);
                 in.floats(material.volumeRainDepthRows, 12);
                 material.volumeRainCoreDepth = in.value<float>();
+                // Oriented ice crystals (form 'n'): plates' and columns' shares, wobble, and their maps' file.
+                material.volumeHaloPlates = in.value<float>();
+                material.volumeHaloColumns = in.value<float>();
+                material.volumeHaloWobble = in.value<float>();
+                material.volumeHaloMaps = in.text(in.value<uint32_t>());
             }
         }
         if (materialFlags & (1u << 16)) {

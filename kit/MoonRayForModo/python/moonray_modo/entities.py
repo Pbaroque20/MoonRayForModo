@@ -187,6 +187,12 @@ def haze_table(kind):
     return (Path(__file__).resolve().parents[2] / 'assets' / ('haze_%s_phase.bin' % kind)).as_posix()
 
 
+def ice_halo_maps():
+    """Oriented ice crystals' maps (rainbow/halo_maps.cpp: plates and columns settled level, for each sun height and
+    wobble), shipped with the kit."""
+    return (Path(__file__).resolve().parents[2] / 'assets' / 'ice_halo_maps.bin').as_posix()
+
+
 def replaces_environment(scene):
     """Whether a MoonRay environment light is set to stand in for Modo's own environments: one that is on, and whose
     picture (where it names one) is a file there to read. One whose picture is missing or empty lit nothing and left the
@@ -294,7 +300,9 @@ UNSHOWN = ('medium_geometry', 'medium_material', 'map_shader', 'texture_map', 'p
            # A rain volume's way of scattering where it shows no rainbow (the override off): MoonRay's own.
            'fallback_anisotropy',
            # A rain volume's iridescent cloud droplets, which dwIridescentCloud sets (cloud_as_rain).
-           'edge_drop_radius', 'core_drop_radius', 'cloud_depth_file', 'core_depth')
+           'edge_drop_radius', 'core_drop_radius', 'cloud_depth_file', 'core_depth',
+           # A rain volume's oriented ice crystals, which dwIceCloud sets (ice_as_rain).
+           'halo_maps', 'halo_plates', 'halo_columns', 'halo_wobble')
 
 
 # Image attributes chosen among Modo's images (Clips), a file chosen being loaded there too.
@@ -2526,9 +2534,21 @@ def ice_as_rain(entity):
     shape = min(10.0, max(0.05, float(value(entity, 'crystal_shape'))))
     spread = max(0.0, float(value(entity, 'shape_spread')))
     visibility = max(0.01, float(value(entity, 'visibility')))
-    parameters = {k: v for k, v in entity['parameters'].items() if k not in ('crystal_shape', 'shape_spread', 'visibility')}
+    # Crystal Orientation (the user, 2026-12-16: sundogs, the circumzenithal arc, tangent arcs): the share of the crystals
+    # settled level, as plates, columns or half each; the rest tumble.
+    try:
+        orientation = int(value(entity, 'crystal_orientation') or 0)
+    except (TypeError, ValueError):
+        orientation = 0
+    share = min(1.0, max(0.0, float(value(entity, 'oriented_share') if value(entity, 'oriented_share') is not None else 0.5)))
+    plates, columns = {1: (share, 0.0), 2: (0.0, share), 3: (share / 2.0, share / 2.0)}.get(orientation, (0.0, 0.0))
+    own = ('crystal_shape', 'shape_spread', 'visibility', 'crystal_orientation', 'oriented_share', 'wobble')
+    parameters = {k: v for k, v in entity['parameters'].items() if k not in own}
     parameters.update(rain_rate=0.0, density=1.0, drop_radius=shape, drop_spread=spread, extinction=VISIBILITY_CONTRAST / visibility,
                       rainbow_table=ice_halo_table(), rainbow_bands=0, hide_drops=False)
+    if plates + columns > 0:
+        wobble = min(12.0, max(1.0, float(value(entity, 'wobble') if value(entity, 'wobble') is not None else 2.0)))
+        parameters.update(halo_maps=ice_halo_maps(), halo_plates=plates, halo_columns=columns, halo_wobble=wobble)
     entity['class'] = 'RainVolume'
     entity['ice'] = True
     entity['parameters'] = parameters
@@ -2620,6 +2640,11 @@ def rain_fog(entity):
                        # its own (preview: rain_overlay).
                        'infinite': bool(value(entity, 'infinite_depth')), 'hide': bool(value(entity, 'hide_drops')),
                        'feather': min(1.0, max(0.0, float(value(entity, 'feather') or 0.0)))}
+        # Oriented ice crystals (dwIceCloud's Crystal Orientation, ice_as_rain): their shares, wobble and maps.
+        plates, columns = (max(0.0, float(entity['parameters'].get(k) or 0.0)) for k in ('halo_plates', 'halo_columns'))
+        if plates + columns > 0 and entity['parameters'].get('halo_maps'):
+            fog['rain']['halo'] = {'plates': plates, 'columns': columns, 'maps': entity['parameters']['halo_maps'],
+                                   'wobble': float(entity['parameters'].get('halo_wobble') or 2.0)}
     return fog
 
 

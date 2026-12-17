@@ -23,6 +23,10 @@ RDL2_DSO_ATTR_DECLARE
     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrCoreDropRadius;
     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::String> attrCloudDepthFile;
     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrCoreDepth;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::String> attrHaloMaps;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrHaloPlates;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrHaloColumns;
+    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Float>  attrHaloWobble;
 
 RDL2_DSO_ATTR_DEFINE(scene_rdl2::rdl2::VolumeShader)
 
@@ -115,6 +119,25 @@ RDL2_DSO_ATTR_DEFINE(scene_rdl2::rdl2::VolumeShader)
     sceneClass.setGroup("Cloud", attrCoreDropRadius);
     sceneClass.setGroup("Cloud", attrCloudDepthFile);
     sceneClass.setGroup("Cloud", attrCoreDepth);
+    // Oriented ice crystals (dwIceCloud's Crystal Orientation, the user 2026-12-16: sundogs, the circumzenithal arc,
+    // tangent arcs): their maps for the sun's height (rainbow/halo_maps.cpp) mixed into the table's phase for the sun's
+    // light, by the shares of the crystals settled level.
+    attrHaloMaps = sceneClass.declareAttribute<scene_rdl2::rdl2::String>("halo_maps", "");
+    sceneClass.setMetadata(attrHaloMaps, "label", "halo maps");
+    sceneClass.setMetadata(attrHaloMaps, "comment", "Oriented ice crystals' maps (HALOMAP1, rainbow/halo_maps.cpp). Set by the plugin.");
+    attrHaloPlates = sceneClass.declareAttribute<scene_rdl2::rdl2::Float>("halo_plates", 0.0f);
+    sceneClass.setMetadata(attrHaloPlates, "label", "halo plates");
+    sceneClass.setMetadata(attrHaloPlates, "comment", "The share of the crystals that are plates settled level: sundogs, the circumzenithal arc.");
+    attrHaloColumns = sceneClass.declareAttribute<scene_rdl2::rdl2::Float>("halo_columns", 0.0f);
+    sceneClass.setMetadata(attrHaloColumns, "label", "halo columns");
+    sceneClass.setMetadata(attrHaloColumns, "comment", "The share of the crystals that are columns settled level: tangent arcs.");
+    attrHaloWobble = sceneClass.declareAttribute<scene_rdl2::rdl2::Float>("halo_wobble", 2.0f);
+    sceneClass.setMetadata(attrHaloWobble, "label", "halo wobble");
+    sceneClass.setMetadata(attrHaloWobble, "comment", "How far the settled crystals tilt from level, in degrees.");
+    sceneClass.setGroup("Ice", attrHaloMaps);
+    sceneClass.setGroup("Ice", attrHaloPlates);
+    sceneClass.setGroup("Ice", attrHaloColumns);
+    sceneClass.setGroup("Ice", attrHaloWobble);
 
     sceneClass.setGroup("Rain", attrInfiniteDepth);
     sceneClass.setGroup("Rain", attrHideDrops);

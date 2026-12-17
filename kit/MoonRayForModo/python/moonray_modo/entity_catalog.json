@@ -8465,6 +8465,36 @@
         "label": "shape spread",
         "comment": "How much the crystals' shapes vary (the deviation of the natural logarithm of length over width): 0 for crystals all alike; about 0.5 in a cirrostratus."
       },
+      "crystal_orientation": {
+        "name": "crystal_orientation",
+        "type": "Int",
+        "default": 0,
+        "group": "Ice",
+        "label": "crystal orientation",
+        "enum": {
+          "random": 0,
+          "plates": 1,
+          "columns": 2,
+          "plates and columns": 3
+        },
+        "comment": "How the crystals fall. Random: they tumble, and make the 22 and 46 degree halos alone. Plates: flat plates settle level as they fall, and make sundogs either side of the sun, the circumzenithal arc high above it (a bright rainbow-coloured smile), the parhelic circle through the sun and the sun pillar. Columns: long columns settle with their length level, and make the upper and lower tangent arcs (a gull wing touching the 22 degree halo above and below the sun) and the supralateral arc. Plates and columns: both, half each. Oriented crystals' arcs follow the sun's height; the rest of the crystals still tumble (Oriented Share)."
+      },
+      "oriented_share": {
+        "name": "oriented_share",
+        "type": "Float",
+        "default": 0.5,
+        "group": "Ice",
+        "label": "oriented share",
+        "comment": "Of the crystals, the share that settles as Crystal Orientation says (0 to 1); the rest tumble and keep the 22 and 46 degree halos. Real clouds mix both: about 0.5 shows sundogs and the 22 degree halo together."
+      },
+      "wobble": {
+        "name": "wobble",
+        "type": "Float",
+        "default": 2.0,
+        "group": "Ice",
+        "label": "wobble (degrees)",
+        "comment": "How far the settled crystals tilt from level as they fall, in degrees (1 to 12). Little wobble gives sharp, bright sundogs and arcs; more spreads them and lengthens the sun pillar."
+      },
       "visibility": {
         "name": "visibility",
         "type": "Float",
@@ -8735,6 +8765,38 @@
         "group": "Cloud",
         "label": "core depth",
         "comment": "With edge_drop_radius: how deep into the cloud its droplets reach core_drop_radius, in the depth file's units."
+      },
+      "halo_maps": {
+        "name": "halo_maps",
+        "type": "String",
+        "default": "",
+        "group": "Ice",
+        "label": "halo maps",
+        "comment": "Oriented ice crystals: their maps (rainbow/halo_maps.cpp). Set by dwIceCloud."
+      },
+      "halo_plates": {
+        "name": "halo_plates",
+        "type": "Float",
+        "default": 0.0,
+        "group": "Ice",
+        "label": "halo plates",
+        "comment": "Oriented ice crystals: the share of the crystals that are level plates. Set by dwIceCloud."
+      },
+      "halo_columns": {
+        "name": "halo_columns",
+        "type": "Float",
+        "default": 0.0,
+        "group": "Ice",
+        "label": "halo columns",
+        "comment": "Oriented ice crystals: the share of the crystals that are level columns. Set by dwIceCloud."
+      },
+      "halo_wobble": {
+        "name": "halo_wobble",
+        "type": "Float",
+        "default": 2.0,
+        "group": "Ice",
+        "label": "halo wobble",
+        "comment": "Oriented ice crystals: how far they tilt from level, in degrees. Set by dwIceCloud."
       }
     },
     "category": "volume",

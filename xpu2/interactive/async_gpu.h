@@ -3271,6 +3271,12 @@ private:
                 v.rgb = reinterpret_cast<const float*>(rgb->pointer);
                 v.cdf = reinterpret_cast<const float*>(cdf->pointer);
                 scene_.rainbowData.push_back(theta), scene_.rainbowData.push_back(rgb), scene_.rainbowData.push_back(cdf);
+                if (v.oriented) {
+                    // Oriented ice crystals' map for the sun (rainbow_phase.h View::oriented).
+                    B oriented = upload(v.oriented, size_t(v.orientedE) * size_t(v.orientedZ) * 3 * sizeof(float));
+                    v.oriented = reinterpret_cast<const float*>(oriented->pointer);
+                    scene_.rainbowData.push_back(oriented);
+                }
             }
             scene_.rainbows = upload(views.data(), views.size() * sizeof(rainbow::View));
             scene_.rainbowCount = U32(views.size());
