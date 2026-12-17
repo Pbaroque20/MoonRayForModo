@@ -56,7 +56,6 @@ https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 
 **0.6.3.1 brought:**
 
-- **XPU2 renders about twice as fast by default:** Generation Samples starts at 8 instead of 16, for nearly the same picture; [OpenQMC](https://github.com/AcademySoftwareFoundation/openqmc) sampling is on
 - **XPU2's final renders no longer restart** partway from a coarse picture: Render, renders to a file and animation frames start with the full scene
 - **XPU2 renders scenes with more than 256 textures**, where it left them to MoonRay XPU
 - **Texture-driven replicators** stay in XPU2 when a copy's placement comes out undefined: that copy is left out
