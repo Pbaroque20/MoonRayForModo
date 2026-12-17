@@ -645,8 +645,10 @@ Every Render Settings control is changed as the control changes it (`scene_setti
 Of 152: 20 reach all engines, 72 MoonRay and XPU2 (MoonRay render settings: MoonRay-only by decision), 6 MoonLightIPR
 alone (its own controls), 20 the window (denoise, display, timeout, checkpoints). 23 read as dead, most of them routes the
 tracer does not follow yet (read from Modo at capture: tessellation, surface, subdivision; MoonLightIPR's AOVs, sent to its
-session). To look at: deep output's four settings, the background image, the environment background AOV, the Uniform
-Fill Light reaching XPU2.
+session). To look at: the background image, the environment background AOV, the Uniform Fill Light reaching XPU2.
+Deep output's four settings, re-checked 2026-12-17 (`tools/check_deep_output.py`, `tests/test_deep_output.py`): written as
+set in both formats, MoonRay and XPU2 alike; OpenDCX 2 files carry the subpixel mask and flags; flattened, OpenEXR 2
+matches the beauty within 0.02%, OpenDCX 2 within 1.3% (the flattening tool does not read the masks; both engines alike).
 
 ### Not bugs (the test harness or expectations)
 
