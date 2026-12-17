@@ -114,6 +114,9 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("lx.eval('moonray.camera %d'%index)", panel)
         self.assertIn("identity=self._preview_camera() or camera_choice.current(scene)", panel)
         self.assertIn("camera_navigation.selection_centre(scene)", panel)
+        # The render camera in yellow, in the list and while it is the one shown (the user, 2026-12-17).
+        self.assertIn("RENDER_CAMERA_YELLOW = '#f2d24b'", panel)
+        self.assertIn("QtCore.Qt.ForegroundRole", panel)
         host = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/host.py').read_text(encoding='utf-8')
         self.assertIn("keyed = preview_keyed(scene) or camera_sequence.keyed(", host)
 

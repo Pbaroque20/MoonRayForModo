@@ -19,6 +19,8 @@ from .panel_tools import Tools
 # Camera Navigation in RT: at most one camera step (an undoable command, which RT follows) every so many milliseconds of a
 # drag; the last of a drag is always sent (panel._navigation_event).
 NAVIGATION_STEP_MS = 50
+# The preview's camera list shows the render camera in this yellow (panel._camera_colour).
+RENDER_CAMERA_YELLOW = '#f2d24b'
 
 RENDER_TIP = 'Render the current scene. The previous image stays until its replacement is ready.'
 STOP_TIP = 'Stop the render in progress and stop following scene changes.'
@@ -314,6 +316,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # A long camera name is cut short in a narrow window: the whole of it is in the tip.
         self.camera.currentTextChanged.connect(lambda text:self.camera.setToolTip((text+'\n' if text else '')+"The camera this preview looks through: the render camera, or any of the scene's cameras. It is the preview's own: the scene's render camera, Render to a File and Render Animation are not changed. Camera Navigation in RT moves it. MoonRay camera items are added from MoonRay > Add MoonRay Item."))
         self.camera.activated.connect(self._camera_chosen)
+        self.camera.currentIndexChanged.connect(lambda *args:self._camera_colour())
         row.addWidget(self.camera)
         self.buffer = QtWidgets.QComboBox()
         self.buffer.addItem('Beauty','beauty')
@@ -1268,6 +1271,11 @@ class Panel(Tools, QtWidgets.QWidget):
         if self._following:self.preview_timer.start()
         else:self.status.setText('Applies to the next render in this window.')
 
+    def _camera_colour(self):
+        """The camera list's own text in yellow while it shows the render camera; its list keeps each entry's colour."""
+        render=not (self.camera.currentData() or '')
+        self.camera.setStyleSheet(('QComboBox{color:%s;} QComboBox QAbstractItemView{color:palette(text);}'%RENDER_CAMERA_YELLOW) if render else '')
+
     def _preview_camera(self):
         """The preview's own camera's identity, '' for the render camera (a camera of another scene, or gone: '')."""
         try:chosen=str(self.preferences.get('preview_camera') or '')
@@ -1288,8 +1296,12 @@ class Panel(Tools, QtWidgets.QWidget):
         if entries==getattr(self,'_cameras',None) and current==self.camera.currentData():return
         self._cameras=entries;blocker=QtCore.QSignalBlocker(self.camera)
         self.camera.clear()
-        for label,identity in entries:self.camera.addItem(label,identity)
+        for label,identity in entries:
+            self.camera.addItem(label,identity)
+            # The render camera stands out in yellow (the user, 2026-12-17), the preview's own cameras plain.
+            if not identity:self.camera.setItemData(self.camera.count()-1,QtGui.QColor(RENDER_CAMERA_YELLOW),QtCore.Qt.ForegroundRole)
         self.camera.setCurrentIndex(max(0,self.camera.findData(current)));del blocker
+        self._camera_colour()
 
     def _commit_exposure(self):
         if self.disposed:return
