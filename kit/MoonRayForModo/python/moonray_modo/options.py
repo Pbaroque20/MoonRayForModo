@@ -78,13 +78,16 @@ RENDER = {
     'lights_visible_in_camera': (0, 0, 1, 'Lights seen by the camera'),
     'enable_max_geometry_resolution': (0, 0, 1, 'Limit geometry resolution'),
     'max_geometry_resolution': (1024, 1, 2147483647, 'Geometry resolution limit'),
+    # Every face seen from both sides, whatever Modo's Double Sided says (on, as the kit always rendered); off, each
+    # material's Double Sided decides (rdla.sidedness_followed; the user, 2026-12-17).
+    'double_sided_always': (1, 0, 1, 'Double sided always'),
 }
 # Settings MoonRay holds as on or off; they are kept here as 0 or 1.
 BOOLS = ('enable_presence_shadows', 'cryptomatte_multi_presence', 'disable_optimized_hair_sampling', 'lock_frame_noise', 'important_first', 'enable_displacement', 'enable_subsurface_scattering',
-         'enable_shadowing', 'lights_visible_in_camera', 'enable_max_geometry_resolution', 'overlapping_dielectrics')
+         'enable_shadowing', 'lights_visible_in_camera', 'enable_max_geometry_resolution', 'overlapping_dielectrics', 'double_sided_always')
 # Settings that are the kit's own, and are not written into a MoonRay scene by their names.
 OWN = ('batch_tile_order', 'bucket_size', 'important_first', 'displacement_adaptive_error', 'displacement_tessellation', 'dicing_frame',
-       'overlapping_dielectrics')
+       'overlapping_dielectrics', 'double_sided_always')
 ENUMS['volume_overlap_mode'] = [('Add them up', 0), ('The densest', 1), ('One at random', 2)]
 # The first three are MoonRay's own, from its source. The other three are this plugin's additions to MoonRay: filters that
 # never go negative, which is what MoonRay's filter importance sampling needs (it places samples by the filter's shape).

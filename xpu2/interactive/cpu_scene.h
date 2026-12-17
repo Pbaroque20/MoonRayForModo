@@ -4039,11 +4039,13 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   // A static instance of a polygon or subdivision mesh shares its reference's data: one copy in the reference's own
   // space for every instance of it, placed by each instance's transform as MoonRay's instances are (its hits through
   // IntersectionInit's transforms), with the instance's attributes its own. Baked into a mesh of its own as before: an
-  // instance that moves, bounds a volume, is single-sided, is the bake camera's mesh, or whose triangles XPU2 displaces.
+  // instance that moves, bounds a volume, is the bake camera's mesh, or whose triangles XPU2 displaces. A single-sided one
+  // shares too (Modo's Double Sided off, the default, made nearly every mesh one): its sidedness is its instances' (the
+  // CPU's scenes by mesh and sidedness, the card's instance flags), each placement's facing found in the mesh's own space.
   // Instances share it only with those whose materials want the same polygon corners (polysWanted).
   const std::string sharedKey=o.getName()+piece.suffix+(polysWanted&&paths?"|polyvertices":"");
   const bool shareInstance=paths&&item.instancer&&!item.moves&&o.getSceneClass().getName()=="RdlMeshGeometry"&&volumeIndex<0&&mat&&
-   !meshHasMotion(o)&&&o!=bakeGeometry&&get<rdl::Int>(o,"side_type")!=1&&!(displacementShader&&!subdGeometry&&!polyGeometry)&&sharedInstances();
+   !meshHasMotion(o)&&&o!=bakeGeometry&&!(displacementShader&&!subdGeometry&&!polyGeometry)&&sharedInstances();
   const long long lookupBegan=nowNs();
   auto sig=signature(o,frame);std::shared_ptr<const MeshData> data;bool reusedData=false,sharedHit=false;launched.reset();
   // On a worker (TessellationJob): a still, single-part mesh of its own, no volume's bound nor the bake camera's.

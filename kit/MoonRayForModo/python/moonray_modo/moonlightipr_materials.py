@@ -82,6 +82,9 @@ MATERIAL_WORLD_NORMAL = 1 << 23
 MATERIAL_COAT_NORMAL = 1 << 24
 # Overlapping dielectrics (dielectrics.py, form 'k'): the material's priority, a whole number, follows the record.
 MATERIAL_PRIORITY = 1 << 25
+# Modo's Double Sided off (rdla.double_sided; tools/port_sidedness.py): the camera does not see a face's back. Nothing follows
+# the record.
+MATERIAL_SINGLE_SIDED = 1 << 26
 TOON_STEPS = 256
 
 
@@ -2690,6 +2693,11 @@ class Compiler:
         back = material.get('_back_index') if not source.get('_hair') and not fog else None
         if back is not None:
             flags |= MATERIAL_TWO_SIDED
+        # Modo's Double Sided off: the camera does not see the faces' backs (not where a DwaTwoSidedMaterial gives the back
+        # a material of its own, nor a fog's edge, nor hair).
+        from .rdla import double_sided
+        if getattr(self, 'sidedness', False) and back is None and not fog and not source.get('_hair') and not double_sided(material):
+            flags |= MATERIAL_SINGLE_SIDED
         # A metal's edge colour, where it is not MoonRay's white (form 'i').
         edge = source.get('_metallic_edge') if (flags & MATERIAL_CONDUCTOR) and not source.get('_hair') and not fog else None
         if edge is not None and [round(float(v), 6) for v in edge] != [1.0, 1.0, 1.0]:

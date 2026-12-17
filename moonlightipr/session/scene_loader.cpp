@@ -816,6 +816,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         // Its normal channel a direction in render space (form 'i').
         material.worldNormal = (materialFlags & (1u << 23)) != 0;
         material.coatNormal = (materialFlags & (1u << 24)) != 0;
+        material.singleSided = (materialFlags & (1u << 26)) != 0;  // Modo's Double Sided off
         if (materialFlags & (1u << 22)) {
             // A metal's edge colour (form 'i').
             in.floats(material.edgeColor, 3);

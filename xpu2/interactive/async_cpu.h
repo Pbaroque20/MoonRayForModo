@@ -133,6 +133,19 @@ inline void backFaceCullingFilter(const RTCFilterFunctionNArguments* args) {
     }
 }
 
+// Modo's Double Sided off (tools/port_sidedness.py, as MoonRay's modoCameraBackFaceFilter): a single-sided face's back
+// is not seen by the camera (a ray whose mask is CAMERA, 1); every other ray, shadows among them, meets it.
+inline void modoCameraBackFaceFilter(const RTCFilterFunctionNArguments* args) {
+    int* valid = args->valid;
+    for (unsigned i = 0; i < args->N; ++i) {
+        if (!valid[i] || RTCRayN_mask(args->ray, args->N, i) != 1u) continue;
+        const float d = RTCRayN_dir_x(args->ray, args->N, i) * RTCHitN_Ng_x(args->hit, args->N, i) +
+                        RTCRayN_dir_y(args->ray, args->N, i) * RTCHitN_Ng_y(args->hit, args->N, i) +
+                        RTCRayN_dir_z(args->ray, args->N, i) * RTCHitN_Ng_z(args->hit, args->N, i);
+        if (d >= 0.0f) valid[i] = 0;
+    }
+}
+
 // Points (points_core.h) as user geometry: each one's box over its time steps, and MoonRay's sphere test at the ray's
 // time.
 inline void pointBounds(const RTCBoundsFunctionArguments* args) {
@@ -270,8 +283,7 @@ struct CpuScene {
                 std::memcpy(tr, m.triangles.data(), m.triangles.size() * sizeof(cpu::Tri));
                 rtcSetGeometryMask(g, 0xffffffffu);
                 if (plan->meshes[i].singleSided) {
-                    rtcSetGeometryIntersectFilterFunction(g, backFaceCullingFilter);
-                    rtcSetGeometryOccludedFilterFunction(g, backFaceCullingFilter);
+                    rtcSetGeometryIntersectFilterFunction(g, modoCameraBackFaceFilter);  // Modo's Double Sided off
                 }
                 rtcSetGeometryBuildQuality(g, RTC_BUILD_QUALITY_HIGH);
                 rtcCommitGeometry(g);
@@ -401,8 +413,7 @@ struct CpuScene {
             std::memcpy(t, m.triangles.data(), m.triangles.size() * sizeof(cpu::Tri));
             rtcSetGeometryMask(g, plan->meshes[i].visibility);
             if (pass == 0 && plan->meshes[i].singleSided) {
-                rtcSetGeometryIntersectFilterFunction(g, backFaceCullingFilter);
-                rtcSetGeometryOccludedFilterFunction(g, backFaceCullingFilter);
+                rtcSetGeometryIntersectFilterFunction(g, modoCameraBackFaceFilter);  // Modo's Double Sided off
             }
             rtcSetGeometryBuildQuality(g, RTC_BUILD_QUALITY_HIGH);
             rtcCommitGeometry(g);

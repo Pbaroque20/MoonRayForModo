@@ -83,6 +83,8 @@ const unsigned MATERIAL_THIN = 1, MATERIAL_COAT_DIMS = 2, MATERIAL_HAS_PRESENCE 
                MATERIAL_WORLD_NORMAL = 1u << 23,
                // The clear coat reflects about its own normal map (CHANNEL_COAT_NORMAL), not a share of the surface's.
                MATERIAL_COAT_NORMAL = 1u << 24,
+               // Modo's Double Sided off (tools/port_sidedness.py): the camera does not see a face's back.
+               MATERIAL_SINGLE_SIDED = 1u << 26,
                MATERIAL_MATTE = 1u << 30;
 // What MoonRay's glitter adds is known to FEATURE_IRIDESCENCE's kernels alone (and to the host): a constant here is a
 // global of every kernel's, and the others are left as they were.

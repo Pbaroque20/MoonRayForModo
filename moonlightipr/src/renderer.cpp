@@ -287,6 +287,7 @@ DeviceMaterial toDevice(const Material& m) {
     d.priority = m.priority;
     if (m.worldNormal && !m.volume && !m.hair) d.flags |= MATERIAL_WORLD_NORMAL;
     if (m.coatNormal && !m.volume && !m.hair) d.flags |= MATERIAL_COAT_NORMAL;
+    if (m.singleSided && !m.volume && !m.hair) d.flags |= MATERIAL_SINGLE_SIDED;
     d.layerStart = m.layerStart;
     d.layerCount = m.layerCount;
     return d;

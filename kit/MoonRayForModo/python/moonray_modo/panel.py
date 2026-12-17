@@ -9,11 +9,16 @@ preferences.py; output renders, exports and the scene dialogs are in panel_tools
 from PySide2 import QtCore, QtGui, QtWidgets
 from . import host, options, properties, scene_settings
 import functools
+import math
 import lx
 from .render import Renderer
 from .viewer import Preview
 from .preferences import Preferences, moonlightipr_render_samples
 from .panel_tools import Tools
+
+# Camera Navigation in RT: at most one camera step (an undoable command, which RT follows) every so many milliseconds of a
+# drag; the last of a drag is always sent (panel._navigation_event).
+NAVIGATION_STEP_MS = 50
 
 RENDER_TIP = 'Render the current scene. The previous image stays until its replacement is ready.'
 STOP_TIP = 'Stop the render in progress and stop following scene changes.'
@@ -463,6 +468,14 @@ class Panel(Tools, QtWidgets.QWidget):
                                   'Render to a File and Render Animation always blur as the scene asks.')
         self.rt_motion.setChecked(bool(self.preferences.get('rt_motion_blur')))
         self.rt_motion.toggled.connect(self._rt_motion_changed)
+        # Navigating the render camera from the picture (the user, 2026-12-17; camera_navigation): with RT on, Alt drags
+        # as in Modo's viewports. Off by default.
+        self.rt_navigation=checkable(menu,'Camera Navigation in RT')
+        self.rt_navigation.setToolTip('On: with RT on, drag in the picture with Alt held to move the render camera as in a Modo '
+                                      'viewport: Alt to tumble, Alt+Shift to pan, Alt+Ctrl to dolly (or the middle and right '
+                                      'buttons with Alt). Each move is a step you can undo. Without Alt the picture pans and zooms as before.')
+        self.rt_navigation.setChecked(bool(self.preferences.get('rt_camera_navigation')))
+        self.rt_navigation.toggled.connect(lambda on:self.preferences.set('rt_camera_navigation',bool(on)))
         from .clay import CHOICES
         clay=self.clay_menu=QtWidgets.QMenu('Preview Material',self);clay.setStyleSheet(MENU_STYLE);menu.addMenu(clay);self.clay_group=QtWidgets.QActionGroup(self)
         for label,key in CHOICES:
@@ -644,7 +657,70 @@ class Panel(Tools, QtWidgets.QWidget):
             self.status.setText('Click the point to focus on.')
         else:self.preview.unsetCursor()
 
+    def _navigating(self):
+        """Whether an Alt drag in the picture moves the render camera: Camera Navigation in RT on, and RT following the scene."""
+        return bool(self.preferences.get('rt_camera_navigation')) and self.ipr_mode.isChecked() and bool(getattr(self,'_following',False))
+
+    def _navigation_event(self,event):
+        """An Alt drag in the picture as a move of the render camera (camera_navigation): its start, its steps (at most one
+        every NAVIGATION_STEP_MS, each the command moonray.preview.placeCamera, which RT follows as a viewport's drag) and
+        its end. True where the event was taken."""
+        import time
+        kind=event.type()
+        nav=getattr(self,'_nav',None)
+        if kind==QtCore.QEvent.MouseButtonPress and event.modifiers()&QtCore.Qt.AltModifier and self._navigating():
+            try:
+                import modo
+                from .host import world_matrix
+                camera=modo.Scene().renderCamera
+                if camera is None:return False
+                def channel(name,default):
+                    try:return float(camera.channel(name).get())
+                    except Exception:return default
+                fov=2.0*math.atan(channel('apertureY',.024)/(2.0*max(1e-6,channel('focalLen',.05))))
+                distance=channel('targetDistance',0.0) or channel('focusDist',0.0) or 4.0
+            except Exception:
+                return False
+            mods=event.modifiers();button=event.button()
+            move=('pan' if (button==QtCore.Qt.MiddleButton or mods&QtCore.Qt.ShiftModifier) else
+                  'dolly' if (button==QtCore.Qt.RightButton or mods&QtCore.Qt.ControlModifier) else 'tumble')
+            self._nav={'kind':move,'start':event.pos(),'last':event.pos(),'matrix':world_matrix(camera),'distance':distance,'fov':fov,
+                       'sent':0.0,'pending':False,'moved':False}
+            return True
+        if nav is None:return False
+        if kind==QtCore.QEvent.MouseMove:
+            from . import camera_navigation
+            pos=event.pos();dx,dy=pos.x()-nav['last'].x(),pos.y()-nav['last'].y();nav['last']=pos
+            if dx or dy:
+                nav['moved']=True
+                nav['matrix']=camera_navigation.step(nav['matrix'],nav['kind'],dx,dy,max(1,self.preview.height()),nav['distance'],nav['fov'])
+                if nav['kind']=='dolly':nav['distance']=max(camera_navigation.NEAREST_PIVOT,nav['distance']-(dx-dy)*2.0*nav['distance']*math.tan(nav['fov']/2.0)*camera_navigation.DOLLY_SHARE/max(1,self.preview.height()))
+                nav['pending']=True
+                if time.monotonic()-nav['sent']>=NAVIGATION_STEP_MS/1000.0:self._navigation_send()
+            return True
+        if kind==QtCore.QEvent.MouseButtonRelease:
+            if nav['pending']:self._navigation_send()
+            self._nav=None
+            # An Alt click that moved nothing: MoonLightIPR's held picture refined, as before navigation.
+            if not nav['moved'] and getattr(self,'renderer',None) is not None and self.renderer.moonlightipr_first_held():
+                self.renderer.moonlightipr_refine()
+            return True
+        return False
+
+    def _navigation_send(self):
+        import time
+        nav=getattr(self,'_nav',None)
+        if not nav:return
+        nav['pending']=False;nav['sent']=time.monotonic()
+        try:lx.eval('moonray.preview.placeCamera {%s}'%' '.join('%.9g'%v for v in nav['matrix']))
+        except Exception as exc:
+            self._nav=None
+            self.status.setText('Camera navigation stopped: %s'%exc)
+
     def eventFilter(self,watched,event):
+        # Camera Navigation in RT: an Alt drag in the picture moves the render camera (_navigation_event).
+        if watched is self.preview and event.type() in (QtCore.QEvent.MouseButtonPress,QtCore.QEvent.MouseMove,QtCore.QEvent.MouseButtonRelease):
+            if self._navigation_event(event):return True
         # The mode's line keeps its place at the foot of the picture as the picture is made larger or smaller.
         if watched is self.preview and event.type()==QtCore.QEvent.Resize and hasattr(self,'hud') and self.hud.isVisible():self._hud_place()
         if watched is self.preview and event.type()==QtCore.QEvent.Resize and hasattr(self,'memory_meter'):self._meter_place()

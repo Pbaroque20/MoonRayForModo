@@ -515,6 +515,10 @@ def material_values(material, warnings=None):
                                 # Modo's Enable Surface Clipping (its Clipping section, on by default): whether Render
                                 # Booleans cut what wears this material (render_booleans.py).
                                 'surface_clipping': bool(int(channel(material, 'clipEnable', 1) or 0)),
+                                # Modo's Double Sided (off by default): off, a face whose back is toward the camera is not
+                                # seen by it, its shadow cast all the same (tools/probe_cl_double_sided.py; the user,
+                                # 2026-12-16: follow Modo exactly). rdla.single_sided, the engines' camera rays.
+                                'double_sided': bool(int(channel(material, 'dblSided', 0) or 0)),
                                 'diffuse_amount': diffuse_amount,
                                 'raw_color': diffuse,
                                 'raw_specular': color(material, 'specCol'),

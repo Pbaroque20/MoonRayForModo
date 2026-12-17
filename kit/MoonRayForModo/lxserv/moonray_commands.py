@@ -833,6 +833,30 @@ class ResetPreview(lxu.command.BasicCommand):
 lx.bless(ResetPreview,'moonray.preview.reset')
 
 
+class PlaceCamera(lxu.command.BasicCommand):
+    """The render camera put at a world matrix (16 numbers, the kit's rows; camera_navigation.place): a step of navigating
+    it from the preview window with RT on (the user, 2026-12-17). Through its parent, in its own rotation order, its scale
+    kept. Undoable, as a viewport's navigation through the camera is."""
+    def __init__(self):
+        super().__init__()
+        self.dyna_Add('matrix', lx.symbol.sTYPE_STRING)
+
+    def cmd_Flags(self):
+        return lx.symbol.fCMD_MODEL | lx.symbol.fCMD_UNDO
+
+    def basic_Execute(self, msg, flags):
+        from moonray_modo import camera_navigation
+        values = [float(v) for v in self.dyna_String(0).split()]
+        if len(values) != 16 or not all(v == v and abs(v) < 1e12 for v in values):
+            raise ValueError('A camera matrix is 16 numbers')
+        camera = modo.Scene().renderCamera
+        if camera is None:
+            return
+        camera_navigation.place(camera, values)
+
+lx.bless(PlaceCamera, 'moonray.preview.placeCamera')
+
+
 def cache_command(programs):
     """MoonRay > Clear Caches (Keep Shaders)... (programs False) and Clear All Caches... (True): what the kit keeps in
     its cache folder removed (cache_folder.clear), asked first and said after. All Caches takes the compiled GPU programs

@@ -3637,6 +3637,14 @@ extern "C" __global__ void __raygen__moonlightipr() {
             }
         }
         if (!hit.valid) break;
+        // Modo's Double Sided off (MATERIAL_SINGLE_SIDED; tools/port_sidedness.py): the camera does not see a face's back.
+        // The ray goes on past it, as past a fog's edge; shadows and every other ray still meet it.
+        if (camera && (hit.flags & MATERIAL_SINGLE_SIDED) && dot(hit.ng, direction) > 0.0f) {
+            if (++crossings > 64) break;
+            origin = offsetOrigin(hit.p, hit.ng, direction);
+            --depth;
+            continue;
+        }
         seedPhase(seed, QMC_LIGHTS, 0, 12);
         if (ML_HAS(FEATURE_FOG) && (hit.flags & MATERIAL_VOLUME) && !emerged) {
             // A surface in the plane of the fog's edge, as the floor under a box of fog standing on it, is met as far
