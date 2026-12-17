@@ -68,8 +68,9 @@ class Playblast(QtCore.QObject):
         panel = self.panel
         # preview: what cannot be followed through the shutter is shown still, with a notice, rather than the frame refused.
         # MoonLightIPR's: undisplaced, as it displaces the meshes itself (host.by_engine).
-        from .host import by_engine
-        with by_engine('moonlightipr'):
+        from .host import by_engine, through
+        # Render Animation's own camera where it has one (MoonLightIPRAnimation.through); a playblast, the scene's.
+        with by_engine('moonlightipr'), through(getattr(self, 'through', None)):
             snapshot = animation.capture_frame(self.frame/self.fps, panel._settings_values()['surface'] == 2, self.motion, self.fps, preview=True)
         snapshot['frame'] = self.frame
         snapshot['fps'] = self.fps
@@ -148,8 +149,9 @@ class MoonLightIPRAnimation(Playblast):
     passed over with Render missing frames."""
 
     def __init__(self, panel, directory, first, last, fps, step=1, prefix='frame', width=640, samples=500, motion=False,
-                 digits=6, export_as=None, missing=False, denoise=False, keep_environment=False):
+                 digits=6, export_as=None, missing=False, denoise=False, keep_environment=False, through=None):
         super().__init__(panel, directory, first, last, fps, step=step, prefix=prefix, width=width, samples=samples, motion=motion)
+        self.through = through or None  # the camera every frame is rendered through (host.through); None, the scene's
         from .sequence_plan import frame_name
         self.digits, self.export_as, self.denoise = int(digits), export_as, bool(denoise)
         # Keep the environment background (output_dialog): each frame written opaque, the sky in its colour, no alpha.
