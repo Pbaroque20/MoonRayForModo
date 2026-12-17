@@ -1989,6 +1989,26 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
                 rainMixers.push_back(std::move(mixer));
                 rainOverlays.push_back(o);
             } else if (made) {
+                // Oriented ice crystals (form 'n', dwIceCloud's Crystal Orientation; RainVolume.cc): their phase for the
+                // sun's light, before the extinction takes the mix's keep. The scene is in world space, Modo's y up.
+                const float plates = std::max(0.0f, materials[i].volumeHaloPlates), columns = std::max(0.0f, materials[i].volumeHaloColumns);
+                if (plates + columns > 0.0f && !materials[i].volumeHaloMaps.empty()) {
+                    static std::mutex mapsLock;
+                    static std::map<std::string, std::shared_ptr<rainbow::HaloMaps>> allMaps;
+                    std::shared_ptr<rainbow::HaloMaps> maps;
+                    {
+                        std::lock_guard<std::mutex> guard(mapsLock);
+                        auto found = allMaps.find(materials[i].volumeHaloMaps);
+                        if (found == allMaps.end()) {
+                            auto m = std::make_shared<rainbow::HaloMaps>();
+                            if (!m->load(materials[i].volumeHaloMaps)) m.reset();
+                            found = allMaps.emplace(materials[i].volumeHaloMaps, m).first;
+                        }
+                        maps = found->second;
+                    }
+                    const float up[3] = {0.0f, 1.0f, 0.0f};
+                    if (maps) mixer.orient(*maps, plates, columns, materials[i].volumeHaloWobble, materials[i].volumeRainSunDirection, up);
+                }
                 // A haze takes each colour by its own and absorbs some of what it stops (its table: RainVolume.cc's).
                 for (int c = 0; c < 3; ++c) fog.extinction[c] *= mixer.keep[c] * mixer.extinction[c], fog.albedo[c] *= mixer.albedo[c];
                 rainViews.push_back(mixer.view());
@@ -2026,14 +2046,16 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
     impl->rainbowArrays.clear();
     for (size_t k = 0; k < rainMixers.size(); ++k) {
         const rainbow::Mixer& m = rainMixers[k];
-        for (int a = 0; a < 3; ++a) impl->rainbowArrays.push_back(std::make_unique<Buffer>());
-        Buffer& theta = *impl->rainbowArrays[k * 3];
-        Buffer& rgb = *impl->rainbowArrays[k * 3 + 1];
-        Buffer& cdf = *impl->rainbowArrays[k * 3 + 2];
-        theta.upload(m.theta), rgb.upload(m.rgb), cdf.upload(m.cdf);
-        rainViews[k].theta = reinterpret_cast<const float*>(theta.ptr);
-        rainViews[k].rgb = reinterpret_cast<const float*>(rgb.ptr);
-        rainViews[k].cdf = reinterpret_cast<const float*>(cdf.ptr);
+        auto array = [&](const std::vector<float>& values) {
+            impl->rainbowArrays.push_back(std::make_unique<Buffer>());
+            impl->rainbowArrays.back()->upload(values);
+            return reinterpret_cast<const float*>(impl->rainbowArrays.back()->ptr);
+        };
+        rainViews[k].theta = array(m.theta);
+        rainViews[k].rgb = array(m.rgb);
+        rainViews[k].cdf = array(m.cdf);
+        // Oriented ice crystals' map for the sun (rainbow_phase.h View::oriented).
+        if (!m.orientedMap.empty()) rainViews[k].oriented = array(m.orientedMap);
     }
     if (!rainViews.empty()) impl->rainbowTable.upload(rainViews);
     impl->params.rainbows = rainViews.empty() ? 0 : impl->rainbowTable.ptr;

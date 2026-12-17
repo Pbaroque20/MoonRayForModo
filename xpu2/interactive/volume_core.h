@@ -665,7 +665,9 @@ struct Phase {
         const float lobe = phaseEval(g, wo, wi);
         if (!rain) return V3{lobe, lobe, lobe};
         float rgb[3];
-        rain->eval(-surface::dot(wo, wi), rgb);
+        // The light travels along -wi and leaves along wo: by direction where oriented ice crystals are.
+        const float travel[3] = {-wi.x, -wi.y, -wi.z}, leave[3] = {wo.x, wo.y, wo.z};
+        rain->evalDirections(travel, leave, rgb);
         const float rest = (1.0f - share) * lobe;
         return V3{rest + share * rgb[0], rest + share * rgb[1], rest + share * rgb[2]};
     }

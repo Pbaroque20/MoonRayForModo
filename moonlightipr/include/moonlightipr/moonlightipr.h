@@ -141,6 +141,10 @@ struct Material {
     int32_t volumeRainDepthGrid = -1;
     float volumeRainDepthRows[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
     float volumeRainCoreDepth = 1.0f;
+    // Oriented ice crystals (form 'n', dwIceCloud's Crystal Orientation; rainbow/halo_maps.cpp): the shares of the
+    // crystals settled level as plates and as columns, how far they tilt (degrees), and their maps. Shares 0: none.
+    float volumeHaloPlates = 0.0f, volumeHaloColumns = 0.0f, volumeHaloWobble = 2.0f;
+    std::string volumeHaloMaps;
     // MoonRay's iridescence (DwaBaseMaterial's): the specular reflection, or with iridescenceCoat the clear coat's,
     // multiplied by a colour that depends on the angle. Its index, |1 - cos|^exponent * thickness wrapped into 0 to 1,
     // picks the colour from iridescenceColors (IRIDESCENCE_STEPS colours from index 0 to 1, three numbers each), which

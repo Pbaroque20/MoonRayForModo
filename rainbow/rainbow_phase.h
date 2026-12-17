@@ -45,6 +45,20 @@ struct View {
     const float* rgb = nullptr;
     const float* cdf = nullptr;
     int count = 0;
+    // Oriented ice crystals (dwIceCloud's Crystal Orientation; rainbow/halo_maps.cpp): for light from the sun alone,
+    // the share of the scattering past the forward peak the oriented crystals take (orientedShare, per channel; the
+    // rest, randomShare, by the table above), and their density over the sky for this sun (oriented: elevations from
+    // -90 by 1 degree, then azimuths from the sun's by 1 degree, then channels; mixed on the host, Mixer::orient). Light
+    // from anywhere else scatters by the table alone. In the renderer's space, its up given (up: Modo's world up there).
+    // nullptr: none.
+    const float* oriented = nullptr;
+    int orientedE = 0, orientedZ = 0;
+    float orientedShare[3] = {0, 0, 0};
+    float randomShare[3] = {1, 1, 1};
+    float sunTravel[3] = {0, -1, 0};  // the way sunlight travels (unit)
+    float sunCos = 1.0f;              // light within this cosine of sunTravel is the sun's
+    float sunHorizontal[3] = {1, 0, 0};  // the horizontal way toward the sun (unit, square to up)
+    float up[3] = {0, 1, 0};             // the world's up (unit)
 
     RAINBOW_HD bool valid() const { return count > 1 && theta && rgb && cdf; }
 
@@ -66,6 +80,36 @@ struct View {
         const float span = theta[k + 1] - theta[k];
         const float f = span > 0 ? fminf(1.0f, fmaxf(0.0f, (t - theta[k]) / span)) : 0.0f;
         for (int ch = 0; ch < 3; ++ch) out[ch] = rgb[3 * k + ch] + f * (rgb[3 * (k + 1) + ch] - rgb[3 * k + ch]);
+    }
+
+    // Each channel's phase for light travelling along in, leaving along out (both unit): eval(dot(in, out)), but for
+    // the sun's light where oriented crystals are, theirs by direction mixed in. sample() and pdf() stay the table's,
+    // which covers every direction, so eval / pdf is an unbiased weight; the sun's light comes by light sampling.
+    RAINBOW_HD void evalDirections(const float in[3], const float out[3], float rgb3[3]) const {
+        eval(in[0] * out[0] + in[1] * out[1] + in[2] * out[2], rgb3);
+        if (!oriented) return;
+        if (in[0] * sunTravel[0] + in[1] * sunTravel[1] + in[2] * sunTravel[2] < sunCos) return;
+        float o[3];
+        orientedAt(out, o);
+        for (int c = 0; c < 3; ++c) rgb3[c] = randomShare[c] * rgb3[c] + orientedShare[c] * o[c];
+    }
+    // The oriented crystals' density toward out, bilinear between the map's degrees.
+    RAINBOW_HD void orientedAt(const float out[3], float o[3]) const {
+        const float y = fminf(1.0f, fmaxf(-1.0f, out[0] * up[0] + out[1] * up[1] + out[2] * up[2]));
+        const float el = asinf(y) * 57.29577951f + 90.0f;
+        const float hx = out[0] - y * up[0], hy = out[1] - y * up[1], hz = out[2] - y * up[2];
+        const float h = sqrtf(hx * hx + hy * hy + hz * hz);
+        const float ca = h > 1e-6f ? (hx * sunHorizontal[0] + hy * sunHorizontal[1] + hz * sunHorizontal[2]) / h : 1.0f;
+        const float az = acosf(fminf(1.0f, fmaxf(-1.0f, ca))) * 57.29577951f;
+        const float fe = fminf(float(orientedE - 1), fmaxf(0.0f, el)), fz = fminf(float(orientedZ - 1), fmaxf(0.0f, az));
+        const int e0 = int(fe), z0 = int(fz);
+        const int e1 = e0 + 1 < orientedE ? e0 + 1 : e0, z1 = z0 + 1 < orientedZ ? z0 + 1 : z0;
+        const float te = fe - float(e0), tz = fz - float(z0);
+        for (int c = 0; c < 3; ++c) {
+            const float a = oriented[(e0 * orientedZ + z0) * 3 + c], b = oriented[(e0 * orientedZ + z1) * 3 + c];
+            const float d = oriented[(e1 * orientedZ + z0) * 3 + c], f = oriented[(e1 * orientedZ + z1) * 3 + c];
+            o[c] = (a + tz * (b - a)) * (1.0f - te) + (d + tz * (f - d)) * te;
+        }
     }
 
     // The density sample() draws with, per steradian.
@@ -150,6 +194,8 @@ struct Table {
 // A volume's rain mixed from the table: drops of mean radius radiusMM (millimetres), sizes spread log-normally by
 // spread (the deviation of their natural log; 0: one size), each size weighed by its cross-section. Owns the arrays a
 // View reads.
+struct HaloMaps;
+
 struct Mixer {
     std::vector<float> theta, rgb, cdf;
     float keep[3] = {1, 1, 1};  // the share of scattering past the forward peak, per channel
@@ -374,12 +420,164 @@ struct Mixer {
         rgb.swap(out);
     }
 
+    // Oriented ice crystals (dwIceCloud's Crystal Orientation, the user 2026-12-16: sundogs, the circumzenithal arc,
+    // tangent arcs): of the crystals, plates and columns shares settled as they fall, tilted by wobble degrees, the
+    // sun toward toSun and the world's up (both in the renderer's space). Their map for this sun (HaloMaps::resolve) goes in the view by its
+    // share of the scattering past the forward peak; keep becomes the whole's. Set after make; false (and nothing
+    // changed) without maps or shares.
+    std::vector<float> orientedMap;
+    int orientedE = 0, orientedZ = 0;
+    float orientedShare[3] = {0, 0, 0}, randomShare[3] = {1, 1, 1};
+    float sunTravel[3] = {0, -1, 0}, sunHorizontal[3] = {1, 0, 0}, up[3] = {0, 1, 0};
+    bool orient(const HaloMaps& maps, double plates, double columns, double wobble, const float toSun[3], const float worldUp[3]);
+
     View view() const {
         View v;
         v.theta = theta.data(), v.rgb = rgb.data(), v.cdf = cdf.data(), v.count = int(theta.size());
+        if (!orientedMap.empty()) {
+            v.oriented = orientedMap.data(), v.orientedE = orientedE, v.orientedZ = orientedZ;
+            for (int c = 0; c < 3; ++c) v.orientedShare[c] = orientedShare[c], v.randomShare[c] = randomShare[c], v.sunTravel[c] = sunTravel[c];
+            for (int c = 0; c < 3; ++c) v.sunHorizontal[c] = sunHorizontal[c], v.up[c] = up[c];
+            v.sunCos = 0.99966f;  // within 1.5 degrees: the sun's disc and a little more
+        }
         return v;
     }
 };
+
+// Oriented crystals' maps as rainbow/halo_maps.cpp wrote them (HALOMAP1): read whole headers, maps on demand.
+struct HaloMaps {
+    std::string path, error;
+    unsigned kinds = 0, wobbles = 0, suns = 0, E = 0, Z = 0;
+    std::vector<float> wobble, sun, shape;
+    long dataAt = 0;
+
+    bool load(const std::string& file) {
+        path = file;
+        FILE* f = std::fopen(file.c_str(), "rb");
+        if (!f) {
+            error = "cannot open " + file;
+            return false;
+        }
+        char magic[8];
+        std::uint32_t head[5] = {0, 0, 0, 0, 0};
+        bool ok = std::fread(magic, 1, 8, f) == 8 && std::memcmp(magic, "HALOMAP1", 8) == 0 && std::fread(head, 4, 5, f) == 5 &&
+                  head[0] > 0 && head[0] < 16 && head[1] > 0 && head[1] < 16 && head[2] > 0 && head[2] < 1000 && head[3] > 1 &&
+                  head[3] < 4096 && head[4] > 1 && head[4] < 4096;
+        if (ok) {
+            kinds = head[0], wobbles = head[1], suns = head[2], E = head[3], Z = head[4];
+            wobble.resize(wobbles), sun.resize(suns), shape.resize(kinds);
+            ok = std::fread(wobble.data(), 4, wobbles, f) == wobbles && std::fread(sun.data(), 4, suns, f) == suns &&
+                 std::fread(shape.data(), 4, kinds, f) == kinds;
+            dataAt = std::ftell(f);
+        }
+        std::fclose(f);
+        if (!ok) error = "not a halo map file: " + file;
+        return ok;
+    }
+
+    // One map's forward share (removed, per channel) and density (E * Z * 3).
+    bool read(unsigned kind, unsigned w, unsigned s, float removed[3], std::vector<float>& map) const {
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) return false;
+        const long block = long(12 + size_t(E) * Z * 3 * 2);
+        bool ok = std::fseek(f, dataAt + block * long((kind * wobbles + w) * suns + s), SEEK_SET) == 0 && std::fread(removed, 4, 3, f) == 3;
+        std::vector<std::uint16_t> half(size_t(E) * Z * 3);
+        ok = ok && std::fread(half.data(), 2, half.size(), f) == half.size();
+        std::fclose(f);
+        if (!ok) return false;
+        map.resize(half.size());
+        for (size_t i = 0; i < half.size(); ++i) {
+            const std::uint32_t h = half[i], sign = (h & 0x8000u) << 16, e = (h >> 10) & 0x1fu, m = h & 0x3ffu;
+            std::uint32_t x = e ? sign | ((e + 112u) << 23) | (m << 13) : sign;  // subnormals as zero (the generator writes none)
+            float v;
+            std::memcpy(&v, &x, 4);
+            map[i] = v;
+        }
+        return true;
+    }
+
+    // A kind's map for a sun elevation and wobble (degrees), linear between the nearest made: its density and forward
+    // share. Reads the four maps around them alone.
+    bool resolve(unsigned kind, double sunDeg, double wobbleDeg, std::vector<float>& map, float removed[3]) const {
+        if (kind >= kinds) return false;
+        auto bracket = [](const std::vector<float>& at, double v, unsigned& i0, unsigned& i1, double& f) {
+            i0 = 0, i1 = 0, f = 0.0;
+            if (at.size() < 2 || v <= at.front()) return;
+            if (v >= at.back()) {
+                i0 = i1 = unsigned(at.size() - 1);
+                return;
+            }
+            while (i0 + 2 < at.size() && at[i0 + 1] <= v) ++i0;
+            i1 = i0 + 1, f = (v - at[i0]) / (at[i1] - at[i0]);
+        };
+        unsigned s0, s1, w0, w1;
+        double fs, fw;
+        bracket(sun, sunDeg, s0, s1, fs), bracket(wobble, wobbleDeg, w0, w1, fw);
+        map.assign(size_t(E) * Z * 3, 0.0f);
+        for (int c = 0; c < 3; ++c) removed[c] = 0.0f;
+        const unsigned ws[2] = {w0, w1}, ss[2] = {s0, s1};
+        const double wf[2] = {1.0 - fw, fw}, sf[2] = {1.0 - fs, fs};
+        std::vector<float> one;
+        float r[3];
+        for (int i = 0; i < 2; ++i)
+            for (int j = 0; j < 2; ++j) {
+                const double weight = wf[i] * sf[j];
+                if (weight <= 0) continue;
+                if (!read(kind, ws[i], ss[j], r, one)) return false;
+                for (size_t k = 0; k < map.size(); ++k) map[k] += float(weight * one[k]);
+                for (int c = 0; c < 3; ++c) removed[c] += float(weight * r[c]);
+            }
+        return true;
+    }
+};
+
+inline bool Mixer::orient(const HaloMaps& maps, double plates, double columns, double wobbleDeg, const float toSun[3], const float worldUp[3]) {
+    plates = std::clamp(plates, 0.0, 1.0), columns = std::clamp(columns, 0.0, 1.0 - plates);
+    const double oriented = plates + columns;
+    const double len = std::sqrt(double(toSun[0]) * toSun[0] + double(toSun[1]) * toSun[1] + double(toSun[2]) * toSun[2]);
+    const double ul = std::sqrt(double(worldUp[0]) * worldUp[0] + double(worldUp[1]) * worldUp[1] + double(worldUp[2]) * worldUp[2]);
+    if (!(oriented > 0) || !maps.kinds || !(len > 0) || !(ul > 0) || theta.empty()) return false;
+    const double s[3] = {toSun[0] / len, toSun[1] / len, toSun[2] / len}, u[3] = {worldUp[0] / ul, worldUp[1] / ul, worldUp[2] / ul};
+    const double sinEl = std::clamp(s[0] * u[0] + s[1] * u[1] + s[2] * u[2], -1.0, 1.0);
+    const double sunDeg = std::asin(sinEl) * 180.0 / 3.14159265358979323846;
+    std::vector<float> map(size_t(maps.E) * maps.Z * 3, 0.0f), one;
+    double keptOriented[3] = {0, 0, 0};
+    const double share[2] = {plates, columns};
+    for (unsigned kind = 0; kind < 2 && kind < maps.kinds; ++kind) {
+        if (share[kind] <= 0) continue;
+        float removed[3];
+        // A sun below the horizon (seen from above a cloud): its map at the horizon, as near as the maps go.
+        if (!maps.resolve(kind, std::max(0.0, sunDeg), wobbleDeg, one, removed)) return false;
+        for (int c = 0; c < 3; ++c) {
+            const double kept = share[kind] * (1.0 - removed[c]);
+            keptOriented[c] += kept;
+            for (size_t k = 0; k < one.size() / 3; ++k) map[k * 3 + size_t(c)] += float(kept * one[k * 3 + size_t(c)]);
+        }
+    }
+    for (int c = 0; c < 3; ++c) {
+        // Each part's density weighed by what it scatters past its peak; together they make the whole's keep.
+        const double randomKept = (1.0 - oriented) * keep[c];
+        const double whole = randomKept + keptOriented[c];
+        if (!(whole > 0)) return false;
+        randomShare[c] = float(randomKept / whole), orientedShare[c] = float(keptOriented[c] / whole);
+        if (keptOriented[c] > 0)
+            for (size_t k = 0; k < map.size() / 3; ++k) map[k * 3 + size_t(c)] = float(map[k * 3 + size_t(c)] / keptOriented[c]);
+        keep[c] = float(whole);
+    }
+    orientedMap = std::move(map), orientedE = int(maps.E), orientedZ = int(maps.Z);
+    for (int c = 0; c < 3; ++c) sunTravel[c] = float(-s[c]);
+    // The sun's way across the ground: toward it, less its height; straight overhead, any way square to up.
+    double hz[3] = {s[0] - sinEl * u[0], s[1] - sinEl * u[1], s[2] - sinEl * u[2]};
+    double h = std::sqrt(hz[0] * hz[0] + hz[1] * hz[1] + hz[2] * hz[2]);
+    if (!(h > 1e-9)) {
+        const double a[3] = {std::fabs(u[0]) < 0.9 ? 1.0 : 0.0, std::fabs(u[0]) < 0.9 ? 0.0 : 1.0, 0.0};
+        const double d = a[0] * u[0] + a[1] * u[1] + a[2] * u[2];
+        for (int c = 0; c < 3; ++c) hz[c] = a[c] - d * u[c];
+        h = std::sqrt(hz[0] * hz[0] + hz[1] * hz[1] + hz[2] * hz[2]);
+    }
+    for (int c = 0; c < 3; ++c) sunHorizontal[c] = float(hz[c] / h), up[c] = float(u[c]);
+    return true;
+}
 #endif
 
 }  // namespace rainbow

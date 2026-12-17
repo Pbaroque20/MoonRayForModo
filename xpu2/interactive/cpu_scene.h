@@ -1868,6 +1868,11 @@ inline const rainbow::Table* rainbowTable(const std::string& path){
  static std::mutex lock;static std::map<std::string,std::shared_ptr<rainbow::Table>> tables;
  std::lock_guard<std::mutex> guard(lock);auto f=tables.find(path);if(f!=tables.end())return f->second.get();
  auto t=std::make_shared<rainbow::Table>();if(!t->load(path))t.reset();tables[path]=t;return t.get();}
+// Oriented ice crystals' maps by path (rainbow/halo_maps.cpp), headers read once (RainVolume.cc haloMapsAt).
+inline const rainbow::HaloMaps* haloMaps(const std::string& path){
+ static std::mutex lock;static std::map<std::string,std::shared_ptr<rainbow::HaloMaps>> found;
+ std::lock_guard<std::mutex> guard(lock);auto f=found.find(path);if(f!=found.end())return f->second.get();
+ auto m=std::make_shared<rainbow::HaloMaps>();if(!m->load(path))m.reset();found[path]=m;return m.get();}
 inline volume::Shader admitRainVolume(const rdl::SceneObject& o,unsigned lightSet,Plan& plan){
  std::set<std::string> all;for(auto i=o.getSceneClass().beginAttributes();i!=o.getSceneClass().endAttributes();++i)all.insert((*i)->getName());
  attributes(o,all);
@@ -1897,6 +1902,13 @@ inline volume::Shader admitRainVolume(const rdl::SceneObject& o,unsigned lightSe
    if(all.count("rainbow_bands"))mixer->bands=get<rdl::Int>(o,"rainbow_bands");
    mixer->bowOnly=hide;  // the drops unseen: the bows' colours alone
    const bool made=rate>0.0f?mixer->makeRain(*table,rate):mixer->make(*table,f1("drop_radius"),std::max(0.0f,f1("drop_spread")));
+   // Oriented ice crystals (dwIceCloud's Crystal Orientation, RainVolume.cc): their phase for the sun's light, the
+   // sun and the world's up (Modo's y: XPU2 renders in world space).
+   if(made&&!(curtain.infinite||hide)&&all.count("halo_plates")&&all.count("halo_columns")){
+    const float plates=std::max(0.0f,f1("halo_plates")),columns=std::max(0.0f,f1("halo_columns"));
+    if(plates+columns>0.0f)if(const rainbow::HaloMaps* maps=haloMaps(get<rdl::String>(o,"halo_maps"))){
+     const float up[3]={0.0f,1.0f,0.0f};
+     mixer->orient(*maps,plates,columns,all.count("halo_wobble")?f1("halo_wobble"):2.0f,curtain.sunDirection,up);}}
    if(made){plan.rainbowMixers.push_back(mixer);plan.rainbowViews.push_back(mixer->view());
     if(curtain.infinite||hide){
      // An overlay (RainVolume.cc): no medium, the bow added to each ray crossing the curtain (async_integrator.h).

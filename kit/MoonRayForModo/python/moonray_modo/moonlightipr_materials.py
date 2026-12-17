@@ -2772,6 +2772,14 @@ class Compiler:
                 if len(rows) != 12 or not all(math.isfinite(v) for v in numbers):
                     raise ValueError('Material %s has an iridescent cloud that cannot be read' % name)
                 record += struct.pack('<fi12ff', numbers[0], self.grid(cloud['depth']) if cloud.get('depth') else -1, *rows, numbers[-1])
+                # Oriented ice crystals (form 'n', dwIceCloud's Crystal Orientation): plates' and columns' shares, their
+                # wobble in degrees, and their maps (rainbow/halo_maps.cpp); shares 0 and no file where there are none.
+                halo = rain.get('halo') or {}
+                numbers = [float(halo.get(key, default)) for key, default in (('plates', 0.0), ('columns', 0.0), ('wobble', 2.0))]
+                if not all(math.isfinite(v) for v in numbers):
+                    raise ValueError('Material %s has oriented ice crystals that cannot be read' % name)
+                maps = str(halo.get('maps') or '').encode('utf-8')
+                record += struct.pack('<3fI', *numbers, len(maps)) + maps
         if shimmer:
             # The lobe it tints (0 the specular, 1 the coat), its strength, exponent, thickness and its strength at 0 and
             # 90 degrees, then its colours from index 0 to 1.

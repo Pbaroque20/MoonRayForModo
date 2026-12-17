@@ -266,7 +266,7 @@ class Kit(unittest.TestCase):
         self.assertEqual((fog['rain']['rate'], fog['rain']['table']), (5.0, TABLE.resolve().as_posix()))
         self.assertEqual(moonlightipr_materials.FOG_RAIN, 4)
         loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
-        self.assertIn('if (mark != 0x6d534c4d)', loader)
+        self.assertIn('if (mark != 0x6e534c4d)', loader)
         self.assertIn('material.volumeRainbowTable = in.text(in.value<uint32_t>());', loader)
 
     def test_the_switch_reaches_all_three_engines(self):

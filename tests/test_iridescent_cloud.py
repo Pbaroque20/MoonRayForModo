@@ -135,7 +135,7 @@ class MoonLightIPR(unittest.TestCase):
     def test_form_m_carries_the_cloud(self):
         loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
         self.assertIn('material.volumeRainEdgeRadius = in.value<float>();', loader)
-        self.assertIn('if (mark != 0x6d534c4d)', loader)
+        self.assertIn('if (mark != 0x6e534c4d)', loader)
         writer = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/moonlightipr_materials.py').read_text(encoding='utf-8')
         self.assertIn("struct.pack('<fi12ff'", writer)
 

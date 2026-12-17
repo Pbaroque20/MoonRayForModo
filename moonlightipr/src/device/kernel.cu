@@ -2793,10 +2793,12 @@ struct FogPhase {
     float g;
     const rainbow::View* rain;
 };
-ML_INLINE float3 phaseColor(const FogPhase& ph, float cosine) {
-    if (!ph.rain) return vec(phase(cosine, ph.g));
+// Light arriving from toLight and leaving along wo (toward the viewer): by direction, for oriented ice crystals.
+ML_INLINE float3 phaseColor(const FogPhase& ph, float3 wo, float3 toLight) {
+    if (!ph.rain) return vec(phase(-dot(wo, toLight), ph.g));
+    const float travel[3] = {-toLight.x, -toLight.y, -toLight.z}, leave[3] = {wo.x, wo.y, wo.z};
     float rgb[3];
-    ph.rain->eval(cosine, rgb);
+    ph.rain->evalDirections(travel, leave, rgb);
     return make_float3(rgb[0], rgb[1], rgb[2]);
 }
 ML_INLINE const rainbow::View* fogRain(const DeviceVolume& fog) {
@@ -2847,12 +2849,12 @@ ML_INLINE float3 fogLight(float3 p, float3 wo, FogPhase g, float3 weight, bool l
         float lightPdf;
         const float3 toLight = sampleEnv(rnd(seed), rnd(seed), lightPdf);
         if (lightPdf > 0.0f)
-            radiance += clampSample(weight * sky * envRadiance(toLight) * shadow(p, toLight, seed, 1e16f, thin) * phaseColor(g, -dot(wo, toLight)) * (1.0f / lightPdf), lit);
+            radiance += clampSample(weight * sky * envRadiance(toLight) * shadow(p, toLight, seed, 1e16f, thin) * phaseColor(g, wo, toLight) * (1.0f / lightPdf), lit);
     }
     for (unsigned i = 0; i < params.distantLightCount; ++i) {
         const DeviceDistantLight& light = distantLights[i];
         const float3 toSun = sampleDistant(light, rnd(seed), rnd(seed));
-        radiance += clampSample(weight * distantRadiance(light, toSun) * shadow(p, toSun, seed, 1e16f, thin) * phaseColor(g, -dot(wo, toSun)) * (1.0f / distantPdf(light, toSun)), lit);
+        radiance += clampSample(weight * distantRadiance(light, toSun) * shadow(p, toSun, seed, 1e16f, thin) * phaseColor(g, wo, toSun) * (1.0f / distantPdf(light, toSun)), lit);
     }
     const unsigned firstLight = params.lightPick ? pickLight(lights, params.lightCount, rnd(seed)) : 0;
     const unsigned lastLight = params.lightPick ? firstLight + 1 : params.lightCount;
@@ -2861,7 +2863,7 @@ ML_INLINE float3 fogLight(float3 p, float3 wo, FogPhase g, float3 weight, bool l
         float distance, lampPdf;
         if (!sampleLight(lights[i], p, rnd(seed), rnd(seed), toLamp, distance, lampPdf, emitted)) continue;
         if (params.lightPick) lampPdf *= lights[i].pick;
-        radiance += clampSample(weight * emitted * shadow(p, toLamp, seed, distance * 0.999f, thin) * phaseColor(g, -dot(wo, toLamp)) * (1.0f / lampPdf), lit);
+        radiance += clampSample(weight * emitted * shadow(p, toLamp, seed, distance * 0.999f, thin) * phaseColor(g, wo, toLamp) * (1.0f / lampPdf), lit);
     }
     return radiance;
 }
@@ -3418,7 +3420,9 @@ extern "C" __global__ void __raygen__moonlightipr() {
                             rain->sample(d, fminf(rnd(seed), 0.99999994f), rnd(seed), out);
                             const float3 next = normalize(make_float3(out[0], out[1], out[2]));
                             const float cosine = dot(way, next), pdf = rain->pdf(cosine);
-                            rain->eval(cosine, rgb);
+                            // The light comes back along the path: arriving along -next, leaving along -way.
+                            const float travel[3] = {-next.x, -next.y, -next.z}, leave[3] = {-way.x, -way.y, -way.z};
+                            rain->evalDirections(travel, leave, rgb);
                             carried = pdf > 0.0f ? carried * make_float3(rgb[0], rgb[1], rgb[2]) * (1.0f / pdf) : vec(0.0f);
                             way = next;
                         } else
@@ -3482,7 +3486,8 @@ extern "C" __global__ void __raygen__moonlightipr() {
                         rain->sample(d, fminf(rnd(seed), 0.99999994f), rnd(seed), out);
                         const float3 next = normalize(make_float3(out[0], out[1], out[2]));
                         const float cosine = dot(way, next), pdf = rain->pdf(cosine);
-                        rain->eval(cosine, rgb);
+                        const float travel[3] = {-next.x, -next.y, -next.z}, leave[3] = {-way.x, -way.y, -way.z};
+                        rain->evalDirections(travel, leave, rgb);
                         carried = pdf > 0.0f ? carried * make_float3(rgb[0], rgb[1], rgb[2]) * (1.0f / pdf) : vec(0.0f);
                         way = next;
                     } else
