@@ -1758,3 +1758,63 @@ or a texture bound straight to the diffuse colour), and only at the grid's nodes
   is. A cell over a seam of its coordinates (spread over a quarter) keeps the nodes' colours.
 
 Switches: `XPU2_SESSION_RHEA_POSTER` (0: off), `_POSTER_SIZE` (64), `_POSTER_LEVELS` (4). Not yet seen in Modo.
+
+## 49. View-dependent light on by default; a lit first look measured and left off (2026-12-16)
+
+The user: "with Rhea, I was thinking to take the shadows to be done cheaper, and specular/reflections to just use cheap
+screen space reflections, while the albedo/diffuse stays as normal", then "get rhea looking and performing state of the
+art" and "if we can smoothen the radiance cache as well would be great".
+
+**The harness again** (`test-results/rhea-harness`, git-ignored): the scenes of sections 31 to 35 had gone with the
+worktree that held them. The Hyundai and the dragon over the sea exported again at 640 x 360
+(`tools/probe_cl_scene_export_xpu2.py`); their drags made by `make_steps.py` (the camera turned about the vertical through
+the point its line of sight comes nearest the origin: the car 1.5 degrees a step, behind the car 4, the dragon 1.5, 30
+steps); `rhea_compare.py` (the point store's `points_compare.py`, its log pattern brought up to the session's line, which
+now ends "; specular made again"). The reference: XPU2's own realtime frame of steps 10, 20 and 30 at 64 samples. Runs are
+deterministic: three runs of each setting behind the car agreed to the third decimal. Rhea's picture of a step matches
+its own step's reference best (step 10 against references 8 to 13: 0.85, 0.68, 0.28, 0.46, 0.56, 0.64).
+
+**Reflections** (relMSE, all pixels; steps 10 / 20 / 30):
+
+| | off (as before) | the environment (`SPECULAR`) | traced into the store (`SPEC_TRACE`) |
+|---|---|---|---|
+| car | 0.353 (0.36 / 0.36 / 0.34) | **0.307** (0.28 / 0.37 / 0.28) | 0.334 |
+| behind the car | 3.994 (0.34 / 0.55 / 11.1) | **0.725** (0.28 / 0.55 / 1.34) | 4.190 |
+| dragon | 2.011 | **1.922** | 1.923 (phase one 75 ms, 67 the others) |
+
+**`XPU2_SESSION_RHEA_SPECULAR` on by default.** The cells keep each surface's specular light and the light reflected
+toward the view that saw it (section 35); the specular light is made again for each view from the environment in the
+mirror direction. Behind the car, turned 120 degrees, the glossy body's highlights seen from the other side were shown
+where they no longer were (step 30: 11.1). Traced into the store the reflections are no better, and slower: the store's
+colour where the mirror ray lands is a surface's light toward another view, not toward this one. Screen-space
+reflections were not built: they would reflect only what is in the picture, which the store's own colour already
+reaches and measured no better.
+
+**A lit first look** (`XPU2_SESSION_RHEA_FIRST_LIGHT`, off): a surface the store does not know took its albedo lit by
+the scene's lights, the environment one of them, a shadow ray a sample (`ObjectWarp::firstLit`; `_SAMPLES`, `_PICK`),
+in place of the first look's albedo lit from the camera and, during a drag, the light filled in from the known around it.
+The first look alone changed nothing (it is the very first picture only); every view's unknown surfaces lit so, the car
+0.307, behind the car **1.672** (step 30: 4.18), the dragon 1.928. The car's dark paint is nearly all reflection: its
+diffuse light by one sample a light was further from XPU2 than a neighbour's light. Off. Shadows are otherwise XPU2's,
+learned: during a drag phase one traces no shadow rays to make cheaper.
+
+**Smoothing** (section 39) did not run in these drags: the fine grid is drawn in three rings, and the smoothing is in
+the one-ring adaptive pass alone; with one ring (`XPU2_SESSION_RHEA_RINGS=1`) its other condition was not met either
+("smoothed in 0.00 ms"), and where it runs it is on the CPU (60 ms a pass) here.
+
+**The cache smoothed by what it has learned** (`XPU2_SESSION_RHEA_CACHE_SMOOTH=<samples>`, off): a lookup's trilinear
+cells at a size give the share of their weight they lack of that many samples to the sizes above (`rheastore::means`,
+`ObjectStore::means`; `View::smoothSamples`, in the place of a pad). Measured on the build without OpenQMC (relMSE: all,
+plain surfaces, edges, grazing):
+
+| | off | 1 | 2 | 4 | 16 |
+|---|---|---|---|---|---|
+| car | 0.307 / 0.247 / 1.61 / 0.67 | 0.304 / 0.249 / 1.52 / 0.57 | 0.345 / 0.302 / 1.32 / 0.50 | 0.379 / 0.340 / 1.30 / 0.48 | 0.409 / 0.371 / 1.35 / 0.48 |
+| behind the car | 0.462 / 0.391 / 1.85 / 1.04 | 0.455 / 0.388 / 1.78 / 0.98 | 0.478 / 0.426 / 1.56 / 0.87 | 0.502 / 0.458 / 1.45 / 0.81 | 0.527 / 0.487 / 1.41 / 0.79 |
+| dragon | 1.924 | 1.932 | | 1.930 | 1.968 |
+
+Edges and grazing surfaces, where a fine cell has few samples, gain up to a fifth and a quarter; plain surfaces lose:
+there a fine cell's few samples are the light's own detail (a contact shadow, a falloff), which the coarser sizes blur.
+At one sample everything moves about 1%, the car and behind it better, the dragon worse. **Off by default**; a smoothing
+that tells noise from detail (each cell's variance, not its count) is what would be worth having on.
+

@@ -33,8 +33,17 @@ public:
     size_t pictureBytes() const { return pixels ? mappedBytes : 0; }
     template<class Sample>
     bool publish(const std::string& generation,const std::string& key,unsigned width,unsigned height,Sample sample) {
+        return publishBytes(generation,key,width,height,3*sizeof(float),[&](void* target){
+            float* destination=static_cast<float*>(target);
+            for(size_t i=0,count=size_t(width)*height;i<count;++i)sample(i,destination+i*3);
+        });
+    }
+    // A picture of bytesPerPixel bytes a pixel, written whole by fill(its memory): 12 (three floats) for a picture to
+    // convert, 4 for one ready to draw (8-bit RGBA, rows top to bottom, its key display8_...: shared_image.py).
+    template<class Fill>
+    bool publishBytes(const std::string& generation,const std::string& key,unsigned width,unsigned height,size_t bytesPerPixel,Fill fill) {
         if(!width || !height || !ready())return false;
-        const size_t count=size_t(width)*height,bytes=count*3*sizeof(float);
+        const size_t bytes=size_t(width)*height*bytesPerPixel;
         if(taken() && bytes==mappedBytes) {
             // The last picture taken: this one in its place.
             ResetEvent(ack);
@@ -49,8 +58,7 @@ public:
             if(!pixels){clear();return false;}
             mappedBytes=bytes;
         }
-        float* destination=static_cast<float*>(pixels);
-        for(size_t i=0;i<count;++i)sample(i,destination+i*3);
+        fill(pixels);
         publishedAt=GetTickCount64();
         MemoryBarrier();
         modoProtocolLine("@@MODO_SHARED " + generation + " " + key + " " + std::to_string(width) + " " + std::to_string(height) + " " + name);

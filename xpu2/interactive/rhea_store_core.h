@@ -90,7 +90,7 @@ struct View {
     double toCamera[4][4] = {};
     double fp[3] = {0, 0, 0};       // the perspective camera's focal point (camera space)
     int parts = 0;                  // the specular parts wanted (ObjectWarp::Options::specular)
-    int pad = 0;
+    float smoothSamples = 0;        // the cache smoothed by what it has learned (means); 0: off. In the place of a pad.
 };
 
 // A ray's lookup: found, the colour, the confidence and the sizes up it came from, the hit's depth and lifted depth's
@@ -193,7 +193,15 @@ RHEA_HD inline bool means(const View& s, const double p[3], const unsigned char 
             lsum += tri * e->v[VW];
         }
         if (wsum <= 0) continue;
-        const double take = (1.0 - have) * (wsum / 0.5 < 1.0 ? wsum / 0.5 : 1.0);
+        // The cache smoothed by how much it has learned (XPU2_SESSION_RHEA_CACHE_SMOOTH, the user 2026-12-16: "if we can smoothen
+        // the radiance cache"): a size whose cells hold fewer than smoothSamples samples about the point gives that share of its
+        // weight to the sizes above, so a fine cell's few noisy samples (a blotch) are smoothed by its coarser neighbours and
+        // one that has learned enough keeps its detail. 0: as before.
+        double take = (1.0 - have) * (wsum / 0.5 < 1.0 ? wsum / 0.5 : 1.0);
+        if (s.smoothSamples > 0 && k + 1 < levels) {
+            const double enough = lsum / wsum / double(s.smoothSamples);
+            take *= enough < 1.0 ? enough : 1.0;
+        }
         for (int q = 0; q < nv; ++q) acc[q] += take * c[q] / wsum;
         if (have == 0) {
             confidence = float(wsum < 1.0 ? wsum : 1.0);

@@ -41,9 +41,11 @@ class ReleasePackaging(unittest.TestCase):
         text = read('THIRD_PARTY.md')
         start = text.index('## OpenQMC')
         openqmc = text[start:text.index('\n## ', start + 3)]
-        self.assertIn('XPU2', openqmc)
-        self.assertIn('runtime-xpu2/OPENQMC_LICENSE.txt', openqmc)
-        self.assertIn("'OPENQMC_LICENSE.txt', 'OPENQMC_LICENSE_NVIDIA.txt'", read('xpu2/interactive/build_session.py'))
+        # MoonLightIPR's alone from 0.6.4: XPU2's OpenQMC draws were removed (they made no difference to its noise).
+        self.assertIn('MoonLightIPR', openqmc)
+        self.assertIn('runtime/moonlightipr/licenses/', openqmc)
+        self.assertNotIn('runtime-xpu2/OPENQMC_LICENSE.txt', openqmc)
+        self.assertNotIn('OPENQMC_LICENSE', read('xpu2/interactive/build_session.py'))
         self.assertIn('`bin/SDK-NOTICE.txt`', text)
         # Rhea in XPU2 has no Delaunator code since its probe frames went (2026-12-12): its notice stays with rhea/'s tools.
         self.assertIn('`rhea/DELAUNATOR_LICENSE.txt`. Rhea in XPU2 uses none of it.', text)

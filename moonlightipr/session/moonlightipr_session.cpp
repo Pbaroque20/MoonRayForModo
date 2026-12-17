@@ -24,6 +24,7 @@
 //                                        first, as the session starts); nothing comes until
 //   @@MODO_SESSION COMPILED <generation>   it is done
 #include "moonlightipr/moonlightipr.h"
+#include "display_lut.h"
 #include "scene_loader.h"
 #include "modo_shared_image.h"
 
@@ -163,9 +164,15 @@ int main(int argc, char** argv) {
         renderer.setAovs(true);
         moonlightipr::SceneLoader loader(renderer);
         std::cout << "MoonLightIPR GPU preview on " << renderer.deviceName() << std::endl;
-        Commands commands;
+        // Kept for the life of the process, never destroyed: its reader thread is detached and still blocked on standard
+        // input when the session ends, and a failure's return used to destroy its lock under it, the thread then
+        // throwing std::system_error ("Invalid argument") and the process ending 0xC0000409 with the failure unsaid.
+        Commands& commands = *new Commands;
         ModoSharedImage sharedImage;
         std::vector<float> pixels;
+        // A followed drag's pictures sent ready to draw (display_lut.h), in a mapping of their own (another size).
+        ModoSharedImage displayImage;
+        DisplayTable displayTable;
 
         // How long a render is spread over at least (see the render loop). MOONLIGHTIPR_PACE, in seconds, chooses for
         // experiments; 0 renders as fast as the graphics card can.
@@ -240,6 +247,12 @@ int main(int argc, char** argv) {
             std::getline(command >> std::ws, path);     // a path may contain spaces
             moonlightipr::SceneSettings settings;
             if (verb == "quit") return 0;
+            if (verb == "display") {
+                // "display <n> <path>": the display table a drag's pictures are drawn through; no path, none.
+                if (path.empty()) displayTable.clear();
+                else if (!displayTable.load(path)) std::cerr << "MoonLightIPR display table not read: " << path << std::endl;
+                continue;
+            }
             if (verb == "vectors") {
                 // "vectors <0|1> <moment>": the scene held at that moment of its shutter, for motion vectors without
                 // motion blur; 0, spread over the shutter as before. Read as the next scene is.
@@ -337,6 +350,18 @@ int main(int argc, char** argv) {
                 }
             };
             auto publish = [&]() {
+                // A drag's step, its beauty looked at, the display table loaded: sent ready to draw.
+                if (settings.drag && displayTable.ready() && aovShown < 0 && !passShown) {
+                    if (!displayImage.ready()) return false;
+                    const std::string key = readPicture(settings);
+                    if (key == "beauty") {
+                        samplesSent(generation, renderer.sampleCount());
+                        const bool sent = displayImage.publishBytes(generation, "display8_beauty", settings.width, settings.height, 4,
+                            [&](void* target) { displayTable.apply(pixels.data(), settings.width, settings.height, static_cast<uint8_t*>(target)); });
+                        if (sent) published = renderer.sampleCount();
+                        return sent;
+                    }
+                }
                 if (!sharedImage.ready()) return false;
                 const std::string key = readPicture(settings);
                 samplesSent(generation, renderer.sampleCount());

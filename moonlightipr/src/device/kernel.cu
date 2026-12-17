@@ -2802,6 +2802,30 @@ ML_INLINE float3 phaseColor(const FogPhase& ph, float cosine) {
 ML_INLINE const rainbow::View* fogRain(const DeviceVolume& fog) {
     return fog.rainbow && fog.rainbow <= params.rainbowCount ? reinterpret_cast<const rainbow::View*>(params.rainbows) + (fog.rainbow - 1) : nullptr;
 }
+// An iridescent cloud's table at p (rainbow/cloud_depth.h): its droplets' size by its depth there, from the edge's
+// (rainbow) to the core's (rainbow + rainSizes - 1); any other rain's one table.
+ML_INLINE const rainbow::View* fogRainAt(const DeviceVolume& fog, float3 p) {
+    const rainbow::View* first = fogRain(fog);
+    if (!first || fog.rainSizes < 2 || !fog.depth || fog.rainbow - 1 + fog.rainSizes > params.rainbowCount) return first;
+    const float d = tex3D<float>(fog.depth, dot(vec(fog.depthRows), p) + fog.depthRows[3], dot(vec(fog.depthRows + 4), p) + fog.depthRows[7],
+                                 dot(vec(fog.depthRows + 8), p) + fog.depthRows[11]);
+    const float share = fminf(1.0f, fmaxf(0.0f, d / fog.coreDepth));
+    return first + int(share * float(fog.rainSizes - 1) + 0.5f);
+}
+// The rain a grid fog scatters by at p: the rain fog that stops the most light there (its table at p, fogRainAt), or
+// none (MoonRay's integrator takes the one scattering most, tools/port_rainbow.py).
+ML_INLINE const rainbow::View* gridRain(float3 p) {
+    const DeviceVolume* fogs = reinterpret_cast<const DeviceVolume*>(params.volumes);
+    const rainbow::View* best = nullptr;
+    float most = 0.0f;
+    for (unsigned i = 0; i < params.volumeCount; ++i) {
+        const DeviceVolume& fog = fogs[i];
+        if (!fog.grid || !fog.rainbow) continue;
+        const float there = (fog.extinction[0] + fog.extinction[1] + fog.extinction[2]) * fogDensity(fog, p);
+        if (there > most) most = there, best = fogRainAt(fog, p);
+    }
+    return best;
+}
 // A way for light to go on from a point in fog, drawn as the fog sends it: mostly straight on where g is near 1.
 ML_INLINE float3 samplePhase(float3 forward, float g, float u1, float u2) {
     float cosine;
@@ -3384,9 +3408,21 @@ extern "C" __global__ void __raygen__moonlightipr() {
                             clamped = true;
                             stops = thick;
                         }
+                        // An iridescent cloud's or other rain's droplets here (gridRain): their table, each colour its own way.
+                        const rainbow::View* rain = gridRain(here);
                         if (bounces)
-                            if (fogCounts) radiance += fogLight(here, -way, FogPhase{even, nullptr}, carried * sent, clamped, seed, less, sky);
-                        way = samplePhase(way, even, rnd(seed), rnd(seed));
+                            if (fogCounts) radiance += fogLight(here, -way, FogPhase{even, rain}, carried * sent, clamped, seed, less, sky);
+                        if (rain) {
+                            const float d[3] = {way.x, way.y, way.z};
+                            float out[3], rgb[3];
+                            rain->sample(d, fminf(rnd(seed), 0.99999994f), rnd(seed), out);
+                            const float3 next = normalize(make_float3(out[0], out[1], out[2]));
+                            const float cosine = dot(way, next), pdf = rain->pdf(cosine);
+                            rain->eval(cosine, rgb);
+                            carried = pdf > 0.0f ? carried * make_float3(rgb[0], rgb[1], rgb[2]) * (1.0f / pdf) : vec(0.0f);
+                            way = next;
+                        } else
+                            way = samplePhase(way, even, rnd(seed), rnd(seed));
                     }
                     break;
                 }

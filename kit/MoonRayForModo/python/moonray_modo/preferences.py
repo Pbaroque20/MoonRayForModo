@@ -38,7 +38,7 @@ KEYS = {
     # 0: an idle renderer is kept until its scene closes (Panel._scene_closed), its GPU given no work meanwhile.
     'idle_release_minutes': (0, int),
     'persistent_preview': (True, bool), 'memory_hud': (True, bool),
-    'ipr': (False, bool), 'show_buckets': (True, bool), 'worker_tiles': (True, bool), 'handoff_tiles': (True, bool), 'clay': ('materials', str),
+    'ipr': (False, bool), 'show_buckets': (True, bool), 'rt_motion_blur': (True, bool), 'worker_tiles': (True, bool), 'handoff_tiles': (True, bool), 'clay': ('materials', str),
     # The kit's own, with no control: XPU2's hand-off tiles (Show Handoff Tiles) drawn over a realtime preview too.
     # Off, they show over renders only: realtime starts again at every edit, and its hand-offs flicker over the picture.
     'handoff_tiles_realtime': (False, bool),
@@ -107,8 +107,6 @@ KEYS = {
     'wireframe_presence': (True, bool),
     # An 8-bit texture turned linear by the sRGB curve in MoonRay, not a power of 2.2 (native.srgb_curve).
     'srgb_curve': (True, bool),
-    # XPU2 draws its samples past the first hit from OpenQMC's Owen-scrambled Sobol sequence (native.openqmc); off by default.
-    'openqmc': (False, bool),
     # MoonRay given an ocean's shorter waves as a normal map (native.ocean_split).
     'ocean_split': (True, bool),
     # VDB fire coloured by its temperature (native.vdb_blackbody).

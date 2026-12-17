@@ -15,6 +15,7 @@
 #include "volume_emission.h"
 // Rainbows in rain (MOONRAY_MODO_RAINBOW, tools/port_rainbow.py): a RainVolume's drops scatter by a table per colour.
 #include "../../rainbow/rain_overlay.h"
+#include "../../rainbow/cloud_depth.h"
 
 namespace xpu2::interactive::volume {
 using surface::V3;
@@ -108,7 +109,27 @@ struct Shader {
     float rainToLocal[12];   // world to the curtain's, 3x4 rows
     float rainHalf[3];
     U32 rainOverlay;  // an overlay's place among the plan's rain overlays, plus one (0: none)
+    // An iridescent cloud (RainVolume's edge_drop_radius on a VDB): rainSizes phases from the edge's droplets to the
+    // core's, side by side in the grids' rainbows from rainbow on, its depth (rainbow/cloud_depth.h) a dense grid
+    // (rainDepthGrid, the depth in each cell's first float) read through rainToLocal (world to the block's unit cube),
+    // and the depth at which the droplets reach the core's size. 0 sizes: one phase throughout.
+    U32 rainSizes;
+    U32 rainDepthGrid;
+    float rainCoreDepth;
 };
+// The phase a rain volume takes at world point p: an iridescent cloud's for its droplets there (tools/port_rainbow.py's
+// modo_rainbow::at), else its one table. Its depth without a grid: the core's.
+X2_HD inline U32 rainAt(const Shader& s, const Grids& grids, V3 p) {
+    if (!s.rainbow || s.rainSizes < 2) return s.rainbow;
+    rainbow::CloudDepth c;
+    if (s.rainDepthGrid < grids.count && grids.grids[s.rainDepthGrid].dense) {
+        const Grid& g = grids.grids[s.rainDepthGrid];
+        c.cells = g.dense, c.stride = 3, c.n[0] = g.dims[0], c.n[1] = g.dims[1], c.n[2] = g.dims[2], c.coreDepth = s.rainCoreDepth;
+        for (int k = 0; k < 12; ++k) c.toLocal[k] = s.rainToLocal[k];
+    }
+    const float q[3] = {p.x, p.y, p.z};
+    return s.rainbow + U32(rainbow::cloudSize(rainbow::cloudShare(c, q), int(s.rainSizes)));
+}
 // A rain curtain drawn as an overlay (Infinite Depth, Hide Drops; rainbow/rain_overlay.h): its curtain in world space and
 // its phase among the grids' rainbows (the index, not plus one).
 struct RainOverlay {
@@ -411,7 +432,7 @@ X2_CALL Coefficients evalShadersAt(const Shader* shaders, const Grids& grids, U3
                 c.sigmaT = plus(c.sigmaT, sigmaTLocal);
                 c.sigmaS = plus(c.sigmaS, scatter);
                 anisotropy = plus(anisotropy, scaled(scatter, locals[v].g));
-                if (s.rainbow && lum(scatter) > rainBest) rainBest = lum(scatter), rainView = s.rainbow;
+                if (s.rainbow && lum(scatter) > rainBest) rainBest = lum(scatter), rainView = rainAt(s, grids, p);
                 if (s.rainbow) rainScatter += lum(scatter);
                 if (emissions) emissions[v] = locals[v].emission;
             } else {
@@ -476,7 +497,8 @@ X2_CALL Coefficients evalShadersAt(const Shader* shaders, const Grids& grids, U3
     c.g = lum(anisotropy);
     const float normalization = lum(c.sigmaS);
     if (normalization > 0.0f) c.g /= normalization;
-    if (mode != OverlapSum) rainView = chosen < MaxVolumes && !(cutouts && shaders[chosen].cutout) ? shaders[chosen].rainbow : 0;
+    if (mode != OverlapSum)
+        rainView = chosen < MaxVolumes && !(cutouts && shaders[chosen].cutout) ? rainAt(shaders[chosen], grids, p) : 0;
     rainFinish(c, anisotropy, rainScatter, rainView, mode != OverlapSum);
     return c;
 }

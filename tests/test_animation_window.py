@@ -200,7 +200,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("'xpu2_motion'", self.read('preferences.py').split('def ')[0])
         panel = self.read('panel.py')
         self.assertIn('if not held and self._preview_blurred():', panel)
-        self.assertIn("not self.ipr_mode.isChecked() or not self._motion_wanted():return False", panel)
+        self.assertIn("not self.ipr_mode.isChecked() or not self._rt_blur() or not self._motion_wanted():return False", panel)
 
     def test_realtime_does_not_take_over_a_blurred_renders_reading(self):
         self.assertIn("if bool(scene.get('motion_steps'))!=self._preview_blurred():return None", self.read('panel.py'))

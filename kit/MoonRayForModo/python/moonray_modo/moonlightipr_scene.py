@@ -45,6 +45,8 @@ SUBDIVISION_QUADS = 3000000
 SCENE_DENOISE, SCENE_WORKING_SPACE, SCENE_MOTION, SCENE_PRESENCE_SHADOWS, SCENE_FLAT_OUT = 1, 2, 4, 8, 16
 # Keep Metallic Flakes (denoising.keeps_flakes): the session's denoiser sets the glitter's light apart (Renderer::setKeepFlakes).
 SCENE_KEEP_FLAKES = 32
+# A step of a followed drag (render.DRAG_SAMPLES): the session shades it as a material preview (one bounce, one light).
+SCENE_DRAG = 64
 ENVIRONMENT_ROWS = 64
 # What diffuse light sees, what the camera sees, what reflections see, what refractions see: the order the session reads them.
 ENVIRONMENT_PARTS = ('lighting', 'background', 'reflected', 'through')
@@ -1003,18 +1005,23 @@ def displacement_inputs(material):
 
 
 def displaced(mesh, key, flags, payload, materials, material_index, warnings, limit=None, camera=None, width=0, moonray_cap=True,
-              even_budget=None, cap=None):
+              even_budget=None, cap=None, programs=None):
     """A mesh as the session displaces it, where one of its materials displaces it (form 'L'): after its data, how many
     times to split each triangle into four, the material its instances give it, and each displacing material's
     program (moonlightipr_materials.displacement_tree), as its count and its operations. The key then names the
-    displacement too, which a change to it makes again."""
+    displacement too, which a change to it makes again. programs: each material's program by its tag, worked out once
+    a pack and shared (moonlightipr_scene._pack)."""
     from .moonlightipr_materials import displacement
+    programs = {} if programs is None else programs
     tags = face_tags.worn(mesh)
     distances = []
     read = b''
     for tag in sorted(tags):
-        held = materials.get(tag if tag in materials else '')
-        program = displacement(held) if held else None
+        name = tag if tag in materials else ''
+        held = materials.get(name)
+        if name not in programs:
+            programs[name] = displacement(held) if held else None
+        program = programs[name]
         if program:
             read += displacement_inputs(held)
         if program:
@@ -1417,6 +1424,43 @@ def light_sets(scene, named, linked, instances, warnings):
     return words, table
 
 
+# The materials of the last scene packed, as compiled (the compiler's state after them, and their records), by what they
+# were compiled from. A step of a camera drag changes none of it, and compiling every material again was two thirds of
+# its packing: about 140 of 210 ms on a car of 25 materials (the user's drags, 2026-12-16), which held a followed drag to
+# about seven steps a second. Lights and the rest add to the compiler after the materials, never changing what is there.
+_MATERIALS_HELD = {}
+_COMPILER_STATE = ('textures', 'slots', 'grids', 'layers', 'tiles', 'tile_runs', 'missing')
+
+
+def _materials_compiled(compiler, materials, runtime, side, textures, width):
+    """The materials' records, compiled into compiler; taken from the last pack where nothing they come from changed."""
+    import json
+    try:
+        key = json.dumps([materials, str(runtime), side, textures, width], sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        key = None
+    held = _MATERIALS_HELD.get('state') if key is not None and _MATERIALS_HELD.get('key') == key else None
+    if held is not None:
+        for name, value in held.items():
+            setattr(compiler, name, _copied(value))
+        return list(_MATERIALS_HELD['records'])
+    records = [compiler.material(materials[tag], tag or 'base material') for tag in sorted(materials)]
+    _MATERIALS_HELD.clear()
+    if key is not None:
+        _MATERIALS_HELD.update(key=key, records=list(records),
+                               state={name: _copied(getattr(compiler, name)) for name in _COMPILER_STATE})
+    return records
+
+
+def _copied(value):
+    """A copy of a compiler container: its own dicts and lists, the records in them shared (they are not changed)."""
+    if isinstance(value, dict):
+        return {k: (list(v) if isinstance(v, list) else v) for k, v in value.items()}
+    if isinstance(value, list):
+        return list(value)
+    return value
+
+
 def pack(scene, width, height, environment=0.15, known=(), samples=256, denoise=True, runtime=None):
     # Ocean nodes' tiles are made for the frame being packed (ocean.writing), with the kit's modo_ocean.dll.
     from . import ocean
@@ -1636,13 +1680,14 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     # (camera_clip, dome_eye, frame_noise).
     # Form 'h': a material may have a back material, MoonRay's DwaTwoSidedMaterial (moonlightipr_layered.two_sided).
     # Form 'k': the render booleans' cuts (render_booleans.description), after the light sets.
-    parts = [b'MLSl',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
+    parts = [b'MLSm',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
                                   | (SCENE_WORKING_SPACE if working else 0) | (SCENE_MOTION if motion else 0)
                                   # See-through surfaces cast whole shadows unless the scene asks for lighter ones, as in MoonRay.
                                   | (SCENE_PRESENCE_SHADOWS if settings.get('enable_presence_shadows') else 0)
                                   # A playblast's frame: every sample, as fast as the graphics card can.
                                   | (SCENE_FLAT_OUT if scene.get('_flat_out') else 0)
-                                  | (SCENE_KEEP_FLAKES if denoise and keeps_flakes(scene) else 0)),
+                                  | (SCENE_KEEP_FLAKES if denoise and keeps_flakes(scene) else 0)
+                                  | (SCENE_DRAG if scene.get('_drag') else 0)),
              # The scene's sample clamp, and from which bounce it holds, the subsurface scatterings a path may have and the roughness
              # clamp (form 'Q'); then how each further bounce in fog counts for less (form 'G').
              # Its own Sample Clamp, Clamp From Bounce and Roughness Clamp (scene_setup): MoonRay's stay MoonRay's. A scene
@@ -1735,7 +1780,9 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
             warnings.append('MoonLightIPR shows %s without the fog MoonRay fills it with.' % (held.get('name') or tag))
     # VDB volumes: each a unit cube over its grid, in a material that is the fog.
     from .moonlightipr_volumes import fogs as vdb_fogs
-    fogs = vdb_fogs(scene, runtime, warnings)
+    # With the MoonRay items as the scene had them (listed): preview_entities made them into what is drawn and let the
+    # list go, and an iridescent cloud's fog is its item's (moonlightipr_volumes.clouds).
+    fogs = vdb_fogs(dict(scene, entities=listed), runtime, warnings)
     for _, tag, fog in fogs:
         materials[tag] = fog
     materials = solid_regions(scene.get('meshes', []), materials)
@@ -1757,7 +1804,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     if not (dielectrics.on(scene.get('render_settings')) and dielectrics_override()):
         materials = {tag: ({k: v for k, v in m.items() if k != dielectrics.KEY} if isinstance(m, dict) and m.get(dielectrics.KEY) else m)
                      for tag, m in materials.items()}
-    records = [compiler.material(materials[tag], tag or 'base material') for tag in sorted(materials)]
+    records = _materials_compiled(compiler, materials, runtime, realtime_side, scene.get('_moonlightipr_textures'), width)
     # Lights now, since a filter's ramp or a light's picture adds to the images.
     # Where each light is when the shutter closes: lights move as the camera and the meshes do.
     closing = {'distant': [], 'local': []}
@@ -1785,10 +1832,17 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     from . import moonlightipr_detail
     from .moonlightipr_materials import displacement as displacement_program
 
+    # Whether each material displaces, worked out once a pack: asked mesh by mesh, a car's 320 meshes worked out its
+    # 25 materials' programs 456 times (about 20 ms of each step of a drag).
+    displacing = {}
+
     def displaces(mesh):
         for tag in face_tags.worn(mesh):
-            held = materials.get(tag if tag in materials else '')
-            if held and displacement_program(held):
+            name = tag if tag in materials else ''
+            if name not in displacing:
+                held = materials.get(name)
+                displacing[name] = displacement_program(held) if held else None
+            if displacing[name]:
                 return True
         return False
     global LAST_REFINABLE
@@ -1887,7 +1941,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
                                         cutting if scene.get('_draft') and wears_ocean(mesh, materials, seas)
                                         else sea_camera if sea_camera is not None else scene.get('camera'), width,
                                         not wears_ocean(mesh, materials, seas), even_budget,
-                                        None if wears_ocean(mesh, materials, seas) else cap)
+                                        None if wears_ocean(mesh, materials, seas) else cap, programs=displacing)
         if key not in order:
             order[key] = len(meshes)
             # Send the data once per session; later scenes refer to it by key.

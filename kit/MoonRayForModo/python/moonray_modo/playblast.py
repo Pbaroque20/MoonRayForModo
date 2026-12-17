@@ -29,7 +29,7 @@ class Playblast(QtCore.QObject):
             raise ValueError('File prefix must use letters, digits, underscores or hyphens')
         self.panel, self.directory, self.prefix, self.fps = panel, Path(directory), prefix, float(fps)
         self.width, self.samples = max(16, int(width)), max(1, int(samples))
-        self.motion = bool(motion)
+        self.motion = None if motion is None else bool(motion)  # None: each frame as the scene asks (Render Animation)
         self.frames = list(range(first, last+1, step))
         self.total = len(self.frames)
         self.frame = first

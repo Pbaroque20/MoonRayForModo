@@ -1146,7 +1146,11 @@ def meshes(data, materials, warnings, scene=None):
                 mesh['velocities'] = segment['velocities']
             coordinates = _coordinates()
             descriptors = coordinates.descriptors({tag:material})
-            projected = any(d.get('projection','uv')!='uv' for d in descriptors.values())
+            # A projection that differs from one copy to the next: one in the world's space (a copy stands elsewhere in
+            # it), or Front (the camera sees each copy elsewhere). One in the object's own space is the same on every
+            # copy, so such copies are still one mesh and its instances (the user, 2026-12-16: a replicator's 2,652
+            # copies of 7 meshes went to XPU2 each a mesh of its own, past its count budget).
+            projected = any(_per_copy(d) for d in descriptors.values())
             named_values = {}
             for key, descriptor in descriptors.items():
                 if descriptor.get('projection','uv') != 'uv':
@@ -1173,6 +1177,13 @@ def meshes(data, materials, warnings, scene=None):
             separate=projected or not dict(settings)['share_instances']
             for surface in (surfaces if separate else surfaces[:1]):
                 value = dict(mesh,uv_sets=dict(named_values),matrix=surface['matrix'])
+                if not separate:
+                    # The object's own space's projections, once for the mesh and all its instances.
+                    for key,descriptor in descriptors.items():
+                        if descriptor.get('projection','uv') != 'uv':
+                            value['uv_sets'][key] = _derived('projected:%s:%s' % (key, None), (vertices, segment['faces']),
+                                lambda descriptor=descriptor, matrix=value['matrix']: coordinates.mesh_corners(descriptor,
+                                    vertices,segment['faces'],[],matrix))
                 if separate:
                     value['name'] = surface['source_item']
                     value['identity'] = surface['source_item']+'|'+copy_key(surface)+'|'+tag+'|'+str(segment_index)
@@ -1190,6 +1201,13 @@ def meshes(data, materials, warnings, scene=None):
                     value['instance_ids'] = [s['source_item']+'|'+copy_key(s) for s in surfaces]
                 result.append(value)
     return result
+
+
+def _per_copy(descriptor):
+    """Whether a texture's projection differs for each copy of a mesh placed elsewhere: any but UV that is in the
+    world's space, and Front (the render camera's) in either."""
+    projection = descriptor.get('projection','uv')
+    return projection != 'uv' and (projection == 'front' or not descriptor.get('object_space'))
 
 
 def extra_geometry(data,warnings):

@@ -66,7 +66,7 @@ class OverrideSections(unittest.TestCase):
                 self.assertIsNotNone(current, control.get('val'))
                 current.append(control.get('val').split()[1].split('.')[-1])
         self.assertEqual(list(sections), ['Additions to MoonRay', "Changes to MoonRay's behaviour"])
-        self.assertEqual(len(sections['Additions to MoonRay']) + len(sections["Changes to MoonRay's behaviour"]), 50)
+        self.assertEqual(len(sections['Additions to MoonRay']) + len(sections["Changes to MoonRay's behaviour"]), 49)   # 50 until XPU2's OpenQMC sampling went (0.6.4)
         for key in ('roundEdges', 'booleans', 'rainbow', 'tiltShift', 'backplate', 'dielectrics'):
             self.assertIn(key, sections['Additions to MoonRay'])
         for key in ('openMeshRefraction', 'mirroredMeshes', 'premultipliedExr', 'srgbCurve', 'ngonEars'):

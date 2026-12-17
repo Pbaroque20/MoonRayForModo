@@ -206,6 +206,18 @@ size_t geometryBudget() {
 // The geometry the card holds (cpu::Limits::gpuBytes): its memory less a fifth for the rest of the frame and Modo's
 // viewport, over GeometryVramFootprint. Past it the largest meshes are left to the CPU lane (cpu::routeMeshes), where
 // before the scene fell back whole. XPU2_SESSION_GPU_GEOMETRY_MB sets it (tests).
+// The vertices and triangles the scene may have (cpu::Limits::vertices, ::triangles): as many as the card's geometry
+// budget holds (gpuGeometryBudget), a position and a triangle each (12 + 12 bytes), never fewer than the fixed 16
+// million it had (a smaller card keeps falling back where it did) nor more than OptiX takes. The fixed count sent a
+// 24 GB card's replicator of 2,652 small copies to MoonRay XPU (the user, 2026-12-16: "the RTX 3090 has room").
+// XPU2_SESSION_GEOMETRY_COUNT sets it (millions).
+size_t geometryCountFor(size_t gpuBytes) {
+    if (const char* m = std::getenv("XPU2_SESSION_GEOMETRY_COUNT"))
+        if (const double n = std::atof(m); n > 0) return std::clamp<size_t>(size_t(n * 1e6), 1, cpu::HardGeometryCount);
+    if (gpuBytes == ~size_t(0)) return cpu::DefaultGeometryCount;  // no card read: as before
+    return std::clamp<size_t>(gpuBytes / 24, cpu::DefaultGeometryCount, cpu::HardGeometryCount);
+}
+
 size_t gpuGeometryBudget() {
     if (const char* mb = std::getenv("XPU2_SESSION_GPU_GEOMETRY_MB"))
         if (const long long n = std::atoll(mb); n > 0) return size_t(n) << 20;
@@ -1159,6 +1171,7 @@ struct Scene {
             cpu::Limits limits;
             limits.bytes = geometryBudget();
             limits.gpuBytes = gpuGeometryBudget();
+            limits.vertices = limits.triangles = geometryCountFor(limits.gpuBytes);
             // A coarse first pass for realtime and renders alike. Renders waited for the full geometry from 2026-12-11, where
             // their coarse pass rendered nearly to the end and then started again (the user's mosquito: "restarts from coarse
             // to fine"); the full frame's pictures now go on from the coarse pass's, mixed with them till they are as far on
@@ -1282,6 +1295,7 @@ struct Scene {
         cpu::Limits limits;
         limits.bytes = geometryBudget();
         limits.gpuBytes = gpuGeometryBudget();
+        limits.vertices = limits.triangles = geometryCountFor(limits.gpuBytes);
         limits.cancel = cancel;
         if (fullDetail) {
             limits.coarse = true;
@@ -4481,14 +4495,22 @@ int session(const Args& args, const fs::path& directory) {
                     // View-dependent light (rhea/DESIGN.md 35): a surface's specular light made again for each view from the
                     // light reflected toward it (needs the /rhea_diffuse output). Its reflectance's most and the share of a
                     // cell's samples that must know their reflection.
-                    rheaView.op.specular = envOn("XPU2_SESSION_RHEA_SPECULAR", false);
+                    // On by default since 2026-12-16 (rhea/DESIGN.md 49): the error 13% lower on the car, 37 to 88% behind it,
+                    // 4% on the dragon, against XPU2's own frames; its time the same.
+                    rheaView.op.specular = envOn("XPU2_SESSION_RHEA_SPECULAR", true);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPEC_MAX")) rheaView.op.specMax = std::max(0.0, std::atof(v));
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPEC_SHARE")) rheaView.op.specShare = std::clamp(std::atof(v), 0.0, 1.0);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPEC_BLUR")) rheaView.op.specBlur = std::clamp(std::atof(v), 0.0, 3.0);
                     rheaView.op.specTrace = envOn("XPU2_SESSION_RHEA_SPEC_TRACE", false);
+                    // A first look lit by the scene's lights, shadows by a shadow ray a sample (ObjectWarp::Options::firstLight).
+                    rheaView.op.firstLight = envOn("XPU2_SESSION_RHEA_FIRST_LIGHT", false);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_FIRST_LIGHT_SAMPLES")) rheaView.op.firstLightSamples = std::clamp(std::atoi(v), 1, 16);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_FIRST_LIGHT_PICK")) rheaView.op.firstLightPick = std::clamp(std::atoi(v), 1, 64);
                     // Edges by object and crease (rhea/DESIGN.md 38), and cells of one object each.
                     rheaView.op.objectEdges = envOn("XPU2_SESSION_RHEA_OBJECT_EDGES", false);
                     rheaView.op.storeObjects = envOn("XPU2_SESSION_RHEA_STORE_OBJECTS", true);
+                    // The cache smoothed by what it has learned: the samples a size must hold about a point to keep its weight.
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_CACHE_SMOOTH")) rheaView.op.storeSmoothSamples = std::clamp(std::atof(v), 0.0, 1e6);
                     rheaView.op.storeSparse = envOn("XPU2_SESSION_RHEA_SPARSE", true);  // on by default (the user, 2026-11-28: it works, Rhea faster)
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPARSE_TOLERANCE")) rheaView.op.storeSparseTolerance = std::clamp(std::atof(v), 0.0, 10.0);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPARSE_MIN")) rheaView.op.storeSparseMinWeight = std::clamp(std::atof(v), 0.0, 1000.0);

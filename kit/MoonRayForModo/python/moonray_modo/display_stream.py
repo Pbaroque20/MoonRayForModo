@@ -37,12 +37,9 @@ def _read(stream,size):
   result.extend(block)
  return bytes(result)
 
-def convert(pixels,width,height,kind,settings,runtime,source=None):
- global _process,_signature
- if kind=='cryptomatte':
-  helper=Path(runtime)/'modo_display_stream.exe';stat=helper.stat()
-  if not _crypto_capability(str(helper),stat.st_mtime_ns,stat.st_size):raise ValueError('Selected runtime needs the updated Cryptomatte display processor')
-  if source is None:raise ValueError('Cryptomatte preview requires a completed multichannel buffer')
+def command(kind,settings,runtime):
+ """The display processor's command line for these settings, and its signature (the files it reads, as they are
+ now): a processor started for another signature is started again (display_async starts it the same way)."""
  v=display.values({'view':'raw'}) if kind=='cryptomatte' else display.values(settings)
  for key in ('lut','config'):
   if v[key] and not display.built_in(v[key]) and not Path(v[key]).is_file():raise ValueError('Missing '+key+' file: '+v[key])
@@ -51,6 +48,15 @@ def convert(pixels,width,height,kind,settings,runtime,source=None):
  # Rebuild processors if the user edits the configuration or LUT in place.
  stamp=tuple((str(Path(v[k]).resolve()),Path(v[k]).stat().st_mtime_ns,Path(v[k]).stat().st_size) for k in ('lut','config') if v[k] and not display.built_in(v[k]))
  signature=(tuple(args),stamp)
+ return args,signature
+
+def convert(pixels,width,height,kind,settings,runtime,source=None):
+ global _process,_signature
+ if kind=='cryptomatte':
+  helper=Path(runtime)/'modo_display_stream.exe';stat=helper.stat()
+  if not _crypto_capability(str(helper),stat.st_mtime_ns,stat.st_size):raise ValueError('Selected runtime needs the updated Cryptomatte display processor')
+  if source is None:raise ValueError('Cryptomatte preview requires a completed multichannel buffer')
+ args,signature=command(kind,settings,runtime)
  if source is None and (width<=0 or height<=0 or len(pixels)!=width*height*12):raise ValueError('Invalid float image size')
  with _lock:
   if _signature!=signature or _process is None or _process.poll() is not None:

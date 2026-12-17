@@ -30,9 +30,6 @@
 #include "aov_state.h"
 #include "camera_core.h"
 #include "dielectric_core.h"
-// OpenQMC (Apache-2.0) as plain integer arithmetic (native-port/modo_openqmc.h): XPU2's OpenQMC sampling (its preference,
-// XPU2_MODO_OPENQMC; off by default) and Rhea's phase 2, the same numbers on both lanes.
-#include "../../native-port/modo_openqmc.h"
 
 namespace xpu2::interactive::async {
 
@@ -330,18 +327,6 @@ X2_HD inline bool frameCacheAt(const mixed::Config& c, V3 P, V3 N, V3& C) {
     if (!(surface::dot(N, surface::add(eye, surface::mul(P, -1.0f))) > 0.0f)) return false;
     C = V3{v[0], v[1], v[2]};
     return true;
-}
-// OpenQMC's Owen-scrambled Sobol sequence for a vertex past the first (the plan's qmcDepth: XPU2's OpenQMC sampling, and
-// Rhea's phase 2): a pixel's samples (index) stratified over one domain a branch and bounce. The branch is a
-// deterministic tree address (childBranch), so the same choice in every sample of the pixel draws from the same domain,
-// as MoonLightIPR's qmc.h keys its domains by the part of a bounce.
-X2_HD inline void qmcPair(const mixed::Config& c, U32 pixel, U64 index, U64 branch, U32 depth, float& a, float& b) {
-    U64 k = (branch ^ (U64(depth) << 48) ^ (U64(pixel) << 20) ^ U64(c.seed)) * 0x9e3779b97f4a7c15ull;
-    k ^= k >> 29;
-    float v[2];
-    modoOqmcDraw(U32(k ^ (k >> 32)), U32(index), 2, v);
-    a = v[0];
-    b = v[1];
 }
 }  // namespace paths
 
@@ -2990,8 +2975,6 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                     r[0] = sample::draw(strat, sample::CameraDimensions + 2, c.sampling);
                     r[1] = sample::draw(strat, sample::CameraDimensions + 3, c.sampling);
                 }
-                // Past the first hit, with OpenQMC sampling (and in Rhea's phase 2): OpenQMC's stratified pair for this light.
-                else if (pv.nonMirrorDepth < c.qmcDepth) qmcPair(c, pixel, U64(index) * nl + s, lightAddress, pv.depth, r[0], r[1]);
                 V3 wi;
                 lights::Hit lh;
                 if (!lights::sample(L, st.P, cullN, r, wi, lh, footprint)) {
@@ -3247,8 +3230,6 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                     r1 = sample::draw(strat, sample::CameraDimensions, c.sampling);
                     r2 = sample::draw(strat, sample::CameraDimensions + 1, c.sampling);
                 }
-                // Past the first hit, with OpenQMC sampling (and in Rhea's phase 2): OpenQMC's stratified pair for this lobe.
-                else if (!mirror && pv.nonMirrorDepth < c.qmcDepth) qmcPair(c, pixel, U64(index) * nk + i, lobeBranch, pv.depth, r1, r2);
                 V3 wi;
                 float pdf;
                 Color f;

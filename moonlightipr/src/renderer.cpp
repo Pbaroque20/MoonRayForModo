@@ -367,6 +367,8 @@ struct Renderer::Impl {
     // (DeviceGlitter::flakes); the materials' paint slots as uploaded, and which hold glitter, whose flakes pointer is set
     // as a render starts (flakeTarget).
     bool keepFlakes = false;
+    bool lightPickScene = false;   // more than four lights: one picked a sample (setLights)
+    bool dragShading = false;      // a followed drag's step (setDragShading)
     Buffer flakes, instancers, rests;
     DevicePtr instancersAt = 0, restsAt = 0;
     std::vector<DeviceIridescence> paintSlots;
@@ -1949,7 +1951,7 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
                 usedGrids.push_back(glow);
             }
         }
-        if (materials[i].volumeRain && materials[i].volumeGrid < 0) {
+        if (materials[i].volumeRain) {
             // Rain (Rainbows in rain): its drops' table mixed for its rain, as MoonRay's RainVolume mixes it; what of
             // the drops' scattering is their forward peak goes on as it was, so the fog stops that much less.
             static std::mutex tablesLock;
@@ -1987,10 +1989,33 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
                 rainMixers.push_back(std::move(mixer));
                 rainOverlays.push_back(o);
             } else if (made) {
-                for (int c = 0; c < 3; ++c) fog.extinction[c] *= mixer.keep[c];
+                // A haze takes each colour by its own and absorbs some of what it stops (its table: RainVolume.cc's).
+                for (int c = 0; c < 3; ++c) fog.extinction[c] *= mixer.keep[c] * mixer.extinction[c], fog.albedo[c] *= mixer.albedo[c];
                 rainViews.push_back(mixer.view());
                 rainMixers.push_back(std::move(mixer));
                 fog.rainbow = unsigned(rainViews.size());
+                // An iridescent cloud (form 'm'): its droplets from the edge's size to the core's, a table each after the
+                // one above (which stays first's place-holder: the sizes follow it), picked by its depth grid in the kernel.
+                const float edge = materials[i].volumeRainEdgeRadius;
+                const int32_t depth = materials[i].volumeRainDepthGrid;
+                if (edge > 0.0f && materials[i].volumeRainRate <= 0.0f && depth >= 0 && size_t(depth) < impl->grids.size() && impl->grids[depth]) {
+                    constexpr int n = 16;
+                    const double e = std::max(1e-4f, edge), core = std::max(1e-4f, materials[i].volumeDropRadius);
+                    const unsigned first = unsigned(rainViews.size());
+                    bool all = true;
+                    for (int k = 0; k < n && all; ++k) {
+                        rainbow::Mixer sized;
+                        all = sized.make(*held, float(e * std::pow(core / e, double(k) / (n - 1))), materials[i].volumeDropSpread);
+                        if (all) rainViews.push_back(sized.view()), rainMixers.push_back(std::move(sized));
+                    }
+                    if (all) {
+                        fog.rainbow = first + 1, fog.rainSizes = n;
+                        fog.depth = static_cast<unsigned long long>(impl->grids[depth]->object);
+                        std::copy(materials[i].volumeRainDepthRows, materials[i].volumeRainDepthRows + 12, fog.depthRows);
+                        fog.coreDepth = std::max(1e-6f, materials[i].volumeRainCoreDepth);
+                        usedGrids.push_back(depth);
+                    }
+                }
             }
         }
         table[i].flags = (table[i].flags & ~MATERIAL_HAIR) | MATERIAL_VOLUME;
@@ -2468,7 +2493,8 @@ void Renderer::setLights(const Light* lights, size_t count) {
         light.cumulative = running += light.pick;
     }
     if (!table.empty()) table.back().cumulative = 1.0f;
-    impl->params.lightPick = count > 4;
+    impl->lightPickScene = count > 4;
+    impl->params.lightPick = impl->lightPickScene || (impl->dragShading && count > 1);   // params.lightCount is set below
     impl->lightDistributions.upload(distributions);
     for (size_t i = 0; i < count; ++i)
         if (distributionStart[i] != size_t(-1)) table[i].distribution = impl->lightDistributions.ptr + distributionStart[i] * sizeof(float);
@@ -2594,6 +2620,16 @@ void Renderer::setSampleClamp(float value, uint32_t depth) {
 
 void Renderer::setMaxSubsurface(uint32_t perPath) {
     impl->params.maxSubsurface = perPath;
+    impl->restart();
+}
+
+void Renderer::setDragShading(bool on) {
+    // One light a sample, picked by power, while a drag is followed (as a scene of more than four lights always is):
+    // only with two lights or more. The kernel reads the light it picks, and with none (a scene lit by its environment
+    // alone, the AC Cobra) that read was past the table's end: CUDA error 700 on the first drag step.
+    if (impl->dragShading == on) return;
+    impl->dragShading = on;
+    impl->params.lightPick = impl->lightPickScene || (on && impl->params.lightCount > 1);
     impl->restart();
 }
 

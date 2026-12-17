@@ -11,7 +11,7 @@ MODES = (('From above the surface, down its normal', 3), ('From the camera', 0),
          ('From the surface, along the reflection of the camera', 2))
 
 
-def scene(snapshot, mesh, size, udim=1001, mode=3):
+def scene(snapshot, mesh, size, udim=1001, mode=3, round_edges=True):
     """The snapshot as it is baked: rendered through a bake camera on the mesh named, which is a Modo item's name or
     identity, into a square picture size across. No other camera is the render camera, and no region is cut out."""
     if int(size) not in SIZES:
@@ -32,6 +32,10 @@ def scene(snapshot, mesh, size, udim=1001, mode=3):
         meshes.append(held)
     made = dict(snapshot, entities=entities, width=int(size), height=int(size), meshes=meshes)
     made.pop('region', None)
+    # Include rounded edges off (the user, 2026-12-16: a check box to bake the rounded edges or not): the mesh as
+    # modelled, its edges' rounding left out (round_edges.emit).
+    if not round_edges:
+        made['_no_round_edges'] = True
     return made
 
 

@@ -11,7 +11,7 @@ ONLY='only:'
 
 
 class AnimationDialog(QtWidgets.QDialog):
-    def __init__(self, settings, parent=None, values=None):
+    def __init__(self, settings, parent=None, values=None, camera_status=None):
         super().__init__(parent)
         # What it opens with: sequence_plan.window_values, the scene's settings and what it last rendered with.
         values=values or {}
@@ -64,7 +64,14 @@ class AnimationDialog(QtWidgets.QDialog):
         self.type.currentIndexChanged.connect(self.update_summary)
         form.addRow('Frames as',self.type)
         self.settings=settings
-        self.motion=QtWidgets.QCheckBox('Include motion blur');self.motion.setChecked(bool(values.get('motion',False)));form.addRow(self.motion)
+        # No motion blur switch of its own (the user, 2026-12-16): each frame is blurred as Render blurs it, by Motion Blur in
+        # Render Settings or on the camera rendered through at that frame (animation.scene_motion). What the camera
+        # rendered through has on is shown instead, for the frames chosen (camera_status: animation.camera_status).
+        self.camera_status=camera_status
+        self.camera=QtWidgets.QLabel();self.camera.setWordWrap(True)
+        self.camera.setToolTip('The camera the frames are rendered through (a Camera Sequence\'s for each frame) and what it has on. '
+                               'Change them on the camera, or Motion Blur in Render Settings for every camera.')
+        form.addRow('Camera',self.camera)
         # Off: the frames premultiplied, the visible environment taken out (black where the alpha is 0, the sky its own
         # layer), as the MoonRay Source Override "Premultiplied OpenEXR alpha" makes them. On: as they render, opaque.
         self.environment=QtWidgets.QCheckBox('Keep environment background in the beauty');self.environment.setChecked(bool(values.get('environment',False)))
@@ -79,7 +86,15 @@ class AnimationDialog(QtWidgets.QDialog):
         buttons.button(QtWidgets.QDialogButtonBox.Ok).setText('Render sequence')
         buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);form.addRow(buttons)
         for control in (self.first,self.last,self.step,self.digits):control.valueChanged.connect(self.update_summary)
+        for control in (self.first,self.last,self.step):control.valueChanged.connect(self.update_camera)
+        self.update_camera()
         self.prefix.textChanged.connect(self.update_summary);self.update_summary()
+
+    def update_camera(self,*args):
+        if self.camera_status is None:
+            self.camera.setText('As the scene asks at each frame.');return
+        try:self.camera.setText(self.camera_status(self.first.value(),self.last.value(),self.step.value()))
+        except Exception as exc:self.camera.setText('Could not be read: %s'%exc)
 
     def browse(self):
         folder=QtWidgets.QFileDialog.getExistingDirectory(self,'Animation output folder',self.folder.text())
@@ -99,7 +114,7 @@ class AnimationDialog(QtWidgets.QDialog):
     def kept(self):
         """What the window has now, as it is kept with the scene for the next time it opens."""
         return {'engine':self.engine.currentData(),'folder':self.folder.text().strip(),'prefix':self.prefix.text(),'digits':self.digits.value(),'first':self.first.value(),
-                'last':self.last.value(),'step':self.step.value(),'fps':self.fps.value(),'motion':self.motion.isChecked(),
+                'last':self.last.value(),'step':self.step.value(),'fps':self.fps.value(),
                 'environment':self.environment.isChecked()}
 
     def export_as(self):

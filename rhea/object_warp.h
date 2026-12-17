@@ -257,6 +257,7 @@ public:
         // (of sparseMinWeight at least) does not foresee its light within sparseTolerance (relative): fine cells where the
         // light changes (shadows' edges, highlights), coarse ones where it is smooth. Cells there already keep learning.
         bool sparse = false;
+        double smoothSamples = 0;  // the cache smoothed by what it has learned (means); 0: off
         double sparseTolerance = 0.08, sparseMinWeight = 2.0;
     };
     // What a learning picture's pixel adds besides its outputs (Realtime::learn, from its own first hit): its object, and
@@ -725,6 +726,7 @@ public:
     // The lookups' view for the card (its options' part).
     void cardView(xpu2::interactive::rheastore::View& v) const {
         v.levels = op.levels, v.byObject = op.byObject ? 1 : 0, v.scale = op.scale, v.grazing = op.grazing;
+        v.smoothSamples = float(op.smoothSamples);
     }
     // The environment's colour in a direction (trace space): false where no picture has shown it.
     bool skyAt(const D3& d, float rgb[3]) const {
@@ -947,7 +949,9 @@ private:
                 lsum += tri * e->v[VW];
             }
             if (wsum <= 0) continue;
-            const double take = (1.0 - have) * std::min(1.0, wsum / 0.5);
+            // The cache smoothed by what it has learned (Options::smoothSamples; rheastore::means, the card's, the same).
+            double take = (1.0 - have) * std::min(1.0, wsum / 0.5);
+            if (op.smoothSamples > 0 && k + 1 < levels) take *= std::min(1.0, lsum / wsum / op.smoothSamples);
             for (int q = 0; q < nv; ++q) acc[q] += take * c[q] / wsum;
             if (have == 0) {
                 confidence = float(std::min(1.0, wsum));
@@ -1132,6 +1136,12 @@ public:
         bool specular = false;
         double specMax = 1.5, specShare = 0.3;
         bool specTrace = false;  // the reflected ray traced (a surface in the way: its colour), else the environment alone
+        // A first look lit as the scene lights it (XPU2_SESSION_RHEA_FIRST_LIGHT, the user, 2026-12-16: "shadows done
+        // cheaper"): a surface the store does not know, which was its albedo lit from the camera, takes each light's
+        // light (the environment's too: it is one of the plan's lights) with one shadow ray a sample, firstLightSamples
+        // samples a light; past firstLightPick lights, that many picked at random a node, each weighed by the count.
+        bool firstLight = false;
+        int firstLightSamples = 1, firstLightPick = 4;
         double specBlur = 0.15;  // the reflection's blur (radians): the environment's filtered over it, a surface's cells as wide
         // Edges by object and crease (DESIGN.md 38; XPU2_SESSION_RHEA_OBJECT_EDGES): grid corners of different objects, or
         // whose normals part by more than creaseCos, are no smooth surface (their pixels traced each); the fills take a
@@ -1378,7 +1388,10 @@ public:
                     for (int ch = 0; ch < 3; ++ch) o.dif[ch] = parts.diffuse[ch];
             }
             o.weight = o.known ? 1.0f : found ? float(0.25 * std::max(0.0f, o.conf) / (1.0 + std::max(0, up - op.trustUp))) : 0.0f;
-            if ((!found && firstLook) || (op.draft && !o.known)) {
+            // A surface the store does not know: lit by the scene's lights where firstLight is on, in every view (filled
+            // from the known around it otherwise, fillNodes, whose light behind a car turned 120 degrees was another
+            // surface's); the first look alone otherwise.
+            if ((!found && (firstLook || op.firstLight)) || (op.draft && !o.known)) {
                 surface::Lambert l{};
                 backend.material(hit, ray, l);
                 o.a[0] = l.albedo.x, o.a[1] = l.albedo.y, o.a[2] = l.albedo.z;
@@ -1408,6 +1421,11 @@ public:
                 }
                 o.rgb[0] = float(base[0] * lit + sheen[0] + l.emission.x), o.rgb[1] = float(base[1] * lit + sheen[1] + l.emission.y),
                 o.rgb[2] = float(base[2] * lit + sheen[2] + l.emission.z);
+                if (op.firstLight && scene.plan && !scene.plan->lights.empty()) {
+                    double irr[3];
+                    if (firstLit(scene, backend, ray, hit, irr))
+                        for (int ch = 0; ch < 3; ++ch) o.rgb[ch] = float(base[ch] * irr[ch] / 3.14159265358979 + sheen[ch] + (&l.emission.x)[ch]);
+                }
                 o.known = true, o.weight = 1.0f, o.conf = 0.0f, o.fill = true;
                 // Rhea Draft: lit as the view is (lightFills), here where every fill is made, a grid node's and a pixel's
                 // own ray's alike (the pixels between nodes stayed dark when only the nodes were, 2026-11-28).
@@ -2793,6 +2811,56 @@ private:
     // surfaces' light over their albedo (a floor lit as the floor is, a wall as the wall), else, for an object the store
     // knows nothing of yet, the view's median light (the mean let a white sofa light a dark wooden floor white). Both
     // eased from view to view (half each) so a fill does not pulse as the known share changes.
+    // The light a point of a surface the store does not know gets from the scene's lights (Options::firstLight): for each
+    // light (or firstLightPick of them, picked), its samples' radiance times the cosine over their pdf, where a shadow ray
+    // reaches it. The irradiance, each channel; false where it cannot be worked out. Its numbers come from the ray's
+    // direction, the same for the same pixel from one step to the next, so the noise does not crawl as the view moves.
+    bool firstLit(const async::CpuScene& scene, const async::CpuBackend& backend, const surface::Ray& ray, const resume::Hit& hit,
+                  double irr[3]) const {
+        namespace xl = xpu2::interactive::lights;
+        irr[0] = irr[1] = irr[2] = 0.0;
+        if (hit.geom == ~0u || !scene.plan) return false;
+        const auto& all = scene.plan->lights;
+        const std::uint32_t count = std::uint32_t(all.size());
+        if (!count) return false;
+        std::uint32_t bits[3];
+        std::memcpy(&bits[0], &ray.direction.x, 4), std::memcpy(&bits[1], &ray.direction.y, 4), std::memcpy(&bits[2], &ray.direction.z, 4);
+        std::uint64_t state = (std::uint64_t(bits[0]) * 0x9e3779b97f4a7c15ull) ^ (std::uint64_t(bits[1]) << 21) ^ (std::uint64_t(bits[2]) * 0xbf58476d1ce4e5b9ull);
+        auto next = [&]() {
+            state += 0x9e3779b97f4a7c15ull;
+            std::uint64_t z = state;
+            z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull, z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+            return float((z ^ (z >> 31)) >> 40) * 0x1p-24f;
+        };
+        const surface::V3 n = hit.normal, p = hit.point;
+        const std::uint32_t set = backend.lightSet(hit.geom);
+        const std::uint32_t picks = count <= std::uint32_t(std::max(1, op.firstLightPick)) ? count : std::uint32_t(std::max(1, op.firstLightPick));
+        const double weight = double(count) / picks;
+        const int per = std::max(1, op.firstLightSamples);
+        for (std::uint32_t k = 0; k < picks; ++k) {
+            const std::uint32_t i = picks == count ? k : std::min(count - 1, std::uint32_t(next() * count));
+            if (!backend.inSet(set, i)) continue;
+            const xl::Light& L = backend.light(i);
+            for (int s = 0; s < per; ++s) {
+                float r[3] = {next(), next(), next()};
+                surface::V3 wi;
+                xl::Hit lh;
+                if (!xl::sample(L, p, &n, r, wi, lh)) continue;
+                float pdf = 0.0f;
+                const surface::V3 li = xl::eval(L, p, wi, lh, pdf);
+                const float cosine = n.x * wi.x + n.y * wi.y + n.z * wi.z;
+                if (!(pdf > 0.0f) || !(cosine > 0.0f) || !std::isfinite(pdf)) continue;
+                float near = 0.0f, far = std::isfinite(lh.distance) ? xl::HitEpsilonEnd * lh.distance : INFINITY;
+                // Its start and end as a shadow ray toward the light keeps them (paths::lightShadowSpanScalar).
+                near = std::max(near, L.minShadowDistance);
+                far = std::max(far - (L.clearRadiusFalloff > 0.0f ? 0.0f : L.clearRadius), near);
+                if (!backend.visible(hit.origin, wi, near, far)) continue;
+                const double f = weight * cosine / (double(pdf) * per);
+                irr[0] += li.x * f, irr[1] += li.y * f, irr[2] += li.z * f;
+            }
+        }
+        return std::isfinite(irr[0] + irr[1] + irr[2]);
+    }
     float draftLight_[3] = {1, 1, 1};
     bool draftLightSet_ = false;
     std::unordered_map<std::uint32_t, std::array<float, 3>> objLight_;

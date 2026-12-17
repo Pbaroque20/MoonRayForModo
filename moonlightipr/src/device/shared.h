@@ -227,7 +227,13 @@ struct DeviceVolume {
     unsigned long long glow;    // a 3D texture of how much light the fog gives off, times emission; or 0
     float glowRows[12];         // scene to that grid's own unit cube
     unsigned rainbow;           // rain (Rainbows in rain): its drops' table in LaunchParams::rainbows, plus one; 0 none
-    unsigned rainbowPad;
+    // An iridescent cloud (rainbow/cloud_depth.h): rainSizes tables from rainbow on, the edge's droplets to the core's,
+    // picked by its depth texture (a 3D texture of each place's depth in, or 0) read through depthRows (the scene to its
+    // unit cube), coreDepth deep for the core's. 0 sizes: rainbow's one table throughout.
+    unsigned rainSizes;
+    float coreDepth;
+    unsigned long long depth;
+    float depthRows[12];
 };
 
 // A toon material's ramps, each read from 0 to 1 in TOON_STEPS steps. The diffuse ramp is looked up by how far the

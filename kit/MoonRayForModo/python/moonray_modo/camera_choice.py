@@ -79,8 +79,26 @@ def modo_render_moonray(scene=None):
         return None
 
 
+# The camera rendered through, kept while the mouse is held: it cannot be chosen anew in the middle of a drag, and each
+# step of a followed drag asked three times, each a look through every item of the scene (about 5 ms a step).
+_HELD = [None]
+
+
 def current(scene=None):
     """The id of the MoonRay camera being rendered through, or '' for the Modo camera."""
+    try:
+        from . import interaction
+        held = interaction.dragging()
+    except Exception:
+        held = False
+    if held and _HELD[0] is not None:
+        return _HELD[0]
+    chosen = _current(scene)
+    _HELD[0] = chosen if held else None
+    return chosen
+
+
+def _current(scene=None):
     chosen = next((item.id for item in cameras(scene) if rendering(item)), '')
     if not chosen:
         made = modo_render_moonray(scene)

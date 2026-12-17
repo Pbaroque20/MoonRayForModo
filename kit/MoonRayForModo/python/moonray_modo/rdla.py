@@ -29,6 +29,23 @@ GLASS_SKY_LPE = "C(<TS>|<TG>|<Ts>)*<L.'modo_environment'>"
 GLASS_LIT_LPE = "C(<TS>|<TG>|<Ts>)*(<R.>|<TD>|<V.>).*<L.'modo_environment'>"
 
 
+
+def _expanded_for_links(scene):
+    """The items whose instances are written each a mesh of its own (geometry.render_meshes) for their light links: those
+    MoonRay's Light Links set (production objects), and, where Modo's own light links are on (native_light_links),
+    the instances of a mesh placed by items other than the mesh's own: a Modo mesh instance is an item of its own, in
+    its own groups. A replicator's copies are its own item's, linked as it is, so they stay its instances: every
+    instance in the scene was split for Modo's links before, a replicator's 2,652 copies of 7 meshes going to XPU2 as
+    as many meshes, past its geometry count (the user's scene, 2026-12-16)."""
+    from .lighting import owner
+    found={identity for identity,v in scene.get('production',{}).get('objects',{}).items()
+           if v.get('link_enabled') or v.get('shadow_exclude') or v.get('light_filters') or v.get('mesh_light')}
+    if scene.get('native_light_links',{}).get('lights'):
+        for mesh in scene.get('meshes',[]):
+            placed={str(v).split('|')[0] for v in mesh.get('instance_ids',[])}
+            if placed-{owner(mesh)}:found|=placed
+    return found
+
 def number(value):
     value = float(value)
     if not math.isfinite(value):
@@ -579,7 +596,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     from . import cryptomatte
     crypto=bool((output_file or scene.get('preview_buffer_files')) and cryptomatte.enabled(scene))
     placed=[]
-    render_meshes=list(geometry.render_meshes(scene.get('meshes',[]),expand_instances=True if scene.get('native_light_links',{}).get('lights') else {identity for identity,v in scene.get('production',{}).get('objects',{}).items() if v.get('link_enabled') or v.get('shadow_exclude') or v.get('light_filters') or v.get('mesh_light')}))
+    render_meshes=list(geometry.render_meshes(scene.get('meshes',[]),expand_instances=_expanded_for_links(scene)))
     # Named UV sets that are their meshes' own UVs: read from modo_primary_uv by the materials written below, and not
     # written again with the meshes (coordinates.aliased_keys).
     from . import coordinates as coordinates_

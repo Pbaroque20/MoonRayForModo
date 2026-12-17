@@ -168,7 +168,8 @@ def register():
                         else:
                             stroke.Begin(lx.symbol.iSTROKE_LINES if kind=='lines' else lx.symbol.iSTROKE_LINE_STRIP,itemColor,1.0)
                             for point in data:stroke.Vertex(point3(point),lx.symbol.iSTROKE_ABSOLUTE)
-                    if name=='VdbGeometry':self.draw_grid(read,stroke,itemColor)
+                    # A VDB shape's grid, and an iridescent cloud's (one file, no sequence).
+                    if name in ('VdbGeometry','IridescentCloudVolume'):self.draw_grid(read,stroke,itemColor,name=='VdbGeometry')
                     if world:self.draw_sea(read,stroke,itemColor,matrix)
                 except Exception:
                     # Kept for probes (entities.DRAW_FAULTS), the last of each kind of item; never shown, never raised.
@@ -200,7 +201,7 @@ def register():
                 params={key:value(key) for key in ocean_plane.OCEAN_KEYS if key in kinds}
                 ocean_viewport.draw(stroke,self.item.Ident(),params,lx.service.Selection().GetTime(),matrix[13],
                                     max(value('tile_size'),1e-3),max(value('viewport_spacing'),0.05),max(value('viewport_distance'),1.0),itemColor)
-            def draw_grid(self,read,stroke,itemColor):
+            def draw_grid(self,read,stroke,itemColor,sequenced=True):
                 """A VDB shape's grid: the box it fills and points where it is thick (vdb_preview), of the frame's own
                 file in a sequence; nothing until they are ready."""
                 from moonray_modo import vdb_preview
@@ -210,6 +211,10 @@ def register():
                     return read.String(self.item,index) if kind=='s' else read.Integer(self.item,index)
                 model=channel('model','s') or ''
                 if not model:return
+                if not sequenced:
+                    shown=vdb_preview.ready(model,channel('density_grid','s'))
+                    if shown and vdb_preview.draw(stroke,shown,itemColor):self.grid_shown=shown
+                    return
                 parameters={'model':model,'static':channel('static','i'),'modo_frame_offset':channel('modo_frame_offset','i'),
                             'modo_sequence_hold':channel('modo_sequence_hold','i')}
                 found=model
@@ -324,14 +329,14 @@ def register():
         try:return sorted({item.name for item in scene.items('sunLight',superType=False)})
         except (LookupError,RuntimeError,TypeError):return []
 
-    def rain_sun(item,scene):
+    def rain_sun(item,scene,title='Rain Volume',toward_sun=False):
         """A new rain volume's sun (the user, 2026-12-09: set when it is made): the scene's one directional light, or the
         one the user picks where there are several, or a new one where there is none; then the curtain stood where its
         rainbow shows, across the ground from the sun and facing the render camera."""
         import math,modo
         prefix=entities.CHANNEL_PREFIX;suns=sun_lights(scene)
         if not suns:
-            if modo.dialogs.yesNo('Rain Volume','A rainbow needs a sun, and the scene has no directional light. Add one as the sun?')!='yes':
+            if modo.dialogs.yesNo(title,'Its bows and rings need a sun, and the scene has no directional light. Add one as the sun?')!='yes':
                 return
             taken={other.name for other in scene.items()};label,count='Sun',1
             while label in taken:
@@ -344,14 +349,26 @@ def register():
             modo.LocatorSuperType(sun).rotation.set((math.radians(-30.0),0.0,0.0))
             suns=[sun.name]
         if len(suns)>1:
-            modo.dialogs.alert('Rain Volume','The scene has %d directional lights: choose the one that is the sun under Rain > Sun (%s).'
-                               %(len(suns),', '.join(suns)),'info')
+            modo.dialogs.alert(title,'The scene has %d directional lights: choose the one that is the sun under %s > Sun (%s).'
+                               %(len(suns),title.split()[0],', '.join(suns)),'info')
             return
         item.channel(prefix+'modo_sun').set(suns[0])
         camera=scene.renderCamera
         if camera is None:return
         try:
             from moonray_modo.host import world_matrix
+            if toward_sun:
+                # An ice cloud: toward the sun, facing the camera, its halos about the sun.
+                placed=entities.ice_place(world_matrix(camera),world_matrix(scene.item(suns[0])))
+                if placed:
+                    where,turns=placed;locator=modo.LocatorSuperType(item)
+                    locator.position.set(where);locator.rotation.set(turns)
+                    if item.type==entities.item_type('IridescentCloudVolume'):
+                        # Its VDB about a kilometre across, as such clouds are (a file's units are its maker's).
+                        from moonray_modo import vdb_preview
+                        found=vdb_preview.extent(text(item,prefix+'model'),text(item,prefix+'density_grid'))
+                        if found and max(found)>0:locator.scale.set((1000.0/max(found),)*3)
+                return
             size=[float(item.channel(prefix+'modo_size.'+axis).get()) for axis in 'XYZ']
             placed=entities.rain_place(world_matrix(camera),world_matrix(scene.item(suns[0])),size)
             if placed:
@@ -757,7 +774,7 @@ def register():
                 # A portal shows an environment or a distant light, not any light.
                 if (name,key)==('PortalLight','light'):category=('EnvLight','DistantLight')
                 # A rain volume's sun: any of the scene's directional lights, MoonRay's or Modo's own.
-                if (name,key)==('RainVolume','modo_sun'):category='sun'
+                if name in ('RainVolume','FogVolume','IceCloudVolume','IridescentCloudVolume') and key=='modo_sun':category='sun'
                 # And only a real mesh can be a mesh light's surface, or a bake camera's subject.
                 if key=='geometry':category="mesh"
                 lx.bless(pick_command(name,channel,category),'moonray.entity.pick%d_%d'%(i,j))
@@ -1231,9 +1248,15 @@ def register():
                 # A VDB volume shows a file through the VDB shape that names it: asked for now, the shape is made too.
                 path=ask_vdb()
                 if path:volume_file(item,path)
-            elif name=='RainVolume':
-                # Its curtain is its own; its sun is asked for now, and it stands where its bow shows.
-                try:rain_sun(item,scene)
+            elif name in ('RainVolume','FogVolume','IceCloudVolume','IridescentCloudVolume'):
+                # Its curtain (fog bank, ice cloud) is its own; its sun is asked for now, and it stands where its bow (or,
+                # an ice cloud, its halo about the sun) shows. An iridescent cloud is a VDB's, asked for now too, and
+                # stands toward the sun, where its colours show.
+                if name=='IridescentCloudVolume':
+                    path=ask_vdb()
+                    if path:item.channel(entities.CHANNEL_PREFIX+'model').set(str(path).replace(chr(92),'/'))
+                try:rain_sun(item,scene,{'FogVolume':'Fog Volume','IceCloudVolume':'Ice Cloud','IridescentCloudVolume':'Iridescent Cloud'}.get(name,'Rain Volume'),
+                             toward_sun=name in ('IceCloudVolume','IridescentCloudVolume'))
                 except RuntimeError:pass
             scene.select(item)
 

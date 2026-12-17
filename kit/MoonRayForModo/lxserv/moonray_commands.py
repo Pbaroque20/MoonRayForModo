@@ -807,6 +807,75 @@ class ReportProblem(lxu.command.BasicCommand):
 lx.bless(ReportProblem,'moonray.reportProblem')
 
 
+class ResetPreview(lxu.command.BasicCommand):
+    """MoonRay > Reset Preview Window...: the preview window closed, its settings backed up and cleared
+    (preview_reset), and opened again with its defaults: for a window stuck in a state it cannot show (a tester's,
+    empty with its toolbar in a corner, 2026-12-16)."""
+    def cmd_Flags(self): return lx.symbol.fCMD_UI
+    def basic_Execute(self,msg,flags):
+        if lx.service.Platform().IsHeadless():
+            lx.throw(lx.symbol.e_CMD_DISABLED)
+        import modo
+        asked=modo.dialogs.yesNo('Reset Preview Window',
+            'Close the MoonRay Preview window and put its settings back to their defaults (engine, runtime, realtime, '
+            'display and cache folder among them)? They are saved to a backup file first. A MoonRay view docked in a '
+            'Modo layout takes the defaults when Modo starts again.')
+        if asked!='yes':return
+        try:lx.eval('layout.createOrClose MoonRayForModoWindow MoonRayForModoLayout false')
+        except RuntimeError:pass
+        from moonray_modo.preview_reset import reset
+        path,count=reset()
+        lx.eval('moonray.open')
+        modo.dialogs.alert('Reset Preview Window',
+            ('The preview window opened with its defaults. Its %d settings were saved to %s.'%(count,path)) if path else
+            'The preview window opened with its defaults (it had no settings saved).','info')
+
+lx.bless(ResetPreview,'moonray.preview.reset')
+
+
+def cache_command(programs):
+    """MoonRay > Clear Caches (Keep Shaders)... (programs False) and Clear All Caches... (True): what the kit keeps in
+    its cache folder removed (cache_folder.clear), asked first and said after. All Caches takes the compiled GPU programs
+    too, which take minutes to make again (the user, 2026-12-16: one to clear all, one to clear all but the shaders)."""
+    class ClearCaches(lxu.command.BasicCommand):
+        def cmd_Flags(self): return lx.symbol.fCMD_UI
+        def basic_Execute(self,msg,flags):
+            if lx.service.Platform().IsHeadless():
+                lx.throw(lx.symbol.e_CMD_DISABLED)
+            import modo
+            from moonray_modo import cache_folder
+            title='Clear All Caches' if programs else 'Clear Caches (Keep Shaders)'
+            what=('Everything the kit keeps in %s: kept scenes and meshes, converted textures and environments, baked lights '
+                  'and graphs, XPU2\'s geometry and Rhea\'s radiance cache%s. They are made again when next needed, so the next '
+                  'render of each scene takes longer.'%(cache_folder.root(),
+                  ', and the compiled GPU programs of MoonLightIPR and XPU2' if programs else ''))
+            if programs:
+                what+=('\n\nAfter this, choose Compile XPU2 Shaders before rendering with XPU2 (about 15 minutes), and '
+                       'MoonLightIPR compiles its programs again when it next starts (a few minutes).')
+            else:
+                what+='\n\nThe compiled GPU programs are kept: nothing has to be compiled again.'
+            # Qt's own box, its text wrapped at a fixed width: Modo's dialogs grew as wide as the longest line.
+            from PySide2 import QtWidgets
+            def box(text,question):
+                shown=QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question if question else QtWidgets.QMessageBox.Information,title,text)
+                shown.setStandardButtons(QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No if question else QtWidgets.QMessageBox.Ok)
+                if question:shown.setDefaultButton(QtWidgets.QMessageBox.No)
+                label=shown.findChild(QtWidgets.QLabel,'qt_msgbox_label')
+                if label is not None:label.setWordWrap(True);label.setFixedWidth(420)
+                return shown.exec_()
+            if box(what+'\n\nClear them now?',True)!=QtWidgets.QMessageBox.Yes:return
+            removed,freed,left=cache_folder.clear(programs=programs)
+            said=('%d files removed, %.1f GB freed.'%(removed,freed/1024**3) if freed>=1024**3
+                  else '%d files removed, %.0f MB freed.'%(removed,freed/1024**2))
+            if left:said+='\n%d files in use by a render were left; clear again once it is done.'%left
+            box(said,False)
+    return ClearCaches
+
+
+lx.bless(cache_command(False),'moonray.cache.clear')
+lx.bless(cache_command(True),'moonray.cache.clearAll')
+
+
 class MoonRayTerminal(lxu.command.BasicCommand):
     def cmd_Flags(self): return lx.symbol.fCMD_UI
     def basic_Execute(self,msg,flags):

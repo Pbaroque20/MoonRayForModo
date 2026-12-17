@@ -144,7 +144,8 @@ def display(name):
     """A class as the user sees it: dwEnvLight, for DreamWorks, as the kit names its other MoonRay things; the kit's own
     (dwOcean, dwBackplate) named as the others in the MoonRay tab (the user, 2026-12-09)."""
     if catalog().get(name, {}).get('source') == 'kit':
-        return {'OceanPlaneGeometry': 'dwOcean', 'BackplateEnvironment': 'dwBackplate'}.get(name, name)
+        return {'OceanPlaneGeometry': 'dwOcean', 'BackplateEnvironment': 'dwBackplate', 'FogVolume': 'dwFogVolume',
+                'IceCloudVolume': 'dwIceCloud', 'IridescentCloudVolume': 'dwIridescentCloud'}.get(name, name)
     return 'dw' + name
 
 
@@ -168,6 +169,22 @@ def override_off(name):
 def rainbow_table():
     """The water drops' optics a rain volume scatters by (rainbow/mie_tables.cpp), shipped with the kit."""
     return (Path(__file__).resolve().parents[2] / 'assets' / 'rainbow_phase.bin').as_posix()
+
+
+def ice_halo_table():
+    """Randomly oriented hexagonal ice crystals' optics an ice cloud scatters by (rainbow/ice_halo_tables.cpp: the 22 and
+    46 degree halos), in the rain table's format, its sizes the crystals' shapes; shipped with the kit."""
+    return (Path(__file__).resolve().parents[2] / 'assets' / 'ice_halo_phase.bin').as_posix()
+
+
+# dwFogVolume's Particles past water (the user, 2026-12-16: coloured haze and sunsets): each its own table
+# (rainbow/mie_tables.cpp haze mode: its extinction and albedo per colour), shipped with the kit.
+HAZES = {1: 'dust', 2: 'smoke', 3: 'salt', 4: 'sulfate'}
+
+
+def haze_table(kind):
+    """The table a haze of one kind (HAZES' names) scatters by, in the kit's assets."""
+    return (Path(__file__).resolve().parents[2] / 'assets' / ('haze_%s_phase.bin' % kind)).as_posix()
 
 
 def replaces_environment(scene):
@@ -275,7 +292,9 @@ LABELS = ('label', 'shadow_receiver_label')
 # a camera inside a medium, a map shader by name, the parts of a mesh light, and shadow exclusion's own syntax.
 UNSHOWN = ('medium_geometry', 'medium_material', 'map_shader', 'texture_map', 'parts', 'shadow_exclusion_mappings',
            # A rain volume's way of scattering where it shows no rainbow (the override off): MoonRay's own.
-           'fallback_anisotropy')
+           'fallback_anisotropy',
+           # A rain volume's iridescent cloud droplets, which dwIridescentCloud sets (cloud_as_rain).
+           'edge_drop_radius', 'core_drop_radius', 'cloud_depth_file', 'core_depth')
 
 
 # Image attributes chosen among Modo's images (Clips), a file chosen being loaded there too.
@@ -1154,8 +1173,8 @@ def proxy(name, number):
     if name == 'BoxGeometry':
         x, y, z = (max(number('size.' + axis), 1e-4) / 2 for axis in 'XYZ')
         return [('boxes', [((-x, -y, -z), (x, y, z))])]
-    if name == 'RainVolume':
-        # Its own curtain of rain (rain_curtain).
+    if name in ('RainVolume', 'FogVolume', 'IceCloudVolume'):
+        # Its own curtain of rain, bank of fog or sheet of ice cloud (rain_curtain).
         x, y, z = (max(number('modo_size.' + axis), 1e-4) / 2 for axis in 'XYZ')
         return [('boxes', [((-x, -y, -z), (x, y, z))])]
     if name == 'SphereGeometry':
@@ -1561,7 +1580,9 @@ SCALED_SIZES = {'RectLight': {'width': 'x', 'height': 'y'}, 'PortalLight': {'wid
                 'CylinderLight': {'radius': 'xz', 'height': 'y'}, 'SphereGeometry': {'radius': 'xyz'},
                 'RodLightFilter': {'width': 'x', 'height': 'y', 'depth': 'z'},
                 'BoxGeometry': {'size.X': 'x', 'size.Y': 'y', 'size.Z': 'z'},
-                'RainVolume': {'modo_size.X': 'x', 'modo_size.Y': 'y', 'modo_size.Z': 'z'}}
+                'RainVolume': {'modo_size.X': 'x', 'modo_size.Y': 'y', 'modo_size.Z': 'z'},
+                'FogVolume': {'modo_size.X': 'x', 'modo_size.Y': 'y', 'modo_size.Z': 'z'},
+                'IceCloudVolume': {'modo_size.X': 'x', 'modo_size.Y': 'y', 'modo_size.Z': 'z'}}
 
 
 def scaled_size(name, values, scale):
@@ -1590,7 +1611,7 @@ def proxy_inputs(name):
     inputs = [(key, CHANNEL_PREFIX + key) for key in wanted]
     if name == 'BoxGeometry':
         inputs = [('size.' + axis, CHANNEL_PREFIX + 'size.' + axis) for axis in 'XYZ']
-    if name == 'RainVolume':
+    if name in ('RainVolume', 'FogVolume', 'IceCloudVolume'):
         inputs = [('modo_size.' + axis, CHANNEL_PREFIX + 'modo_size.' + axis) for axis in 'XYZ']
     return inputs
 
@@ -1996,13 +2017,29 @@ def emit_geometry(scene, materials, lines, crypto=False):
             # A rain volume reads its drops' optics from the kit's table (Rainbows in rain), wherever it is installed.
             extra = (('rainbow_table', string(str(rainbow_table()))),) if entity['class'] == 'RainVolume' and 'rainbow_table' not in entity['parameters'] else ()
             if entity['class'] == 'RainVolume':
-                # Its curtain and sun, for Infinite Depth, Hide Drops and Feather (rain_overlay).
+                # Its curtain and sun, for Infinite Depth, Hide Drops and Feather (rain_overlay); an iridescent cloud's
+                # frame is its depth block's unit cube (cloud_as_rain).
                 from .rdla import vector
                 held = rain_overlay(entity, scene.get('lights') or [])
+                if entity.get('cloud', {}).get('to_unit'):
+                    held['curtain_to_local'] = entity['cloud']['to_unit']
                 extra += (('curtain_to_local', '{%s}' % ', '.join('%r' % float(v) for v in held['curtain_to_local'])),
                           ('curtain_half', vector(held['curtain_half'])), ('sun_direction', vector(held['sun_direction'])),
                           ('sun_irradiance', vector(held['sun_irradiance'], 'Rgb')))
             lines += block(entities, entity, extra)[1]
+    for entity in entities:
+        # An iridescent cloud (cloud_as_rain): its VDB where the item stands, filled with its droplets.
+        if not (entity['class'] == 'RainVolume' and entity.get('cloud', {}).get('model')):
+            continue
+        from .rdla import node_matrix
+        name = 'VdbGeometry(%s)' % string('/modo/entity/%s/cloud' % entity['identity'])
+        lines += [name + ' {', '  ["model"] = %s,' % string(entity['cloud']['model']),
+                  '  ["density_grid"] = %s,' % string(entity['cloud']['density_grid']),
+                  '  ["node_xform"] = %s,' % node_matrix(dict(matrix=entity.get('matrix', IDENTITY), **(
+                      {'matrix_close': entity['matrix_close']} if entity.get('matrix_close') else {}))), '}',
+                  'table.insert(geometries, %s)' % name,
+                  'table.insert(assignments, {%s, "", (objectLightSets[%s] or lightSet), %s})' % (
+                      name, string(entity['identity']), reference(entities, entity['name'], 'VOLUME', entity['name'] + '.cloud'))]
     for entity in rain_curtains(entities):
         # A rain volume's own curtain (rain_curtain): a mesh where the item stands, filled with the rain, no surface.
         from .rdla import node_matrix
@@ -2379,7 +2416,8 @@ def rain_curtains(entities):
     before the curtain, whose rain filled a separate box)."""
     held = {entity['parameters'].get('modo_volume') for entity in entities
             if entity['class'] in ('BoxGeometry', 'SphereGeometry') and entity['parameters'].get('modo_volume')}
-    return [entity for entity in entities if entity['class'] == 'RainVolume' and not ({entity['name'], entity['identity']} & held)]
+    return [entity for entity in entities if entity['class'] == 'RainVolume' and not entity.get('cloud')
+            and not ({entity['name'], entity['identity']} & held)]
 
 
 def rain_sun(entity, lights):
@@ -2443,6 +2481,119 @@ def curtain_fit(curtain_matrix, size, camera, aspect):
         ys.append(o[1] + t * d[1])
     middle = [(min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0, 0.0]
     return tuple(transform(matrix, middle)), [max(xs) - min(xs), max(ys) - min(ys), float(size[2])]
+
+
+# Meteorological visibility: the distance at which a dark object's contrast falls to 2% (Koschmieder), ln(50) / extinction.
+VISIBILITY_CONTRAST = 3.912
+
+
+def fog_as_rain(entity):
+    """A dwFogVolume (the user, 2026-12-11: Atmospherics) as the rain volume it renders as, in place: cloud and fog
+    droplets by their radius in micrometres and their visibility in metres, Rain Rate 0, the rest (its fog bank, sun,
+    feather, depth) as they are. MoonRay, XPU2 and MoonLightIPR then render it as any rain volume, the glory, corona and
+    fogbow coming from the droplets' own optics (rainbow/rainbow_phase.bin's cloud sizes). Other entities are left alone."""
+    if entity.get('class') == 'IceCloudVolume':
+        return ice_as_rain(entity)
+    if entity.get('class') == 'IridescentCloudVolume':
+        return cloud_as_rain(entity)
+    if entity.get('class') != 'FogVolume':
+        return entity
+    # Water droplets, or a haze's particles (Particles: dust, smoke, sea salt, sulfate), each kind its own table and sizes.
+    try:
+        kind = HAZES.get(int(value(entity, 'particles') or 0))
+    except (TypeError, ValueError):
+        kind = None
+    low, high = (0.02, 5.0) if kind else (1.0, 25.0)
+    radius_um = min(high, max(low, float(value(entity, 'droplet_radius'))))
+    spread = max(0.0, float(value(entity, 'droplet_spread')))
+    visibility = max(0.01, float(value(entity, 'visibility')))
+    parameters = {k: v for k, v in entity['parameters'].items() if k not in ('droplet_radius', 'droplet_spread', 'visibility', 'particles')}
+    parameters.update(rain_rate=0.0, density=1.0, drop_radius=radius_um / 1000.0, drop_spread=spread,
+                      extinction=VISIBILITY_CONTRAST / visibility)
+    if kind:
+        parameters['rainbow_table'] = haze_table(kind)
+        entity['haze'] = kind
+    entity['class'] = 'RainVolume'
+    entity['fog'] = True
+    entity['parameters'] = parameters
+    return entity
+
+
+def ice_as_rain(entity):
+    """A dwIceCloud (the user, 2026-12-11: ice halos) as the rain volume it renders as, in place: the ice table
+    (ice_halo_table) in the drops' place, its crystals' shape where the drops' radius goes and their spread, its
+    visibility as extinction, Rain Rate 0, no bow bands and nothing hidden (both read rain's bows); the rest as it is."""
+    shape = min(10.0, max(0.05, float(value(entity, 'crystal_shape'))))
+    spread = max(0.0, float(value(entity, 'shape_spread')))
+    visibility = max(0.01, float(value(entity, 'visibility')))
+    parameters = {k: v for k, v in entity['parameters'].items() if k not in ('crystal_shape', 'shape_spread', 'visibility')}
+    parameters.update(rain_rate=0.0, density=1.0, drop_radius=shape, drop_spread=spread, extinction=VISIBILITY_CONTRAST / visibility,
+                      rainbow_table=ice_halo_table(), rainbow_bands=0, hide_drops=False)
+    entity['class'] = 'RainVolume'
+    entity['ice'] = True
+    entity['parameters'] = parameters
+    return entity
+
+
+def cloud_as_rain(entity):
+    """A dwIridescentCloud (the user, 2026-12-16: iridescent clouds from the Mie table) as the rain volume it renders as,
+    in place: its droplets from the edge's size at its outside to the core's Core Depth in (RainVolume's
+    edge_drop_radius, core_drop_radius in millimetres; core_depth in metres over its depth block, cloud_depth_file),
+    their spread, its visibility at density 1 as extinction, Rain Rate 0. Its VDB (file, density grid) goes in
+    entity['cloud'], written as the VdbGeometry it fills (emit_geometry) in place of a curtain, with its depth block's
+    frame (to_unit), which takes the curtain's place."""
+    edge = min(25.0, max(1.0, float(value(entity, 'edge_droplet_size'))))
+    core = min(25.0, max(1.0, float(value(entity, 'core_droplet_size'))))
+    visibility = max(0.01, float(value(entity, 'visibility')))
+    own = ('model', 'static', 'density_grid', 'edge_droplet_size', 'core_droplet_size', 'core_droplet_depth', 'droplet_spread', 'visibility')
+    parameters = {k: v for k, v in entity['parameters'].items() if k not in own}
+    parameters.update(rain_rate=0.0, density=1.0, drop_radius=core / 1000.0, drop_spread=max(0.0, float(value(entity, 'droplet_spread'))),
+                      extinction=VISIBILITY_CONTRAST / visibility, edge_drop_radius=edge / 1000.0, core_drop_radius=core / 1000.0,
+                      core_depth=max(1e-3, float(value(entity, 'core_droplet_depth'))))
+    entity['cloud'] = {'model': str(value(entity, 'model') or '').replace('\\', '/'), 'density_grid': str(value(entity, 'density_grid') or 'density')}
+    # Its depth (vdb_preview.depth_block, in metres at the item's scale) and the scene's space to the block's unit cube.
+    matrix = [float(v) for v in (entity.get('matrix') or IDENTITY)]
+    scale = [math.sqrt(sum(matrix[4 * r + k] ** 2 for k in range(3))) for r in range(3)]
+    try:
+        from . import vdb_preview
+        held = vdb_preview.depth_block(entity['cloud']['model'], entity['cloud']['density_grid'], scale) if entity['cloud']['model'] else None
+    except (OSError, ValueError):
+        held = None
+    if held:
+        parameters['cloud_depth_file'] = str(held[0]).replace('\\', '/')
+        entity['cloud']['to_unit'] = cloud_to_unit(matrix, held[1])
+    entity['class'] = 'RainVolume'
+    entity['parameters'] = parameters
+    return entity
+
+
+def cloud_to_unit(matrix, rows):
+    """The scene's space to a depth block's unit cube (12 numbers, 3x4 rows for column vectors, as curtain_to_local):
+    through the item's matrix and the block's rows (unit cube to the grid's space), both the kit's row-vector matrices
+    (p' = p M), inverted."""
+    from .render_booleans import inverse
+    def times(a, b):
+        return [sum(a[4 * i + k] * b[4 * k + j] for k in range(4)) for i in range(4) for j in range(4)]
+    try:
+        n = times(inverse([float(v) for v in matrix]), inverse([float(v) for v in rows]))
+    except ValueError:
+        n = list(IDENTITY)
+    return [n[0], n[4], n[8], n[12], n[1], n[5], n[9], n[13], n[2], n[6], n[10], n[14]]
+
+
+def ice_place(camera_matrix, sun_matrix, distance=3000.0):
+    """Where a new ice cloud stands to show its halos: distance from the camera toward the sun, facing the camera.
+    ((x, y, z), (turn about X, turn about Y, 0) in radians, Modo's XYZ order). Matrices are Modo's rows (axes, then
+    place); a directional light shines down its -Z, so toward it is its +Z."""
+    toward = [float(sun_matrix[8]), float(sun_matrix[9]), float(sun_matrix[10])]
+    length = math.sqrt(sum(v * v for v in toward))
+    if length < 1e-6:
+        return None
+    toward = [v / length for v in toward]
+    where = tuple(float(camera_matrix[12 + k]) + toward[k] * distance for k in range(3))
+    # Its Z (its thin side) toward the camera: X then Y takes Z to (cos a sin b, -sin a, cos a cos b).
+    back = [-v for v in toward]
+    return where, (-math.asin(max(-1.0, min(1.0, back[1]))), math.atan2(back[0], back[2]), 0.0)
 
 
 def rain_fog(entity):

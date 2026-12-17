@@ -115,6 +115,9 @@ struct Table {
     std::vector<float> radius;  // millimetres, rising, log-spaced
     std::vector<float> removed; // per radius and channel: the forward peak's share of the scattering
     std::vector<float> phase;   // per radius, channel, angle
+    // Haze (RAINBOW2, mie_tables' haze mode): per radius and channel, the extinction efficiency (Q_ext) and albedo
+    // (Q_sca / Q_ext). Empty for water's table (RAINBOW1): white, every channel alike.
+    std::vector<float> extinction, albedo;
     std::string error;
 
     bool load(const std::string& path) {
@@ -125,13 +128,18 @@ struct Table {
         }
         char magic[8];
         std::uint32_t head[2] = {0, 0};
-        bool ok = std::fread(magic, 1, 8, f) == 8 && std::memcmp(magic, "RAINBOW1", 8) == 0 && std::fread(head, 4, 2, f) == 2 &&
-                  head[0] > 0 && head[0] < 1024 && head[1] > 1 && head[1] < 1000000;
+        bool ok = std::fread(magic, 1, 8, f) == 8 && (std::memcmp(magic, "RAINBOW1", 8) == 0 || std::memcmp(magic, "RAINBOW2", 8) == 0) &&
+                  std::fread(head, 4, 2, f) == 2 && head[0] > 0 && head[0] < 1024 && head[1] > 1 && head[1] < 1000000;
         if (ok) {
             const size_t R = head[0], A = head[1];
             theta.resize(A), radius.resize(R), removed.resize(R * 3), phase.resize(R * 3 * A);
             ok = std::fread(theta.data(), 4, A, f) == A && std::fread(radius.data(), 4, R, f) == R &&
                  std::fread(removed.data(), 4, R * 3, f) == R * 3 && std::fread(phase.data(), 4, R * 3 * A, f) == R * 3 * A;
+            extinction.clear(), albedo.clear();
+            if (ok && magic[7] == '2') {
+                extinction.resize(R * 3), albedo.resize(R * 3);
+                ok = std::fread(extinction.data(), 4, R * 3, f) == R * 3 && std::fread(albedo.data(), 4, R * 3, f) == R * 3;
+            }
         }
         std::fclose(f);
         if (!ok) error = "not a rainbow table: " + path;
@@ -145,6 +153,11 @@ struct Table {
 struct Mixer {
     std::vector<float> theta, rgb, cdf;
     float keep[3] = {1, 1, 1};  // the share of scattering past the forward peak, per channel
+    // Haze (a RAINBOW2 table): each channel's extinction over green's (the haze's colour: a fine smoke's blue taken more
+    // than its red reddens what is seen through it) and its albedo (what of that is scattered, not absorbed). Water's:
+    // 1 each.
+    float extinction[3] = {1, 1, 1};
+    float albedo[3] = {1, 1, 1};
     // Which bows (the Rain Volume's Rainbow Bands): 0 both; 1 the lower only (the secondary's ridge, just outside
     // Alexander's dark band, flattened to the sky beside it); 2 the higher only (all inside the dark band, the primary
     // and the brighter sky it lights inside itself, down to the dark band's level). Set before make; the light taken out
@@ -207,15 +220,28 @@ struct Mixer {
         for (double v : w) total += v;
         if (!(total > 0)) return false;
         for (double& v : w) v /= total;
+        const bool hazy = t.extinction.size() == R * 3 && t.albedo.size() == R * 3;
+        if (hazy) {
+            // The mix's extinction per channel (each size by its count times cross-section, w, times its efficiency), over
+            // green's; its albedo; and each size's share of the scattering by its own (Q_sca), not its cross-section alone.
+            double ext[3] = {0, 0, 0}, sca[3] = {0, 0, 0};
+            for (size_t r = 0; r < R; ++r)
+                for (int c = 0; c < 3; ++c) ext[c] += w[r] * t.extinction[r * 3 + c], sca[c] += w[r] * t.extinction[r * 3 + c] * t.albedo[r * 3 + c];
+            if (!(ext[1] > 0)) return false;
+            for (int c = 0; c < 3; ++c) extinction[c] = float(ext[c] / ext[1]), albedo[c] = float(ext[c] > 0 ? sca[c] / ext[c] : 0.0);
+        } else
+            for (int c = 0; c < 3; ++c) extinction[c] = albedo[c] = 1.0f;
         theta.resize(A), rgb.assign(A * 3, 0.0f), cdf.assign(A, 0.0f);
         for (size_t a = 0; a < A; ++a) theta[a] = float(double(t.theta[a]) * 3.14159265358979323846 / 180.0);
         for (int c = 0; c < 3; ++c) {
             // Each size's phase weighed by what it scatters past the peak, so the mix is what the volume scatters.
-            double kept = 0.0;
-            for (size_t r = 0; r < R; ++r) kept += w[r] * (1.0 - t.removed[r * 3 + c]);
-            keep[c] = float(kept);
+            // A haze's sizes by what each scatters (efficiency times albedo); water's by cross-section.
+            auto by = [&](size_t r) { return hazy ? w[r] * t.extinction[r * 3 + c] * t.albedo[r * 3 + c] : w[r]; };
+            double kept = 0.0, all = 0.0;
+            for (size_t r = 0; r < R; ++r) kept += by(r) * (1.0 - t.removed[r * 3 + c]), all += by(r);
+            keep[c] = float(all > 0 ? kept / all : 1.0);
             for (size_t r = 0; r < R; ++r) {
-                const double share = kept > 0 ? w[r] * (1.0 - t.removed[r * 3 + c]) / kept : 0.0;
+                const double share = kept > 0 ? by(r) * (1.0 - t.removed[r * 3 + c]) / kept : 0.0;
                 if (share <= 0) continue;
                 const float* row = &t.phase[(r * 3 + size_t(c)) * A];
                 for (size_t a = 0; a < A; ++a) rgb[a * 3 + size_t(c)] += float(share * row[a]);

@@ -79,14 +79,10 @@ Copyright 2023-2024 DreamWorks Animation LLC, under the Apache License 2.0; they
 
 MoonLightIPR's kernel draws its samples from OpenQMC (https://github.com/AcademySoftwareFoundation/openqmc), an
 Academy Software Foundation project, version 0.7.1: the headers of its Owen-scrambled Sobol sampler are kept
-unchanged in `moonlightipr/third_party/openqmc` and compiled into `MoonLightIPRKernel.ptx`. XPU2, whose default
-sampling it is since 0.6.3.1 (Preferences > MoonRay > XPU2 > OpenQMC sampling), draws its samples from the same
-OpenQMC 0.7.1 sampler (its shuffled, Owen-scrambled Sobol sequence and PCG hashing), written out as plain integer
-arithmetic in `native-port/modo_openqmc.h` and compiled into runtime-xpu2's programs. Copyright Contributors to the
-OpenQMC Project, under the Apache License 2.0, with NVIDIA's covenant not to assert patents; both texts ship in the kit
-as `licenses/OpenQMC-LICENSE.txt` and `licenses/OpenQMC-LICENSE-NVIDIA.txt`, beside MoonLightIPR in
-`runtime/moonlightipr/licenses/`, and beside XPU2 as `runtime-xpu2/OPENQMC_LICENSE.txt` and
-`OPENQMC_LICENSE_NVIDIA.txt`. Thanks to Framestore and the OpenQMC contributors for it.
+unchanged in `moonlightipr/third_party/openqmc` and compiled into `MoonLightIPRKernel.ptx`. Copyright Contributors
+to the OpenQMC Project, under the Apache License 2.0, with NVIDIA's covenant not to assert patents; both texts ship in
+the kit as `licenses/OpenQMC-LICENSE.txt` and `licenses/OpenQMC-LICENSE-NVIDIA.txt`, and beside MoonLightIPR in
+`runtime/moonlightipr/licenses/`. Thanks to Framestore and the OpenQMC contributors for it.
 
 ## XPU2 and XPU2 Rhea
 

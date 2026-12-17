@@ -116,4 +116,37 @@ def fogs(scene, runtime, warnings):
             'glow': glow, 'glow_rows': glow_rows, 'switches': switches(entry)}}
         mesh = {'name': name, 'identity': tag, 'vertices': UNIT_CUBE[0], 'faces': UNIT_CUBE[1], 'matrix': world, 'material': tag, 'smooth': False}
         made.append((mesh, tag, material))
+    made += clouds(scene, runtime, warnings)
+    return made
+
+
+def clouds(scene, runtime, warnings):
+    """The iridescent clouds (dwIridescentCloud, entities.cloud_as_rain: a RainVolume on its VDB) as MoonLightIPR draws
+    them: their VDB's density as the fog's grid, their rain (entities.rain_fog) with the cloud's own (form 'm'): the edge
+    droplets' radius, the depth grid (vdb_preview.depth_block) and the rows into it, and how deep the core is."""
+    from .entities import inverse_rows, rain_fog, value
+    made = []
+    for entity in scene.get('entities', []):
+        held = entity.get('cloud') if entity.get('class') == 'RainVolume' else None
+        if not held or not held.get('model'):
+            continue
+        name = entity.get('name', 'Cloud')
+        try:
+            file, unit = dense(held['model'], held.get('density_grid', 'density'), runtime)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            warnings.append('MoonLightIPR does not show cloud %s (%s).' % (name, exc))
+            continue
+        placed = [float(v) for v in (entity.get('matrix') or [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])]
+        world = product(unit, placed)
+        fog = rain_fog(entity)
+        fog.update(grid=file, rows=[v for row in inverse_rows(world) for v in row], glow=None, glow_rows=None, switches=0)
+        depth = entity['parameters'].get('cloud_depth_file')
+        if fog.get('rain') and depth:
+            fog['rain']['cloud'] = {'edge': float(value(entity, 'edge_drop_radius')), 'depth': str(depth),
+                                    'rows': list(held.get('to_unit') or [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]),
+                                    'core_depth': float(value(entity, 'core_depth'))}
+        tag = '|cloud|' + str(entity.get('identity', name))
+        material = {'color': [0.0, 0.0, 0.0], 'roughness': 1.0, 'metallic': 0, '_volume': fog}
+        mesh = {'name': name, 'identity': tag, 'vertices': UNIT_CUBE[0], 'faces': UNIT_CUBE[1], 'matrix': world, 'material': tag, 'smooth': False}
+        made.append((mesh, tag, material))
     return made

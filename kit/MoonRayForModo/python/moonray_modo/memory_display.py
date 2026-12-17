@@ -23,11 +23,14 @@ class Worker(QtCore.QThread):
   super().__init__(parent);self.plain=plain;self.pixels=pixels;self.width=width;self.height=height;self.kind=kind;self.settings=settings;self.runtime=Path(runtime);self.source=source
  @forgotten
  def run(self):
+  import time
+  # When its conversion began and ended (buffer_cache._memory_finished: a drag's timings).
+  self.began=time.perf_counter();self.ended=None
   try:
    from .display_stream import available,convert
    if not self.plain and available(self.runtime):
     data,width,height=convert(self.pixels,self.width,self.height,self.kind,self.settings,self.runtime,self.source)
-    self.outcome=(data,width,height,'');return
+    self.ended=time.perf_counter();self.outcome=(data,width,height,'');return
    v=display.values({'view':'srgb'} if self.plain else self.settings);size=self.width*self.height*4
    if len(self.pixels)!=self.width*self.height*12:raise ValueError('Invalid float image size')
    # Loading by absolute path and scoping dependency lookup avoids Modo DLL collisions.

@@ -29,7 +29,8 @@ const uint32_t MESH_HAS_DATA = 1, MESH_HAS_NORMALS = 2, MESH_HAS_MATERIAL_IDS = 
                MESH_HAS_REST = 2048,    // its rest positions follow (form 'c'), for glitter in reference space
                MESH_HARD_EDGES = 4096;  // its corners' normals as given follow (form 'e'): a displaced mesh's hard edges
 const uint32_t SCENE_DENOISE = 1, SCENE_WORKING_SPACE = 2, SCENE_MOTION = 4, SCENE_PRESENCE_SHADOWS = 8, SCENE_FLAT_OUT = 16,
-               SCENE_KEEP_FLAKES = 32;     // Keep Metallic Flakes (Renderer::setKeepFlakes)
+               SCENE_KEEP_FLAKES = 32,     // Keep Metallic Flakes (Renderer::setKeepFlakes)
+               SCENE_DRAG = 64;            // a step of a followed drag: shaded as a material preview (Renderer::setDragShading)
 const uint32_t LAYER_UDIM = 1 << 19;    // as in src/device/shared.h
 const uint32_t IRIDESCENCE_STEPS = 512; // likewise
 const uint32_t TEXTURE_FLOAT = 1, TEXTURE_SRGB = 2, TEXTURE_WRAP_U_SHIFT = 2, TEXTURE_WRAP_V_SHIFT = 4;
@@ -394,9 +395,10 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     // place of reading each other's scenes wrongly.
     const uint32_t mark = in.value<uint32_t>();
     if ((mark & 0x00ffffff) != 0x00534c4d) throw std::runtime_error("Not a MoonLightIPR scene: " + path);
-    if (mark != 0x6c534c4d)
+    // 'm' since a rain fog may be an iridescent cloud on a grid (its edge droplets, depth grid and core depth).
+    if (mark != 0x6d534c4d)
         throw std::runtime_error("This MoonLightIPR and the plugin are of different versions (the scene is form '" + std::string(1, char(mark >> 24))
-                                 + "', this MoonLightIPR reads 'l'). Install the kit and its runtime from the same release.");
+                                 + "', this MoonLightIPR reads 'm'). Install the kit and its runtime from the same release.");
     ++generation;
     SceneSettings settings;
     settings.width = in.value<uint32_t>();
@@ -747,6 +749,14 @@ SceneSettings SceneLoader::apply(const std::string& path) {
                 in.floats(material.volumeRainHalf, 3);
                 in.floats(material.volumeRainSunDirection, 3);
                 in.floats(material.volumeRainSun, 3);
+                // An iridescent cloud (form 'm', rainbow/cloud_depth.h): its edge droplets' radius, its depth grid and the
+                // rows into it, and how deep the core is.
+                material.volumeRainEdgeRadius = in.value<float>();
+                const int32_t depth = in.value<int32_t>();
+                if (depth >= int32_t(gridIndices.size())) throw std::runtime_error("MoonLightIPR scene volume refers to a missing grid");
+                material.volumeRainDepthGrid = depth < 0 ? -1 : int32_t(gridIndices[depth]);
+                in.floats(material.volumeRainDepthRows, 12);
+                material.volumeRainCoreDepth = in.value<float>();
             }
         }
         if (materialFlags & (1u << 16)) {
@@ -1434,7 +1444,17 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         renderer.setEnvironment(environment);
         environmentHash = environmentNow;
     }
-    renderer.setMaxDepth(maxDepth, maxDiffuseDepth, maxGlossyDepth, maxVolumeDepth, (sceneFlags & SCENE_PRESENCE_SHADOWS) != 0, maxMirrorDepth);
+    // A step of a followed drag (the kit's render.DRAG_SAMPLES, one sample shown at once): the minimum of a material
+    // preview, its direct light and one bounce, one light a sample, two glass crossings, no fog scattering. The release's
+    // full render is a scene of its own, without the flag, so the settings come back with it.
+    const bool drag = (sceneFlags & SCENE_DRAG) != 0;
+    settings.drag = drag;
+    renderer.setDragShading(drag);
+    if (drag)
+        renderer.setMaxDepth(std::min(maxDepth, 1u), std::min(maxDiffuseDepth, 1u), std::min(maxGlossyDepth, 1u), 0u,
+                             (sceneFlags & SCENE_PRESENCE_SHADOWS) != 0, std::min(maxMirrorDepth, 2u));
+    else
+        renderer.setMaxDepth(maxDepth, maxDiffuseDepth, maxGlossyDepth, maxVolumeDepth, (sceneFlags & SCENE_PRESENCE_SHADOWS) != 0, maxMirrorDepth);
     renderer.setSampleClamp(sampleClamp, sampleClampDepth);
     renderer.setRoughnessClamp(roughnessClamp);
     renderer.setMaxSubsurface(maxSubsurface);

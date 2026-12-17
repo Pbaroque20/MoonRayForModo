@@ -255,6 +255,19 @@ class Tools:
         mode.setToolTip('Where each point of the surface is looked at from. Down the normal bakes what does not depend on the view;\n'
                         'from the camera keeps the highlights and reflections the render camera would see.')
         form.addRow('Looked at', mode)
+        # The rounded edges (round_edges.py): baked into the picture as MoonRay renders them, or left out (the mesh's
+        # edges as modelled). Only where the Source Override is on: off, nothing rounds them.
+        from . import round_edges
+        rounding = QtWidgets.QCheckBox('Include rounded edges')
+        if round_edges.on():
+            rounding.setChecked(self.settings.value('bake/round_edges', 'true') in (True, 'true', '1', 1))
+            rounding.setToolTip('On: the rounding of the edges (Rounded Edge Width on the materials, or the object\'s MoonRay tab) is baked\n'
+                                'into the picture as the render shows it. Off: the mesh\'s edges are baked as modelled.')
+        else:
+            rounding.setChecked(False)
+            rounding.setEnabled(False)
+            rounding.setToolTip('Rounded edges are off: turn on Rounded edges in Preferences > MoonRay > Source Overrides to bake them.')
+        form.addRow(rounding)
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
@@ -265,9 +278,12 @@ class Tools:
         if not path:
             return
         self.settings.setValue('bake/size', size.currentData())
+        if rounding.isEnabled():
+            self.settings.setValue('bake/round_edges', 'true' if rounding.isChecked() else 'false')
         self.stop()
         try:
-            self._submit(bake.scene(self._capture_output(), chosen[0].id, size.currentData(), udim.value(), mode.currentData()), path)
+            self._submit(bake.scene(self._capture_output(), chosen[0].id, size.currentData(), udim.value(), mode.currentData(),
+                                    round_edges=rounding.isChecked()), path)
         except Exception as exc:
             self._failed(str(exc))
 
@@ -330,7 +346,8 @@ class Tools:
         from .sequence_plan import window_values
         scene = self._animation_scene()
         stored = self._settings_values().get('animation_output')
-        dialog = AnimationDialog(self.settings, self, window_values(stored, scene))
+        from .animation import camera_status
+        dialog = AnimationDialog(self.settings, self, window_values(stored, scene), camera_status=camera_status)
         if not dialog.exec_():
             return
         directory = dialog.folder.text().strip()
@@ -348,13 +365,13 @@ class Tools:
                 denoise = self._denoiser_on() and self._settings_values().get('denoising', {}).get('final', True)
                 candidate = MoonLightIPRAnimation(self, directory, dialog.first.value(), dialog.last.value(), dialog.fps.value(),
                                                   step=dialog.step.value(), prefix=dialog.prefix.text(), width=widest,
-                                                  samples=moonlightipr_render_samples(), motion=dialog.motion.isChecked(),
+                                                  samples=moonlightipr_render_samples(), motion=None,
                                                   digits=dialog.digits.value(), export_as=dialog.export_as(), missing=dialog.missing.isChecked(),
                                                   denoise=denoise, keep_environment=dialog.environment.isChecked())
             else:
                 # MoonRay (XPU) or MoonRay (XPU2), chosen in the window.
                 candidate = Sequence(self, directory, dialog.first.value(), dialog.last.value(),
-                                     dialog.fps.value(), dialog.motion.isChecked(),
+                                     dialog.fps.value(), None,
                                      step=dialog.step.value(), prefix=dialog.prefix.text(), missing=dialog.missing.isChecked(),
                                      export_as=dialog.export_as(), digits=dialog.digits.value(), engine=dialog.engine.currentData(),
                                      keep_environment=dialog.environment.isChecked())

@@ -13,13 +13,21 @@
 // is taken out (delta-M): it is light going on as it was, which a renderer sees as transmission; the share taken out
 // is kept so the renderer scatters that much less.
 //
-// Build: g++ -O2 -fopenmp -std=c++17 mie_tables.cpp -o mie_tables ; run: mie_tables out.bin
+// Build: g++ -O2 -fopenmp -std=c++17 mie_tables.cpp -o mie_tables ; run: mie_tables out.bin [sizes below rain, 13] [waves]
+//
+// Haze (dwFogVolume's Particles; the user, 2026-12-16: coloured haze and sunsets): mie_tables out.bin haze:<material>
+// [waves], material dust, smoke, salt or sulfate, each its refractive index (n + ik, the visible's, one for every
+// wavelength), 24 radii from 0.02 to 5 micrometres. Its table (RAINBOW2) also holds, per radius and channel, the
+// extinction efficiency (Q_ext, daylight-weighted: the haze's colour seen through it, the sun reddened by fine
+// particles) and the albedo (Q_sca over Q_ext: what absorbing smoke and dust take); each wavelength's phase is weighed
+// by how much it scatters (Q_sca).
 #include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 using cd = std::complex<double>;
@@ -100,19 +108,42 @@ static void mieIntensity(const std::vector<cd>& a, const std::vector<cd>& b, con
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: mie_tables out.bin [radii] [wavelengths]\n");
+        std::fprintf(stderr, "usage: mie_tables out.bin [radii] [wavelengths] | mie_tables out.bin haze:<dust|smoke|salt|sulfate> [wavelengths]\n");
         return 2;
     }
-    const int radii = argc > 2 ? std::atoi(argv[2]) : 16;
+    // Haze: its material's index and its sizes (0.02 to 5 micrometres).
+    const bool haze = argc > 2 && std::strncmp(argv[2], "haze:", 5) == 0;
+    cd hazeIndex(1.5, 0.0);
+    if (haze) {
+        const std::string kind = argv[2] + 5;
+        // The visible's refractive index: mineral dust (d'Almeida's), biomass-burning smoke (brown carbon), sea salt,
+        // and sulfate (volcanic or industrial, ammonium sulfate).
+        if (kind == "dust") hazeIndex = cd(1.53, 0.008);
+        else if (kind == "smoke") hazeIndex = cd(1.55, 0.04);
+        else if (kind == "salt") hazeIndex = cd(1.50, 1e-8);
+        else if (kind == "sulfate") hazeIndex = cd(1.43, 1e-8);
+        else {
+            std::fprintf(stderr, "unknown haze: %s\n", kind.c_str());
+            return 2;
+        }
+    }
+    // Rain's sizes (16 from 0.025 to 1 mm, log-spaced) and, at the same spacing below them, cloud and fog droplets down
+    // to about 1 micrometre (13 more): their glory about the point opposite the sun and their corona about the sun.
+    const int rain = 16, below = !haze && argc > 2 ? std::atoi(argv[2]) : 13;
+    const int radii = haze ? 24 : rain + below;
     const int waves = argc > 3 ? std::atoi(argv[3]) : 101;
-    const double rMin = 0.025, rMax = 1.0;  // millimetres
+    const double rMax = haze ? 0.005 : 1.0, rMin = haze ? 0.00002 : 0.025 * std::pow(1.0 / 0.025, -double(below) / (rain - 1));  // millimetres
     const int sub = 5;                      // radii averaged within each entry's band
-    const double peak = 0.25;               // degrees: the diffraction peak taken out below it (delta-M)
-    // Scattering angles (degrees): coarse where the light changes slowly, fine around the bows (120 to 150).
+    const double peak = 0.25;               // degrees: rain's diffraction peak taken out below it (delta-M)
+    // Scattering angles (degrees): coarse where the light changes slowly, fine around the bows (120 to 150), and finer
+    // still where the small drops' rings are, the corona (0 to 15) and the glory (170 to 180). Every angle of the
+    // rain-only table (0.05 to 2, then 0.25) is still one, so rain reads as it did.
     std::vector<double> deg;
-    for (double t = 0.0; t < 120.0 - 1e-9; t += (t < 2.0 ? 0.05 : 0.25)) deg.push_back(t);
-    for (double t = 120.0; t < 150.0 - 1e-9; t += 0.02) deg.push_back(t);
-    for (double t = 150.0; t <= 180.0 + 1e-9; t += 0.25) deg.push_back(std::min(t, 180.0));
+    for (int i = 0; i < 1500; ++i) deg.push_back(0.01 * i);                   // 0 to 14.99
+    for (int i = 0; i < 420; ++i) deg.push_back(15.0 + 0.25 * i);             // 15 to 119.75
+    for (int i = 0; i < 1500; ++i) deg.push_back(120.0 + 0.02 * i);           // 120 to 149.98
+    for (int i = 0; i < 80; ++i) deg.push_back(150.0 + 0.25 * i);             // 150 to 169.75
+    for (int i = 0; i <= 1000; ++i) deg.push_back(std::min(170.0 + 0.01 * i, 180.0));  // 170 to 180
     std::vector<double> mu(deg.size());
     for (size_t k = 0; k < deg.size(); ++k) mu[k] = std::cos(deg[k] * PI / 180.0);
     const size_t A = deg.size();
@@ -132,6 +163,8 @@ int main(int argc, char** argv) {
         }
     }
     std::vector<float> table(static_cast<size_t>(radii) * 3 * A), removed(static_cast<size_t>(radii) * 3), centre(static_cast<size_t>(radii));
+    // Haze's extinction efficiency and albedo, per radius and channel.
+    std::vector<float> extinction(static_cast<size_t>(radii) * 3, 1.0f), albedo(static_cast<size_t>(radii) * 3, 1.0f);
     for (int r = 0; r < radii; ++r) {
         const double t0 = double(r) / std::max(1, radii - 1);
         const double rc = rMin * std::pow(rMax / rMin, t0);
@@ -140,6 +173,7 @@ int main(int argc, char** argv) {
         std::vector<double> rgb(3 * A, 0.0);
         // Each wavelength (and radius in the band) is its own task: the slow part, summed after.
         std::vector<std::vector<double>> part(size_t(waves) * sub);
+        std::vector<double> qext(size_t(waves) * sub, 0.0), qsca(size_t(waves) * sub, 0.0);
 #pragma omp parallel for schedule(dynamic)
         for (int job = 0; job < waves * sub; ++job) {
             const int i = job / sub, s = job % sub;
@@ -147,17 +181,23 @@ int main(int argc, char** argv) {
             const double um = wl[size_t(i)] * 1e-3;
             const double x = 2.0 * PI * (radius * 1e3) / um;
             std::vector<cd> a, b;
-            mieCoefficients(x, cd(waterIndex(um), 1e-9), a, b);
+            mieCoefficients(x, haze ? hazeIndex : cd(waterIndex(um), 1e-9), a, b);
             std::vector<double> I;
             mieIntensity(a, b, mu, I);
             // This wavelength's phase function: the intensity over its integral on the sphere, which Mie theory gives
             // exactly (k^2 times the scattering cross-section: 2 pi sum (2n+1)(|a_n|^2 + |b_n|^2)); the narrow
             // diffraction spike the angles do not resolve is in it, so what they miss is the forward peak. Weighed by
             // the drop's cross-section (radius squared) within the band.
-            double total = 0.0;
-            for (size_t n = 1; n < a.size(); ++n) total += (2.0 * n + 1.0) * (std::norm(a[n]) + std::norm(b[n]));
+            double total = 0.0, ext = 0.0;
+            for (size_t n = 1; n < a.size(); ++n) {
+                total += (2.0 * n + 1.0) * (std::norm(a[n]) + std::norm(b[n]));
+                ext += (2.0 * n + 1.0) * (a[n] + b[n]).real();
+            }
+            qsca[size_t(job)] = 2.0 / (x * x) * total, qext[size_t(job)] = 2.0 / (x * x) * ext;
             total *= 2.0 * PI;
-            for (double& v : I) v = v / total * radius * radius;
+            // Haze: each wavelength's phase weighed by how much it scatters (a fine particle's blue far more than its red).
+            const double strength = haze ? qsca[size_t(job)] : 1.0;
+            for (double& v : I) v = v / total * radius * radius * strength;
             part[size_t(job)] = std::move(I);
         }
         double weight = 0.0;
@@ -170,7 +210,25 @@ int main(int argc, char** argv) {
             for (size_t k = 0; k < A; ++k)
                 for (int c = 0; c < 3; ++c) rgb[k * 3 + c] += part[size_t(job)][k] * w3[size_t(i) * 3 + c] / (white[c] * weight);
         }
-        // Negatives (colours past Rec.709) clipped; the diffraction peak taken out; each channel made whole again.
+        if (haze) {
+            // Each channel's extinction efficiency (daylight through the channel's response, the band's sizes by their
+            // cross-section) and albedo.
+            for (int c = 0; c < 3; ++c) {
+                double e = 0.0, s = 0.0, wsum = 0.0;
+                for (int job = 0; job < waves * sub; ++job) {
+                    const int i = job / sub, sb = job % sub;
+                    const double radius = rc * std::exp(half * (2.0 * (sb + 0.5) / sub - 1.0));
+                    const double wt = std::max(0.0, w3[size_t(i) * 3 + c]) * radius * radius;
+                    e += wt * qext[size_t(job)], s += wt * qsca[size_t(job)], wsum += wt;
+                }
+                extinction[size_t(r) * 3 + c] = float(e / std::max(1e-300, wsum));
+                albedo[size_t(r) * 3 + c] = float(std::clamp(s / std::max(1e-300, e), 0.0, 1.0));
+            }
+        }
+        // Negatives (colours past Rec.709) clipped; the diffraction peak taken out; each channel made whole again. A
+        // cloud droplet's peak is its corona, several degrees wide (the first dark ring near 0.61 wavelength / radius):
+        // below rain's sizes only its core is taken out, the cut shrinking with the radius (0.01 degrees at 1 um).
+        const double cut = rc >= 0.025 ? peak : peak * rc / 0.025;
         for (int c = 0; c < 3; ++c) {
             double all = 0.0, kept = 0.0;
             for (size_t k = 0; k + 1 < A; ++k) {
@@ -178,14 +236,14 @@ int main(int argc, char** argv) {
                 const double v1 = std::max(0.0, rgb[k * 3 + c]), v2 = std::max(0.0, rgb[(k + 1) * 3 + c]);
                 const double piece = 0.5 * (v1 * std::sin(t1) + v2 * std::sin(t2)) * (t2 - t1) * 2.0 * PI;
                 all += piece;
-                if (deg[k] >= peak) kept += piece;
+                if (deg[k] >= cut) kept += piece;
             }
             // Each wavelength's phase integrates to 1 over the sphere and the channel's weights to 1, so what the
             // angles past the peak hold is the share scattered; the rest is the forward peak (and clipped colour).
             (void)all;
             removed[size_t(r) * 3 + c] = float(std::clamp(1.0 - kept, 0.0, 1.0));
             for (size_t k = 0; k < A; ++k) {
-                const double v = deg[k] < peak ? 0.0 : std::max(0.0, rgb[k * 3 + c]) / kept;
+                const double v = deg[k] < cut ? 0.0 : std::max(0.0, rgb[k * 3 + c]) / kept;
                 table[(size_t(r) * 3 + c) * A + k] = float(v);
             }
         }
@@ -194,7 +252,7 @@ int main(int argc, char** argv) {
     }
     FILE* f = std::fopen(argv[1], "wb");
     if (!f) return 1;
-    const char magic[8] = {'R', 'A', 'I', 'N', 'B', 'O', 'W', '1'};
+    const char magic[8] = {'R', 'A', 'I', 'N', 'B', 'O', 'W', haze ? '2' : '1'};
     const std::uint32_t head[2] = {std::uint32_t(radii), std::uint32_t(A)};
     std::fwrite(magic, 1, 8, f);
     std::fwrite(head, 4, 2, f);
@@ -203,6 +261,10 @@ int main(int argc, char** argv) {
     std::fwrite(centre.data(), 4, centre.size(), f);
     std::fwrite(removed.data(), 4, removed.size(), f);
     std::fwrite(table.data(), 4, table.size(), f);
+    if (haze) {
+        std::fwrite(extinction.data(), 4, extinction.size(), f);
+        std::fwrite(albedo.data(), 4, albedo.size(), f);
+    }
     std::fclose(f);
     return 0;
 }

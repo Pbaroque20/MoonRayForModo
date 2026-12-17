@@ -17,6 +17,7 @@ struct SceneSettings {
     uint32_t height = 0;
     uint32_t targetSamples = 0;
     bool denoise = false;
+    bool drag = false;      // a step of a followed drag (SCENE_DRAG): sent ready to draw where the display table is loaded
     bool flatOut = false;   // every sample everywhere, as fast as the graphics card can: not paced, no rest once clean
 };
 

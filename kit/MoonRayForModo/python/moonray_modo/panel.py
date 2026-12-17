@@ -455,6 +455,14 @@ class Panel(Tools, QtWidgets.QWidget):
         self.preview_lock=checkable(menu,'Lock Preview')
         self.preview_lock.setToolTip('Hold automatic updates; the current render continues.')
         self.preview_lock.toggled.connect(self._lock_changed)
+        # RT's own motion blur (the user, 2026-12-16: "a user can have it OFF while RT is on"): on, RT blurs as the scene and
+        # the camera rendered through ask, as renders and animations do; off, RT shows none. Renders are not touched.
+        self.rt_motion=checkable(menu,'Motion Blur in RT')
+        self.rt_motion.setToolTip('On: realtime shows motion blur where the scene asks for it (Motion Blur in Render Settings, or '
+                                  'on the camera rendered through). Off: realtime shows none, however the scene is set. Render, '
+                                  'Render to a File and Render Animation always blur as the scene asks.')
+        self.rt_motion.setChecked(bool(self.preferences.get('rt_motion_blur')))
+        self.rt_motion.toggled.connect(self._rt_motion_changed)
         from .clay import CHOICES
         clay=self.clay_menu=QtWidgets.QMenu('Preview Material',self);clay.setStyleSheet(MENU_STYLE);menu.addMenu(clay);self.clay_group=QtWidgets.QActionGroup(self)
         for label,key in CHOICES:
@@ -843,6 +851,14 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _clay_changed(self,action):
         self.preferences.set('clay',action.data());self._preview_changed(0)
+
+    def _rt_motion_changed(self,on):
+        self.preferences.set('rt_motion_blur',bool(on))
+        if self.ipr_mode.isChecked():self._preview_changed(0)
+
+    def _rt_blur(self):
+        """Whether realtime may show motion blur (Options > Motion Blur in RT): where it is off, RT shows none."""
+        return bool(self.preferences.get('rt_motion_blur'))
 
     def _handoff_shown(self):
         """Show Handoff Tiles where it applies: over a render, and over realtime only where the kit's own setting
@@ -1753,7 +1769,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # The AOVs ticked in Render Settings, each engine's own: XPU and XPU2 Outputs (AOVs), MoonLightIPR Outputs (AOVs).
         # A buffer not ticked is not listed (nor rendered, outputs.rendered); Alpha alone in a new scene.
         from . import moonlightipr_aovs,outputs
-        try:values=scene_settings.complete(self._settings_values_stored())
+        try:values=scene_settings.complete(self._settings_values_stored(),copied=False)
         except Exception:values={}
         ticked=moonlightipr_aovs.listed(values) if only else outputs.listed(values)
         for row in range(1,self.buffer.count()):
@@ -1795,7 +1811,7 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _denoiser_on(self):
         """Whether Render Settings > Denoiser names a denoiser. Off is off everywhere: no denoised beauty in the list."""
-        try:return scene_settings.complete(self._settings_values_stored())['denoising']['engine']!='off'
+        try:return scene_settings.complete(self._settings_values_stored(),copied=False)['denoising']['engine']!='off'
         except Exception:return True
 
     def _moonlightipr_denoises(self):
@@ -2107,7 +2123,7 @@ class Panel(Tools, QtWidgets.QWidget):
         and in MoonRay's realtime where XPU2 renders it, as a render does."""
         # MoonLightIPR's motion vectors read the shutter's ends as well (held at the frame's moment where blur is off).
         if self._engine()=='moonlightipr':return self._moonlightipr_blur() or self._moonlightipr_vectors()
-        if self.preview_engine.currentData()!='moonray' or not self.ipr_mode.isChecked() or not self._motion_wanted():return False
+        if self.preview_engine.currentData()!='moonray' or not self.ipr_mode.isChecked() or not self._rt_blur() or not self._motion_wanted():return False
         try:
             from . import native
             return bool(native.xpu2())
@@ -2130,7 +2146,9 @@ class Panel(Tools, QtWidgets.QWidget):
         except Exception:return False
 
     def _moonlightipr_blur(self):
-        """Whether MoonLightIPR shows motion blur: where the scene asks for it (_motion_wanted)."""
+        """Whether MoonLightIPR shows motion blur: where the scene asks for it (_motion_wanted), and in realtime only where
+        Motion Blur in RT is on (_rt_blur)."""
+        if self.ipr_mode.isChecked() and not self._rt_blur():return False
         return self._motion_wanted()
 
     def _shutter_for_vectors_only(self):
@@ -3303,7 +3321,10 @@ class Panel(Tools, QtWidgets.QWidget):
             if getattr(self,'_drag_followed',False):
                 self._drag_followed=False;self._drag_settle_later()
         import time as clock
-        began=clock.monotonic()
+        # The precise clock: monotonic moves in Windows' 15.6 ms steps, so a few milliseconds' tick that crossed one was
+        # counted 16 ms and rested 31 (the user's drags, 2026-12-16: the kit's work a look, median 16 ms; 24 of 70 looks
+        # rested, a step about every 140 ms).
+        began=clock.perf_counter()
         if began<getattr(self,'_live_rest',0.0):
             self._drag_count('rested');return
         # Keep host reads from competing with the Python writer during a drag. Notices stay queued.
@@ -3623,7 +3644,7 @@ class Panel(Tools, QtWidgets.QWidget):
         finally:
             # Following is done on Modo's own thread, which cannot move the view while it is at it. After each
             # update the thread is left to Modo for twice as long as the update took, so that a drag stays Modo's.
-            done=clock.monotonic()
+            done=clock.perf_counter()
             if done-began>0.004:self._live_rest=done+min(LIVE_REST*(done-began),0.2)
             # During a drag, the kit's own work for the drag report (_drag_note).
             if getattr(self,'_drag_steps',None) is not None:self.__dict__.setdefault('_drag_ticks',[]).append(1000.0*(done-began))
