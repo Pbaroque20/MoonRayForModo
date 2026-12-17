@@ -9,6 +9,12 @@
 // getTriangleAttributes). Included by cpu_scene.h after the map admission. Derived from MoonRay Apache-2.0,
 // Copyright 2023-2024 DreamWorks Animation LLC. See MOONRAY_LICENSE.txt.
 #pragma once
+// How far from the origin XPU2 takes a scene's points and transforms (scene units; a sanity bound, not a feature). 10 km
+// sent a 40 km ocean plane to MoonRay XPU (a tester, 2026-12-16: "Transformed vertex bound"); at 100 km a float is still
+// 8 mm apart, and the rays' offsets grow with the distance from the origin.
+#ifndef X2_WORLD_BOUND
+#define X2_WORLD_BOUND 100000.0f
+#endif
 #include <array>
 #include <atomic>
 #include <exception>
@@ -551,7 +557,7 @@ inline std::shared_ptr<MeshData> displaceMesh(const MeshData& base, int edgeVert
     if (failed) std::rethrow_exception(failed);
     for (size_t vid = 0; vid < p.size(); ++vid) {
         p[vid] = p[vid] + moved[vid];
-        need(surface::finite(p[vid]) && std::abs(p[vid].x) <= 10000 && std::abs(p[vid].y) <= 10000 && std::abs(p[vid].z) <= 10000,
+        need(surface::finite(p[vid]) && std::abs(p[vid].x) <= X2_WORLD_BOUND && std::abs(p[vid].y) <= X2_WORLD_BOUND && std::abs(p[vid].z) <= X2_WORLD_BOUND,
              base.name + ": displaced vertex bound");
     }
     // the shading normals over the displaced faces

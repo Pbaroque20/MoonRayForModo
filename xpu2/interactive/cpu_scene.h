@@ -2,6 +2,12 @@
 // Copyright 2026 Raphael Tobar
 // Private experimental canonical-scene adapter. Preparation is NOT qualification.
 #pragma once
+// How far from the origin XPU2 takes a scene's points and transforms (scene units; a sanity bound, not a feature). 10 km
+// sent a 40 km ocean plane to MoonRay XPU (a tester, 2026-12-16: "Transformed vertex bound"); at 100 km a float is still
+// 8 mm apart, and the rays' offsets grow with the distance from the origin.
+#ifndef X2_WORLD_BOUND
+#define X2_WORLD_BOUND 100000.0f
+#endif
 #include "canonical_session.h"
 #include "surface_core.h"
 #include "light_core.h"
@@ -459,7 +465,7 @@ inline void rigidMatrix(const rdl::Mat4d& m,const std::string& name){
  need(det>1e-12,name+": reflected or degenerate transform unsupported");}
 inline rdl::Mat4d affine(const rdl::SceneObject& obj){
  auto m=get<rdl::Mat4d>(obj,"node_xform");
- for(int i=0;i<4;++i)for(int j=0;j<4;++j)need(std::isfinite(m[i][j])&&std::abs(m[i][j])<=10000,"Spatial transform bound");
+ for(int i=0;i<4;++i)for(int j=0;j<4;++j)need(std::isfinite(m[i][j])&&std::abs(m[i][j])<=X2_WORLD_BOUND,"Spatial transform bound");
  need(m[0][3]==0&&m[1][3]==0&&m[2][3]==0&&m[3][3]==1,"Projective mesh transform unsupported");
  double det=m[0][0]*(m[1][1]*m[2][2]-m[1][2]*m[2][1])-m[0][1]*(m[1][0]*m[2][2]-m[1][2]*m[2][0])+m[0][2]*(m[1][0]*m[2][1]-m[1][1]*m[2][0]);
  // A reflected transform (a mirrored copy) as MoonRay renders it: its vertices are moved into render space with their
@@ -1228,7 +1234,7 @@ inline std::vector<std::vector<V3>> meshMotionSteps(const rdl::SceneObject& o,co
   const sm::Xform3f p2r=moves?sm::Xform3f(sm::lerp(sm::xform<sm::Xform3f>(x0),sm::xform<sm::Xform3f>(x1),t)):sm::xform<sm::Xform3f>(x0);
   if(radiusScales)radiusScales->push_back((sm::length(p2r.l.vx)+sm::length(p2r.l.vy)+sm::length(p2r.l.vz))/3.f);
   for(size_t i=0;i<n;++i){const P q=sm::transformPoint(p2r,sets[j][i]);result[j][i]=V3{q.x,q.y,q.z};
-   need(surface::finite(result[j][i])&&std::abs(q.x)<=10000&&std::abs(q.y)<=10000&&std::abs(q.z)<=10000,"Transformed vertex bound");}}
+   need(surface::finite(result[j][i])&&std::abs(q.x)<=X2_WORLD_BOUND&&std::abs(q.y)<=X2_WORLD_BOUND&&std::abs(q.z)<=X2_WORLD_BOUND,"Transformed vertex bound");}}
  // A mesh with two identical steps is still (motion blur off, or nothing moving).
  if(steps==2){bool same=true;for(size_t i=0;i<n&&same;++i)same=result[0][i].x==result[1][i].x&&result[0][i].y==result[1][i].y&&result[0][i].z==result[1][i].z;
   if(same&&(!radiusScales||(*radiusScales)[0]==(*radiusScales)[1])&&(ws.size()<2||ws[0]==ws[1])){
@@ -1531,7 +1537,7 @@ inline bool admitLight(const rdl::SceneObject& o,float sceneScale,lights::Light&
   out=l;return surface::finite(radiance);
  }
  auto m=xformAt(o,shutterTime);
- for(int i=0;i<4;++i)for(int j=0;j<4;++j)need(std::isfinite(m[i][j])&&std::abs(m[i][j])<=10000,o.getName()+": light transform bound");
+ for(int i=0;i<4;++i)for(int j=0;j<4;++j)need(std::isfinite(m[i][j])&&std::abs(m[i][j])<=X2_WORLD_BOUND,o.getName()+": light transform bound");
  need(std::abs(m[0][3])<=1e-6&&std::abs(m[1][3])<=1e-6&&std::abs(m[2][3])<=1e-6&&std::abs(m[3][3]-1)<=1e-6,o.getName()+": projective light transform unsupported");
  // Rows of sRotateX180 * node_xform; Disk and Sphere scale the rotation by their radius first.
  double rows[4][3];
@@ -1842,7 +1848,7 @@ inline volume::Shader admitVdbVolume(const rdl::SceneObject& g,const rdl::SceneO
    if(surface::dot(nrm,out)>=0.0f){cellTriangles.push_back({id[0],id[1],id[2]});cellTriangles.push_back({id[0],id[2],id[3]});}
    else{cellTriangles.push_back({id[0],id[2],id[1]});cellTriangles.push_back({id[0],id[3],id[2]});}}}
  else for(int i=0;i<8;++i)m->positions.push_back(corner(i,i2w));
- for(const V3& w:m->positions)X2_NEED(surface::finite(w)&&std::abs(w.x)<=10000&&std::abs(w.y)<=10000&&std::abs(w.z)<=10000,g.getName()+": a VDB volume out of bounds");
+ for(const V3& w:m->positions)X2_NEED(surface::finite(w)&&std::abs(w.x)<=X2_WORLD_BOUND&&std::abs(w.y)<=X2_WORLD_BOUND&&std::abs(w.z)<=X2_WORLD_BOUND,g.getName()+": a VDB volume out of bounds");
  static const unsigned faces[12][3]={{0,4,6},{0,6,2},{1,3,7},{1,7,5},{0,1,5},{0,5,4},{2,6,7},{2,7,3},{0,2,3},{0,3,1},{4,5,7},{4,7,6}};
  if(!cellTriangles.empty()){
   m->triangles=std::move(cellTriangles);
@@ -2452,7 +2458,7 @@ inline void admitCurves(const rdl::SceneObject& o,const rdl::Mat4d& transform,Me
  for(size_t i=0;i<vertices;++i){const double x=points[4*i],y=points[4*i+1],z=points[4*i+2];
   const float p[3]={float(x*transform[0][0]+y*transform[1][0]+z*transform[2][0]+transform[3][0]),float(x*transform[0][1]+y*transform[1][1]+z*transform[2][1]+transform[3][1]),float(x*transform[0][2]+y*transform[1][2]+z*transform[2][2]+transform[3][2])};
   const float r=points[4*i+3]*radiusScale;
-  need(std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2])&&std::isfinite(r)&&r>=0&&std::abs(p[0])<=10000&&std::abs(p[1])<=10000&&std::abs(p[2])<=10000,o.getName()+": invalid curve point");
+  need(std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2])&&std::isfinite(r)&&r>=0&&std::abs(p[0])<=X2_WORLD_BOUND&&std::abs(p[1])<=X2_WORLD_BOUND&&std::abs(p[2])<=X2_WORLD_BOUND,o.getName()+": invalid curve point");
   m.curvePoints.insert(m.curvePoints.end(),{p[0],p[1],p[2],r});}
  // Under motion blur (Curves::transformPrimitive's transformVertexBuffer): the points at each time step as a mesh's
  // vertices (the static case keeps vertex_list_0), the radii scaled by each step's transform.
@@ -2484,7 +2490,7 @@ inline void admitCurves(const rdl::SceneObject& o,const rdl::Mat4d& transform,Me
     for(size_t i=0;i<vertices;++i){const sm::Vec3f q=sm::transformPoint(p2r,sm::Vec3f(points[4*i],points[4*i+1],points[4*i+2]));
      step[4*i]=q.x;step[4*i+1]=q.y;step[4*i+2]=q.z;step[4*i+3]=points[4*i+3]*s;
      need(std::isfinite(q.x)&&std::isfinite(q.y)&&std::isfinite(q.z)&&std::isfinite(step[4*i+3])&&step[4*i+3]>=0&&
-          std::abs(q.x)<=10000&&std::abs(q.y)<=10000&&std::abs(q.z)<=10000,o.getName()+": invalid curve point");}
+          std::abs(q.x)<=X2_WORLD_BOUND&&std::abs(q.y)<=X2_WORLD_BOUND&&std::abs(q.z)<=X2_WORLD_BOUND,o.getName()+": invalid curve point");}
     if(k==0)first=std::move(step);else m.curveSteps.push_back(std::move(step));}
    m.curvePoints=std::move(first);
    for(const auto& s:m.curveSteps)m.curveStepPointers.push_back(s.data());
@@ -2971,7 +2977,7 @@ inline bool admitMeshLight(const rdl::SceneObject& o,float sceneScale,const rdl:
  lightShadowDistances(o,l,true);
  // Its transform: node_xform as it is (LocalParamLight with no turn), a uniform scale, at the shutter's open.
  auto m=xformAt(o,0.0f);
- for(int i=0;i<4;++i)for(int j=0;j<4;++j)need(std::isfinite(m[i][j])&&std::abs(m[i][j])<=10000,o.getName()+": light transform bound");
+ for(int i=0;i<4;++i)for(int j=0;j<4;++j)need(std::isfinite(m[i][j])&&std::abs(m[i][j])<=X2_WORLD_BOUND,o.getName()+": light transform bound");
  need(std::abs(m[0][3])<=1e-6&&std::abs(m[1][3])<=1e-6&&std::abs(m[2][3])<=1e-6&&std::abs(m[3][3]-1)<=1e-6,o.getName()+": projective light transform unsupported");
  double rows[4][3];for(int i=0;i<4;++i)for(int j=0;j<3;++j)rows[i][j]=m[i][j];
  auto length=[&](int i){return std::sqrt(rows[i][0]*rows[i][0]+rows[i][1]*rows[i][1]+rows[i][2]*rows[i][2]);};
@@ -4299,7 +4305,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
    m->positions.reserve(v.size());m->triangles.reserve(counts.size());
    for(auto p:v){need(std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&(spatial||p.z==0),"Invalid spatial/planar vertex");
     V3 point{float(p.x*transform[0][0]+p.y*transform[1][0]+p.z*transform[2][0]+transform[3][0]),float(p.x*transform[0][1]+p.y*transform[1][1]+p.z*transform[2][1]+transform[3][1]),float(p.x*transform[0][2]+p.y*transform[1][2]+p.z*transform[2][2]+transform[3][2])};
-    need(surface::finite(point)&&(!spatial||(std::abs(point.x)<=10000&&std::abs(point.y)<=10000&&std::abs(point.z)<=10000)),"Transformed vertex bound");m->positions.push_back(point);}
+    need(surface::finite(point)&&(!spatial||(std::abs(point.x)<=X2_WORLD_BOUND&&std::abs(point.y)<=X2_WORLD_BOUND&&std::abs(point.z)<=X2_WORLD_BOUND)),"Transformed vertex bound");m->positions.push_back(point);}
    if(meshMotion){
     // Motion blur: the vertices at the shutter's time steps (the first, the open's, in place of the positions).
     auto steps=item.instancer?instanceMotionSteps(o,plan->motion,item):

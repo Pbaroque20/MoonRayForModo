@@ -261,8 +261,9 @@ class Tools:
         rounding = QtWidgets.QCheckBox('Include rounded edges')
         if round_edges.on():
             rounding.setChecked(self.settings.value('bake/round_edges', 'true') in (True, 'true', '1', 1))
-            rounding.setToolTip('On: the rounding of the edges (Rounded Edge Width on the materials, or the object\'s MoonRay tab) is baked\n'
-                                'into the picture as the render shows it. Off: the mesh\'s edges are baked as modelled.')
+            rounding.setToolTip('On: the edges are baked rounded as the object\'s MoonRay tab sets them (Rounded Edge Width, Angle,\n'
+                                'Same Surface Only), as the render shows them. Modo\'s material Rounded Edge Width is not used.\n'
+                                'Off: the mesh\'s edges are baked as modelled.')
         else:
             rounding.setChecked(False)
             rounding.setEnabled(False)

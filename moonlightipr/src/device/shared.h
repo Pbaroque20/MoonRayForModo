@@ -665,6 +665,9 @@ struct LaunchParams {
     // many ray termination lights there are (LIGHT_TERMINATOR), 0 sparing the check.
     float cameraOffsetRadius;
     unsigned cameraInsideOut;
+    // 1 + the fog the camera stands in (its entry among the volumes), 0 for none: camera paths start inside it
+    // (Renderer's updateCameraMedium).
+    unsigned cameraMedium;
     DevicePtr separation;
     unsigned separationSize;
     unsigned terminators;

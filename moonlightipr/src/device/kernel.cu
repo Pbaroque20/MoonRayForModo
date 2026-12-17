@@ -3245,7 +3245,8 @@ extern "C" __global__ void __raygen__moonlightipr() {
     bool viaMirror = false;   // the last bounce was a mirror lobe (offMirror)
     bool roughThrough = false;  // the last refraction was through a rough surface (offThrough)
     // The fog the ray is in, as its entry among the volumes, and how many edges of fog the path has crossed.
-    int medium = -1;
+    // A camera inside a fog's box starts there (params.cameraMedium), as it never crosses that box's edge going in.
+    int medium = params.cameraMedium && params.cameraMedium <= params.volumeCount ? int(params.cameraMedium) - 1 : -1;
     unsigned crossings = 0;
     // Overlapping dielectrics (mediaStep): the priority media the path is inside; and, from the surface last left, the
     // list past it and its face toward where the ray came from, taken up if the ray went on through it.
