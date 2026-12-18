@@ -62,33 +62,83 @@ def placed(point, matrix):
             x * matrix[2] + y * matrix[6] + z * matrix[10] + matrix[14]]
 
 
+def _plain(sequence):
+    """Points or faces as the plain list they stand for (rows.Rows, read item by item through Python, makes it once)."""
+    rows = getattr(sequence, 'rows', None)
+    return rows() if callable(rows) else sequence
+
+
 def screen_faces(scene, mesh, number=0, size=(640, 360)):
     """The mesh's faces in the picture shown at size (width, height in screen pixels): a list of point lists, each a
     face's corners (x, y) there; faces with a corner behind the camera are left out. None for a mesh of more than
     MOST_FACES faces, or none to draw."""
-    vertices, faces = mesh.get('vertices') or [], mesh.get('faces') or []
+    found = screen_mesh(scene, mesh, number, size)
+    if found is None:
+        return None
+    points, faces = found
+    return [[points[i] for i in face] for face in faces] or None
+
+
+def screen_mesh(scene, mesh, number=0, size=(640, 360)):
+    """The mesh in the picture shown at size: its points there ((x, y) in screen pixels, None behind the camera) and the
+    faces with every corner in front (lists of point indices: the mesh's own list where none is behind). None for a
+    mesh of more than MOST_FACES faces, or none to draw. As projector carries each point, with the placement and the
+    camera's axes made one matrix and the loop written out: a call or two a point and a list made for each took 0.8 s
+    for 76,000 faces on the user's scene (2026-12-18), 0.2 s since."""
+    vertices, faces = mesh.get('vertices'), mesh.get('faces')
     if not vertices or not faces or len(faces) > MOST_FACES:
         return None
     placements = mesh['instances'] if 'instances' in mesh else [mesh.get('matrix', IDENTITY)]
-    matrix = [float(v) for v in placements[min(max(0, number), len(placements) - 1)]]
-    project = projector(scene['camera'], scene['width'], scene['height'])
+    r = [float(v) for v in placements[min(max(0, number), len(placements) - 1)]]
+    camera, width, height = scene['camera'], scene['width'], scene['height']
+    m = [float(value) for value in camera.get('matrix', IDENTITY)]
+    orthographic = camera.get('projection', 'persp') == 'ortho'
+    across = float(camera.get('ortho_width') or 1.0) if orthographic else float(camera['film_mm'])
+    offset = camera.get('film_offset') or [0.0, 0.0]
+    aspect = float(camera.get('pixel_aspect') or 1.0)
+    half = across / 2.0
+    tall = half * height / max(1, width)
+    focal = float(camera.get('focal_mm') or 50.0)
+    place = m[12:15]
+    ox, oy = float(offset[0]), float(offset[1])
+    # A point p of the mesh is placed at p . R + T; the camera's coordinate a of that is its offset from the camera
+    # along the camera's axis a over the axis's length squared: both made one row of four for each axis.
+    rows = []
+    for a in range(3):
+        axis = m[4 * a:4 * a + 3]
+        scale = 1.0 / (sum(v * v for v in axis) or 1.0)
+        rows.append([(r[4 * i] * axis[0] + r[4 * i + 1] * axis[1] + r[4 * i + 2] * axis[2]) * scale for i in range(3)]
+                    + [((r[12] - place[0]) * axis[0] + (r[13] - place[1]) * axis[1] + (r[14] - place[2]) * axis[2]) * scale])
+    (xa, ya, za, ta), (xb, yb, zb, tb), (xc, yc, zc, tc) = rows
     w, h = size
+    kx, bx = w / (2.0 * half), w / 2.0
+    ky, by = -h / (2.0 * tall), h / 2.0
     on_screen = []
-    for p in vertices:
-        found = project(placed(p, matrix))
-        on_screen.append(None if found is None else (found[0] * w, found[1] * h))
-    out = []
-    for face in faces:
-        corners = [on_screen[i] for i in face]
-        if any(c is None for c in corners):
+    put = on_screen.append
+    for p in _plain(vertices):
+        x, y, z = p[0], p[1], p[2]
+        lx = x * xa + y * ya + z * za + ta
+        ly = x * xb + y * yb + z * zb + tb
+        if orthographic:
+            put((kx * (lx - ox) + bx, ky * (ly * aspect - oy) + by))
             continue
-        out.append(corners)
-    return out or None
+        lz = x * xc + y * yc + z * zc + tc
+        if lz > -1e-6:
+            put(None)
+            continue
+        s = focal / -lz
+        put((kx * (lx * s - ox) + bx, ky * (ly * s * aspect - oy) + by))
+    faces = _plain(faces)
+    behind = {i for i, point in enumerate(on_screen) if point is None}
+    if behind:
+        faces = [face for face in faces if behind.isdisjoint(face)]
+    return (on_screen, faces) if faces else None
 
 
-def outline_image(polygons, size, width=WIDTH, colour=ORANGE):
+def outline_image(polygons, size, width=WIDTH, colour=ORANGE, points=None):
     """The outline of the filled polygons (screen pixels, size (w, h)): a QImage, transparent but for a band width pixels
-    wide around them, in colour."""
+    wide around them, in colour. points: the polygons are lists of indices into these (screen_mesh), each point made
+    once for Qt however many faces share it: 0.69 s to fill 76,000 faces on the user's scene, 0.28 s so, the same pixels."""
     from PySide2 import QtCore, QtGui
     w, h = int(size[0]), int(size[1])
     mask = QtGui.QImage(w, h, QtGui.QImage.Format_ARGB32_Premultiplied)
@@ -96,8 +146,20 @@ def outline_image(polygons, size, width=WIDTH, colour=ORANGE):
     painter = QtGui.QPainter(mask)
     painter.setPen(QtCore.Qt.NoPen)
     painter.setBrush(QtGui.QColor(255, 255, 255))
-    for corners in polygons:
-        painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x, y) for x, y in corners]))
+    if points is None:
+        for corners in polygons:
+            painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x, y) for x, y in corners]))
+    else:
+        point = QtCore.QPointF
+        shared = [None if p is None else point(p[0], p[1]) for p in points]
+        # A triangle is always convex, for Qt's quicker fill; any other face may not be.
+        convex, any_shape = painter.drawConvexPolygon, painter.drawPolygon
+        for face in polygons:
+            corners = [shared[i] for i in face]
+            if len(corners) == 3:
+                convex(corners)
+            else:
+                any_shape(corners)
     painter.end()
     grown = QtGui.QImage(w, h, QtGui.QImage.Format_ARGB32_Premultiplied)
     grown.fill(QtCore.Qt.transparent)

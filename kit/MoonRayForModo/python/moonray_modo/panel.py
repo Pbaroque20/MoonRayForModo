@@ -111,6 +111,34 @@ class ElidedLabel(QtWidgets.QLabel):
         painter.drawText(self.contentsRect(), int(self.alignment()) | QtCore.Qt.AlignVCenter, shown)
 
 
+class CameraEntries(QtWidgets.QStyledItemDelegate):
+    """The camera list's entries, drawn as items each in its own colour (the render camera's yellow), with room around
+    their words as a menu's entries have. Drawn as plain items they had 4 pixels from the list's edge (the user,
+    2026-12-18: the text looked flanked against the edges)."""
+    ROOM_ACROSS, ROOM_DOWN = 10, 4
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        return QtCore.QSize(size.width() + 2 * self.ROOM_ACROSS, size.height() + 2 * self.ROOM_DOWN)
+
+    def paint(self, painter, option, index):
+        # The row's ground (and its highlight) across the whole width, its words drawn in from the edges.
+        shown = QtWidgets.QStyleOptionViewItem(option)
+        self.initStyleOption(shown, index)
+        words, shown.text = shown.text, ''
+        widget = shown.widget
+        style = widget.style() if widget is not None else QtWidgets.QApplication.style()
+        style.drawControl(QtWidgets.QStyle.CE_ItemViewItem, shown, painter, widget)
+        chosen = bool(shown.state & QtWidgets.QStyle.State_Selected)
+        painter.save()
+        painter.setFont(shown.font)
+        painter.setPen(shown.palette.color(QtGui.QPalette.HighlightedText if chosen else QtGui.QPalette.Text))
+        room = shown.rect.adjusted(self.ROOM_ACROSS, 0, -self.ROOM_ACROSS, 0)
+        painter.drawText(room, int(QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft),
+                         shown.fontMetrics.elidedText(words, QtCore.Qt.ElideRight, room.width()))
+        painter.restore()
+
+
 # The preview windows open, each added as it is made and taken out as it is put away (dispose). Asked for in place of
 # QApplication.allWidgets(): looking through every widget gave each of Modo's a Python wrapper, and Modo then crashed as
 # it quit (0xC0000005 in its Python plug-in's clean-up, tools/probe_quit_preview.py 'allwidgets').
@@ -315,7 +343,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # Its list's entries drawn as items (each in its own colour), not as the menu entries a combo box draws by default,
         # which take the box's own text colour: the box's yellow (_camera_colour) turned every camera of the list yellow
         # (the user, 2026-12-18: "it should only be the one that's actually active").
-        self.camera.setItemDelegate(QtWidgets.QStyledItemDelegate(self.camera))
+        self.camera.setItemDelegate(CameraEntries(self.camera))
         self.camera.setToolTip("The camera this preview looks through: the render camera, or any of the scene's cameras. It is the preview's own: the scene's render camera, Render to a File and Render Animation are not changed. Camera Navigation in RT moves it. MoonRay camera items are added from MoonRay > Add MoonRay Item.")
         # A long camera name is cut short in a narrow window: the whole of it is in the tip.
         self.camera.currentTextChanged.connect(lambda text:self.camera.setToolTip((text+'\n' if text else '')+"The camera this preview looks through: the render camera, or any of the scene's cameras. It is the preview's own: the scene's render camera, Render to a File and Render Animation are not changed. Camera Navigation in RT moves it. MoonRay camera items are added from MoonRay > Add MoonRay Item."))
@@ -682,7 +710,7 @@ class Panel(Tools, QtWidgets.QWidget):
         focus_at finds it (focus.depth on the scene the picture was rendered from)."""
         rect=self.preview.image_rect()
         if rect.isEmpty() or not rect.contains(QtCore.QPointF(point)):return 'Outside the picture'
-        scene=self._asset_scene
+        scene=self._picked_scene()
         if not scene or not scene.get('camera'):return 'Render once, then pick the focus point.'
         from .focus import depth
         distance=depth(scene,(point.x()-rect.left())/rect.width(),(point.y()-rect.top())/rect.height())
@@ -833,13 +861,25 @@ class Panel(Tools, QtWidgets.QWidget):
             if pressed and time.monotonic()-pressed[0]<=self.ALT_CLICK_SECONDS and (QtGui.QCursor.pos()-pressed[1]).manhattanLength()<=self.ALT_CLICK_PIXELS:
                 renderer.moonlightipr_refine()
 
+    def _picked_scene(self):
+        """The scene the picture on screen was made from, for picking in it (Focus, the distance under the pointer, Select
+        Material, Mesh or Volume Here, a click with Camera Navigation in RT): the newer of the last whole reading
+        (_asset_scene) and the last scene sent to the renderer (_kept_capture, which realtime makes anew at each edit, at
+        each step of the camera's move and when another camera is chosen in the list). The whole reading alone kept the
+        camera where it stood when the scene was read: after Camera Navigation moved it, or with another camera chosen,
+        a click picked through the old one (the user, 2026-12-18: "the mesh selection selects the active camera, not the
+        camera that the user is on")."""
+        kept=getattr(self,'_kept_capture',None)
+        if kept and kept.get('camera') and getattr(self,'_kept_reading',0)>getattr(self,'_asset_reading',0):return kept
+        return self._asset_scene
+
     def focus_at(self,point):
         """Set the render camera's focus distance to the surface under a point of the image."""
         try:
             rect=self.preview.image_rect()
             if rect.isEmpty() or not rect.contains(QtCore.QPointF(point)):
                 self.status.setText('Click inside the rendered image to set focus.');return
-            scene=self._asset_scene
+            scene=self._picked_scene()
             if not scene or not scene.get('camera'):
                 self.status.setText('Render once, then pick the focus point.');return
             from .focus import depth
@@ -862,7 +902,7 @@ class Panel(Tools, QtWidgets.QWidget):
             rect=self.preview.image_rect()
             if rect.isEmpty() or not rect.contains(QtCore.QPointF(point)):
                 self.status.setText('Right-click inside the rendered image to select its material.');return
-            scene=self._asset_scene
+            scene=self._picked_scene()
             if not scene or not scene.get('camera'):
                 self.status.setText('Render once, then pick the material.');return
             from .focus import hit
@@ -894,7 +934,7 @@ class Panel(Tools, QtWidgets.QWidget):
             if rect.isEmpty() or not rect.contains(QtCore.QPointF(point)):
                 if not clicked:self.status.setText('Right-click inside the rendered image to select its mesh.')
                 return
-            scene=self._asset_scene
+            scene=self._picked_scene()
             if not scene or not scene.get('camera'):
                 self.status.setText('Render once, then pick the mesh.');return
             from .focus import hit
@@ -924,8 +964,9 @@ class Panel(Tools, QtWidgets.QWidget):
             if mode!='add':lx.eval('select.drop item')
             lx.eval('select.item {%s} add'%identity)
             self.status.setText('Selected %s.'%item.name)
-            # A click with Camera Navigation in RT: the mesh outlined in orange for a moment (_outline_selected).
-            if clicked:self._outline_selected(scene,mesh,number)
+            # A click with Camera Navigation in RT: the mesh outlined in orange for a moment (_outline_selected), drawn once
+            # Modo has shown the selection.
+            if clicked:QtCore.QTimer.singleShot(0,lambda:self._outline_selected(scene,mesh,number))
         except Exception as exc:
             self.status.setText('Cannot select the mesh: '+str(exc))
 
@@ -938,9 +979,10 @@ class Panel(Tools, QtWidgets.QWidget):
             rect=self.preview.image_rect()
             if rect.isEmpty():return
             size=(max(1,int(round(rect.width()))),max(1,int(round(rect.height()))))
-            faces=selection_outline.screen_faces(scene,mesh,number,size)
-            if not faces:return
-            image=selection_outline.outline_image(faces,size)
+            found=selection_outline.screen_mesh(scene,mesh,number,size)
+            if not found:return
+            points,faces=found
+            image=selection_outline.outline_image(faces,size,points=points)
             if getattr(self,'_outline',None) is None:self._outline=selection_outline.overlay_class()(self.preview)
             self._outline.show_outline(image,rect)
         except Exception as exc:
@@ -953,7 +995,7 @@ class Panel(Tools, QtWidgets.QWidget):
             rect=self.preview.image_rect()
             if rect.isEmpty() or not rect.contains(QtCore.QPointF(point)):
                 self.status.setText('Right-click inside the rendered image to select its volume.');return
-            scene=self._asset_scene
+            scene=self._picked_scene()
             if not scene or not scene.get('camera'):
                 self.status.setText('Render once, then pick the volume.');return
             from .volume_pick import volume_at
@@ -1391,6 +1433,12 @@ class Panel(Tools, QtWidgets.QWidget):
             # The render camera stands out in yellow (the user, 2026-12-17), the preview's own cameras plain.
             if not identity:self.camera.setItemData(self.camera.count()-1,QtGui.QColor(RENDER_CAMERA_YELLOW),QtCore.Qt.ForegroundRole)
         self.camera.setCurrentIndex(max(0,self.camera.findData(current)));del blocker
+        # The list as wide as its longest entry with the room around its words (CameraEntries), however narrow the box.
+        try:
+            view=self.camera.view()
+            scroll=view.verticalScrollBar().sizeHint().width() if self.camera.count()>self.camera.maxVisibleItems() else 0
+            view.setMinimumWidth(view.sizeHintForColumn(0)+scroll+2*view.frameWidth())
+        except Exception:pass
         self._camera_colour()
 
     def _commit_exposure(self):
@@ -2257,7 +2305,7 @@ class Panel(Tools, QtWidgets.QWidget):
         scene['_geometry_revision']=str(id(self))+':'+str(self._last_full_capture)
         configured=self._configure_snapshot(scene)
         self._show_heavy_lights(configured)
-        self._asset_scene=configured
+        self._asset_scene=configured;self._readings=getattr(self,'_readings',0)+1;self._asset_reading=self._readings
         # Which files the scene names, and how they stand on disk, is looked into when the scene was read: not when
         # only where things stand was asked again, which names no new file. Looking walks the whole scene and asks the
         # disk of every file, so it is done on a thread of its own (_assets_signed), Modo's left to the edit.
@@ -2591,6 +2639,7 @@ class Panel(Tools, QtWidgets.QWidget):
             # pixel sample"; "this is a bug since it's incoherent").
             try:self._kept_capture={key:value for key,value in scene.items() if key not in DRAG_MARKS} if any(mark in scene for mark in DRAG_MARKS) else scene;self._kept_key=self._capture_key()
             except Exception:self._kept_capture=None
+            self._readings=getattr(self,'_readings',0)+1;self._kept_reading=self._readings
             # Whether realtime made it: the reading kept (_geometry_cache) is then in step with what Modo has told since
             # (_kept_in_step). A render's reading may have been read with its shutter's ends, the scene kept as it was.
             self._kept_followed=bool(self._following)

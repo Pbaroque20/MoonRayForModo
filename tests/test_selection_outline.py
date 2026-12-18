@@ -89,7 +89,10 @@ class Fade(unittest.TestCase):
 class Wired(unittest.TestCase):
     def test_a_click_with_navigation_outlines_what_it_selects(self):
         panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
-        self.assertIn('if clicked:self._outline_selected(scene,mesh,number)', panel)
+        # Drawn once Modo has shown the selection (a timer's next turn), from the points made once for Qt.
+        self.assertIn('if clicked:QtCore.QTimer.singleShot(0,lambda:self._outline_selected(scene,mesh,number))', panel)
+        self.assertIn('found=selection_outline.screen_mesh(scene,mesh,number,size)', panel)
+        self.assertIn('image=selection_outline.outline_image(faces,size,points=points)', panel)
         self.assertIn("self._outline=selection_outline.overlay_class()(self.preview)", panel)
         self.assertIn('self._outline.show_outline(image,rect)', panel)
 

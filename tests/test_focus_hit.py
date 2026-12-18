@@ -63,16 +63,24 @@ class FastRays(unittest.TestCase):
                 self.assertAlmostEqual(found[0], best[0], places=9)
                 self.assertEqual(found[2], best[1])
 
-    def test_the_runs_are_for_one_scene(self):
+    def test_the_runs_outlive_a_new_scene_made_around_the_same_mesh(self):
+        # Realtime makes a new scene at each edit and each step of a camera's move, its meshes' points and faces the same:
+        # their runs are kept (worked out again, every mesh's first, a click after a camera move went through every face
+        # of the user's scene, 2.9 s). A scene without the mesh lets them go.
         from moonray_modo import focus
         mesh = {'identity': 'a', 'vertices': [[0, 0, 0], [1, 0, 0], [0, 1, 0]], 'faces': [[0, 1, 2]]}
         camera = {'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.2, 0.2, 5, 1], 'film_mm': 36.0, 'focal_mm': 50.0}
         first = {'camera': camera, 'width': 100, 'height': 100, 'meshes': [mesh]}
-        focus.hit(first, 0.5, 0.5)
+        self.assertIsNotNone(focus.hit(first, 0.5, 0.5))
         self.assertIs(focus._HELD['scene'], first)
-        second = dict(first)
-        focus.hit(second, 0.5, 0.5)
-        self.assertIs(focus._HELD['scene'], second)
+        runs = focus._chunks_of(mesh, mesh['vertices'], mesh['faces'])
+        moved = dict(first, meshes=[dict(mesh, matrix=[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.1, 0, 0, 1])])
+        self.assertIsNotNone(focus.hit(moved, 0.5, 0.5))
+        self.assertIs(focus._HELD['scene'], moved)
+        self.assertIs(focus._chunks_of(mesh, mesh['vertices'], mesh['faces']), runs)
+        focus.hit(dict(first, meshes=[]), 0.5, 0.5)
+        self.assertEqual(focus._HELD['chunks'], {})
+        self.assertEqual(focus._HELD['boxes'], {})
 
 
 def _triangle(o, d, a, b, c):

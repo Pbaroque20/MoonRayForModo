@@ -120,11 +120,29 @@ class Wiring(unittest.TestCase):
         # Only the render camera's entry yellow in the open list (the user, 2026-12-18): the list's entries drawn as items
         # in their own colours, and the others in the application's text colour, not the box's palette(text), which the
         # yellow had become (pictured offscreen with Modo's Qt: every entry yellow before, the render camera's alone after).
-        self.assertIn("self.camera.setItemDelegate(QtWidgets.QStyledItemDelegate(self.camera))", panel)
+        self.assertIn("self.camera.setItemDelegate(CameraEntries(self.camera))", panel)
+        self.assertIn("class CameraEntries(QtWidgets.QStyledItemDelegate):", panel)
         self.assertNotIn("QComboBox QAbstractItemView{color:palette(text);}", panel)
         self.assertIn("plain=QtWidgets.QApplication.palette(self.camera.view()).color(QtGui.QPalette.Text).name()", panel)
         host = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/host.py').read_text(encoding='utf-8')
         self.assertIn("keyed = preview_keyed(scene) or camera_sequence.keyed(", host)
+
+
+class CameraListRoom(unittest.TestCase):
+    """The camera list's entries have room around their words, and the list is as wide as its longest entry (the user,
+    2026-12-18: the text looked flanked against the edges). Drawn as plain items (for their own colours) they started 4
+    pixels from the list's edge in rows 20 pixels high; with CameraEntries, 11 to 12 pixels in and 28 high (pictured
+    offscreen with Modo's Qt), the render camera's entry still yellow."""
+    def test_the_entries_have_room_and_the_list_fits_them(self):
+        panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
+        entries = panel[panel.index('class CameraEntries'):panel.index('# The preview windows open')]
+        self.assertIn('ROOM_ACROSS, ROOM_DOWN = 10, 4', entries)
+        self.assertIn('return QtCore.QSize(size.width() + 2 * self.ROOM_ACROSS, size.height() + 2 * self.ROOM_DOWN)', entries)
+        self.assertIn('room = shown.rect.adjusted(self.ROOM_ACROSS, 0, -self.ROOM_ACROSS, 0)', entries)
+        # The highlight across the whole row, the words alone drawn in from the edges.
+        self.assertIn("words, shown.text = shown.text, ''", entries)
+        self.assertIn('QtGui.QPalette.HighlightedText if chosen else QtGui.QPalette.Text', entries)
+        self.assertIn('view.setMinimumWidth(view.sizeHintForColumn(0)+scroll+2*view.frameWidth())', panel)
 
 
 class ClickSelect(unittest.TestCase):
