@@ -92,8 +92,11 @@ class WithoutEnvironment(unittest.TestCase):
                 mock.patch('moonray_modo.composite_output.channel_layout', side_effect=AssertionError('read')):
             self.assertFalse(native.premultiplied_exr())
             self.assertFalse(image_formats.take_out_environment('runtime', 'render.exr'))
+        # Off unless asked for since 0.6.4: the colour as rendered, as Octane saves it (the user, 2026-12-17).
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop('MOONRAY_MODO_PREMULTIPLIED_EXR', None)
+            self.assertFalse(native.premultiplied_exr())
+        with mock.patch.dict(os.environ, {'MOONRAY_MODO_PREMULTIPLIED_EXR': '1'}):
             self.assertTrue(native.premultiplied_exr())
 
 
@@ -101,8 +104,8 @@ class Wired(unittest.TestCase):
     def test_renders_and_the_preview_windows_save_take_it_out(self):
         render = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/render.py').read_text(encoding='utf-8')
         # After the preview has had its copy (_show_output), so the sky stays in what it shows.
-        self.assertLess(render.index('self._show_output(destination)'), render.index('take_out_environment(runtime,destination)'))
-        self.assertIn('take_out_environment(runtime,denoised,sky)', render)
+        self.assertLess(render.index('self._show_output(destination)'), render.index('take_out_environment(runtime,destination,premultiplied=chosen)'))
+        self.assertIn('take_out_environment(runtime,denoised,sky,premultiplied=chosen)', render)
         tools = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel_tools.py').read_text(encoding='utf-8')
         self.assertIn('self._premultiplied(frame, source, written)', tools)
         self.assertIn("self._premultiplied(frame, frame['files']['beauty'], written)", tools)
@@ -119,7 +122,7 @@ class Wired(unittest.TestCase):
         self.assertIn('native.premultiplied_exr()', playblast)
         prefs = (ROOT / 'kit/MoonRayForModo/preferences.cfg').read_text(encoding='utf-8')
         self.assertIn('cmd moonray.pref.premultipliedExr ?', prefs)
-        self.assertIn("'premultiplied_exr': (True, bool)", (ROOT / 'kit/MoonRayForModo/python/moonray_modo/preferences.py').read_text(encoding='utf-8'))
+        self.assertIn("'premultiplied_exr': (False, bool)", (ROOT / 'kit/MoonRayForModo/python/moonray_modo/preferences.py').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

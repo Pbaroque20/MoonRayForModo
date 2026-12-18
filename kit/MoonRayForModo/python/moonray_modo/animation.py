@@ -177,8 +177,11 @@ def shutter_moves(snapshot, evaluated=False):
 
 class Sequence(QtCore.QObject):
     def __init__(self, panel, directory, first, last, fps, motion=False, step=1, prefix="frame", missing=False, export_as=None, digits=None, engine=None,
-                 keep_environment=False, through=None):
+                 keep_environment=False, through=None, premultiplied=None):
         super().__init__(panel)
+        # The OpenEXR alpha chosen in Render Animation (output_dialog): True premultiplied (After Effects, Nuke), False
+        # straight (Photoshop, Octane), None as the MoonRay Source Override "Premultiplied OpenEXR alpha" says.
+        self.premultiplied=None if premultiplied is None else bool(premultiplied)
         # The camera every frame is rendered through (Render Animation's own, host.through); None, the scene's.
         self.through=through or None
         # Keep the environment background (output_dialog): each frame saved opaque, the sky in it (render.py).
@@ -279,6 +282,7 @@ class Sequence(QtCore.QObject):
         snapshot = self.panel._configure_snapshot(snapshot)
         if self.export_as:snapshot['_export_as']=dict(self.export_as)
         if getattr(self,'keep_environment',False):snapshot['_keep_environment']=True
+        if getattr(self,'premultiplied',None) is not None:snapshot['_premultiplied']=self.premultiplied
         # Rendered by XPU2 where it renders the preview (render.xpu2_output); by XPU2 whatever renders the preview with
         # MoonRay (XPU2) as the engine, and by MoonRay with MoonRay (XPU).
         engine=getattr(self,'engine',None)

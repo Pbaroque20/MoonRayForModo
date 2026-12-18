@@ -103,6 +103,36 @@ int main() {
     for (int k = 0; k < 12; ++k) expected[k] = open[k] + (flat[k] - open[k]) * 0.5f;
     expect(near(out, expected, 0.0), "a part that collapses is blended number by number");
 
+    // A wheel turning about its pivot at its middle, its item's origin the car's (1.4 m away), as the Vulcan's are: blended
+    // about its mesh's centre, its axle stays put and a point of its tyre follows its own arc all through the shutter.
+    {
+        const float centre[3] = {1.4f, 0.35f, 0.8f}, rim[3] = {1.4f, 0.70f, 0.8f};
+        auto turned = [&](double angle, float* m) {
+            const double c = std::cos(angle), s = std::sin(angle);
+            const double r[9] = {1, 0, 0, 0, c, -s, 0, s, c};
+            for (int row = 0; row < 3; ++row) {
+                for (int col = 0; col < 3; ++col) m[row * 4 + col] = float(r[row * 3 + col]);
+                m[row * 4 + 3] = float(centre[row] - (r[row * 3] * centre[0] + r[row * 3 + 1] * centre[1] + r[row * 3 + 2] * centre[2]));
+            }
+        };
+        auto place = [](const float* m, const float* p, int row) { return m[row * 4] * p[0] + m[row * 4 + 1] * p[1] + m[row * 4 + 2] * p[2] + m[row * 4 + 3]; };
+        float a[12], b[12], truth[12];
+        turned(0.0, a), turned(150.0 * pi / 180.0, b);
+        double axle = 0.0, arc = 0.0, before = 0.0;
+        for (int k = 1; k < 10; ++k) {
+            blendTransform(a, b, k / 10.0f, out, centre);
+            turned(150.0 * pi / 180.0 * k / 10.0, truth);
+            float plain[12];
+            blendTransform(a, b, k / 10.0f, plain);
+            for (int row = 0; row < 3; ++row) {
+                axle = std::fmax(axle, std::fabs(place(out, centre, row) - centre[row]));
+                arc = std::fmax(arc, std::fabs(place(out, rim, row) - place(truth, rim, row)));
+                before = std::fmax(before, std::fabs(place(plain, centre, row) - centre[row]));
+            }
+        }
+        std::printf("     off-origin pivot: axle %.6f m off (about the origin: %.3f m), tyre %.6f m off its arc\n", axle, before, arc);
+        expect(axle < 1e-5 && arc < 1e-5 && before > 0.1, "a wheel turning about its middle, its origin elsewhere, stays on its axle");
+    }
     std::printf("%d failed\n", failures);
     return failures ? 1 : 0;
 }

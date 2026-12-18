@@ -1365,10 +1365,11 @@ class Renderer(QtCore.QObject):
             try:
                 from .image_formats import take_out_environment,background_of
                 runtime=self.active['runtime'];denoised=denoising.sidecar(destination)
-                if take_out_environment(runtime,destination):self.log+='The environment taken out of the beauty: premultiplied alpha\n'
+                chosen=self.active['snapshot'].get('_premultiplied')
+                if take_out_environment(runtime,destination,premultiplied=chosen):self.log+='The environment taken out of the beauty: premultiplied alpha\n'
                 if denoised.is_file():
                     sky=background_of(runtime,destination)
-                    if sky and take_out_environment(runtime,denoised,sky):self.log+='The environment taken out of the denoised beauty\n'
+                    if sky and take_out_environment(runtime,denoised,sky,premultiplied=chosen):self.log+='The environment taken out of the denoised beauty\n'
             except Exception as exc:
                 self.status.emit('The OpenEXR was left with the environment in its colour: '+str(exc))
             self.finished.emit(str(destination))

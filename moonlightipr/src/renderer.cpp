@@ -119,6 +119,19 @@ struct Mesh {
     // For a mesh that changes shape during the shutter: its vertices at both ends, kept here to
     // be blended for each sample, and what refitting its acceleration structure needs.
     std::vector<float> open, close;
+    // The middle of its points' bounds, in its own space: what a moving instance of it turns about (blendTransform).
+    float centre[3] = {0.0f, 0.0f, 0.0f};
+    void centreOn(const float* points, size_t count) {
+        if (!points || !count) return;
+        float low[3] = {points[0], points[1], points[2]}, high[3] = {points[0], points[1], points[2]};
+        for (size_t i = 1; i < count; ++i)
+            for (int k = 0; k < 3; ++k) {
+                const float v = points[i * 3 + k];
+                if (!std::isfinite(v)) continue;
+                low[k] = std::min(low[k], v), high[k] = std::max(high[k], v);
+            }
+        for (int k = 0; k < 3; ++k) centre[k] = 0.5f * (low[k] + high[k]);
+    }
     size_t vertexCount = 0, updateBytes = 0, accelBytes = 0;
     std::array<int32_t, UV_SLOTS> uvSlots = noUvSlots();
     bool ownsMaterials = false;
@@ -820,14 +833,14 @@ struct Renderer::Impl {
         for (size_t i = 0; i < instances.size(); ++i) {
             const Instance& held = instances[i];
             if (!held.moves) std::copy(held.transform, held.transform + 12, input[i].transform);
-            else if (!held.framed) blendTransform(held.transform, held.closeTransform, time, input[i].transform);
+            else if (!held.framed) blendTransform(held.transform, held.closeTransform, time, input[i].transform, meshes[held.mesh]->centre);
             else if (std::fabs(time - held.frameMoment) < 1e-5f) std::copy(held.frameTransform, held.frameTransform + 12, input[i].transform);
             // Each half of the shutter from where it stands at the frame: the frame itself where the moment is held.
             else if (time < held.frameMoment)
-                blendTransform(held.transform, held.frameTransform, time / held.frameMoment, input[i].transform);
+                blendTransform(held.transform, held.frameTransform, time / held.frameMoment, input[i].transform, meshes[held.mesh]->centre);
             else
                 blendTransform(held.frameTransform, held.closeTransform, held.frameMoment < 1.0f ? (time - held.frameMoment) / (1.0f - held.frameMoment) : 1.0f,
-                               input[i].transform);
+                               input[i].transform, meshes[held.mesh]->centre);
             input[i].instanceId = unsigned(i);
             input[i].sbtOffset = meshes[instances[i].mesh]->curves ? (meshes[instances[i].mesh]->linear ? 2 : 1) : 0;
             input[i].visibilityMask = instances[i].visibility & 255u;
@@ -1451,6 +1464,7 @@ uint32_t Renderer::addMesh(const MeshDesc& desc) {
         if (desc.indices[i] >= desc.vertexCount) throw std::runtime_error("MoonLightIPR mesh index is out of range");
 
     auto mesh = std::make_unique<Mesh>();
+    mesh->centreOn(desc.positions, desc.vertexCount);
     mesh->positions.upload(desc.positions, desc.vertexCount * 3 * sizeof(float));
     if (desc.restPositions) mesh->rest.upload(desc.restPositions, desc.vertexCount * 3 * sizeof(float));
     mesh->indices.upload(desc.indices, desc.triangleCount * 3 * sizeof(uint32_t));
@@ -1501,6 +1515,7 @@ uint32_t Renderer::addCurves(const CurveDesc& desc) {
         if (!(desc.radii[i] >= 0.0f) || !std::isfinite(desc.radii[i])) throw std::runtime_error("MoonLightIPR curve radius is invalid");
     auto mesh = std::make_unique<Mesh>();
     mesh->curves = true;
+    mesh->centreOn(desc.positions, desc.pointCount);
     mesh->linear = desc.linear;
     mesh->ribbon = desc.ribbon;
     if (desc.strands) mesh->normals.upload(desc.strands, desc.pointCount * 3 * sizeof(float));
@@ -2960,6 +2975,7 @@ void Renderer::reshapeMesh(uint32_t index, const float* positions, const float* 
     Mesh& mesh = *impl->meshes[index];
     ML_CHECK(cudaDeviceSynchronize());  // a queued launch may still read the mesh
     mesh.positions.upload(positions, mesh.vertexCount * 3 * sizeof(float));
+    mesh.centreOn(positions, mesh.vertexCount);
     if (!mesh.hostIndices.empty()) mesh.hostPositions.assign(positions, positions + mesh.vertexCount * 3);
     // A mesh that changes shape is blended between these for each moment of the shutter.
     if (closePositions) {

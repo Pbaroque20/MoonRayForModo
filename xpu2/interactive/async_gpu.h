@@ -476,8 +476,11 @@ public:
         }
         uploadLights(*plan, deviceLights);
         // Other booleans or rounding: their tables, and the surfaces' any-hit flags again (buildTops).
-        const bool reflag = plan->booleans.get() != booleansSent_ || plan->rounds.get() != roundsSent_;
-        if (plan->booleans.get() != booleansSent_) uploadBooleans(*plan);
+        // The same booleans (cpu_scene.h keeps them while the kit's text is the same) are sent again only where the
+        // meshes they cut came to other places in the plan (a mesh shown or hidden before them).
+        const bool otherBooleans = plan->booleans.get() != booleansSent_ || !sameRoles(plan->booleanRoles, booleanRolesSent_);
+        const bool reflag = otherBooleans || plan->rounds.get() != roundsSent_;
+        if (otherBooleans) uploadBooleans(*plan);
         if (plan->rounds.get() != roundsSent_) uploadRounds(*plan);
         if (reflag && moved.empty()) buildTops(*plan);
         if (scene_.volumes && !plan->volumes.empty()) {
@@ -3166,6 +3169,15 @@ private:
     // data never sent (the CPU lane's Embree scenes had the same trap: the user's animation crashed on frame 24).
     std::shared_ptr<const rnde::Scene> roundsHeld_;
     std::shared_ptr<const sdfb::Scene> booleansHeld_;
+    std::vector<sdfb::Role> booleanRolesSent_;  // each mesh's role as last sent (host grid addresses)
+    static bool sameRoles(const std::vector<sdfb::Role>& a, const std::vector<sdfb::Role>& b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            const sdfb::Role &x = a[i], &y = b[i];
+            if (x.first != y.first || x.count != y.count || x.cap != y.cap || x.inside.values != y.inside.values) return false;
+        }
+        return true;
+    }
     std::vector<std::shared_ptr<rainbow::Mixer>> rainbowsHeld_;
     std::vector<std::shared_ptr<struct cpu::VdbGridData>> gridsHeld_;
     void uploadRounds(const cpu::Plan& plan) {
@@ -3228,6 +3240,7 @@ private:
         scene_.booleanRoleCount = 0;
         booleansSent_ = plan.booleans.get();
         booleansHeld_ = plan.booleans;
+        booleanRolesSent_ = plan.booleanRoles;
         if (!plan.booleans || plan.booleanRoles.empty()) return;
         gpu::Allocating what("the render booleans' cutters");
         std::map<const float*, const float*> sent;  // a grid's values on the card, by its host array

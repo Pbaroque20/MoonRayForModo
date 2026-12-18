@@ -354,7 +354,12 @@ class Tools:
             cameras = [('Render camera (Camera Sequence kept)', '')] + preview_choices()[1:]
         except Exception:
             cameras = None
-        dialog = AnimationDialog(self.settings, self, window_values(stored, scene), camera_status=camera_status, cameras=cameras)
+        # It opens on the preview window's engine (MoonRay: XPU2 or XPU as the preferences render the preview with).
+        try:
+            preview = self._engine()
+        except Exception:
+            preview = None
+        dialog = AnimationDialog(self.settings, self, window_values(stored, scene, preview), camera_status=camera_status, cameras=cameras)
         if not dialog.exec_():
             return
         directory = dialog.folder.text().strip()
@@ -375,14 +380,16 @@ class Tools:
                                                   samples=moonlightipr_render_samples(), motion=None,
                                                   digits=dialog.digits.value(), export_as=dialog.export_as(), missing=dialog.missing.isChecked(),
                                                   denoise=denoise, keep_environment=dialog.environment.isChecked(),
-                                                  through=dialog.through.currentData() or None)
+                                                  through=dialog.through.currentData() or None,
+                                                  premultiplied=dialog.premultiplied())
             else:
                 # MoonRay (XPU) or MoonRay (XPU2), chosen in the window.
                 candidate = Sequence(self, directory, dialog.first.value(), dialog.last.value(),
                                      dialog.fps.value(), None,
                                      step=dialog.step.value(), prefix=dialog.prefix.text(), missing=dialog.missing.isChecked(),
                                      export_as=dialog.export_as(), digits=dialog.digits.value(), engine=dialog.engine.currentData(),
-                                     keep_environment=dialog.environment.isChecked(), through=dialog.through.currentData() or None)
+                                     keep_environment=dialog.environment.isChecked(), through=dialog.through.currentData() or None,
+                                     premultiplied=dialog.premultiplied())
             self.settings.setValue('output/animation', directory)
             if self.ipr_mode.isChecked():
                 self.ipr_mode.setChecked(False)
@@ -625,6 +632,9 @@ class Tools:
         if dialog.exec_() != QtWidgets.QDialog.Accepted:
             return
         chosen, folder = dialog.chosen(), Path(dialog.folder.text().strip())
+        # The OpenEXR alpha chosen in the window, for the beauty's alpha in the files written now (_premultiplied).
+        self._export_premultiplied = dialog.premultiplied()
+        self.settings.setValue('output/aov_premultiplied', 'true' if self._export_premultiplied else 'false')
         temporary, skipped = None, []
         if fetch is not None:
             try:
@@ -643,6 +653,7 @@ class Tools:
                 saved, failed = self.write_buffers(frame, chosen, folder, dialog.prefix.text().strip(), dialog.type(), dialog.quality.value())
                 told = 'Exported %d AOV%s to %s' % (len(saved), '' if len(saved) == 1 else 's', folder)
         finally:
+            self._export_premultiplied = None
             if temporary is not None:
                 shutil.rmtree(temporary, ignore_errors=True)
         self.status.setText(told + ('; could not write %s' % ', '.join(failed) if failed else '')
@@ -763,11 +774,15 @@ class Tools:
         """An OpenEXR saved here with a beauty and its alpha made premultiplied, as a render's is (MoonRay Source Override
         "Premultiplied OpenEXR alpha", image_formats.take_out_environment): the visible environment taken out of its
         colour, from its own Environment background channels or else the render's output. Where that cannot be done the
-        file stays as written."""
+        file stays as written. Premultiplied as chosen in Export AOVs where it is exporting, or else as the render was
+        (Render Animation's OpenEXR alpha), or else as the Source Override says."""
         from . import image_formats
         sky = self._background_of(frame, source)
+        chosen = getattr(self, '_export_premultiplied', None)
+        if chosen is None:
+            chosen = (frame.get('snapshot') or {}).get('_premultiplied')
         try:
-            image_formats.take_out_environment(frame['runtime'], target, (sky[0], 0, sky[1]) if sky else None)
+            image_formats.take_out_environment(frame['runtime'], target, (sky[0], 0, sky[1]) if sky else None, premultiplied=chosen)
         except (OSError, RuntimeError, ValueError):
             pass
 

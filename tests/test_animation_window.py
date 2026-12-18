@@ -26,6 +26,13 @@ class WindowValues(unittest.TestCase):
         self.assertEqual((values['first'], values['last'], values['step'], values['fps'], values['motion']), (10, 20, 2, 24.0, False))
         self.assertEqual((values['folder'], values['prefix'], values['digits']), ('D:/out', 'shot', 4))
 
+    def test_it_opens_on_the_preview_engine_whatever_rendered_last(self):
+        held = {'engine': 'moonlightipr', 'scene': dict(SCENE)}
+        self.assertEqual(sequence_plan.window_values(held, SCENE, 'moonray')['engine'], 'moonray')
+        self.assertEqual(sequence_plan.window_values({'engine': 'xpu'}, SCENE, 'moonlightipr')['engine'], 'moonlightipr')
+        # No preview engine known: what it last rendered with.
+        self.assertEqual(sequence_plan.window_values(held, SCENE)['engine'], 'moonlightipr')
+
     def test_the_scene_changed_since_is_followed_and_the_names_stay(self):
         held = {'folder': 'D:/out', 'prefix': 'shot', 'digits': 4, 'first': 10, 'last': 20, 'step': 2, 'fps': 24.0, 'motion': False, 'scene': dict(SCENE)}
         values = sequence_plan.window_values(held, dict(SCENE, last=240))

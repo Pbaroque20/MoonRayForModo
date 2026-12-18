@@ -45,7 +45,7 @@ class KeepEnvironment(unittest.TestCase):
         self.assertIn("snapshot['_keep_environment']=True", source('animation.py'))
         render = source('render.py')
         keep = render.index("if self.active['snapshot'].get('_keep_environment'):")
-        self.assertLess(keep, render.index('take_out_environment(runtime,destination)'))   # in place of the premultiplied file
+        self.assertLess(keep, render.index('take_out_environment(runtime,destination,premultiplied=chosen)'))   # in place of the premultiplied file
         self.assertIn("and not self.active['snapshot'].get('_keep_environment'),background=destination)", render)
         self.assertIn("and not getattr(self, 'keep_environment', False)", source('playblast.py'))
 
