@@ -14,6 +14,26 @@ from .session_files import swap_in
 
 
 
+# What was last written to each of the session's small files (important.txt, draft.txt), by path: written again only where
+# it changes. Written at every submit, each step of a drag XPU2 RT follows swapped them in while the session read them,
+# and Windows refused the swap until it had (session_files.swap_in tries for up to 0.4 s): a step held Modo's thread up to
+# 0.5 s, on the user's Render Boolean scene through a MoonRay camera (2026-12-18).
+_WRITTEN = {}
+
+
+def _write_small(root, name, text):
+    """A small file the session reads as a whole (name, in its folder root), staged and swapped in, only where its text is
+    not what was last written there (or the file is gone: a session started again in the same folder)."""
+    target = Path(root) / name
+    key = str(target)
+    if _WRITTEN.get(key) == text and target.is_file():
+        return
+    staged = target.with_suffix('.tmp')
+    staged.write_text(text, encoding='ascii')
+    swap_in(staged, target)
+    _WRITTEN[key] = text
+
+
 def write_outlines(root):
     """Rhea's outlines and style (Preferences: Rhea style, outlines with Vector gradient alone: "on vector", "off vanilla") for XPU2 RT, read by its session in folder root as each frame begins
     (draft.txt): a change shows at the next picture, not only once the scene is opened again (it was a setting XPU2
@@ -21,8 +41,7 @@ def write_outlines(root):
     if root is None:
         return
     try:
-        staged=Path(root)/'draft.tmp';staged.write_text(('on' if native.xpu2_rhea_outlines() else 'off')+' '+native.xpu2_rhea_style(),encoding='ascii')
-        swap_in(staged,Path(root)/'draft.txt')
+        _write_small(root,'draft.txt',('on' if native.xpu2_rhea_outlines() else 'off')+' '+native.xpu2_rhea_style())
     except (OSError,AttributeError,TypeError):pass
 
 
@@ -214,7 +233,7 @@ class Session(QtCore.QObject):
         self.idle.cancel()
         # Whether the render takes the tiles with the most in them first: read by MoonRay as each render begins.
         try:
-            staged=self.root/'important.tmp';staged.write_text('1' if important else '0',encoding='ascii');swap_in(staged,self.root/'important.txt')
+            _write_small(self.root,'important.txt','1' if important else '0')
         except (OSError,AttributeError):pass
         write_outlines(getattr(self,'root',None))
         request=dict(text=text,runtime=Path(runtime),threads=threads,mode=mode,id=generation,bucket_size=bucket_size,prepared=prepared,

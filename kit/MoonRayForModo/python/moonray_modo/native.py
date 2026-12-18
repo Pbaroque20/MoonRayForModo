@@ -20,10 +20,33 @@ def find_runtime(root):
     raise ValueError('Select the Windows MoonRay folder containing moonray.exe.')
 
 
+# What a few looks at the runtime's files and PATH's folders found, kept a few seconds (_recent): asked anew at every pass
+# of a render, every step of a drag XPU2 RT follows is one (a camera step every ~0.1 s), and each asked the disk some 70
+# times, about 24 ms a step on Modo's thread and seconds where the disk was busy (the user's Render Boolean scene,
+# 2026-12-18). Those files and folders do not change while Modo runs; the preferences are read anew each time.
+_RECENT = {}
+RECENT_SECONDS = 5.0
+
+
+def _recent(key, compute):
+    import time
+    now = time.monotonic()
+    held = _RECENT.get(key)
+    if held is not None and now - held[0] < RECENT_SECONDS:
+        return held[1]
+    value = compute()
+    _RECENT[key] = (now, value)
+    return value
+
+
 def folders_only(path):
     """PATH with only its folders: MoonRay looks through every entry of it for moonray.exe as it starts, and stops with
     "directory iterator cannot open directory: Not a directory" at an entry that is a file (a tester's PATH named
     c:\\Windows\\System32\\cmd.exe). Entries that are not there are dropped too; the order is kept."""
+    return _recent(('folders_only', path), lambda: _folders_only(path))
+
+
+def _folders_only(path):
     kept = []
     for entry in path.split(os.pathsep):
         try:
@@ -42,10 +65,10 @@ def environment(directory):
     # Where a renderer keeps what it makes once and uses again: the Cache folder of the preferences (cache_folder).
     from .cache_folder import root as cache_root
     env['MOONRAY_MODO_CACHE'] = str(cache_root())
-    env['REZ_MOONRAY_ROOT'] = str(directory.resolve())
+    env['REZ_MOONRAY_ROOT'] = _recent(('resolved', str(directory)), lambda: str(directory.resolve()))
     env['PATH'] = str(directory) + os.pathsep + folders_only(env.get('PATH', ''))
     dsos =[directory / 'rdl2dso', directory.parent / 'rdl2dso', directory.parent / 'lib' / 'rdl2dso', directory]
-    env['RDL2_DSO_PATH'] = os.pathsep.join(str(p) for p in dsos if p.is_dir())
+    env['RDL2_DSO_PATH'] = _recent(('dsos', str(directory)), lambda: os.pathsep.join(str(p) for p in dsos if p.is_dir()))
     # Toon materials lit by their smooth normals, not cut into steps along a coarse mesh's faces: read by MoonRay as it
     # starts (a runtime without the patch ignores it).
     env['MOONRAY_MODO_TOON_TERMINATOR'] = '1' if toon_terminator() else '0'
@@ -773,7 +796,8 @@ def supports_pixel_filters(directory):
 def display_filter_classes(directory):
     """The display filters this runtime's MoonRay has: each is a plugin of its own, and an older runtime has one or none."""
     from . import entities
-    return sorted(name for name in entities.classes('displayfilter') if (Path(directory)/(name+'.so')).is_file())
+    return list(_recent(('display_filters', str(directory)),
+                        lambda: sorted(name for name in entities.classes('displayfilter') if (Path(directory)/(name+'.so')).is_file())))
 
 def glass_alpha():
     """Whether what the camera sees through glass alone to the sky is see-through in the alpha (tools/port_glass_alpha.py):

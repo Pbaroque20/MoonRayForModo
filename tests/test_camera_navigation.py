@@ -156,6 +156,73 @@ class CameraListRoom(unittest.TestCase):
         self.assertIn('        self.camera=CameraList()\n', panel)
 
 
+class NavigationThroughAMoonRayCamera(unittest.TestCase):
+    """Navigating through a MoonRay camera item chosen in the preview's camera list (a dwPerspectiveCamera) goes to Rhea
+    as the camera's place alone, as through the render camera. Its record in the scene's entities moves with it, which
+    was taken for a move of other MoonRay items: XPU2 rendered every step whole, each abandoning the one before, and no
+    picture came until the release (the user, 2026-12-18: "Rhea cam nav is very sluggish"; on his scene, through
+    tools/probe_gui_rhea_navigation.py: 0 pictures during a drag before, 31 in 4.7 s after, MoonLightIPR 33 in 4.4 s)."""
+    def alone(self):
+        import ast
+        source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
+        tree = ast.parse(source)
+        node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_camera_record_alone')
+        space = {}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), 'panel', 'exec'), space)
+        return space['_camera_record_alone']
+
+    def test_the_camera_items_own_record_alone_moved(self):
+        alone = self.alone()
+        light = {'identity': 'light1'}
+        camera = {'identity': 'camera005', 'matrix': [0] * 16}
+        kept = {'camera': {'identity': 'camera005'}, 'entities': [light, camera]}
+        moved = {'camera': {'identity': 'camera005'}, 'entities': [light, dict(camera, matrix=[1] * 16)]}
+        self.assertTrue(alone(moved, kept))
+        # Another MoonRay item moved with it, or a list changed in length: not the camera alone.
+        self.assertFalse(alone({'camera': {'identity': 'camera005'}, 'entities': [dict(light), dict(camera)]}, kept))
+        self.assertFalse(alone({'camera': {'identity': 'camera005'}, 'entities': [light]}, kept))
+        # Through the render camera (a Modo camera, no record of its own), any record changed is another item's.
+        self.assertFalse(alone({'camera': {'identity': 'camera013'}, 'entities': [light, dict(camera)]}, kept))
+
+    def test_the_step_is_the_cameras_place_alone(self):
+        panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
+        self.assertIn("all(fast.get(part) is kept.get(part) or (part=='entities' and _camera_record_alone(fast,kept))", panel)
+
+
+class RheaStepsLight(unittest.TestCase):
+    """A step of a drag XPU2 RT follows is a pass of a render: it no longer looks at the runtime's files and PATH's folders
+    anew at every step (native._recent: some 70 looks at the disk a step, 24 ms on Modo's thread and seconds where the disk
+    was busy), nor writes the session's important.txt and draft.txt unchanged (persistent._write_small: each swapped in
+    while the session read it, up to 0.4 s a step). Profiled on the user's scene, 2026-12-18."""
+    def test_what_the_disk_says_is_kept_a_few_seconds(self):
+        import os
+        import tempfile
+        from moonray_modo import native
+        with tempfile.TemporaryDirectory() as folder:
+            kept = os.path.join(folder, 'kept')
+            os.mkdir(kept)
+            path = os.pathsep.join([kept, os.path.join(folder, 'missing')])
+            self.assertEqual(native.folders_only(path), kept)
+            os.rmdir(kept)
+            self.assertEqual(native.folders_only(path), kept)  # within RECENT_SECONDS: as found
+            held = native.RECENT_SECONDS
+            try:
+                native.RECENT_SECONDS = 0.0
+                self.assertEqual(native.folders_only(path), '')  # looked at again
+            finally:
+                native.RECENT_SECONDS = held
+        source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/native.py').read_text(encoding='utf-8')
+        self.assertIn("env['RDL2_DSO_PATH'] = _recent(('dsos', str(directory))", source)
+        self.assertIn("return list(_recent(('display_filters', str(directory)),", source)
+        # The capability checks stay as they are: a binary changed under them is caught at once (their own signature).
+        self.assertNotIn("_recent(('crypto_categories'", source)
+
+    def test_the_sessions_small_files_are_written_when_they_change(self):
+        source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/persistent.py').read_text(encoding='utf-8')
+        self.assertIn("_write_small(self.root,'important.txt','1' if important else '0')", source)
+        self.assertIn("if _WRITTEN.get(key) == text and target.is_file():", source)
+
+
 class ClickSelect(unittest.TestCase):
     """With Camera Navigation in RT on, a left click in the picture selects the mesh under it (the user, 2026-12-18: "with
     camera nav in preview window activated, left-click becomes select mesh here"), as a click in Modo's 3D view does."""

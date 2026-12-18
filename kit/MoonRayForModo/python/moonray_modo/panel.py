@@ -160,6 +160,20 @@ class CameraList(QtWidgets.QComboBox):
         return QtCore.QSize(min(size.width(), self.NARROWEST), size.height())
 
 
+def _camera_record_alone(fast, kept):
+    """Whether a step's MoonRay items differ from the scene sent last only by the record of the camera rendered through:
+    a MoonRay camera item (a dwPerspectiveCamera chosen in the preview's camera list) stands in the scene's entities as
+    well as its camera, and its move gives it a new record there (incremental.move_only). Taken for a move of other
+    MoonRay items, every step of navigating through it was rendered by XPU2 whole, each abandoning the one before: no
+    picture until the release, where the render camera's steps went to Rhea as the camera's place alone (the user,
+    2026-12-18: "Rhea cam nav is very sluggish"; his preview looked through such a camera)."""
+    identity = (fast.get('camera') or {}).get('identity')
+    new, old = fast.get('entities') or [], kept.get('entities') or []
+    if not identity or len(new) != len(old):
+        return False
+    return all(a is b or (a.get('identity') == identity and b.get('identity') == identity) for a, b in zip(new, old))
+
+
 # The preview windows open, each added as it is made and taken out as it is put away (dispose). Asked for in place of
 # QApplication.allWidgets(): looking through every widget gave each of Modo's a Python wrapper, and Modo then crashed as
 # it quit (0xC0000005 in its Python plug-in's clean-up, tools/probe_quit_preview.py 'allwidgets').
@@ -3799,7 +3813,8 @@ class Panel(Tools, QtWidgets.QWidget):
                 if fast is not None and not camera_alone and xdrag:
                     kept=self._kept_capture
                     camera_alone=(fast.get('camera') is not kept.get('camera') and
-                                  all(fast.get(part) is kept.get(part) for part in set(fast)|set(kept) if part!='camera'))
+                                  all(fast.get(part) is kept.get(part) or (part=='entities' and _camera_record_alone(fast,kept))
+                                      for part in set(fast)|set(kept) if part!='camera'))
                 if fast is not None:moved.update(told);self._moves_only=getattr(self,'_moves_only',0)+1;self._drag_count('moves only')
                 else:
                     from .incremental import REFUSED
