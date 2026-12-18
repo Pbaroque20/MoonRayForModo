@@ -4580,9 +4580,20 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
  {const char* e=std::getenv("MOONRAY_MODO_BOOLEANS");const auto found=sorted.find("/modo/render_booleans");
   if(!(e&&e[0]=='0')&&found!=sorted.end()&&found->second->getSceneClass().getName()=="UserData"){
    const auto& v=get<rdl::StringVector>(*found->second,"string_values");
-   if(!v.empty()){auto b=std::make_shared<sdfb::Scene>();const double identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
-    if(!b->read(v[0],identity))std::fprintf(stderr,"XPU2: render booleans not read: %s\n",b->error.c_str());
-    else{std::vector<sdfb::Role> roles(plan->meshes.size());bool any=false;
+   if(!v.empty()){
+    // Read once while its text is the same, and shared by the plans made from it (never changed once read), as the
+    // rounded edges below are: each plan read every cutter's and cut face's grid file again (16 MB each at 160 cells),
+    // and a new scene sent them all to the card again and rebuilt the instances' any-hit flags (async_gpu.h
+    // uploadBooleans, buildTops) at every update of the preview (the user, 2026-12-17: "render booleans re-computes
+    // every frame, which should only load once").
+    std::shared_ptr<sdfb::Scene> b;
+    {static std::mutex lock;static std::string keptText;static std::shared_ptr<sdfb::Scene> kept;
+     std::lock_guard<std::mutex> hold(lock);
+     if(kept&&keptText==v[0])b=kept;
+     else{auto made=std::make_shared<sdfb::Scene>();const double identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+      if(!made->read(v[0],identity))std::fprintf(stderr,"XPU2: render booleans not read: %s\n",made->error.c_str());
+      else{b=made;keptText=v[0];kept=made;}}}
+    if(b){std::vector<sdfb::Role> roles(plan->meshes.size());bool any=false;
      for(size_t i=0;i<plan->meshes.size();++i){auto r=b->roles.find(plan->meshes[i].geometry);
       if(r!=b->roles.end()){roles[i]=r->second;any=true;}}
      if(any){plan->booleans=std::move(b);plan->booleanRoles=std::move(roles);}}}}}
