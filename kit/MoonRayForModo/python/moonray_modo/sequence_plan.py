@@ -40,14 +40,18 @@ def held_manifest(directory,prefix):
     except (OSError,ValueError,AttributeError):pass
     return None
 
-def window_values(held,scene):
+def window_values(held,scene,preview=None):
     """What the Render Animation window opens with, from the scene's own (scene: first, last, step, fps, motion) and what
     it was last rendered with (held, as kept with the scene). The folder, prefix and digits stay. The frames, rate and
-    motion blur stay while the scene's own are what they were then, and follow the scene's own once those change."""
+    motion blur stay while the scene's own are what they were then, and follow the scene's own once those change.
+    preview: the engine the preview window renders with ('moonray' or 'moonlightipr'), which the window opens with
+    whatever the last animation was rendered with: that is the engine an animation is usually rendered with (the user,
+    2026-12-17); it can still be changed there."""
     held=held if isinstance(held,dict) else {}
     values=dict(scene,folder='',prefix='frame',digits=DIGITS,engine='moonray')
     values.update({key:held[key] for key in ('folder','prefix','digits','engine','environment','camera') if key in held})
     if held.get('scene')==scene:values.update({key:held[key] for key in scene if key in held})
+    if preview in ('moonray','moonlightipr'):values['engine']=preview
     return values
 
 def plan(directory,first,last,step,prefix,fps,motion,missing=False,denoise=False,signature=None,digits=DIGITS,picture=None,notices=None):

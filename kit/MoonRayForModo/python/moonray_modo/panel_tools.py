@@ -354,7 +354,12 @@ class Tools:
             cameras = [('Render camera (Camera Sequence kept)', '')] + preview_choices()[1:]
         except Exception:
             cameras = None
-        dialog = AnimationDialog(self.settings, self, window_values(stored, scene), camera_status=camera_status, cameras=cameras)
+        # It opens on the preview window's engine (MoonRay: XPU2 or XPU as the preferences render the preview with).
+        try:
+            preview = self._engine()
+        except Exception:
+            preview = None
+        dialog = AnimationDialog(self.settings, self, window_values(stored, scene, preview), camera_status=camera_status, cameras=cameras)
         if not dialog.exec_():
             return
         directory = dialog.folder.text().strip()
