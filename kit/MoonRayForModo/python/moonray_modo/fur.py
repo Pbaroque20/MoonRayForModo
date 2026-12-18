@@ -192,6 +192,15 @@ class Guides:
         return strand
 
 
+# The fibres are grown a block at a time (modo_fur_grow.cpp's BLOCK), each block with random numbers of its own.
+BLOCK = 4096
+
+
+def block_seed(seed, block, which):
+    """The seed of a block's random numbers: which is 0 for where its fibres stand and how they grow, 1 for their extras."""
+    return ((abs(int(seed)) % (1 << 40)) << 22) | ((int(block) % (1 << 21)) << 1) | int(which)
+
+
 def grow(triangles, held, maps=None, guides=None):
     """The fibres of one mesh's fur: (strands, radius at the root, radius at the tip, how many Modo would grow, the
     triangle each strand stands on, each strand's width as a share of the radii, from the width map).
@@ -223,10 +232,9 @@ def grow(triangles, held, maps=None, guides=None):
         # A fibre that winds or wanders needs more joints to do it with.
         steps = max(steps, 12)
     lean = {'down': (0.0, -1.0, 0.0), 'up': (0.0, 1.0, 0.0)}.get(held['bendDirection'], (0.0, -1.0, 0.0))
-    chance = random.Random(int(held['seed']))
-    # What the extras draw from is kept apart, so that fur with none of them stands as it always did.
+    # What the waves and the tufts draw from; the fibres draw, a block at a time, from block_seed's.
     other = random.Random(int(held['seed']) * 7919 + 1).random
-    uniform, strands, stands, widths = chance.random, [], [], []
+    strands, stands, widths = [], [], []
     vectored = bool(maps.get('vector'))
 
     def weight(what, picked, r, s, t):
@@ -301,7 +309,12 @@ def grow(triangles, held, maps=None, guides=None):
             cells.setdefault((int(x // size), int(y // size), int(z // size)), []).append(len(tufts))
             tufts.append(middle)
 
-    for _ in range(count):
+    for made in range(count):
+        if made % BLOCK == 0:
+            # Each block of fibres has random numbers of its own, as modo_fur_grow's blocks have, which it grows side
+            # by side: those for where a fibre stands and how it grows, and apart from them those for its extras.
+            uniform = random.Random(block_seed(held['seed'], made // BLOCK, 0)).random
+            extra = random.Random(block_seed(held['seed'], made // BLOCK, 1)).random
         picked, r, s, t, x, y, z, nx, ny, nz = place(uniform)
         # A vector map gives the fibre its way and its length: the vector at its root (none where it is nothing).
         base = held['length']
@@ -317,16 +330,16 @@ def grow(triangles, held, maps=None, guides=None):
         length = base * (1.0 - held['sclJitter'] * uniform()) * (1.0 - held['growthJitter'] * uniform() * .5)
         if vectored and not base > 0:
             continue
-        if maps.get('density') and other() > weight('density', picked, r, s, t):
+        if maps.get('density') and extra() > weight('density', picked, r, s, t):
             continue
         length *= weight('length', picked, r, s, t)
         if length <= 0:
             continue
         # A stray goes its own way: off the normal by more, and into no tuft.
-        stray = other() < held['strays']
+        stray = extra() < held['strays']
         if stray:
             wild = .6 * held['straysAmp']
-            dx, dy, dz = dx + wild * (2 * other() - 1), dy + wild * (2 * other() - 1), dz + wild * (2 * other() - 1)
+            dx, dy, dz = dx + wild * (2 * extra() - 1), dy + wild * (2 * extra() - 1), dz + wild * (2 * extra() - 1)
         near = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
         dx, dy, dz = dx / near, dy / near, dz / near
         strand = None
@@ -383,7 +396,7 @@ def grow(triangles, held, maps=None, guides=None):
             # A curl winds the fibre about the way it grows; a wave only sways it from side to side.
             wide = curls * weight('curl', picked, r, s, t) * max(0.0, held['curlRadius']) * length * .12
             e1, e2 = _across((dx, dy, dz))
-            phase = other() * 6.2832
+            phase = extra() * 6.2832
             cp, sp = math.cos(phase), math.sin(phase)
             for j in range(1, steps + 1):
                 ct, st, out = wound[j]
@@ -400,9 +413,9 @@ def grow(triangles, held, maps=None, guides=None):
                 along = j / steps
                 much = (held['frizAmp'] + (held['frizAmpTip'] - held['frizAmp']) * along) * length * .2 * along
                 p = strand[j]
-                p[0] += much * (2 * other() - 1)
-                p[1] += much * (2 * other() - 1)
-                p[2] += much * (2 * other() - 1)
+                p[0] += much * (2 * extra() - 1)
+                p[1] += much * (2 * extra() - 1)
+                p[2] += much * (2 * extra() - 1)
         stands.append(picked)
         widths.append(weight('width', picked, r, s, t))
         strands.append(strand)
