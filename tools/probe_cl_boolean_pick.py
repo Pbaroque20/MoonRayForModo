@@ -7,6 +7,7 @@ A ground (a quad at height 0), a slab above it (a box from 1 to 2), and a Render
 at the hole's middle, inside the hole, and beside it. In the hole the pick should meet the ground (depth 10), not the
 slab's top (depth 8). Writes test-results/boolean-pick/report.json."""
 import json
+import os
 import pathlib
 import traceback
 import lx
@@ -53,6 +54,15 @@ try:
         lx.eval('item.channel renderBool$useSrf true')
         lx.eval('volume.surf {%s}' % cutter.id)
         result['remove_surface'] = str(boolean.channel('removeSrf').get())
+    save = os.environ.get('MOONRAY_PROBE_SAVE')
+    if save:
+        # For Rhea's harness: the render camera looking down into the hole at an angle, the scene saved as it is.
+        camera = modo.Scene().renderCamera
+        lx.eval('select.item {%s} set' % camera.id)
+        for channel, value in (('pos.X', 0.0), ('pos.Y', 5.0), ('pos.Z', 4.0), ('rot.X', -50.0), ('rot.Y', 0.0)):
+            lx.eval('transform.channel %s %s' % (channel, value))
+        lx.eval('!scene.saveAs {%s} $LXOB false' % save)
+        result['saved'] = save
     from moonray_modo import focus, host
     scene = host.snapshot()
     result['mesh_identities'] = [m.get('identity') for m in scene.get('meshes') or []]
