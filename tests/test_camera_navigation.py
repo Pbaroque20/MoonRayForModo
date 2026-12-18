@@ -144,6 +144,17 @@ class CameraListRoom(unittest.TestCase):
         self.assertIn('QtGui.QPalette.HighlightedText if chosen else QtGui.QPalette.Text', entries)
         self.assertIn('view.setMinimumWidth(view.sizeHintForColumn(0)+scroll+2*view.frameWidth())', panel)
 
+    def test_the_box_is_as_wide_as_its_longest_entry_where_there_is_room(self):
+        # Sized as Qt first saw it, before the scene's cameras were listed, it cut "dwPerspectiveCamera: Camera_Studio
+        # Original" short at "Camera_Stu" (pictured in a test Modo on the user's scene); now 398 px for 362 px of words
+        # in a 984 px window, offscreen with Modo's Qt, and as narrow as before where the window is.
+        panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
+        box = panel[panel.index('class CameraList(QtWidgets.QComboBox):'):panel.index('# The preview windows open')]
+        self.assertIn('self.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)', box)
+        self.assertIn('return QtCore.QSize(size.width() + self.ROOM, size.height())', box)
+        self.assertIn('return QtCore.QSize(min(size.width(), self.NARROWEST), size.height())', box)
+        self.assertIn('        self.camera=CameraList()\n', panel)
+
 
 class ClickSelect(unittest.TestCase):
     """With Camera Navigation in RT on, a left click in the picture selects the mesh under it (the user, 2026-12-18: "with

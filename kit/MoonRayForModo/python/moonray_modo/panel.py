@@ -139,6 +139,27 @@ class CameraEntries(QtWidgets.QStyledItemDelegate):
         painter.restore()
 
 
+class CameraList(QtWidgets.QComboBox):
+    """The preview's camera list: as wide as its longest entry, with room beside the arrow, where the window has room for
+    it, and narrower where it has not (the whole name in its tip). Sized as Qt first saw it, before the scene's cameras
+    were listed, it cut "dwPerspectiveCamera: Camera_Studio Original" short at "Camera_Stu" against its arrow with the
+    row's room to spare (the user, 2026-12-18: "fix the camera list width")."""
+    ROOM = 12
+    NARROWEST = 140
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
+
+    def sizeHint(self):
+        size = super().sizeHint()
+        return QtCore.QSize(size.width() + self.ROOM, size.height())
+
+    def minimumSizeHint(self):
+        size = super().minimumSizeHint()
+        return QtCore.QSize(min(size.width(), self.NARROWEST), size.height())
+
+
 # The preview windows open, each added as it is made and taken out as it is put away (dispose). Asked for in place of
 # QApplication.allWidgets(): looking through every widget gave each of Modo's a Python wrapper, and Modo then crashed as
 # it quit (0xC0000005 in its Python plug-in's clean-up, tools/probe_quit_preview.py 'allwidgets').
@@ -339,7 +360,7 @@ class Panel(Tools, QtWidgets.QWidget):
         row.addWidget(self.preview_engine)
         # The preview's own camera (host.through; the user, 2026-12-17: separate from the render camera, and the one Camera
         # Navigation in RT moves): the render camera, or any of the scene's.
-        self.camera=QtWidgets.QComboBox()
+        self.camera=CameraList()
         # Its list's entries drawn as items (each in its own colour), not as the menu entries a combo box draws by default,
         # which take the box's own text colour: the box's yellow (_camera_colour) turned every camera of the list yellow
         # (the user, 2026-12-18: "it should only be the one that's actually active").
