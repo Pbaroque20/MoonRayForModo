@@ -924,8 +924,27 @@ class Panel(Tools, QtWidgets.QWidget):
             if mode!='add':lx.eval('select.drop item')
             lx.eval('select.item {%s} add'%identity)
             self.status.setText('Selected %s.'%item.name)
+            # A click with Camera Navigation in RT: the mesh outlined in orange for a moment (_outline_selected).
+            if clicked:self._outline_selected(scene,mesh,number)
         except Exception as exc:
             self.status.setText('Cannot select the mesh: '+str(exc))
+
+    def _outline_selected(self,scene,mesh,number):
+        """The orange outline around the mesh a click selected (selection_outline), over the picture for a moment, fading
+        in and out (the user, 2026-12-18). Where it cannot be drawn (a mesh too heavy to carry into the picture face by
+        face), the selection stands without it."""
+        try:
+            from . import selection_outline
+            rect=self.preview.image_rect()
+            if rect.isEmpty():return
+            size=(max(1,int(round(rect.width()))),max(1,int(round(rect.height()))))
+            faces=selection_outline.screen_faces(scene,mesh,number,size)
+            if not faces:return
+            image=selection_outline.outline_image(faces,size)
+            if getattr(self,'_outline',None) is None:self._outline=selection_outline.overlay_class()(self.preview)
+            self._outline.show_outline(image,rect)
+        except Exception as exc:
+            self.status.setText(self.status.text()+' (no outline: %s)'%exc)
 
     def volume_at(self,point):
         """Select in Modo the VDB volume under a point of the image, where it is thick (volume_pick): the kit's VDB item,
