@@ -354,13 +354,13 @@ def toon_terminator():
 
 def rotation_keys():
     """Whether MoonRay XPU places a part turning while the shutter is open at the render camera's Rotation Motion Keys
-    along its arc (tools/port_rotation_keys.py; camera_motion), as XPU2 does. Off is MoonRay as its source has it: 64
+    along its arc (patches/native-windows/features/rotation-keys.patch; camera_motion), as XPU2 does. Off is MoonRay as its source has it: 64
     keys whatever the camera says. MoonRay on the CPU follows the arc exactly either way."""
     return _switch('rotation_keys', 'MOONRAY_MODO_ROTATION_KEYS_ON')
 
 
 def rotation_axis():
-    """Whether a part that turns while the shutter is open turns about the turn's own axis (tools/port_rotation_axis.py),
+    """Whether a part that turns while the shutter is open turns about the turn's own axis (patches/native-windows/features/rotation-axis.patch),
     in MoonRay (CPU and XPU) and XPU2. Off is MoonRay as its source has it: it turns about its own origin while that
     origin slides along a straight line, so a part modelled with its origin off the axle (a wheel's rim) swings out of
     place. MoonLightIPR turns parts about their middle either way."""

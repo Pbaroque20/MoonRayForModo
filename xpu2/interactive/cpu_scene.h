@@ -1151,7 +1151,7 @@ inline bool meshHasMotion(const rdl::SceneObject& o){
       (std::string(name)!="vertex_list_1"||o.get<rdl::Vec3fVector>(name)!=o.get<rdl::Vec3fVector>("vertex_list_0")))return true;
  return false;}
 // A moving part turned about the turn's own axis, not about its origin (MoonRay's MotionTransform under the Source
-// Override MOONRAY_MODO_ROTATION_AXIS, tools/port_rotation_axis.py): the point q of its own space that moves least between
+// Override MOONRAY_MODO_ROTATION_AXIS, patches/native-windows/features/rotation-axis.patch): the point q of its own space that moves least between
 // its two transforms (least squares of q (L1 - L0) = p0 - p1, held toward the origin; a point of the turn's axis), which
 // slides along its straight line while the part turns about it. Slerped about its origin, a part modelled with its origin
 // off the axle (a wheel's rim) swung out of place (the user, 2026-12-17: "why are the tires glitching out").
@@ -1271,13 +1271,13 @@ inline std::vector<std::vector<V3>> meshMotionSteps(const rdl::SceneObject& o,co
  const bool turning=moves&&mp.on&&rotationMotionBlur(o);
  const int rotationKeys=turning?rotationSteps(o):2;
  if(turning&&sets.size()<size_t(rotationKeys)){
-  const size_t was=sets.size();std::vector<std::vector<P>> more(size_t(rotationKeys),std::vector<P>(n));
+  const size_t was=sets.size();std::vector<std::vector<P>> more(static_cast<size_t>(rotationKeys),std::vector<P>(n));
   for(int j=0;j<rotationKeys;++j){const float u=float(j)/float(rotationKeys-1);
    if(was==1)more[size_t(j)]=sets[0];
    else{const float at=u*float(was-1);const size_t k=std::min(was-2,size_t(at));const float f=at-float(k);
     for(size_t i=0;i<n;++i)more[size_t(j)][i]=sm::lerp(sets[k][i],sets[k+1][i],f);}}
   sets=std::move(more);
-  if(!ws.empty()){std::vector<std::vector<float>> wmore(size_t(rotationKeys),ws[0]);
+  if(!ws.empty()){std::vector<std::vector<float>> wmore(static_cast<size_t>(rotationKeys),ws[0]);
    if(ws.size()>1)for(int j=0;j<rotationKeys;++j){const float at=float(j)/float(rotationKeys-1)*float(ws.size()-1);const size_t k=std::min(ws.size()-2,size_t(at));const float f=at-float(k);
     for(size_t i=0;i<n;++i)wmore[size_t(j)][i]=sm::lerp(ws[k][i],ws[k+1][i],f);}
    ws=std::move(wmore);}}

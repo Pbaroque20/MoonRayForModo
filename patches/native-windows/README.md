@@ -892,7 +892,8 @@ not finite (`tests/test_cookie_unblurred.py` for the port itself).
 
 ## `moonray.patch`: rotation blur about the turn's axis (`MOONRAY_MODO_ROTATION_AXIS`)
 
-Behind the preference "Rotation blur about the turn's axis", on by default (`tools/port_rotation_axis.py`).
+Behind the preference "Rotation blur about the turn's axis", on by default. A feature patch of its own,
+`features/rotation-axis.patch`, applied by `tools/apply_feature_patches.py` (`features/series.json`).
 
 ### What MoonRay does
 
@@ -917,7 +918,8 @@ lerped origin was 0.57 units out), and the tyre renders at 1/50 to 1/500 s.
 
 ## `moonray.patch`: MoonRay XPU's keys along a turning part's arc (`MOONRAY_MODO_ROTATION_KEYS`)
 
-Behind the preference "Rotation motion keys", on by default (`tools/port_rotation_keys.py`).
+Behind the preference "Rotation motion keys", on by default. A feature patch of its own, `features/rotation-keys.patch`,
+applied by `tools/apply_feature_patches.py` (`features/series.json`).
 
 ### What MoonRay does
 

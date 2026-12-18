@@ -178,16 +178,16 @@ class XpuOverride(unittest.TestCase):
         self.assertIn('cmd moonray.camera.xpu_standard_keys ?', layout)
 
     def test_the_port_reads_the_count(self):
-        port = (ROOT / 'tools/port_rotation_keys.py').read_text(encoding='utf-8')
-        self.assertIn('std::getenv("MOONRAY_MODO_ROTATION_KEYS")', port)
-        self.assertIn('return asked >= 2 && asked <= sMaxMotionKeys ? asked : sNumMotionKeys;', port)
+        port = (ROOT / 'patches/native-windows/features/rotation-keys.patch').read_text(encoding='utf-8')
+        self.assertIn('+        const char *value = std::getenv("MOONRAY_MODO_ROTATION_KEYS");', port)
+        self.assertIn('+        return asked >= 2 && asked <= sMaxMotionKeys ? asked : sNumMotionKeys;', port)
 
 
 class TurnAxis(unittest.TestCase):
     """A turning part turns about the turn's own axis, not its origin (Source Override "Rotation blur about the turn's
     axis", tools/port_rotation_axis.py, XPU2's turnAxis): a rim modelled with its origin off the axle flew off its tyre."""
     def test_moonray_and_xpu2_are_patched_the_same_way(self):
-        port = (ROOT / 'tools/port_rotation_axis.py').read_text(encoding='utf-8')
+        port = (ROOT / 'patches/native-windows/features/rotation-axis.patch').read_text(encoding='utf-8')
         xpu2 = (ROOT / 'xpu2/interactive/cpu_scene.h').read_text(encoding='utf-8')
         for text in (port, xpu2):
             self.assertIn('MOONRAY_MODO_ROTATION_AXIS', text)
@@ -202,6 +202,22 @@ class TurnAxis(unittest.TestCase):
         cfg = (ROOT / 'kit/MoonRayForModo/preferences.cfg').read_text(encoding='utf-8')
         self.assertIn('cmd moonray.pref.rotationAxis ?', cfg)
         self.assertIn('cmd moonray.pref.rotationKeys ?', cfg)
+
+
+class FeaturePatches(unittest.TestCase):
+    """MoonRay's source changes for rotation blur are patch files of their own, not edits made by a script (the user,
+    2026-12-18: "they should be patches"), each named in features/series.json with its repository and switch."""
+    def test_each_is_a_patch_in_the_series(self):
+        import json
+        features = ROOT / 'patches/native-windows/features'
+        series = json.loads((features / 'series.json').read_text(encoding='utf-8'))['patches']
+        self.assertEqual([entry['patch'] for entry in series], ['rotation-axis.patch', 'rotation-keys.patch'])
+        for entry in series:
+            text = (features / entry['patch']).read_text(encoding='utf-8')
+            self.assertTrue(text.startswith('diff --git a/lib/rendering/'), entry['patch'])
+            self.assertIn(entry['switch'], text)
+        self.assertFalse((ROOT / 'tools/port_rotation_axis.py').exists())
+        self.assertFalse((ROOT / 'tools/port_rotation_keys.py').exists())
 
 
 class Wired(unittest.TestCase):

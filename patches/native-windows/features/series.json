@@ -1,0 +1,7 @@
+{
+  "note": "Feature patches applied on top of each repository's own patch (sources.json), in this order, by tools/apply_feature_patches.py. Each is one MoonRay Source Override, described in patches/native-windows/README.md.",
+  "patches": [
+    {"patch": "rotation-axis.patch", "repo": "upstream/openmoonray/moonray/moonray", "switch": "MOONRAY_MODO_ROTATION_AXIS"},
+    {"patch": "rotation-keys.patch", "repo": "upstream/openmoonray/moonray/moonray", "switch": "MOONRAY_MODO_ROTATION_KEYS"}
+  ]
+}
