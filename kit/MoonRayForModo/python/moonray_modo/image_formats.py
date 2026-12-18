@@ -132,15 +132,16 @@ def without_environment(parts, source, target, background=None):
     return args + kinds + ['-o', str(target)]
 
 
-def take_out_environment(runtime, path, background=None):
-    """A render's OpenEXR saved at path made premultiplied in place (without_environment), where the MoonRay Source
-    Override "Premultiplied OpenEXR alpha" is on. Returns whether it was changed. Raises RuntimeError where the image
-    tool could not; the file is then left as it was."""
+def take_out_environment(runtime, path, background=None, premultiplied=None):
+    """A render's OpenEXR saved at path made premultiplied in place (without_environment), where premultiplied says so:
+    the OpenEXR alpha chosen where it is saved (Render Animation, Export AOVs), or else, None, the MoonRay Source Override
+    "Premultiplied OpenEXR alpha". Returns whether it was changed. Raises RuntimeError where the image tool could not;
+    the file is then left as it was."""
     import subprocess
     import uuid
     from . import native
     from .composite_output import channel_layout
-    if not native.premultiplied_exr():
+    if not (native.premultiplied_exr() if premultiplied is None else premultiplied):
         return False
     path = Path(path)
     staged = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp.exr')

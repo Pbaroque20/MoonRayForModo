@@ -104,8 +104,8 @@ class Wired(unittest.TestCase):
     def test_renders_and_the_preview_windows_save_take_it_out(self):
         render = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/render.py').read_text(encoding='utf-8')
         # After the preview has had its copy (_show_output), so the sky stays in what it shows.
-        self.assertLess(render.index('self._show_output(destination)'), render.index('take_out_environment(runtime,destination)'))
-        self.assertIn('take_out_environment(runtime,denoised,sky)', render)
+        self.assertLess(render.index('self._show_output(destination)'), render.index('take_out_environment(runtime,destination,premultiplied=chosen)'))
+        self.assertIn('take_out_environment(runtime,denoised,sky,premultiplied=chosen)', render)
         tools = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel_tools.py').read_text(encoding='utf-8')
         self.assertIn('self._premultiplied(frame, source, written)', tools)
         self.assertIn("self._premultiplied(frame, frame['files']['beauty'], written)", tools)

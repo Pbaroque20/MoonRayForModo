@@ -121,6 +121,12 @@ class ExportAOVs(QtWidgets.QDialog):
         self.layers.setToolTip('Every output ticked in one OpenEXR file: the beauty as R, G, B and A, the others each a layer under its own name')
         self.layers.setChecked(str(settings.value('output/aov_multilayer', 'false')).lower() == 'true')
         form.addRow('', self.layers)
+        # How the beauty's alpha is saved in an OpenEXR (output_dialog.alpha_choice), chosen for each export: Straight for
+        # Photoshop, Premultiplied for After Effects and Nuke. Kept for the next export; at first the Source Override's.
+        from .output_dialog import alpha_choice
+        held = settings.value('output/aov_premultiplied', None)
+        self.alpha = alpha_choice(None if held in (None, '') else str(held).lower() == 'true')
+        form.addRow('OpenEXR alpha', self.alpha)
         self.open_after = QtWidgets.QCheckBox('Open the folder when done')
         self.open_after.setChecked(str(settings.value('output/aov_open', 'false')).lower() == 'true')
         form.addRow('', self.open_after)
@@ -164,6 +170,10 @@ class ExportAOVs(QtWidgets.QDialog):
 
     def type(self):
         return self.kind.currentData()
+
+    def premultiplied(self):
+        """The OpenEXR alpha chosen: True premultiplied (After Effects, Nuke), False straight (Photoshop, Octane)."""
+        return bool(self.alpha.currentData())
 
     def chosen(self):
         return [box.key for box in self.items if box.isChecked() and box.isEnabled()]

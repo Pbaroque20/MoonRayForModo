@@ -10,6 +10,29 @@ from .sequence_plan import DIGITS, frame_name
 ONLY='only:'
 
 
+STRAIGHT='Straight: Photoshop, Octane'
+PREMULTIPLIED='Premultiplied: After Effects, Nuke'
+
+
+def alpha_choice(held=None):
+    """The OpenEXR alpha drop-down of the windows that save renders (Render Animation, Export AOVs): Straight, the colour
+    as rendered with the sky in it where alpha is 0 (as Octane saves it, transparent with clean edges in Photoshop), or
+    Premultiplied, the visible environment taken out of the colour (as After Effects and Nuke read OpenEXR). held: what
+    was last chosen; None, the MoonRay Source Override "Premultiplied OpenEXR alpha"."""
+    from . import native
+    box=QtWidgets.QComboBox()
+    box.addItem(STRAIGHT,False);box.addItem(PREMULTIPLIED,True)
+    if held is None:
+        try:held=native.premultiplied_exr()
+        except Exception:held=False
+    box.setCurrentIndex(1 if held else 0)
+    box.setToolTip('How the beauty and denoised beauty keep their alpha in the OpenEXR. Straight: the colour as rendered, the '
+                   'environment still in it where alpha is 0, as Octane saves it; Photoshop shows the background transparent with clean '
+                   'edges. Premultiplied: the visible environment taken out of the colour, as After Effects and Nuke read OpenEXR; '
+                   'Photoshop shows it with a black background and dark edges.')
+    return box
+
+
 class AnimationDialog(QtWidgets.QDialog):
     def __init__(self, settings, parent=None, values=None, camera_status=None, cameras=None):
         super().__init__(parent)
@@ -82,14 +105,20 @@ class AnimationDialog(QtWidgets.QDialog):
                                'Change them on the camera, or Motion Blur in Render Settings for every camera.')
         form.addRow('Camera',self.camera)
         # Off: the frames with their alpha, the colour as rendered (as Octane saves them), or premultiplied with the visible
-        # environment taken out where the MoonRay Source Override "Premultiplied OpenEXR alpha" is on. On: opaque.
+        # environment taken out where OpenEXR alpha below says so. On: opaque.
         self.environment=QtWidgets.QCheckBox('Keep environment background in the beauty');self.environment.setChecked(bool(values.get('environment',False)))
         self.environment.setToolTip('On: the beauty (and its denoised copy and the picture saved beside it) is saved as it renders, the environment '
                                     'behind the scene in it and no transparency. Off: the beauty and denoised beauty keep their alpha, so the background is transparent '
                                     'in Photoshop and other compositors, with clean edges; the environment is also kept as its own layer in the EXR. '
-                                    'For After Effects or Nuke, turn on Preferences > MoonRay Source Overrides > Premultiplied OpenEXR alpha. '
+                                    'For After Effects or Nuke, choose OpenEXR alpha: Premultiplied. '
                                     'The other outputs are saved as MoonRay writes them either way.')
         form.addRow(self.environment)
+        # How the beauty's alpha is saved in the OpenEXR, chosen for each export (the user, 2026-12-17: "for after effects
+        # or Nuke, we should have an option for the user to choose when one exports"). It opens on what was last chosen,
+        # or else on the MoonRay Source Override "Premultiplied OpenEXR alpha".
+        self.alpha=alpha_choice(values.get('premultiplied'))
+        form.addRow('OpenEXR alpha',self.alpha)
+        self.environment.toggled.connect(lambda on:self.alpha.setEnabled(not on));self.alpha.setEnabled(not self.environment.isChecked())
         self.missing=QtWidgets.QCheckBox('Render missing frames / resume sequence');form.addRow(self.missing)
         self.missing.setToolTip('Keep recognizable EXR frames and render gaps. Use the same scene and render settings as the original sequence.')
         self.summary=QtWidgets.QLabel();self.summary.setWordWrap(True);form.addRow(self.summary)
@@ -127,7 +156,11 @@ class AnimationDialog(QtWidgets.QDialog):
         """What the window has now, as it is kept with the scene for the next time it opens."""
         return {'engine':self.engine.currentData(),'folder':self.folder.text().strip(),'prefix':self.prefix.text(),'digits':self.digits.value(),'first':self.first.value(),
                 'last':self.last.value(),'step':self.step.value(),'fps':self.fps.value(),
-                'environment':self.environment.isChecked(),'camera':self.through.currentData() or ''}
+                'environment':self.environment.isChecked(),'premultiplied':self.premultiplied(),'camera':self.through.currentData() or ''}
+
+    def premultiplied(self):
+        """The OpenEXR alpha chosen: True premultiplied (After Effects, Nuke), False straight (Photoshop, Octane)."""
+        return bool(self.alpha.currentData())
 
     def export_as(self):
         """The other type each frame is saved in, {'type', 'quality', 'only'}, or None for OpenEXR only. only: in that type

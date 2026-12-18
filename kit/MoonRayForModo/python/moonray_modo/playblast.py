@@ -149,13 +149,17 @@ class MoonLightIPRAnimation(Playblast):
     passed over with Render missing frames."""
 
     def __init__(self, panel, directory, first, last, fps, step=1, prefix='frame', width=640, samples=500, motion=False,
-                 digits=6, export_as=None, missing=False, denoise=False, keep_environment=False, through=None):
+                 digits=6, export_as=None, missing=False, denoise=False, keep_environment=False, through=None,
+                 premultiplied=None):
         super().__init__(panel, directory, first, last, fps, step=step, prefix=prefix, width=width, samples=samples, motion=motion)
         self.through = through or None  # the camera every frame is rendered through (host.through); None, the scene's
         from .sequence_plan import frame_name
         self.digits, self.export_as, self.denoise = int(digits), export_as, bool(denoise)
         # Keep the environment background (output_dialog): each frame written opaque, the sky in its colour, no alpha.
         self.keep_environment = bool(keep_environment)
+        # The OpenEXR alpha chosen in Render Animation: True premultiplied (After Effects, Nuke), False straight
+        # (Photoshop, Octane), None as the MoonRay Source Override "Premultiplied OpenEXR alpha" says.
+        self.premultiplied = None if premultiplied is None else bool(premultiplied)
         only = bool(export_as and export_as.get('only'))
 
         def kept(frame):
@@ -351,7 +355,8 @@ class MoonLightIPRAnimation(Playblast):
             # Keep the environment background: no alpha written, the colour as rendered, the sky in it (opaque).
             covered = bool(alpha and alpha[:2] == (width, height)) and not getattr(self, 'keep_environment', False)
             behind = covered and bool(sky and sky[:2] == (width, height))
-            premultiplied = behind and native.premultiplied_exr()
+            chosen = getattr(self, 'premultiplied', None)
+            premultiplied = behind and (native.premultiplied_exr() if chosen is None else chosen)
             if covered:
                 # Its alpha (grey, as the session sends it), as A: R, G, B and A, as MoonRay writes its beauty.
                 coverage = Path(folder) / 'alpha.pfm'

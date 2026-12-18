@@ -49,7 +49,7 @@ def window_values(held,scene,preview=None):
     2026-12-17); it can still be changed there."""
     held=held if isinstance(held,dict) else {}
     values=dict(scene,folder='',prefix='frame',digits=DIGITS,engine='moonray')
-    values.update({key:held[key] for key in ('folder','prefix','digits','engine','environment','camera') if key in held})
+    values.update({key:held[key] for key in ('folder','prefix','digits','engine','environment','premultiplied','camera') if key in held})
     if held.get('scene')==scene:values.update({key:held[key] for key in scene if key in held})
     if preview in ('moonray','moonlightipr'):values['engine']=preview
     return values
