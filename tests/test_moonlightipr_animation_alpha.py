@@ -199,8 +199,19 @@ class Writing(unittest.TestCase):
             self.assertIn('R, G, B, A', info)
 
     def test_its_sky_is_kept_beside_the_beauty_and_taken_out_of_it(self):
-        # A soft edge over a visible sky: beauty 0.5 = surface 0.3 + sky 0.2, alpha 0.25. The EXR is premultiplied as
-        # MoonRay's are (its colour 0.3, the sky its own channels); the PNG beside it straight (0.3 / 0.25, past white).
+        # A soft edge over a visible sky: beauty 0.5 = surface 0.3 + sky 0.2, alpha 0.25. With Premultiplied OpenEXR alpha
+        # on, the EXR is premultiplied (its colour 0.3, the sky its own channels); the PNG beside it straight (0.3 / 0.25,
+        # past white).
+        with mock.patch('moonray_modo.native.premultiplied_exr', return_value=True):
+            self._sky_case([0.3, 0.3, 0.3, 0.25])
+
+    def test_its_colour_is_kept_as_rendered_by_default(self):
+        # Off (the default since 0.6.4, as Octane saves it): the colour as rendered, the alpha beside it, the sky its own
+        # channels too.
+        with mock.patch('moonray_modo.native.premultiplied_exr', return_value=False):
+            self._sky_case([0.5, 0.5, 0.5, 0.25], tif=None)
+
+    def _sky_case(self, expected, tif=(1.2, 1.2, 1.2, 0.25)):
         playblast = _playblast(self)
         from moonray_modo import native
         width, height = 4, 2
@@ -216,10 +227,11 @@ class Writing(unittest.TestCase):
                 done = subprocess.run([str(RUNTIME / 'oiiotool.exe'), '--no-autopremult', str(path), '--ch', channels, '--printstats'],
                                       env=native.environment(RUNTIME), stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode(errors='replace')
                 return [float(v) for v in done.split('Stats Avg:', 1)[1].split('(float)')[0].split()]
-            self.assertEqual([round(v, 4) for v in stats(written, 'R,G,B,A')], [0.3, 0.3, 0.3, 0.25])
+            self.assertEqual([round(v, 4) for v in stats(written, 'R,G,B,A')], expected)
             self.assertEqual([round(v, 4) for v in stats(written, ','.join('environment_background.' + c for c in 'RGB'))], [0.2, 0.2, 0.2])
-            tif = next(Path(folder).glob('*.tif'))
-            self.assertEqual([round(v, 4) for v in stats(tif, 'R,G,B,A')], [1.2, 1.2, 1.2, 0.25])
+            if tif:
+                picture = next(Path(folder).glob('*.tif'))
+                self.assertEqual([round(v, 4) for v in stats(picture, 'R,G,B,A')], list(tif))
 
     def test_a_png_beside_it_keeps_the_alpha_the_exr_has(self):
         # A GUI check found the PNG of "OpenEXR, and PNG" written without its alpha, the EXR beside it with it.
