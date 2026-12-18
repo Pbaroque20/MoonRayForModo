@@ -2141,6 +2141,11 @@ private:
     // Whether every mesh of the scene is triangles (no curves, no points): Embree's packets meet them all.
     static bool trianglesAlone(const async::CpuScene& scene) {
         if (!scene.plan) return false;
+        // Render booleans: one ray at a time (CpuBackend::trace), which passes through what a cutter takes away
+        // (booleanFilter). Four at a time went to Embree with no filter, so a view met the surfaces a cutter had cut away,
+        // where XPU2's frames show the cut: the cut popped in and out as Rhea's pictures and XPU2's took turns (the user,
+        // 2026-12-18: "xpu2 rhea with render booleans, has 'popping' artifacts where the render boolean isn't read").
+        if (!scene.plan->booleanRoles.empty()) return false;
         for (const auto& m : scene.plan->meshes)
             if (!m.data || m.data->points || m.data->curveBasis) return false;
         return true;
