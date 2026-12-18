@@ -77,7 +77,12 @@ inline Polar polar(const float* m) {
 // The transform at time (0 the opening, 1 the closing) between open and close, both row-major 3x4: written to out.
 // Moved only (the same 3x3 part at both ends), or where a turn cannot be told (a part that collapses, or mirrors at one
 // end alone), blended number by number as before.
-inline void blendTransform(const float* open, const float* close, float time, float* out) {
+// centre: a point of the mesh in its own space (the middle of its bounds), whose place in the world is blended in a
+// straight line while the rest turns about it. Blending the transform's own place instead turned the mesh about its
+// item's origin: a car's wheel, turning about its pivot at its middle while its origin was the car's, swung off its
+// axle during the shutter (12 cm at a sixth of a turn, 65 cm at 150 degrees, 1.4 m from the origin) and was blurred
+// lopsided, where MoonRay, which blends each point, kept it in place (the user, 2026-12-17, Vulcan).
+inline void blendTransform(const float* open, const float* close, float time, float* out, const float* centre = nullptr) {
     if (time <= 0.0f) { std::copy(open, open + 12, out); return; }
     if (time >= 1.0f) { std::copy(close, close + 12, out); return; }
     bool turned = false;
@@ -116,6 +121,18 @@ inline void blendTransform(const float* open, const float* close, float time, fl
             out[row * 4 + col] = float(rotation[row * 3 + 0] * stretch[0 * 3 + col] + rotation[row * 3 + 1] * stretch[1 * 3 + col]
                                        + rotation[row * 3 + 2] * stretch[2 * 3 + col]);
         out[row * 4 + 3] = open[row * 4 + 3] + (close[row * 4 + 3] - open[row * 4 + 3]) * time;
+    }
+    if (!centre) return;
+    // The centre where it stands at either end, and between them in a straight line; the place set so that it is there.
+    for (int row = 0; row < 3; ++row) {
+        double at[2] = {0.0, 0.0};
+        const float* ends[2] = {open, close};
+        for (int e = 0; e < 2; ++e)
+            at[e] = double(ends[e][row * 4 + 0]) * centre[0] + double(ends[e][row * 4 + 1]) * centre[1] + double(ends[e][row * 4 + 2]) * centre[2]
+                    + ends[e][row * 4 + 3];
+        const double wanted = at[0] + (at[1] - at[0]) * t;
+        const double turned = double(out[row * 4 + 0]) * centre[0] + double(out[row * 4 + 1]) * centre[1] + double(out[row * 4 + 2]) * centre[2];
+        out[row * 4 + 3] = float(wanted - turned);
     }
 }
 
