@@ -81,12 +81,14 @@ class AnimationDialog(QtWidgets.QDialog):
         self.camera.setToolTip('The camera the frames are rendered through (a Camera Sequence\'s for each frame) and what it has on. '
                                'Change them on the camera, or Motion Blur in Render Settings for every camera.')
         form.addRow('Camera',self.camera)
-        # Off: the frames premultiplied, the visible environment taken out (black where the alpha is 0, the sky its own
-        # layer), as the MoonRay Source Override "Premultiplied OpenEXR alpha" makes them. On: as they render, opaque.
+        # Off: the frames with their alpha, the colour as rendered (as Octane saves them), or premultiplied with the visible
+        # environment taken out where the MoonRay Source Override "Premultiplied OpenEXR alpha" is on. On: opaque.
         self.environment=QtWidgets.QCheckBox('Keep environment background in the beauty');self.environment.setChecked(bool(values.get('environment',False)))
         self.environment.setToolTip('On: the beauty (and its denoised copy and the picture saved beside it) is saved as it renders, the environment '
-                                    'behind the scene in it and no transparency. Off: the beauty\'s background is black and transparent (alpha), ready to '
-                                    'composite; the environment is kept as its own layer in the EXR. The other outputs are saved as MoonRay writes them either way.')
+                                    'behind the scene in it and no transparency. Off: the beauty and denoised beauty keep their alpha, so the background is transparent '
+                                    'in Photoshop and other compositors, with clean edges; the environment is also kept as its own layer in the EXR. '
+                                    'For After Effects or Nuke, turn on Preferences > MoonRay Source Overrides > Premultiplied OpenEXR alpha. '
+                                    'The other outputs are saved as MoonRay writes them either way.')
         form.addRow(self.environment)
         self.missing=QtWidgets.QCheckBox('Render missing frames / resume sequence');form.addRow(self.missing)
         self.missing.setToolTip('Keep recognizable EXR frames and render gaps. Use the same scene and render settings as the original sequence.')

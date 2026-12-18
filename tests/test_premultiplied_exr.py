@@ -92,8 +92,11 @@ class WithoutEnvironment(unittest.TestCase):
                 mock.patch('moonray_modo.composite_output.channel_layout', side_effect=AssertionError('read')):
             self.assertFalse(native.premultiplied_exr())
             self.assertFalse(image_formats.take_out_environment('runtime', 'render.exr'))
+        # Off unless asked for since 0.6.4: the colour as rendered, as Octane saves it (the user, 2026-12-17).
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop('MOONRAY_MODO_PREMULTIPLIED_EXR', None)
+            self.assertFalse(native.premultiplied_exr())
+        with mock.patch.dict(os.environ, {'MOONRAY_MODO_PREMULTIPLIED_EXR': '1'}):
             self.assertTrue(native.premultiplied_exr())
 
 
@@ -119,7 +122,7 @@ class Wired(unittest.TestCase):
         self.assertIn('native.premultiplied_exr()', playblast)
         prefs = (ROOT / 'kit/MoonRayForModo/preferences.cfg').read_text(encoding='utf-8')
         self.assertIn('cmd moonray.pref.premultipliedExr ?', prefs)
-        self.assertIn("'premultiplied_exr': (True, bool)", (ROOT / 'kit/MoonRayForModo/python/moonray_modo/preferences.py').read_text(encoding='utf-8'))
+        self.assertIn("'premultiplied_exr': (False, bool)", (ROOT / 'kit/MoonRayForModo/python/moonray_modo/preferences.py').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':
