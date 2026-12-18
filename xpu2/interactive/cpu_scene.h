@@ -1150,6 +1150,43 @@ inline bool meshHasMotion(const rdl::SceneObject& o){
    if((*i)->getName()==name&&!o.get<rdl::Vec3fVector>(name).empty()&&
       (std::string(name)!="vertex_list_1"||o.get<rdl::Vec3fVector>(name)!=o.get<rdl::Vec3fVector>("vertex_list_0")))return true;
  return false;}
+// A moving part turned about the turn's own axis, not about its origin (MoonRay's MotionTransform under the Source
+// Override MOONRAY_MODO_ROTATION_AXIS, tools/port_rotation_axis.py): the point q of its own space that moves least between
+// its two transforms (least squares of q (L1 - L0) = p0 - p1, held toward the origin; a point of the turn's axis), which
+// slides along its straight line while the part turns about it. Slerped about its origin, a part modelled with its origin
+// off the axle (a wheel's rim) swung out of place (the user, 2026-12-17: "why are the tires glitching out").
+struct TurnAxis{bool on=false;scene_rdl2::math::Vec3f q{0.f},w0{0.f},w1{0.f};};
+inline TurnAxis turnAxis(const scene_rdl2::math::Xform3f& x0,const scene_rdl2::math::Xform3f& x1){
+ TurnAxis out;if(!modoSourceOverride("MOONRAY_MODO_ROTATION_AXIS"))return out;
+ const scene_rdl2::math::Vec3f r0[3]={x0.l.vx,x0.l.vy,x0.l.vz},r1[3]={x1.l.vx,x1.l.vy,x1.l.vz};
+ double d[3][3],dp[3],size=0;
+ for(int i=0;i<3;++i){for(int j=0;j<3;++j){d[i][j]=double(r1[i][j])-double(r0[i][j]);size=std::max(size,std::fabs(double(r0[i][j])));}dp[i]=double(x1.p[i])-double(x0.p[i]);}
+ double a[3][3],b[3],trace=0;
+ for(int k=0;k<3;++k){b[k]=0;for(int i=0;i<3;++i){a[k][i]=0;for(int j=0;j<3;++j)a[k][i]+=d[k][j]*d[i][j];}for(int j=0;j<3;++j)b[k]-=d[k][j]*dp[j];trace+=a[k][k];}
+ if(!(trace>1e-10*std::max(size*size,1e-30)))return out;
+ for(int k=0;k<3;++k)a[k][k]+=1e-7*trace;
+ auto det3=[](const double m[3][3]){return m[0][0]*(m[1][1]*m[2][2]-m[1][2]*m[2][1])-m[0][1]*(m[1][0]*m[2][2]-m[1][2]*m[2][0])+m[0][2]*(m[1][0]*m[2][1]-m[1][1]*m[2][0]);};
+ const double det=det3(a);if(!std::isfinite(det)||det==0)return out;
+ double q[3];
+ for(int c=0;c<3;++c){double m[3][3];for(int r=0;r<3;++r)for(int k=0;k<3;++k)m[r][k]=k==c?b[r]:a[r][k];q[c]=det3(m)/det;if(!std::isfinite(q[c]))return out;}
+ out.q=scene_rdl2::math::Vec3f(float(q[0]),float(q[1]),float(q[2]));
+ out.w0=out.q.x*x0.l.vx+out.q.y*x0.l.vy+out.q.z*x0.l.vz+x0.p;out.w1=out.q.x*x1.l.vx+out.q.y*x1.l.vy+out.q.z*x1.l.vz+x1.p;out.on=true;return out;}
+// The slerp of two decomposed transforms at t, turned about the turn's axis where found (turnAxis).
+inline scene_rdl2::math::Xform3f turnedAt(const scene_rdl2::math::XformComponent3f& c0,const scene_rdl2::math::XformComponent3f& c1,const TurnAxis& axis,float t){
+ scene_rdl2::math::Xform3f x=scene_rdl2::math::slerp(c0,c1,t).combined();
+ if(axis.on)x.p=(1.0f-t)*axis.w0+t*axis.w1-(axis.q.x*x.l.vx+axis.q.y*x.l.vy+axis.q.z*x.l.vz);
+ return x;}
+// How many time steps a mesh turning under use_rotation_motion_blur is given across the shutter: its points placed by
+// the turned transform at each, the renderer moving them in straight lines between. The mesh's own
+// curved_motion_blur_sample_count, MoonRay's count of its motion samples (2 to 129), which the kit writes as the
+// camera's Rotation Motion Keys (16 by default: a quarter turn's chord between two steps lies within 0.1% of the arc).
+inline int rotationSteps(const rdl::SceneObject& o){return std::max(2,std::min(129,get<rdl::Int>(o,"curved_motion_blur_sample_count")));}
+// Whether a geometry asks for its turn to be followed along the arc (MoonRay's use_rotation_motion_blur), asked only
+// where its class has the attribute (asking one it does not have throws).
+inline bool rotationMotionBlur(const rdl::SceneObject& o){
+ for(auto i=o.getSceneClass().beginAttributes();i!=o.getSceneClass().endAttributes();++i)
+  if((*i)->getName()=="use_rotation_motion_blur")return o.get<rdl::Bool>("use_rotation_motion_blur");
+ return false;}
 inline std::vector<std::vector<V3>> meshMotionSteps(const rdl::SceneObject& o,const MotionParams& mp,const rdl::Mat4d& xform0,const rdl::Mat4d& xform1,
                                                     bool staticTakesSecond=true,std::vector<float>* radiusScales=nullptr,
                                                     const std::vector<float>* w0=nullptr,const std::vector<float>* w1=nullptr,
@@ -1226,12 +1263,34 @@ inline std::vector<std::vector<V3>> meshMotionSteps(const rdl::SceneObject& o,co
  // applyTransformation: the node transform at each step's time where it moves (GeometryManager's geometry2render:
  // two samples where its ends differ), as floats.
  const sm::Mat4f x0=sm::toFloat(xform0),x1=sm::toFloat(xform1);const bool moves=!sm::isEqual(x0,x1);
+ // use_rotation_motion_blur (MoonRay's convertForMotionBlur: the mesh an instance whose MotionTransform slerps its
+ // node transform; on the GPU 64 keys lerped between): the transform turned along the arc at rotationSteps steps, the
+ // points' own steps resampled to as many, so that a turning wheel's points follow the arc and not the straight line
+ // between the shutter's ends, which shrank it toward its middle halfway through (the user, 2026-12-17: "at 1/500 it
+ // should be an arc").
+ const bool turning=moves&&mp.on&&rotationMotionBlur(o);
+ const int rotationKeys=turning?rotationSteps(o):2;
+ if(turning&&sets.size()<size_t(rotationKeys)){
+  const size_t was=sets.size();std::vector<std::vector<P>> more(size_t(rotationKeys),std::vector<P>(n));
+  for(int j=0;j<rotationKeys;++j){const float u=float(j)/float(rotationKeys-1);
+   if(was==1)more[size_t(j)]=sets[0];
+   else{const float at=u*float(was-1);const size_t k=std::min(was-2,size_t(at));const float f=at-float(k);
+    for(size_t i=0;i<n;++i)more[size_t(j)][i]=sm::lerp(sets[k][i],sets[k+1][i],f);}}
+  sets=std::move(more);
+  if(!ws.empty()){std::vector<std::vector<float>> wmore(size_t(rotationKeys),ws[0]);
+   if(ws.size()>1)for(int j=0;j<rotationKeys;++j){const float at=float(j)/float(rotationKeys-1)*float(ws.size()-1);const size_t k=std::min(ws.size()-2,size_t(at));const float f=at-float(k);
+    for(size_t i=0;i<n;++i)wmore[size_t(j)][i]=sm::lerp(ws[k][i],ws[k+1][i],f);}
+   ws=std::move(wmore);}}
+ sm::XformComponent3f c0,c1;TurnAxis axis;
+ if(turning){sm::decompose(sm::xform<sm::Xform3f>(x0),c0);sm::decompose(sm::xform<sm::Xform3f>(x1),c1);if(sm::dot(c0.r,c1.r)<0.0f)c1.r=-c1.r;
+  axis=turnAxis(sm::xform<sm::Xform3f>(x0),sm::xform<sm::Xform3f>(x1));}
  if(moves&&sets.size()==1)sets.push_back(sets[0]);
  if(!ws.empty()&&ws.size()<sets.size())ws.resize(sets.size(),ws[0]);
  const size_t steps=sets.size();const float du=steps>1?1.0f/float(steps-1):0.0f;
  std::vector<std::vector<V3>> result(steps,std::vector<V3>(n));
  for(size_t j=0;j<steps;++j){const float u=float(j)*du,t=sm::lerp(ds0,ds1,u);
-  const sm::Xform3f p2r=moves?sm::Xform3f(sm::lerp(sm::xform<sm::Xform3f>(x0),sm::xform<sm::Xform3f>(x1),t)):sm::xform<sm::Xform3f>(x0);
+  const sm::Xform3f p2r=turning?turnedAt(c0,c1,axis,t):
+                       moves?sm::Xform3f(sm::lerp(sm::xform<sm::Xform3f>(x0),sm::xform<sm::Xform3f>(x1),t)):sm::xform<sm::Xform3f>(x0);
   if(radiusScales)radiusScales->push_back((sm::length(p2r.l.vx)+sm::length(p2r.l.vy)+sm::length(p2r.l.vz))/3.f);
   for(size_t i=0;i<n;++i){const P q=sm::transformPoint(p2r,sets[j][i]);result[j][i]=V3{q.x,q.y,q.z};
    need(surface::finite(result[j][i])&&std::abs(q.x)<=X2_WORLD_BOUND&&std::abs(q.y)<=X2_WORLD_BOUND&&std::abs(q.z)<=X2_WORLD_BOUND,"Transformed vertex bound");}}
@@ -2710,7 +2769,7 @@ inline scene_rdl2::math::Xform3f instanceXformAt(const RenderItem& item,const Mo
  namespace sm=scene_rdl2::math;
  if(!item.moves)return item.sample[0];
  sm::XformComponent3f c0,c1;sm::decompose(item.sample[0],c0);sm::decompose(item.sample[1],c1);if(sm::dot(c0.r,c1.r)<0.0f)c1.r=-c1.r;
- return sm::slerp(c0,c1,mp.openDelta+t*(mp.closeDelta-mp.openDelta)).combined();}
+ return turnedAt(c0,c1,turnAxis(item.sample[0],item.sample[1]),mp.openDelta+t*(mp.closeDelta-mp.openDelta));}
 inline rdl::Mat4d instanceMatrix(const RenderItem& item){
  const auto& x=item.sample[0];
  return rdl::Mat4d(x.l.vx.x,x.l.vx.y,x.l.vx.z,0,x.l.vy.x,x.l.vy.y,x.l.vy.z,0,x.l.vz.x,x.l.vz.y,x.l.vz.z,0,x.p.x,x.p.y,x.p.z,1);}
@@ -4157,8 +4216,9 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   if(paths){std::set<std::string> allowed{"vertex_list_0","face_vertex_count","vertices_by_index","is_subd","node_xform","smooth_normal","normal_list","uv_list","primitive_attributes","mesh_resolution","adaptive_error",
    "part_list","part_face_count_list","part_face_indices","side_type","reverse_normals",
    "subd_scheme","subd_boundary","subd_fvar_linear","dicing_camera","subd_crease_indices","subd_crease_sharpnesses","subd_corner_indices","subd_corner_sharpnesses",
-   // Motion blur (meshMotionSteps).
-   "vertex_list_1","velocity_list_0","velocity_list_1","accleration_list","velocity_scale","motion_blur_type","curved_motion_blur_sample_count"};
+   // Motion blur (meshMotionSteps); use_rotation_motion_blur: its turn followed along the arc (rotationSteps).
+   "vertex_list_1","velocity_list_0","velocity_list_1","accleration_list","velocity_scale","motion_blur_type","curved_motion_blur_sample_count",
+   "use_rotation_motion_blur"};
    allowed.insert(geometryVisibilityAttributes().begin(),geometryVisibilityAttributes().end());attributes(o,allowed,{},{"node_xform"});}
   else attributes(o,{"vertex_list_0","face_vertex_count","vertices_by_index","is_subd","node_xform","smooth_normal"});
   const bool meshMotion=paths&&o.getSceneClass().getName()=="RdlMeshGeometry"&&(meshHasMotion(o)||item.moves);

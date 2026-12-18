@@ -984,6 +984,8 @@ class Renderer(QtCore.QObject):
             env.insert('MOONRAY_MODO_BUCKETS','1')
             bucket_size=options.render_values(snapshot.get('render_settings',{}))['bucket_size']
             env.insert('MOONRAY_MODO_BUCKET_SIZE',str(bucket_size))
+            # The render camera's Rotation Motion Keys for MoonRay XPU (native.rotation_keys_value).
+            env.insert('MOONRAY_MODO_ROTATION_KEYS',native.rotation_keys_value(snapshot))
             self.process.setProcessEnvironment(env)
             self.process.setWorkingDirectory(self.directory.name)
             self.process.setProgram(str(request['runtime'] / 'moonray.exe'))

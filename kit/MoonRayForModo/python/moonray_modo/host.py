@@ -57,6 +57,16 @@ def color(item, prefix, default=(1, 1, 1)):
     return [float(channel(item, prefix + '.' + axis, default[i])) for i, axis in enumerate('RGB')]
 
 
+def _camera_motion(camera):
+    """A camera's own Rotation Motion Blur and Rotation Motion Keys (camera_motion.snapshot_values); the defaults
+    where they cannot be read."""
+    from . import camera_motion
+    try:
+        return camera_motion.snapshot_values(camera)
+    except Exception:
+        return dict(camera_motion.DEFAULTS)
+
+
 def world_matrix(item, time=None):
     """The item's world matrix now, or at time (seconds) where given."""
     held = getattr(item, '__dict__', {}).get('held_matrix')
@@ -1144,6 +1154,8 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                          'ortho_width':ortho_width,
                          'shutter_length':float(channel(camera,'blurLen',.5)),
                          'shutter_offset':float(channel(camera,'blurOff',0)),
+                         # Its own Rotation Motion Blur and Rotation Motion Keys (camera_motion).
+                         **_camera_motion(camera),
                          'focal_mm': float(channel(camera, 'focalLen', .05)) * 1000,
                          'film_mm': aperture_x * 1000,
                          'dof': bool(channel(camera, 'dof', 0)),
@@ -1900,6 +1912,9 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                 # Its own shutter too, as its Camera tab has it (Blur Length and Blur Offset), for the motion read.
                 result['camera']['shutter_length'] = float(channel(through_item, 'blurLen', .5))
                 result['camera']['shutter_offset'] = float(channel(through_item, 'blurOff', 0))
+            # Its own Rotation Motion Blur and Rotation Motion Keys (camera_motion), a Modo camera's.
+            if through_item.type == 'camera':
+                result['camera'].update(_camera_motion(through_item))
         except (LookupError, KeyError, TypeError, ValueError):
             overscan = float(result['camera'].get('overscan', 1.0))
         if overscan > 1.0:

@@ -487,6 +487,72 @@ class BooleanLargerWins(BooleanSwitch):
 
 lx.bless(BooleanHollow, 'moonray.boolean.hollow')
 lx.bless(BooleanLargerWins, 'moonray.boolean.larger_wins')
+class CameraFilter(Followed, lxu.command.BasicCommand):
+    """Shows the camera's MoonRay tab while a camera is selected."""
+    WATCHED = (('select.event', 'item +d'),)
+    def cmd_Flags(self): return lx.symbol.fCMD_UI
+    def basic_Enable(self, msg):
+        from moonray_modo import camera_motion
+        return bool(camera_motion.selected_cameras())
+    def basic_Execute(self, msg, flags): pass
+
+
+def camera_command(key):
+    """A camera's own setting (camera_motion): Rotation Motion Blur, or Rotation Motion Keys."""
+    from moonray_modo import camera_motion
+    default = camera_motion.DEFAULTS[key]
+
+    class CameraSetting(lxu.command.BasicCommand):
+        def __init__(self):
+            super().__init__()
+            self.dyna_Add('value', lx.symbol.sTYPE_BOOLEAN if type(default) is bool else lx.symbol.sTYPE_INTEGER)
+            self.basic_SetFlags(0, lx.symbol.fCMDARG_QUERY)
+
+        def cmd_Flags(self):
+            return lx.symbol.fCMD_MODEL | lx.symbol.fCMD_UNDO
+
+        def basic_Enable(self, msg):
+            return bool(camera_motion.selected_cameras())
+
+        def arg_UIValueHints(self, index):
+            return watched()
+
+        def basic_Execute(self, msg, flags):
+            value = bool(self.dyna_Int(0)) if type(default) is bool else self.dyna_Int(0)
+            for camera in camera_motion.selected_cameras():
+                camera_motion.write(camera, {key: value})
+
+        def cmd_Query(self, index, query):
+            values = lx.object.ValueArray(query)
+            for camera in camera_motion.selected_cameras():
+                values.AddInt(int(camera_motion.read(camera)[key]))
+    return CameraSetting
+
+
+class XpuStandardKeys(Followed, lxu.command.BasicCommand):
+    """MoonRay XPU's own count of keys along a turning part's arc, 64, shown on the camera's MoonRay tab: active while the
+    Source Override "Rotation motion keys" is off (MoonRay XPU then uses it, whatever the camera's Rotation Motion Keys),
+    greyed out while it is on (the camera's count is used then). The user, 2026-12-17: "if the override is on, then the
+    standard XPU way is greyed out". It is MoonRay's own and cannot be changed here."""
+    WATCHED = (('select.event', 'item +v'), (PROPERTIES_WRITTEN, ''))
+    def __init__(self):
+        super().__init__()
+        self.dyna_Add('value', lx.symbol.sTYPE_INTEGER)
+        self.basic_SetFlags(0, lx.symbol.fCMDARG_QUERY)
+    def cmd_Flags(self): return lx.symbol.fCMD_UI
+    def basic_Enable(self, msg):
+        from moonray_modo import camera_motion, native
+        return bool(camera_motion.selected_cameras()) and not native.rotation_keys()
+    def basic_Execute(self, msg, flags): pass
+    def cmd_Query(self, index, query):
+        from moonray_modo.camera_motion import XPU_STANDARD_KEYS
+        lx.object.ValueArray(query).AddInt(XPU_STANDARD_KEYS)
+
+
+lx.bless(CameraFilter, 'moonray.camera.filter')
+lx.bless(XpuStandardKeys, 'moonray.camera.xpu_standard_keys')
+lx.bless(camera_command('rotation_blur'), 'moonray.camera.rotation_blur')
+lx.bless(camera_command('rotation_keys'), 'moonray.camera.rotation_keys')
 lx.bless(PreviewPage, 'moonray.page')
 lx.bless(SaveSceneSettings, 'moonray.sceneSettings')
 lx.bless(SaveObjectSettings, 'moonray.objectSettings')

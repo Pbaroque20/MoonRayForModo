@@ -890,6 +890,55 @@ ISPC (through `CPP_modoCookieUnblurred`). With `MOONRAY_MODO_COOKIE_UNBLURRED=0`
 Built with the change above, and the lights soak frame rendered in scalar, vector and XPU modes, counting pixels that are
 not finite (`tests/test_cookie_unblurred.py` for the port itself).
 
+## `moonray.patch`: rotation blur about the turn's axis (`MOONRAY_MODO_ROTATION_AXIS`)
+
+Behind the preference "Rotation blur about the turn's axis", on by default (`tools/port_rotation_axis.py`).
+
+### What MoonRay does
+
+A mesh with `use_rotation_motion_blur`, and every moving instance, is placed over the shutter by `MotionTransform::eval`:
+both transforms decomposed, the turn slerped and the translation lerped. The part turns about its own origin while that
+origin slides along the straight line between its two places. A part modelled with its origin off the axle (a wheel's
+rim, spokes and hub) therefore swings out of place: at 1/50 s a rim turning 91 degrees flew off to one side of its tyre.
+
+### The change
+
+`MotionTransform::initialize()` finds the point of the part's own space that moves least between its two transforms:
+the least squares solution of `q (L1 - L0) = p0 - p1`, held toward the origin, which for a turn is the point of the turn's
+axis nearest the origin (any rigid motion is a turn about one axis and a slide along it). `eval()` then places the part
+so that this point slides along its straight line while the part turns about it. A part that only slides is placed as
+before. MoonRay XPU's keys come from `eval()`, so they follow too. With `MOONRAY_MODO_ROTATION_AXIS=0` MoonRay places
+it as before. XPU2 does the same (`turnAxis` in `xpu2/interactive/cpu_scene.h`).
+
+### How it was checked
+
+The pivot maths against a true rotation of a point on a part whose origin is off the axle (exact mid-shutter, where the
+lerped origin was 0.57 units out), and the tyre renders at 1/50 to 1/500 s.
+
+## `moonray.patch`: MoonRay XPU's keys along a turning part's arc (`MOONRAY_MODO_ROTATION_KEYS`)
+
+Behind the preference "Rotation motion keys", on by default (`tools/port_rotation_keys.py`).
+
+### What MoonRay does
+
+A mesh with `use_rotation_motion_blur` (which the kit writes on a mesh that turns while the shutter is open, where the
+render camera's Rotation Motion Blur is on) becomes an instance whose transform MoonRay slerps over the shutter. On the
+CPU, Embree follows that slerp exactly. OptiX can only lerp between a motion transform's keys, so MoonRay XPU sets the
+transform at a fixed 64 keys along the arc (`OptixGPUInstance::sNumMotionKeys`) and lerps between them, whatever the
+scene asks.
+
+### The change
+
+`OptixGPUInstance::numMotionKeys()` reads `MOONRAY_MODO_ROTATION_KEYS` once: a count from 2 to 129 is the number of keys;
+unset, 0 or out of bounds is 64, as MoonRay has it. The keys array holds up to 129. The kit sets the variable to the
+render camera's Rotation Motion Keys (the camera's MoonRay tab, default 16), the count XPU2 also takes, from the mesh's
+`curved_motion_blur_sample_count`, as its steps along the arc; with the preference off it sets 0.
+
+### How it was checked
+
+A tyre turning 182 degrees a frame, rendered at shutters of 1/50 to 1/500 s, its lettering smeared along the arc
+(`tests/test_render_cache_shutter.py` for the kit side).
+
 ## `moonray.patch`: the Wireframe output through Dissolve (`MOONRAY_MODO_WIREFRAME_PRESENCE`)
 
 Behind the preference "Wireframe through Dissolve", on by default (`tools/port_wireframe_presence.py`).

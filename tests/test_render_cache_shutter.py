@@ -109,6 +109,101 @@ class PlacedAtTime(unittest.TestCase):
             self.assertAlmostEqual(got, want, places=12)
 
 
+class RotationBlur(unittest.TestCase):
+    """A mesh turning while the shutter is open is written for MoonRay's rotation motion blur, so its points follow the
+    arc: blended in a straight line, a wheel shrank toward its middle halfway through the shutter."""
+    def test_a_turning_mesh_follows_the_arc(self):
+        from moonray_modo import rdla
+        self.assertTrue(rdla.turns_in_shutter({'matrix': turned(0), 'matrix_close': turned(91)}))
+
+    def test_a_mesh_that_only_moves_or_stands_still_is_left_as_it_was(self):
+        from moonray_modo import rdla
+        self.assertFalse(rdla.turns_in_shutter({'matrix': turned(10, 0, 0, 0), 'matrix_close': turned(10, 5, 1, 2)}))
+        self.assertFalse(rdla.turns_in_shutter({'matrix': turned(10)}))
+
+    def test_it_is_written_on_the_mesh(self):
+        source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/rdla.py').read_text(encoding='utf-8')
+        self.assertIn('*rotation_lines(mesh, scene),', source)
+
+
+class CameraControls(unittest.TestCase):
+    """Every camera's Rotation Motion Blur and Rotation Motion Keys (camera_motion; the user, 2026-12-17: "XPU
+    use_rotation_motion_blur flag should be available in the kit and the user can set the number of keys")."""
+    def test_defaults_and_bounds(self):
+        from moonray_modo import camera_motion
+        self.assertEqual(camera_motion.values({}), {'rotation_blur': True, 'rotation_keys': 16})
+        self.assertEqual(camera_motion.values({'rotation_keys': 1000})['rotation_keys'], 129)
+        self.assertEqual(camera_motion.values({'rotation_keys': 0})['rotation_keys'], 2)
+        self.assertFalse(camera_motion.values({'rotation_blur': False})['rotation_blur'])
+
+    def test_the_mesh_takes_the_cameras_keys(self):
+        from moonray_modo import rdla
+        mesh = {'matrix': turned(0), 'matrix_close': turned(91)}
+        self.assertEqual(rdla.rotation_lines(mesh, {'camera': {'rotation_keys': 40}}),
+                         ['    ["use_rotation_motion_blur"] = true,', '    ["curved_motion_blur_sample_count"] = 40,'])
+        # The defaults where the camera says nothing (a scene read by an older kit).
+        self.assertIn('    ["curved_motion_blur_sample_count"] = 16,', rdla.rotation_lines(mesh, {}))
+
+    def test_switched_off_on_the_camera_the_mesh_blurs_as_before(self):
+        from moonray_modo import rdla
+        mesh = {'matrix': turned(0), 'matrix_close': turned(91)}
+        self.assertEqual(rdla.rotation_lines(mesh, {'camera': {'rotation_blur': False}}), [])
+
+    def test_every_camera_shows_them(self):
+        layout = (ROOT / 'kit/MoonRayForModo/layout.cfg').read_text(encoding='utf-8')
+        self.assertIn('<atom type="FilterCommand">moonray.camera.filter</atom>', layout)
+        for name in ('rotation_blur', 'rotation_keys'):
+            self.assertIn('cmd moonray.camera.%s ?' % name, layout)
+        commands = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_commands.py').read_text(encoding='utf-8')
+        self.assertIn("lx.bless(camera_command('rotation_keys'), 'moonray.camera.rotation_keys')", commands)
+        host = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/host.py').read_text(encoding='utf-8')
+        self.assertEqual(host.count('_camera_motion('), 3)
+
+
+class XpuOverride(unittest.TestCase):
+    """The Source Override "Rotation motion keys" is MoonRay XPU's alone: on, MoonRay XPU takes the camera's keys and the
+    camera's MoonRay XPU Standard Keys line is greyed out; XPU2 and MoonLightIPR follow the camera natively."""
+    def test_the_render_hands_moonray_xpu_the_cameras_keys_only_with_the_override(self):
+        from moonray_modo import native
+        with mock.patch.object(native, 'rotation_keys', return_value=True):
+            self.assertEqual(native.rotation_keys_value({'camera': {'rotation_keys': 24}}), '24')
+            self.assertEqual(native.rotation_keys_value({}), '16')
+        with mock.patch.object(native, 'rotation_keys', return_value=False):
+            self.assertEqual(native.rotation_keys_value({'camera': {'rotation_keys': 24}}), '0')
+
+    def test_the_standard_line_is_greyed_while_the_override_is_on(self):
+        commands = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_commands.py').read_text(encoding='utf-8')
+        self.assertIn('return bool(camera_motion.selected_cameras()) and not native.rotation_keys()', commands)
+        layout = (ROOT / 'kit/MoonRayForModo/layout.cfg').read_text(encoding='utf-8')
+        self.assertIn('cmd moonray.camera.xpu_standard_keys ?', layout)
+
+    def test_the_port_reads_the_count(self):
+        port = (ROOT / 'tools/port_rotation_keys.py').read_text(encoding='utf-8')
+        self.assertIn('std::getenv("MOONRAY_MODO_ROTATION_KEYS")', port)
+        self.assertIn('return asked >= 2 && asked <= sMaxMotionKeys ? asked : sNumMotionKeys;', port)
+
+
+class TurnAxis(unittest.TestCase):
+    """A turning part turns about the turn's own axis, not its origin (Source Override "Rotation blur about the turn's
+    axis", tools/port_rotation_axis.py, XPU2's turnAxis): a rim modelled with its origin off the axle flew off its tyre."""
+    def test_moonray_and_xpu2_are_patched_the_same_way(self):
+        port = (ROOT / 'tools/port_rotation_axis.py').read_text(encoding='utf-8')
+        xpu2 = (ROOT / 'xpu2/interactive/cpu_scene.h').read_text(encoding='utf-8')
+        for text in (port, xpu2):
+            self.assertIn('MOONRAY_MODO_ROTATION_AXIS', text)
+            self.assertIn('1e-7', text)
+        self.assertIn('return turnedAt(c0,c1,turnAxis(item.sample[0],item.sample[1])', xpu2)
+        self.assertIn('const sm::Xform3f p2r=turning?turnedAt(c0,c1,axis,t):', xpu2)
+
+    def test_the_kit_starts_the_renderers_with_it(self):
+        native = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/native.py').read_text(encoding='utf-8')
+        self.assertIn("env['MOONRAY_MODO_ROTATION_AXIS'] = '1' if rotation_axis() else '0'", native)
+        self.assertIn('rotation_keys(), rotation_axis())', native)
+        cfg = (ROOT / 'kit/MoonRayForModo/preferences.cfg').read_text(encoding='utf-8')
+        self.assertIn('cmd moonray.pref.rotationAxis ?', cfg)
+        self.assertIn('cmd moonray.pref.rotationKeys ?', cfg)
+
+
 class Wired(unittest.TestCase):
     def test_every_render_cache_reading_is_put_back(self):
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/evaluated.py').read_text(encoding='utf-8')

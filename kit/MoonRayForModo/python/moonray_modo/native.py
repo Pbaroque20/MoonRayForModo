@@ -93,6 +93,10 @@ def environment(directory):
     env['MOONRAY_MODO_CAMERA_ONLY_LIGHTS'] = '1' if camera_only_lights() else '0'
     # A cookie filter (and an IES profile) with no blur lights as it should, not NaN (cookie_unblurred).
     env['MOONRAY_MODO_COOKIE_UNBLURRED'] = '1' if cookie_unblurred() else '0'
+    # MoonRay XPU's keys along a turning part's arc: 0, its own 64, until a render gives the camera's (rotation_keys).
+    env['MOONRAY_MODO_ROTATION_KEYS'] = '0'
+    # A moving part turned about the turn's own axis, not about its origin (rotation_axis).
+    env['MOONRAY_MODO_ROTATION_AXIS'] = '1' if rotation_axis() else '0'
     # The Wireframe output 0 to 1 through Dissolve in vector and XPU modes (wireframe_presence).
     env['MOONRAY_MODO_WIREFRAME_PRESENCE'] = '1' if wireframe_presence() else '0'
     # An 8-bit texture turned linear by the sRGB curve, as Modo does, not a power of 2.2 (srgb_curve).
@@ -346,6 +350,31 @@ def _switch(key, variable, default=True):
 def toon_terminator():
     """Whether toon materials are lit by their smooth normals on coarse meshes."""
     return _switch('toon_terminator', 'MOONRAY_MODO_TOON_TERMINATOR')
+
+
+def rotation_keys():
+    """Whether MoonRay XPU places a part turning while the shutter is open at the render camera's Rotation Motion Keys
+    along its arc (tools/port_rotation_keys.py; camera_motion), as XPU2 does. Off is MoonRay as its source has it: 64
+    keys whatever the camera says. MoonRay on the CPU follows the arc exactly either way."""
+    return _switch('rotation_keys', 'MOONRAY_MODO_ROTATION_KEYS_ON')
+
+
+def rotation_axis():
+    """Whether a part that turns while the shutter is open turns about the turn's own axis (tools/port_rotation_axis.py),
+    in MoonRay (CPU and XPU) and XPU2. Off is MoonRay as its source has it: it turns about its own origin while that
+    origin slides along a straight line, so a part modelled with its origin off the axle (a wheel's rim) swings out of
+    place. MoonLightIPR turns parts about their middle either way."""
+    return _switch('rotation_axis', 'MOONRAY_MODO_ROTATION_AXIS')
+
+
+def rotation_keys_value(snapshot):
+    """MOONRAY_MODO_ROTATION_KEYS for a render of snapshot: its camera's Rotation Motion Keys where the switch is on,
+    else 0 (MoonRay's own 64)."""
+    if not rotation_keys():
+        return '0'
+    from .camera_motion import KEYS, values
+    camera = (snapshot or {}).get('camera') or {}
+    return str(values({KEYS: camera[KEYS]} if KEYS in camera else {})[KEYS])
 
 
 def light_motion():
@@ -642,7 +671,7 @@ def engine_name(mode):
 
 def source_switches():
     """The MoonRay Source Overrides MoonRay reads as it starts: a session started with others is started again."""
-    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), rainbow(), booleans(), dielectrics(), round_edges(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows(), open_mesh_refraction()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve()) + tuple(
+    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), rainbow(), booleans(), dielectrics(), round_edges(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows(), open_mesh_refraction()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve(), rotation_keys(), rotation_axis()) + tuple(
         globals()[key]() for key in ('usd_specular', 'opaque_alpha', 'transmission_roughness', 'auto_xpu')) + (xpu2(), xpu2_chain(), __import__('moonray_modo.devices', fromlist=['state']).state(),
         # XPU2 started again with another Rhea radiance cache (Preferences), which it reads as it starts.
         xpu2_rhea_cache(),

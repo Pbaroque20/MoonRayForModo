@@ -141,6 +141,31 @@ def polygon_normals(vertices, faces):
     return found
 
 
+def turns_in_shutter(node):
+    """Whether a node turns, scales or shears while the shutter is open (its matrix and matrix_close differ in more
+    than their place). MoonRay then places each of its points along the arc between the shutter's ends, as an instance
+    whose transform is turned there (use_rotation_motion_blur: a slerp on the CPU, 64 keys on the GPU), where by default
+    it bakes the points in the world at the two ends and moves them along the straight line between: a wheel turning a
+    quarter of a turn shrank toward its middle halfway through and its edge smeared (the user, 2026-12-17: "at 1/500 it
+    should be an arc")."""
+    if 'matrix_close' not in node:
+        return False
+    first, last = node.get('matrix', IDENTITY), node['matrix_close']
+    return any(abs(float(first[k]) - float(last[k])) > 1e-9 for k in (0, 1, 2, 4, 5, 6, 8, 9, 10))
+
+
+def rotation_lines(mesh, scene):
+    """A mesh's rotation motion blur lines: where it turns while the shutter is open and the camera rendered through
+    has Rotation Motion Blur on (camera_motion), use_rotation_motion_blur, and its Rotation Motion Keys as
+    curved_motion_blur_sample_count, MoonRay's own count of a mesh's motion samples (2 to 129), which XPU2 takes as its
+    steps along the arc and MoonRay XPU's Source Override as its keys."""
+    from .camera_motion import KEYS, ROTATION, values
+    camera = values({key: (scene.get('camera') or {})[key] for key in (ROTATION, KEYS) if key in (scene.get('camera') or {})})
+    if not camera[ROTATION] or not turns_in_shutter(mesh):
+        return []
+    return ['    ["use_rotation_motion_blur"] = true,', '    ["curved_motion_blur_sample_count"] = %d,' % camera[KEYS]]
+
+
 def node_matrix(node):
     first = matrix(node.get('matrix',IDENTITY))
     return 'blur(%s, %s)' % (first,matrix(node['matrix_close'])) if 'matrix_close' in node else first
@@ -1069,6 +1094,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                   # A Render Boolean's cut face: its lists may change from one scene to the next (scene_delta.CUT_FACE).
                   *(['    ' + CUT_FACE] if mesh.get('boolean_face') else []),
                   '    ["node_xform"] = %s,' % node_matrix(mesh),
+                  # Turning while the shutter is open (a wheel): its points follow the arc, not the straight line between
+                  # the shutter's ends (turns_in_shutter), at the camera's Rotation Motion Keys (camera_motion).
+                  *rotation_lines(mesh, scene),
                   *_heavy_line('/modo/mesh/%s' % index, 'vertex_list_0', 'vec3', vertices, lambda: vector_array(vertices)),
                   *_heavy_line('/modo/mesh/%s' % index, 'vertices_by_index', 'indices', faces, lambda: mesh_array(faces)),
                   *_heavy_line('/modo/mesh/%s' % index, 'face_vertex_count', 'counts', faces, lambda: mesh_array(faces, True)),

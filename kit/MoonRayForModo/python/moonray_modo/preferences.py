@@ -103,6 +103,10 @@ KEYS = {
     'camera_only_lights': (True, bool),
     # A cookie filter or IES profile with no blur lights as it should, not NaN (native.cookie_unblurred).
     'cookie_unblurred': (True, bool),
+    # MoonRay XPU places a turning part at the camera's Rotation Motion Keys along its arc (native.rotation_keys).
+    'rotation_keys': (True, bool),
+    # A moving part turns about the turn's own axis, not its origin, in MoonRay and XPU2 (native.rotation_axis).
+    'rotation_axis': (True, bool),
     # MoonRay's Wireframe output 0 to 1 through Dissolve in vector and XPU modes (native.wireframe_presence).
     'wireframe_presence': (True, bool),
     # An 8-bit texture turned linear by the sRGB curve in MoonRay, not a power of 2.2 (native.srgb_curve).
