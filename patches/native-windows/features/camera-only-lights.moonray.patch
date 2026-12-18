@@ -1,0 +1,91 @@
+diff --git a/lib/rendering/pbr/core/ModoCameraLights.h b/lib/rendering/pbr/core/ModoCameraLights.h
+new file mode 100644
+index 0000000..fa43f43
+--- /dev/null
++++ b/lib/rendering/pbr/core/ModoCameraLights.h
+@@ -0,0 +1,29 @@
++// Modo: a light seen by the camera alone is seen, whatever its lobe visibility (tools/port_camera_only_lights.py).
++#pragma once
++
++#include <cstdlib>
++
++namespace moonray {
++namespace pbr {
++
++/// True unless MoonRay was started with MOONRAY_MODO_CAMERA_ONLY_LIGHTS=0. Read once.
++inline bool modoCameraOnlyLights()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_CAMERA_ONLY_LIGHTS");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++/// A camera ray's own bit in a light visibility mask, past every lobe bit (scene_rdl2 ALL_VISIBLE is 0x7ff).
++constexpr int sModoCameraRayMask = 1 << 30;
++
++/// The mask a camera ray tests the visible lights with.
++inline int modoCameraRayMask(int lobes)
++{
++    return modoCameraOnlyLights() ? (lobes | sModoCameraRayMask) : lobes;
++}
++
++} // namespace pbr
++} // namespace moonray
+diff --git a/lib/rendering/pbr/core/Scene.cc b/lib/rendering/pbr/core/Scene.cc
+index f4559c6..2984d2b 100644
+--- a/lib/rendering/pbr/core/Scene.cc
++++ b/lib/rendering/pbr/core/Scene.cc
+@@ -9,6 +9,7 @@
+ #include "PbrTLState.h"
+ #include "Scene.h"
+ #include "Util.h"
++#include "ModoCameraLights.h"
+ #include <moonray/common/time/Timer.h>
+ #include <moonray/rendering/pbr/camera/BakeCamera.h>
+ #include <moonray/rendering/pbr/camera/Camera.h>
+@@ -999,8 +1000,9 @@ Scene::intersectVisibleLight(const mcrt_common::Ray &ray, float maxDistance,
+     // (which aren't fired from a material and thus lobe lightsets are not applicable) and for vector mode
+     // light calculations (where lobe lightsets have not yet been implemented).  This function will need
+     // to be updated for the vector mode implementation.
++    // Modo: a camera ray sees a light whatever its lobe visibility (tools/port_camera_only_lights.py).
+     int lightIdx = mVisibleLightSet.intersect(ray.getOrigin(), nullptr, ray.getDirection(), ray.getTime(),
+-        maxDistance, false, samples, ray.getDepth(), rdl2::ALL_VISIBLE, lightIsect, numHits,
++        maxDistance, false, samples, ray.getDepth(), modoCameraRayMask(rdl2::ALL_VISIBLE), lightIsect, numHits,
+         /* lightset */ nullptr, Rdl2LightSetList());
+     if (lightIdx == -1) {
+         return nullptr;
+@@ -1018,7 +1020,8 @@ Scene::pickVisibleLights(const mcrt_common::Ray &ray, float maxDistance, std::ve
+         LightIntersection currentIsect;
+         const Light* light = mVisibleLightSet.getLight(l);
+ 
+-        if (!(rdl2::ALL_VISIBLE & light->getVisibilityMask())) {
++        // Modo: not when a camera ray sees a light whatever its lobe visibility (tools/port_camera_only_lights.py).
++        if (!modoCameraOnlyLights() && !(rdl2::ALL_VISIBLE & light->getVisibilityMask())) {
+             // skip light if it is masked
+             continue;
+         }
+diff --git a/lib/rendering/pbr/light/LightUtil.cc b/lib/rendering/pbr/light/LightUtil.cc
+index 58c12b1..9802dc1 100644
+--- a/lib/rendering/pbr/light/LightUtil.cc
++++ b/lib/rendering/pbr/light/LightUtil.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "LightUtil.h"
+ #include "LightSet.h"
++#include <moonray/rendering/pbr/core/ModoCameraLights.h>
+ 
+ #include <moonray/rendering/shading/Intersection.h>
+ #include <moonray/rendering/pbr/core/RayState.h>
+@@ -154,7 +155,9 @@ bool chooseThisLight(const IntegratorSample1D &samples, int depth, unsigned int
+ bool isLightActive(const Light* light, const int visibilityMask, const bool includeRayTerminationLights,
+                    const scene_rdl2::rdl2::LightSet* bsdfLobeLightSet, const Rdl2LightSetList* parentLobeLightSets)
+ {
+-    if ((visibilityMask & light->getVisibilityMask()) == 0) {
++    // Modo: a camera ray (its own bit, sModoCameraRayMask) sees a light whatever its lobe visibility
++    // (tools/port_camera_only_lights.py).
++    if ((visibilityMask & light->getVisibilityMask()) == 0 && !(visibilityMask & sModoCameraRayMask)) {
+         // skip light if it is masked
+         return false;
+     }

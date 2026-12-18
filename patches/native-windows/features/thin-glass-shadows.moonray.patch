@@ -1,0 +1,44 @@
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
+index 87b2441..b84d4bf 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
++++ b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
+@@ -682,6 +682,30 @@ stochasticPresence(Subpixel &sp, const PathVertex &pv, unsigned &sequenceID, flo
+     return (prSample < presence) ? 1.f : 0.f;
+ }
+ 
++// Modo: thin glass in shadows (tools/port_thin_glass_shadows.py). True unless MoonRay was started with
++// MOONRAY_MODO_THIN_GLASS_SHADOWS=0. Read once.
++static bool
++modoThinGlassShadows()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_THIN_GLASS_SHADOWS");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++// Modo: how much of a shadow a material with Thin Geometry casts: 1 - transmission x the luminance of its transmission
++    float through = scene_rdl2::math::clamp(material->get(keys->transmission), 0.0f, 1.0f);
++    if (keys->hasColour) {
++        const r::Rgb colour = material->get(keys->colour);
++        through *= scene_rdl2::math::clamp(0.2126f * colour.r + 0.7152f * colour.g + 0.0722f * colour.b, 0.0f, 1.0f);
++    }
++    if (keys->hasMetallic) {
++        through *= 1.0f - scene_rdl2::math::clamp(material->get(keys->metallic), 0.0f, 1.0f);
++    }
++    return 1.0f - through;
++}
++
+ void
+ accumulateRayPresence(pbr::TLState *pbrTls,
+                       const Light* light,
+@@ -726,6 +750,8 @@ accumulateRayPresence(pbr::TLState *pbrTls,
+             const scene_rdl2::rdl2::Material* material = isect.getMaterial()->asA<scene_rdl2::rdl2::Material>();
+             MNRY_ASSERT(material != nullptr);
+             float presence = shading::presence(material, shadingTls, shading::State(&isect));
++            // Modo: thin glass lets light through (tools/port_thin_glass_shadows.py).
++            if (modoThinGlassShadows()) {
+ 
+             if (allowStochasticPresence) {
+                 SequenceIDIntegrator sid( pixel,

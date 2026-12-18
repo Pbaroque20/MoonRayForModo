@@ -1,0 +1,86 @@
+diff --git a/cmd/raas_cmd/moonray/moonray.cc b/cmd/raas_cmd/moonray/moonray.cc
+index f18ee79..adbb826 100644
+--- a/cmd/raas_cmd/moonray/moonray.cc
++++ b/cmd/raas_cmd/moonray/moonray.cc
+@@ -1,3 +1,4 @@
++#include "modo_bucket_output.h"
+ // Copyright 2023-2024 DreamWorks Animation LLC
+ // SPDX-License-Identifier: Apache-2.0
+ 
+@@ -61,6 +62,7 @@ RaasCommandLineApplication::render(rndr::RenderContext & renderContext)
+         usleep(100000);
+         // TODO: Do we want a 'verbosity' setting.  Maybe we don't want to print status always
+         printStatusLine(renderContext, driver->getLastFrameMcrtStartTime(), false);
++        modoBucketOutput("0",driver->getWidth(),driver->getHeight());
+     }
+     // Inform the status line that we're done rendering.
+     printStatusLine(renderContext, driver->getLastFrameMcrtStartTime(), true);
+diff --git a/lib/rendering/rndr/RenderContext.cc b/lib/rendering/rndr/RenderContext.cc
+index 9773ec4..c17cceb 100644
+--- a/lib/rendering/rndr/RenderContext.cc
++++ b/lib/rendering/rndr/RenderContext.cc
+@@ -3034,7 +3034,7 @@ RenderContext::buildFrameState(FrameState *fs, double frameStartTime, const bool
+     switch (getRenderMode())
+     {
+     case RenderMode::BATCH:
+-        fs->mTileSchedulerType = TileScheduler::MORTON;
++        fs->mTileSchedulerType = (unsigned)vars.get(scene_rdl2::rdl2::SceneVariables::sProgressiveTileOrder);
+         break;
+     case RenderMode::PROGRESSIVE:
+     case RenderMode::PROGRESSIVE_FAST:
+diff --git a/lib/rendering/rndr/RenderFramePasses.cc b/lib/rendering/rndr/RenderFramePasses.cc
+index bd0941f..460ba26 100644
+--- a/lib/rendering/rndr/RenderFramePasses.cc
++++ b/lib/rendering/rndr/RenderFramePasses.cc
+@@ -1,3 +1,5 @@
++#define MODO_BUCKET_IMPLEMENTATION
++#include "modo_bucket_tracker.h"
+ // Copyright 2023-2024 DreamWorks Animation LLC
+ // SPDX-License-Identifier: Apache-2.0
+ 
+@@ -583,6 +585,8 @@ RenderDriver::renderTile(RenderDriver *driver,
+         }
+     }
+ 
++    const auto& modoTile=(*driver->getTiles())[params.mTileIdx];
++    ModoBucketScope modoBucket(tls->mThreadIdx,modoTile.mMinX,modoTile.mMinY,modoTile.mMaxX,modoTile.mMaxY);
+     const Pass &pass = driver->mTileWorkQueue.getPass(group.mPassIdx);
+     if (fs.mSamplingMode == SamplingMode::UNIFORM || pass.isCoarsePass()) {
+         //
+diff --git a/lib/rendering/rndr/TileScheduler.cc b/lib/rendering/rndr/TileScheduler.cc
+index 53a12af..e1b4c1b 100644
+--- a/lib/rendering/rndr/TileScheduler.cc
++++ b/lib/rendering/rndr/TileScheduler.cc
+@@ -1,3 +1,4 @@
++#include "modo_bucket_size.h"
+ // Copyright 2023-2024 DreamWorks Animation LLC
+ // SPDX-License-Identifier: Apache-2.0
+ 
+@@ -80,6 +81,27 @@ TileScheduler::generateTiles(scene_rdl2::alloc::Arena *arena,
+     // under multi-machine context, each mcrt computation uses different random seed
+     generateTileIndices(arena, numTilesX, numTilesY, mTileIndices.get(), uint32_t(mRenderNodeIdx));
+ 
++    // Modo 256px scheduling buckets; do not change the 8x8 film storage.
++    const unsigned bucketTiles = modoBucketSize(width,height) / 8;
++    const unsigned offsetX = (unsigned(viewport.mMinX) >> 3) % bucketTiles;
++    const unsigned offsetY = (unsigned(viewport.mMinY) >> 3) % bucketTiles;
++    const unsigned bucketsX = (offsetX + numTilesX + bucketTiles - 1) / bucketTiles;
++    const unsigned bucketsY = (offsetY + numTilesY + bucketTiles - 1) / bucketTiles;
++    std::vector<uint32_t> bucketOrder(bucketsX * bucketsY);
++    generateTileIndices(arena, bucketsX, bucketsY, bucketOrder.data(), uint32_t(mRenderNodeIdx));
++    std::vector<uint32_t> orderedTiles(numTiles);
++    for (unsigned i = 0; i < numTiles; ++i) orderedTiles[i] = i;
++    auto bucketRank = [&](unsigned i) {
++        return bucketOrder[((i / numTilesX + offsetY) / bucketTiles) * bucketsX +
++                           ((i % numTilesX + offsetX) / bucketTiles)];
++    };
++    std::sort(orderedTiles.begin(), orderedTiles.end(), [&](unsigned a, unsigned b) {
++        unsigned ba = bucketRank(a), bb = bucketRank(b);
++        return ba == bb ? mTileIndices[a] < mTileIndices[b] : ba < bb;
++    });
++    for (unsigned rank = 0; rank < numTiles; ++rank) mTileIndices[orderedTiles[rank]] = rank;
++
++
+ #ifdef DEBUG
+ 
+     // Validate data:

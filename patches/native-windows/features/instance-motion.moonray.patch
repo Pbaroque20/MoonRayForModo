@@ -1,0 +1,90 @@
+diff --git a/dso/geometry/RdlInstancerGeometry/RdlInstancerGeometry.cc b/dso/geometry/RdlInstancerGeometry/RdlInstancerGeometry.cc
+index bcaa6e8..5992174 100644
+--- a/dso/geometry/RdlInstancerGeometry/RdlInstancerGeometry.cc
++++ b/dso/geometry/RdlInstancerGeometry/RdlInstancerGeometry.cc
+@@ -87,7 +87,8 @@ public:
+                            instanceGeometry->get(attrPositions),
+                            instanceGeometry->get(attrOrientations),
+                            instanceGeometry->get(attrScales),
+-                           instanceGeometry->get(attrXformList));
++                           instanceGeometry->get(attrXformList),
++                           instanceGeometry->get(attrXformListClose));
+     }
+ };
+ 
+diff --git a/dso/geometry/RdlInstancerGeometry/attributes.cc b/dso/geometry/RdlInstancerGeometry/attributes.cc
+index 152b1b6..16bda1c 100644
+--- a/dso/geometry/RdlInstancerGeometry/attributes.cc
++++ b/dso/geometry/RdlInstancerGeometry/attributes.cc
+@@ -12,6 +12,7 @@ RDL2_DSO_ATTR_DECLARE
+     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Int> attrInstanceMethod;
+     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Int> attrInstanceLevel;
+     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Mat4dVector> attrXformList;
++    scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Mat4dVector> attrXformListClose;
+     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Vec3fVector> attrPositions;
+     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Vec4fVector> attrOrientations;
+     scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::Vec3fVector> attrScales;
+@@ -64,6 +65,10 @@ RDL2_DSO_ATTR_DEFINE(scene_rdl2::rdl2::Geometry)
+             "OrderedDict([(u'method', u'2')])");
+     sceneClass.setGroup("Instancing", attrXformList);
+ 
++    attrXformListClose = sceneClass.declareAttribute<scene_rdl2::rdl2::Mat4dVector>("xform_list_close");
++    sceneClass.setMetadata(attrXformListClose, "comment", "Optional shutter-close affine transforms paired with shutter-open xform_list. Requires matching counts; supersedes velocities when motion blur is enabled.");
++    sceneClass.setGroup("Motion Blur", attrXformListClose);
++
+     attrPositions =
+         sceneClass.declareAttribute<scene_rdl2::rdl2::Vec3fVector>("positions");
+     sceneClass.setMetadata(attrPositions, "comment",
+diff --git a/lib/rendering/geom/InstanceProceduralLeaf.cc b/lib/rendering/geom/InstanceProceduralLeaf.cc
+index 900a9a9..b14fa2d 100644
+--- a/lib/rendering/geom/InstanceProceduralLeaf.cc
++++ b/lib/rendering/geom/InstanceProceduralLeaf.cc
+@@ -145,7 +145,8 @@ InstanceProceduralLeaf::instanceWithXforms(const GenerateContext& generateContex
+                                            const scene_rdl2::rdl2::Vec3fVector& positions,
+                                            const scene_rdl2::rdl2::Vec4fVector& orientations,
+                                            const scene_rdl2::rdl2::Vec3fVector& scales,
+-                                           const scene_rdl2::rdl2::Mat4dVector& xforms)
++                                           const scene_rdl2::rdl2::Mat4dVector& xforms,
++                                           const scene_rdl2::rdl2::Mat4dVector& xformsClose)
+     {
+         const scene_rdl2::rdl2::Geometry* rdlGeometry = generateContext.getRdlGeometry();
+ 
+@@ -157,6 +158,12 @@ InstanceProceduralLeaf::instanceWithXforms(const GenerateContext& generateContex
+             xformsCount = xforms.size();
+         }
+ 
++        // Modo paired affine instance motion; endpoints use SceneVariables motion_steps.
++        if (!xformsClose.empty() && (instanceMethod != InstanceMethod::XFORMS || xformsClose.size() != xforms.size())) {
++            rdlGeometry->error("xform_list_close requires xform-list method and matching sample counts");
++            return;
++        }
++        const bool applyAffineMotion = generateContext.isMotionBlurOn() && !xformsClose.empty();
+         // motion blur
+         bool applyVelocity;
+         bool hasValidVelocity = velocities.size() == xformsCount;
+@@ -349,7 +356,10 @@ InstanceProceduralLeaf::instanceWithXforms(const GenerateContext& generateContex
+                                            positions[i]);
+                     }
+                 } else if (instanceMethod == InstanceMethod::XFORMS) {
+-                    if (applyVelocity) {
++                    if (applyAffineMotion) {
++                        xform.push_back(scene_rdl2::math::xform<scene_rdl2::math::Xform3f>(xforms[i]));
++                        xform.push_back(scene_rdl2::math::xform<scene_rdl2::math::Xform3f>(xformsClose[i]));
++                    } else if (applyVelocity) {
+                         const auto& mat4 = xforms[i];
+ 
+                         scene_rdl2::math::Xform3f xf0 = scene_rdl2::math::xform<scene_rdl2::math::Xform3f>(mat4);
+diff --git a/lib/rendering/geom/InstanceProceduralLeaf.h b/lib/rendering/geom/InstanceProceduralLeaf.h
+index 672cc4b..d1a6f49 100644
+--- a/lib/rendering/geom/InstanceProceduralLeaf.h
++++ b/lib/rendering/geom/InstanceProceduralLeaf.h
+@@ -72,7 +72,8 @@ protected:
+                             const scene_rdl2::rdl2::Vec3fVector& positions,
+                             const scene_rdl2::rdl2::Vec4fVector& orientations,
+                             const scene_rdl2::rdl2::Vec3fVector& scales,
+-                            const scene_rdl2::rdl2::Mat4dVector& xforms);
++                            const scene_rdl2::rdl2::Mat4dVector& xforms,
++                            const scene_rdl2::rdl2::Mat4dVector& xformsClose = {});
+ 
+ };
+ 

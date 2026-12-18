@@ -1,0 +1,65 @@
+diff --git a/lib/rendering/pbr/CMakeLists.txt b/lib/rendering/pbr/CMakeLists.txt
+index b43d693..8266d94 100644
+--- a/lib/rendering/pbr/CMakeLists.txt
++++ b/lib/rendering/pbr/CMakeLists.txt
+@@ -186,7 +186,7 @@ function(symbolsFromBinFilename binFile resultStart resultEnd)
+         string(CONCAT start "_binary_" ${base} )
+         string(CONCAT end "_binary_" ${base} "_len")
+     else()
+-        string(REGEX REPLACE "[\/\.\-]" "_" base ${binFile})
++        string(REGEX REPLACE "[^a-zA-Z0-9_]" "_" base "${binFile}")
+         string(CONCAT start "_binary_" ${base} "_start")
+         string(CONCAT end "_binary_" ${base} "_end")
+     endif()
+@@ -228,10 +228,9 @@ if(${MOONRAY_SAMPLING} MATCHES "^PMJ02$")
+     add_custom_command(
+         OUTPUT ${bin_pmj02_best_candidate}
+         DEPENDS ${chunks}
+-        COMMAND ${CMAKE_COMMAND}
+-            -DINPUT_FILES="${chunks}"
+-            -DOUTPUT_FILE="${temp_pmj02_best_candidate}"
+-            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/ConcatenateBinaryFiles.cmake
++        COMMAND "${PYTHON_EXECUTABLE}"
++            "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ConcatenateBinaryFiles.py"
++            "${temp_pmj02_best_candidate}" ${chunks}
+         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${temp_pmj02_best_candidate} ${bin_pmj02_best_candidate}
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+         COMMENT "Concatenating PMJ02 sampling binary chunks"
+@@ -269,6 +268,10 @@ endif()
+ include(${PROJECT_NAME}SamplingDefinitions)
+ writeSamplingDefinitionsHeader("${headerDefs}") # passing a list requires quotes
+ 
++set(sampling_object_format elf64-x86-64)
++if(WIN32)
++    set(sampling_object_format pe-x86-64)
++endif()
+ # translate ".bin" source files to ".o" files
+ foreach(binFile ${binFiles})
+     get_filename_component(baseName ${binFile} NAME_WLE)
+@@ -286,7 +289,7 @@ foreach(binFile ${binFiles})
+             OUTPUT  ${objFile}
+             DEPENDS ${binFile}
+             COMMAND objcopy --input-target=binary --binary-architecture=i386
+-                            --output-target=elf64-x86-64
++                            --output-target=${sampling_object_format}
+                             "${binFile}"
+                             "${objFile}"
+             VERBATIM)
+diff --git a/lib/rendering/pbr/cmake/ConcatenateBinaryFiles.py b/lib/rendering/pbr/cmake/ConcatenateBinaryFiles.py
+new file mode 100644
+index 0000000..1733012
+--- /dev/null
++++ b/lib/rendering/pbr/cmake/ConcatenateBinaryFiles.py
+@@ -0,0 +1,12 @@
++# Copyright 2026 MoonRayForModo contributors
++# SPDX-License-Identifier: Apache-2.0
++"""Stream binary chunks, including files whose paths contain spaces."""
++import shutil
++import sys
++from pathlib import Path
++
++output = Path(sys.argv[1])
++with output.open('wb') as destination:
++    for name in sys.argv[2:]:
++        with Path(name).open('rb') as source:
++            shutil.copyfileobj(source, destination, 1024 * 1024)

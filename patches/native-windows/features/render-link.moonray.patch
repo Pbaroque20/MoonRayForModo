@@ -1,0 +1,63 @@
+diff --git a/lib/rendering/pbr/CMakeLists.txt b/lib/rendering/pbr/CMakeLists.txt
+index 29105b6..b43d693 100644
+--- a/lib/rendering/pbr/CMakeLists.txt
++++ b/lib/rendering/pbr/CMakeLists.txt
+@@ -9,11 +9,16 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
+ set(stlVersion 6)
+ 
+ set(component rendering_pbr)
++set(pbr_library_type SHARED)
++if(MOONRAY_WINDOWS_DESKTOP)
++    set(component rendering_pbr_objects)
++    set(pbr_library_type OBJECT)
++endif()
+ 
+ set(installIncludeDir ${PACKAGE_NAME}/rendering/pbr)
+ set(exportGroup ${PROJECT_NAME}Targets)
+ 
+-add_library(${component} SHARED "")
++add_library(${component} ${pbr_library_type} "")
+ add_library(${PROJECT_NAME}::${component} ALIAS ${component})
+ 
+ # ----------------------------------------
+@@ -505,3 +510,17 @@ install(TARGETS ${component}
+ #     NAMESPACE ${PROJECT_NAME}::
+ #     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}-${PROJECT_VERSION}
+ # )
++
++if(MOONRAY_WINDOWS_DESKTOP)
++    target_link_libraries(${component} PRIVATE rendering_rt_objects)
++else()
++    target_link_libraries(${component} PUBLIC ${PROJECT_NAME}::rendering_rt)
++endif()
++
++if(MOONRAY_WINDOWS_DESKTOP)
++    set_property(TARGET ${component} PROPERTY DESKTOP_SAMPLING_OBJECTS "${samplerObjs}")
++    add_library(rendering_pbr INTERFACE)
++    add_library(${PROJECT_NAME}::rendering_pbr ALIAS rendering_pbr)
++    target_link_libraries(rendering_pbr INTERFACE rendering_rndr)
++    install(TARGETS rendering_pbr EXPORT ${exportGroup})
++endif()
+diff --git a/lib/rendering/rndr/CMakeLists.txt b/lib/rendering/rndr/CMakeLists.txt
+index 6d51007..b19dd62 100644
+--- a/lib/rendering/rndr/CMakeLists.txt
++++ b/lib/rendering/rndr/CMakeLists.txt
+@@ -171,3 +171,18 @@ install(TARGETS ${component}
+ #     NAMESPACE ${PROJECT_NAME}::
+ #     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}-${PROJECT_VERSION}
+ # )
++
++if(MOONRAY_WINDOWS_DESKTOP)
++    target_link_libraries(rendering_rndr PUBLIC rendering_pbr_objects rendering_rt_objects)
++    foreach(part 00 01 02 03 04 05)
++        target_sources(rendering_rndr PRIVATE $<TARGET_OBJECTS:rendering_pbr_ispc_${part}>)
++    endforeach()
++    get_target_property(sampling rendering_pbr_objects DESKTOP_SAMPLING_OBJECTS)
++    get_target_property(pbr_binary rendering_pbr_objects BINARY_DIR)
++    foreach(object IN LISTS sampling)
++        set_source_files_properties("${pbr_binary}/${object}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
++        target_sources(rendering_rndr PRIVATE "${pbr_binary}/${object}")
++    endforeach()
++else()
++    target_link_libraries(rendering_rndr PUBLIC ${PROJECT_NAME}::rendering_pbr ${PROJECT_NAME}::rendering_rt)
++endif()

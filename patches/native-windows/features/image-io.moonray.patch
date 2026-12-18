@@ -1,0 +1,169 @@
+diff --git a/lib/common/mcrt_util/ProcessStats.cc b/lib/common/mcrt_util/ProcessStats.cc
+index 19c9f52..ae40db6 100644
+--- a/lib/common/mcrt_util/ProcessStats.cc
++++ b/lib/common/mcrt_util/ProcessStats.cc
+@@ -22,7 +22,9 @@ namespace util {
+ int64
+ ProcessUtilization::getUserSeconds(const ProcessUtilization &start) const
+ {
+-#ifdef __APPLE__
++#if defined(_WIN32)
++    return (this->userTime - start.userTime) / 10000000; // FILETIME 100-ns ticks
++#elif defined(__APPLE__)
+     return (this->userTime - start.userTime) / 1E9; // Nano to Sec
+ #else
+     return (this->userTime - start.userTime) / sysconf(_SC_CLK_TCK);
+@@ -32,7 +34,9 @@ ProcessUtilization::getUserSeconds(const ProcessUtilization &start) const
+ int64
+ ProcessUtilization::getSystemSeconds(const ProcessUtilization &start) const
+ {
+-#ifdef __APPLE__
++#if defined(_WIN32)
++    return (this->systemTime - start.systemTime) / 10000000;
++#elif defined(__APPLE__)
+     return (this->systemTime - start.systemTime) / 1E9; // Nano to Sec
+ #else
+     return (this->systemTime - start.systemTime) / sysconf(_SC_CLK_TCK);
+@@ -57,7 +61,11 @@ ProcessStats::getBytesRead() const
+     std::string inStr;
+     int64  bytesRead = 0;
+ 
+-#ifdef __APPLE__
++#if defined(_WIN32)
++    IO_COUNTERS counters{};
++    if (GetProcessIoCounters(GetCurrentProcess(), &counters))
++        bytesRead = static_cast<int64>(counters.ReadTransferCount);
++#elif defined(__APPLE__)
+ 
+     // TODO: figure a way to gets the process bytes read
+ 
+@@ -85,7 +93,11 @@ ProcessStats::getProcessMemory() const
+ {
+     int64 currentMemoryUsage = 0;
+ 
+-#ifdef __APPLE__
++#if defined(_WIN32)
++    PROCESS_MEMORY_COUNTERS counters{};
++    if (GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters)))
++        currentMemoryUsage = static_cast<int64>(counters.WorkingSetSize);
++#elif defined(__APPLE__)
+ 
+     pid_t pid;
+     struct proc_taskinfo info;
+@@ -136,7 +148,13 @@ ProcessStats::getProcessUtilization() const
+     ProcessUtilization result{};
+     std::string inStr;
+ 
+-#ifdef __APPLE__
++#if defined(_WIN32)
++    FILETIME created{}, exited{}, kernel{}, user{};
++    if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
++        result.userTime = static_cast<int64>((static_cast<uint64_t>(user.dwHighDateTime) << 32) | user.dwLowDateTime);
++        result.systemTime = static_cast<int64>((static_cast<uint64_t>(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime);
++    }
++#elif defined(__APPLE__)
+ 
+     pid_t pid;
+     struct proc_taskinfo info;
+diff --git a/lib/rendering/rndr/Error.cc b/lib/rendering/rndr/Error.cc
+index ad064bd..a214dc3 100644
+--- a/lib/rendering/rndr/Error.cc
++++ b/lib/rendering/rndr/Error.cc
+@@ -22,7 +22,9 @@ const std::string
+ getErrorDescription()
+ {
+     std::array<char, 1024> errbuf;
+-#if __APPLE__ || (_POSIX_C_SOURCE >= 200112L || _XOPEN_SOURCE >= 600) && ! _GNU_SOURCE
++#if defined(_WIN32)
++    return strerror_s(errbuf.data(), errbuf.size(), errno) == 0 ? std::string(errbuf.data()) : "Unknown error";
++#elif __APPLE__ || (_POSIX_C_SOURCE >= 200112L || _XOPEN_SOURCE >= 600) && ! _GNU_SOURCE
+     std::string e("Unknown error");
+     if (strerror_r(errno, errbuf.data(), errbuf.size()) >= 0) {
+         e = errbuf.data();
+diff --git a/lib/rendering/rndr/ImageWriteCache.cc b/lib/rendering/rndr/ImageWriteCache.cc
+index 6421c66..c077aae 100644
+--- a/lib/rendering/rndr/ImageWriteCache.cc
++++ b/lib/rendering/rndr/ImageWriteCache.cc
+@@ -18,7 +18,11 @@
+ #include <errno.h>              // errno
+ #include <fcntl.h>              // open
+ #include <string.h>             // strerror
+-#ifndef __APPLE__
++#if defined(_WIN32)
++#include <windows.h>
++#include <io.h>
++#include <filesystem>
++#elif !defined(__APPLE__)
+ #include <malloc.h>             // malloc_trim
+ #include <sys/sendfile.h>       // sendfile
+ #else
+@@ -457,6 +461,10 @@ ImageWriteCacheTmpFileItem::openTmpFileAndUnlink()
+ {
+     if (mTmpFilename.empty()) return false;
+ 
++#ifdef _WIN32
++    mTmpFileFd = _wopen(std::filesystem::u8path(mTmpFilename).c_str(),
++                       _O_RDONLY | _O_BINARY | _O_TEMPORARY);
++#else
+     mTmpFileFd = open(mTmpFilename.c_str(), O_RDONLY, 0);
+ #endif
+     if (mTmpFileFd == -1) {
+@@ -502,14 +510,41 @@ ImageWriteCacheTmpFileItem::copyFile(const std::string &dstName, std::string &er
+ 
+     std::string copyDestName = genCopyDestName(dstName);
+ 
+-    int dstFd = open(copyDestName.c_str(), O_WRONLY | O_CREAT, 0666);
++#ifdef _WIN32
++    int dstFd = _wopen(std::filesystem::u8path(copyDestName).c_str(),
++                      _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
++#else
++    int dstFd = open(copyDestName.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
++#endif
+     if (dstFd < 0) {
+         errMsg = scene_rdl2::util::buildString("Could not create copy destination file '",
+                                    copyDestName.c_str(), "' ", strerror(errno));
+         return false;
+     }
+ 
+-#ifdef __APPLE__
++#ifdef _WIN32
++    HANDLE source = reinterpret_cast<HANDLE>(_get_osfhandle(mTmpFileFd));
++    HANDLE destination = reinterpret_cast<HANDLE>(_get_osfhandle(dstFd));
++    LARGE_INTEGER length{};
++    bool copied = GetFileSizeEx(source, &length) != FALSE;
++    std::vector<char> buffer(1024 * 1024);
++    for (uint64_t offset = 0; copied && offset < static_cast<uint64_t>(length.QuadPart);) {
++        OVERLAPPED position{};
++        position.Offset = static_cast<DWORD>(offset);
++        position.OffsetHigh = static_cast<DWORD>(offset >> 32);
++        DWORD count = static_cast<DWORD>(std::min<uint64_t>(buffer.size(), length.QuadPart - offset));
++        DWORD readBytes = 0, writtenBytes = 0;
++        copied = ReadFile(source, buffer.data(), count, &readBytes, &position) && readBytes == count;
++        if (copied) copied = WriteFile(destination, buffer.data(), count, &writtenBytes, nullptr) && writtenBytes == count;
++        offset += count;
++    }
++    if (!copied) {
++        const DWORD error = GetLastError();
++        close(dstFd);
++        errMsg = "Windows checkpoint copy failed: " + copyDestName + " (error " + std::to_string(error) + ")";
++        return false;
++    }
++#elif defined(__APPLE__)
+     int result = fcopyfile(mTmpFileFd, dstFd, NULL,
+                            COPYFILE_ACL|COPYFILE_STAT|COPYFILE_XATTR|COPYFILE_DATA);
+     if (result == -1) {
+@@ -569,7 +604,13 @@ ImageWriteCacheTmpFileItem::renameFile(const std::string &dstName, std::string &
+     MNRY_ASSERT(!dstName.empty() && errMsg.empty());
+ 
+     std::string srcName = genCopyDestName(dstName);
+-    if (rename(srcName.c_str(), dstName.c_str()) == -1) {
++#ifdef _WIN32
++    const bool renameFailed = !MoveFileExW(std::filesystem::u8path(srcName).c_str(),
++        std::filesystem::u8path(dstName).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
++#else
++    const bool renameFailed = rename(srcName.c_str(), dstName.c_str()) == -1;
++#endif
++    if (renameFailed) {
+         errMsg = scene_rdl2::util::buildString("Failed to rename from '", srcName.c_str(), "' to '",
+                                    dstName.c_str(), "' ", strerror(errno));
+         return false;

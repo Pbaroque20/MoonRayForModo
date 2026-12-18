@@ -206,13 +206,16 @@ class TurnAxis(unittest.TestCase):
 
 class FeaturePatches(unittest.TestCase):
     """MoonRay's source changes for rotation blur are patch files of their own, not edits made by a script (the user,
-    2026-12-18: "they should be patches"), each named in features/series.json with its repository and switch."""
+    2026-12-18: "they should be patches"), each named in features/series.json with its repository and switch, after
+    the patches split from the older port scripts."""
     def test_each_is_a_patch_in_the_series(self):
         import json
         features = ROOT / 'patches/native-windows/features'
         series = json.loads((features / 'series.json').read_text(encoding='utf-8'))['patches']
-        self.assertEqual([entry['patch'] for entry in series], ['rotation-axis.patch', 'rotation-keys.patch'])
-        for entry in series:
+        own = [entry for entry in series if not entry.get('split')]
+        self.assertEqual([entry['patch'] for entry in own], ['rotation-axis.patch', 'rotation-keys.patch'])
+        self.assertEqual(series[-2:], own)
+        for entry in own:
             text = (features / entry['patch']).read_text(encoding='utf-8')
             self.assertTrue(text.startswith('diff --git a/lib/rendering/'), entry['patch'])
             self.assertIn(entry['switch'], text)

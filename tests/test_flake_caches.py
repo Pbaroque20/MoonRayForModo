@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import native_patches
+
 ROOT = Path(__file__).resolve().parents[1]
 KIT = ROOT / 'kit/MoonRayForModo'
 sys.path.insert(0, str(KIT / 'python'))
@@ -104,12 +106,12 @@ class FlakeCachesPort(unittest.TestCase):
         self.assertEqual(default_on.READS['moonray/lib/rendering/shading/bsdf/ModoFlakeCaches.h'], 1)
 
     def test_the_tree_and_the_patch_have_it(self):
-        # Where the upstream tree is checked out, it is as the port leaves it; the shipped patch carries it.
+        # Where the upstream tree is checked out, it is as the port leaves it; the shipped patches carry it.
         source = port.SHADING / 'ispc/bsdf/BsdfStochasticFlakes.ispc'
         if source.exists():
             text = source.read_bytes().decode('utf-8')
             self.assertEqual(self.patched(text), text)
-        patch = (ROOT / 'patches/native-windows/moonray.patch').read_text(encoding='utf-8')
+        patch = native_patches.text('moonray')
         self.assertIn('+CPP_modoFlakeCaches(int64_t bytes)', patch)
         self.assertIn('b/lib/rendering/shading/bsdf/ModoFlakeCaches.h', patch)
         self.assertIn('StochasticFlakesBsdfLobe_sampleOnStack', patch)

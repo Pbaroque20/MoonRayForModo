@@ -107,10 +107,15 @@ rendering statistics remain enabled.
 ## Source preservation and distribution
 
 `patches/native-windows/sources.json` records source URLs, pinned commits and
-patch checksums. `installed-packages.txt` records dependency versions.
-`tools/export_native_patches.py` exports the current changes and verifies them
-against the source checkouts. Apply each repository patch to its pinned clean
-revision. Do not also apply `configurable-x86-isa.patch`, which overlaps them.
+base patch checksums. `installed-packages.txt` records dependency versions.
+Each repository's base patch holds the Windows build. Every change of the
+plugin's own, the MoonRay Source Overrides and the rest, is a patch of its own
+in `features/`, applied after the bases in `features/series.json`'s order.
+`tools/apply_feature_patches.py` applies them to the pinned clean revisions, or
+those a checkout lacks. `tools/export_native_patches.py` records the commits and
+checks that the source checkouts are exactly their patches; a new change goes
+into a feature patch. Do not also apply `configurable-x86-isa.patch`, which
+overlaps them.
 
 The local package cache retains dependency downloads. Rolling package repositories
 may not supply identical versions later. A fresh-machine bootstrap and

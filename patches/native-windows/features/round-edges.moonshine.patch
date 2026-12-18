@@ -1,0 +1,19 @@
+diff --git a/lib/material/dwabase/ispc/DwaBase.ispc b/lib/material/dwabase/ispc/DwaBase.ispc
+index db21402..73a79be 100644
+--- a/lib/material/dwabase/ispc/DwaBase.ispc
++++ b/lib/material/dwabase/ispc/DwaBase.ispc
+@@ -74,6 +74,14 @@ resolveNormalParams(const uniform DwaBase * uniform dwaBase,
+         params->mNormal = state.mN;
+         params->mDiffuseNormal = state.mN;
+     }
++
++    // Modo: a rounded edge rounded in its highlights only (tools/port_round_edges.py, the intersection's
++    // mModoRoundDelta): the diffuse lit by the face's own normal, the reflections (mNormal) by the turned one.
++    const varying Vec3f modoRoundDelta = state.mModoRoundDelta;
++    if (dot(modoRoundDelta, modoRoundDelta) > 0.0f) {
++        const varying Vec3f face = params->mDiffuseNormal - modoRoundDelta;
++        if (dot(face, face) > 0.0f) params->mDiffuseNormal = normalize(face);
++    }
+ }
+ 
+ extern void

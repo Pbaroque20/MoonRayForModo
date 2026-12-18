@@ -1,0 +1,87 @@
+diff --git a/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.cc b/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.cc
+index dc5697b..daa7f9e 100644
+--- a/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.cc
++++ b/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.cc
+@@ -9,6 +9,7 @@
+ #include <moonray/rendering/shading/State.h>
+ #include <moonray/rendering/pbr/core/Util.h>
+ #include <moonray/rendering/pbr/lightfilter/CookieLightFilter_v2_ispc_stubs.h>
++#include <moonray/rendering/pbr/lightfilter/ModoCookieUnblurred.h>
+ 
+ namespace moonray {
+ namespace pbr{
+@@ -440,8 +441,10 @@ CookieLightFilter_v2::eval(const EvalData& data) const
+     // Box filter, kept here for debugging.
+     // Vec2f offset((r.x - 0.5f) * filterRadius, (r.y - 0.5f) * filterRadius;
+ 
+-    Vec2f offset;
++    Vec2f offset(0.0f, 0.0f);
+ 
++    // Modo: no blur, no offset; the random pair is not drawn then (tools/port_cookie_unblurred.py).
++    if (!(modoCookieUnblurred() && filterRadius == 0.f))
+     switch (mBlurType) {
+     case GAUSSIAN:
+         // Quadratic bspline "gaussian" filter, which is the same filter the regular camera uses.
+@@ -494,3 +497,9 @@ CookieLightFilter_v2::eval(const EvalData& data) const
+ } //namespace pbr
+ } //namespace moonray
+ 
++// Modo: the cookie filter's no-blur switch for its ISPC copy (tools/port_cookie_unblurred.py).
++extern "C" int
++CPP_modoCookieUnblurred()
++{
++    return moonray::pbr::modoCookieUnblurred() ? 1 : 0;
++}
+diff --git a/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.ispc b/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.ispc
+index 91aa967..3263b4c 100644
+--- a/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.ispc
++++ b/lib/rendering/pbr/lightfilter/CookieLightFilter_v2.ispc
+@@ -10,6 +10,10 @@
+ 
+ ISPC_UTIL_EXPORT_UNIFORM_STRUCT_TO_HEADER(CookieLightFilter_v2);
+ 
++// Modo: no blur, no offset (tools/port_cookie_unblurred.py).
++extern "C" uniform int
++CPP_modoCookieUnblurred();
++
+ export uniform uint32_t
+ CookieLightFilter_v2_hudValidation(uniform bool verbose)
+ {
+@@ -112,8 +116,10 @@ CookieLightFilter_v2_eval(const uniform LightFilter * uniform lif,
+     // Box filter, kept here for debugging.
+     // Vec2f offset = {(r.x - 0.5f) * filterRadius, (r.y - 0.5f) * filterRadius};
+ 
+-    Vec2f offset;
++    Vec2f offset = {0.0f, 0.0f};
+ 
++    // Modo: no blur, no offset; the random pair is not drawn then (tools/port_cookie_unblurred.py).
++    if (!(CPP_modoCookieUnblurred() != 0 && filterRadius == 0.f))
+     switch (lf->mBlurType) {
+     case GAUSSIAN:
+         // Quadratic bspline "gaussian" filter, which is the same filter the regular camera uses.
+diff --git a/lib/rendering/pbr/lightfilter/ModoCookieUnblurred.h b/lib/rendering/pbr/lightfilter/ModoCookieUnblurred.h
+new file mode 100644
+index 0000000..b3508e5
+--- /dev/null
++++ b/lib/rendering/pbr/lightfilter/ModoCookieUnblurred.h
+@@ -0,0 +1,20 @@
++// Modo: a cookie filter with no blur takes no blur offset (tools/port_cookie_unblurred.py).
++#pragma once
++
++#include <cstdlib>
++
++namespace moonray {
++namespace pbr {
++
++/// True unless MoonRay was started with MOONRAY_MODO_COOKIE_UNBLURRED=0. Read once.
++inline bool modoCookieUnblurred()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_COOKIE_UNBLURRED");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++} // namespace pbr
++} // namespace moonray

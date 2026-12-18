@@ -1,0 +1,539 @@
+diff --git a/lib/rendering/geom/prim/ModoHardEdges.h b/lib/rendering/geom/prim/ModoHardEdges.h
+index 06be583..691cd56 100644
+--- a/lib/rendering/geom/prim/ModoHardEdges.h
++++ b/lib/rendering/geom/prim/ModoHardEdges.h
+@@ -16,6 +16,13 @@
+ #pragma once
+ 
+ #include <scene_rdl2/common/math/Vec2.h>
++#include <scene_rdl2/common/math/Vec3.h>
++
++#include <cstddef>
++#include <cstdint>
++#include <cstdlib>
++#include <vector>
++
+ namespace modo_hard_edges {
+ 
+ using V3 = scene_rdl2::math::Vec3f;
+diff --git a/lib/rendering/pbr/camera/TiltShiftCamera.h b/lib/rendering/pbr/camera/TiltShiftCamera.h
+index c3bdbaf..7f7b088 100644
+--- a/lib/rendering/pbr/camera/TiltShiftCamera.h
++++ b/lib/rendering/pbr/camera/TiltShiftCamera.h
+@@ -1,3 +1,59 @@
++// Copyright 2023-2024 DreamWorks Animation LLC
++// SPDX-License-Identifier: Apache-2.0
++
++#pragma once
++
++#include "ProjectiveCamera.h"
++
++#include <scene_rdl2/common/math/Mat4.h>
++#include <scene_rdl2/common/math/Vec3.h>
++#include <scene_rdl2/scene/rdl2/AttributeKey.h>
++
++namespace scene_rdl2 {
++namespace rdl2 {
++class ProjectiveCamera;
++class SceneClass;
++}
++}
++namespace moonray {
++namespace pbr {
++
++///
++/// @class TiltShiftCamera Camera.h <pbr/Camera.h>
++/// @brief Gets camera properties from an scene_rdl2::rdl2::Camera, and informs other libs
++/// about them as needed.
++///
++class TiltShiftCamera : public ProjectiveCamera
++{
++public:
++    /// Constructor
++    explicit TiltShiftCamera(const scene_rdl2::rdl2::Camera* rdlCamera);
++
++
++private:
++    void initAttributeKeys(const scene_rdl2::rdl2::SceneClass& sceneClass);
++
++    bool hasFrustumImpl() const override { return true; }
++    void computeFrustumImpl(mcrt_common::Frustum *frust, float t,
++                            bool useRenderRegion) const override;
++    void updateImpl(const scene_rdl2::math::Mat4d &world2render) override;
++    StereoView getStereoViewImpl() const override;
++
++    void createDOFRay(mcrt_common::RayDifferential* dstRay,
++                      const scene_rdl2::math::Vec3f& Pr,
++                      float lensX,
++                      float lensY,
++                      float time) const override;
++
++    void createSimpleRay(mcrt_common::RayDifferential* dstRay,
++                         const scene_rdl2::math::Vec3f& Pr,
++                         float time) const override;
++
++    scene_rdl2::math::Mat4f computeC2S(float t) const override;
++    scene_rdl2::math::Mat4f computeRegionC2S(float t) const;
++    float getFocalDistance() const override;
++
++    // Camera focal point in camera space (non-zero for stereo views L/R)
+     scene_rdl2::math::Vec3f mFocalPoint;
+     // Modo: the normal of the tilted lens's plane of focus, in camera space; (0, 0, 1) untilted.
+     scene_rdl2::math::Vec3f mFocusNormal = scene_rdl2::math::Vec3f(0.0f, 0.0f, 1.0f);
+diff --git a/lib/rendering/pbr/core/VolumePhase.h b/lib/rendering/pbr/core/VolumePhase.h
+index 1c73433..846bcf2 100644
+--- a/lib/rendering/pbr/core/VolumePhase.h
++++ b/lib/rendering/pbr/core/VolumePhase.h
+@@ -9,6 +9,10 @@
+ #include <scene_rdl2/common/math/Math.h>
+ #include <scene_rdl2/common/math/ReferenceFrame.h>
+ #include <scene_rdl2/common/math/Vec3.h>
++#include <scene_rdl2/common/math/Color.h>
++
++// Modo: rainbows in rain (tools/port_rainbow.py, MOONRAY_MODO_RAINBOW).
++#include "modo_rainbow.h"
+ 
+ #pragma once
+ 
+@@ -21,9 +25,38 @@ namespace pbr {
+ class VolumePhase
+ {
+ public:
+-    explicit VolumePhase(float g): mG(g) {}
++    // Modo: with a rain's table (rainbow/rainbow_phase.h) and its share of the scattering, the phase is the lobe
++    // mixed with the table by that share, per colour channel (tools/port_rainbow.py).
++    explicit VolumePhase(float g, const ::rainbow::View* rainbow = nullptr, float rainbowShare = 0.0f):
++        mG(g),
++        mRainbow(rainbow && rainbowShare > 0.0f ? rainbow : nullptr),
++        mShare(mRainbow ? scene_rdl2::math::min(1.0f, rainbowShare) : 0.0f) {}
++
++    // The phase per colour channel.
++    scene_rdl2::math::Color eval(const scene_rdl2::math::Vec3f& wo, const scene_rdl2::math::Vec3f& wi) const {
++        const float lobe = evalLobe(wo, wi);
++        if (!mRainbow) {
++            return scene_rdl2::math::Color(lobe);
++        }
++        float rgb[3];
++        const float travel[3] = {-wi.x, -wi.y, -wi.z}, leave[3] = {wo.x, wo.y, wo.z};
++        mRainbow->evalDirections(travel, leave, rgb);
++        const float rest = (1.0f - mShare) * lobe;
++        return scene_rdl2::math::Color(rest + mShare * rgb[0], rest + mShare * rgb[1], rest + mShare * rgb[2]);
++    }
++
++    // A sampled direction's weight, eval / pdf: 1 where the lobe alone was sampled (MoonRay's phase is sampled
++    // perfectly), the table's colour over the mixture's density where there is rain.
++    scene_rdl2::math::Color weight(const scene_rdl2::math::Vec3f& wo, const scene_rdl2::math::Vec3f& wi) const {
++        if (!mRainbow) {
++            return scene_rdl2::math::Color(1.0f);
++        }
++        const float p = pdf(wo, wi);
++        return p > 0.0f && scene_rdl2::math::isfinite(p) ? eval(wo, wi) / p : scene_rdl2::math::Color(0.0f);
++    }
+ 
+-    float eval(const scene_rdl2::math::Vec3f& wo, const scene_rdl2::math::Vec3f& wi) const {
++private:
++    float evalLobe(const scene_rdl2::math::Vec3f& wo, const scene_rdl2::math::Vec3f& wi) const {
+         if (scene_rdl2::math::abs(mG) <= 1e-3f) {
+             return scene_rdl2::math::sOneOverFourPi;
+         } else {
+@@ -36,6 +69,16 @@ public:
+ 
+ public:
+     scene_rdl2::math::Vec3f sample(const scene_rdl2::math::Vec3f& wo, float u1, float u2) const {
++        if (mRainbow) {
++            // The table by the rain's share, around the direction the light travels (-wo); else the lobe.
++            if (u1 < mShare) {
++                const float d[3] = {-wo.x, -wo.y, -wo.z};
++                float out[3];
++                mRainbow->sample(d, scene_rdl2::math::min(u1 / mShare, 0.99999994f), u2, out);
++                return scene_rdl2::math::Vec3f(out[0], out[1], out[2]);
++            }
++            u1 = scene_rdl2::math::min((u1 - mShare) / (1.0f - mShare), 0.99999994f);
++        }
+         if (scene_rdl2::math::abs(mG) <= 1e-3f) {
+             // isotropic case
+             return shading::sampleSphereUniform(u1, u2);
+@@ -57,11 +100,17 @@ public:
+     }
+ 
+     float pdf(const scene_rdl2::math::Vec3f& wo, const scene_rdl2::math::Vec3f& wi) const {
+-        return eval(wo, wi);
++        const float lobe = evalLobe(wo, wi);
++        if (!mRainbow) {
++            return lobe;
++        }
++        return (1.0f - mShare) * lobe + mShare * mRainbow->pdf(-scene_rdl2::math::dot(wo, wi));
+     }
+ 
+ private:
+     float mG;
++    const ::rainbow::View* mRainbow;
++    float mShare;
+ };
+ 
+ } // namespace pbr
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorVolume.cc b/lib/rendering/pbr/integrator/PathIntegratorVolume.cc
+index 3a1a440..908d093 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorVolume.cc
++++ b/lib/rendering/pbr/integrator/PathIntegratorVolume.cc
+@@ -164,7 +164,7 @@ PathIntegrator::estimateInScatteringSourceTermDirect(pbr::TLState *pbrTls, const
+                 scene_rdl2::math::Color trToLight =
+                     transmittance(pbrTls, trRay,
+                                   sp.mPixel, sp.mSubpixelIndex, sequenceID, light, scaleFactor, true);
+-                float ph = phaseFunction.eval(-ray.dir, lWi);
++                const scene_rdl2::math::Color ph = phaseFunction.eval(-ray.dir, lWi);
+                 Ls += (1.0f - presence) * trToLight * ph * Li /
+                     pdfLight;
+             }
+@@ -226,7 +226,7 @@ PathIntegrator::equiAngularVolumeScattering(pbr::TLState *pbrTls,
+         }
+     }
+     scene_rdl2::math::Color Ls = estimateInScatteringSourceTermDirect(pbrTls, ray, scatterPoint,
+-        light, vp.mAssignmentId, VolumePhase(vp.mG), ul, ulFilter, sp, pv, sequenceID);
++        light, vp.mAssignmentId, VolumePhase(vp.mG, vp.mModoRainbow, vp.mModoRainbowShare), ul, ulFilter, sp, pv, sequenceID);
+     return misWeight * vp.mSigmaS * trScatter * Ls / pdfTe;
+ }
+ 
+@@ -281,7 +281,7 @@ PathIntegrator::distanceVolumeScatteringDirect(pbr::TLState *pbrTls,
+         }
+     }
+     scene_rdl2::math::Color Ls = estimateInScatteringSourceTermDirect(pbrTls, ray, scatterPoint,
+-        light, vp.mAssignmentId, VolumePhase(vp.mG), ul, ulFilter, sp, pv, sequenceID);
++        light, vp.mAssignmentId, VolumePhase(vp.mG, vp.mModoRainbow, vp.mModoRainbowShare), ul, ulFilter, sp, pv, sequenceID);
+ 
+     // For deep volume support, we need to extract the t distance, radiance,
+     //  and transmittance.
+@@ -493,7 +493,7 @@ PathIntegrator::integrateVolumeScatteringIndirect(pbr::TLState *pbrTls, const mc
+     
+         scene_rdl2::math::Color trToScatterPoint = vp.mTransmittance * vp.mTransmittanceH
+                                                                      * exp((vp.mSigmaT + vp.mSigmaTh) * (t0 - td));
+-        float ph = VolumePhase(vp.mG).eval(-ray.dir, scatterDir);
++        const scene_rdl2::math::Color ph = VolumePhase(vp.mG, vp.mModoRainbow, vp.mModoRainbowShare).eval(-ray.dir, scatterDir);
+         const float pdfDir = scene_rdl2::math::sOneOverFourPi;
+         scene_rdl2::math::Color multiplier = (ph / (mVolumeIndirectSamples * pdfDir * pdfTd))
+                                                     * vp.mSigmaS * trToScatterPoint;
+@@ -657,7 +657,8 @@ evalVolumeShaders(pbr::TLState *pbrTls, int volumeRegionsCount, int* volumeIds,
+         float t, float time, bool enableCutouts,
+         scene_rdl2::math::Color* sigmaT, scene_rdl2::math::Color* sigmaS, scene_rdl2::math::Color* sigmaTh,
+         scene_rdl2::math::Color* sigmaSh, float* surfaceOpacityThreshold, float* g,
+-        scene_rdl2::math::Color* emission, int* volumeIdSampled, float rayVolumeDepth)
++        scene_rdl2::math::Color* emission, int* volumeIdSampled, float rayVolumeDepth,
++        const ::rainbow::View** modoRainbow = nullptr, float* modoRainbowShare = nullptr)
+ {
+     MNRY_ASSERT(volumeRegionsCount > 0);
+     const bool highQuality = true;
+@@ -700,11 +701,48 @@ evalVolumeShaders(pbr::TLState *pbrTls, int volumeRegionsCount, int* volumeIds,
+ 
+     float maxSigmaTLum = scene_rdl2::math::neg_inf;
+ 
++    // Modo: rainbows in rain (tools/port_rainbow.py). The rain volumes' tables (RainVolume, modo_rainbow.h): the one
++    // that scatters most of them, and their scattering; the volume chosen (MAX, RND) takes its own.
++    const ::rainbow::View* modoRbView = nullptr;
++    float modoRbScatter = 0.0f, modoRbBest = -1.0f;
++    const ::rainbow::View** modoRbs = nullptr;
++    if (modoRainbow && overlapMode == VolumeOverlapMode::RND) {
++        modoRbs = arena->allocArray<const ::rainbow::View*>(volumeRegionsCount);
++    }
++    auto modoFinish = [&](bool chosen) {
++        if (!modoRainbow) {
++            return;
++        }
++        *modoRainbow = nullptr;
++        *modoRainbowShare = 0.0f;
++        if (!modoRbView) {
++            return;
++        }
++        if (chosen) {
++            *modoRainbow = modoRbView;
++            *modoRainbowShare = 1.0f;
++            return;
++        }
++        const float all = scene_rdl2::math::luminance(*sigmaS);
++        if (!(all > 0.0f)) {
++            return;
++        }
++        *modoRainbow = modoRbView;
++        *modoRainbowShare = scene_rdl2::math::min(1.0f, modoRbScatter / all);
++        // The others' lobe: their anisotropy over their own scattering (a rain volume gives none).
++        const float rest = all - modoRbScatter;
++        *g = rest > 1e-12f ? scene_rdl2::math::luminance(anisotropy) / rest : 0.0f;
++    };
++
+     for (int i = 0; i < volumeRegionsCount; ++i) {
+         const geom::internal::VolumeSampleInfo& sampleInfo =
+             volumeSampleInfo[volumeIds[i]];
+         const scene_rdl2::rdl2::VolumeShader* volumeShader = sampleInfo.getShader();
+         bool isCutout = enableCutouts && volumeShader->isCutout();
++        const ::rainbow::View* modoRb = modoRainbow && !isCutout ? shading::modo_rainbow::of(volumeShader) : nullptr;
++        if (modoRbs) {
++            modoRbs[i] = modoRb;
++        }
+         scene_rdl2::math::Vec3f p = sampleInfo.getSamplePosition(t);
+         scene_rdl2::math::Color extinction, albedo;
+         scene_rdl2::math::Color temperature(0.0f);
+@@ -723,6 +761,15 @@ evalVolumeShaders(pbr::TLState *pbrTls, int volumeRegionsCount, int* volumeIds,
+         prim->evalVolumeCoefficients(tls, volumeIds[i], evalP,
+             &extinction, &albedo, temperaturePtr, highQuality, rayVolumeDepth, volumeShader);
+         scene_rdl2::math::Color sigmaTLocal = extinction;
++        if (modoRb) {
++            // Modo: an iridescent cloud's droplets by depth into it here (tools/port_rainbow.py).
++            const scene_rdl2::math::Vec3f modoP = state.getP();
++            const float modoAt[3] = {modoP.x, modoP.y, modoP.z};
++            modoRb = shading::modo_rainbow::at(volumeShader, modoRb, modoAt);
++            if (modoRbs) {
++                modoRbs[i] = modoRb;
++            }
++        }
+ 
+         switch (overlapMode) {
+         case VolumeOverlapMode::RND:
+@@ -771,7 +818,9 @@ evalVolumeShaders(pbr::TLState *pbrTls, int volumeRegionsCount, int* volumeIds,
+                             *emission = volumeShader->emission(shadingTls, state, temperature);
+                         }
+                         anisotropy = scatter * volumeShader->anisotropy(shadingTls, state);
++                        modoRbView = modoRb;
+                     } else {
++                        modoRbView = nullptr;
+                         *sigmaT = scene_rdl2::math::Color(0.f);
+                         *sigmaTh = sigmaTLocal;
+                         *sigmaS = scene_rdl2::math::Color(0.f);
+@@ -798,6 +847,14 @@ evalVolumeShaders(pbr::TLState *pbrTls, int volumeRegionsCount, int* volumeIds,
+                         emission[volumeIds[i]] = volumeShader->emission(shadingTls, state, temperature);
+                     }
+                     anisotropy += scatter * volumeShader->anisotropy(shadingTls, state);
++                    if (modoRb) {
++                        const float modoL = scene_rdl2::math::luminance(scatter);
++                        modoRbScatter += modoL;
++                        if (modoL > modoRbBest) {
++                            modoRbBest = modoL;
++                            modoRbView = modoRb;
++                        }
++                    }
+                 } else {
+                     *sigmaTh += sigmaTLocal;
+                     *sigmaSh += scatter;
+@@ -835,6 +892,8 @@ evalVolumeShaders(pbr::TLState *pbrTls, int volumeRegionsCount, int* volumeIds,
+             if (normalization > 0.0f) {
+                 *g /= normalization;
+             }
++            modoRbView = modoRbs ? modoRbs[0] : nullptr;
++            modoFinish(true);
+             return;
+         }
+ 
+@@ -867,6 +926,7 @@ evalVolumeShaders(pbr::TLState *pbrTls, int volumeRegionsCount, int* volumeIds,
+         }
+         *surfaceOpacityThreshold = surfaceOpacityThresholds[volIdx];
+         *volumeIdSampled = volumeIds[volIdx];
++        modoRbView = modoRbs ? modoRbs[volIdx] : nullptr;
+     }
+ 
+     *g = scene_rdl2::math::luminance(anisotropy);
+@@ -874,6 +934,7 @@ evalVolumeShaders(pbr::TLState *pbrTls, int volumeRegionsCount, int* volumeIds,
+     if (normalization > 0.0f) {
+         *g /= normalization;
+     }
++    modoFinish(overlapMode != VolumeOverlapMode::SUM);
+ }
+ 
+ static scene_rdl2::math::Color
+@@ -1107,7 +1168,14 @@ PathIntegrator::approximateVolumeMultipleScattering(pbr::TLState *pbrTls,
+         // throughput *= phase(theta) / pdf(phase(theta))
+         // but since our current phase model is perfect sampled
+         // the phase eval is equal to pdf and we can get just skip it
+-        scene_rdl2::math::Vec3f scatterDir = VolumePhase(vp.mG).sample(-ray.dir, up[0], up[1]);
++        const VolumePhase modoFirst(vp.mG, vp.mModoRainbow, vp.mModoRainbowShare);
++        scene_rdl2::math::Vec3f scatterDir = modoFirst.sample(-ray.dir, up[0], up[1]);
++        {
++            // Modo: a rain's phase is not sampled perfectly (tools/port_rainbow.py): eval / pdf, per channel.
++            const scene_rdl2::math::Color modoWeight = modoFirst.weight(-ray.dir, scatterDir);
++            throughput *= modoWeight;
++            deepThroughput *= modoWeight;
++        }
+ 
+         // TODO computeRadianceRecurse
+         int primaryRayDepth = ray.getDepth();
+@@ -1227,13 +1295,15 @@ PathIntegrator::approximateVolumeMultipleScattering(pbr::TLState *pbrTls,
+             if (mVolumeOverlapMode == VolumeOverlapMode::RND) {
+                 freePathSamples2.getSample(&rndVar, 0);
+             }
++            const ::rainbow::View* modoNewRainbow = nullptr;  // Modo: this step's rain (tools/port_rainbow.py)
++            float modoNewShare = 0.0f;
+ 
+             evalVolumeShaders(pbrTls, volumeRegionsCount, volumeIds,
+                 mVolumeOverlapMode, rndVar, volumeSampleInfo,
+                 tFreePath, time, false,
+                 &newSigmaT, &newSigmaS, &newSigmaTh, &newSigmaSh,
+-                &newSurfaceTransmittance, &newG, nullptr, &volumeIdSampled, -1);
+-            VolumePhase phase(newG * ci);
++                &newSurfaceTransmittance, &newG, nullptr, &volumeIdSampled, -1, &modoNewRainbow, &modoNewShare);
++            VolumePhase phase(newG * ci, modoNewRainbow, modoNewShare);
+             sigmaT = luminance(newSigmaT);
+             if (scene_rdl2::math::isZero(sigmaT)) {
+                 break;
+@@ -1347,7 +1417,7 @@ PathIntegrator::approximateVolumeMultipleScattering(pbr::TLState *pbrTls,
+ 
+                 scene_rdl2::math::Color LVe = computeEmissiveVolumeIntegral(pbrTls, wiRay,
+                     emissiveVolumeId, sp, sequenceID);
+-                float ph = phase.eval(-scatterRay.dir, wi);
++                const scene_rdl2::math::Color ph = phase.eval(-scatterRay.dir, wi);
+                 scene_rdl2::math::Color contribution = invN * throughput * bi * ph * LVe / pdfWi;
+                 lMultiScatter += contribution;
+                 if (deepParams) {
+@@ -1405,6 +1475,12 @@ PathIntegrator::approximateVolumeMultipleScattering(pbr::TLState *pbrTls,
+             // scatter event
+             phaseSamples.getSample(up, pv.nonMirrorDepth);
+             scatterDir = phase.sample(-scatterRay.dir, up[0], up[1]);
++            {
++                // Modo: a rain's phase is not sampled perfectly (tools/port_rainbow.py).
++                const scene_rdl2::math::Color modoWeight = phase.weight(-scatterRay.dir, scatterDir);
++                throughput *= modoWeight;
++                deepThroughput *= modoWeight;
++            }
+             volumeDepth++;
+         }
+     }
+@@ -1514,6 +1590,17 @@ PathIntegrator::computeRadianceVolume(pbr::TLState *pbrTls, const mcrt_common::R
+     vt.reset();
+     const scene_rdl2::math::Color modoRadianceBefore = radiance;
+ 
++    // Modo: rain curtains drawn as overlays (tools/port_rainbow.py, rainbow/rain_overlay.h). A ray given their light
++    // counts as one that met a volume, or a ray that goes on to a surface would leave it out.
++    bool modoOverlaid = false;
++    if (shading::modo_rainbow::enabled()) {
++        const float modoO[3] = {ray.org.x, ray.org.y, ray.org.z}, modoD[3] = {ray.dir.x, ray.dir.y, ray.dir.z};
++        float modoBow[3] = {0.0f, 0.0f, 0.0f};
++        if (shading::modo_rainbow::addOverlays(modoO, modoD, ray.tfar, modoBow)) {
++            radiance += pv.pathThroughput * scene_rdl2::math::Color(modoBow[0], modoBow[1], modoBow[2]);
++            modoOverlaid = true;
++        }
++    }
+ 
+     // Set the proper ray mask. If lobeType is 0,
+     // it's a primary ray from camera.
+@@ -1530,7 +1617,7 @@ PathIntegrator::computeRadianceVolume(pbr::TLState *pbrTls, const mcrt_common::R
+     // vacuum case, no participating media contribution and full transmission
+     if (intervalCount == 0 &&
+         volumeRayState.getCurrentVolumeRegions().isVacuum()) {
+-        return false;
++        return modoOverlaid;
+     }
+     scene_rdl2::alloc::Arena* arena = &(tls->mArena);
+     SCOPED_MEM(arena);
+@@ -1601,7 +1688,7 @@ PathIntegrator::computeRadianceVolume(pbr::TLState *pbrTls, const mcrt_common::R
+     }
+ 
+     if (marchingStepsCount == 0) {
+-        return false;
++        return modoOverlaid;
+     }
+ 
+     if (deepParams) {
+@@ -2485,7 +2572,7 @@ PathIntegrator::computeRadianceEmissiveRegionsVolumes(pbr::TLState *pbrTls,
+                     ray.getDepth() + 1);
+                 scene_rdl2::math::Color contribution = computeEmissiveVolumeIntegral(pbrTls, wiRay,
+                     emissiveVolumeId, sp, sequenceID);
+-                float ph = VolumePhase(vp.mG).eval(wo, wi);
++                const scene_rdl2::math::Color ph = VolumePhase(vp.mG, vp.mModoRainbow, vp.mModoRainbowShare).eval(wo, wi);
+                 contribution *= invN * pv.pathThroughput *
+                     vp.mSigmaS * trScatter * ph / (pdfTe * pdfWi);
+                 emissionContribution += contribution;
+@@ -2747,6 +2834,8 @@ PathIntegrator::decoupledRayMarching(pbr::TLState *pbrTls,
+         scene_rdl2::math::Color sigmaTh, sigmaSh;
+         float surfaceOpacityThreshold;
+         float g;
++        const ::rainbow::View* modoRainbow = nullptr;  // Modo: the step's rain (tools/port_rainbow.py)
++        float modoRainbowShare = 0.0f;
+         int volumeIdSampled;
+         float rndVal = 0.f;
+         if (mVolumeOverlapMode == VolumeOverlapMode::RND) {
+@@ -2756,11 +2845,13 @@ PathIntegrator::decoupledRayMarching(pbr::TLState *pbrTls,
+         evalVolumeShaders(pbrTls, volumeRegionsCount, volumeIds, mVolumeOverlapMode, rndVal,
+             volumeSampleInfo, t0, time, (depth == 0),
+             &sigmaT, &sigmaS, &sigmaTh, &sigmaSh,
+-            &surfaceOpacityThreshold, &g, emissions, &volumeIdSampled, rayVolumeDepth);
++            &surfaceOpacityThreshold, &g, emissions, &volumeIdSampled, rayVolumeDepth, &modoRainbow, &modoRainbowShare);
+         int assignmentId = volumeRayState.getAssignmentId(volumeIdSampled);
+         volumeProperties[marchingStepsCount++] = VolumeProperties(
+             sigmaT, sigmaS, sigmaTh, sigmaSh, vt.mTransmittanceE, vt.mTransmittanceH,
+             surfaceOpacityThreshold, g, t0, t1 - t0, assignmentId);
++        volumeProperties[marchingStepsCount - 1].mModoRainbow = modoRainbow;
++        volumeProperties[marchingStepsCount - 1].mModoRainbowShare = modoRainbowShare;
+ 
+         scene_rdl2::math::Color tr = exp(-sigmaT * (t1 - t0));
+         scene_rdl2::math::Color trh = exp(-sigmaTh * (t1 - t0));
+@@ -2805,6 +2896,8 @@ PathIntegrator::decoupledRayMarching(pbr::TLState *pbrTls,
+             scene_rdl2::math::Color sigmaTh, sigmaSh;
+             float surfaceOpacityThreshold;
+             float g;
++            const ::rainbow::View* modoRainbow = nullptr;  // Modo: the step's rain (tools/port_rainbow.py)
++            float modoRainbowShare = 0.0f;
+             int volumeIdSampled;
+             float rndVal = 0.f;
+             if (mVolumeOverlapMode == VolumeOverlapMode::RND) {
+@@ -2813,12 +2906,14 @@ PathIntegrator::decoupledRayMarching(pbr::TLState *pbrTls,
+             evalVolumeShaders(pbrTls, volumeRegionsCount, volumeIds, mVolumeOverlapMode, rndVal,
+                 volumeSampleInfo, t, time, (depth == 0),
+                 &sigmaT, &sigmaS, &sigmaTh, &sigmaSh,
+-                &surfaceOpacityThreshold, &g, emissions, &volumeIdSampled, -1);
++                &surfaceOpacityThreshold, &g, emissions, &volumeIdSampled, -1, &modoRainbow, &modoRainbowShare);
+             float delta = t - tStart;
+             int assignmentId = volumeRayState.getAssignmentId(volumeIdSampled);
+             volumeProperties[marchingStepsCount++] = VolumeProperties(
+                 sigmaT, sigmaS, sigmaTh, sigmaSh, vt.mTransmittanceE, vt.mTransmittanceH,
+                 surfaceOpacityThreshold, g, tStart, delta, assignmentId);
++            volumeProperties[marchingStepsCount - 1].mModoRainbow = modoRainbow;
++            volumeProperties[marchingStepsCount - 1].mModoRainbowShare = modoRainbowShare;
+             if (sampleEmission) {
+                 if (mVolumeOverlapMode == VolumeOverlapMode::SUM) {
+                     for (int i = 0; i < volumeRegionsCount; ++i) {
+@@ -2879,6 +2974,8 @@ PathIntegrator::decoupledRayMarching(pbr::TLState *pbrTls,
+             scene_rdl2::math::Color sigmaTh, sigmaSh;
+             float surfaceOpacityThreshold;
+             float g;
++            const ::rainbow::View* modoRainbow = nullptr;  // Modo: the step's rain (tools/port_rainbow.py)
++            float modoRainbowShare = 0.0f;
+             int volumeIdSampled;
+             float rndVal = 0.f;
+             if (mVolumeOverlapMode == VolumeOverlapMode::RND) {
+@@ -2887,7 +2984,7 @@ PathIntegrator::decoupledRayMarching(pbr::TLState *pbrTls,
+             evalVolumeShaders(pbrTls, volumeRegionsCount, volumeIds, mVolumeOverlapMode, rndVal,
+                 volumeSampleInfo, t1, time, (depth == 0),
+                 &sigmaT, &sigmaS, &sigmaTh, &sigmaSh,
+-                &surfaceOpacityThreshold, &g, emissions, &volumeIdSampled, -1);
++                &surfaceOpacityThreshold, &g, emissions, &volumeIdSampled, -1, &modoRainbow, &modoRainbowShare);
+             float delta = t1 - tStart;
+             if (sampleEmission) {
+                 if (mVolumeOverlapMode == VolumeOverlapMode::SUM) {
+@@ -2927,6 +3024,8 @@ PathIntegrator::decoupledRayMarching(pbr::TLState *pbrTls,
+             volumeProperties[marchingStepsCount++] = VolumeProperties(
+                 sigmaT, sigmaS, sigmaTh, sigmaSh, vt.mTransmittanceE, vt.mTransmittanceH,
+                 surfaceOpacityThreshold, g, tStart, delta, assignmentId);
++            volumeProperties[marchingStepsCount - 1].mModoRainbow = modoRainbow;
++            volumeProperties[marchingStepsCount - 1].mModoRainbowShare = modoRainbowShare;
+ 
+             scene_rdl2::math::Color tr = exp(-sigmaT * delta);
+             scene_rdl2::math::Color trh = exp(-sigmaTh * delta);
+diff --git a/lib/rendering/pbr/integrator/VolumeProperties.h b/lib/rendering/pbr/integrator/VolumeProperties.h
+index 4713765..e8bb35b 100644
+--- a/lib/rendering/pbr/integrator/VolumeProperties.h
++++ b/lib/rendering/pbr/integrator/VolumeProperties.h
+@@ -11,6 +11,8 @@
+ 
+ #include <scene_rdl2/common/math/Color.h>
+ 
++namespace rainbow { struct View; }
++
+ namespace moonray {
+ namespace pbr {
+ 
+@@ -43,6 +45,9 @@ public:
+     scene_rdl2::math::Color mTransmittanceH;  // transmittance due to cutouts (holdouts)
+     float mSurfaceOpacityThreshold;    // the total accumulated opacity that's considered to be a "surface"
+     float mG;
++    // Modo: the step's rain table and the rain's share of its scattering (tools/port_rainbow.py).
++    const ::rainbow::View* mModoRainbow = nullptr;
++    float mModoRainbowShare = 0.0f;
+     float mTStart;
+     float mDelta;
+     int mAssignmentId;

@@ -9,6 +9,8 @@ import sys
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import native_patches
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
 from moonray_modo import native
@@ -16,22 +18,23 @@ from moonray_modo import native
 spec = importlib.util.spec_from_file_location('port_switches_default_on', ROOT / 'tools/port_switches_default_on.py')
 defaults = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(defaults)
-PATCHES = ROOT / 'patches/native-windows'
 
 
 class SwitchesOnByDefault(unittest.TestCase):
     def test_the_patches_read_every_switch_as_on_unless_0(self):
-        reads = 0
-        for path in PATCHES.glob('*.patch'):
+        # The base patches and those split from them; a read is counted where a patch adds it, not where a later
+        # patch's context shows it again.
+        for path in native_patches.paths():
             text = path.read_text(encoding='utf-8')
             self.assertIsNone(defaults.OLD_READ.search(text), path.name)
             self.assertIsNone(re.search(defaults.VARIABLE + '=1', text), path.name)
-            reads += len(defaults.NEW_READ.findall(text))
-        self.assertEqual(reads, sum(defaults.READS.values()))
-        named = set()
-        for path in PATCHES.glob('*.patch'):
-            named.update(re.findall(r'getenv\("MOONRAY_MODO_(\w+)"\)', path.read_text(encoding='utf-8')))
-        self.assertEqual(named - {'SESSION', 'CL1_POOL_SCALE'}, set(defaults.SWITCHES))
+        added = native_patches.added()
+        self.assertEqual(len(defaults.NEW_READ.findall(added)), sum(defaults.READS.values()))
+        named = set(re.findall(r'getenv\("MOONRAY_MODO_(\w+)"\)', added))
+        # Not Source Overrides the kit sets from a preference: the session's name, the CL1 pool's multiple, and Double
+        # Sided (tools/port_sidedness.py), which follows Render Settings and the materials through each mesh's
+        # side_type, its switch only for MoonRay started by hand.
+        self.assertEqual(named - {'SESSION', 'CL1_POOL_SCALE', 'SIDEDNESS'}, set(defaults.SWITCHES))
 
     def test_the_port_tools_write_the_new_reading(self):
         for path in (ROOT / 'tools').glob('port_*.py'):

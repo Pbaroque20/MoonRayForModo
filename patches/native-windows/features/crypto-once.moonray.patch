@@ -1,0 +1,58 @@
+diff --git a/lib/rendering/pbr/core/ModoCryptoOnce.h b/lib/rendering/pbr/core/ModoCryptoOnce.h
+new file mode 100644
+index 0000000..69b2e6c
+--- /dev/null
++++ b/lib/rendering/pbr/core/ModoCryptoOnce.h
+@@ -0,0 +1,31 @@
++// Modo: each Cryptomatte sample counted once in vector and XPU modes (tools/port_crypto_once.py).
++#pragma once
++
++#include <cstdint>
++#include <cstdlib>
++
++namespace moonray {
++namespace pbr {
++
++/// True unless MoonRay was started with MOONRAY_MODO_CRYPTO_ONCE=0. Read once.
++inline bool modoCryptoOnce()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_CRYPTO_ONCE");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++/// Whether this is the path's first entry: with the switch on, read and cleared at once, so that only one thread
++/// sees it set; without it, read as MoonRay does (the caller clears it).
++inline bool modoTakeFirstSample(uint8_t &first)
++{
++    if (modoCryptoOnce()) {
++        return __atomic_exchange_n(&first, uint8_t(0), __ATOMIC_ACQ_REL) != 0;
++    }
++    return first != 0;
++}
++
++} // namespace pbr
++} // namespace moonray
+diff --git a/lib/rendering/rndr/Film.cc b/lib/rendering/rndr/Film.cc
+index 3373e27..a8010d5 100644
+--- a/lib/rendering/rndr/Film.cc
++++ b/lib/rendering/rndr/Film.cc
+@@ -14,6 +14,7 @@
+ 
+ #include <moonray/rendering/pbr/core/Aov.h>
+ #include <moonray/rendering/pbr/core/PbrTLState.h>
++#include <moonray/rendering/pbr/core/ModoCryptoOnce.h>
+ 
+ #include <scene_rdl2/common/fb_util/TileExtrapolation.h>
+ #include <scene_rdl2/render/util/Random.h>
+@@ -1016,7 +1017,7 @@ Film::addSampleBundleHandlerHelper(mcrt_common::ThreadLocalState *tls,
+ 
+                     if (cryptomatteData->mHit && cryptomatteData->mPresenceDepth < 0) {
+                         // non-presence path
+-                        if (cryptomatteData->mIsFirstSample) {
++                        if (pbr::modoTakeFirstSample(cryptomatteData->mIsFirstSample)) {
+                             // we only want to increment coverage, position, normal, and the normalization factor
+                             // numFragSamples if we're dealing with the first sample for this path. We don't want 
+                             // any data from the subsequent bounces except for the beauty (for GI)

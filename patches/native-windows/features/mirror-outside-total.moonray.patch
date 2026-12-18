@@ -1,0 +1,302 @@
+diff --git a/lib/rendering/pbr/core/ModoMirrorDepth.h b/lib/rendering/pbr/core/ModoMirrorDepth.h
+new file mode 100644
+index 0000000..c9ed831
+--- /dev/null
++++ b/lib/rendering/pbr/core/ModoMirrorDepth.h
+@@ -0,0 +1,33 @@
++// Modo: mirror and refraction bounces past Total bounces, one direction followed (tools/port_mirror_outside_total.py).
++#pragma once
++
++#include <cstdint>
++#include <cstdlib>
++
++namespace moonray {
++namespace pbr {
++
++/// True unless MoonRay was started with MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL=0. Read once.
++inline bool modoMirrorOutsideTotal()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++/// A number in [0, 1) for the choice of a direction past Total, from the pixel, its sample, the depth and the path's
++/// sequence: the same in every run. PathIntegratorMultiSampler.ispc has the same function.
++inline float modoLobePick(uint32_t pixel, int subpixel, int depth, uint32_t sequence)
++{
++    uint32_t h = pixel * 0x9E3779B1u;
++    h ^= (static_cast<uint32_t>(subpixel) + 0x7F4A7C15u) * 0x85EBCA77u;
++    h ^= (static_cast<uint32_t>(depth) + 1u) * 0xC2B2AE3Du;
++    h ^= sequence * 0x27D4EB2Fu;
++    h ^= h >> 16; h *= 0x7FEB352Du; h ^= h >> 15; h *= 0x846CA68Bu; h ^= h >> 16;
++    return static_cast<float>(h >> 8) * (1.0f / 16777216.0f);
++}
++
++} // namespace pbr
++} // namespace moonray
+diff --git a/lib/rendering/pbr/integrator/PathIntegrator.cc b/lib/rendering/pbr/integrator/PathIntegrator.cc
+index 6d48284..6ed0e13 100644
+--- a/lib/rendering/pbr/integrator/PathIntegrator.cc
++++ b/lib/rendering/pbr/integrator/PathIntegrator.cc
+@@ -20,6 +20,7 @@
+ #include <moonray/rendering/pbr/core/ModoFogAlpha.h>
+ #include <moonray/rendering/pbr/core/ModoGlassAlpha.h>
+ #include <moonray/rendering/pbr/core/ModoShadowCatcher.h>
++#include <moonray/rendering/pbr/core/ModoMirrorDepth.h>
+ #include <moonray/rendering/pbr/core/DeepBuffer.h>
+ #include <moonray/rendering/pbr/core/PathVisualizer.h>
+ #include <moonray/rendering/pbr/core/RayState.h>
+@@ -1122,6 +1123,11 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
+         if (pv.glossyDepth  < mMaxGlossyDepth ) setFlag(indirectFlags, shading::BsdfLobe::Type::ALL_GLOSSY);
+         if (pv.mirrorDepth  < mMaxMirrorDepth ) setFlag(indirectFlags, shading::BsdfLobe::Type::ALL_MIRROR);
+         if (pv.hairDepth    < mMaxHairDepth   ) setFlag(indirectFlags, shading::BsdfLobe::Type::ALL_SURFACE_SIDES);
++    } else if (modoMirrorOutsideTotal() && (mBsdfSamples > 0) && (mMaxDepth > 0) && lobe &&
++               pv.mirrorDepth < mMaxMirrorDepth) {
++        // Modo: past Total, on through mirror and refraction lobes alone, one of them followed
++        // (PathIntegratorMultiSampler.cc, tools/port_mirror_outside_total.py).
++        setFlag(indirectFlags, shading::BsdfLobe::Type::ALL_MIRROR);
+     }
+     bool doIndirect = (indirectFlags != shading::BsdfLobe::Type::NONE);
+ 
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc b/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc
+index 92f8977..4a2be06 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc
++++ b/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc
+@@ -581,6 +581,13 @@ integrateBundled( const uniform PathIntegrator * uniform this,
+             // are set in indirectFlags.
+             Flags_set(&indirectFlags, (doIndirect  ?
+                     BSDF_LOBE_TYPE_ALL_SURFACE_SIDES :  BSDF_LOBE_TYPE_NONE));
++        } else if (CPP_modoMirrorOutsideTotal() != 0 && this->mBsdfSamples > 0 && this->mMaxDepth > 0 &&
++                   pv.mirrorDepth < this->mMaxMirrorDepth) {
++            // Modo: past Total, on through mirror and refraction lobes alone, one of them followed
++            // (PathIntegratorMultiSampler.ispc, tools/port_mirror_outside_total.py).
++            Flags_set(&indirectFlags, BSDF_LOBE_TYPE_MIRROR);
++            Flags_set(&indirectFlags, BSDF_LOBE_TYPE_ALL_SURFACE_SIDES);
++            doIndirect = true;
+         }
+ 
+         //---------------------------------------------------------------------
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc
+index 73da630..684d985 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc
++++ b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc
+@@ -18,6 +18,7 @@
+ #include <moonray/rendering/pbr/core/Constants.h>
+ #include <moonray/rendering/pbr/core/Cryptomatte.h>
+ #include <moonray/rendering/pbr/core/ModoShadowCatcher.h>
++#include <moonray/rendering/pbr/core/ModoMirrorDepth.h>
+ #include <moonray/rendering/pbr/core/RayState.h>
+ #include <moonray/rendering/pbr/core/PathVisualizer.h>
+ #include <scene_rdl2/common/rec_time/RecTime.h>
+@@ -453,6 +454,45 @@ PathIntegrator::addIndirectAndDirectVisibleContributions(
+ 
+     scene_rdl2::math::Vec3f wo = -parentRay.getDirection();
+ 
++    // Modo: past Total, one mirror or refraction direction followed, chosen in proportion to what it carries, its
++    // throughput divided by its chance (tools/port_mirror_outside_total.py).
++    const bool modoPastTotal = modoMirrorOutsideTotal() && parentRay.getDepth() >= mMaxDepth;
++    int modoChosen = -1;
++    float modoScale = 1.0f;
++    if (modoPastTotal) {
++        float whole = 0.0f;
++        for (int l = 0, t = 0; l < bSampler.getLobeCount(); ++l) {
++            const shading::BsdfLobe *held = bSampler.getLobe(l);
++            const bool follows = held->matchesFlags(indirectFlags) && held->matchesFlags(shading::BsdfLobe::ALL_MIRROR);
++            for (int i = 0; i < bSampler.getLobeSampleCount(l); ++i, ++t) {
++                if (follows && !bsmp[t].isInvalid()) {
++                    whole += scene_rdl2::math::max(scene_rdl2::math::luminance(bsmp[t].tIndirect), 0.0f);
++                }
++            }
++        }
++        if (whole > 0.0f) {
++            float pick = modoLobePick(sp.mPixel, sp.mSubpixelIndex, parentRay.getDepth(), sequenceID) * whole;
++            for (int l = 0, t = 0; l < bSampler.getLobeCount(); ++l) {
++                const shading::BsdfLobe *held = bSampler.getLobe(l);
++                const bool follows = held->matchesFlags(indirectFlags) && held->matchesFlags(shading::BsdfLobe::ALL_MIRROR);
++                for (int i = 0; i < bSampler.getLobeSampleCount(l); ++i, ++t) {
++                    if (!follows || bsmp[t].isInvalid()) {
++                        continue;
++                    }
++                    const float part = scene_rdl2::math::max(scene_rdl2::math::luminance(bsmp[t].tIndirect), 0.0f);
++                    if (part <= 0.0f) {
++                        continue;
++                    }
++                    if (modoChosen < 0 || pick >= 0.0f) {
++                        modoChosen = t;
++                        modoScale = whole / part;
++                    }
++                    pick -= part;
++                }
++            }
++        }
++    }
++
+     // Trace bsdf sample continuation rays. We accumulate both direct and
+     // indirect lighting contributions accordingly
+     int s = 0;
+@@ -488,6 +528,10 @@ PathIntegrator::addIndirectAndDirectVisibleContributions(
+             if (!doIndirect) {
+                 continue;
+             }
++            // Modo: past Total, only the chosen mirror or refraction direction (tools/port_mirror_outside_total.py).
++            if (modoPastTotal && mirrorLobe && s != modoChosen) {
++                continue;
++            }
+ 
+             // Check transparency threshold
+             float newAccumOpacity;
+@@ -504,6 +548,9 @@ PathIntegrator::addIndirectAndDirectVisibleContributions(
+             // Prepare a path vertex
+             PathVertex pv;
+             pv.pathThroughput = bsmp[s].tIndirect;
++            if (s == modoChosen) {
++                pv.pathThroughput *= modoScale;   // Modo: divided by its chance (tools/port_mirror_outside_total.py)
++            }
+             pv.pathPixelWeight = 0.0f;
+             // Use previous path pixel weight for aovPathPixelWeight as there's existing logic
+             // in vector mode that sometimes assumes that pv.pathPixelWeight = 0.  Thus, we must seperately
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc
+index 1f711d0..0561c9e 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc
++++ b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc
+@@ -577,6 +577,18 @@ sampleAndAddDirectLightContributionsBundled( const uniform PathIntegrator *   un
+ }
+ 
+ 
++// Modo: ModoMirrorDepth.h's modoLobePick, the same numbers (tools/port_mirror_outside_total.py).
++inline varying float
++modoLobePick(varying uint32_t pixel, varying int subpixel, varying int depth, varying uint32_t sequence)
++{
++    varying uint32_t h = pixel * 0x9E3779B1u;
++    h ^= ((varying uint32_t)subpixel + 0x7F4A7C15u) * 0x85EBCA77u;
++    h ^= ((varying uint32_t)depth + 1u) * 0xC2B2AE3Du;
++    h ^= sequence * 0x27D4EB2Fu;
++    h ^= h >> 16; h *= 0x7FEB352Du; h ^= h >> 15; h *= 0x846CA68Bu; h ^= h >> 16;
++    return (varying float)(h >> 8) * (1.0f / 16777216.0f);
++}
++
+ // This is a modified version of addIndirectOrDirectVisibleContributions,
+ // which is altered to handle bundling.
+ void
+@@ -627,6 +639,55 @@ addIndirectOrDirectVisibleContributionsBundled( const uniform PathIntegrator * u
+ 
+     snapshotLaneUtilization(pbrTls->mStatistics, STATS_VEC_INDIRECT_A);
+ 
++    // Modo: past Total, one mirror or refraction direction followed, chosen in proportion to what it carries, its
++    // throughput divided by its chance (tools/port_mirror_outside_total.py).
++    const varying bool modoPastTotal = CPP_modoMirrorOutsideTotal() != 0 && parentRay.ext.depth >= this->mMaxDepth;
++    varying int modoChosen = -1;
++    varying float modoScale = 1.0f;
++    if (modoPastTotal) {
++        varying float whole = 0.0f;
++        for (uniform int l = 0; l < BsdfSampler_getLobeCount(&bSampler); ++l) {
++            const varying BsdfLobe * uniform held = BsdfSampler_getLobe(&bSampler, l);
++            if (!isActive(held)) {
++                continue;
++            }
++            const varying bool follows = BsdfLobe_matchesFlags(held, indirectFlags) &&
++                                         BsdfLobe_matchesFlags(held, BSDF_LOBE_TYPE_ALL_MIRROR);
++            const varying int count = BsdfSampler_getLobeSampleCount(&bSampler, l);
++            const uniform int first = bSampler.mLobeToSampleIndex[l];
++            for (uniform int i = 0; i < reduce_max(count); ++i) {
++                if (i < count && follows && !BsdfSample_isInvalid(&bsmp[first + i])) {
++                    whole += max(luminance(bsmp[first + i].tIndirect), 0.0f);
++                }
++            }
++        }
++        if (whole > 0.0f) {
++            varying float pick = modoLobePick(sp.mPixel, sp.mSubpixelIndex, parentRay.ext.depth, sequenceID) * whole;
++            for (uniform int l = 0; l < BsdfSampler_getLobeCount(&bSampler); ++l) {
++                const varying BsdfLobe * uniform held = BsdfSampler_getLobe(&bSampler, l);
++                if (!isActive(held)) {
++                    continue;
++                }
++                const varying bool follows = BsdfLobe_matchesFlags(held, indirectFlags) &&
++                                             BsdfLobe_matchesFlags(held, BSDF_LOBE_TYPE_ALL_MIRROR);
++                const varying int count = BsdfSampler_getLobeSampleCount(&bSampler, l);
++                const uniform int first = bSampler.mLobeToSampleIndex[l];
++                for (uniform int i = 0; i < reduce_max(count); ++i) {
++                    if (i < count && follows && !BsdfSample_isInvalid(&bsmp[first + i])) {
++                        const varying float part = max(luminance(bsmp[first + i].tIndirect), 0.0f);
++                        if (part > 0.0f) {
++                            if (modoChosen < 0 || pick >= 0.0f) {
++                                modoChosen = first + i;
++                                modoScale = whole / part;
++                            }
++                            pick -= part;
++                        }
++                    }
++                }
++            }
++        }
++    }
++
+     // Trace bsdf sample continuation rays. We accumulate either direct or
+     // indirect lighting contributions accordingly
+     uniform int lobeCount = BsdfSampler_getLobeCount(&bSampler);
+@@ -677,6 +738,10 @@ addIndirectOrDirectVisibleContributionsBundled( const uniform PathIntegrator * u
+             if (!doIndirect) {
+                 continue;
+             }
++            // Modo: past Total, only the chosen mirror or refraction direction (tools/port_mirror_outside_total.py).
++            if (modoPastTotal && mirrorLobe && s != modoChosen) {
++                continue;
++            }
+ 
+             varying BsdfSample *uniform currSamp = &bsmp[s];
+ 
+@@ -704,6 +769,9 @@ addIndirectOrDirectVisibleContributionsBundled( const uniform PathIntegrator * u
+             // Prepare a path vertex
+             varying PathVertex &pv = rayState->mPathVertex;
+             pv.pathThroughput = currSamp->tIndirect;
++            if (s == modoChosen) {
++                pv.pathThroughput = pv.pathThroughput * modoScale;   // Modo: divided by its chance
++            }
+             // TODO: Don't set this to parentPv.pathPixelWeight here as this
+             // messes up the weight accumulation in Film::addSampleBundleHandler
+             pv.pathPixelWeight = 0.0f;
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
+index fc8fba9..87b2441 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
++++ b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
+@@ -34,6 +34,9 @@ using namespace moonray::shading;
+ 
+ #include <moonray/rendering/pbr/core/ModoShadowCatcher.h>
+ #include <moonray/rendering/pbr/core/ModoGlassAlpha.h>
++#include <moonray/rendering/pbr/core/ModoMirrorDepth.h>
++#include <scene_rdl2/scene/rdl2/Material.h>
++
+ namespace moonray {
+ namespace pbr {
+ 
+@@ -1449,6 +1452,13 @@ CPP_modoGlassAlpha()
+     return modoGlassAlpha() ? 1 : 0;
+ }
+ 
++// Modo: mirror and refraction bounces past Total bounces' switch (tools/port_mirror_outside_total.py).
++int
++CPP_modoMirrorOutsideTotal()
++{
++    return modoMirrorOutsideTotal() ? 1 : 0;
++}
++
+ } // namespace pbr
+ } // namespace moonray
+ 
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorUtil.h b/lib/rendering/pbr/integrator/PathIntegratorUtil.h
+index c848b51..b5e5447 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorUtil.h
++++ b/lib/rendering/pbr/integrator/PathIntegratorUtil.h
+@@ -351,6 +351,9 @@ void CPP_modoShadowCatcher(int64_t material, float *strength, int *matte);
+ // Modo: glass in alpha's switch, 1 for on (tools/port_glass_alpha.py)
+ int CPP_modoGlassAlpha();
+ 
++// Modo: mirror and refraction bounces past Total bounces' switch (tools/port_mirror_outside_total.py)
++int CPP_modoMirrorOutsideTotal();
++
+ bool CPP_isIspcAccumulatorRunning(pbr::TLState *pbrTls);
+ 
+ void CPP_computeRadianceSubsurface(const PathIntegrator * pathIntegrator,

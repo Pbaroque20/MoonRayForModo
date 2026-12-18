@@ -1,0 +1,25 @@
+diff --git a/cmd/denoise_cmd/main.cc b/cmd/denoise_cmd/main.cc
+index dde0002..fc3f2a0 100644
+--- a/cmd/denoise_cmd/main.cc
++++ b/cmd/denoise_cmd/main.cc
+@@ -62,7 +62,10 @@ readImage(const std::string &filename, scene_rdl2::fb_util::RenderBuffer *buffer
+ 
+     buffer->init(imageSpec.width, imageSpec.height);
+ 
+-    // TODO: Should we check the number of channels here?
++    if (imageSpec.width <= 0 || imageSpec.height <= 0 ||
++        (imageSpec.nchannels != 3 && imageSpec.nchannels != 4)) {
++        throw scene_rdl2::except::IoError("Denoiser requires an RGB or RGBA image");
++    }
+     std::vector<float> tmpBuffer(imageSpec.width * imageSpec.height * 4);
+ 
+ #   if OIIO_VERSION < OIIO_MAKE_VERSION(3,0,0)
+@@ -276,7 +279,7 @@ main(int argc, char* argv[])
+                           &errorMsg);
+ 
+         if (!errorMsg.empty()) {
+-            std::cerr << "Error denoising: " << errorMsg << std::endl;
++            throw std::runtime_error("Error denoising: " + errorMsg);
+         }
+ 
+         // Output results.

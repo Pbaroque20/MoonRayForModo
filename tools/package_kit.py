@@ -47,9 +47,11 @@ try:
             for path in sorted(runtime.iterdir()):
                 if path.is_file():
                     add(path, 'MoonRayForModo/runtime/native-avx/' + path.name)
-            for path in sorted((root / 'patches/native-windows').iterdir()):
+            # The base patches and the feature patches (features/, series.json), each change a patch of its own.
+            patches = root / 'patches/native-windows'
+            for path in sorted(patches.rglob('*')):
                 if path.is_file():
-                    add(path, 'MoonRayForModo/patches/native-windows/' + path.name)
+                    add(path, 'MoonRayForModo/patches/native-windows/' + path.relative_to(patches).as_posix())
         info = zipfile.ZipInfo('MoonRayForModo/package-manifest.json',(2020,1,1,0,0,0))
         info.compress_type = zipfile.ZIP_DEFLATED
         info.external_attr = 0o100644 << 16

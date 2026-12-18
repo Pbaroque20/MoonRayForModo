@@ -1,0 +1,16 @@
+diff --git a/lib/rendering/rndr/RenderOutputDriver.cc b/lib/rendering/rndr/RenderOutputDriver.cc
+index 1522d0a..056cf15 100644
+--- a/lib/rendering/rndr/RenderOutputDriver.cc
++++ b/lib/rendering/rndr/RenderOutputDriver.cc
+@@ -57,6 +57,11 @@ auto freeChar = [](char *c) { free(c); };
+ std::string
+ realfile(const std::string &filename)
+ {
++#ifdef _WIN32
++    std::error_code error;
++    auto path = std::filesystem::canonical(std::filesystem::u8path(filename), error);
++    return error ? filename : path.u8string();
++#else
+     std::unique_ptr<char, decltype(freeChar)>
+         rp(realpath(filename.c_str(), nullptr), freeChar);
+ 

@@ -1,0 +1,91 @@
+diff --git a/dso/material/UsdPreviewSurface/UsdPreviewSurface.cc b/dso/material/UsdPreviewSurface/UsdPreviewSurface.cc
+index 598a705..18c4d11 100644
+--- a/dso/material/UsdPreviewSurface/UsdPreviewSurface.cc
++++ b/dso/material/UsdPreviewSurface/UsdPreviewSurface.cc
+@@ -9,9 +9,24 @@
+ 
+ #include <moonray/rendering/shading/MaterialApi.h>
+ 
++#include <cstdlib>
++
+ using namespace moonray::shading;
+ 
+ namespace {
++
++// Modo: UsdPreviewSurface's specular workflow reflects its specularColor (tools/port_source_switches.py). True unless MoonRay was started with MOONRAY_MODO_USD_SPECULAR=0; read once.
++inline bool modoUsdSpecular()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_USD_SPECULAR");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++// The vector code is told once, as the material's library loads.
++const bool sModoUsdSpecularSet = (ispc::UsdPreviewSurface_setModoSpecular(modoUsdSpecular()), true);
+ void
+ addMirrorDielectricLobe(BsdfBuilder& bsdfBuilder,
+                         const scene_rdl2::math::Vec3f& N,
+@@ -208,8 +223,18 @@ UsdPreviewSurface::shade(const scene_rdl2::rdl2::Material* self,
+     const ispc::SpecularWorkflow specularWorkflow =
+         static_cast<ispc::SpecularWorkflow>(me->get(attrUseSpecularWorkflow));
+     if (specularWorkflow == ispc::SPECULAR_WORKFLOW_SPECULAR) {
+-        // We can't support this until we implement Schlick fresnel so do nothing for now.
+-        // Phase 2: implement Schlick which takes specular color directly
++        // Modo: with MOONRAY_MODO_USD_SPECULAR the specular colour is reflected by Schlick's Fresnel. Off, as
++        // MoonRay's source: we can't support this until we implement Schlick fresnel so do nothing for now.
++        if (modoUsdSpecular()) {
++        const auto value = evalColor(me, attrSpecularColor, tls, state);
++        const scene_rdl2::math::Color specular(
++                scene_rdl2::math::saturate(value.r), scene_rdl2::math::saturate(value.g),
++                scene_rdl2::math::saturate(value.b));
++        if (!scene_rdl2::math::isBlack(specular)) {
++            bsdfBuilder.addSchlickReflection(N, specular, roughness,
++                                            scene_rdl2::math::isZero(roughness), aovSpecular);
++        }
++        }
+     } else { // SPECULAR_WORKFLOW_METALNESS
+         const float metallic = evalFloat(me, attrMetallic, tls, state);
+         if (scene_rdl2::math::isZero(metallic)) {
+diff --git a/dso/material/UsdPreviewSurface/UsdPreviewSurface.ispc b/dso/material/UsdPreviewSurface/UsdPreviewSurface.ispc
+index dc8c4c1..25771c0 100644
+--- a/dso/material/UsdPreviewSurface/UsdPreviewSurface.ispc
++++ b/dso/material/UsdPreviewSurface/UsdPreviewSurface.ispc
+@@ -10,6 +10,15 @@
+ 
+ #include <moonray/rendering/shading/ispc/MaterialApi.isph>
+ 
++// Modo: the specular workflow reflects its specularColor (MOONRAY_MODO_USD_SPECULAR, tools/port_source_switches.py).
++uniform bool gModoUsdSpecular = false;
++
++export void
++UsdPreviewSurface_setModoSpecular(uniform bool on)
++{
++    gModoUsdSpecular = on;
++}
++
+ void
+ addMirrorDielectricLobe(varying BsdfBuilder& bsdfBuilder,
+                         const varying Vec3f& N,
+@@ -182,8 +191,18 @@ shade(const uniform Material * uniform  me,
+     // Specular
+     const uniform SpecularWorkflow specularWorkflow = (SpecularWorkflow)getAttrUseSpecularWorkflow(me);
+     if (specularWorkflow == SPECULAR_WORKFLOW_SPECULAR) {
+-        // We can't support this until we implement Schlick fresnel so do nothing for now.
+-        // Phase 2: implement Schlick which takes specular color directly
++        // Modo: off, as MoonRay's source: we can't support this until we implement Schlick fresnel so do nothing.
++        if (gModoUsdSpecular) {
++        const Color value = evalAttrSpecularColor(me, tls, state);
++        const Color specular = Color_ctor(saturate(value.r), saturate(value.g), saturate(value.b));
++        if (!isBlack(specular)) {
++            if (isZero(roughness)) {
++                BsdfBuilder_addSchlickReflection(bsdfBuilder, N, specular, roughness, true, aovSpecular);
++            } else {
++                BsdfBuilder_addSchlickReflection(bsdfBuilder, N, specular, roughness, false, aovSpecular);
++            }
++        }
++        }
+     } else { // SPECULAR_WORKFLOW_METALNESS
+         const float metallic = evalAttrMetallic(me, tls, state);
+         if (isZero(metallic)) {

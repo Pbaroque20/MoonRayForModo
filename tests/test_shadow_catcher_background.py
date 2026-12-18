@@ -6,6 +6,8 @@ import pathlib
 import sys
 import unittest
 
+import native_patches
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -103,9 +105,9 @@ class ShadowCatcherBackgroundTests(unittest.TestCase):
         self.assertIn('const float3 b = runningMean(', kernel)
 
     def test_patch_exported(self):
-        patch = text('patches/native-windows/moonray.patch')
+        patch = native_patches.text('moonray')
         self.assertTrue('modoCatcherBackground' in patch and 'modoMatteCatcherAt' in patch and 'modoTakeAlpha' in patch,
-                        'moonray.patch is to be exported again (tools/export_native_patches.py)')
+                        'MoonRay\'s patches lack the shadow catcher\'s background (patches/native-windows/features)')
 
     def test_xpu2_and_moonlightipr_show_the_background(self):
         integrator = text('xpu2/interactive/async_integrator.h')

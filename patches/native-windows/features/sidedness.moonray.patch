@@ -1,0 +1,81 @@
+diff --git a/lib/rendering/rt/EmbreeAccelerator.cc b/lib/rendering/rt/EmbreeAccelerator.cc
+index 4f72b12..bc42b02 100644
+--- a/lib/rendering/rt/EmbreeAccelerator.cc
++++ b/lib/rendering/rt/EmbreeAccelerator.cc
+@@ -380,8 +380,13 @@ private:
+         bool hasVolumeAssignment = geomMesh.hasVolumeAssignment(mLayer);
+         // force volume primitive to be two sided for odd-even test
+         if (geomMesh.getIsSingleSided() && !hasVolumeAssignment) {
+-            filterManager->addIntersectionFilter(&backFaceCullingFilter);
+-            filterManager->addOcclusionFilter(&backFaceCullingFilter);
++            if (modoSidedness()) {
++                // Modo: back faces turned away from the camera alone (tools/port_sidedness.py).
++                filterManager->addIntersectionFilter(&modoCameraBackFaceFilter);
++            } else {
++                filterManager->addIntersectionFilter(&backFaceCullingFilter);
++                filterManager->addOcclusionFilter(&backFaceCullingFilter);
++            }
+         }
+         filterManager->addIntersectionFilter(&bssrdfTraceSetIntersectionFilter);
+         if (hasVolumeAssignment) {
+diff --git a/lib/rendering/rt/IntersectionFilters.cc b/lib/rendering/rt/IntersectionFilters.cc
+index 6bd06f2..748795c 100644
+--- a/lib/rendering/rt/IntersectionFilters.cc
++++ b/lib/rendering/rt/IntersectionFilters.cc
+@@ -329,6 +329,42 @@ backFaceCullingFilter(const RTCFilterFunctionNArguments* args)
+     }
+ }
+ 
++// Modo: a single-sided face's back is not seen by the camera, as Modo's Double Sided off has it; every other ray, shadows
++// among them, meets it (tools/port_sidedness.py). Unless MOONRAY_MODO_SIDEDNESS=0.
++bool
++modoSidedness()
++{
++    static const bool on = [] {
++        const char* value = std::getenv("MOONRAY_MODO_SIDEDNESS");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++void
++modoCameraBackFaceFilter(const RTCFilterFunctionNArguments* args)
++{
++    int* valid = args->valid;
++    unsigned int N = args->N;
++    RTCRayN* rays = args->ray;
++    RTCHitN* hits = args->hit;
++    for (unsigned int index = 0; index < N; ++index) {
++        if (valid[index] == 0) {
++            continue;
++        }
++        if (RTCRayN_mask(rays, N, index) != scene_rdl2::rdl2::CAMERA) {
++            continue;
++        }
++        float dotProduct =
++            RTCRayN_dir_x(rays, N, index) * RTCHitN_Ng_x(hits, N, index) +
++            RTCRayN_dir_y(rays, N, index) * RTCHitN_Ng_y(hits, N, index) +
++            RTCRayN_dir_z(rays, N, index) * RTCHitN_Ng_z(hits, N, index);
++        if (dotProduct >= 0.0f) {
++            valid[index] = 0;
++        }
++    }
++}
++
+ void
+ skipOcclusionFilter(const RTCFilterFunctionNArguments* args)
+ {
+diff --git a/lib/rendering/rt/IntersectionFilters.h b/lib/rendering/rt/IntersectionFilters.h
+index a33013b..1976f7a 100644
+--- a/lib/rendering/rt/IntersectionFilters.h
++++ b/lib/rendering/rt/IntersectionFilters.h
+@@ -15,6 +15,9 @@ void manifoldVolumeIntervalFilter(const RTCFilterFunctionNArguments* args);
+ void bssrdfTraceSetIntersectionFilter(const RTCFilterFunctionNArguments* args);
+ 
+ void backFaceCullingFilter(const RTCFilterFunctionNArguments* args);
++// Modo: a single-sided face's back turned away from camera rays alone (tools/port_sidedness.py).
++void modoCameraBackFaceFilter(const RTCFilterFunctionNArguments* args);
++bool modoSidedness();
+ 
+ void skipOcclusionFilter(const RTCFilterFunctionNArguments* args);
+ 

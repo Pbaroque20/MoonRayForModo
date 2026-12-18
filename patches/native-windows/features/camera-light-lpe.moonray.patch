@@ -1,0 +1,70 @@
+diff --git a/lib/rendering/pbr/handlers/RayHandlers.cc b/lib/rendering/pbr/handlers/RayHandlers.cc
+index cfaa043..8d0bf0f 100644
+--- a/lib/rendering/pbr/handlers/RayHandlers.cc
++++ b/lib/rendering/pbr/handlers/RayHandlers.cc
+@@ -564,6 +564,7 @@ rayBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                 // primary rays intersected any lights, so we can include their contribution if visible.
+ 
+                 const Light *hitLight = nullptr;
++                const Light *modoCameraLight = nullptr; // Modo: the light seen (tools/port_camera_light_lpe.py)
+                 if (rs->mRay.getDepth() == 0) {
+ 
+                     LightIntersection hitLightIsect;
+@@ -576,6 +577,7 @@ rayBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                     IntegratorSample1D lightChoiceSamples(sid);
+                     hitLight = fs.mScene->intersectVisibleLight(rs->mRay,
+                         sInfiniteLightDistance, lightChoiceSamples, hitLightIsect, numHits);
++                    modoCameraLight = hitLight;
+ 
+                     if (hitLight) {
+                         // Evaluate the radiance on the selected light in camera.
+@@ -690,6 +692,14 @@ rayBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                         // transition already computed in PathIntegratorBundled
+                         lpeStateId = rs->mPathVertex.lpeStateIdLight;
+                     }
++                    // Modo: what the two branches above lose as they end.
++                    static const bool modoCameraLightOn = [] {
++                        const char *value = std::getenv("MOONRAY_MODO_CAMERA_LIGHT_LPE");
++                        return !value || value[0] != '0';
++                    }();
++                    if (modoCameraLightOn && modoCameraLight && rs->mPathVertex.lpeStateId >= 0) {
++                        lpeStateId = lightAovs.lightEventTransition(pbrTls, rs->mPathVertex.lpeStateId, modoCameraLight);
++                    }
+ 
+                     if (lpeStateId >= 0) {
+                         // accumulate results. As this has to do with directly hitting a light, we don't have
+diff --git a/lib/rendering/pbr/handlers/XPURayHandlers.cc b/lib/rendering/pbr/handlers/XPURayHandlers.cc
+index bf65808..dbf1b67 100644
+--- a/lib/rendering/pbr/handlers/XPURayHandlers.cc
++++ b/lib/rendering/pbr/handlers/XPURayHandlers.cc
+@@ -547,6 +547,7 @@ xpuRayBundleHandler(mcrt_common::ThreadLocalState *tls,
+                 // primary rays intersected any lights, so we can include their contribution if visible.
+ 
+                 const Light *hitLight = nullptr;
++                const Light *modoCameraLight = nullptr; // Modo: the light seen (tools/port_camera_light_lpe.py)
+                 if (rs->mRay.getDepth() == 0) {
+ 
+                     LightIntersection hitLightIsect;
+@@ -559,6 +560,7 @@ xpuRayBundleHandler(mcrt_common::ThreadLocalState *tls,
+                     IntegratorSample1D lightChoiceSamples(sid);
+                     hitLight = fs.mScene->intersectVisibleLight(rs->mRay,
+                         sInfiniteLightDistance, lightChoiceSamples, hitLightIsect, numHits);
++                    modoCameraLight = hitLight;
+ 
+                     if (hitLight) {
+                         // Evaluate the radiance on the selected light in camera.
+@@ -673,6 +675,14 @@ xpuRayBundleHandler(mcrt_common::ThreadLocalState *tls,
+                         // transition already computed in PathIntegratorBundled
+                         lpeStateId = rs->mPathVertex.lpeStateIdLight;
+                     }
++                    // Modo: what the two branches above lose as they end.
++                    static const bool modoCameraLightOn = [] {
++                        const char *value = std::getenv("MOONRAY_MODO_CAMERA_LIGHT_LPE");
++                        return !value || value[0] != '0';
++                    }();
++                    if (modoCameraLightOn && modoCameraLight && rs->mPathVertex.lpeStateId >= 0) {
++                        lpeStateId = lightAovs.lightEventTransition(pbrTls, rs->mPathVertex.lpeStateId, modoCameraLight);
++                    }
+ 
+                     if (lpeStateId >= 0) {
+                         // accumulate results. As this has to do with directly hitting a light, we don't have

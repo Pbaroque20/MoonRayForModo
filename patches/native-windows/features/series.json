@@ -1,7 +1,363 @@
 {
   "note": "Feature patches applied on top of each repository's own patch (sources.json), in this order, by tools/apply_feature_patches.py. Each is one MoonRay Source Override, described in patches/native-windows/README.md.",
   "patches": [
-    {"patch": "rotation-axis.patch", "repo": "upstream/openmoonray/moonray/moonray", "switch": "MOONRAY_MODO_ROTATION_AXIS"},
-    {"patch": "rotation-keys.patch", "repo": "upstream/openmoonray/moonray/moonray", "switch": "MOONRAY_MODO_ROTATION_KEYS"}
+    {
+      "patch": "checkpoint-signal.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_checkpoint_signal.py",
+      "split": true
+    },
+    {
+      "patch": "dso-build.cmake_modules.patch",
+      "repo": "upstream/openmoonray/cmake_modules",
+      "script": "tools/port_dso_build.py",
+      "split": true
+    },
+    {
+      "patch": "image-io.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_image_io.py",
+      "split": true
+    },
+    {
+      "patch": "process-files.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_process_files.py",
+      "split": true
+    },
+    {
+      "patch": "ray-link.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_ray_link.py",
+      "split": true
+    },
+    {
+      "patch": "render-link.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_render_link.py",
+      "split": true
+    },
+    {
+      "patch": "render-stats.scene_rdl2.patch",
+      "repo": "upstream/openmoonray/moonray/scene_rdl2",
+      "script": "tools/port_render_stats.py",
+      "split": true
+    },
+    {
+      "patch": "render-stats.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_render_stats.py",
+      "split": true
+    },
+    {
+      "patch": "sampling.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_sampling.py",
+      "split": true
+    },
+    {
+      "patch": "shading-link.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_shading_link.py",
+      "split": true
+    },
+    {
+      "patch": "windows-wait.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_windows_wait.py",
+      "split": true
+    },
+    {
+      "patch": "xpu.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_xpu.py",
+      "split": true
+    },
+    {
+      "patch": "xpu.mcrt_denoise.patch",
+      "repo": "upstream/openmoonray/moonray/mcrt_denoise",
+      "script": "tools/port_xpu.py",
+      "split": true
+    },
+    {
+      "patch": "denoise.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_denoise.py",
+      "split": true
+    },
+    {
+      "patch": "persistent.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_persistent.py",
+      "split": true
+    },
+    {
+      "patch": "buckets.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_buckets.py",
+      "split": true
+    },
+    {
+      "patch": "instance-motion.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_instance_motion.py",
+      "split": true
+    },
+    {
+      "patch": "crypto-categories.scene_rdl2.patch",
+      "repo": "upstream/openmoonray/moonray/scene_rdl2",
+      "script": "tools/port_crypto_categories.py",
+      "split": true
+    },
+    {
+      "patch": "crypto-categories.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_crypto_categories.py",
+      "split": true
+    },
+    {
+      "patch": "runtime-paths.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_runtime_paths.py",
+      "split": true
+    },
+    {
+      "patch": "cl1-pool-scale.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "commit": "8671e4fc",
+      "split": true
+    },
+    {
+      "patch": "drain.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_drain.py",
+      "split": true
+    },
+    {
+      "patch": "important.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_important.py",
+      "split": true
+    },
+    {
+      "patch": "toon-terminator.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_toon_terminator.py",
+      "split": true
+    },
+    {
+      "patch": "crypto-volumes.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_crypto_volumes.py",
+      "split": true
+    },
+    {
+      "patch": "crypto-once.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_crypto_once.py",
+      "split": true
+    },
+    {
+      "patch": "fog-alpha.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_fog_alpha.py",
+      "split": true
+    },
+    {
+      "patch": "usd-specular.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_source_switches.py",
+      "split": true
+    },
+    {
+      "patch": "opaque-alpha.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_source_switches.py",
+      "split": true
+    },
+    {
+      "patch": "transmission-roughness.moonshine.patch",
+      "repo": "upstream/openmoonray/moonray/moonshine",
+      "script": "tools/port_source_switches.py",
+      "split": true
+    },
+    {
+      "patch": "auto-xpu.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_source_switches.py",
+      "split": true
+    },
+    {
+      "patch": "toon-lines.moonshine.patch",
+      "repo": "upstream/openmoonray/moonray/moonshine",
+      "commit": "9c7a2c9f",
+      "split": true
+    },
+    {
+      "patch": "denoise-overrides.mcrt_denoise.patch",
+      "repo": "upstream/openmoonray/moonray/mcrt_denoise",
+      "script": "tools/port_denoise_overrides.py",
+      "split": true
+    },
+    {
+      "patch": "camera-light-lpe.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_camera_light_lpe.py",
+      "split": true
+    },
+    {
+      "patch": "dso-search.scene_rdl2.patch",
+      "repo": "upstream/openmoonray/moonray/scene_rdl2",
+      "script": "tools/port_dso_search.py",
+      "split": true
+    },
+    {
+      "patch": "dso-search.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_dso_search.py",
+      "split": true
+    },
+    {
+      "patch": "mirrored-meshes.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_mirrored_meshes.py",
+      "split": true
+    },
+    {
+      "patch": "scalar-emission.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_scalar_emission.py",
+      "split": true
+    },
+    {
+      "patch": "tilt-shift.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_tilt_shift.py",
+      "split": true
+    },
+    {
+      "patch": "glass-alpha.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_glass_alpha.py",
+      "split": true
+    },
+    {
+      "patch": "shadow-catcher.scene_rdl2.patch",
+      "repo": "upstream/openmoonray/moonray/scene_rdl2",
+      "script": "tools/port_shadow_catcher.py",
+      "split": true
+    },
+    {
+      "patch": "shadow-catcher.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_shadow_catcher.py",
+      "split": true
+    },
+    {
+      "patch": "flake-caches.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_flake_caches.py",
+      "split": true
+    },
+    {
+      "patch": "displaced-hard-edges.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_displaced_hard_edges.py",
+      "split": true
+    },
+    {
+      "patch": "mirror-outside-total.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_mirror_outside_total.py",
+      "split": true
+    },
+    {
+      "patch": "thin-glass-shadows.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_thin_glass_shadows.py",
+      "split": true
+    },
+    {
+      "patch": "thin-glass-shadows-v2.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_thin_glass_shadows_v2.py",
+      "split": true
+    },
+    {
+      "patch": "camera-only-lights.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_camera_only_lights.py",
+      "split": true
+    },
+    {
+      "patch": "cookie-unblurred.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_cookie_unblurred.py",
+      "split": true
+    },
+    {
+      "patch": "wireframe-presence.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_wireframe_presence.py",
+      "split": true
+    },
+    {
+      "patch": "srgb-curve.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_srgb_curve.py",
+      "split": true
+    },
+    {
+      "patch": "booleans.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_booleans.py",
+      "split": true
+    },
+    {
+      "patch": "rainbow.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_rainbow.py",
+      "split": true
+    },
+    {
+      "patch": "round-edges.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_round_edges.py",
+      "split": true
+    },
+    {
+      "patch": "round-edges.moonshine.patch",
+      "repo": "upstream/openmoonray/moonray/moonshine",
+      "script": "tools/port_round_edges.py",
+      "split": true
+    },
+    {
+      "patch": "open-mesh-refraction.scene_rdl2.patch",
+      "repo": "upstream/openmoonray/moonray/scene_rdl2",
+      "script": "tools/port_open_mesh_refraction.py",
+      "split": true
+    },
+    {
+      "patch": "open-mesh-refraction.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_open_mesh_refraction.py",
+      "split": true
+    },
+    {
+      "patch": "sidedness.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_sidedness.py",
+      "split": true
+    },
+    {
+      "patch": "rotation-axis.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "switch": "MOONRAY_MODO_ROTATION_AXIS"
+    },
+    {
+      "patch": "rotation-keys.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "switch": "MOONRAY_MODO_ROTATION_KEYS"
+    }
   ]
 }

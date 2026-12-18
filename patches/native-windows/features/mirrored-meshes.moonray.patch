@@ -1,0 +1,89 @@
+diff --git a/lib/rendering/geom/prim/OpenSubdivMesh.cc b/lib/rendering/geom/prim/OpenSubdivMesh.cc
+index baa2feb..84b4da6 100644
+--- a/lib/rendering/geom/prim/OpenSubdivMesh.cc
++++ b/lib/rendering/geom/prim/OpenSubdivMesh.cc
+@@ -37,6 +37,20 @@
+ #include <limits>
+ #include <numeric>
+ 
++
++namespace {
++// Modo: a mesh its placement mirrors (tools/port_mirrored_meshes.py): its winding is turned over by the mirror, its own
++// normals are not. Unless MOONRAY_MODO_MIRRORED_MESHES=0.
++bool modoMirrored(const moonray::shading::XformSamples& xforms)
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_MIRRORED_MESHES");
++        return !value || value[0] != '0';
++    }();
++    return on && !xforms.empty() && xforms[0].l.det() < 0.0f;
++}
++} // namespace
++
+ namespace moonray {
+ namespace geom {
+ namespace internal {
+@@ -2162,7 +2176,8 @@ OpenSubdivMesh::tessellate(const TessellationParams& tessellationParams,
+                                          {StandardAttributes::sdPdt, Vec3Type::VECTOR}});
+ 
+     // reverse normals reverses orientation and negates normals
+-    if (mIsNormalReversed) {
++    // Modo: so does a mirror, by its own (tools/port_mirrored_meshes.py); the two together cancel.
++    if (mIsNormalReversed != modoMirrored(mControlMeshData->mXforms)) {
+         reverseOrientation(mControlMeshData->mFaceVertexCount,
+                            mControlMeshData->mIndices,
+                            mAttributes);
+diff --git a/lib/rendering/geom/prim/PolyMesh.cc b/lib/rendering/geom/prim/PolyMesh.cc
+index f542c19..34b092a 100644
+--- a/lib/rendering/geom/prim/PolyMesh.cc
++++ b/lib/rendering/geom/prim/PolyMesh.cc
+@@ -20,6 +20,20 @@
+ #include <moonray/rendering/geom/BakedAttribute.h>
+ #include <scene_rdl2/common/math/MathUtil.h>
+ 
++
++namespace {
++// Modo: a mesh its placement mirrors (tools/port_mirrored_meshes.py): its winding is turned over by the mirror, its own
++// normals are not. Unless MOONRAY_MODO_MIRRORED_MESHES=0.
++bool modoMirrored(const moonray::shading::XformSamples& xforms)
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_MIRRORED_MESHES");
++        return !value || value[0] != '0';
++    }();
++    return on && !xforms.empty() && xforms[0].l.det() < 0.0f;
++}
++} // namespace
++
+ namespace moonray {
+ namespace geom {
+ namespace internal {
+@@ -168,6 +182,8 @@ PolyMesh::tessellate(const TessellationParams& tessellationParams,
+         mIsTessellated = false;
+     }
+ 
++    // Modo: whether the placement mirrors the mesh, asked before initAttributesAndDisplace lets its data go.
++    const bool modoMirror = modoMirrored(mPolyMeshData->mXforms);
+     initAttributesAndDisplace(pRdlLayer,
+                               baseFaceCount,
+                               baseVertexCount,
+@@ -177,7 +193,8 @@ PolyMesh::tessellate(const TessellationParams& tessellationParams,
+                               tessellationParams.mWorld2Render);
+ 
+     // reverse normals reverses orientation and negates normals
+-    if (mIsNormalReversed) {
++    // Modo: so does a mirror, by its own (tools/port_mirrored_meshes.py); the two together cancel.
++    if (mIsNormalReversed != modoMirror) {
+         size_t faceVertexCount = mIsTessellated ?
+                                  sQuadVertexCount :
+                                  baseFaceVertexCount;
+@@ -1013,6 +1030,9 @@ PolyMesh::initAttributesAndDisplace(const scene_rdl2::rdl2::Layer *pRdlLayer,
+ 
+     if (hasDisplacement) {
+         displaceMesh(pRdlLayer, world2render);
++    // reverses its orientation (tools/port_mirrored_meshes.py).
++    if (calculateSmoothNormal && modoMirrored(mPolyMeshData->mXforms)) {
++        getAttributes()->negateNormal();
+     }
+ 
+     // if it's not real time mode, we don't need the smooth normal utility

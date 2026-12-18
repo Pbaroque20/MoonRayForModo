@@ -1,0 +1,217 @@
+diff --git a/lib/rendering/pbr/core/ModoFogAlpha.h b/lib/rendering/pbr/core/ModoFogAlpha.h
+new file mode 100644
+index 0000000..3c790ef
+--- /dev/null
++++ b/lib/rendering/pbr/core/ModoFogAlpha.h
+@@ -0,0 +1,20 @@
++// Modo: fog in a camera ray's alpha past a see-through surface (tools/port_fog_alpha.py).
++#pragma once
++
++#include <cstdlib>
++
++namespace moonray {
++namespace pbr {
++
++/// True unless MoonRay was started with MOONRAY_MODO_FOG_ALPHA=0. Read once.
++inline bool modoFogAlpha()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_FOG_ALPHA");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++} // namespace pbr
++} // namespace moonray
+diff --git a/lib/rendering/pbr/core/RayState.hh b/lib/rendering/pbr/core/RayState.hh
+index 2e41df1..d6e2720 100644
+--- a/lib/rendering/pbr/core/RayState.hh
++++ b/lib/rendering/pbr/core/RayState.hh
+@@ -93,6 +93,8 @@
+     HVD_VALIDATE(PathVertex, lpeStateId);           \
+     HVD_VALIDATE(PathVertex, lpeStateIdLight);      \
+     HVD_VALIDATE(PathVertex, lobeType);             \
++    HVD_VALIDATE(PathVertex, modoFogFront);         \
++    HVD_VALIDATE(PathVertex, modoFogPending);       \
+     HVD_END_VALIDATION
+ 
+ 
+diff --git a/lib/rendering/pbr/handlers/RayHandlers.cc b/lib/rendering/pbr/handlers/RayHandlers.cc
+index 740210e..cfaa043 100644
+--- a/lib/rendering/pbr/handlers/RayHandlers.cc
++++ b/lib/rendering/pbr/handlers/RayHandlers.cc
+@@ -15,6 +15,7 @@
+ #include <moonray/rendering/mcrt_common/ThreadLocalState.h>
+ #include <moonray/rendering/pbr/core/PathVisualizer.h>
+ #include <moonray/rendering/pbr/core/PbrTLState.h>
++#include <moonray/rendering/pbr/core/ModoFogAlpha.h>
+ #include <moonray/rendering/pbr/core/RayState.h>
+ #include <moonray/rendering/pbr/core/Scene.h>
+ #include <moonray/rendering/pbr/integrator/PathIntegrator.h>
+@@ -368,6 +369,13 @@ rayBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+         rs.mVolTalpha = vt.mTransmittanceAlpha;
+         rs.mVolTm = vt.mTransmittanceMin;
+         rs.mVolumeSurfaceT = volumeSurfaceT;
++        // Modo: the volumes a camera ray passed are counted in its alpha once, and what lies behind them as much as
++        // shows through (tools/port_fog_alpha.py).
++        if (modoFogAlpha() && ray.getDepth() == 0) {
++            const float shown = rs.mVolHit ? reduceTransparency(vt.mTransmittanceAlpha) : 1.f;
++            pv.modoFogPending += pv.pathPixelWeight * pv.modoFogFront * (1.f - shown);
++            pv.modoFogFront *= shown;
++        }
+     }
+ 
+     CHECK_CANCELLATION(pbrTls, return);
+@@ -482,7 +490,8 @@ rayBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                     // We will add the radiance from the volume to the radiance
+                     // queue and set the alpha based on the volume alpha.
+                     const float alpha = ray.getDepth() == 0 ?
+-                        rs.mPathVertex.pathPixelWeight * (1.0f - reduceTransparency(rs.mVolTalpha)) : 0.f;
++                        (modoFogAlpha() ? rs.mPathVertex.modoFogPending :
++                         rs.mPathVertex.pathPixelWeight * (1.0f - reduceTransparency(rs.mVolTalpha))) : 0.f;
+                     BundledRadiance rad;
+                     rad.mRadiance = RenderColor(rs.mVolRad.r, rs.mVolRad.g, rs.mVolRad.b, alpha);
+                     rad.mPathPixelWeight = rs.mPathVertex.pathPixelWeight;
+@@ -606,6 +615,13 @@ rayBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                     }
+                 }
+ 
++                // Modo: a camera ray that hits nothing counts the volumes it passed, as much as shows through
++                // those before them (tools/port_fog_alpha.py).
++                if (modoFogAlpha() && rs->mRay.getDepth() == 0) {
++                    alpha = rs->mPathVertex.modoFogPending;
++                }
++                }
++
+                 // add in any volume radiance
+                 radiance += rs->mVolRad;
+ 
+diff --git a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
+index f8e028d..a9ed134 100644
+--- a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
++++ b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
+@@ -561,6 +561,11 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                         presenceRay->mPathVertex.pathThroughput *= (1.f - presences[i]);
+                         presenceRay->mPathVertex.presenceDepth++;
+                         presenceRay->mPathVertex.totalPresence = totalPresence;
++                        // Modo: the fog's opacity not yet counted goes with the continuation only when this surface,
++                        // which counts it, is not shaded (tools/port_fog_alpha.py).
++                        if (presences[i] > 0.f) {
++                            presenceRay->mPathVertex.modoFogPending = 0.f;
++                        }
+                         presenceRay->mRay.geomID = -1;
+                         presenceRay->mRay.primID = -1;
+                         presenceRay->mRay.instID = -1;
+diff --git a/lib/rendering/pbr/handlers/XPURayHandlers.cc b/lib/rendering/pbr/handlers/XPURayHandlers.cc
+index af90cc9..bf65808 100644
+--- a/lib/rendering/pbr/handlers/XPURayHandlers.cc
++++ b/lib/rendering/pbr/handlers/XPURayHandlers.cc
+@@ -14,6 +14,7 @@
+ #include <moonray/rendering/mcrt_common/ProfileAccumulatorHandles.h>
+ #include <moonray/rendering/mcrt_common/ThreadLocalState.h>
+ #include <moonray/rendering/pbr/core/PbrTLState.h>
++#include <moonray/rendering/pbr/core/ModoFogAlpha.h>
+ #include <moonray/rendering/pbr/core/RayState.h>
+ #include <moonray/rendering/pbr/integrator/PathIntegrator.h>
+ #include <moonray/rendering/pbr/integrator/PathIntegratorUtil.h>
+@@ -366,6 +367,13 @@ xpuRayBundleHandler(mcrt_common::ThreadLocalState *tls,
+         rs.mVolTalpha = vt.mTransmittanceAlpha;
+         rs.mVolTm = vt.mTransmittanceMin;
+         rs.mVolumeSurfaceT = volumeSurfaceT;
++        // Modo: the volumes a camera ray passed are counted in its alpha once, and what lies behind them as much as
++        // shows through (tools/port_fog_alpha.py).
++        if (modoFogAlpha() && ray.getDepth() == 0) {
++            const float shown = rs.mVolHit ? reduceTransparency(vt.mTransmittanceAlpha) : 1.f;
++            pv.modoFogPending += pv.pathPixelWeight * pv.modoFogFront * (1.f - shown);
++            pv.modoFogFront *= shown;
++        }
+     }
+ 
+     CHECK_CANCELLATION(pbrTls, return);
+@@ -465,7 +473,8 @@ xpuRayBundleHandler(mcrt_common::ThreadLocalState *tls,
+                     // We will add the radiance from the volume to the radiance
+                     // queue and set the alpha based on the volume alpha.
+                     const float alpha = ray.getDepth() == 0 ?
+-                        rs.mPathVertex.pathPixelWeight * (1.0f - reduceTransparency(rs.mVolTalpha)) : 0.f;
++                        (modoFogAlpha() ? rs.mPathVertex.modoFogPending :
++                         rs.mPathVertex.pathPixelWeight * (1.0f - reduceTransparency(rs.mVolTalpha))) : 0.f;
+                     BundledRadiance rad;
+                     rad.mRadiance = RenderColor(rs.mVolRad.r, rs.mVolRad.g, rs.mVolRad.b, alpha);
+                     rad.mPathPixelWeight = rs.mPathVertex.pathPixelWeight;
+@@ -589,6 +598,13 @@ xpuRayBundleHandler(mcrt_common::ThreadLocalState *tls,
+                     }
+                 }
+ 
++                // Modo: a camera ray that hits nothing counts the volumes it passed, as much as shows through
++                // those before them (tools/port_fog_alpha.py).
++                if (modoFogAlpha() && rs->mRay.getDepth() == 0) {
++                    alpha = rs->mPathVertex.modoFogPending;
++                }
++                }
++
+                 // add in any volume radiance
+                 radiance += rs->mVolRad;
+ 
+diff --git a/lib/rendering/pbr/integrator/PathIntegrator.cc b/lib/rendering/pbr/integrator/PathIntegrator.cc
+index 000fa35..1dbd849 100644
+--- a/lib/rendering/pbr/integrator/PathIntegrator.cc
++++ b/lib/rendering/pbr/integrator/PathIntegrator.cc
+@@ -17,6 +17,7 @@
+ #include <moonray/rendering/pbr/core/Constants.h>
+ #include <moonray/rendering/pbr/core/Cryptomatte.h>
+ #include "ModoCryptoVolumes.h"
++#include <moonray/rendering/pbr/core/ModoFogAlpha.h>
+ #include <moonray/rendering/pbr/core/DeepBuffer.h>
+ #include <moonray/rendering/pbr/core/PathVisualizer.h>
+ #include <moonray/rendering/pbr/core/RayState.h>
+@@ -1189,6 +1190,8 @@ PathIntegrator::initPrimaryRay(pbr::TLState *pbrTls,
+     pv.hairDepth = 0;
+     pv.volumeDepth = 0;
+     pv.accumOpacity = 0;
++    pv.modoFogFront = 1.f;
++    pv.modoFogPending = 0.f;
+     pv.lpeStateId = 0;
+     pv.lobeType = 0;
+ 
+@@ -1565,7 +1568,10 @@ PathIntegrator::computeRadiancePresence(pbr::TLState *pbrTls, mcrt_common::RayDi
+     }
+ 
+     vt.mTransmittanceE *= vtPresence.mTransmittanceE;
+-    transparency = (1 - presence) * presenceTransparency;
++    // Modo: the volumes before this surface hide what is behind it too, as MoonRay's cutout above has it
++    // (tools/port_fog_alpha.py).
++    transparency = (modoFogAlpha() ? reduceTransparency(vt.mTransmittanceAlpha) : 1.f) *
++                   (1 - presence) * presenceTransparency;
+     return presenceRadiance;
+ }
+ 
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc b/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc
+index 05df5b0..1520ae1 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc
++++ b/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc
+@@ -120,7 +120,12 @@ fillBundledRadiance(       uniform PbrTLState *     uniform pbrTls,
+     // For each primary ray which takes this code path, we want to initialize
+     // the frame buffer alpha to the pathPixelWeight. Rays at higher depths only
+     // subtract transparency from this value.
+-    const varying float alpha = (depth ? 0.f : pathPixelWeight) - transparency * pathPixelWeight;
++    varying float alpha = (depth ? 0.f : pathPixelWeight) - transparency * pathPixelWeight;
++    // Modo: a camera ray's alpha counts the volumes it passed once, and the rest as much as shows through them
++    // (tools/port_fog_alpha.py); with MOONRAY_MODO_FOG_ALPHA=0 these are 0 and 1.
++    if (depth == 0) {
++        alpha = rayState.mPathVertex.modoFogPending + rayState.mPathVertex.modoFogFront * alpha;
++    }
+ 
+     if (!isBlack(radiance) || !isEqual(pathPixelWeight, 0.f) || !isEqual(alpha, 0.f)) {
+ 
+@@ -294,6 +299,10 @@ integrateBundled( const uniform PathIntegrator * uniform this,
+         if ((1 << programIndex) & bsdf->mEarlyTerminationMask) {
+             if (rayDepth == 0) {
+                 transparency = reduceTransparency(rs->mVolTalpha);
++                // Modo: with the volumes counted as pending (tools/port_fog_alpha.py), a cutout adds nothing more.
++                if (pv.modoFogFront < 1.f || pv.modoFogPending > 0.f) {
++                    transparency = 1.f;
++                }
+             } else {
+                 transparency = reduceTransparency(pv.pathThroughput);
+             }

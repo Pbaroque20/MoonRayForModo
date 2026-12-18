@@ -1,0 +1,91 @@
+diff --git a/lib/rendering/pbr/core/Aov.cc b/lib/rendering/pbr/core/Aov.cc
+index e66fdab..4c1a2e9 100644
+--- a/lib/rendering/pbr/core/Aov.cc
++++ b/lib/rendering/pbr/core/Aov.cc
+@@ -985,6 +985,19 @@ aovSetStateVars(pbr::TLState *pbrTls,
+     }
+ }
+ 
++// Modo: the Wireframe entries times scale (tools/port_wireframe_presence.py).
++void
++aovScaleWireframe(const AovSchema &aovSchema, float scale, float *dest)
++{
++    for (const auto &entry: aovSchema) {
++        if (entry.type() == AOV_TYPE_STATE_VAR && entry.id() == AOV_SCHEMA_ID_WIREFRAME &&
++            entry.filter() == AOV_FILTER_AVG) {
++            *dest *= scale;
++        }
++        dest += entry.numChannels();
++    }
++}
++
+ void
+ aovSetStateVarsVolumeOnly(pbr::TLState *pbrTls,
+                           const AovSchema &aovSchema,
+diff --git a/lib/rendering/pbr/core/Aov.h b/lib/rendering/pbr/core/Aov.h
+index 926c475..d4af72e 100644
+--- a/lib/rendering/pbr/core/Aov.h
++++ b/lib/rendering/pbr/core/Aov.h
+@@ -328,6 +328,9 @@ void aovSetStateVars(pbr::TLState *pbrTls,
+                      float *dest,
+                      float tHit);
+ 
++// Modo: the Wireframe entries of dest (as aovSetStateVars filled it) times scale (tools/port_wireframe_presence.py).
++void aovScaleWireframe(const AovSchema &aovSchema, float scale, float *dest);
++
+ // Same as above but called when we have volume position/depth AOVs
+ //  but no hard-surface isect.
+ void aovSetStateVarsVolumeOnly(pbr::TLState *pbrTls,
+diff --git a/lib/rendering/pbr/core/ModoWireframePresence.h b/lib/rendering/pbr/core/ModoWireframePresence.h
+new file mode 100644
+index 0000000..6a81ee0
+--- /dev/null
++++ b/lib/rendering/pbr/core/ModoWireframePresence.h
+@@ -0,0 +1,20 @@
++// Modo: the Wireframe output weighted by presence in vector mode (tools/port_wireframe_presence.py).
++#pragma once
++
++#include <cstdlib>
++
++namespace moonray {
++namespace pbr {
++
++/// True unless MoonRay was started with MOONRAY_MODO_WIREFRAME_PRESENCE=0. Read once.
++inline bool modoWireframePresence()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_WIREFRAME_PRESENCE");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++} // namespace pbr
++} // namespace moonray
+diff --git a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
+index a9ed134..abd7308 100644
+--- a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
++++ b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
+@@ -4,6 +4,7 @@
+ #include "ShadeBundleHandler.h"
+ 
+ #include <moonray/rendering/pbr/core/Aov.h>
++#include <moonray/rendering/pbr/core/ModoWireframePresence.h>
+ #include <moonray/rendering/pbr/core/Constants.h>
+ 
+ #include <moonray/rendering/shading/AttributeKey.h>
+@@ -316,6 +317,14 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                                  *isect,
+                                  pv.pathPixelWeight,
+                                  aovs);
++                // Modo: the Wireframe at this surface's presence share, as scalar mode writes it; what is seen
++                // through it adds the rest (tools/port_wireframe_presence.py).
++                if (modoWireframePresence()) {
++                    const float presence = shading::presence(&material, shadingTls, shading::State(isect));
++                    if (presence < 1.f) {
++                        aovScaleWireframe(*fs.mAovSchema, presence > 0.f ? presence : 0.f, aovs);
++                    }
++                }
+                 aovAddToBundledQueue(pbrTls,
+                                      *fs.mAovSchema,
+                                      *isect,
