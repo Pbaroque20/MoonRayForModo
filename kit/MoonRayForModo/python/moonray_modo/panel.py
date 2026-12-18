@@ -392,8 +392,13 @@ class Panel(Tools, QtWidgets.QWidget):
         self.region_enabled.toggled.connect(self._region_toggled)
         row.addWidget(self.region_enabled)
         self.focus_pick=QtWidgets.QToolButton();self.focus_pick.setText('Focus');self.focus_pick.setCheckable(True)
-        self.focus_pick.setToolTip('Click, then click a point in the image: the camera focuses on that surface. Right-click the image for Focus Here.')
+        self.focus_pick.setToolTip('Click, then click a point in the image: the camera focuses on that surface. While it is on, the distance '
+                                   'under the pointer shows beside it as you move. Right-click the image for Focus Here.')
         self.focus_pick.toggled.connect(self._focus_armed)
+        # While Focus is armed, the distance under the pointer as it moves (the user, 2026-12-18: the Focus tool "should
+        # provide the updated distance as the user hovers"): read once the pointer has paused this long (_focus_hover).
+        self.focus_hover_timer=QtCore.QTimer(self);self.focus_hover_timer.setSingleShot(True);self.focus_hover_timer.setInterval(40)
+        self.focus_hover_timer.timeout.connect(self._focus_hover)
         row.addWidget(self.focus_pick)
         gear=self.options_button=QtWidgets.QToolButton();gear.setText('Options');gear.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         gear.setMenu(self._options_menu())
@@ -664,8 +669,33 @@ class Panel(Tools, QtWidgets.QWidget):
     def _focus_armed(self,armed):
         if armed:
             self.preview.setCursor(QtCore.Qt.CrossCursor)
-            self.status.setText('Click the point to focus on.')
-        else:self.preview.unsetCursor()
+            # The pointer followed without a button held, for the distance under it (_focus_hover).
+            self._focus_tracking=self.preview.hasMouseTracking();self.preview.setMouseTracking(True)
+            self.status.setText('Click the point to focus on: the distance under the pointer shows as it moves.')
+        else:
+            self.preview.unsetCursor()
+            self.focus_hover_timer.stop();QtWidgets.QToolTip.hideText()
+            self.preview.setMouseTracking(bool(getattr(self,'_focus_tracking',False)))
+
+    def _focus_reading(self,point):
+        """What the Focus tool would set at a point of the picture, in words: the distance to the surface there, as
+        focus_at finds it (focus.depth on the scene the picture was rendered from)."""
+        rect=self.preview.image_rect()
+        if rect.isEmpty() or not rect.contains(QtCore.QPointF(point)):return 'Outside the picture'
+        scene=self._asset_scene
+        if not scene or not scene.get('camera'):return 'Render once, then pick the focus point.'
+        from .focus import depth
+        distance=depth(scene,(point.x()-rect.left())/rect.width(),(point.y()-rect.top())/rect.height())
+        return 'Nothing to focus on here' if distance is None else 'Focus distance %.3f m'%distance
+
+    def _focus_hover(self):
+        """The distance under the pointer, beside it and in the status line, while Focus is armed."""
+        point=getattr(self,'_focus_hover_at',None)
+        if not self.focus_pick.isChecked() or point is None:return
+        try:text=self._focus_reading(point)
+        except Exception as exc:text='Cannot read the distance: %s'%exc
+        QtWidgets.QToolTip.showText(self.preview.mapToGlobal(point+QtCore.QPoint(18,18)),text,self.preview)
+        self.status.setText(text)
 
     def _navigating(self):
         """Whether an Alt drag in the picture moves the render camera: Camera Navigation in RT on, and RT following the scene."""
@@ -735,6 +765,9 @@ class Panel(Tools, QtWidgets.QWidget):
             self.status.setText('Camera navigation stopped: %s'%exc)
 
     def eventFilter(self,watched,event):
+        # Focus armed: the distance under the pointer as it moves (_focus_hover), the event left to the picture.
+        if watched is self.preview and event.type()==QtCore.QEvent.MouseMove and self.focus_pick.isChecked():
+            self._focus_hover_at=event.pos();self.focus_hover_timer.start()
         # Camera Navigation in RT: an Alt drag in the picture moves the render camera (_navigation_event).
         if watched is self.preview and event.type() in (QtCore.QEvent.MouseButtonPress,QtCore.QEvent.MouseMove,QtCore.QEvent.MouseButtonRelease):
             if self._navigation_event(event):return True

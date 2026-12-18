@@ -97,11 +97,23 @@ class RenderBooleans(unittest.TestCase):
 
     def test_select_mesh_here_takes_a_cut_faces_mesh(self):
         panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
-        body = panel[panel.index('    def mesh_at(self,point):'):panel.index('    def volume_at(self,point):')]
+        body = panel[panel.index('    def mesh_at(self,point'):panel.index('    def volume_at(self,point):')]
         self.assertIn("if mesh.get('boolean_owner') is not None:", body)
         place = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/render_booleans.py').read_text(encoding='utf-8')
         self.assertIn("'boolean_owner': mesh['identity'], 'boolean_cutter': cutter['identity']", place)
 
+
+
+class Hover(unittest.TestCase):
+    """While Focus is armed, the distance under the pointer as it moves (the user, 2026-12-18)."""
+    def test_the_distance_follows_the_pointer(self):
+        panel = (pathlib.Path(__file__).resolve().parents[1] / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
+        self.assertIn("self._focus_tracking=self.preview.hasMouseTracking();self.preview.setMouseTracking(True)", panel)
+        self.assertIn("self._focus_hover_at=event.pos();self.focus_hover_timer.start()", panel)
+        self.assertIn("QtWidgets.QToolTip.showText(self.preview.mapToGlobal(point+QtCore.QPoint(18,18)),text,self.preview)", panel)
+        self.assertIn("return 'Nothing to focus on here' if distance is None else 'Focus distance %.3f m'%distance", panel)
+        # Disarmed, the pointer is no longer followed unless it was before.
+        self.assertIn("self.preview.setMouseTracking(bool(getattr(self,'_focus_tracking',False)))", panel)
 
 if __name__ == '__main__':
     unittest.main()
