@@ -170,6 +170,11 @@ def overlap(a, b):
     return all(a[0][i] <= b[1][i] and b[0][i] <= a[1][i] for i in range(3))
 
 
+def item_of(mesh):
+    """The Modo item a captured mesh is a part of: its source_item, else its identity's first part (item|...)."""
+    return str(mesh.get('source_item') or str(mesh.get('identity', '')).split('|')[0])
+
+
 def inside_cutter(cutter, point):
     """Whether a point (world space) is inside a cutter, as sdf_booleans.h's Cutter::distance is below 0: a primitive's
     own shape (a cube's half side its radius; a cylinder centred, along Y; a cone's base at its foot); a mesh cutter's
@@ -231,7 +236,7 @@ def surface_material(scene, cutter):
     intersecting surface gets its surface shading from the Mesh Item itself"). None otherwise."""
     if not cutter.get('local_shader') or cutter.get('shape') != MESH_GRID or not cutter.get('surface'):
         return None
-    mesh = next((m for m in scene.get('meshes') or [] if str(m.get('identity', '')).split('|')[0] == cutter['surface']), None)
+    mesh = next((m for m in scene.get('meshes') or [] if item_of(m) == cutter['surface']), None)
     if mesh is None:
         return None
     return mesh.get('material') or next((m for m in mesh.get('face_materials') or [] if m), None)
@@ -341,15 +346,29 @@ def place(result, warnings):
     removed = set()
     for cutter in result.get('render_booleans', []):
         if cutter['shape'] == MESH_GRID:
-            own = by_id.get(cutter['surface'])
-            if own is None:
+            # The surface's meshes: every part read of its item (a part a material; mesh039|False|, mesh039|evaluated_...),
+            # found by the item. Looked up by the whole identity, a Use Surface cutter found none in a scene read from
+            # Modo: it cut nothing, its surface stayed in the render, and a pick in its hole selected it
+            # (tools/probe_cl_boolean_pick.py; the user, 2026-12-18).
+            parts = [m for m in meshes if item_of(m) == cutter['surface']]
+            if not parts:
                 warnings.append('The Render Boolean %s uses a surface that is not rendered: it cuts nothing.' % cutter['name'])
                 cutter['cuts'], cutter['faces'] = [], []
                 continue
-            points, faces = _kept(('world', own.get('identity')), (own['vertices'], own['faces']), _matrix_of(own), lambda: world_mesh(own))
+            if len(parts) == 1:
+                own = parts[0]
+                points, faces = _kept(('world', own.get('identity')), (own['vertices'], own['faces']), _matrix_of(own), lambda: world_mesh(own))
+            else:
+                points, faces = [], []
+                for own in parts:
+                    held_points, held_faces = _kept(('world', own.get('identity')), (own['vertices'], own['faces']), _matrix_of(own),
+                                                    lambda own=own: world_mesh(own))
+                    base = len(points)
+                    points.extend(held_points)
+                    faces.extend([base + corner for corner in face] for face in held_faces)
             cutter['surface_mesh'] = (points, faces)
             if cutter.get('remove_surface'):
-                removed.add(cutter['surface'])
+                removed.update(m.get('identity') for m in parts)
         else:
             local, faces = primitive(cutter['shape'], cutter['radius'], cutter['height'])
             if cutter['shape'] == 3:
@@ -360,7 +379,7 @@ def place(result, warnings):
         cutter['reach'] = reach
         cutter['cuts'], cutter['faces'] = [], []
         for mesh in meshes:
-            if mesh.get('identity') == cutter.get('surface'):
+            if item_of(mesh) == cutter.get('surface'):
                 continue
             if mesh.get('instances') or mesh.get('instance_ids'):
                 instances = tuple(tuple(m) for m in mesh.get('instances') or [])
