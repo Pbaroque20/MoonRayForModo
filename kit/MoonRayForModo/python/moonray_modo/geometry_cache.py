@@ -132,7 +132,7 @@ def fingerprints(time, identities=None, watched=None):
         heard = _EDITS.heard(watched)
         # Only where nothing else makes a mesh's geometry (no mesh operations, no kind of item not known to make none)
         # does an edit of the mesh's item say all there is to know.
-        if heard is not None and watched.get('time') == float(time) and own_geometry(scene):
+        if heard is not None and watched.get('time') == float(time) and watched.get('moment') == _moment(time) and own_geometry(scene):
             earlier = {identity: value for identity, value in (watched.get('prints') or {}).items() if identity not in heard}
     found = {}
     from time import perf_counter as clock
@@ -168,6 +168,8 @@ def fingerprints(time, identities=None, watched=None):
     LAST['digests_kept'] = kept
     if watched is not None and identities is None:
         watched['prints'], watched['time'], watched['smoothing'] = dict(found), float(time), smoothing
+        # And when the render cache places the surfaces then (evaluated.shutter_open), which the render camera's shutter moves.
+        watched['moment'] = _moment(time)
     return found
 
 
@@ -313,6 +315,12 @@ def _settings(time, displaced):
     return digest.hexdigest()
 
 
+def _moment(time):
+    """When Modo's render cache places the surfaces it gives for the scene at time (evaluated.shutter_open)."""
+    from .evaluated import shutter_open
+    return round(shutter_open(time), 9)
+
+
 def key(time, displaced):
     """What the scene's evaluated geometry is kept under, or None where it is not to be kept: the Scene cache off, no
     scene file, or something Modo cannot be asked."""
@@ -326,8 +334,12 @@ def key(time, displaced):
             return None
         platform = lx.service.Platform()
         from .scene_reading import adapter_mark, reading_code
+        from .evaluated import shutter_open
         return ('geometry', FORM, os.path.normcase(os.path.abspath(path)), bool(displaced),
-                (platform.AppVersion(), platform.AppBuild()), adapter_mark(), reading_code(), _settings(time, displaced))
+                (platform.AppVersion(), platform.AppBuild()), adapter_mark(), reading_code(), _settings(time, displaced),
+                # When the render cache places the surfaces (evaluated.shutter_open): the render camera's shutter moves it,
+                # and a reading kept from before they were put back where they stand at time stood half a shutter early.
+                ('moment', round(shutter_open(time), 9)))
     except Exception:
         return None
 
