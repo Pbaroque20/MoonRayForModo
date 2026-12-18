@@ -312,6 +312,10 @@ class Panel(Tools, QtWidgets.QWidget):
         # The preview's own camera (host.through; the user, 2026-12-17: separate from the render camera, and the one Camera
         # Navigation in RT moves): the render camera, or any of the scene's.
         self.camera=QtWidgets.QComboBox()
+        # Its list's entries drawn as items (each in its own colour), not as the menu entries a combo box draws by default,
+        # which take the box's own text colour: the box's yellow (_camera_colour) turned every camera of the list yellow
+        # (the user, 2026-12-18: "it should only be the one that's actually active").
+        self.camera.setItemDelegate(QtWidgets.QStyledItemDelegate(self.camera))
         self.camera.setToolTip("The camera this preview looks through: the render camera, or any of the scene's cameras. It is the preview's own: the scene's render camera, Render to a File and Render Animation are not changed. Camera Navigation in RT moves it. MoonRay camera items are added from MoonRay > Add MoonRay Item.")
         # A long camera name is cut short in a narrow window: the whole of it is in the tip.
         self.camera.currentTextChanged.connect(lambda text:self.camera.setToolTip((text+'\n' if text else '')+"The camera this preview looks through: the render camera, or any of the scene's cameras. It is the preview's own: the scene's render camera, Render to a File and Render Animation are not changed. Camera Navigation in RT moves it. MoonRay camera items are added from MoonRay > Add MoonRay Item."))
@@ -1272,9 +1276,15 @@ class Panel(Tools, QtWidgets.QWidget):
         else:self.status.setText('Applies to the next render in this window.')
 
     def _camera_colour(self):
-        """The camera list's own text in yellow while it shows the render camera; its list keeps each entry's colour."""
+        """The camera list's own text in yellow while it shows the render camera; its list keeps each entry's colour: the
+        render camera's entry yellow, the others in the application's text colour. palette(text) gave them the box's own
+        palette, which the yellow had just become, so every entry turned yellow."""
         render=not (self.camera.currentData() or '')
-        self.camera.setStyleSheet(('QComboBox{color:%s;} QComboBox QAbstractItemView{color:palette(text);}'%RENDER_CAMERA_YELLOW) if render else '')
+        if not render:
+            self.camera.setStyleSheet('')
+            return
+        plain=QtWidgets.QApplication.palette(self.camera.view()).color(QtGui.QPalette.Text).name()
+        self.camera.setStyleSheet('QComboBox{color:%s;} QComboBox QAbstractItemView{color:%s;}'%(RENDER_CAMERA_YELLOW,plain))
 
     def _preview_camera(self):
         """The preview's own camera's identity, '' for the render camera (a camera of another scene, or gone: '')."""

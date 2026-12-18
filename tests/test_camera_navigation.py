@@ -117,6 +117,12 @@ class Wiring(unittest.TestCase):
         # The render camera in yellow, in the list and while it is the one shown (the user, 2026-12-17).
         self.assertIn("RENDER_CAMERA_YELLOW = '#f2d24b'", panel)
         self.assertIn("QtCore.Qt.ForegroundRole", panel)
+        # Only the render camera's entry yellow in the open list (the user, 2026-12-18): the list's entries drawn as items
+        # in their own colours, and the others in the application's text colour, not the box's palette(text), which the
+        # yellow had become (pictured offscreen with Modo's Qt: every entry yellow before, the render camera's alone after).
+        self.assertIn("self.camera.setItemDelegate(QtWidgets.QStyledItemDelegate(self.camera))", panel)
+        self.assertNotIn("QComboBox QAbstractItemView{color:palette(text);}", panel)
+        self.assertIn("plain=QtWidgets.QApplication.palette(self.camera.view()).color(QtGui.QPalette.Text).name()", panel)
         host = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/host.py').read_text(encoding='utf-8')
         self.assertIn("keyed = preview_keyed(scene) or camera_sequence.keyed(", host)
 
