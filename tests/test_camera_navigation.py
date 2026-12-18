@@ -127,5 +127,23 @@ class Wiring(unittest.TestCase):
         self.assertIn("keyed = preview_keyed(scene) or camera_sequence.keyed(", host)
 
 
+class ClickSelect(unittest.TestCase):
+    """With Camera Navigation in RT on, a left click in the picture selects the mesh under it (the user, 2026-12-18: "with
+    camera nav in preview window activated, left-click becomes select mesh here"), as a click in Modo's 3D view does."""
+    def test_a_click_selects_and_a_drag_does_not(self):
+        panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
+        self.assertIn('self._click_select(event)', panel)
+        # Only with navigation on, never with Alt (which navigates), and only a press and release close in time and place.
+        self.assertIn("self._select_press=(time.monotonic(),event.pos(),mods) if self._navigating() and not mods&QtCore.Qt.AltModifier else None", panel)
+        self.assertIn("(event.pos()-pressed[1]).manhattanLength()>self.ALT_CLICK_PIXELS:return", panel)
+        # Shift adds, Ctrl takes out, a plain click selects it alone.
+        self.assertIn("self.mesh_at(event.pos(),'add' if mods&QtCore.Qt.ShiftModifier else 'remove' if mods&QtCore.Qt.ControlModifier else 'set',clicked=True)", panel)
+        self.assertIn("lx.eval('select.item {%s} remove'%identity)", panel)
+        self.assertIn("if mode!='add':lx.eval('select.drop item')", panel)
+        # The press is not taken: the picture still pans when it is dragged.
+        start = panel.index('def _click_select(self,event):')
+        self.assertNotIn('return True', panel[start:panel.index('def ', start + 10)])
+
+
 if __name__ == '__main__':
     unittest.main()

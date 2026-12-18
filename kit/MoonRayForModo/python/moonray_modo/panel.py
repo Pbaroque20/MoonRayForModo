@@ -481,7 +481,9 @@ class Panel(Tools, QtWidgets.QWidget):
         self.rt_navigation=checkable(menu,'Camera Navigation in RT')
         self.rt_navigation.setToolTip('On: with RT on, drag in the picture with Alt held to move the render camera as in a Modo '
                                       'viewport: Alt to tumble, Alt+Shift to pan, Alt+Ctrl to dolly (or the middle and right '
-                                      'buttons with Alt). Each move is a step you can undo. Without Alt the picture pans and zooms as before.')
+                                      'buttons with Alt). Each move is a step you can undo. A click in the picture selects the mesh '
+                                      'under it, as in a Modo viewport: Shift-click adds it to the selection, Ctrl-click takes it out. '
+                                      'Without Alt, a drag pans and zooms the picture as before.')
         self.rt_navigation.setChecked(bool(self.preferences.get('rt_camera_navigation')))
         self.rt_navigation.toggled.connect(lambda on:self.preferences.set('rt_camera_navigation',bool(on)))
         from .clay import CHOICES
@@ -753,7 +755,26 @@ class Panel(Tools, QtWidgets.QWidget):
             self.focus_pick.setChecked(False)
             self.focus_at(point)
             return True
+        # Camera Navigation in RT: a left click in the picture selects the mesh under it (Select Mesh Here), as a click in
+        # Modo's 3D view does: Shift adds it to the selection, Ctrl takes it out (the user, 2026-12-18). A drag is no click
+        # (the picture pans as before), nor is an Alt press, which navigates (_navigation_event).
+        if watched is self.preview and event.type() in (QtCore.QEvent.MouseButtonPress,QtCore.QEvent.MouseButtonRelease) and event.button()==QtCore.Qt.LeftButton:
+            self._click_select(event)
         return super().eventFilter(watched,event)
+
+    def _click_select(self,event):
+        """A left press and release in the picture, with Camera Navigation in RT on, close enough in time and place to be a
+        click (ALT_CLICK_SECONDS, ALT_CLICK_PIXELS): the mesh under it selected (mesh_at), Shift adding, Ctrl taking out."""
+        import time
+        if event.type()==QtCore.QEvent.MouseButtonPress:
+            mods=event.modifiers()
+            self._select_press=(time.monotonic(),event.pos(),mods) if self._navigating() and not mods&QtCore.Qt.AltModifier else None
+            return
+        pressed=getattr(self,'_select_press',None);self._select_press=None
+        if not pressed or not self._navigating():return
+        if time.monotonic()-pressed[0]>self.ALT_CLICK_SECONDS or (event.pos()-pressed[1]).manhattanLength()>self.ALT_CLICK_PIXELS:return
+        mods=pressed[2]
+        self.mesh_at(event.pos(),'add' if mods&QtCore.Qt.ShiftModifier else 'remove' if mods&QtCore.Qt.ControlModifier else 'set',clicked=True)
 
     # An Alt+click: the left button pressed with Alt held and let go within this long, the pointer moved this little (an
     # Alt-drag that turns the camera is no click, and gives a new picture of its own).
@@ -830,13 +851,16 @@ class Panel(Tools, QtWidgets.QWidget):
         except Exception as exc:
             self.status.setText('Cannot select the material: '+str(exc))
 
-    def mesh_at(self,point):
+    def mesh_at(self,point,mode='set',clicked=False):
         """Select in Modo the mesh under a point of the image, found as Select Material Here finds its surface (focus.hit):
-        the mesh item, or the instance of it the ray met where it is placed more than once."""
+        the mesh item, or the instance of it the ray met where it is placed more than once. mode: 'set' (it alone), 'add'
+        (to the selection) or 'remove' (from it). clicked: a left click with Camera Navigation in RT on (_click_select),
+        which says nothing where it is outside the picture."""
         try:
             rect=self.preview.image_rect()
             if rect.isEmpty() or not rect.contains(QtCore.QPointF(point)):
-                self.status.setText('Right-click inside the rendered image to select its mesh.');return
+                if not clicked:self.status.setText('Right-click inside the rendered image to select its mesh.')
+                return
             scene=self._asset_scene
             if not scene or not scene.get('camera'):
                 self.status.setText('Render once, then pick the mesh.');return
@@ -860,7 +884,11 @@ class Panel(Tools, QtWidgets.QWidget):
             if item is None:
                 self.status.setText('The mesh there (%s) is not an item Modo can select.'%(mesh.get('name') or mesh.get('identity')));return
             identity=item.id
-            lx.eval('select.drop item')
+            if mode=='remove':
+                lx.eval('select.item {%s} remove'%identity)
+                self.status.setText('Deselected %s.'%item.name)
+                return
+            if mode!='add':lx.eval('select.drop item')
             lx.eval('select.item {%s} add'%identity)
             self.status.setText('Selected %s.'%item.name)
         except Exception as exc:
