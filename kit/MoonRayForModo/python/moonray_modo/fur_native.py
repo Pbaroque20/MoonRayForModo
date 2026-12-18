@@ -26,6 +26,44 @@ NUMBERS = ('dist', 'length', 'width', 'widthAbs', 'taper', 'flex', 'growthJitter
 MAPS = ('density', 'length', 'clump', 'curl', 'bend')
 # Fur files are kept by what they were grown from, here, and the oldest cleared out past this many.
 KEPT = 24
+# What fur costs in memory where it is rendered, measured with MoonRay (tools/check_fur_memory.py): about 75 bytes a
+# point above a fixed 6.5 GB, and the grower 16 bytes a point. Fur is grown to fit in a share of the memory free, past
+# what the renderer needs whatever it renders; and at the least a hundred thousand fibres' worth, of 13 points each.
+POINT_BYTES = 100
+MEMORY_SHARE = .6
+MEMORY_KEPT = 8 << 30
+LEAST_POINTS = 1300000
+
+
+def free_memory():
+    """The memory free on this machine, in bytes, or None where it cannot be told."""
+    try:
+        if os.name == 'nt':
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [('length', ctypes.c_uint32), ('load', ctypes.c_uint32)] + [(name, ctypes.c_uint64) for name in (
+                    'total', 'free', 'total_paged', 'free_paged', 'total_virtual', 'free_virtual', 'free_extended')]
+            status = Status()
+            status.length = ctypes.sizeof(Status)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return int(status.free)
+            return None
+        return int(os.sysconf('SC_AVPHYS_PAGES') * os.sysconf('SC_PAGE_SIZE'))
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def budget(free=None, spent=0):
+    """The most points of fur to grow with this much memory free (free_memory() where it is not given), less those
+    already grown for the same render (spent), or 0 where the memory free cannot be told (no limit). Rounded down to
+    1, 2 or 5 of a power of ten, so that a little more or less memory free grows the same fur again."""
+    free = free_memory() if free is None else free
+    if not free:
+        return 0
+    points = max(LEAST_POINTS, int((free * MEMORY_SHARE - MEMORY_KEPT) / POINT_BYTES) - int(spent))
+    scale = 10 ** (len(str(points)) - 1)
+    return max(step * scale for step in (1, 2, 5) if step * scale <= points)
 
 
 def program(runtime=None):
@@ -105,20 +143,30 @@ def request(triangles, held, maps, groups, most=0, guides=None):
     return b''.join(parts)
 
 
-def grow(triangles, held, maps, groups, most=0, runtime=None, guides=None):
-    """Grow the fur into files. Returns {'wanted', 'grown', 'root', 'tip', 'files': {group: (path, fibres, points)}},
-    or None where the program cannot be used. The same request gives the same files, which are kept."""
+def grow(triangles, held, maps, groups, most=0, runtime=None, guides=None, points=0):
+    """Grow the fur into files. Returns {'wanted', 'grown', 'root', 'tip', 'files': {group: (path, fibres, points)},
+    'points', 'capped'}, or None where the program cannot be used. The same request gives the same files, which are
+    kept. points is the most points to grow (budget()), 0 for no limit: past it fewer fibres are grown, and capped says
+    so. Fur grown whole is kept as the request without the limit, and used again while it fits."""
     tool = program(runtime)
     if tool is None:
         return None
     try:
-        asked = request(triangles, held, maps, groups, most, guides)
-        key = hashlib.sha1(asked).hexdigest()
+        whole = request(triangles, held, maps, groups, most, guides)
         home = folder()
-        prefix = home / key
+        key = hashlib.sha1(whole).hexdigest()
+        if points > 0 and not most:
+            found = _found(home / key)
+            if found is not None and found['points'] <= points:
+                return found
+            asked = request(triangles, held, maps, groups, -int(points), guides)
+            limited = hashlib.sha1(asked).hexdigest()
+        else:
+            asked, limited = whole, key
+        prefix = home / limited
         info = Path(str(prefix) + '.info')
         if not info.is_file():
-            source = home / (key + '.in')
+            source = home / (limited + '.in')
             source.write_bytes(asked)
             try:
                 from . import native
@@ -131,21 +179,39 @@ def grow(triangles, held, maps, groups, most=0, runtime=None, guides=None):
                     pass
             if done.returncode or not info.is_file():
                 return None
-            clear(home, keep=key)
-        data = info.read_bytes()
-        wanted, grown, count = struct.unpack_from('<3q', data, 0)
-        files = {}
-        for index in range(count):
-            group, fibres, points = struct.unpack_from('<3q', data, 24 + 24 * index)
-            path = Path('%s.%d.mfc' % (prefix, group))
-            if not path.is_file():
-                return None
-            files[int(group)] = (path, int(fibres), int(points))
-        root, tip = struct.unpack_from('<2d', data, 24 + 24 * count)
-        os.utime(str(info), None)
-        return {'wanted': int(wanted), 'grown': int(grown), 'root': root, 'tip': tip, 'files': files}
+            found = _found(prefix)
+            if found is not None and limited != key and not found['capped']:
+                # All of it fitted: kept as the fur grown whole, for whatever memory there is next time.
+                for path in home.glob(limited + '.*'):
+                    os.replace(str(path), str(home / (key + path.name[len(limited):])))
+                prefix = home / key
+            clear(home, keep=prefix.name)
+        return _found(prefix)
     except (OSError, ValueError, struct.error, subprocess.SubprocessError):
         return None
+
+
+def _found(prefix):
+    """The fur grown into files under prefix, as grow() returns it, or None where there is none."""
+    info = Path(str(prefix) + '.info')
+    if not info.is_file():
+        return None
+    data = info.read_bytes()
+    wanted, grown, count = struct.unpack_from('<3q', data, 0)
+    files, total = {}, 0
+    for index in range(count):
+        group, fibres, points = struct.unpack_from('<3q', data, 24 + 24 * index)
+        path = Path('%s.%d.mfc' % (prefix, group))
+        if not path.is_file():
+            return None
+        files[int(group)] = (path, int(fibres), int(points))
+        total += int(points)
+    root, tip = struct.unpack_from('<2d', data, 24 + 24 * count)
+    # A grower from before the memory limit ends there; one since says whether the limit held the fur back.
+    at = 24 + 24 * count + 16
+    capped = len(data) >= at + 8 and bool(struct.unpack_from('<q', data, at)[0])
+    os.utime(str(info), None)
+    return {'wanted': int(wanted), 'grown': int(grown), 'root': root, 'tip': tip, 'files': files, 'points': total, 'capped': capped}
 
 
 def clear(home, keep=None):

@@ -425,6 +425,10 @@ def fur_surface_native(item,mesh,layer,wanted,read,warnings):
     return got['triangles'],got['worn'],varied,guides
 
 
+# The scene whose fur is being grown (its list of notices) and the points of fur grown for it so far.
+FUR_SPENT=[None,0]
+
+
 def fur_entries(scene,item,mesh,polygons,points,warnings):
     """The fur of a mesh that wears one of Modo's Fur materials, as curve geometry: one for each Fur material that is
     on any of its polygons."""
@@ -525,8 +529,16 @@ def fur_entries(scene,item,mesh,polygons,points,warnings):
         grown=None
         if runtime is not None:
             tags=sorted(set(worn));numbers={tag:index for index,tag in enumerate(tags)}
-            grown=fur_native.grow(triangles,fur.settings(read),varied,[numbers[tag] for tag in worn],0,runtime,guides)
+            # As much fur as this machine's memory renders: the memory free, less what the fur grown so far for the
+            # same scene takes (FUR_SPENT, kept by the scene's list of notices).
+            if FUR_SPENT[0] is not warnings:FUR_SPENT[:]=[warnings,0]
+            grown=fur_native.grow(triangles,fur.settings(read),varied,[numbers[tag] for tag in worn],0,runtime,guides,
+                                  points=fur_native.budget(spent=FUR_SPENT[1]))
         if grown is not None:
+            FUR_SPENT[1]+=grown['points']
+            if grown['capped']:
+                warnings.append("Fur on %s: Modo would grow %s fibres; %s are grown, the most this computer's memory renders. It is thinner fur than Modo's."
+                                %(item.name,format(grown['wanted'],','),format(grown['grown'],',')))
             for number,(path,fibres,points) in sorted(grown['files'].items()):
                 made.append(dict(kind='curves',identity=item.id+'|fur|'+layer.id+'|curves|'+tags[number],source_item=item.id,name=item.name,
                                  vertices=[],counts=[],radius=grown['root'],curve_type=0,material=tags[number],matrix=world_matrix(item),

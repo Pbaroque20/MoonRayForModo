@@ -19,7 +19,7 @@ TARGET = ROOT / 'build/native-avx/bin/modo_fur_grow.exe'
 def main():
     TARGET.parent.mkdir(parents=True, exist_ok=True)
     # No -ffast-math and no fused multiply-add: the numbers must come out as Python's do.
-    command = [str(UCRT / 'bin/g++.exe'), '-O2', '-std=c++17', '-ffp-contract=off', '-Wall', str(SOURCE), '-o', str(TARGET), '-static']
+    command = [str(UCRT / 'bin/g++.exe'), '-O2', '-std=c++17', '-ffp-contract=off', '-Wall', '-pthread', str(SOURCE), '-o', str(TARGET), '-static']
     env = dict(os.environ, PATH=str(UCRT / 'bin') + os.pathsep + os.environ.get('PATH', ''))
     done = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if done.returncode:

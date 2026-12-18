@@ -3,7 +3,8 @@
 // Modo's fur, grown as moonray_modo/fur.py grows it, for when there is a great deal of it.
 //
 //   modo_fur_grow <input> <output prefix>
-// The input is "MFG1"; then, as 64-bit integers, the seed and the most fibres to grow (0 for as many as Modo would);
+// The input is "MFG1"; then, as 64-bit integers, the seed and the most fibres to grow (0 for as many as Modo would,
+// below 0 the most points);
 // as 32-bit integers the joints of a fibre, whether its width is absolute, whether it bends up, and whether a curl only
 // sways; twenty-three doubles of the Fur material (in the order of Settings below); the number of triangles, their
 // three corners and the surface's normal at each as doubles, and for each the group its fibres go in; then five
@@ -21,18 +22,25 @@
 // and at the tip as doubles.
 //
 // Every step is the one fur.py takes, in its order, with Python's own random numbers, so the same fur grows here as
-// there for the same number of fibres: the plugin falls back on fur.py where this program is not to be had.
+// there for the same number of fibres: the plugin falls back on fur.py where this program is not to be had. The fibres
+// are grown in blocks of 4096 side by side, on every core, each block with random numbers of its own.
+// A negative most is the most points to grow, which the plugin works out from the memory free (fur_native.budget):
+// past it fewer fibres are grown, and <prefix>.info ends with a 64-bit 1 (else 0).
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -228,6 +236,21 @@ struct Guides {
     }
 };
 
+// The fibres are grown a block at a time, each block with random numbers of its own: those for where the fibre stands
+// and how it grows, and those for its extras (fur.block_seed has the same numbers).
+constexpr int64_t BLOCK = 4096;
+uint64_t blockSeed(int64_t seed, int64_t block, int which) {
+    const uint64_t whole = seed < 0 ? uint64_t(-(seed + 1)) + 1 : uint64_t(seed);
+    return ((whole % (uint64_t(1) << 40)) << 22) | ((uint64_t(block) % (uint64_t(1) << 21)) << 1) | uint64_t(which);
+}
+
+// A block's fibres, each as many points as the others: four floats a point (where it is, and how far along the fibre
+// it is, 0 to 1), the group each fibre goes in and its width as a share of the radii.
+struct Block {
+    std::vector<float> points, widths;
+    std::vector<int32_t> groups;
+};
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -298,23 +321,27 @@ int main(int argc, char** argv) {
             areas[i] = total;
         }
         double apart = std::max(1e-5, held.dist);
+        const double curls = std::max(0.0, held.curls), clumps = std::min(1.0, std::max(0.0, held.clumps));
+        const bool kinked = std::max(std::fabs(held.kinkAmp), std::fabs(held.kinkAmpTip)) > 0;
+        const bool frizzed = std::max(std::fabs(held.frizAmp), std::fabs(held.frizAmpTip)) > 0;
+        int steps = std::max(2, std::min(8, int(maxSegment)));
+        if (curls > 0 || kinked || frizzed) steps = std::max(steps, 12);
+        const size_t stride = size_t(steps) + 1;   // every fibre has as many points
         const int64_t wanted = int64_t(total / (apart * apart) * std::max(0.0, held.density));
-        const int64_t count = most > 0 ? std::min(wanted, most) : wanted;
-        std::map<int32_t, std::vector<size_t>> members;   // the fibres of each group, in the order grown
-        std::vector<std::vector<P>> strands;
-        std::vector<double> widths;   // each fibre's width as a share of the radii
+        int64_t count = most > 0 ? std::min(wanted, most) : wanted;
+        // A negative most is the most points this machine's memory allows (fur_native.budget): fewer fibres past it.
+        bool capped = false;
+        if (most < 0 && count > (-most) / int64_t(stride)) {
+            count = (-most) / int64_t(stride);
+            capped = true;
+        }
+        std::vector<Block> blocks;
         double root = 0.0, tip = 0.0;
         if (count > 0 && total > 0) {
             // A fibre is as thick as the Fur material says, however many of Modo's are grown.
             root = absolute ? held.widthAbs / 2 : apart * std::max(0.0, held.width) / 2;
             tip = root * std::max(.02, 1.0 - std::min(1.0, std::max(0.0, held.taper)));
-            const double curls = std::max(0.0, held.curls), clumps = std::min(1.0, std::max(0.0, held.clumps));
-            const bool kinked = std::max(std::fabs(held.kinkAmp), std::fabs(held.kinkAmpTip)) > 0;
-            const bool frizzed = std::max(std::fabs(held.frizAmp), std::fabs(held.frizAmpTip)) > 0;
-            int steps = std::max(2, std::min(8, int(maxSegment)));
-            if (curls > 0 || kinked || frizzed) steps = std::max(steps, 12);
             const double lean[3] = {0.0, up ? 1.0 : -1.0, 0.0};
-            Chance chance{uint64_t(seed < 0 ? -seed : seed)};
             const int64_t second = seed * 7919 + 1;
             Chance other{uint64_t(second < 0 ? -second : second)};
 
@@ -323,10 +350,9 @@ int main(int argc, char** argv) {
                 const double* w = &maps[what][picked * 3];
                 return std::min(1.0, std::max(0.0, w[0] * r + w[1] * s + w[2] * t));
             };
-            auto fibre = [&](double x, double y, double z, double dx, double dy, double dz, double length, double bend) {
+            auto fibre = [&](std::vector<P>& strand, double x, double y, double z, double dx, double dy, double dz, double length, double bend) {
                 const double step = length / steps;
-                std::vector<P> strand;
-                strand.reserve(steps + 1);
+                strand.clear();
                 strand.push_back({x, y, z});
                 for (int j = 1; j <= steps; ++j) {
                     const double pull = held.rootBend + held.flex * bend * j / steps;
@@ -336,7 +362,6 @@ int main(int argc, char** argv) {
                     x = x + bx / size * step; y = y + by / size * step; z = z + bz / size * step;
                     strand.push_back({x, y, z});
                 }
-                return strand;
             };
             auto place = [&](Chance& pick) {
                 const double sought = pick.random() * total;
@@ -394,201 +419,261 @@ int main(int argc, char** argv) {
                     double near = std::sqrt(q.nx * q.nx + q.ny * q.ny + q.nz * q.nz);
                     if (near == 0.0) near = 1.0;
                     const double length = held.length * (1.0 - held.sclJitter * .5) * weight(LENGTH, q.picked, q.r, q.s, q.t);
-                    std::vector<P> middle = fibre(q.x, q.y, q.z, q.nx / near, q.ny / near, q.nz / near, length, weight(BEND, q.picked, q.r, q.s, q.t));
+                    std::vector<P> middle;
+                    fibre(middle, q.x, q.y, q.z, q.nx / near, q.ny / near, q.nz / near, length, weight(BEND, q.picked, q.r, q.s, q.t));
                     if (kinked) kink(middle, length);
                     cells[std::make_tuple(cell(q.x), cell(q.y), cell(q.z))].push_back(tufts.size());
                     tufts.push_back(std::move(middle));
                 }
             }
 
-            strands.reserve(size_t(count));
-            for (int64_t made = 0; made < count; ++made) {
-                const Placed q = place(chance);
-                // A vector map gives the fibre its way and its length: the vector at its root (none where it is nothing).
-                double base = held.length, nx = q.nx, ny = q.ny, nz = q.nz;
-                const bool vectored = !vectorMap.empty();
-                if (vectored) {
-                    const double* v = &vectorMap[q.picked * 9];
-                    const double vx = v[0] * q.r + v[3] * q.s + v[6] * q.t;
-                    const double vy = v[1] * q.r + v[4] * q.s + v[7] * q.t;
-                    const double vz = v[2] * q.r + v[5] * q.s + v[8] * q.t;
-                    base = std::sqrt(vx * vx + vy * vy + vz * vz);
-                    if (base > 0) { nx = vx / base; ny = vy / base; nz = vz / base; }
-                }
-                const double off = held.nrmJitter;
-                double dx = nx + off * (2 * chance.random() - 1);
-                double dy = ny + off * (2 * chance.random() - 1);
-                double dz = nz + off * (2 * chance.random() - 1);
-                const double first = chance.random(), next = chance.random();
-                double length = base * (1.0 - held.sclJitter * first) * (1.0 - held.growthJitter * next * .5);
-                if (vectored && !(base > 0)) continue;
-                if (!maps[DENSITY].empty() && other.random() > weight(DENSITY, q.picked, q.r, q.s, q.t)) continue;
-                length *= weight(LENGTH, q.picked, q.r, q.s, q.t);
-                if (length <= 0) continue;
-                const bool stray = other.random() < held.strays;
-                if (stray) {
-                    const double wild = .6 * held.straysAmp;
-                    dx = dx + wild * (2 * other.random() - 1);
-                    dy = dy + wild * (2 * other.random() - 1);
-                    dz = dz + wild * (2 * other.random() - 1);
-                }
-                double near = std::sqrt(dx * dx + dy * dy + dz * dz);
-                if (near == 0.0) near = 1.0;
-                dx /= near; dy /= near; dz /= near;
+            // The fibres, a block of them at a time, each block with random numbers of its own (fur.block_chances),
+            // so that the blocks grow side by side and the same fur grows however many grow them.
+            auto grow = [&](int64_t b, Block& out) {
+                Chance chance{blockSeed(seed, b, 0)}, extra{blockSeed(seed, b, 1)};
+                const int64_t first = b * BLOCK, last = std::min(count, first + BLOCK);
                 std::vector<P> strand;
-                bool shaped = false;
-                const P here{q.x, q.y, q.z};
-                if (guided && mode != GUIDE_CLUMP) {
-                    if (mode == GUIDE_RANGE) {
-                        // Fur only within reach of a guide, of the form of those it is within reach of.
+                strand.reserve(stride);
+                std::vector<double> along(stride);
+                out.points.reserve(size_t(last - first) * stride * 4);
+                for (int64_t made = first; made < last; ++made) {
+                    const Placed q = place(chance);
+                    // A vector map gives the fibre its way and its length: the vector at its root (none where it is nothing).
+                    double base = held.length, nx = q.nx, ny = q.ny, nz = q.nz;
+                    const bool vectored = !vectorMap.empty();
+                    if (vectored) {
+                        const double* v = &vectorMap[q.picked * 9];
+                        const double vx = v[0] * q.r + v[3] * q.s + v[6] * q.t;
+                        const double vy = v[1] * q.r + v[4] * q.s + v[7] * q.t;
+                        const double vz = v[2] * q.r + v[5] * q.s + v[8] * q.t;
+                        base = std::sqrt(vx * vx + vy * vy + vz * vz);
+                        if (base > 0) { nx = vx / base; ny = vy / base; nz = vz / base; }
+                    }
+                    const double off = held.nrmJitter;
+                    double dx = nx + off * (2 * chance.random() - 1);
+                    double dy = ny + off * (2 * chance.random() - 1);
+                    double dz = nz + off * (2 * chance.random() - 1);
+                    const double one = chance.random(), two = chance.random();
+                    double length = base * (1.0 - held.sclJitter * one) * (1.0 - held.growthJitter * two * .5);
+                    if (vectored && !(base > 0)) continue;
+                    if (!maps[DENSITY].empty() && extra.random() > weight(DENSITY, q.picked, q.r, q.s, q.t)) continue;
+                    length *= weight(LENGTH, q.picked, q.r, q.s, q.t);
+                    if (length <= 0) continue;
+                    const bool stray = extra.random() < held.strays;
+                    if (stray) {
+                        const double wild = .6 * held.straysAmp;
+                        dx = dx + wild * (2 * extra.random() - 1);
+                        dy = dy + wild * (2 * extra.random() - 1);
+                        dz = dz + wild * (2 * extra.random() - 1);
+                    }
+                    double near = std::sqrt(dx * dx + dy * dy + dz * dz);
+                    if (near == 0.0) near = 1.0;
+                    dx /= near; dy /= near; dz /= near;
+                    bool shaped = false;
+                    const P here{q.x, q.y, q.z};
+                    if (guided && mode != GUIDE_CLUMP) {
+                        if (mode == GUIDE_RANGE) {
+                            // Fur only within reach of a guide, of the form of those it is within reach of.
+                            const auto close = lead.within(here, guideRange);
+                            if (close.empty()) continue;
+                            strand = lead.blended(close, here, guideRange, guideLength);
+                            shaped = true;
+                        } else if (mode == GUIDE_SHAPE) {
+                            strand = lead.placed(lead.nearest(here), here, length * guideLength);
+                            shaped = true;
+                        } else {
+                            // Direction: the nearest guide's way out of the surface; with Length, Guide Length too.
+                            const P& way = lead.directions[lead.nearest(here)];
+                            dx = way.x; dy = way.y; dz = way.z;
+                            if (mode == GUIDE_DIRLEN) length *= guideLength;
+                        }
+                    }
+                    if (!shaped) fibre(strand, q.x, q.y, q.z, dx, dy, dz, length, weight(BEND, q.picked, q.r, q.s, q.t));
+                    if (kinked) kink(strand, length);
+                    if (guided && mode == GUIDE_CLUMP && clumps > 0 && !stray) {
+                        // Gathered to the nearest guide within reach, as to a tuft: its form at its root, as long as this fibre.
                         const auto close = lead.within(here, guideRange);
-                        if (close.empty()) continue;
-                        strand = lead.blended(close, here, guideRange, guideLength);
-                        shaped = true;
-                    } else if (mode == GUIDE_SHAPE) {
-                        strand = lead.placed(lead.nearest(here), here, length * guideLength);
-                        shaped = true;
-                    } else {
-                        // Direction: the nearest guide's way out of the surface; with Length, Guide Length too.
-                        const P& way = lead.directions[lead.nearest(here)];
-                        dx = way.x; dy = way.y; dz = way.z;
-                        if (mode == GUIDE_DIRLEN) length *= guideLength;
-                    }
-                }
-                if (!shaped) strand = fibre(q.x, q.y, q.z, dx, dy, dz, length, weight(BEND, q.picked, q.r, q.s, q.t));
-                if (kinked) kink(strand, length);
-                if (guided && mode == GUIDE_CLUMP && clumps > 0 && !stray) {
-                    // Gathered to the nearest guide within reach, as to a tuft: its form at its root, as long as this fibre.
-                    const auto close = lead.within(here, guideRange);
-                    if (!close.empty()) {
-                        size_t index = close[0].first;
-                        double least = close[0].second;
-                        for (const auto& entry : close)
-                            if (entry.second < least) { index = entry.first; least = entry.second; }
-                        const std::vector<P> middle = lead.placed(index, lead.roots[index], length);
-                        const double much = clumps * weight(CLUMP, q.picked, q.r, q.s, q.t);
-                        for (int j = 1; j <= steps; ++j) {
-                            const double lean_in = much * j / steps;
-                            strand[j].x += (middle[j].x - strand[j].x) * lean_in;
-                            strand[j].y += (middle[j].y - strand[j].y) * lean_in;
-                            strand[j].z += (middle[j].z - strand[j].z) * lean_in;
-                        }
-                    }
-                }
-                if (!tufts.empty() && !stray) {
-                    const int64_t cx = cell(q.x), cy = cell(q.y), cz = cell(q.z);
-                    bool found = false;
-                    size_t best = 0;
-                    double least = 1e30;
-                    for (int64_t i = cx - 1; i <= cx + 1; ++i)
-                        for (int64_t j = cy - 1; j <= cy + 1; ++j)
-                            for (int64_t k = cz - 1; k <= cz + 1; ++k) {
-                                const auto here = cells.find(std::make_tuple(i, j, k));
-                                if (here == cells.end()) continue;
-                                for (size_t which : here->second) {
-                                    const P& m = tufts[which][0];
-                                    const double far = (m.x - q.x) * (m.x - q.x) + (m.y - q.y) * (m.y - q.y) + (m.z - q.z) * (m.z - q.z);
-                                    if (far < least) { best = which; least = far; found = true; }
-                                }
+                        if (!close.empty()) {
+                            size_t index = close[0].first;
+                            double least = close[0].second;
+                            for (const auto& entry : close)
+                                if (entry.second < least) { index = entry.first; least = entry.second; }
+                            const std::vector<P> middle = lead.placed(index, lead.roots[index], length);
+                            const double much = clumps * weight(CLUMP, q.picked, q.r, q.s, q.t);
+                            for (int j = 1; j <= steps; ++j) {
+                                const double lean_in = much * j / steps;
+                                strand[j].x += (middle[j].x - strand[j].x) * lean_in;
+                                strand[j].y += (middle[j].y - strand[j].y) * lean_in;
+                                strand[j].z += (middle[j].z - strand[j].z) * lean_in;
                             }
-                    if (found) {
-                        const std::vector<P>& middle = tufts[best];
-                        const double much = clumps * weight(CLUMP, q.picked, q.r, q.s, q.t);
-                        for (int j = 1; j <= steps; ++j) {
-                            const double lean_in = much * j / steps;
-                            strand[j].x += (middle[j].x - strand[j].x) * lean_in;
-                            strand[j].y += (middle[j].y - strand[j].y) * lean_in;
-                            strand[j].z += (middle[j].z - strand[j].z) * lean_in;
                         }
                     }
-                }
-                if (curls > 0) {
-                    const double wide = curls * weight(CURL, q.picked, q.r, q.s, q.t) * std::max(0.0, held.curlRadius) * length * .12;
-                    double ax, ay, az;
-                    if (std::fabs(dx) < .6) { ax = 0.0; ay = -dz; az = dy; } else { ax = -dz; ay = 0.0; az = dx; }
-                    double span = std::sqrt(ax * ax + ay * ay + az * az);
-                    if (span == 0.0) span = 1.0;
-                    ax /= span; ay /= span; az /= span;
-                    const double bx = dy * az - dz * ay, by = dz * ax - dx * az, bz = dx * ay - dy * ax;
-                    const double phase = other.random() * 6.2832;
-                    const double cp = std::cos(phase), sp = std::sin(phase);
-                    for (int j = 1; j <= steps; ++j) {
-                        const double ct = std::get<0>(wound[j]), st = std::get<1>(wound[j]);
-                        const double out = std::get<2>(wound[j]) * wide;
-                        const double c = (flat ? 0.0 : cp * ct - sp * st - cp) * out, w = (sp * ct + cp * st - sp) * out;
-                        strand[j].x += ax * c + bx * w;
-                        strand[j].y += ay * c + by * w;
-                        strand[j].z += az * c + bz * w;
+                    if (!tufts.empty() && !stray) {
+                        const int64_t cx = cell(q.x), cy = cell(q.y), cz = cell(q.z);
+                        bool found = false;
+                        size_t best = 0;
+                        double least = 1e30;
+                        for (int64_t i = cx - 1; i <= cx + 1; ++i)
+                            for (int64_t j = cy - 1; j <= cy + 1; ++j)
+                                for (int64_t k = cz - 1; k <= cz + 1; ++k) {
+                                    const auto found_here = cells.find(std::make_tuple(i, j, k));
+                                    if (found_here == cells.end()) continue;
+                                    for (size_t which : found_here->second) {
+                                        const P& m = tufts[which][0];
+                                        const double far = (m.x - q.x) * (m.x - q.x) + (m.y - q.y) * (m.y - q.y) + (m.z - q.z) * (m.z - q.z);
+                                        if (far < least) { best = which; least = far; found = true; }
+                                    }
+                                }
+                        if (found) {
+                            const std::vector<P>& middle = tufts[best];
+                            const double much = clumps * weight(CLUMP, q.picked, q.r, q.s, q.t);
+                            for (int j = 1; j <= steps; ++j) {
+                                const double lean_in = much * j / steps;
+                                strand[j].x += (middle[j].x - strand[j].x) * lean_in;
+                                strand[j].y += (middle[j].y - strand[j].y) * lean_in;
+                                strand[j].z += (middle[j].z - strand[j].z) * lean_in;
+                            }
+                        }
+                    }
+                    if (curls > 0) {
+                        const double wide = curls * weight(CURL, q.picked, q.r, q.s, q.t) * std::max(0.0, held.curlRadius) * length * .12;
+                        double ax, ay, az;
+                        if (std::fabs(dx) < .6) { ax = 0.0; ay = -dz; az = dy; } else { ax = -dz; ay = 0.0; az = dx; }
+                        double span = std::sqrt(ax * ax + ay * ay + az * az);
+                        if (span == 0.0) span = 1.0;
+                        ax /= span; ay /= span; az /= span;
+                        const double bx = dy * az - dz * ay, by = dz * ax - dx * az, bz = dx * ay - dy * ax;
+                        const double phase = extra.random() * 6.2832;
+                        const double cp = std::cos(phase), sp = std::sin(phase);
+                        for (int j = 1; j <= steps; ++j) {
+                            const double ct = std::get<0>(wound[j]), st = std::get<1>(wound[j]);
+                            const double outward = std::get<2>(wound[j]) * wide;
+                            const double c = (flat ? 0.0 : cp * ct - sp * st - cp) * outward, w = (sp * ct + cp * st - sp) * outward;
+                            strand[j].x += ax * c + bx * w;
+                            strand[j].y += ay * c + by * w;
+                            strand[j].z += az * c + bz * w;
+                        }
+                    }
+                    if (frizzed) {
+                        for (int j = 1; j <= steps; ++j) {
+                            const double at = double(j) / steps;
+                            const double much = (held.frizAmp + (held.frizAmpTip - held.frizAmp) * at) * length * .2 * at;
+                            strand[j].x += much * (2 * extra.random() - 1);
+                            strand[j].y += much * (2 * extra.random() - 1);
+                            strand[j].z += much * (2 * extra.random() - 1);
+                        }
+                    }
+                    if (strand.size() != stride) throw std::runtime_error("a fibre came out of the wrong length");
+                    // Kept as floats, as they are written: where each point is and how far along the fibre it is.
+                    along[0] = 0.0;
+                    for (size_t j = 1; j < stride; ++j) along[j] = along[j - 1] + distance(strand[j - 1], strand[j]);
+                    const double whole = along[stride - 1] != 0.0 ? along[stride - 1] : 1.0;
+                    for (size_t j = 0; j < stride; ++j) {
+                        out.points.push_back(float(strand[j].x)); out.points.push_back(float(strand[j].y));
+                        out.points.push_back(float(strand[j].z)); out.points.push_back(float(along[j] / whole));
+                    }
+                    out.groups.push_back(group[q.picked]);
+                    // The fibre's width as a share of the radii, from the width map (fur.py's weight('width')).
+                    if (widthMap.empty()) out.widths.push_back(1.0f);
+                    else {
+                        const double* w = &widthMap[q.picked * 3];
+                        out.widths.push_back(float(std::min(1.0, std::max(0.0, w[0] * q.r + w[1] * q.s + w[2] * q.t))));
                     }
                 }
-                if (frizzed) {
-                    for (int j = 1; j <= steps; ++j) {
-                        const double along = double(j) / steps;
-                        const double much = (held.frizAmp + (held.frizAmpTip - held.frizAmp) * along) * length * .2 * along;
-                        strand[j].x += much * (2 * other.random() - 1);
-                        strand[j].y += much * (2 * other.random() - 1);
-                        strand[j].z += much * (2 * other.random() - 1);
+            };
+
+            blocks.resize(size_t((count + BLOCK - 1) / BLOCK));
+            std::atomic<int64_t> next{0};
+            std::exception_ptr failed;
+            std::mutex guard;
+            auto work = [&]() {
+                for (;;) {
+                    const int64_t b = next.fetch_add(1);
+                    if (b >= int64_t(blocks.size())) return;
+                    try { grow(b, blocks[size_t(b)]); }
+                    catch (...) {
+                        std::lock_guard<std::mutex> hold(guard);
+                        if (!failed) failed = std::current_exception();
+                        next = int64_t(blocks.size());
                     }
                 }
-                members[group[q.picked]].push_back(strands.size());
-                // The fibre's width as a share of the radii, from the width map (fur.py's weight('width')).
-                if (widthMap.empty()) widths.push_back(1.0);
-                else {
-                    const double* w = &widthMap[q.picked * 3];
-                    widths.push_back(std::min(1.0, std::max(0.0, w[0] * q.r + w[1] * q.s + w[2] * q.t)));
-                }
-                strands.push_back(std::move(strand));
-            }
+            };
+            const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
+            const size_t helpers = std::min<size_t>(cores, blocks.size()) - 1;
+            std::vector<std::thread> crew;
+            for (size_t k = 0; k < helpers; ++k) crew.emplace_back(work);
+            work();
+            for (auto& member : crew) member.join();
+            if (failed) std::rethrow_exception(failed);
         }
 
+        // Each group's file, written as it goes from the blocks, in the order the fibres were grown.
         const std::string prefix = argv[2];
         const bool tapered = std::fabs(root - tip) > 1e-12;
         const bool scaled = !widthMap.empty();
-        std::vector<int64_t> told{wanted, int64_t(strands.size()), int64_t(members.size())};
+        std::map<int32_t, int64_t> members;
+        int64_t grown = 0;
+        for (const Block& block : blocks)
+            for (int32_t g : block.groups) { ++members[g]; ++grown; }
+        std::vector<int64_t> told{wanted, grown, int64_t(members.size())};
+        std::vector<float> buffer;
+        buffer.reserve(1 << 20);
         for (const auto& entry : members) {
-            const std::vector<size_t>& which = entry.second;
-            uint64_t points = 0;
-            for (size_t index : which) points += strands[index].size();
-            std::vector<uint32_t> counts;
-            counts.reserve(which.size());
-            std::vector<float> placed, across;
-            placed.reserve(size_t(points) * 4);
-            across.reserve(size_t(points) * 2);
-            std::vector<double> lengths;
-            for (size_t k = 0; k < which.size(); ++k) {
-                const std::vector<P>& strand = strands[which[k]];
-                counts.push_back(uint32_t(strand.size()));
-                lengths.assign(1, 0.0);
-                for (size_t j = 1; j < strand.size(); ++j) {
-                    const double x = strand[j].x - strand[j - 1].x, y = strand[j].y - strand[j - 1].y, z = strand[j].z - strand[j - 1].z;
-                    lengths.push_back(lengths.back() + std::sqrt(x * x + y * y + z * z));
-                }
-                const double whole = lengths.back() != 0.0 ? lengths.back() : 1.0;
-                const float fibre_at = float((double(k) + .5) / double(which.size()));
-                for (size_t j = 0; j < strand.size(); ++j) {
-                    const double along = lengths[j] / whole;
-                    placed.push_back(float(strand[j].x)); placed.push_back(float(strand[j].y)); placed.push_back(float(strand[j].z));
-                    placed.push_back(float((tapered ? root + (tip - root) * along : root) * (scaled ? widths[which[k]] : 1.0)));
-                    across.push_back(fibre_at); across.push_back(float(along));
-                }
-            }
-            std::ofstream target(prefix + "." + std::to_string(entry.first) + ".mfc", std::ios::binary);
-            const uint32_t fibres = uint32_t(which.size());
+            const int32_t g = entry.first;
+            const int64_t fibres = entry.second;
+            const uint64_t points = uint64_t(fibres) * stride;
+            std::ofstream target(prefix + "." + std::to_string(g) + ".mfc", std::ios::binary);
+            const uint32_t many = uint32_t(fibres);
             const float ends[2] = {float(root), float(tip)};
             target.write("MFC1", 4);
-            target.write(reinterpret_cast<const char*>(&fibres), sizeof(fibres));
+            target.write(reinterpret_cast<const char*>(&many), sizeof(many));
             target.write(reinterpret_cast<const char*>(&points), sizeof(points));
             target.write(reinterpret_cast<const char*>(ends), sizeof(ends));
-            target.write(reinterpret_cast<const char*>(counts.data()), counts.size() * sizeof(uint32_t));
-            target.write(reinterpret_cast<const char*>(placed.data()), placed.size() * sizeof(float));
-            target.write(reinterpret_cast<const char*>(across.data()), across.size() * sizeof(float));
+            auto flush = [&]() {
+                target.write(reinterpret_cast<const char*>(buffer.data()), std::streamsize(buffer.size() * sizeof(float)));
+                buffer.clear();
+            };
+            {
+                const uint32_t each = uint32_t(stride);
+                std::vector<uint32_t> counts(size_t(std::min<int64_t>(fibres, 1 << 18)), each);
+                for (int64_t left = fibres; left > 0;) {
+                    const int64_t now = std::min<int64_t>(left, int64_t(counts.size()));
+                    target.write(reinterpret_cast<const char*>(counts.data()), std::streamsize(now * sizeof(uint32_t)));
+                    left -= now;
+                }
+            }
+            for (const Block& block : blocks)
+                for (size_t f = 0; f < block.groups.size(); ++f) {
+                    if (block.groups[f] != g) continue;
+                    const float width = scaled ? block.widths[f] : 1.0f;
+                    const float* p = &block.points[f * stride * 4];
+                    for (size_t j = 0; j < stride; ++j, p += 4) {
+                        buffer.push_back(p[0]); buffer.push_back(p[1]); buffer.push_back(p[2]);
+                        buffer.push_back(float((tapered ? root + (tip - root) * double(p[3]) : root) * width));
+                    }
+                    if (buffer.size() >= (1 << 20) - 64) flush();
+                }
+            flush();
+            int64_t k = 0;
+            for (const Block& block : blocks)
+                for (size_t f = 0; f < block.groups.size(); ++f) {
+                    if (block.groups[f] != g) continue;
+                    const float fibre_at = float((double(k) + .5) / double(fibres));
+                    ++k;
+                    const float* p = &block.points[f * stride * 4];
+                    for (size_t j = 0; j < stride; ++j, p += 4) { buffer.push_back(fibre_at); buffer.push_back(p[3]); }
+                    if (buffer.size() >= (1 << 20) - 64) flush();
+                }
+            flush();
             if (!target) throw std::runtime_error("the fur could not be written");
-            told.push_back(entry.first); told.push_back(int64_t(which.size())); told.push_back(int64_t(points));
+            told.push_back(g); told.push_back(fibres); told.push_back(int64_t(points));
         }
         std::ofstream info(prefix + ".info", std::ios::binary);
         const double ends[2] = {root, tip};
+        const int64_t short_of_memory = capped ? 1 : 0;
         info.write(reinterpret_cast<const char*>(told.data()), told.size() * sizeof(int64_t));
         info.write(reinterpret_cast<const char*>(ends), sizeof(ends));
+        info.write(reinterpret_cast<const char*>(&short_of_memory), sizeof(short_of_memory));
         if (!info) throw std::runtime_error("the fur could not be written");
         return 0;
     } catch (const std::exception& error) {
