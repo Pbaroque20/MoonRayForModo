@@ -185,6 +185,25 @@ class Wired(unittest.TestCase):
         # Read as MoonRay takes the scene, whichever engine the preview has.
         self.assertIn("with host.by_engine('moonray'):", tools)
 
+    def test_the_one_packager(self):
+        # The user, 2026-12-18: "merge all the package ones into Package for Render". The menu has it alone; the old
+        # commands (a keymap or a form may hold them) open it, at Current frame and at Frames.
+        layout = (ROOT / 'kit/MoonRayForModo/layout.cfg').read_text(encoding='utf-8')
+        for gone in ('Package Render Scene...', 'Package Animation...', 'cmd moonray.page package"', 'cmd moonray.page package_sequence"'):
+            self.assertNotIn(gone, layout)
+        self.assertEqual(layout.count('Package for Render...'), 1)
+        menu = (ROOT / 'tools/moonray_menu.py').read_text(encoding='utf-8')
+        self.assertNotIn("'Package Render Scene...'", menu)
+        self.assertNotIn("'Package Animation...'", menu)
+        tools = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel_tools.py').read_text(encoding='utf-8')
+        self.assertIn("'package': lambda: self._render_package(False)", tools)
+        self.assertIn("'package_sequence': lambda: self._render_package(True)", tools)
+        self.assertIn("setValue('range', 'true' if frames_chosen else 'false')", tools)
+        for name in ('_package_assets', '_package_sequence', 'PackageSequence'):
+            self.assertNotIn(name, tools)
+        for name in ('package_sequence.py', 'package_runner.py'):
+            self.assertFalse((ROOT / 'kit/MoonRayForModo/python/moonray_modo' / name).exists())
+
     def test_written_for_modos_python(self):
         # Modo's Python is 3.9: Path.write_text has no newline argument there (a probe in Modo stopped on it).
         for name in ('render_package.py', 'render_package_dialog.py'):

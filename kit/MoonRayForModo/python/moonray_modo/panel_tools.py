@@ -22,8 +22,11 @@ class Tools:
         actions = {'preferences': self.edit_preferences, 'final': self.render_final, 'bake': self.bake_texture, 'export': self.export_moonray_scene,
                    'animation': self.render_animation, 'playblast': self.render_playblast, 'stop': self.stop, 'log': self.show_log,
                    'objects': self._edit_production, 'outputs': self._edit_outputs, 'colors': self._edit_assets,
-                   'report': self._report_assets, 'package': self._package_assets,
-                   'package_sequence': self._package_sequence, 'render_package': self._render_package,
+                   'report': self._report_assets, 'render_package': self._render_package,
+                   # Package Render Scene and Package Animation, merged into Package for Render (2026-12-18): their
+                   # commands, in a keymap or a form of the user's, open it at Current frame or at Frames.
+                   'package': lambda: self._render_package(False),
+                   'package_sequence': lambda: self._render_package(True),
                    'preview': lambda: None, 'cameras': self.camera_sequence,
                    'moonlightipr_textures': self._texture_manager}
         # Anything else names a group of render settings, which are on the Render item.
@@ -116,24 +119,11 @@ class Tools:
         except Exception as exc:
             self._failed(str(exc))
 
-    def _package_assets(self):
-        path = self._save_path('New portable scene folder', 'package', '', 'All names (*)')
-        if not path:
-            return
-        try:
-            from .assets import package
-            scene = self._capture_output()
-            width, height = self._dimensions(scene, True)
-            values = self._settings_values()
-            output = package(scene, path, width, height, values['samples'], values['environment'])
-            self.status.setText('Packaged render scene: ' + output)
-        except Exception as exc:
-            self._failed(str(exc))
-
-    def _render_package(self):
+    def _render_package(self, frames_chosen=None):
         """The Package for Render window (render_package_dialog): the scene, or a range of its frames, as MoonRay renders
         it, every file it reads beside it by relative paths, render.bat and, where asked, the MoonRay runtime, to hand to
-        someone to render. The user, 2026-12-18: a "consolidate" or "flightcheck" option."""
+        someone to render. The user, 2026-12-18: a "consolidate" or "flightcheck" option. frames_chosen: True opens it at
+        Frames, False at Current frame (the old Package Animation and Package Render Scene commands); None as last left."""
         if self._output_busy():
             self.status.setText('Wait for the active output to finish before packaging.')
             return
@@ -146,6 +136,9 @@ class Tools:
             runtime = native.find_runtime(Preferences().get('runtime') or native.default_runtime())
             render = modo.Scene().renderItem
             frames = (int(round(float(channel(render, 'first', 1)))), int(round(float(channel(render, 'last', 1)))))
+            if frames_chosen is not None:
+                # The window opens at what it was last left at (its 'range' setting).
+                QtCore.QSettings('MoonRayForModo', 'RenderPackage').setValue('range', 'true' if frames_chosen else 'false')
             RenderPackageDialog(self, runtime, frames, __version__).exec_()
         except Exception as exc:
             self._failed(str(exc))
@@ -201,32 +194,6 @@ class Tools:
         except Exception:
             staged.discard()
             raise
-
-    def _package_sequence(self):
-        if getattr(getattr(self, 'packaging', None), 'running', False):
-            return
-        if self._output_busy():
-            self.status.setText('Wait for the active output to finish before packaging.')
-            return
-        import modo
-        first, ok = QtWidgets.QInputDialog.getInt(self, 'Package animation', 'First frame', 1, -100000, 100000)
-        if not ok:
-            return
-        last, ok = QtWidgets.QInputDialog.getInt(self, 'Package animation', 'Last frame', first, first, 100000)
-        if not ok:
-            return
-        step, ok = QtWidgets.QInputDialog.getInt(self, 'Package animation', 'Frame step', 1, 1, 10000)
-        if not ok:
-            return
-        path = self._save_path('New sequence package folder', 'sequence', '', 'All names (*)')
-        if not path:
-            return
-        try:
-            from .package_sequence import PackageSequence
-            self.packaging = PackageSequence(self, path, first, last, step, float(modo.Scene().fps), self._motion_wanted())
-            self.packaging.start()
-        except Exception as exc:
-            self._failed(str(exc))
 
     def _save_path(self, title, key, suffix, name_filter):
         dialog = QtWidgets.QFileDialog(self, title, str(self.settings.value('output/' + key, '')))
