@@ -237,7 +237,8 @@ static size_t cloud_pileus(const std::string& output, double width, double thick
     // every point of the cap was at the edge, all its droplets alike, and its colours only rings about the sun. In from
     // the edge they follow the cap's outline, as a pileus's do. A coarse grid of its own (the block is coarse), over a band
     // a cell and a half either side of the sheet so that the block's cells, taken at their middles, all find it.
-    const double coarse = std::max(rx, rz) * 2.0 / 48.0, band = swollen / 2.0 + 1.5 * coarse;
+    // 160 across: the droplets' colours follow it so closely that coarser (48), its cells showed as lines across them.
+    const double coarse = std::max(rx, rz) * 2.0 / 160.0, band = swollen / 2.0 + 1.5 * coarse;
     openvdb::FloatGrid::Ptr rim = openvdb::FloatGrid::create(0.0f);
     rim->setName("rim_depth");
     rim->setTransform(openvdb::math::Transform::createLinearTransform(coarse));

@@ -44,7 +44,8 @@ LOOK = {'elevation': 65.0, 'distance': 1600.0, 'across': 8.0, 'down': 6.0, 'roll
         # 0.05: every engine draws a cloud's droplets as 16 sizes from the edge's to the core's (RainVolume's
         # makeSizes), here 4.7% apart; spread narrower than that drew each size's colours apart, in lines across the
         # cloud where one size gives way to the next.
-        'edge': 1.0, 'core': 2.0, 'spread': 0.05, 'core_depth': 2000.0, 'visibility': 500.0,
+        # Visibility 1250 m through the 300 m veil: as bright as 500 m through 120 m.
+        'edge': 1.0, 'core': 2.0, 'spread': 0.05, 'core_depth': 2000.0, 'visibility': 1250.0,
         # Heaped in billows 400 m across (Softness 0.4, Patch Size), as the photograph's veil is.
         'softness': 0.4, 'patch': 400.0}
 # The display's stops: the sun's light at six times Modo's default, two stops down.
@@ -105,11 +106,13 @@ try:
     camera = scene.renderCamera
     camera.channel('focalLen').set(0.024)
     kind = entities.item_type('IridescentCloudVolume')
-    # The veil: a broad cap 3.6 km across (5.1 km along its stretch), 120 m thick.
+    # The veil: a broad cap 3.6 km across (5.1 km along its stretch), 300 m thick. At 120 m it was some nine voxels
+    # through (four of MoonLightIPR's cells), and how much of it a ray met rippled with where the curved sheet lay
+    # among them: parallel lines across its smooth colours, in every engine.
     lx.eval('moonray.entity.add IridescentCloudVolume')
     cap = [item for item in scene.items(kind)][-1]
     cap.name = 'Iridescent veil'
-    channels(cap, {'shape': 2, 'patch_width': 3600.0, 'patch_thickness': 120.0, 'coverage': 0.7, 'stretch': 2.0, 'seed': 3,
+    channels(cap, {'shape': 2, 'patch_width': 3600.0, 'patch_thickness': 300.0, 'coverage': 0.7, 'stretch': 2.0, 'seed': 3,
                    'patch_detail': 384})
     look = dict(LOOK, **json.loads(os.environ.get('MOONRAY_PROBE_LOOK') or '{}'))
     for n, variant in enumerate(json.loads(os.environ.get('MOONRAY_PROBE_VARIANTS') or '[]')):

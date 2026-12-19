@@ -18,7 +18,7 @@ from pathlib import Path
 # The patches' settings: (the item's attribute, the argument's place) in modo_vdb_grid --patches' order.
 SETTINGS = ('patch_width', 'patch_thickness', 'patch_size', 'coverage', 'softness', 'stretch', 'seed', 'patch_detail')
 # Changed when the generator makes other patches for the same settings: files made before are not used again.
-VERSION = 'cloud-patches-v3'
+VERSION = 'cloud-patches-v4'
 GRID = 'density'
 # Shape's values for the built-in shapes, as modo_vdb_grid's modes.
 KINDS = {1: 'patches', 2: 'pileus'}

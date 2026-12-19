@@ -177,7 +177,11 @@ class DepthBlock(unittest.TestCase):
         source = pathlib.Path(folder.name) / 'rim.mlv'
         source.write_bytes(b'MLV1' + struct.pack('<3I', 2, 2, 2) + struct.pack('<f', 400.0) + struct.pack('<16f', *rows)
                            + struct.pack('<8f', *values))
-        with mock.patch.object(vdb_preview, '_made', lambda path, grid: ('rim-' + grid, source)):
+        asked = []
+        def made(path, grid, cells=40):
+            asked.append(cells)
+            return ('rim-%s-%d' % (grid, cells), source)
+        with mock.patch.object(vdb_preview, '_made', made):
             held = vdb_preview.rim_block('cap.vdb', 'rim_depth', (2, 2, 5))
             # Made once: asked again, the same file.
             self.assertEqual(vdb_preview.rim_block('cap.vdb', 'rim_depth', (2, 2, 5))[0], held[0])
@@ -185,7 +189,10 @@ class DepthBlock(unittest.TestCase):
         self.assertEqual(struct.unpack('<8f', data[84:]), tuple(v * 3.0 for v in values))
         self.assertEqual(struct.unpack('<f', data[16:20])[0], 1200.0)
         self.assertEqual(held[1], rows)
-        with mock.patch.object(vdb_preview, '_made', lambda path, grid: None):
+        # Read finer than the viewport's copies: between coarse cells the bends drew lines across the colours.
+        self.assertEqual(asked[0], vdb_preview.RIM_CELLS)
+        self.assertGreaterEqual(vdb_preview.RIM_CELLS, 100)
+        with mock.patch.object(vdb_preview, '_made', lambda path, grid, cells=40: None):
             self.assertIsNone(vdb_preview.rim_block('own.vdb', 'rim_depth'))
 
 
