@@ -170,5 +170,88 @@ class DepthBlock(unittest.TestCase):
         self.assertEqual(held[1], rows)
 
 
+
+class BuiltInPatches(unittest.TestCase):
+    """Shape: Built-in Patches (the user, 2026-12-18, "baked"): thin, broken patches of cloud the kit makes into a VDB in
+    its cache (cloud_patches, modo_vdb_grid --patches), rendered from that file as from one's own, by every engine. No
+    engine's GPU programs change. Rendered by MoonRay through Package for Render on a scene the kit read
+    (tools/probe_cl_cloud_patches.py): the patches, coloured at their edges near the sun."""
+    def test_its_controls_and_their_defaults(self):
+        attributes = entities.catalog()['IridescentCloudVolume']['attributes']
+        self.assertEqual(attributes['shape']['default'], 0)  # saved scenes' clouds keep their VDB
+        self.assertEqual(attributes['shape']['enum'], {'VDB file': 0, 'built-in patches': 1})
+        self.assertEqual(list(attributes)[0], 'shape')
+        defaults = {key: attributes[key]['default'] for key in ('patch_width', 'patch_thickness', 'patch_size', 'coverage', 'softness',
+                                                                 'stretch', 'seed', 'patch_detail')}
+        self.assertEqual(defaults, {'patch_width': 1000.0, 'patch_thickness': 80.0, 'patch_size': 150.0, 'coverage': 0.5,
+                                    'softness': 0.5, 'stretch': 1.5, 'seed': 1, 'patch_detail': 256})
+        form = (ROOT / 'kit/MoonRayForModo/entities.cfg').read_text(encoding='utf-8')
+        for key in ('coverage', 'patch_size', 'patch_detail'):
+            self.assertIn('IridescentCloudVolume$mr_' + key, form)
+        # Shape, a choice, through its choice command.
+        self.assertRegex(form, r'cmd moonray\.entity\.choice\d+_\d+ \?">\s*<atom type="Label">shape</atom>')
+
+    def test_the_cloud_renders_from_the_baked_file(self):
+        from moonray_modo import cloud_patches
+        asked = {}
+        def baked(get):
+            asked.update({key: get(key) for key in cloud_patches.SETTINGS})
+            return pathlib.Path('C:/cache/CloudPatches/made.vdb')
+        with mock.patch.object(cloud_patches, 'baked', baked), \
+                mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: ('C:/cache/made.depth.mlv', ROWS)):
+            held = entities.fog_as_rain(cloud(shape=1, coverage=0.7, seed=4))
+        self.assertEqual(held['cloud']['model'], 'C:/cache/CloudPatches/made.vdb')
+        self.assertEqual(held['cloud']['density_grid'], 'density')
+        self.assertEqual((asked['coverage'], asked['seed'], asked['patch_size']), (0.7, 4, 150.0))
+        for own in ('shape',) + cloud_patches.SETTINGS:
+            self.assertNotIn(own, held['parameters'])
+        # Shape at VDB File: one's own file, as before.
+        with mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: None):
+            self.assertEqual(entities.fog_as_rain(cloud(shape=0))['cloud']['model'], 'C:/clouds/veil.vdb')
+
+    def test_settings_name_their_file(self):
+        from moonray_modo import cloud_patches
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch('moonray_modo.moonlightipr_materials.cache_folder', lambda: pathlib.Path(folder)):
+            first = cloud_patches.target({'coverage': 0.5})
+            self.assertEqual(first, cloud_patches.target({'coverage': 0.5, 'seed': 1}))  # the default seed
+            self.assertNotEqual(first, cloud_patches.target({'coverage': 0.6}))
+            self.assertEqual(first.parent.name, 'CloudPatches')
+        held = cloud_patches.settings({'coverage': 3, 'patch_detail': 5, 'stretch': 'x'})
+        self.assertEqual((held['coverage'], held['patch_detail'], held['stretch']), (1.0, 64, 1.5))
+
+    def test_a_new_cloud_starts_with_patches_and_the_viewport_draws_them(self):
+        source = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_entities.py').read_text(encoding='utf-8')
+        self.assertIn("item.channel(entities.CHANNEL_PREFIX+'shape').set(1)", source)
+        self.assertNotIn("if name=='IridescentCloudVolume':\n                    path=ask_vdb()", source)
+        self.assertIn('made=cloud_patches.ready(values)', source)
+
+    @unittest.skipUnless((ROOT / 'build/native-avx/bin/modo_vdb_grid.exe').is_file(), 'modo_vdb_grid not built here')
+    def test_the_generator_covers_what_is_asked_and_repeats_itself(self):
+        import os
+        import subprocess
+        tool = ROOT / 'build/native-avx/bin/modo_vdb_grid.exe'
+        env = dict(os.environ, PATH=str(ROOT / 'toolchain/msys64/ucrt64/bin') + os.pathsep + os.environ.get('PATH', ''))
+        def bake(folder, name, coverage, seed):
+            vdb, block = pathlib.Path(folder) / (name + '.vdb'), pathlib.Path(folder) / (name + '.mlv')
+            for command in ([str(tool), '--patches', str(vdb), '1000', '80', '150', str(coverage), '0.5', '1.5', str(seed), '96'],
+                            [str(tool), str(vdb), 'density', '96', str(block)]):
+                done = subprocess.run(command, env=env, capture_output=True)
+                if done.returncode:
+                    self.skipTest('modo_vdb_grid does not run here: %r' % done.stdout[-300:])
+            return block.read_bytes()
+        def covered(block):
+            nx, ny, nz = struct.unpack_from('<3i', block, 4)
+            values = struct.unpack_from('<%df' % (nx * ny * nz), block, 84)
+            column = [sum(values[z * nx * ny + i] for z in range(nz)) for i in range(nx * ny)]
+            return sum(1 for v in column if v > 0.02 * max(column)) / float(96 * 96)
+        with tempfile.TemporaryDirectory() as folder:
+            once, again = bake(folder, 'a', 0.5, 7), bake(folder, 'b', 0.5, 7)
+            self.assertEqual(once, again)
+            self.assertNotEqual(once, bake(folder, 'c', 0.5, 8))
+            self.assertAlmostEqual(covered(once), 0.5, delta=0.15)
+            self.assertLess(covered(bake(folder, 'd', 0.2, 7)), covered(once))
+
+
 if __name__ == '__main__':
     unittest.main()

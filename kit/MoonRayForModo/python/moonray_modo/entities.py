@@ -2561,16 +2561,31 @@ def cloud_as_rain(entity):
     edge_drop_radius, core_drop_radius in millimetres; core_depth in metres over its depth block, cloud_depth_file),
     their spread, its visibility at density 1 as extinction, Rain Rate 0. Its VDB (file, density grid) goes in
     entity['cloud'], written as the VdbGeometry it fills (emit_geometry) in place of a curtain, with its depth block's
-    frame (to_unit), which takes the curtain's place."""
+    frame (to_unit), which takes the curtain's place. With Shape at Built-in Patches, the VDB is the patches the kit makes
+    for its settings (cloud_patches.baked), in place of a file of one's own."""
+    from . import cloud_patches
     edge = min(25.0, max(1.0, float(value(entity, 'edge_droplet_size'))))
     core = min(25.0, max(1.0, float(value(entity, 'core_droplet_size'))))
     visibility = max(0.01, float(value(entity, 'visibility')))
-    own = ('model', 'static', 'density_grid', 'edge_droplet_size', 'core_droplet_size', 'core_droplet_depth', 'droplet_spread', 'visibility')
+    own = ('model', 'static', 'density_grid', 'edge_droplet_size', 'core_droplet_size', 'core_droplet_depth', 'droplet_spread', 'visibility',
+           'shape') + cloud_patches.SETTINGS
     parameters = {k: v for k, v in entity['parameters'].items() if k not in own}
     parameters.update(rain_rate=0.0, density=1.0, drop_radius=core / 1000.0, drop_spread=max(0.0, float(value(entity, 'droplet_spread'))),
                       extinction=VISIBILITY_CONTRAST / visibility, edge_drop_radius=edge / 1000.0, core_drop_radius=core / 1000.0,
                       core_depth=max(1e-3, float(value(entity, 'core_droplet_depth'))))
-    entity['cloud'] = {'model': str(value(entity, 'model') or '').replace('\\', '/'), 'density_grid': str(value(entity, 'density_grid') or 'density')}
+    model, grid = str(value(entity, 'model') or ''), str(value(entity, 'density_grid') or 'density')
+    try:
+        patches = int(value(entity, 'shape') or 0) == 1
+    except (TypeError, ValueError):
+        patches = False
+    if patches:
+        import subprocess
+        try:
+            made = cloud_patches.baked(lambda key: value(entity, key))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            made = None
+        model, grid = (str(made), cloud_patches.GRID) if made else ('', cloud_patches.GRID)
+    entity['cloud'] = {'model': model.replace('\\', '/'), 'density_grid': grid}
     # Its depth (vdb_preview.depth_block, in metres at the item's scale) and the scene's space to the block's unit cube.
     matrix = [float(v) for v in (entity.get('matrix') or IDENTITY)]
     scale = [math.sqrt(sum(matrix[4 * r + k] ** 2 for k in range(3))) for r in range(3)]

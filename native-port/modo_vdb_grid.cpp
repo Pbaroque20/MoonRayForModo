@@ -17,6 +17,15 @@
 //   modo_vdb_grid --ball <output.vdb>
 // writes a small grid named "density" for tests: a ball of fog, thickest in the middle, with a hole off to one side,
 // and one named "emission": a smaller ball of orange light inside it, as colours.
+//
+//   modo_vdb_grid --patches <output.vdb> <width m> <thickness m> <patch size m> <coverage> <softness> <stretch> <seed>
+//                 <cells across>
+// writes dwIridescentCloud's built-in cloud patches (the user, 2026-12-18: the cloud without a VDB file of one's own) as
+// a fog grid named "density", in metres: thin, broken patches of cloud, as altocumulus and lenticular clouds are, in a
+// slab width across in X and Y and thickness deep in Z, centred on the origin. Where patches lie is a 2D gradient noise
+// (patch size its feature size, stretched along X by stretch); coverage is the share of the slab they cover, exactly (a
+// quantile of the noise); each patch is thickest where its noise is highest and thins to nothing at its edges, ragged by
+// a finer 3D noise, its edge as soft as softness (0 to 1) asks. The same arguments give the same file.
 #include <openvdb/openvdb.h>
 #include <openvdb/tools/Interpolation.h>
 
@@ -25,8 +34,115 @@
 #include <cstdint>
 #include <fstream>
 #include <iostream>
+#include <numeric>
+#include <random>
 #include <string>
 #include <vector>
+
+// Gradient noise (Perlin's improved noise, 2002), its lattice shuffled by a seed; about -1 to 1.
+struct Noise {
+    int perm[512];
+    explicit Noise(unsigned seed) {
+        std::vector<int> p(256);
+        std::iota(p.begin(), p.end(), 0);
+        std::mt19937 rng(seed);
+        for (int i = 255; i > 0; --i) std::swap(p[i], p[std::uniform_int_distribution<int>(0, i)(rng)]);
+        for (int i = 0; i < 512; ++i) perm[i] = p[i & 255];
+    }
+    static double fade(double t) { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); }
+    static double mix(double t, double a, double b) { return a + t * (b - a); }
+    static double grad(int h, double x, double y, double z) {
+        h &= 15;
+        const double u = h < 8 ? x : y, v = h < 4 ? y : (h == 12 || h == 14 ? x : z);
+        return ((h & 1) ? -u : u) + ((h & 2) ? -v : v);
+    }
+    double at(double x, double y, double z) const {
+        const double fx = std::floor(x), fy = std::floor(y), fz = std::floor(z);
+        const int X = int(fx) & 255, Y = int(fy) & 255, Z = int(fz) & 255;
+        x -= fx, y -= fy, z -= fz;
+        const double u = fade(x), v = fade(y), w = fade(z);
+        const int A = perm[X] + Y, AA = perm[A] + Z, AB = perm[A + 1] + Z, B = perm[X + 1] + Y, BA = perm[B] + Z, BB = perm[B + 1] + Z;
+        return mix(w, mix(v, mix(u, grad(perm[AA], x, y, z), grad(perm[BA], x - 1, y, z)),
+                             mix(u, grad(perm[AB], x, y - 1, z), grad(perm[BB], x - 1, y - 1, z))),
+                      mix(v, mix(u, grad(perm[AA + 1], x, y, z - 1), grad(perm[BA + 1], x - 1, y, z - 1)),
+                             mix(u, grad(perm[AB + 1], x, y - 1, z - 1), grad(perm[BB + 1], x - 1, y - 1, z - 1))));
+    }
+    // Octaves of it, each twice as fine and half as strong, over their sum of strengths.
+    double fbm(double x, double y, double z, int octaves) const {
+        double sum = 0.0, strength = 1.0, total = 0.0;
+        for (int o = 0; o < octaves; ++o) {
+            sum += strength * at(x, y, z);
+            total += strength;
+            x = x * 2.03 + 17.1, y = y * 2.03 + 31.7, z = z * 2.03 + 7.3;
+            strength *= 0.5;
+        }
+        return sum / total;
+    }
+};
+
+static double smooth(double edge0, double edge1, double x) {
+    const double t = std::min(1.0, std::max(0.0, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// dwIridescentCloud's built-in patches (see --patches above). Returns the active voxels written.
+static size_t cloud_patches(const std::string& output, double width, double thickness, double patch, double coverage,
+                            double softness, double stretch, unsigned seed, int cells) {
+    cells = std::max(16, std::min(2048, cells));
+    width = std::max(1e-3, width), thickness = std::max(1e-3, thickness), patch = std::max(1e-3, patch);
+    coverage = std::min(1.0, std::max(0.0, coverage)), softness = std::min(1.0, std::max(0.0, softness));
+    stretch = std::min(20.0, std::max(0.05, stretch));
+    const double voxel = width / cells;
+    const int half = cells / 2, deep = std::max(2, int(std::ceil(thickness / voxel / 2.0)) + 1);
+    const Noise layout(seed), detail(seed * 2654435761u + 97u);
+    // Where the patches lie: the layout noise at each column, and the level above which coverage of them is.
+    std::vector<double> level(size_t(cells) * cells);
+    for (int j = 0; j < cells; ++j)
+        for (int i = 0; i < cells; ++i) {
+            const double x = (i - half) * voxel, y = (j - half) * voxel;
+            level[size_t(j) * cells + i] = layout.fbm(x / (patch * stretch), y / patch, 0.37, 5);
+        }
+    std::vector<double> sorted(level);
+    const size_t at = std::min(sorted.size() - 1, size_t((1.0 - coverage) * (sorted.size() - 1) + 0.5));
+    std::nth_element(sorted.begin(), sorted.begin() + at, sorted.end());
+    const double threshold = coverage <= 0.0 ? 1e30 : coverage >= 1.0 ? -1e30 : sorted[at];
+    double mean = 0.0, square = 0.0;
+    for (double v : level) mean += v, square += v * v;
+    mean /= level.size();
+    const double spread = std::max(1e-6, std::sqrt(std::max(0.0, square / level.size() - mean * mean)));
+    const double band = 0.06 + 0.7 * softness, ragged = 0.45, fine = patch * 0.3;
+    openvdb::FloatGrid::Ptr grid = openvdb::FloatGrid::create(0.0f);
+    grid->setName("density");
+    grid->setGridClass(openvdb::GRID_FOG_VOLUME);
+    grid->setTransform(openvdb::math::Transform::createLinearTransform(voxel));
+    openvdb::FloatGrid::Accessor put = grid->getAccessor();
+    size_t written = 0;
+    for (int j = 0; j < cells; ++j)
+        for (int i = 0; i < cells; ++i) {
+            const double x = (i - half) * voxel, y = (j - half) * voxel;
+            // Its height over the level, in the noise's own deviations; thinned to nothing toward the slab's sides, so
+            // that no patch is cut off by them.
+            const double border = std::min(std::min(x + width / 2.0, width / 2.0 - x), std::min(y + width / 2.0, width / 2.0 - y));
+            double over = (level[size_t(j) * cells + i] - threshold) / spread;
+            over -= 3.0 * (1.0 - smooth(0.0, 0.08 * width, border));
+            if (over * 0.9 + ragged < 0.0) continue;
+            for (int k = -deep; k <= deep; ++k) {
+                const double z = k * voxel, across = 2.0 * std::fabs(z) / thickness;
+                if (across > 1.0) continue;
+                // Thickest where the patch is highest over the level, thinning to its edges; ragged by the finer noise.
+                const double shape = over * 0.9 - across * across + ragged * detail.fbm(x / fine, y / fine, z / fine, 3);
+                const double density = smooth(0.0, band, shape);
+                if (density > 1e-4) {
+                    put.setValue(openvdb::Coord(i - half, j - half, k), float(density));
+                    ++written;
+                }
+            }
+        }
+    openvdb::io::File out(output);
+    out.write(openvdb::GridPtrVec{grid});
+    out.close();
+    return written;
+}
 
 // The CIE 1931 2-degree colour matching functions, Wyman, Sloan and Shirley's multi-lobe fit (JCGT 2013).
 static double lobe(double x, double mu, double below, double above) {
@@ -106,6 +222,13 @@ int main(int argc, char** argv) {
             out.close();
             std::cout << "blackbody " << hottest << " " << hottest * kelvin << " K" << std::endl;
             return 0;
+        }
+        if (argc == 11 && std::string(argv[1]) == "--patches") {
+            const size_t written = cloud_patches(argv[2], std::atof(argv[3]), std::atof(argv[4]), std::atof(argv[5]), std::atof(argv[6]),
+                                                 std::atof(argv[7]), std::atof(argv[8]), unsigned(std::strtoul(argv[9], nullptr, 10)),
+                                                 std::atoi(argv[10]));
+            std::cout << "patches " << written << " voxels" << std::endl;
+            return written ? 0 : 3;
         }
         if (argc == 3 && std::string(argv[1]) == "--ball") {
             openvdb::FloatGrid::Ptr grid = openvdb::FloatGrid::create(0.0f);
