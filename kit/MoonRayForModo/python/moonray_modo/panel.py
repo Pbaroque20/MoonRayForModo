@@ -905,6 +905,8 @@ class Panel(Tools, QtWidgets.QWidget):
         if event.type()==QtCore.QEvent.MouseButtonPress:
             mods=event.modifiers()
             self._select_press=(time.monotonic(),event.pos(),mods) if self._navigating() and not mods&QtCore.Qt.AltModifier else None
+            # The picture shows a pointing hand for a press that may select (viewer.click_selects).
+            self.preview.click_selects=self._select_press is not None
             return
         pressed=getattr(self,'_select_press',None);self._select_press=None
         if not pressed or not self._navigating():return

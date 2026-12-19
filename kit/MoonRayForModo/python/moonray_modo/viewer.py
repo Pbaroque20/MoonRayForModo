@@ -3,6 +3,9 @@
 """Qt OpenGL image viewer hosted by Modo's CustomView, independent of PView."""
 from PySide2 import QtCore, QtGui, QtWidgets
 
+# How far a press may move and still be a click that selects (the panel's ALT_CLICK_PIXELS).
+CLICK_PIXELS = 6
+
 # Whether the crest has come in once in this Modo session: it does so the first time a preview is seen, and a window
 # opened after that shows it still, as it rests.
 _crest_shown = False
@@ -35,6 +38,9 @@ class _PreviewBody:
         # Where the left button went down, to tell a click from a drag; and a picture laid over the render, such as
         # the Cryptomatte mattes picked, at the render's size.
         self._press = None
+        # Set by the panel as the left button goes down: True where a click selects the mesh under it (Camera
+        # Navigation in RT), so the press shows a pointing hand, not the grabbing one, until it becomes a pan.
+        self.click_selects = False
         self.overlay = None
         # Which of the picture is shown: all of it, or one of red, green and blue as greys.
         self.channel = 'rgb'
@@ -487,7 +493,10 @@ class _PreviewBody:
         if event.button() in (QtCore.Qt.LeftButton, QtCore.Qt.MiddleButton):
             self._drag = event.pos()
             self._press = event.pos() if event.button() == QtCore.Qt.LeftButton else None
-            self.setCursor(QtCore.Qt.ClosedHandCursor)
+            # A click that selects points (the user, 2026-12-18: an index pointer, not a grabbing hand, for Camera
+            # Navigation in RT); a pan grabs.
+            pointing = self._press is not None and self.click_selects
+            self.setCursor(QtCore.Qt.PointingHandCursor if pointing else QtCore.Qt.ClosedHandCursor)
             event.accept()
 
     def mouseMoveEvent(self, event):
@@ -498,6 +507,10 @@ class _PreviewBody:
         found = self.pixel_at(event.pos())
         self.hovered.emit(*(found or (-1, -1)))
         if self._drag is not None:
+            if (self._press is not None and self.click_selects and (event.pos() - self._press).manhattanLength() > CLICK_PIXELS
+                    and self.cursor().shape() == QtCore.Qt.PointingHandCursor):
+                # Moved too far to be a click: a pan, which grabs.
+                self.setCursor(QtCore.Qt.ClosedHandCursor)
             self.pan += QtCore.QPointF(event.pos() - self._drag)
             self._drag = event.pos()
             self.update()
