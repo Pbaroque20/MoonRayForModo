@@ -131,6 +131,46 @@ def selection_centre(scene):
     return [sum(p[i] for p in points) / len(points) for i in range(3)]
 
 
+def selection_bounds(scene):
+    """The box the selected items take up in the world (each mesh by its bounding box's corners carried into the world,
+    any other item by its place): (low, high), or None where nothing is selected but cameras and lights. In Modo."""
+    from .host import world_matrix
+    points = []
+    for item in scene.selected:
+        try:
+            if item.type in ('camera',) or 'light' in item.type.lower():
+                continue
+            world = world_matrix(item)
+            corners = [[0.0, 0.0, 0.0]]
+            if item.type == 'mesh':
+                try:
+                    low, high = item.geometry.boundingBox
+                    corners = [[float((low, high)[(corner >> k) & 1][k]) for k in range(3)] for corner in range(8)]
+                except Exception:
+                    pass
+            for p in corners:
+                points.append([sum(p[k] * world[4 * k + j] for k in range(3)) + world[12 + j] for j in range(3)])
+        except Exception:
+            continue
+    if not points:
+        return None
+    return [min(p[i] for p in points) for i in range(3)], [max(p[i] for p in points) for i in range(3)]
+
+
+def framed(m, low, high, fov, aspect=1.0, margin=1.1):
+    """The camera fitted to a box, as Fit Selected does in a Modo viewport (Shift+A; the user, 2026-12-18): its turn kept,
+    moved so that the box's middle is straight ahead and a sphere about the box fills the narrower of the picture's two
+    angles, with margin to spare. fov: the vertical angle in radians; aspect: the film's width over its height. Returns
+    (the matrix, the distance to the box's middle)."""
+    x, y, z, _ = _rows(m)
+    centre = [(float(low[i]) + float(high[i])) / 2.0 for i in range(3)]
+    radius = max(1e-6, 0.5 * math.sqrt(sum((float(high[i]) - float(low[i])) ** 2 for i in range(3))))
+    half = 0.5 * min(fov, 2.0 * math.atan(math.tan(fov / 2.0) * max(1e-6, aspect)))
+    distance = margin * radius / max(1e-6, math.sin(half))
+    back = _unit(z)  # the camera looks down -Z
+    return _matrix(x, y, z, [centre[i] + back[i] * distance for i in range(3)]), distance
+
+
 def _inverse(m):
     from .render_booleans import inverse
     return inverse([float(v) for v in m])

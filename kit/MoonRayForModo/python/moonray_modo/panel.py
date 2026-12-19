@@ -257,6 +257,8 @@ class Panel(Tools, QtWidgets.QWidget):
         self.preview.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.preview.customContextMenuRequested.connect(lambda point:self._image_menu(point).exec_(self.preview.mapToGlobal(point)))
         self.preview.installEventFilter(self)
+        # The picture takes the keyboard when clicked (Shift+A with Camera Navigation in RT: _fit_selected).
+        self.preview.setFocusPolicy(QtCore.Qt.ClickFocus)
         self.preview.start_requested.connect(self.start_render)
         self.preview.region_drawn.connect(self._region_drawn)
         self.preview.hovered.connect(self._probe)
@@ -817,6 +819,31 @@ class Panel(Tools, QtWidgets.QWidget):
             return True
         return False
 
+    def _fit_selected(self):
+        """Shift+A with Camera Navigation in RT: the preview's camera (its camera list's, else the render camera) fitted to
+        the selection, as Fit Selected does in a Modo viewport (camera_navigation.framed): its turn kept, moved to frame
+        the selected items. Placed as a step of navigating is (moonray.preview.placeCamera, undoable), which RT follows."""
+        try:
+            import modo
+            from . import camera_navigation
+            from .host import world_matrix
+            scene=modo.Scene();chosen=self._preview_camera()
+            camera=scene.item(chosen) if chosen else scene.renderCamera
+            if camera is None:return
+            box=camera_navigation.selection_bounds(scene)
+            if box is None:
+                self.status.setText('Select what to fit the view to (Shift+A).');return
+            def channel(name,default):
+                try:return float(camera.channel(name).get())
+                except Exception:return default
+            high=max(1e-6,channel('apertureY',.024))
+            fov=2.0*math.atan(high/(2.0*max(1e-6,channel('focalLen',.05))))
+            matrix,distance=camera_navigation.framed(world_matrix(camera),box[0],box[1],fov,channel('apertureX',.036)/high)
+            lx.eval('moonray.preview.placeCamera {%s} {%s}'%(' '.join('%.9g'%v for v in matrix),camera.id))
+            self.status.setText('Fitted the view to the selection, %.3g m away.'%distance)
+        except Exception as exc:
+            self.status.setText('Cannot fit the view: %s'%exc)
+
     def _navigation_send(self):
         import time
         nav=getattr(self,'_nav',None)
@@ -834,6 +861,19 @@ class Panel(Tools, QtWidgets.QWidget):
         # Camera Navigation in RT: an Alt drag in the picture moves the render camera (_navigation_event).
         if watched is self.preview and event.type() in (QtCore.QEvent.MouseButtonPress,QtCore.QEvent.MouseMove,QtCore.QEvent.MouseButtonRelease):
             if self._navigation_event(event):return True
+        # And Shift+A fits the view to the selection, as in a Modo viewport (_fit_selected; the user, 2026-12-18): taken
+        # before any shortcut of the application's (ShortcutOverride accepted), the picture taking the keyboard when the
+        # pointer comes over it, as Modo's viewports do, unless something is being typed into.
+        if watched is self.preview and event.type()==QtCore.QEvent.Enter and self._navigating():
+            typing=QtWidgets.QApplication.focusWidget()
+            if not isinstance(typing,(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QTextEdit,QtWidgets.QPlainTextEdit)):
+                self.preview.setFocus(QtCore.Qt.MouseFocusReason)
+        if (watched is self.preview and event.type() in (QtCore.QEvent.ShortcutOverride,QtCore.QEvent.KeyPress) and self._navigating()
+                and event.key()==QtCore.Qt.Key_A and event.modifiers()&QtCore.Qt.ShiftModifier
+                and not event.modifiers()&(QtCore.Qt.ControlModifier|QtCore.Qt.AltModifier)):
+            event.accept()
+            if event.type()==QtCore.QEvent.KeyPress and not event.isAutoRepeat():self._fit_selected()
+            return True
         # The mode's line keeps its place at the foot of the picture as the picture is made larger or smaller.
         if watched is self.preview and event.type()==QtCore.QEvent.Resize and hasattr(self,'hud') and self.hud.isVisible():self._hud_place()
         if watched is self.preview and event.type()==QtCore.QEvent.Resize and hasattr(self,'memory_meter'):self._meter_place()

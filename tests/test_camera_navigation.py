@@ -223,6 +223,56 @@ class RheaStepsLight(unittest.TestCase):
         self.assertIn("if _WRITTEN.get(key) == text and target.is_file():", source)
 
 
+class FitSelected(unittest.TestCase):
+    """Shift+A with Camera Navigation in RT fits the preview's camera to the selection, as in a Modo viewport (the user,
+    2026-12-18): its turn kept, moved so the selection's middle is straight ahead and a sphere about it fills the
+    narrower of the picture's angles (camera_navigation.framed)."""
+    def test_the_box_is_framed_ahead_with_the_turn_kept(self):
+        turned = nav.tumbled([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 2, 9, 1], 30.0, -15.0, 4.0)
+        low, high = (-1.0, 0.0, -2.0), (3.0, 2.0, 0.0)
+        fov = 2.0 * math.atan(0.024 / (2.0 * 0.05))
+        matrix, distance = nav.framed(turned, low, high, fov, 1.5)
+        self.assertEqual(matrix[:12], [float(v) for v in turned[:12]])
+        centre = [1.0, 1.0, -1.0]
+        ahead = [-v for v in nav._unit(turned[8:11])]
+        for k in range(3):
+            self.assertAlmostEqual(matrix[12 + k] + ahead[k] * distance, centre[k], places=9)
+        # The sphere about the box just inside the vertical angle (the narrower here), with its margin.
+        radius = 0.5 * math.sqrt(4 ** 2 + 2 ** 2 + 2 ** 2)
+        self.assertAlmostEqual(radius / distance, math.sin(fov / 2) / 1.1, places=9)
+
+    def test_a_tall_film_fits_by_its_width(self):
+        fov = 2.0 * math.atan(0.036 / (2.0 * 0.05))
+        _, wide = nav.framed([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], (-1, -1, -1), (1, 1, 1), fov, 1.5)
+        _, tall = nav.framed([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], (-1, -1, -1), (1, 1, 1), fov, 0.5)
+        self.assertGreater(tall, wide)
+
+    def test_the_selections_box_from_its_meshes_corners(self):
+        from types import ModuleType, SimpleNamespace
+        from unittest import mock
+        host = ModuleType('moonray_modo.host')
+        placed = {'m': [2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1], 'l': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 7, 0, 1],
+                  'c': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 99, 99, 99, 1]}
+        host.world_matrix = lambda item: placed[item.id]
+        mesh = SimpleNamespace(id='m', type='mesh', geometry=SimpleNamespace(boundingBox=((-1, -1, -1), (1, 1, 1))))
+        locator = SimpleNamespace(id='l', type='locator')
+        camera = SimpleNamespace(id='c', type='camera')
+        with mock.patch.dict(sys.modules, {'moonray_modo.host': host}):
+            box = nav.selection_bounds(SimpleNamespace(selected=[mesh, locator, camera]))
+        self.assertEqual(box, ([0.0, -1.0, -1.0], [12.0, 7.0, 1.0]))  # the mesh from x 8 to 12, the locator at x 0, y 7
+        with mock.patch.dict(sys.modules, {'moonray_modo.host': host}):
+            self.assertIsNone(nav.selection_bounds(SimpleNamespace(selected=[camera])))
+
+    def test_shift_a_in_the_picture(self):
+        panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
+        self.assertIn("event.key()==QtCore.Qt.Key_A and event.modifiers()&QtCore.Qt.ShiftModifier", panel)
+        self.assertIn("event.type() in (QtCore.QEvent.ShortcutOverride,QtCore.QEvent.KeyPress) and self._navigating()", panel)
+        self.assertIn("if event.type()==QtCore.QEvent.KeyPress and not event.isAutoRepeat():self._fit_selected()", panel)
+        self.assertIn("self.preview.setFocusPolicy(QtCore.Qt.ClickFocus)", panel)
+        body = panel[panel.index('    def _fit_selected(self):'):panel.index('    def _navigation_send(self):')]
+        self.assertIn("lx.eval('moonray.preview.placeCamera {%s} {%s}'%(' '.join('%.9g'%v for v in matrix),camera.id))", body)
+
+
 class ClickSelect(unittest.TestCase):
     """With Camera Navigation in RT on, a left click in the picture selects the mesh under it (the user, 2026-12-18: "with
     camera nav in preview window activated, left-click becomes select mesh here"), as a click in Modo's 3D view does."""
