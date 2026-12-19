@@ -169,6 +169,24 @@ class DepthBlock(unittest.TestCase):
         self.assertLess(middle, 60.0)
         self.assertEqual(held[1], rows)
 
+    def test_a_rim_block_is_the_baked_distance_at_the_items_scale(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        values = [0.0, 100.0, 250.0, 0.0, 50.0, 400.0, 10.0, 0.0]
+        rows = (2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, -1, -1, -1, 1)
+        source = pathlib.Path(folder.name) / 'rim.mlv'
+        source.write_bytes(b'MLV1' + struct.pack('<3I', 2, 2, 2) + struct.pack('<f', 400.0) + struct.pack('<16f', *rows)
+                           + struct.pack('<8f', *values))
+        with mock.patch.object(vdb_preview, '_made', lambda path, grid: ('rim-' + grid, source)):
+            held = vdb_preview.rim_block('cap.vdb', 'rim_depth', (2, 2, 5))
+            # Made once: asked again, the same file.
+            self.assertEqual(vdb_preview.rim_block('cap.vdb', 'rim_depth', (2, 2, 5))[0], held[0])
+        data = pathlib.Path(held[0]).read_bytes()
+        self.assertEqual(struct.unpack('<8f', data[84:]), tuple(v * 3.0 for v in values))
+        self.assertEqual(struct.unpack('<f', data[16:20])[0], 1200.0)
+        self.assertEqual(held[1], rows)
+        with mock.patch.object(vdb_preview, '_made', lambda path, grid: None):
+            self.assertIsNone(vdb_preview.rim_block('own.vdb', 'rim_depth'))
 
 
 class BuiltInPatches(unittest.TestCase):
@@ -203,15 +221,33 @@ class BuiltInPatches(unittest.TestCase):
         self.assertEqual(held['cloud']['model'], 'C:/cache/CloudPatches/made.vdb')
         self.assertEqual(held['cloud']['density_grid'], 'density')
         self.assertEqual((asked['coverage'], asked['seed'], asked['patch_size'], asked['kind']), (0.7, 4, 150.0, 'patches'))
-        # Built-in Pileus: the cap made the same way, its own kind.
-        with mock.patch.object(cloud_patches, 'baked', baked), \
-                mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: None):
-            self.assertEqual(entities.fog_as_rain(cloud(shape=2))['cloud']['model'], 'C:/cache/CloudPatches/made.vdb')
+        # Built-in Pileus: the cap made the same way, its own kind; its droplets' depth in from its edge along the cap
+        # (its rim grid; the user, 2026-12-18: its colours should flood the cloud, not ring the sun).
+        rims = []
+        def rim(path, grid, scale):
+            rims.append((path, grid))
+            return ('C:/cache/rim.depth.mlv', ROWS)
+        with mock.patch.object(cloud_patches, 'baked', baked), mock.patch.object(vdb_preview, 'rim_block', rim), \
+                mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: self.fail('through the sheet')):
+            capped = entities.fog_as_rain(cloud(shape=2))
+        self.assertEqual(capped['cloud']['model'], 'C:/cache/CloudPatches/made.vdb')
         self.assertEqual(asked['kind'], 'pileus')
+        self.assertEqual(rims, [('C:/cache/CloudPatches/made.vdb', 'rim_depth')])
+        self.assertEqual(capped['parameters']['cloud_depth_file'], 'C:/cache/rim.depth.mlv')
+        # A file baked before the rim grid (or none in it): the depth through the cloud, as before.
+        with mock.patch.object(cloud_patches, 'baked', baked), mock.patch.object(vdb_preview, 'rim_block', lambda *a: None), \
+                mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: ('C:/cache/through.depth.mlv', ROWS)):
+            self.assertEqual(entities.fog_as_rain(cloud(shape=2))['parameters']['cloud_depth_file'], 'C:/cache/through.depth.mlv')
+        # Patches keep the depth through the cloud.
+        with mock.patch.object(cloud_patches, 'baked', baked), \
+                mock.patch.object(vdb_preview, 'rim_block', lambda *a: self.fail('patches have no rim grid')), \
+                mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: None):
+            entities.fog_as_rain(cloud(shape=1))
         for own in ('shape',) + cloud_patches.SETTINGS:
             self.assertNotIn(own, held['parameters'])
         # Shape at VDB File: one's own file, as before.
-        with mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: None):
+        with mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: None), \
+                mock.patch.object(vdb_preview, 'rim_block', lambda *a: self.fail('one\'s own file has no rim grid')):
             self.assertEqual(entities.fog_as_rain(cloud(shape=0))['cloud']['model'], 'C:/clouds/veil.vdb')
 
     def test_settings_name_their_file(self):
@@ -267,6 +303,20 @@ class BuiltInPatches(unittest.TestCase):
             low, again_low, deep = cap('p', 0.3), cap('q', 0.3), cap('r', 0.9)
             self.assertEqual(low, again_low)
             self.assertGreater(struct.unpack_from('<3i', deep, 4)[1], struct.unpack_from('<3i', low, 4)[1])
+            # Its rim grid: how far in from the edge, along the cap, in metres: about nothing at the edge, the most at
+            # the crown, near the arc from crown to edge (its reach, 25 + 75 x coverage degrees, of a dome some 500 m
+            # about).
+            vdb, block = pathlib.Path(folder) / 'r.vdb', pathlib.Path(folder) / 'r-rim.mlv'
+            self.assertEqual(subprocess.run([str(tool), str(vdb), 'rim_depth', '40', str(block)], env=env, capture_output=True).returncode, 0)
+            data = block.read_bytes()
+            nx, ny, nz = struct.unpack_from('<3i', data, 4)
+            rim = struct.unpack_from('<%df' % (nx * ny * nz), data, 84)
+            across = [max(rim[(nz // 2 * ny + y) * nx + x] for y in range(ny)) for x in range(nx)]
+            crown = max(across)
+            self.assertGreater(crown, 400.0)
+            self.assertLess(crown, 1500.0)
+            self.assertLess(min(across[0], across[-1]), 0.15 * crown)
+            self.assertGreater(across[nx // 2], 0.6 * crown)
 
 
 if __name__ == '__main__':

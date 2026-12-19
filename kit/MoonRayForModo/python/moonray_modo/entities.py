@@ -2591,7 +2591,13 @@ def cloud_as_rain(entity):
     scale = [math.sqrt(sum(matrix[4 * r + k] ** 2 for k in range(3))) for r in range(3)]
     try:
         from . import vdb_preview
-        held = vdb_preview.depth_block(entity['cloud']['model'], entity['cloud']['density_grid'], scale) if entity['cloud']['model'] else None
+        held = None
+        if entity['cloud']['model'] and kind in cloud_patches.RIM_KINDS:
+            # The built-in pileus: in from its edge along the cap (the user, 2026-12-18: its colours should flood the
+            # cloud, following its outline, not rings about the sun), where through the thin sheet all was edge.
+            held = vdb_preview.rim_block(entity['cloud']['model'], cloud_patches.RIM_GRID, scale)
+        if held is None and entity['cloud']['model']:
+            held = vdb_preview.depth_block(entity['cloud']['model'], entity['cloud']['density_grid'], scale)
     except (OSError, ValueError):
         held = None
     if held:

@@ -18,10 +18,14 @@ from pathlib import Path
 # The patches' settings: (the item's attribute, the argument's place) in modo_vdb_grid --patches' order.
 SETTINGS = ('patch_width', 'patch_thickness', 'patch_size', 'coverage', 'softness', 'stretch', 'seed', 'patch_detail')
 # Changed when the generator makes other patches for the same settings: files made before are not used again.
-VERSION = 'cloud-patches-v1'
+VERSION = 'cloud-patches-v2'
 GRID = 'density'
 # Shape's values for the built-in shapes, as modo_vdb_grid's modes.
 KINDS = {1: 'patches', 2: 'pileus'}
+# The grid of a built-in shape that says how far in from its edge each point is, along the cloud, in metres: its
+# droplets' depth (vdb_preview.depth_block), where the shape bakes one (the pileus, from v2).
+RIM_GRID = 'rim_depth'
+RIM_KINDS = ('pileus',)
 
 _lock = threading.Lock()
 _busy = set()

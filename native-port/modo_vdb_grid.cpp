@@ -223,8 +223,36 @@ static size_t cloud_pileus(const std::string& output, double width, double thick
                     ++written;
                 }
             }
+    // "rim_depth": how far in from the cap's ragged edge each point is, along the cap, in metres; the droplets grow by it
+    // from the edge's size to the core's (the kit's depth block, vdb_preview.depth_block). The user, 2026-12-18: "the
+    // iridescence should be able to flood the cloud": measured through the sheet, thinner than a cell of that block,
+    // every point of the cap was at the edge, all its droplets alike, and its colours only rings about the sun. In from
+    // the edge they follow the cap's outline, as a pileus's do. A coarse grid of its own (the block is coarse), over a band
+    // a cell and a half either side of the sheet so that the block's cells, taken at their middles, all find it.
+    const double coarse = std::max(rx, rz) * 2.0 / 48.0, band = thickness / 2.0 + 1.5 * coarse;
+    openvdb::FloatGrid::Ptr rim = openvdb::FloatGrid::create(0.0f);
+    rim->setName("rim_depth");
+    rim->setTransform(openvdb::math::Transform::createLinearTransform(coarse));
+    openvdb::FloatGrid::Accessor mark = rim->getAccessor();
+    const int cx = int(std::ceil((rx + band) / coarse)) + 1, cz = int(std::ceil((rz + band) / coarse)) + 1;
+    const int ctop = int(std::ceil((ry + band) / coarse)) + 1;
+    const int cbottom = int(std::floor(std::min(0.0, ry * std::cos(std::min(pi, reach * 1.2 + fade)) - band) / coarse)) - 1;
+    for (int k = -cz; k <= cz; ++k)
+        for (int i = -cx; i <= cx; ++i)
+            for (int j = cbottom; j <= ctop; ++j) {
+                const double x = i * coarse, y = j * coarse, z = k * coarse;
+                const double rho = std::sqrt((x / rx) * (x / rx) + (y / ry) * (y / ry) + (z / rz) * (z / rz));
+                if (rho < 1e-9 || std::fabs(rho - 1.0) * mean > band) continue;
+                const double down = std::acos(std::min(1.0, std::max(-1.0, (y / ry) / rho)));
+                const double ux = x / (rx * rho), uz = z / (rz * rho);
+                const double ragged = 0.18 * reach * edge.fbm(ux * mean / patch, uz * mean / patch, 0.61, 4);
+                const double in = reach + ragged - down;
+                if (in <= -fade) continue;
+                // The angle in from the edge times the point's distance from the dome's middle: the arc to the edge.
+                mark.setValue(openvdb::Coord(i, j, k), float(std::max(0.0, in) * std::sqrt(x * x + y * y + z * z)));
+            }
     openvdb::io::File out(output);
-    out.write(openvdb::GridPtrVec{grid});
+    out.write(openvdb::GridPtrVec{grid, rim});
     out.close();
     return written;
 }

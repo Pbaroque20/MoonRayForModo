@@ -8864,7 +8864,7 @@
         "default": 100.0,
         "group": "Cloud",
         "label": "core depth (m)",
-        "comment": "How far into the cloud, in metres, its droplets reach the core's size: they grow from the edge's size at its outside to the core's this deep. The colours follow the cloud's edges, in a band about this wide."
+        "comment": "How far into the cloud, in metres, its droplets reach the core's size: they grow from the edge's size at its outside to the core's this deep. The colours follow the cloud's edges, in a band about this wide. With Shape at Built-in Pileus it is measured in from the cap's edge, along the cap (too thin to measure through): a kilometre or so lets its colours fill the cap in bands that follow its outline."
       },
       "droplet_spread": {
         "name": "droplet_spread",

@@ -147,6 +147,40 @@ CLOUD_EDGE = 0.1
 CLOUD_BLUR = 2
 
 
+def rim_block(path, grid, scale=(1.0, 1.0, 1.0)):
+    """A built-in shape's own depth (cloud_patches.RIM_GRID: metres in from the cloud's edge along it, which the pileus
+    bakes) as depth_block's block: its coarse copy (_made) times the item's scale, the mean of its three. (its file, the
+    rows) or None where the file has no such grid."""
+    import struct
+    from array import array
+    made = _made(path, grid)
+    if made is None:
+        return None
+    source = made[1]
+    factor = sum(abs(float(v)) or 1.0 for v in scale) / 3.0
+    key = hashlib.sha256(repr((made[0], round(factor, 9), 'cloud-rim-v1')).encode()).hexdigest()
+    target = source.with_name(key + '.depth.mlv')
+    with open(source, 'rb') as stream:
+        head = stream.read(84)
+        if len(head) < 84 or head[:4] != b'MLV1':
+            return None
+        nx, ny, nz = struct.unpack('<3I', head[4:16])
+        rows = struct.unpack('<16f', head[20:84])
+        if target.is_file() and target.stat().st_size:
+            return target, rows
+        values = array('f')
+        values.frombytes(stream.read(4 * nx * ny * nz))
+    if len(values) != nx * ny * nz:
+        return None
+    depth = array('f', (v * factor for v in values))
+    staged = target.with_suffix('.part')
+    with open(staged, 'wb') as out:
+        out.write(b'MLV1' + struct.pack('<3I', nx, ny, nz) + struct.pack('<f', max(depth) if depth else 0.0) + head[20:84])
+        out.write(depth.tobytes())
+    staged.replace(target)
+    return target, rows
+
+
 def depth_block(path, grid, scale=(1.0, 1.0, 1.0)):
     """An iridescent cloud's depth (rainbow/cloud_depth.h; the user, 2026-12-16): the coarse copy of its VDB's grid
     (_made) as each cell's distance in from the cloud's outside, in the scene's units (the grid's times scale, the
