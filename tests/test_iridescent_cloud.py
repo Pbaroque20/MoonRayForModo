@@ -317,6 +317,25 @@ class BuiltInPatches(unittest.TestCase):
             self.assertLess(crown, 1500.0)
             self.assertLess(min(across[0], across[-1]), 0.15 * crown)
             self.assertGreater(across[nx // 2], 0.6 * crown)
+            # Below Softness 1 the cap is heaped in billows (the user, 2026-12-18: a cloud like the photograph's): over
+            # its middle, the density through the sheet varies from place to place far more than the smooth cap's
+            # (measured 0.47 against 0.07 of their means).
+            def lumpiness(name, softness):
+                vdb, block = pathlib.Path(folder) / (name + '.vdb'), pathlib.Path(folder) / (name + '.mlv')
+                for command in ([str(tool), '--pileus', str(vdb), '1000', '60', '150', '0.6', str(softness), '1.5', '3', '96'],
+                                [str(tool), str(vdb), 'density', '96', str(block)]):
+                    self.assertEqual(subprocess.run(command, env=env, capture_output=True).returncode, 0)
+                data = block.read_bytes()
+                nx, ny, nz = struct.unpack_from('<3i', data, 4)
+                cells = struct.unpack_from('<%df' % (nx * ny * nz), data, 84)
+                columns = [sum(cells[(z * ny + y) * nx + x] for y in range(ny))
+                           for z in range(nz // 4, 3 * nz // 4) for x in range(nx // 4, 3 * nx // 4)]
+                columns = [c for c in columns if c > 0]
+                mean = sum(columns) / len(columns)
+                return (sum((c - mean) ** 2 for c in columns) / len(columns)) ** 0.5 / mean
+            smooth = lumpiness('smooth', 1.0)
+            self.assertLess(smooth, 0.2)
+            self.assertGreater(lumpiness('billowy', 0.3), 3.0 * smooth)
 
 
 if __name__ == '__main__':

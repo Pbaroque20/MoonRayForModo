@@ -8904,7 +8904,7 @@
         "default": 150.0,
         "group": "Built-in Patches",
         "label": "patch size (m)",
-        "comment": "About how big one patch of cloud is across, in metres. A pileus: the scale of its edge's raggedness."
+        "comment": "About how big one patch of cloud is across, in metres. A pileus: the size of its billows and of its edge's raggedness."
       },
       "coverage": {
         "name": "coverage",
@@ -8920,7 +8920,7 @@
         "default": 0.5,
         "group": "Built-in Patches",
         "label": "softness",
-        "comment": "How soft the patches' edges are, from 0 (crisp) to 1 (wispy). The colours follow the edges."
+        "comment": "How soft the patches' edges are, from 0 (crisp) to 1 (wispy). The colours follow the edges. A pileus: at 1 a smooth cap; lower heaps it in billows, its thickness and edge lumped as cumulus puffs."
       },
       "stretch": {
         "name": "stretch",

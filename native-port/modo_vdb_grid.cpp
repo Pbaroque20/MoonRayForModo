@@ -190,15 +190,19 @@ static size_t cloud_pileus(const std::string& output, double width, double thick
     const double rz = width / 2.0, rx = rz * std::sqrt(stretch), ry = rz * 0.7, mean = (rx + ry + rz) / 3.0;
     const double reach = (25.0 + 75.0 * coverage) * pi / 180.0, fade = (0.04 + 0.3 * softness) * reach;
     const double voxel = std::max(rx, rz) * 2.0 / cells;
+    // Billows (the user, 2026-12-18: "a bright, iridescent cloud similar to the picture", a heaped young cap): below
+    // softness 1, a noise of the patch size lumps the sheet's thickness, its density and its edge, as cumulus puffs;
+    // at 1 the smooth cap it was. Lumps may swell the sheet to twice its thickness.
+    const double rough = 1.0 - softness, swollen = thickness * (1.0 + rough);
     const Noise edge(seed), within(seed * 2654435761u + 13u);
     openvdb::FloatGrid::Ptr grid = openvdb::FloatGrid::create(0.0f);
     grid->setName("density");
     grid->setGridClass(openvdb::GRID_FOG_VOLUME);
     grid->setTransform(openvdb::math::Transform::createLinearTransform(voxel));
     openvdb::FloatGrid::Accessor put = grid->getAccessor();
-    const int nx = int(std::ceil((rx + thickness) / voxel)) + 1, nz = int(std::ceil((rz + thickness) / voxel)) + 1;
-    const int top = int(std::ceil((ry + thickness) / voxel)) + 1;
-    const int bottom = int(std::floor(std::min(0.0, ry * std::cos(std::min(pi, reach * 1.2 + fade)) - thickness) / voxel)) - 1;
+    const int nx = int(std::ceil((rx + swollen) / voxel)) + 1, nz = int(std::ceil((rz + swollen) / voxel)) + 1;
+    const int top = int(std::ceil((ry + swollen) / voxel)) + 1;
+    const int bottom = int(std::floor(std::min(0.0, ry * std::cos(std::min(pi, reach * 1.2 + fade)) - swollen) / voxel)) - 1;
     size_t written = 0;
     for (int k = -nz; k <= nz; ++k)
         for (int i = -nx; i <= nx; ++i)
@@ -208,16 +212,20 @@ static size_t cloud_pileus(const std::string& output, double width, double thick
                 if (rho < 1e-9) continue;
                 // Through the shell: how far from its middle surface, against its half thickness.
                 const double through = std::fabs(rho - 1.0) * mean / (thickness / 2.0);
-                if (through > 1.0) continue;
+                if (through > 1.0 + rough) continue;
+                const double lumps = rough > 0.0 ? rough * within.fbm(x / patch, y / patch, z / patch, 4) : 0.0;
                 // How far down the dome from its top, and the cap's edge there, ragged by noise along the surface.
                 const double down = std::acos(std::min(1.0, std::max(-1.0, (y / ry) / rho)));
                 const double ux = x / (rx * rho), uz = z / (rz * rho);
                 const double ragged = 0.18 * reach * edge.fbm(ux * mean / patch, uz * mean / patch, 0.61, 4);
-                const double inside = (reach + ragged - down) / fade;
+                const double inside = (reach + ragged - down) / fade + 3.0 * lumps;
                 if (inside <= 0.0) continue;
-                // Smooth within: a gentle swell across the cap, the shell rounded through its thickness.
+                // Smooth within: a gentle swell across the cap, the shell rounded through its thickness; lumped by the
+                // billows below softness 1 (its surface out and in by up to its half thickness, and its density).
                 const double swell = 0.85 + 0.15 * within.fbm(x / (patch * 2.0), y / (patch * 2.0), z / (patch * 2.0), 2);
-                const double density = smooth(0.0, 1.0, inside) * (1.0 - through * through) * swell;
+                const double body = 1.0 - through * through + 2.5 * lumps;
+                if (body <= 0.0) continue;
+                const double density = smooth(0.0, 1.0, inside) * std::min(1.0, body) * swell * (1.0 + 1.5 * lumps);
                 if (density > 1e-4) {
                     put.setValue(openvdb::Coord(i, j, k), float(density));
                     ++written;
@@ -229,7 +237,7 @@ static size_t cloud_pileus(const std::string& output, double width, double thick
     // every point of the cap was at the edge, all its droplets alike, and its colours only rings about the sun. In from
     // the edge they follow the cap's outline, as a pileus's do. A coarse grid of its own (the block is coarse), over a band
     // a cell and a half either side of the sheet so that the block's cells, taken at their middles, all find it.
-    const double coarse = std::max(rx, rz) * 2.0 / 48.0, band = thickness / 2.0 + 1.5 * coarse;
+    const double coarse = std::max(rx, rz) * 2.0 / 48.0, band = swollen / 2.0 + 1.5 * coarse;
     openvdb::FloatGrid::Ptr rim = openvdb::FloatGrid::create(0.0f);
     rim->setName("rim_depth");
     rim->setTransform(openvdb::math::Transform::createLinearTransform(coarse));
