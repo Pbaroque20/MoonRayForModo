@@ -358,6 +358,37 @@
       "patch": "rotation-keys.patch",
       "repo": "upstream/openmoonray/moonray/moonray",
       "switch": "MOONRAY_MODO_ROTATION_KEYS"
+    },
+    {
+      "patch": "progressive-xpu.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray"
+    },
+    {
+      "patch": "cross-isa.cmake_modules.patch",
+      "repo": "upstream/openmoonray/cmake_modules"
+    },
+    {
+      "patch": "instance-indices.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_instance_indices.py"
+    },
+    {
+      "patch": "bucket-reporting.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_buckets.py"
+    },
+    {
+      "patch": "native-tile-history.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_buckets.py"
+    },
+    {
+      "patch": "xpu-scheduler.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray"
+    },
+    {
+      "patch": "xpu-preview-tiles.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray"
     }
   ]
 }

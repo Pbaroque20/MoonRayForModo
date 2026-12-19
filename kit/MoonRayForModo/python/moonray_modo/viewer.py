@@ -30,7 +30,13 @@ class _PreviewBody:
         # The outlines on screen, each with when it was first and last told of, and how long it is held for.
         self._fading={}
         self._fade_clock=QtCore.QElapsedTimer();self._fade_clock.start()
-        self._fade_timer=QtCore.QTimer(self);self._fade_timer.setInterval(33)
+        self._outline_frame=None
+        self._xpu_tiles=None
+        self._xpu_boxes={}
+        self._xpu_projection=None
+        self._fade_timer=QtCore.QTimer(self)
+        self._fade_timer.setTimerType(QtCore.Qt.PreciseTimer)
+        self._fade_timer.setInterval(16)
         self._fade_timer.timeout.connect(self._fade_step)
         self.zoom = 1.0
         self.pan = QtCore.QPointF()
@@ -266,14 +272,12 @@ class _PreviewBody:
             scale=min(self.width()/self.image.width(),self.height()/self.image.height())
             if scale>0:self.zoom=1./scale;self.pan=QtCore.QPointF();self.update()
 
-    # Outlines are eased, not switched. One comes up over APPEAR seconds. MoonRay comes back to a tile many times as
-    # a picture comes on, and between its visits the tile is not in what it reports: so an outline it has left
-    # stands for HOLD seconds, in case it is come back to, and only then fades, over FADE seconds. It fades when
-    # its tile is done with, not each time it is left. A worker's own small square is left for good far sooner.
-    APPEAR=.12
-    HOLD=.7
-    HOLD_WORKER=.12
-    FADE=.45
+    # Timings are in seconds. Workers move between small film tiles much faster than
+    # the larger scheduling buckets change. Only fade actual reported positions.
+    APPEAR=.045
+    HOLD=.20
+    HOLD_WORKER=.075
+    FADE=.18
 
     def _outlines(self):
         """The outlines now being told of: the workers' own where there are any, else the tiles'."""
@@ -284,10 +288,14 @@ class _PreviewBody:
         (kind 'gpu') are told of apart from the rest."""
         told=told if told is not None else self._outlines()
         if not told or not self.show_buckets:return
-        _,width,height,rectangles=told
+        generation,width,height,rectangles=told
+        frame=(generation,width,height)
+        if self._outline_frame!=frame:
+            self._fading.clear()
+            self._outline_frame=frame
         now=self._fade_clock.elapsed()/1000.
-        # Whether these are the workers' squares: they are let go of sooner than a tile is.
-        hold=self.HOLD_WORKER if told is self.workers or kind=='gpu' else self.HOLD
+        if told is self.buckets:kind='bucket'
+        hold=self.HOLD if kind=='bucket' else self.HOLD_WORKER
         for rectangle in rectangles:
             key=(width,height,rectangle,kind)
             seen=self._fading.get(key)
@@ -303,14 +311,25 @@ class _PreviewBody:
 
     def _fade_step(self):
         now=self._fade_clock.elapsed()/1000.
+        if self._xpu_tiles is not None:
+            self._xpu_tiles.expire(now, self.show_workers, self.isVisible())
+            if not self._xpu_tiles.active():self._fade_timer.stop()
+            self.update()
+            return
         self._fading={key:seen for key,seen in self._fading.items() if now-seen[1]<seen[2]+self.FADE}
         if not self._fading:self._fade_timer.stop()
         self.update()
 
     @QtCore.Slot(object)
     def set_buckets(self,packet):
+        if self._xpu_tiles is not None:
+            self._fade_timer.stop()
+            self._xpu_tiles=None
+            self._xpu_boxes.clear()
+            self.update()
         self.buckets=packet
         if packet is None:
+            self._outline_frame=None
             self.workers=self.gpu_workers=None
             if self.handoff:self.handoff={};self.update()
         if packet:self.bucket_timeout.start(1500)
@@ -323,6 +342,26 @@ class _PreviewBody:
     HANDOFF_COLOURS={'deferred':(255,140,0,128),'provisional':(40,120,255,128)}
 
     def set_workers(self,packet):
+        if packet and packet[0]=='xpu':
+            if not self.show_buckets:return
+            if self._xpu_tiles is None:
+                from .buckets import XpuTileHistory
+                # XPU reports whole film updates. Allow the rise to complete
+                # even for the last group in a large update.
+                self._xpu_tiles=XpuTileHistory()
+                self.bucket_timeout.stop()
+                self._fading.clear()
+                self._fade_timer.stop()
+                self.buckets=self.workers=self.gpu_workers=None
+            now=self._fade_clock.elapsed()/1000.
+            previous=self._xpu_tiles.frame
+            if self._xpu_tiles.add(*packet[1:],now=now):
+                if self._xpu_tiles.active() and not self._fade_timer.isActive():
+                    self._fade_timer.start()
+                self.update()
+            elif previous!=self._xpu_tiles.frame:
+                self.update()  # Clear the previous generation even while the first update is incomplete.
+            return
         if packet and packet[0] in self.HANDOFF_COLOURS:
             # Exactly what was last told: a tile not in it any more has been rendered, and goes.
             kind,(_,width,height,rectangles)=packet[0],packet[1:]
@@ -336,6 +375,10 @@ class _PreviewBody:
             self.gpu_workers=packet[1:]
             if self.show_workers:self._note_outlines(self.gpu_workers,'gpu')
             return
+        if packet is not None and self.show_workers and self.workers is None:
+            # TILES precedes WORKERS on the pipe. Drop the temporary coarse
+            # outlines before painting the first worker sample.
+            self._fading={k:v for k,v in self._fading.items() if k[3]!='bucket'}
         self.workers=packet
         if self._outlines() is self.workers:self._note_outlines()
 
@@ -358,8 +401,12 @@ class _PreviewBody:
         return out
 
     def set_worker_overlay(self,enabled):
-        self.show_workers=enabled
-        self.update()
+        if self.show_workers!=enabled:
+            self.show_workers=enabled
+            self._fading.clear()
+            self._note_outlines()
+            if enabled and self.gpu_workers:self._note_outlines(self.gpu_workers,'gpu')
+            self.update()
 
     def set_show_handoff(self,enabled):
         """Options > Show Handoff Tiles: XPU2's hand-offs filled over the picture, or not."""
@@ -368,7 +415,11 @@ class _PreviewBody:
 
     def set_show_buckets(self,enabled):
         self.show_buckets=enabled
-        if not enabled:self._fading={}
+        if not enabled:
+            self._fading={}
+            if self._xpu_tiles is not None:self._fade_timer.stop()
+            self._xpu_tiles=None
+            self._xpu_boxes.clear()
         self.update()
 
     def image_rect(self):
@@ -451,25 +502,111 @@ class _PreviewBody:
                         painter.drawText(plate, QtCore.Qt.AlignCenter, text)
             # XPU2's tiles where the GPU has handed samples on, half seen through, under the outlines.
             for colour,box in self.handoff_rects():painter.fillRect(box,colour)
-            # Each outline with how strongly it is drawn.
-            drawn=[]
-            if self.show_buckets and self._fading:
-                now=self._fade_clock.elapsed()/1000.
-                # Coming up, standing, or fading: each by how long since it was first and last told of.
-                drawn=[(width,height,rectangle,kind,min(1.0,(now-first)/self.APPEAR)*(1.0-max(0.0,now-last-hold)/self.FADE))
-                       for (width,height,rectangle,kind),(first,last,hold) in self._fading.items()]
-            painter.setBrush(QtCore.Qt.NoBrush)
-            for width,height,(x0,y0,x1,y1),kind,strength in drawn:
-                if strength<=0 or not (self.image.isNull() or (self.image.width(),self.image.height())==(width,height)):continue
-                scale=min(self.width()/width,self.height()/height)*self.zoom
-                left=(self.width()-width*scale)/2+self.pan.x()
-                top=(self.height()-height*scale)/2+self.pan.y()
-                colour=QtGui.QColor('#bfaef5' if kind=='gpu' else '#a9cdf2');colour.setAlphaF(min(1.0,strength))
-                pen=QtGui.QPen(colour);pen.setWidthF(1.0)
-                painter.setPen(pen)
-                painter.drawRect(QtCore.QRectF(left+x0*scale,top+(height-y1)*scale,(x1-x0)*scale,(y1-y0)*scale))
+            if self.show_buckets and (self._xpu_tiles is not None or self._fading):
+                self._paint_outlines(painter)
         finally:
             painter.end()
+
+    def _paint_xpu_tiles(self, painter):
+        history = self._xpu_tiles
+        _, width, height = history.frame
+        if not self.image.isNull() and (self.image.width(), self.image.height()) != (width, height):
+            return
+        # Work in physical pixels. Two touching squares must use the same grid
+        # line, even with fractional pan, zoom or Windows display scaling.
+        dpr = painter.device().devicePixelRatioF()
+        scale = min(self.width()/width, self.height()/height)*self.zoom*dpr
+        left = (self.width()*dpr-width*scale)/2 + self.pan.x()*dpr
+        top = (self.height()*dpr-height*scale)/2 + self.pan.y()*dpr
+        projection = (width, height, scale, left, top)
+        previous = self._xpu_boxes if projection == self._xpu_projection else {}
+        self._xpu_projection = projection
+        self._xpu_boxes = {}
+        vw, vh = round(self.width()*dpr), round(self.height()*dpr)
+        x0, y0, xmax, ymax = vw, vh, -1, -1
+        groups = []
+        for light, tiles in sorted(history.outlines(self.show_workers, self._fade_clock.elapsed()/1000.)):
+            boxes = []
+            for tile in tiles:
+                geometry = previous.get(tile)
+                if geometry is None:
+                    x, y, x1, y1 = tile
+                    l, r = round(left+x*scale), round(left+x1*scale)
+                    t, b = round(top+(height-y1)*scale), round(top+(height-y)*scale)
+                    # A one-pixel Qt pen covers both endpoints. Only the outer
+                    # film boundaries need to move inside the image.
+                    if x1 == width and r > l: r -= 1
+                    if y == 0 and b > t: b -= 1
+                    geometry = (l, t, r, b, QtCore.QRect(l, t, r-l, b-t))
+                self._xpu_boxes[tile] = geometry
+                l, t, r, b, box = geometry
+                if r < 0 or b < 0 or l >= vw or t >= vh:
+                    continue
+                # Bound the temporary layer without allocating Qt rectangles
+                # for clipping on every fade tick.
+                if l < x0: x0 = l
+                if t < y0: y0 = t
+                if r > xmax: xmax = r
+                if b > ymax: ymax = b
+                boxes.append(box)
+            if boxes:
+                groups.append((light, boxes))
+        if not groups:
+            return
+
+        # Replace dimmer edges with brighter ones in a transparent layer.
+        # Composite just once so adjacent edges and four-way corners never
+        # accumulate opacity. A cosmetic pen stays one pixel wide at every zoom.
+        x0, y0 = max(0, x0), max(0, y0)
+        layer = QtGui.QImage(min(vw, xmax+1)-x0, min(vh, ymax+1)-y0,
+                             QtGui.QImage.Format_ARGB32_Premultiplied)
+        layer.fill(QtCore.Qt.transparent)
+        grid = QtGui.QPainter(layer)
+        try:
+            grid.translate(-x0, -y0)
+            grid.setCompositionMode(QtGui.QPainter.CompositionMode_Source)
+            grid.setBrush(QtCore.Qt.NoBrush)
+            for light, boxes in groups:
+                color = QtGui.QColor('#a9cdf2')
+                color.setAlpha(light)
+                grid.setPen(QtGui.QPen(color, 0))
+                grid.drawRects(boxes)
+        finally:
+            grid.end()
+        layer.setDevicePixelRatio(dpr)
+        painter.save()
+        try:
+            painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, False)
+            painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver)
+            painter.drawImage(QtCore.QPointF(x0/dpr, y0/dpr), layer)
+        finally:
+            painter.restore()
+
+    def _paint_outlines(self,painter):
+        if self._xpu_tiles is not None:
+            self._paint_xpu_tiles(painter)
+            return
+        # A sample's tiles share one age. Draw those rectangles in one Qt call.
+        now=self._fade_clock.elapsed()/1000.
+        groups={}
+        image_size=None if self.image.isNull() else (self.image.width(),self.image.height())
+        for (width,height,rect,kind),(first,last,hold) in self._fading.items():
+            if image_size and image_size!=(width,height):continue
+            strength=min(1.,(now-first)/self.APPEAR,1.-(now-last-hold)/self.FADE)
+            if strength<=0:continue
+            # Ease both ends. Backdating first on a revisit keeps opacity continuous.
+            alpha=round(255*strength*strength*(3.-2.*strength))
+            if alpha:groups.setdefault((width,height,kind,alpha),[]).append(rect)
+        painter.setBrush(QtCore.Qt.NoBrush)
+        for (width,height,kind,alpha),rectangles in groups.items():
+            scale=min(self.width()/width,self.height()/height)*self.zoom
+            left=(self.width()-width*scale)/2+self.pan.x()
+            top=(self.height()-height*scale)/2+self.pan.y()
+            colour=QtGui.QColor('#bfaef5' if kind=='gpu' else '#a9cdf2')
+            colour.setAlpha(alpha)
+            painter.setPen(QtGui.QPen(colour))
+            painter.drawRects([QtCore.QRectF(left+x0*scale,top+(height-y1)*scale,(x1-x0)*scale,(y1-y0)*scale)
+                               for x0,y0,x1,y1 in rectangles])
 
     def wheelEvent(self, event):
         if self.image.isNull():

@@ -31,8 +31,10 @@ expects while producing ordinary Windows executables and DLLs. Nothing runs unde
   jemalloc. Their exact versions are recorded in `patches/native-windows/installed-packages.txt`.
 - Two shims cover most of MoonRay's POSIX assumptions without touching its source: **winpthreads** for pthreads and
   **dlfcn-win32** for `dlopen`/`dlsym`.
-- Compiler settings: GCC `-march=ivybridge -mno-avx2 -mno-fma -ffp-contract=off`, ISPC `avx1-i32x8`. AVX1 keeps it
-  running on older processors, and no contraction of multiply-adds keeps results the same on every machine.
+- On first use the kit checks Windows for AVX2 support and saves the corresponding choice in
+  **MoonRay > General > Processor > CPU instruction set**. The paired AVX2 renderer uses `core-avx2` and
+  ISPC `avx2-i32x8`. The root AVX renderer uses `ivybridge` and ISPC `avx1-i32x8`. A manual choice of
+  AVX or a fallback after an AVX2 startup failure persists until you select AVX2 again.
 
 `tools/build_native.py --renderer --dsos` configures, builds and tests; `tools/stage_runtime.py` gathers the binaries
 and every DLL they load into the runtime folder, with checksums. [AVX_BUILD.md](AVX_BUILD.md) has the commands.

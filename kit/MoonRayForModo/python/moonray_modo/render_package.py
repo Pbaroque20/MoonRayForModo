@@ -22,6 +22,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from .cpu_isa import portable_root
+
 # A string of RDLA (Lua): its text between quotes, escapes included.
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"', re.S)
 # What a string holding a path has in it (written forward or back): passed over quickly where it has neither.
@@ -240,7 +242,7 @@ def report(staged, checked, runtime=None, include_runtime=False, notes=()):
     lines.append('')
     if runtime is not None:
         if include_runtime:
-            lines.append('MoonRay runtime: packed, %s (%s), without the MoonLightIPR preview' % (megabytes(folder_size(runtime, RUNTIME_LEFT_OUT)), runtime))
+            lines.append('MoonRay runtime: packed, %s (%s), without the MoonLightIPR preview' % (megabytes(folder_size(portable_root(runtime), RUNTIME_LEFT_OUT)), portable_root(runtime)))
         else:
             lines.append('MoonRay runtime: not packed. render.bat asks for one: the MoonRay for Modo runtime of this kit version, '
                          'as a stock MoonRay lacks the kit\'s own classes and Source Overrides.')
@@ -321,7 +323,7 @@ def pack(staged, checked, destination, runtime, include_runtime=False, mode='aut
     packed_runtime = None
     if include_runtime:
         told('Copying the MoonRay runtime')
-        shutil.copytree(str(runtime), str(destination / 'runtime'), ignore=shutil.ignore_patterns(*RUNTIME_LEFT_OUT))
+        shutil.copytree(str(portable_root(runtime)), str(destination / 'runtime'), ignore=shutil.ignore_patterns(*RUNTIME_LEFT_OUT))
         packed_runtime = 'runtime'
         done += 1
     switches = dict(switches or {})
@@ -366,6 +368,10 @@ def render_bat(scenes, packed_runtime, mode, switches, version=''):
     lines += ['if not exist "%RUNTIME%\\moonray.exe" (',
               '  echo Give the MoonRay for Modo runtime folder: render.bat "C:\\path\\to\\runtime"',
               '  exit /b 1',
+              ')',
+              # Probe from a baseline executable before setting the DSO and shader paths.
+              'if exist "%RUNTIME%\\avx2\\modo-avx2.json" if exist "%RUNTIME%\\avx2\\moonray.exe" if exist "%RUNTIME%\\avx2\\modo_cpu_isa.exe" (',
+              '  "%RUNTIME%\\avx2\\modo_cpu_isa.exe" && set "RUNTIME=%RUNTIME%\\avx2"',
               ')',
               'set "PATH=%RUNTIME%;%PATH%"',
               'set "REZ_MOONRAY_ROOT=%RUNTIME%"',

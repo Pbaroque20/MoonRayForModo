@@ -1,0 +1,58 @@
+diff --git a/cmake/MoonrayDso.cmake b/cmake/MoonrayDso.cmake
+--- a/cmake/MoonrayDso.cmake
++++ b/cmake/MoonrayDso.cmake
+@@ -305,17 +305,19 @@
+        if (XCODE)
+            set(configDir "${CMAKE_BUILD_TYPE}")
+        endif()
+-       # Defines a custom command that when run generates the json files
+-       # needed for third party apps
+-       add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${dsoName}.json
+-           COMMAND rdl2_json_exporter --dso_path $<TARGET_FILE_DIR:${targetName}_proxy>
+-           --in $<TARGET_FILE:${targetName}_proxy>
+-           --out ${CMAKE_CURRENT_BINARY_DIR}/${dsoName}.json
+-           DEPENDS ${targetName}_proxy
+-           VERBATIM
+-           )
+-       add_custom_target(coredata_${targetName} ALL DEPENDS
+-           ${CMAKE_CURRENT_BINARY_DIR}/${dsoName}.json)
++       if (NOT MOONRAY_SKIP_DSO_JSON)
++           # Defines a custom command that when run generates the json files
++           # needed for third party apps
++           add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${dsoName}.json
++               COMMAND rdl2_json_exporter --dso_path $<TARGET_FILE_DIR:${targetName}_proxy>
++               --in $<TARGET_FILE:${targetName}_proxy>
++               --out ${CMAKE_CURRENT_BINARY_DIR}/${dsoName}.json
++               DEPENDS ${targetName}_proxy
++               VERBATIM
++               )
++           add_custom_target(coredata_${targetName} ALL DEPENDS
++               ${CMAKE_CURRENT_BINARY_DIR}/${dsoName}.json)
++       endif()
+ 
+        # copy resulting DSOs to <build>/rdl2dso dir to be found by tests
+        add_custom_command(TARGET ${targetName} POST_BUILD
+@@ -514,14 +516,19 @@
+            set(configDir "")
+        endif()
+        set(proxyDsoPath "$<TARGET_FILE:${name}_proxy>")
++       # Cross-built DSOs cannot be loaded by a build host lacking the target ISA.
++       set(metadataCommand)
++       if (NOT MOONRAY_SKIP_DSO_JSON)
++           set(metadataCommand COMMAND rdl2_json_exporter --dso_path $<TARGET_FILE_DIR:${name}_proxy>
++               --in ${proxyDsoPath}
++               --out ${CMAKE_CURRENT_BINARY_DIR}/${name}.json)
++       endif()
+        add_custom_command(TARGET ${name} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/rdl2dso
+            COMMAND ${CMAKE_COMMAND} -E ${MOONRAY_DSO_STAGE_COMMAND} $<TARGET_FILE:${name}> ${CMAKE_BINARY_DIR}/rdl2dso/$<TARGET_FILE_NAME:${name}>
+            COMMAND ${CMAKE_COMMAND} -E ${MOONRAY_DSO_STAGE_COMMAND} $<TARGET_FILE:${name}_proxy> ${CMAKE_BINARY_DIR}/rdl2dso/$<TARGET_FILE_NAME:${name}_proxy>
+-           COMMAND rdl2_json_exporter --dso_path $<TARGET_FILE_DIR:${name}_proxy>
+-               --in ${proxyDsoPath}
+-               --out ${CMAKE_CURRENT_BINARY_DIR}/${name}.json
+-           COMMENT "Creating symlinks and generating JSON metadata for ${name}"
++           ${metadataCommand}
++           COMMENT "Staging ${name}"
+            VERBATIM
+        )
+    endif()

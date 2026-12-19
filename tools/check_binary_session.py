@@ -16,6 +16,7 @@ from moonray_modo.scene_delta import difference
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('runtime', type=Path)
+    parser.add_argument('--mode', choices=('scalar', 'vectorized', 'xpu'), default='scalar')
     args = parser.parse_args()
     runtime = native.find_runtime(args.runtime)
     out = root / 'test-results' / ('binary-session-' + time.strftime('%Y%m%d-%H%M%S'))
@@ -42,7 +43,7 @@ def main():
     env['MOONRAY_MODO_SESSION'] = str(out)
     env['MOONRAY_MODO_GENERATION'] = '1'
     messages = queue.Queue()
-    arguments = native.arguments(source, out / 'main.exr', 4, 'scalar')
+    arguments = native.arguments(source, out / 'main.exr', 4, args.mode)
     arguments[2:2] = ['-in', str(source.with_suffix('.rdlb'))]
     process = subprocess.Popen([str(runtime / 'moonray.exe')] + arguments, cwd=out, env=env, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)

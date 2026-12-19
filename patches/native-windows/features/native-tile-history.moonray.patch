@@ -1,0 +1,86 @@
+diff --git a/cmd/raas_cmd/moonray/moonray.cc b/cmd/raas_cmd/moonray/moonray.cc
+--- a/cmd/raas_cmd/moonray/moonray.cc
++++ b/cmd/raas_cmd/moonray/moonray.cc
+@@ -57,7 +57,7 @@
+     std::shared_ptr<rndr::RenderDriver> driver = rndr::getRenderDriver();
+ 
+     renderContext.startFrame();
+-    ModoBucketReporter modoTiles("0", driver->getWidth(), driver->getHeight());
++    ModoBucketReporter modoTiles("0", driver->getWidth(), driver->getHeight(), renderContext);
+ 
+     while (!renderContext.isFrameComplete()) {
+         // Poll for completion every 100 ms.
+diff --git a/lib/rendering/rndr/RenderDriver.cc b/lib/rendering/rndr/RenderDriver.cc
+--- a/lib/rendering/rndr/RenderDriver.cc
++++ b/lib/rendering/rndr/RenderDriver.cc
+@@ -1,3 +1,4 @@
++#include "modo_bucket_size.h"
+ // Copyright 2023-2025 DreamWorks Animation LLC
+ // SPDX-License-Identifier: Apache-2.0
+ 
+@@ -825,9 +826,12 @@
+         mCachedViewport != mFs.mViewport ||
+         mTileScheduler->taskDistribType() != mFs.mTaskDistributionType) {
+         MNRY_ASSERT(mTileScheduler);
+-        mTileScheduler->generateTiles(&getGuiTLS()->mArena, w, h, mFs.mViewport,
+-                                      mFs.mRenderNodeIdx, mFs.mNumRenderNodes,
+-                                      mFs.mTaskDistributionType);
++        {
++            ModoTileOrderScope order(mFs.mExecutionMode == mcrt_common::ExecutionMode::XPU);
++            mTileScheduler->generateTiles(&getGuiTLS()->mArena, w, h, mFs.mViewport,
++                                          mFs.mRenderNodeIdx, mFs.mNumRenderNodes,
++                                          mFs.mTaskDistributionType);
++        }
+ 
+ #ifdef DEBUG
+         if (!mTileScheduler->isDistributed()) {
+diff --git a/lib/rendering/rndr/TileScheduler.cc b/lib/rendering/rndr/TileScheduler.cc
+--- a/lib/rendering/rndr/TileScheduler.cc
++++ b/lib/rendering/rndr/TileScheduler.cc
+@@ -81,25 +81,27 @@
+     // under multi-machine context, each mcrt computation uses different random seed
+     generateTileIndices(arena, numTilesX, numTilesY, mTileIndices.get(), uint32_t(mRenderNodeIdx));
+ 
+-    // Modo 256px scheduling buckets; do not change the 8x8 film storage.
+-    const unsigned bucketTiles = modoBucketSize(width,height) / 8;
+-    const unsigned offsetX = (unsigned(viewport.mMinX) >> 3) % bucketTiles;
+-    const unsigned offsetY = (unsigned(viewport.mMinY) >> 3) % bucketTiles;
+-    const unsigned bucketsX = (offsetX + numTilesX + bucketTiles - 1) / bucketTiles;
+-    const unsigned bucketsY = (offsetY + numTilesY + bucketTiles - 1) / bucketTiles;
+-    std::vector<uint32_t> bucketOrder(bucketsX * bucketsY);
+-    generateTileIndices(arena, bucketsX, bucketsY, bucketOrder.data(), uint32_t(mRenderNodeIdx));
+-    std::vector<uint32_t> orderedTiles(numTiles);
+-    for (unsigned i = 0; i < numTiles; ++i) orderedTiles[i] = i;
+-    auto bucketRank = [&](unsigned i) {
+-        return bucketOrder[((i / numTilesX + offsetY) / bucketTiles) * bucketsX +
+-                           ((i % numTilesX + offsetX) / bucketTiles)];
+-    };
+-    std::sort(orderedTiles.begin(), orderedTiles.end(), [&](unsigned a, unsigned b) {
+-        unsigned ba = bucketRank(a), bb = bucketRank(b);
+-        return ba == bb ? mTileIndices[a] < mTileIndices[b] : ba < bb;
+-    });
+-    for (unsigned rank = 0; rank < numTiles; ++rank) mTileIndices[orderedTiles[rank]] = rank;
++    // Modo 256px scheduling buckets only for grouped traversal.
++    if (!modoUseNativeTileOrder) {
++        const unsigned bucketTiles = modoBucketSize(width,height) / 8;
++        const unsigned offsetX = (unsigned(viewport.mMinX) >> 3) % bucketTiles;
++        const unsigned offsetY = (unsigned(viewport.mMinY) >> 3) % bucketTiles;
++        const unsigned bucketsX = (offsetX + numTilesX + bucketTiles - 1) / bucketTiles;
++        const unsigned bucketsY = (offsetY + numTilesY + bucketTiles - 1) / bucketTiles;
++        std::vector<uint32_t> bucketOrder(bucketsX * bucketsY);
++        generateTileIndices(arena, bucketsX, bucketsY, bucketOrder.data(), uint32_t(mRenderNodeIdx));
++        std::vector<uint32_t> orderedTiles(numTiles);
++        for (unsigned i = 0; i < numTiles; ++i) orderedTiles[i] = i;
++        auto bucketRank = [&](unsigned i) {
++            return bucketOrder[((i / numTilesX + offsetY) / bucketTiles) * bucketsX +
++                               ((i % numTilesX + offsetX) / bucketTiles)];
++        };
++        std::sort(orderedTiles.begin(), orderedTiles.end(), [&](unsigned a, unsigned b) {
++            unsigned ba = bucketRank(a), bb = bucketRank(b);
++            return ba == bb ? mTileIndices[a] < mTileIndices[b] : ba < bb;
++        });
++        for (unsigned rank = 0; rank < numTiles; ++rank) mTileIndices[orderedTiles[rank]] = rank;
++    }
+ 
+ 
+ #ifdef DEBUG

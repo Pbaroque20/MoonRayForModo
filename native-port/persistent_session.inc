@@ -21,7 +21,36 @@
 #include "modo_protocol_line.h"
 #include <sstream>
 #include "modo_shared_image.h"
+#include "modo_pass_preview.h"
+#include "modo_tile_work.h"
 #include "modo_scene_memory.h"
+
+// A normal Windows thread sleep can round a 10 ms wait to a full system
+// tick. Use the same local high-resolution timer as the CLI tile reporter.
+class ModoSnapshotTimer {
+    using Clock = std::chrono::steady_clock;
+    HANDLE timer;
+public:
+    explicit ModoSnapshotTimer(bool enabled)
+        : timer(enabled ? CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                                 TIMER_MODIFY_STATE | SYNCHRONIZE) : nullptr) {}
+    ModoSnapshotTimer(const ModoSnapshotTimer&) = delete;
+    ModoSnapshotTimer& operator=(const ModoSnapshotTimer&) = delete;
+    ~ModoSnapshotTimer() { if (timer) CloseHandle(timer); }
+
+    void pollUntil(Clock::time_point due) {
+        using namespace std::chrono;
+        const auto remaining = duration_cast<microseconds>(due - Clock::now());
+        // Continue checking for cancellation, view selection and camera input.
+        const auto delay = std::min(microseconds(10000), std::max(microseconds(1000), remaining));
+        LARGE_INTEGER wait;
+        wait.QuadPart = -delay.count() * 10;
+        if (timer && SetWaitableTimer(timer, &wait, 0, nullptr, nullptr, FALSE))
+            WaitForSingleObject(timer, INFINITE);
+        else
+            std::this_thread::sleep_for(delay);
+    }
+};
 
 void moonray::RaasCommandLineApplication::renderPersistent(const std::string& directory)
 {
@@ -75,6 +104,9 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                 std::string asked;
                 rndr::getRenderDriver()->setModoImportant(bool(important>>asked) && asked=="1");
             }
+            auto& passView = *modoPassPreview();
+            passView.reset();
+            unsigned seenPass = 0;
             const auto prep = context->startFrame();
             if (prep == rndr::RenderContext::RP_RESULT::FINISHED) {
                 auto driver = rndr::getRenderDriver();
@@ -82,7 +114,17 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                 const unsigned tileOrder=driver->getFrameState().mTileSchedulerType;
                 std::cout << "MoonRay tile dispatch order: " << (tileOrder<9?tileNames[tileOrder]:"Unknown")
                           << "; adaptive skipping and parallel completion can appear scattered." << std::endl;
-                auto lastSnapshot = std::chrono::steady_clock::now();
+                using Clock = std::chrono::steady_clock;
+                const bool xpu = context->getCurrentExecutionMode() == mcrt_common::ExecutionMode::XPU;
+                const char* show = std::getenv("MOONRAY_MODO_BUCKETS");
+                const bool showXpuTiles = xpu && show && show[0] == '1';
+                XpuTileProgress tileProgress(*context);
+                // RenderGui::updateProgressiveRendering uses the scene FPS with 1 ms slop.
+                const auto interval = xpu ? tileProgress.period() - std::chrono::milliseconds(1)
+                                          : std::chrono::microseconds(100000);
+                ModoSnapshotTimer snapshotTimer(xpu);
+                auto lastSnapshot = Clock::time_point{};
+                auto lastStatus = Clock::time_point{};
                 unsigned lastFilmActivity=0;
                 bool published=false;
                 std::string lastView;
@@ -121,13 +163,11 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                 // is; such a pixel keeps the value it last had when it was at rest.
                 // Kept for each view that has been looked at, so that coming back to one (as when the beauty
                 // and the denoiser's guides are asked for in turn at a stop) finds what it had.
-                struct HeldView { std::vector<float> steady, sampledBefore; };
+                struct HeldView {
+                    std::vector<float> steady, sampledBefore;
+                };
                 std::map<std::string,HeldView> heldViews;
-                // How much each pixel had been sampled when its picture was last taken. With the graphics
-                // card doing part of the work, a sample is counted before all of its light has come back,
-                // and for that while the pixel reads too dark: a pixel is shown anew only once it has been
-                // left alone from one picture to the next, by when its light is all in.
-                // The frame is finished: every pixel is as it will be, and is taken as it is.
+                ModoTileWork::Snapshot tileStamps;
                 bool finished=false;
 
                 auto snapshot = [&](const std::string& key) -> bool {
@@ -137,9 +177,24 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                     // Snapshot sample coverage BEFORE color. Coverage alpha is unrelated:
                     // the environment can have zero alpha and valid, sampled RGB.
                     scene_rdl2::fb_util::FloatBuffer sampleWeights;
-                    driver->snapshotWeightBuffer(&sampleWeights, true, false);
                     scene_rdl2::fb_util::RenderBuffer pixels;
-                    context->snapshotRenderBuffer(&pixels, true, false, false);
+                    // MoonRay drains pass zero before permitting display. Seed the preview from
+                    // that exact image, then let the native queue run all remaining passes.
+                    const bool xpuBeauty = xpu && !finished && key == "beauty";
+                    const bool stable = xpuBeauty && passView.read(pixels, seenPass, !heldViews.count(key));
+                    if (xpuBeauty && !seenPass) return false;
+                    auto& tileWork = *modoTileWork();
+                    if (xpuBeauty && !stable) {
+                        // A denominator can be unchanged for many frames while GPU
+                        // lighting is in flight. Only advance an entire 8x8 tile
+                        // if it was idle throughout this particular film copy.
+                        tileWork.before(tileStamps);
+                        context->snapshotRenderBuffer(&pixels, true, false, false);
+                        tileWork.after(tileStamps);
+                    } else if (!stable) {
+                        driver->snapshotWeightBuffer(&sampleWeights, true, false);
+                        context->snapshotRenderBuffer(&pixels, true, false, false);
+                    }
                     if (!pixels.getWidth() || !pixels.getHeight()) return false;
                     scene_rdl2::fb_util::VariablePixelBuffer aov;
                     unsigned channels=0;
@@ -161,11 +216,11 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                         }
                         if (!channels || channels>3 || aov.getWidth()!=pixels.getWidth() || aov.getHeight()!=pixels.getHeight()) return false;
                     }
-                    if(sampleWeights.getWidth()!=pixels.getWidth() || sampleWeights.getHeight()!=pixels.getHeight())return false;
+                    if(!xpuBeauty && (sampleWeights.getWidth()!=pixels.getWidth() || sampleWeights.getHeight()!=pixels.getHeight()))return false;
                     // Coverage again, after the colours: where it differs from before, a worker
                     // touched the pixel in between.
                     scene_rdl2::fb_util::FloatBuffer weightsAfter;
-                    driver->snapshotWeightBuffer(&weightsAfter, true, false);
+                    if(!xpuBeauty)driver->snapshotWeightBuffer(&weightsAfter, true, false);
                     const bool compare=weightsAfter.getWidth()==pixels.getWidth() && weightsAfter.getHeight()==pixels.getHeight();
                     const size_t count=size_t(pixels.getWidth())*pixels.getHeight();
                     if(!heldViews.count(key) && heldViews.size()>=6)heldViews.clear();
@@ -174,19 +229,25 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                     std::vector<float>& sampledBefore=held.sampledBefore;
                     if(steady.size()!=count*3){
                         steady.assign(count*3,std::numeric_limits<float>::quiet_NaN());
-                        sampledBefore.assign(count,std::numeric_limits<float>::quiet_NaN());
                     }
+                    if(!xpuBeauty && sampledBefore.size()!=count)
+                        sampledBefore.assign(count,std::numeric_limits<float>::quiet_NaN());
                     size_t missingSamples=0;
                     auto readPixel=[&](size_t i,float* rgb) {
                         const unsigned x=i%pixels.getWidth(),y=i/pixels.getWidth();
                         const auto& pixel=pixels.getRow(y)[x];
                         rgb[0]=pixel[0];rgb[1]=pixel[1];rgb[2]=pixel[2];
+                        float* kept=&steady[i*3];
+                        if(xpuBeauty) {
+                            if (stable || tileWork.ready(tileStamps, x, y)) std::copy_n(rgb, 3, kept);
+                            else std::copy_n(kept, 3, rgb);
+                            return;
+                        }
                         if(channels){const float* value=reinterpret_cast<const float*>(aov.getData())+i*channels;
                             rgb[0]=value[0];rgb[1]=channels>1?value[1]:value[0];rgb[2]=channels>2?value[2]:(channels==1?value[0]:0);}
                         // Preserve MoonRay's coarse-pass reconstruction; do not replace
                         // it using a weight snapshot captured at a different instant.
                         if(!(sampleWeights.getRow(y)[x]>0.f))++missingSamples;
-                        float* kept=&steady[i*3];
                         const float sampled=sampleWeights.getRow(y)[x];
                         // What a pixel lacks while it is being added to is at most the light of the samples
                         // counted since its picture was last taken. Where those are a small share of all it
@@ -202,9 +263,11 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                         const float added=std::max(after-sampled,0.f)+(known?std::max(sampled-before,0.f):0.f);
                         const bool moving=!finished && known && added>0.03f*std::max(after,sampled);
                         sampledBefore[i]=sampled;
-                        if(moving && !std::isnan(kept[0]) && (before>0.f || kept[0]+kept[1]+kept[2]>0.f)){
-                            rgb[0]=kept[0];rgb[1]=kept[1];rgb[2]=kept[2];
-                        } else {kept[0]=rgb[0];kept[1]=rgb[1];kept[2]=rgb[2];}
+                        if (moving && !std::isnan(kept[0]) && (before>0.f || kept[0]+kept[1]+kept[2]>0.f)) {
+                            std::copy_n(kept, 3, rgb);
+                            return;
+                        }
+                        std::copy_n(rgb, 3, kept);
                     };
                     auto reportMissing=[&]() {
                         if(missingSamples && !reportedMissingSamples){
@@ -227,20 +290,10 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                     event(("FRAME_"+key).c_str(), id);
                     return true;
                 };
-                // The tiles the workers are on are told by a thread of their own, thirty times a second:
-                // handing a picture over takes this one long enough that their outlines would move in jerks.
-                std::atomic<bool> tellTiles{true};
-                const unsigned tilesWidth=driver->getWidth(),tilesHeight=driver->getHeight();
-                std::thread tiles([&]() {
-                    while (tellTiles.load(std::memory_order_relaxed)) {
-                        modoBucketOutput(id,tilesWidth,tilesHeight);
-                        std::this_thread::sleep_for(std::chrono::milliseconds(33));
-                    }
-                });
-                struct TilesEnd { std::atomic<bool>& on; std::thread& thread;
-                    ~TilesEnd() { on.store(false); if (thread.joinable()) thread.join(); } } tilesEnd{tellTiles,tiles};
+                ModoBucketReporter tiles(id,driver->getWidth(),driver->getHeight(),*context,xpu);
                 while (!context->isFrameComplete() && !waiting()) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                    if (xpu) snapshotTimer.pollUntil(lastSnapshot + interval);
+                    else std::this_thread::sleep_for(std::chrono::milliseconds(20));
                     if(waiting())break;
                     if(!draining && drainRequest()) {
                         draining=true;
@@ -269,13 +322,21 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                         std::error_code ignored;fs::remove(fs::u8path(directory)/"hold.txt",ignored);
                         break;
                     }
-                    const auto now=std::chrono::steady_clock::now();
+                    if (xpu && useShared && !sharedImage.ready()) continue;
+                    const auto now=Clock::now();
                     const auto filmActivity=context->getFilmActivity();
                     const auto key=selectedView();
-                    if ((!published || now-lastSnapshot >= std::chrono::milliseconds(100)) &&
-                        (filmActivity!=lastFilmActivity || key!=lastView || !published) && context->isFrameReadyForDisplay()) {
-                        printStatusLine(*context, driver->getLastFrameMcrtStartTime(), false);
-                        {
+                    const bool snapshotIntervalElapsed = (now - lastSnapshot) >= interval;
+                    const bool renderSamplesPending = filmActivity != lastFilmActivity;
+                    const bool roChanged = key != lastView;
+                    const bool readyForDisplay = context->isFrameReadyForDisplay();
+                    const bool refresh = xpu ? ((snapshotIntervalElapsed && renderSamplesPending) || roChanged)
+                                             : ((!published || snapshotIntervalElapsed) &&
+                                                (renderSamplesPending || roChanged || !published));
+                    if (readyForDisplay && refresh) {
+                        if (!xpu || now-lastStatus >= std::chrono::milliseconds(100)) {
+                            lastStatus = now;
+                            printStatusLine(*context, driver->getLastFrameMcrtStartTime(), false);
                             // How far the frame is, for the host's time estimate.
                             std::size_t submitted=0,total=0;
                             const float fraction=context->getFrameProgressFraction(&submitted,&total);
@@ -284,17 +345,32 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                             modoProtocolLine(progress.str());
                         }
                         try {
-                            if(snapshot(key)){published=true;lastFilmActivity=filmActivity;lastView=key;}
+                            if(snapshot(key)){
+                                published=true;
+                                lastFilmActivity=filmActivity;
+                                lastView=key;
+                                if (xpu) lastSnapshot = now;
+                                if (showXpuTiles && !context->isFrameComplete())
+                                    tileProgress.snapshot(id, driver->getWidth(), driver->getHeight());
+                            }
                         } catch (const std::exception& e) {
                             std::cerr << "Modo progressive snapshot: " << e.what() << std::endl;
                         }
-                        lastSnapshot=std::chrono::steady_clock::now();
+                        if (!xpu) lastSnapshot = Clock::now();
                     }
                 }
+                tiles.stop();
                 complete = context->isFrameComplete() && !waiting();
                 // Show a finished short pass before the output writer performs disk I/O.
                 if(complete) {
                     finished=true;
+                    // The previous pass may still occupy the single shared slot. Give its
+                    // reader a bounded chance to acknowledge it before publishing the final.
+                    if (useShared && passView.enabled.load()) {
+                        const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(500);
+                        while(!sharedImage.ready() && !waiting() && std::chrono::steady_clock::now()<deadline)
+                            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                    }
                     try { snapshot(selectedView()); }
                     catch(const std::exception& e){std::cerr << "Modo final snapshot: " << e.what() << std::endl;}
                 }

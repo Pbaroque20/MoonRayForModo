@@ -27,6 +27,7 @@ def fraction_of_width(width, reference=1920):
     return min(shares, key=lambda divisor: abs(1.0 / divisor - share))
 # key: (default, kind)
 KEYS = {
+    'cpu_isa': ('', str),
     'runtime': ('', str), 'cache_folder': ('', str), 'scene_cache': (True, bool), 'preview_engine': ('moonray', str), 'open_engine': ('moonray', str), 'preview_size': (640, int),
     # The realtime preview at the render's resolution divided by this (FRACTIONS); 0, not chosen: from preview_size.
     'preview_fraction': (0, int),
@@ -201,6 +202,8 @@ class Preferences:
             native.settings_forget()
 
     def get(self, key):
+        if key == 'cpu_isa':
+            return native.cpu_instruction_set()
         default, kind = KEYS[key]
         # Kept for a moment (native.settings_value): read from the registry at every call, the panel's timers spent
         # seconds of a realtime camera move here. A store of another kind (a test's) is read as it is.
@@ -246,6 +249,9 @@ class Preferences:
             return default
 
     def set(self, key, value):
+        if key == 'cpu_isa':
+            native.set_cpu_instruction_set(value, self.store)
+            return
         self.store.setValue(key, ('true' if value else 'false') if KEYS[key][1] is bool else value)
         native.settings_forget(key)
 

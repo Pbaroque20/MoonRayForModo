@@ -1,10 +1,24 @@
-# Native Windows / AVX1 source port
+# Native Windows AVX2 and AVX builds
 
-This independent experimental desktop port targets Modo 16.1v9 on Windows and
-the local Intel Core i7-4930K. It uses public OpenMoonRay source, without the
-unavailable source or build configuration of the community Windows binary.
+The paired runtime keeps the AVX fallback at its root with AVX2 in `avx2/`.
+Point Modo at the root. On first use, the kit asks Windows whether the
+processor and OS support AVX2. It saves AVX2 when supported and AVX otherwise.
+Change **CPU instruction set** under **System > Preferences > MoonRay >
+General > Processor**. The choice applies across scenes starting with the
+next render.
 
-## Verified results
+The kit checks the staged files and XPU compatibility before using AVX2.
+If only the root runtime is available, the kit can still render with AVX.
+On an AVX-only machine, selecting AVX2 silently returns the setting to AVX.
+A Windows loader failure or illegal instruction in the AVX2 renderer also
+silently retries the same job with AVX and saves AVX. That setting survives
+restarts until you choose AVX2 again on supported hardware. It leaves the
+rendering mode unchanged. Scene and GPU errors still appear as usual.
+
+Package for Render includes both variants and checks the destination processor
+before rendering. Launching the root `moonray.exe` directly always runs AVX.
+
+## Earlier AVX validation on the Core i7-4930K
 
 The complete CPU renderer executable and its upstream shader DSOs compile and
 link. Real scalar and vectorized renders pass on this AVX1-only CPU, with varied
@@ -14,9 +28,9 @@ rendering, image delivery and temporary-file cleanup pass.
 
 `native-port/moonshine/CMakeLists.txt` builds the real Moonshine DwaBaseMaterial
 and its interpolation, projection, glitter and material libraries with the same
-AVX1 flags. Generated ISPC headers are staged explicitly for Windows. `patches/native-windows/moonshine.patch`
-holds the plugin's Moonshine changes, each behind a MoonRay Source Override
-(`patches/native-windows/README.md`).
+ISA flags as the rest of the build. Generated ISPC headers are staged explicitly
+for Windows. The Moonshine changes are separate feature patches under
+`patches/native-windows/features`.
 
 Original adapter DSOs add ordered texture blending, tangent normal/bump evaluation
 and the NormalMap interface needed by Moonshine. Before installing a new build,
@@ -45,6 +59,7 @@ Run from this project with a Python 3.9+ interpreter. The installed Modo launche
 is `C:/Program Files/Modo16.1v9/modo/resrc/python3kit/extra64/modopython.bat`.
 
 1. `tools/prepare_renderer.py` prepares project-local source dependencies.
+   Apply the series with `python tools/apply_feature_patches.py` on an existing checkout.
 2. `tools/build_native.py --renderer --dsos` configures, builds and tests.
    Use `--build-only` for incremental builds; Ninja regenerates when needed.
    `MOONRAY_BUILD_JOBS` overrides the default eight jobs.
@@ -53,6 +68,13 @@ is `C:/Program Files/Modo16.1v9/modo/resrc/python3kit/extra64/modopython.bat`.
    route used when the user requests installation while keeping tests deferred.
 3. `tools/stage_runtime.py` stages native binaries and recursively resolved DLL
    imports under `runtime/native-avx`, with source paths and SHA-256 checksums.
+   Both scripts default to `--isa both` on AVX2 hosts and `--isa avx` on older
+   machines. Use `--isa both` explicitly to cross-build the pair. Staging
+   `--isa avx2` alone requires a matching AVX root. Restaging AVX invalidates
+   the fast sibling until it is staged again.
+   Cross-building on AVX skips the optional JSON exporter that loads target
+   DSOs and skips AVX2 tests. Run `python tools/test_native.py --isa avx2` on
+   compatible hardware before shipping. See [XPU_WINDOWS.md](XPU_WINDOWS.md) for CUDA/OptiX builds.
 4. `tools/validate_renderer.py` checks scalar and vectorized images and failure
    cleanup. It creates the validation marker only on full success.
 5. `tools/validate_live_process.py` runs the real Qt process lifecycle check.
@@ -67,9 +89,10 @@ The scene-only build uses `--scene` and a separate build directory.
 
 ## AVX and Windows implementation
 
-Compiler settings are GCC `-march=ivybridge -mno-avx2 -mno-fma -ffp-contract=off`
-and ISPC `avx1-i32x8`. No WSL, AVX2 emulation, Linux renderer or remote service is
-used. The runtime contains native Windows binaries. The project-local UCRT64
+The AVX2 build uses GCC `-march=core-avx2` and ISPC `avx2-i32x8`. The
+fallback uses `-march=ivybridge -mno-avx2 -mno-fma` and ISPC `avx1-i32x8`.
+Both keep eight lanes and use `-ffp-contract=off` for C++.
+The project-local UCRT64
 toolchain is under `toolchain/msys64`; MSYS2 supplies build tools only.
 
 Port changes cover aligned allocation/free, Windows paths and loader handling,

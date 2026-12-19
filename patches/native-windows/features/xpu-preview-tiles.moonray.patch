@@ -1,0 +1,232 @@
+diff --git a/lib/rendering/pbr/core/PbrTLState.cc b/lib/rendering/pbr/core/PbrTLState.cc
+--- a/lib/rendering/pbr/core/PbrTLState.cc
++++ b/lib/rendering/pbr/core/PbrTLState.cc
+@@ -37,6 +37,8 @@
+ using namespace math;
+ using namespace util;
+ }
++
++#include "modo_tile_work.h"
+ 
+ namespace moonray {
+ namespace pbr {
+@@ -1387,6 +1389,9 @@
+         return;
+     }
+     if (MNRY_VERIFY(mFs)->mExecutionMode == mcrt_common::ExecutionMode::XPU) {
++        auto& work = *modoTileWork();
++        if (work.enabled())
++            for (unsigned i=0; i<numEntries; ++i) work.submit(entries[i]->mSubpixel.mPixel);
+         mXPURayQueue->addEntries(mTopLevelTls, numEntries, entries, mArena);
+     } else {
+         mRayQueue.addEntries(mTopLevelTls, numEntries, entries, mArena);
+@@ -1399,6 +1404,7 @@
+     if (!numEntries) {
+         return;
+     }
++    modoTileWork()->submitEntries(numEntries, entries);
+     mRadianceQueue->addEntries(mTopLevelTls, numEntries, entries, mArena);
+ }
+ 
+@@ -1418,6 +1424,7 @@
+         return;
+     }
+     if (MNRY_VERIFY(mFs)->mExecutionMode == mcrt_common::ExecutionMode::XPU) {
++        modoTileWork()->submitEntries(numEntries, entries);
+         mXPUOcclusionRayQueue->addEntries(mTopLevelTls, numEntries, entries);
+     } else {
+         mOcclusionQueue.addEntries(mTopLevelTls, numEntries, entries, mArena);
+@@ -1430,6 +1437,7 @@
+     if (!numEntries) {
+         return;
+     }
++    modoTileWork()->submitEntries(numEntries, entries);
+     mPresenceShadowsQueue.addEntries(mTopLevelTls, numEntries, entries, mArena);
+ }
+ 
+diff --git a/lib/rendering/pbr/handlers/RayHandlers.cc b/lib/rendering/pbr/handlers/RayHandlers.cc
+--- a/lib/rendering/pbr/handlers/RayHandlers.cc
++++ b/lib/rendering/pbr/handlers/RayHandlers.cc
+@@ -31,6 +31,8 @@
+ #include <scene_rdl2/scene/rdl2/VisibilityFlags.h>
+ 
+ #define RAY_HANDLER_STD_SORT_CUTOFF     200
++
++#include "modo_tile_work.h"
+ 
+ namespace moonray {
+ namespace pbr {
+@@ -727,6 +729,7 @@
+ 
+     // Bulk free raystates.
+     MNRY_ASSERT(numRayStatesToFree <= numEntries);
++    modoTileWork()->finishRays(numRayStatesToFree, rayStatesToFree);
+     pbrTls->freeRayStates(numRayStatesToFree, rayStatesToFree);
+ 
+     //
+@@ -799,6 +802,9 @@
+     CHECK_CANCELLATION(pbrTls, return);
+ 
+     pbrTls->addRadianceQueueEntries(numRadiancesFilled, results);
++    auto& work = *modoTileWork();
++    if (work.enabled())
++        for (unsigned i=0; i<numEntries; ++i) work.finish(entries[i]->mPixel);
+ }
+ 
+ void
+@@ -825,6 +831,9 @@
+     CHECK_CANCELLATION(pbrTls, return);
+ 
+     pbrTls->addRadianceQueueEntries(numRadiancesFilled, results);
++    auto& work = *modoTileWork();
++    if (work.enabled())
++        for (unsigned i=0; i<numEntries; ++i) work.finish(entries[i]->mPixel);
+ }
+ 
+ //-----------------------------------------------------------------------------
+diff --git a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
+--- a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
++++ b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
+@@ -28,6 +28,8 @@
+ 
+ #include <scene_rdl2/common/math/Color.h>
+ #include <scene_rdl2/common/math/Mat4.h>
++
++#include "modo_tile_work.h"
+ 
+ namespace moonray {
+ 
+@@ -358,6 +360,11 @@
+ 
+     if (numTerminated) {
+         pbrTls->addRadianceQueueEntries(numTerminated, radiances);
++        // The terminated ray states have already been freed. Their radiances
++        // carry the original pixel and now hold their own references.
++        auto& work = *modoTileWork();
++        if (work.enabled())
++            for (unsigned i=0; i<numTerminated; ++i) work.finish(radiances[i].mPixel);
+         CHECK_CANCELLATION(pbrTls, return);
+     }
+ 
+@@ -694,6 +701,7 @@
+         // For hybrid scalar/vectorized rendering, the scalar ray states may still
+         // be accessed during integration, so don't free them until after the
+         // integration phase has completed.
++        modoTileWork()->finishRays(workLoadSize, rayStates);
+         pbrTls->freeRayStates(workLoadSize, rayStates);
+ 
+         // Move on to next block of inputs.
+diff --git a/lib/rendering/pbr/handlers/XPURayHandlers.cc b/lib/rendering/pbr/handlers/XPURayHandlers.cc
+--- a/lib/rendering/pbr/handlers/XPURayHandlers.cc
++++ b/lib/rendering/pbr/handlers/XPURayHandlers.cc
+@@ -30,6 +30,8 @@
+ #include <scene_rdl2/scene/rdl2/VisibilityFlags.h>
+ 
+ #define RAY_HANDLER_STD_SORT_CUTOFF     200
++
++#include "modo_tile_work.h"
+ 
+ namespace moonray {
+ namespace pbr {
+@@ -710,6 +712,7 @@
+ 
+     // Bulk free raystates.
+     MNRY_ASSERT(numRayStatesToFree <= numEntries);
++    modoTileWork()->finishRays(numRayStatesToFree, rayStatesToFree);
+     pbrTls->freeRayStates(numRayStatesToFree, rayStatesToFree);
+ 
+     //
+@@ -788,6 +791,9 @@
+     CHECK_CANCELLATION(pbrTls, return);
+ 
+     pbrTls->addRadianceQueueEntries(numRadiancesFilled, results);
++    auto& work = *modoTileWork();
++    if (work.enabled())
++        for (unsigned i=0; i<numRays; ++i) work.finish(rays[i].mPixel);
+ }
+ 
+ #pragma warning pop
+diff --git a/lib/rendering/rndr/Film.cc b/lib/rendering/rndr/Film.cc
+--- a/lib/rendering/rndr/Film.cc
++++ b/lib/rendering/rndr/Film.cc
+@@ -28,6 +28,8 @@
+ // Enable debugSamplesRecArray logic (record/playback all computeRadiance() result for beauty AOV)
+ // In order to activate debugSamplesRecArray mode, you should modify code for save or load.
+ //#define DEBUG_SAMPLE_REC_MODE
++
++#include "modo_tile_work.h"
+ 
+ namespace moonray {
+ namespace rndr {
+@@ -945,6 +947,7 @@
+     scene_rdl2::util::BitArray &tilesRenderedTo = pbrTls->mTilesRenderedTo;
+ 
+     unsigned entryIdx = 0;
++    auto& previewWork = *modoTileWork();
+     unsigned entriesRemaining = numEntries;
+ 
+     do {
+@@ -1079,6 +1082,7 @@
+             }
+         }
+         film.addBeautyAndAlphaSamplesToBuffer(px, py, *dstColor);
++        if (previewWork.enabled()) previewWork.finish(currPixel, numLocalSamples);
+ 
+         MNRY_ASSERT(entriesRemaining >= numLocalSamples);
+         entriesRemaining -= numLocalSamples;
+diff --git a/lib/rendering/rndr/RenderFrame.cc b/lib/rendering/rndr/RenderFrame.cc
+--- a/lib/rendering/rndr/RenderFrame.cc
++++ b/lib/rendering/rndr/RenderFrame.cc
+@@ -41,6 +41,14 @@
+     return &preview;
+ }
+ 
++#include "modo_tile_work.h"
++
++extern "C" ModoTileWork* modoTileWork()
++{
++    static ModoTileWork work;
++    return &work;
++}
++
+ namespace moonray {
+ 
+ using namespace mcrt_common;
+@@ -200,6 +208,8 @@
+     modoPassPreview()->enabled.store(fs.mExecutionMode == mcrt_common::ExecutionMode::XPU &&
+         (fs.mRenderMode == RenderMode::PROGRESSIVE || fs.mRenderMode == RenderMode::PROGRESS_CHECKPOINT) &&
+         std::getenv("MOONRAY_MODO_SESSION") != nullptr);
++    if (modoPassPreview()->enabled.load()) modoTileWork()->reset(driver->getWidth(), driver->getHeight());
++    else modoTileWork()->reset(0, 0);
+ 
+     switch(fs.mRenderMode) {
+     case RenderMode::BATCH:
+diff --git a/lib/rendering/rndr/RenderFramePasses.cc b/lib/rendering/rndr/RenderFramePasses.cc
+--- a/lib/rendering/rndr/RenderFramePasses.cc
++++ b/lib/rendering/rndr/RenderFramePasses.cc
+@@ -64,6 +64,8 @@
+ // In order to activate debugSamplesRecArray mode, you should check Film.cc and
+ // do "grep mDebugSamplesRecArray.reset()"
+ //#define DEBUG_SAMPLE_REC_MODE
++
++#include "modo_tile_work.h"
+ 
+ namespace moonray {
+ namespace rndr {
+@@ -431,6 +433,8 @@
+     // after taskGroup.wait(), are all submitted samples accounted for. Keep a
+     // safe first image without changing which passes the work queue releases.
+     if (!canceled && !driver->isDraining() && modoPassPreview()->enabled.load()) {
++        if (!modoTileWork()->drained())
++            std::cerr << "Modo XPU preview: unbalanced tile work after queue drain" << std::endl;
+         scene_rdl2::fb_util::RenderBuffer beauty;
+         driver->snapshotRenderBuffer(&beauty, true, false);
+         modoPassPreview()->publish(std::move(beauty));
+@@ -660,6 +664,7 @@
+     }
+ 
+     const auto& modoTile=(*driver->getTiles())[params.mTileIdx];
++    ModoTileWork::Producer producer(*modoTileWork(), modoTile.mMinX, modoTile.mMinY);
+     ModoBucketScope modoBucket(tls->mThreadIdx,modoTile.mMinX,modoTile.mMinY,modoTile.mMaxX,modoTile.mMaxY);
+     const Pass &pass = driver->mTileWorkQueue.getPass(group.mPassIdx);
+     if (fs.mSamplingMode == SamplingMode::UNIFORM || pass.isCoarsePass()) {

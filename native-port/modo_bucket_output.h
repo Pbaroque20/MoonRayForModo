@@ -2,16 +2,17 @@
 // Copyright 2026 Raphael Tobar
 #pragma once
 #include "modo_bucket_tracker.h"
+#include "xpu_tile_progress.h"
 #include "modo_bucket_size.h"
 #include "modo_protocol_line.h"
 #include <sstream>
 #include <cstdlib>
-#include <iostream>
+#include <chrono>
+#include <thread>
+#include <windows.h>
 #include <set>
 #include <algorithm>
 inline void modoBucketOutput(const std::string& generation,unsigned width,unsigned height) {
-    const char* enabled=std::getenv("MOONRAY_MODO_BUCKETS");
-    if(!enabled || enabled[0]!='1') return;
     uint64_t rectangles[512];
     unsigned count=modoBucketSnapshot(rectangles,512);
     std::ostringstream line;
@@ -29,12 +30,68 @@ inline void modoBucketOutput(const std::string& generation,unsigned width,unsign
     for(auto r:active) {
         line << " " << (r&65535) << "," << ((r>>16)&65535) << "," << ((r>>32)&65535) << "," << ((r>>48)&65535);
     }
-    modoProtocolLine(line.str());
-    std::ostringstream workers;
-    workers << "@@MODO_WORKERS " << generation << " " << width << " " << height;
+    // One pipe write keeps both views of the same sample together.
+    line << "\n@@MODO_WORKERS " << generation << " " << width << " " << height;
     for(unsigned i=0;i<count;++i){
         auto r=rectangles[i];
-        workers << " " << (r&65535) << "," << ((r>>16)&65535) << "," << ((r>>32)&65535) << "," << ((r>>48)&65535);
+        line << " " << (r&65535) << "," << ((r>>16)&65535) << "," << ((r>>32)&65535) << "," << ((r>>48)&65535);
     }
-    modoProtocolLine(workers.str());
+    modoProtocolLine(line.str());
 }
+
+// The CLI progress line and completed images can be hundreds of milliseconds apart.
+// Sample real worker positions independently, at most once per display interval.
+// A local waitable timer avoids changing the system's timer resolution.
+class ModoBucketReporter {
+    HANDLE done = nullptr;
+    std::thread thread;
+public:
+    ModoBucketReporter(std::string generation, unsigned width, unsigned height, moonray::rndr::RenderContext& context,
+                       bool sessionXpu = false) {
+        if (sessionXpu) return;
+        const char* enabled = std::getenv("MOONRAY_MODO_BUCKETS");
+        if (!enabled || enabled[0] != '1') return;
+        done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!done) return;
+        try {
+            const bool xpu = context.getCurrentExecutionMode() == moonray::mcrt_common::ExecutionMode::XPU;
+            const auto tick = xpu ? XpuTileProgress(context).period() : std::chrono::microseconds(16667);
+            thread = std::thread([this, generation, width, height, &context, xpu, tick]() {
+                using namespace std::chrono;
+                XpuTileProgress progress(context);
+                HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr,
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_MODIFY_STATE | SYNCHRONIZE);
+                const HANDLE events[] = {done, timer};
+                auto next = steady_clock::now();
+                for (;;) {
+                    if (xpu) progress.update(generation, width, height);
+                    else modoBucketOutput(generation, width, height);
+                    next += tick;
+                    const auto now = steady_clock::now();
+                    if (next <= now) next = now + tick; // no catch-up bursts after a blocked pipe
+                    LARGE_INTEGER due;
+                    due.QuadPart = -std::max<LONGLONG>(1, duration_cast<nanoseconds>(next - now).count() / 100);
+                    if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
+                        if (WaitForMultipleObjects(2, events, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) break;
+                    } else {
+                        // Older Windows builds may lack high resolution waitable timers.
+                        if (WaitForSingleObject(done, DWORD(std::max<long long>(1, tick.count() / 1000))) != WAIT_TIMEOUT) break;
+                        next = steady_clock::now();
+                    }
+                }
+                if (timer) CloseHandle(timer);
+            });
+        } catch (const std::system_error&) {
+            CloseHandle(done);
+            done = nullptr; // missing telemetry must not cancel a render
+        }
+    }
+    void stop() {
+        if (!done) return;
+        SetEvent(done);
+        thread.join();
+        CloseHandle(done);
+        done = nullptr;
+    }
+    ~ModoBucketReporter() { stop(); }
+};

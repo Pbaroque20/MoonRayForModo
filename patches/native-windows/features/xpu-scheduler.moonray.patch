@@ -1,0 +1,171 @@
+diff --git a/lib/rendering/rndr/TileScheduler.cc b/lib/rendering/rndr/TileScheduler.cc
+--- a/lib/rendering/rndr/TileScheduler.cc
++++ b/lib/rendering/rndr/TileScheduler.cc
+@@ -1,4 +1,3 @@
+-#include "modo_bucket_size.h"
+ // Copyright 2023-2024 DreamWorks Animation LLC
+ // SPDX-License-Identifier: Apache-2.0
+ 
+@@ -80,29 +79,6 @@
+ 
+     // under multi-machine context, each mcrt computation uses different random seed
+     generateTileIndices(arena, numTilesX, numTilesY, mTileIndices.get(), uint32_t(mRenderNodeIdx));
+-
+-    // Modo 256px scheduling buckets only for grouped traversal.
+-    if (!modoUseNativeTileOrder) {
+-        const unsigned bucketTiles = modoBucketSize(width,height) / 8;
+-        const unsigned offsetX = (unsigned(viewport.mMinX) >> 3) % bucketTiles;
+-        const unsigned offsetY = (unsigned(viewport.mMinY) >> 3) % bucketTiles;
+-        const unsigned bucketsX = (offsetX + numTilesX + bucketTiles - 1) / bucketTiles;
+-        const unsigned bucketsY = (offsetY + numTilesY + bucketTiles - 1) / bucketTiles;
+-        std::vector<uint32_t> bucketOrder(bucketsX * bucketsY);
+-        generateTileIndices(arena, bucketsX, bucketsY, bucketOrder.data(), uint32_t(mRenderNodeIdx));
+-        std::vector<uint32_t> orderedTiles(numTiles);
+-        for (unsigned i = 0; i < numTiles; ++i) orderedTiles[i] = i;
+-        auto bucketRank = [&](unsigned i) {
+-            return bucketOrder[((i / numTilesX + offsetY) / bucketTiles) * bucketsX +
+-                               ((i % numTilesX + offsetX) / bucketTiles)];
+-        };
+-        std::sort(orderedTiles.begin(), orderedTiles.end(), [&](unsigned a, unsigned b) {
+-            unsigned ba = bucketRank(a), bb = bucketRank(b);
+-            return ba == bb ? mTileIndices[a] < mTileIndices[b] : ba < bb;
+-        });
+-        for (unsigned rank = 0; rank < numTiles; ++rank) mTileIndices[orderedTiles[rank]] = rank;
+-    }
+-
+ 
+ #ifdef DEBUG
+ 
+diff --git a/lib/rendering/rndr/RenderDriver.cc b/lib/rendering/rndr/RenderDriver.cc
+--- a/lib/rendering/rndr/RenderDriver.cc
++++ b/lib/rendering/rndr/RenderDriver.cc
+@@ -1,4 +1,3 @@
+-#include "modo_bucket_size.h"
+ // Copyright 2023-2025 DreamWorks Animation LLC
+ // SPDX-License-Identifier: Apache-2.0
+ 
+@@ -15,6 +14,7 @@
+ #include "RenderOutputDriver.h"
+ #include "RenderOutputHelper.h"
+ #include "TileScheduler.h"
++#include "modo_cpu_tiles.h"
+ 
+ #include <moonray/common/mcrt_macros/moonray_static_check.h>
+ #include <moonray/rendering/shading/ShadingTLState.h>
+@@ -697,6 +697,12 @@
+     // Update RenderDriver state:
+     //
+ 
++    // Never reuse a grouped CPU scheduler across a change of execution mode.
++    const bool xpu = fs.mExecutionMode == mcrt_common::ExecutionMode::XPU;
++    if (mTileScheduler && xpu != (mFs.mExecutionMode == mcrt_common::ExecutionMode::XPU)) {
++        mTileScheduler.reset();
++        mTileSchedulerCheckpointInitEstimation.reset();
++    }
+     mFs = fs;
+ 
+     // This is set to true if either the tiles or passes were updated.
+@@ -803,7 +809,11 @@
+ 
+     // Update the tile scheduler if necessary.
+     if (!mTileScheduler || (mTileScheduler->getType() != fs.mTileSchedulerType)) {
+-        mTileScheduler = TileScheduler::create((TileScheduler::Type)fs.mTileSchedulerType);
++        if (xpu) {
++            mTileScheduler = TileScheduler::create((TileScheduler::Type)fs.mTileSchedulerType);
++        } else {
++            mTileScheduler = modoCpuScheduler((TileScheduler::Type)fs.mTileSchedulerType, mFs);
++        }
+         if (fs.mTileSchedulerType == TileScheduler::MORTON_SHIFTFLIP) {
+             if (fs.mNumRenderNodes == 1) {
+                 MortonShiftFlipTileScheduler* tileScheduler = (MortonShiftFlipTileScheduler*)(mTileScheduler.get());
+@@ -818,7 +828,11 @@
+     if (mFs.mRenderMode == RenderMode::PROGRESS_CHECKPOINT &&
+         mTileSchedulerCheckpointInitEstimation == nullptr) {
+         // We have to generate special tileScheduler for checkpoint mode
+-        mTileSchedulerCheckpointInitEstimation = TileScheduler::create(TileScheduler::Type::RANDOM);
++        if (xpu) {
++            mTileSchedulerCheckpointInitEstimation = TileScheduler::create(TileScheduler::Type::RANDOM);
++        } else {
++            mTileSchedulerCheckpointInitEstimation = modoCpuScheduler(TileScheduler::Type::RANDOM, mFs);
++        }
+     }
+ 
+     // Update tiles as needed.
+@@ -826,12 +840,9 @@
+         mCachedViewport != mFs.mViewport ||
+         mTileScheduler->taskDistribType() != mFs.mTaskDistributionType) {
+         MNRY_ASSERT(mTileScheduler);
+-        {
+-            ModoTileOrderScope order(mFs.mExecutionMode == mcrt_common::ExecutionMode::XPU);
+-            mTileScheduler->generateTiles(&getGuiTLS()->mArena, w, h, mFs.mViewport,
+-                                          mFs.mRenderNodeIdx, mFs.mNumRenderNodes,
+-                                          mFs.mTaskDistributionType);
+-        }
++        mTileScheduler->generateTiles(&getGuiTLS()->mArena, w, h, mFs.mViewport,
++                                      mFs.mRenderNodeIdx, mFs.mNumRenderNodes,
++                                      mFs.mTaskDistributionType);
+ 
+ #ifdef DEBUG
+         if (!mTileScheduler->isDistributed()) {
+diff --git a/lib/rendering/rndr/RenderContext.cc b/lib/rendering/rndr/RenderContext.cc
+--- a/lib/rendering/rndr/RenderContext.cc
++++ b/lib/rendering/rndr/RenderContext.cc
+@@ -3054,7 +3054,7 @@
+     switch (getRenderMode())
+     {
+     case RenderMode::BATCH:
+-        fs->mTileSchedulerType = (unsigned)vars.get(scene_rdl2::rdl2::SceneVariables::sProgressiveTileOrder);
++        fs->mTileSchedulerType = TileScheduler::MORTON;
+         break;
+     case RenderMode::PROGRESSIVE:
+     case RenderMode::PROGRESSIVE_FAST:
+@@ -3080,6 +3080,11 @@
+         break;
+     default:
+         MNRY_ASSERT(0);
++    }
++
++    // Only the CPU kit overrides MoonRay's batch order.
++    if (fs->mExecutionMode != mcrt_common::ExecutionMode::XPU && getRenderMode() == RenderMode::BATCH) {
++        fs->mTileSchedulerType = (unsigned)vars.get(scene_rdl2::rdl2::SceneVariables::sProgressiveTileOrder);
+     }
+ 
+     if (getRenderMode() == RenderMode::BATCH) {
+diff --git a/lib/rendering/rndr/RenderFrame.cc b/lib/rendering/rndr/RenderFrame.cc
+--- a/lib/rendering/rndr/RenderFrame.cc
++++ b/lib/rendering/rndr/RenderFrame.cc
+@@ -412,8 +412,7 @@
+             // must be run at the end of the pass.
+             bool hasDisplayFilters = driver->getDisplayFilterDriver().hasDisplayFilters()
+                 && !driver->areCoarsePassesComplete();
+-            // Give the XPU preview a consistent film at each native pass boundary.
+-            bool clampPasses = hasDisplayFilters || modoPassPreview()->enabled.load();
++            bool clampPasses = hasDisplayFilters;
+             if (clampPasses) {
+                 for (clampPass = 1; clampPass < workQueue->getNumPasses(); ++clampPass) {
+                     // we are responsible for ensuring thread-safety
+diff --git a/lib/rendering/rndr/RenderFramePasses.cc b/lib/rendering/rndr/RenderFramePasses.cc
+--- a/lib/rendering/rndr/RenderFramePasses.cc
++++ b/lib/rendering/rndr/RenderFramePasses.cc
+@@ -428,7 +428,8 @@
+ #   endif // end DEBUG
+ 
+     // Primary weights can precede queued GPU light contributions. Only here,
+-    // after taskGroup.wait(), are all of this pass's samples accounted for.
++    // after taskGroup.wait(), are all submitted samples accounted for. Keep a
++    // safe first image without changing which passes the work queue releases.
+     if (!canceled && !driver->isDraining() && modoPassPreview()->enabled.load()) {
+         scene_rdl2::fb_util::RenderBuffer beauty;
+         driver->snapshotRenderBuffer(&beauty, true, false);
+@@ -566,7 +567,10 @@
+     // Loop over current batch of tiles, we execute tile batches in parallel.
+     unsigned processedSampleTotal = 0;
+     for (unsigned itile = group.mStartTileIdx; itile != group.mEndTileIdx; ++itile) {
+-        params.mTileIdx = driver->modoTileOf(group.mPassIdx, itile);
++        params.mTileIdx = itile;
++        if (fs.mExecutionMode != mcrt_common::ExecutionMode::XPU && driver->mModoImportant) {
++            params.mTileIdx = driver->modoTileOf(group.mPassIdx, itile);
++        }
+         if (!renderTile(driver, tls, group, params, deepBuffer, cryptomatteBuffer, processedSampleTotal)) {
+             return 0; // cancel return
+         }

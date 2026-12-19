@@ -9,14 +9,88 @@ import tempfile
 from pathlib import Path
 
 
+# A failed fast runtime stays disabled even in tools without Modo's settings store.
+_AVX_ONLY = set()
+
+
+def set_cpu_instruction_set(value, store=None):
+    """Save the usable choice. An explicit AVX2 selection also retries a previously failed build."""
+    from .cpu_isa import avx2_supported
+    value = 'avx2' if value == 'avx2' and avx2_supported() else 'avx'
+    if store is None:
+        try:
+            from PySide2 import QtCore
+            store = QtCore.QSettings('MoonRayForModo', settings_name())
+        except (ImportError, AttributeError):
+            return value
+    store.setValue('cpu_isa', value)
+    settings_forget('cpu_isa')
+    _DEFAULT_RUNTIME.clear()
+    if value == 'avx2':
+        _AVX_ONLY.clear()
+    # A repaired or newly staged variant may have been unavailable a moment ago.
+    for key in list(_RECENT):
+        if key[0] == 'isa':
+            _RECENT.pop(key, None)
+    return value
+
+
+def cpu_instruction_set():
+    """Detect on first use, and remember AVX until the user explicitly chooses AVX2."""
+    from .cpu_isa import avx2_supported
+    try:
+        saved = settings_value('cpu_isa')
+    except (ImportError, AttributeError):
+        # Native command-line tools can run without Qt.
+        return 'avx2' if avx2_supported() else 'avx'
+    if saved == 'avx' or (saved == 'avx2' and avx2_supported()):
+        return saved
+    return set_cpu_instruction_set('avx2')
+
+
+def _isa_failure(code):
+    # None means QProcess.FailedToStart. Other eligible failures are the Windows
+    # illegal-instruction, invalid-image, missing DLL/entry point and DLL init statuses.
+    # A scene failure, cancellation or GPU error must retain its normal handling.
+    return code is None or (code & 0xffffffff) in (0xc000001d, 0xc000007b, 0xc0000135, 0xc0000139, 0xc0000142)
+
+
+def _remember_avx(failed):
+    _AVX_ONLY.add(failed)
+    set_cpu_instruction_set('avx')
+    # Refresh an open General page without opening a dialog or loading Modo in CLI tools.
+    notifications = sys.modules.get(__package__ + '.property_notifications')
+    if notifications is not None:
+        notifications.notify()
+
+
+def retry_avx(runtime, code):
+    if not _isa_failure(code):
+        return None
+    from .cpu_isa import portable_root
+    runtime = Path(runtime)
+    root = portable_root(runtime)
+    if root == runtime:
+        return None
+    _remember_avx(runtime)
+    return root
+
+
 def find_runtime(root):
     root = Path(root).expanduser()
     candidates = [root, root / 'bin']
     if root.name.lower() == 'moonray.exe':
         candidates.insert(0, root.parent)
+    if candidates[0].name.lower() == 'avx2':
+        # A saved preference may point inside a variant removed by an upgrade.
+        candidates.append(candidates[0].parent)
     for directory in candidates:
         if (directory / 'moonray.exe').is_file():
-            return directory.resolve()
+            from .cpu_isa import select
+            isa = cpu_instruction_set()
+            selected = _recent(('isa', str(directory), isa),
+                               lambda: select(directory.resolve(), prefer_avx2=isa == 'avx2'))
+            return selected.parent if selected in _AVX_ONLY else selected
     raise ValueError('Select the Windows MoonRay folder containing moonray.exe.')
 
 
@@ -67,7 +141,10 @@ def environment(directory):
     env['MOONRAY_MODO_CACHE'] = str(cache_root())
     env['REZ_MOONRAY_ROOT'] = _recent(('resolved', str(directory)), lambda: str(directory.resolve()))
     env['PATH'] = str(directory) + os.pathsep + folders_only(env.get('PATH', ''))
-    dsos =[directory / 'rdl2dso', directory.parent / 'rdl2dso', directory.parent / 'lib' / 'rdl2dso', directory]
+    # A paired AVX2 renderer must never pick up plugins from its AVX parent.
+    dsos = [directory / 'rdl2dso', directory]
+    if directory.name.lower() != 'avx2':
+        dsos[1:1] = [directory.parent / 'rdl2dso', directory.parent / 'lib' / 'rdl2dso']
     env['RDL2_DSO_PATH'] = _recent(('dsos', str(directory)), lambda: os.pathsep.join(str(p) for p in dsos if p.is_dir()))
     # Toon materials lit by their smooth normals, not cut into steps along a coarse mesh's faces: read by MoonRay as it
     # starts (a runtime without the patch ignores it).
@@ -191,7 +268,10 @@ _DEFAULT_RUNTIME = {}
 def default_runtime():
     supplied = os.environ.get('MOONRAY_MODO_RUNTIME', '')
     if supplied:
-        return supplied
+        try:
+            return str(find_runtime(supplied))
+        except ValueError:
+            return supplied
     # Looked for once: the kit's runtime does not change while Modo runs (a kit is installed with Modo closed), and the
     # panel asked at every tick, its files looked at on disk each time (2026-12-08).
     if 'found' not in _DEFAULT_RUNTIME:
@@ -241,6 +321,8 @@ def tool(name, first=None):
                 continue
             looked.append(str(folder))
             if (folder / name).is_file():
+                if name == 'moonray.exe':
+                    return find_runtime(folder) / name
                 return folder / name
     raise ValueError('%s was not found in the MoonRay runtime (looked in %s). Choose the MoonRay folder in Preview '
                      'Preferences, or reinstall the kit.' % (name, '; '.join(looked) or 'no runtime is set'))

@@ -34,7 +34,10 @@ EDITS = {
     ],
     'RenderFramePasses.cc': [
         ("        params.mTileIdx = itile;\n        if (!renderTile(driver, tls, group, params, deepBuffer, cryptomatteBuffer, processedSampleTotal)) {\n",
-         "        params.mTileIdx = driver->modoTileOf(group.mPassIdx, itile);\n"
+         "        params.mTileIdx = itile;\n"
+         "        if (fs.mExecutionMode != mcrt_common::ExecutionMode::XPU && driver->mModoImportant) {\n"
+         "            params.mTileIdx = driver->modoTileOf(group.mPassIdx, itile);\n"
+         "        }\n"
          "        if (!renderTile(driver, tls, group, params, deepBuffer, cryptomatteBuffer, processedSampleTotal)) {\n"),
         ("// static function\nbool\nRenderDriver::renderTile(RenderDriver *driver,\n",
          "// Modo: the tile a pass renders in a place of its order. As MoonRay has it, the tile in that place; with the\n"

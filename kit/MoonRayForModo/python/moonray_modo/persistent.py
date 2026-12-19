@@ -368,7 +368,8 @@ class Session(QtCore.QObject):
         args[args.index('-in')+1]=str(scene)
         if binary:args[2:2]=['-in',str(binary)]
         self.process.setArguments(args)
-        self.status.emit('Starting persistent MoonRay session')
+        if not request.pop('_avx_retry', False):
+            self.status.emit('Starting persistent MoonRay session')
         self.process.start()
 
     def _dispatch(self):
@@ -502,14 +503,34 @@ class Session(QtCore.QObject):
                 self.ready.emit(generation)
         self.partial=self.partial[-65536:]
 
+    def _retry_avx(self, code):
+        if self.closed or self.stopping or not self.latest or not self.signature:
+            return False
+        if getattr(self, 'xpu2_active', False):
+            return False
+        fallback = native.retry_avx(self.signature[0], code)
+        if fallback is None:
+            return False
+        self.latest['runtime'] = fallback
+        self.latest['_avx_retry'] = True
+        self.sent = self.applied = None
+        self._release_mappings()
+        # Relaunch the latest complete request with the same mode, including XPU.
+        QtCore.QTimer.singleShot(0, self._launch)
+        return True
+
     def _error(self,error):
         if error==QtCore.QProcess.FailedToStart and not self.stopping and not self.closed:
+            if self._retry_avx(None):
+                return
             self._release_mappings()
             self.failed.emit('Cannot start persistent MoonRay: '+self.process.errorString())
 
     def _exit(self,code,status):
         self.idle.cancel()
         self._read()
+        if code and self._retry_avx(code):
+            return
         if getattr(self,'xpu2_active',False) and not self.stopping and not self.closed:
             # XPU2 ended without saying why: MoonRay takes the preview over.
             self.xpu2_refused='ended unexpectedly (0x%08X; see Render Log)'%(code&0xffffffff)

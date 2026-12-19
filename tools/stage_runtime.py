@@ -9,19 +9,40 @@ import re
 import shutil
 import subprocess
 import argparse
+import sys
 
 root = Path(__file__).resolve().parents[1]
-build = root / 'build/native-renderer-avx'
 tools = root / 'toolchain/msys64/ucrt64/bin'
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--destination', type=Path, default=root / 'runtime/native-avx')
 parser.add_argument('--xpu',action='store_true')
+parser.add_argument('--isa', choices=('avx','avx2','both'),
+                    help='By default stage both on AVX2, or AVX on an AVX-only build host')
 args=parser.parse_args()
+sys.path.insert(0, str(root / 'kit/MoonRayForModo/python'))
+from moonray_modo.cpu_isa import avx2_supported
+isa = args.isa or ('both' if avx2_supported() else 'avx')
+if isa == 'both':
+    for variant in ('avx','avx2'):
+        subprocess.run([sys.executable, __file__, '--isa', variant, '--destination', str(args.destination)]
+                       + (['--xpu'] if args.xpu else []), check=True)
+    raise SystemExit(0)
+build = root / ('build/native-renderer-' + isa)
 destination = args.destination.resolve()
 cache=(build/'CMakeCache.txt').read_text(encoding='utf-8')
 built_xpu='MOONRAY_USE_OPTIX:BOOL=ON' in cache
 if args.xpu!=built_xpu: raise ValueError('Staging mode must match the renderer build (--xpu for an XPU build)')
 if args.xpu and destination==(root/'runtime/native-avx').resolve(): raise ValueError('Use a separate XPU runtime destination')
+if isa == 'avx2':
+    if 'MODO_ISA:STRING=avx2' not in cache:
+        raise ValueError('Expected an AVX2 build')
+    if not (destination / 'moonray.exe').is_file():
+        raise ValueError('Stage the AVX fallback at the destination first.')
+    if args.xpu != (destination / 'shaders/OptixGPUPrograms.ptx').is_file():
+        raise ValueError('Both runtime builds must have the same XPU support.')
+    destination = destination / 'avx2'
+elif 'MODO_ISA:STRING=avx2' in cache:
+    raise ValueError('The fallback must use an AVX build.')
 if not (build / 'bin/moonray.exe').is_file():
     raise SystemExit('The native renderer has not been built yet.')
 search = [build / 'bin', build / 'log4cplus/bin', tools]
@@ -29,6 +50,13 @@ if args.xpu: search.append(root/'toolchain/xpu/cuda_cudart-windows-x86_64-12.8.9
 available = {path.name.lower(): path for directory in reversed(search)
              for path in directory.iterdir() if path.is_file()}
 destination.mkdir(parents=True, exist_ok=True)
+marker = destination / 'modo-avx2.json'
+if isa == 'avx' and marker.exists():
+    raise ValueError('Stage the AVX fallback at the runtime root, outside avx2/.')
+# Invalidate an older fast sibling when replacing either side of the pair.
+fast_marker = marker if isa == 'avx2' else destination / 'avx2' / 'modo-avx2.json'
+if fast_marker.is_file():
+    fast_marker.unlink()
 manifest_path = destination / 'build-manifest.json'
 previous = json.loads(manifest_path.read_text(encoding='utf-8')) if manifest_path.is_file() else {}
 # Re-staging must never preserve a validation marker from an older binary.
@@ -43,7 +71,18 @@ for name in ('SphereGeometry.dll','SphereGeometry.so.proxy','BoxGeometry.dll','B
 for name in ('ColorCorrectDisplayFilter.so','ToonDisplayFilter.so','SwitchDisplacement.so'):
     if not (build/'bin'/name).is_file() or not (build/'bin'/(name+'.proxy')).is_file():
         raise ValueError('Build moonshine_displayfilter_library before staging: '+name)
-pending = [build / 'bin/moonray.exe']
+pending = [build / 'bin/moonray.exe', build / 'bin/rdl2_convert.exe']
+if isa == 'avx2':
+    pending.append(build / 'bin/modo_cpu_isa.exe')
+# These are standalone tools built by the kit scripts, independent of MoonRay's ISA.
+# Some are accessed relative to the renderer directory rather than via PATH.
+for name in ('modo_abc_reader.exe', 'modo_fur_grow.exe', 'modo_hair_grow.exe', 'modo_occlusion.exe',
+             'modo_particles.exe', 'modo_vdb_grid.exe', 'sdf_bake.exe'):
+    helper = root / 'build/native-avx/bin' / name
+    if not helper.is_file() and isa == 'avx2':
+        helper = destination.parent / name
+    if helper.is_file():
+        pending.append(helper)
 if (build/'bin/modo_rdl_import.exe').is_file(): pending.append(build/'bin/modo_rdl_import.exe')
 if (build/'bin/modo_display_stream.exe').is_file(): pending.append(build/'bin/modo_display_stream.exe')
 if (build/'bin/denoise.exe').is_file(): pending.append(build/'bin/denoise.exe')
@@ -54,7 +93,9 @@ pending += [path for path in (build / 'bin').iterdir()
 pending += list(tools.glob('*OpenImageDenoise*cpu*.dll'))
 # Preserve and revalidate the previously resolved dependency closure. Unchanged
 # imports need not be inspected by launching objdump again for every DLL.
-pending += [Path(entry['source']) for entry in previous.values() if Path(entry['source']).is_file() and Path(entry['source']).suffix.lower() in ('.exe','.dll','.so','.proxy')]
+# Never let a cached dependency override the current build or cross an ISA boundary.
+pending += [available[name.lower()] for name in previous if name.lower() in available and
+            Path(name).suffix.lower() in ('.exe','.dll','.so','.proxy')]
 manifest = {}
 system = Path(os.environ['SystemRoot']) / 'System32'
 while pending:
@@ -100,7 +141,16 @@ if args.xpu:
 executable=destination/'moonray.exe'
 if b'MOONRAY_MODO_SESSION' in executable.read_bytes():
     capability=destination/'modo-session.json'
-    capability.write_text(json.dumps({'protocol':1,'scene_memory':True,'command_memory':True,'progressive_preview':b'Modo native progressive preview' in executable.read_bytes(),'executable_sha256':hashlib.sha256(executable.read_bytes()).hexdigest()},indent=2),encoding='utf-8')
+    image = executable.read_bytes()
+    features = {'protocol': 1, 'scene_memory': True, 'command_memory': True,
+                'progressive_preview': b'Modo native progressive preview' in image,
+                'saves': b'Modo session: saving the picture as it renders' in image,
+                'holds': b'Modo held snapshot' in image, 'drains': b'finishing with what is in hand' in image,
+                'important': b'important.txt' in image, 'scene_files': b'Modo session: scene files' in image,
+                'bump_step': b'attrBumpStep' in (destination/'ModoTextureMap.so').read_bytes(),
+                'pixel_filters': b'blackman-harris' in (destination/'libscene_rdl2.dll').read_bytes(),
+                'executable_sha256': hashlib.sha256(image).hexdigest()}
+    capability.write_text(json.dumps(features,indent=2),encoding='utf-8')
     manifest['modo-session.json']={'source':str(capability),'sha256':hashlib.sha256(capability.read_bytes()).hexdigest()}
 # Pair-array support is tied to both the instancer DSO and geometry library.
 instancer=destination/'RdlInstancerGeometry.dll'
@@ -118,5 +168,10 @@ if all((destination/n).is_file() for n in crypto_libs) and b'Modo surface catego
     hashes={n:hashlib.sha256((destination/n).read_bytes()).hexdigest() for n in crypto_libs}
     capability.write_text(json.dumps({'version':1,'surface_categories':['object','material','asset'],'volume_coverage':False,'render_validated':False,'sha256':hashes},indent=2),encoding='utf-8')
     manifest[capability.name]={'source':str(capability),'sha256':hashlib.sha256(capability.read_bytes()).hexdigest()}
+if isa == 'avx2':
+    metadata = json.dumps({'isa': 'avx2', 'xpu': args.xpu}, indent=2).encode()
+    manifest[marker.name] = {'source': str(marker), 'sha256': hashlib.sha256(metadata).hexdigest()}
 (destination / 'build-manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+if isa == 'avx2':
+    marker.write_bytes(metadata)
 print('Staged', len(manifest), 'native binaries in', destination)

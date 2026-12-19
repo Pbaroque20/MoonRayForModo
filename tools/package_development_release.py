@@ -34,9 +34,14 @@ def main():
     version=ET.parse(ROOT/'kit/MoonRayForModo/index.cfg').getroot().attrib['version']
     destination=ROOT/'dist'/('release-'+version);destination.mkdir(parents=True,exist_ok=True)
     revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
-    manifest=json.loads((runtime/'build-manifest.json').read_text(encoding='utf-8'))
-    for name,entry in manifest.items():
-        if digest(runtime/name)!=entry['sha256']:raise ValueError('Runtime checksum mismatch: '+name)
+    manifests = {}
+    for directory in [runtime] + ([runtime/'avx2'] if (runtime/'avx2').is_dir() else []):
+        if directory != runtime and not (directory/'modo-avx2.json').is_file():
+            raise ValueError('Incomplete AVX2 staging. Re-stage both renderer variants before packaging.')
+        manifest=json.loads((directory/'build-manifest.json').read_text(encoding='utf-8'))
+        for name,entry in manifest.items():
+            if digest(directory/name)!=entry['sha256']:raise ValueError('Runtime checksum mismatch: '+str(directory/name))
+        manifests[(directory/'build-manifest.json').relative_to(runtime).as_posix()] = manifest
     build=json.loads(geometry.with_name('build.json').read_text(encoding='utf-8'))
     if not build.get('geometry_only') or digest(geometry)!=build['plugin_sha256']:raise ValueError('Geometry adapter checksum mismatch')
     def package(filename,entries,generated):
@@ -98,7 +103,9 @@ def main():
     # Installed package descriptions retain versions, upstream URLs and license IDs.
     for folder in (ROOT/'toolchain/msys64/var/lib/pacman/local').glob('mingw-w64-ucrt-x86_64-*'):
         if (folder/'desc').is_file():entries[rprefix+'provenance/msys2/'+folder.name+'.txt']=folder/'desc'
-    generated={rprefix+'build-manifest.json':json.dumps({name:{'sha256':entry['sha256'],'source':Path(entry['source']).name} for name,entry in manifest.items()},indent=2).encode(),rprefix+'provenance/SOURCES.txt':b'MSYS2 dependency source recipes: https://github.com/msys2/MINGW-packages\nPackage source/version metadata: msys2/ alongside this file.\nMoonRay port source and patches: https://github.com/Pbaroque20/MoonRayForModo\nPinned upstream source locations: sources.json\n'}
+    generated={rprefix+path:json.dumps({name:{'sha256':entry['sha256'],'source':Path(entry['source']).name}
+              for name,entry in manifest.items()},indent=2).encode() for path,manifest in manifests.items()}
+    generated.update({rprefix+'provenance/SOURCES.txt':b'MSYS2 dependency source recipes: https://github.com/msys2/MINGW-packages\nPackage source/version metadata: msys2/ alongside this file.\nMoonRay port source and patches: https://github.com/Pbaroque20/MoonRayForModo\nPinned upstream source locations: sources.json\n'})
     runtime_file=destination/('MoonRayForModo-'+version+'-windows-runtime.zip')
     if args.kit_only:
         if not runtime_file.is_file():raise ValueError('Package the runtime before using --kit-only')

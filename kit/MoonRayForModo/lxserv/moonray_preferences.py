@@ -165,6 +165,7 @@ class RuntimeBrowse(lxu.command.BasicCommand):
         if path:held().set('runtime',path)
 
 
+lx.bless(choice('cpu_isa', (('avx2', 'AVX2'), ('avx', 'AVX')), render_settings_changed), 'moonray.pref.cpuIsa')
 lx.bless(choice('open_engine',(('moonray','MoonRay'),('moonray_ls','MoonRay LS'),('moonlightipr','MoonLightIPR'))),'moonray.pref.engine')
 lx.bless(choice('environment_lighting',(('moonray','MoonRay: always'),('modo','Follow Modo: with Global Illumination on'))),'moonray.pref.environmentLighting')
 lx.bless(choice('environment_stacking',(('override','Override: each ray sees the topmost'),('add','Add: each adds to those under it'))),'moonray.pref.environmentStacking')

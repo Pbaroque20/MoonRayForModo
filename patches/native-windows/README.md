@@ -5,6 +5,18 @@ for the MoonRay for Modo plugin. This file explains the ones whose reason is not
 
 ## The patches
 
+- `features/progressive-xpu.moonray.patch` captures native XPU beauty images only
+  when a pass has finished. `native-port/modo_pass_preview.h` shares a completed
+  image with the session without exposing the film while it changes.
+- `features/native-tile-history.moonray.patch` enables the native XPU tile
+  order for Auto and passes the render context to the CLI reporter.
+  `native-port/xpu_tile_progress.h` collects the tile history for the CLI
+  and persistent session. The Modo viewer handles the four fade levels.
+- `features/cross-isa.cmake_modules.patch` permits cross-building the AVX2 DSOs
+  without running the target metadata exporter on a processor that lacks AVX2.
+- `features/instance-indices.moonray.patch` records the existing lower-bound
+  check from `tools/port_instance_indices.py` so the series reproduces the build.
+
 - `<repository>.patch` is each repository's base patch: the Windows build itself, its portability changes.
   `sources.json` names each repository, its commit and its base patch. MoonShine has none, for its changes are all
   the plugin's own.
