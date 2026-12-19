@@ -1,0 +1,61 @@
+diff --git a/lib/rendering/rndr/CheckpointSigIntHandler.cc b/lib/rendering/rndr/CheckpointSigIntHandler.cc
+index 8c8fc3f..94f7781 100644
+--- a/lib/rendering/rndr/CheckpointSigIntHandler.cc
++++ b/lib/rendering/rndr/CheckpointSigIntHandler.cc
+@@ -17,6 +17,15 @@
+ namespace moonray {
+ namespace rndr {
+ 
++#ifdef _WIN32
++static std::atomic<bool> checkpointConsoleRegistered{false};
++static BOOL WINAPI checkpointConsoleHandler(DWORD event) {
++    if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT) return FALSE;
++    const CheckpointSignalInfo info{SIGINT, static_cast<int>(event), -1, -1};
++    ImageWriteDriver::get()->interruptBySignal(info);
++    return TRUE;
++}
++#else
+ static
+ void
+ checkpointSigActionFunction(int /*sig*/, siginfo_t *info, void */*ctx*/)
+@@ -60,6 +69,11 @@ CheckpointSigIntHandler::enable()
+ // setup handler for SIGINT
+ //
+ {
++#ifdef _WIN32
++    if (!checkpointConsoleRegistered.load() && !SetConsoleCtrlHandler(checkpointConsoleHandler, TRUE))
++        throw std::runtime_error("Cannot register Windows checkpoint console handler");
++    checkpointConsoleRegistered.store(true);
++#else
+     struct sigaction newSigIntAction;
+     std::memset(&newSigIntAction, 0, sizeof(newSigIntAction));
+ 
+@@ -115,6 +129,10 @@ CheckpointSigIntHandler::disable()
+     }
+     if (!msg.empty()) scene_rdl2::logging::Logger::info(msg + '\n');    
+ 
++#ifdef _WIN32
++    if (checkpointConsoleRegistered.exchange(false) && !SetConsoleCtrlHandler(checkpointConsoleHandler, FALSE))
++        throw std::runtime_error("Cannot remove Windows checkpoint console handler");
++#else
+     struct sigaction newSigIntAction;
+     std::memset(&newSigIntAction, 0, sizeof(newSigIntAction));
+ 
+diff --git a/lib/rendering/rndr/ImageWriteDriver.h b/lib/rendering/rndr/ImageWriteDriver.h
+index c11c193..94b1be9 100644
+--- a/lib/rendering/rndr/ImageWriteDriver.h
++++ b/lib/rendering/rndr/ImageWriteDriver.h
+@@ -17,6 +17,13 @@
+ namespace moonray {
+ namespace rndr {
+ 
++#ifdef _WIN32
++// Windows console events have no POSIX sender PID or UID.
++struct CheckpointSignalInfo { int si_signo, si_code, si_pid, si_uid; };
++#else
++using CheckpointSignalInfo = siginfo_t;
++#endif
++
+ class RenderContext;
+ class RenderOutputDriver;
+ 

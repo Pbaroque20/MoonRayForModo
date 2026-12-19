@@ -1,0 +1,97 @@
+diff --git a/lib/rendering/rt/gpu/optix/OptixGPUAccelerator.cc b/lib/rendering/rt/gpu/optix/OptixGPUAccelerator.cc
+index 7dbd69b..1b39374 100644
+--- a/lib/rendering/rt/gpu/optix/OptixGPUAccelerator.cc
++++ b/lib/rendering/rt/gpu/optix/OptixGPUAccelerator.cc
+@@ -720,7 +720,7 @@ OptixGPUBVHBuilder::createInstance(geom::internal::Instance& instance,
+ {
+     const geom::internal::MotionTransform& l2pXform = instance.getLocal2Parent();
+ 
+-    scene_rdl2::math::Xform3f xforms[OptixGPUInstance::sNumMotionKeys];
++    scene_rdl2::math::Xform3f xforms[OptixGPUInstance::sMaxMotionKeys];
+     bool hasMotionBlur;
+     if (!l2pXform.isMotion()) {
+         xforms[0] = l2pXform.getStaticXform();
+@@ -729,8 +729,8 @@ OptixGPUBVHBuilder::createInstance(geom::internal::Instance& instance,
+         // eval() the l2pXform at sNumMotionKeys discrete timesteps between time [0, 1].
+         // Optix can't slerp() between matrices so we need to generate smaller
+         // timesteps it can lerp() between.
+-        for (int i = 0; i < OptixGPUInstance::sNumMotionKeys; i++) {
+-            float t = i / static_cast<float>(OptixGPUInstance::sNumMotionKeys - 1);
++        for (int i = 0; i < OptixGPUInstance::numMotionKeys(); i++) {
++            float t = i / static_cast<float>(OptixGPUInstance::numMotionKeys() - 1);
+             xforms[i] = l2pXform.eval(t);
+         }
+         hasMotionBlur = true;
+@@ -766,7 +766,7 @@ OptixGPUBVHBuilder::createInstance(geom::internal::Instance& instance,
+     mInstanceIdToInstancePtr.push_back(reinterpret_cast<void*>(&instance));
+ 
+     if (hasMotionBlur) {
+-        for (int i = 0; i < OptixGPUInstance::sNumMotionKeys; i++) {
++        for (int i = 0; i < OptixGPUInstance::numMotionKeys(); i++) {
+             gpuInstance->mXforms[i] = mat43ToOptixGPUXform(xforms[i]);
+         }
+     } else {
+diff --git a/lib/rendering/rt/gpu/optix/OptixGPUInstance.cc b/lib/rendering/rt/gpu/optix/OptixGPUInstance.cc
+index d468197..d6d0858 100644
+--- a/lib/rendering/rt/gpu/optix/OptixGPUInstance.cc
++++ b/lib/rendering/rt/gpu/optix/OptixGPUInstance.cc
+@@ -5,9 +5,23 @@
+ #include "OptixGPUPrimitiveGroup.h"
+ #include "OptixGPUUtils.h"
+ 
++#include <cstdlib>
++
+ namespace moonray {
+ namespace rt {
+ 
++// Modo: the keys along a turning instance's arc (tools/port_rotation_keys.py).
++int
++OptixGPUInstance::numMotionKeys()
++{
++    static const int count = [] {
++        const char *value = std::getenv("MOONRAY_MODO_ROTATION_KEYS");
++        const int asked = value ? std::atoi(value) : 0;
++        return asked >= 2 && asked <= sMaxMotionKeys ? asked : sNumMotionKeys;
++    }();
++    return count;
++}
++
+ bool
+ OptixGPUInstance::build(CUstream cudaStream,
+                    OptixDeviceContext context,
+@@ -31,16 +45,16 @@ OptixGPUInstance::build(CUstream cudaStream,
+         // It's ugly, but this is how NVIDIA says you are supposed to set this up.
+         // 12 * sizeof(float) = Optix 4x3 transform matrix size
+         size_t transformSizeInBytes = sizeof(OptixMatrixMotionTransform)
+-                                      + (sNumMotionKeys - 2) * 12 * sizeof(float);
++                                      + (numMotionKeys() - 2) * 12 * sizeof(float);
+         OptixMatrixMotionTransform *transform =
+             (OptixMatrixMotionTransform*) alloca(transformSizeInBytes);
+ 
+         transform->child = mGroup->mTopLevelIAS;
+-        transform->motionOptions.numKeys = sNumMotionKeys;
++        transform->motionOptions.numKeys = numMotionKeys();
+         transform->motionOptions.timeBegin = 0.f;
+         transform->motionOptions.timeEnd = 1.f;
+         transform->motionOptions.flags = OPTIX_MOTION_FLAG_NONE;
+-        for (int i = 0; i < sNumMotionKeys; i++) {
++        for (int i = 0; i < numMotionKeys(); i++) {
+             mXforms[i].toOptixTransform(transform->transform[i]);
+         }
+ 
+diff --git a/lib/rendering/rt/gpu/optix/OptixGPUInstance.h b/lib/rendering/rt/gpu/optix/OptixGPUInstance.h
+index 054b2e1..55bbf21 100644
+--- a/lib/rendering/rt/gpu/optix/OptixGPUInstance.h
++++ b/lib/rendering/rt/gpu/optix/OptixGPUInstance.h
+@@ -40,7 +40,10 @@ public:
+     // instead and approximate the slerp().
+     // Note that if there is no motion blur, we still use mXforms[0] as the static xform.
+     static const int sNumMotionKeys = 64;
+-    OptixGPUXform mXforms[sNumMotionKeys];
++    // Modo: as many keys as MOONRAY_MODO_ROTATION_KEYS asks, 2 to 129, else sNumMotionKeys (tools/port_rotation_keys.py).
++    static const int sMaxMotionKeys = 129;
++    static int numMotionKeys();
++    OptixGPUXform mXforms[sMaxMotionKeys];
+ 
+     // If there's motion blur, the referenced OptixGPUPrimitiveGroup is the child of an
+     // OptixMatrixMotionTransform, and then we use that traversable

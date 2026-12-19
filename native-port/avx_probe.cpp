@@ -7,7 +7,11 @@
 #include <cstdio>
 #include <limits>
 
-#if !defined(__AVX__) || defined(__AVX2__) || defined(__FMA__)
+#ifdef MODO_EXPECT_AVX2
+#if !defined(__AVX2__) || !defined(__FMA__)
+#error AVX2 renderer requested but compiler targets a different ISA
+#endif
+#elif !defined(__AVX__) || defined(__AVX2__) || defined(__FMA__)
 #error This probe must be compiled for AVX without AVX2 or FMA
 #endif
 static_assert(VLEN == 8, "C++ and ISPC must retain eight lanes");
@@ -31,6 +35,6 @@ int main()
             return 1;
         }
     }
-    std::puts("PASS: MoonRay AVX1 integer fallback and eight-lane ISPC execute natively on Windows.");
+    std::puts("PASS: MoonRay SIMD and eight-lane ISPC execute natively on Windows.");
     return 0;
 }

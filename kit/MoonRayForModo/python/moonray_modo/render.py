@@ -984,6 +984,8 @@ class Renderer(QtCore.QObject):
             env.insert('MOONRAY_MODO_BUCKETS','1')
             bucket_size=options.render_values(snapshot.get('render_settings',{}))['bucket_size']
             env.insert('MOONRAY_MODO_BUCKET_SIZE',str(bucket_size))
+            # The render camera's Rotation Motion Keys for MoonRay XPU (native.rotation_keys_value).
+            env.insert('MOONRAY_MODO_ROTATION_KEYS',native.rotation_keys_value(snapshot))
             self.process.setProcessEnvironment(env)
             self.process.setWorkingDirectory(self.directory.name)
             self.process.setProgram(str(request['runtime'] / 'moonray.exe'))
@@ -1080,18 +1082,25 @@ class Renderer(QtCore.QObject):
 
     def _consume_log(self,text):
         from .buckets import parse,route
-        self.bucket_partial += text
-        while '\n' in self.bucket_partial:
-            line,self.bucket_partial=self.bucket_partial.split('\n',1)
+        # Preserve a split line verbatim in the log. Fast-path only whole reports.
+        reports_only=not self.bucket_partial and text.endswith('\n')
+        lines=(self.bucket_partial+text).split('\n')
+        self.bucket_partial=lines.pop()[-65536:]
+        has_reports=False
+        for line in lines:
             packet=parse(line)
-            if packet and not self.closed and not self.canceled and self.phase=='render':
+            if packet is None:
+                if line.strip():reports_only=False
+                continue
+            has_reports=True
+            if not self.closed and not self.canceled and self.phase=='render':
                 expected=self.session_serial if self.using_session else 0
                 if packet[0]==expected:
                     # The tiles, the workers' squares, XPU2's GPU cells and its handed-on tiles (buckets.route).
                     signal,value=route(line,packet)
                     getattr(self,signal).emit(value)
-        self.bucket_partial=self.bucket_partial[-65536:]
-
+        # Worker-only updates need no log, progress or execution-mode rescan.
+        if has_reports and reports_only:return
         self._logged(text)
         if self.phase=='render' and getattr(self,'safe_files',None) and self.active and not self.closed and not self.canceled:
             # A safe render's saves are followed as MoonRay reports them: which files of the save now being made
@@ -1212,10 +1221,37 @@ class Renderer(QtCore.QObject):
         if self.closed or self.canceled or not self.using_session or serial!=self.session_serial or getattr(self,'writer',None) is not None:return
         self._exited(0,QtCore.QProcess.NormalExit)
 
+    def _retry_avx(self, code):
+        if self.phase != 'render' or self.using_session or not self.active:
+            return False
+        runtime = native.retry_avx(self.active['runtime'], code)
+        if runtime is None:
+            return False
+        # Keep the scene, command line, bucket options and GPU mode. Replace all
+        # renderer-specific environment paths together with the executable.
+        self.active['runtime'] = runtime
+        env = self.process.processEnvironment()
+        for key, value in native.environment(runtime).items():
+            env.insert(key, value)
+        self.process.setProcessEnvironment(env)
+        self.process.setProgram(str(runtime / 'moonray.exe'))
+        # Windows QProcess finishes clearing the previous handles after emitting
+        # FailedToStart. Starting inside that signal can lose the next finished event.
+        request = self.active
+
+        def restart():
+            if not self.closed and not self.canceled and self.active is request:
+                self.process.start()
+
+        QtCore.QTimer.singleShot(0, restart)
+        return True
+
     def _error(self, error):
         if self.closed or self.canceled:
             return
         if error == QtCore.QProcess.FailedToStart:
+            if self._retry_avx(None):
+                return
             self.failed.emit('Cannot start '+('denoising tool' if self.phase=='denoise' else 'render tool')+': '+self.process.errorString()+(' Original EXR was preserved.' if getattr(self,'original_published',False) else ''))
 
     def _exited(self, code, exit_status):
@@ -1249,6 +1285,8 @@ class Renderer(QtCore.QObject):
                 self.resumable=getattr(self,'resumable_before',None)
                 self.canceled=True;self._progress_end(False);self.status.emit('Stopped');self.stopped.emit();return
         if code != 0 or exit_status != QtCore.QProcess.NormalExit:
+            if self._retry_avx(code):
+                return
             status = code & 0xffffffff
             message = ('Denoising' if self.phase=='denoise' else 'Buffer conversion' if self.phase=='convert' else 'MoonRay') + ' failed (0x%08X). Open Render Log for details.' % status
             if status == 0xC000001D:

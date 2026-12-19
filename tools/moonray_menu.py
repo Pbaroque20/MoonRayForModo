@@ -58,8 +58,9 @@ MENU = (
     ('cmd moonray.assets.relink', 'Relink Missing Images...', 'relink'),
     # The Links panel: meshes linked to .lxo files of their own (Scene Proxies).
     ('cmd moonray.links', 'Links...', 'links'),
-    ('cmd moonray.page package', 'Package Render Scene...', 'package'),
-    ('cmd moonray.page package_sequence', 'Package Animation...', 'package_sequence'),
+    # One packager (the user, 2026-12-18: "merge all the package ones into Package for Render"): its Current frame is
+    # what Package Render Scene was, its Frames (first, last, step) what Package Animation was.
+    ('cmd moonray.page render_package', 'Package for Render...', 'render_package'),
     None,
     ('cmd moonray.page log', 'Render Log', 'log'),
     # The engine report window (engine_report.py; the user, 2026-12-14: "add report a problem to moonray menu tab"),

@@ -8812,6 +8812,19 @@
     "placed": false,
     "source": "kit",
     "attributes": {
+      "shape": {
+        "name": "shape",
+        "type": "Int",
+        "default": 0,
+        "group": "Cloud",
+        "label": "shape",
+        "comment": "Where the cloud's shape comes from: a VDB file of your own (VDB File: its file and density grid below); thin, broken patches of cloud made for you, as altocumulus and lenticular clouds are (Built-in Patches); or a cap cloud made for you, a smooth thin shell draped over a dome as a pileus over a rising storm tower, whose colours come in long bands (Built-in Pileus). The built-in ones take their settings below. A new cloud starts with Built-in Patches.",
+        "enum": {
+          "VDB file": 0,
+          "built-in patches": 1,
+          "built-in pileus": 2
+        }
+      },
       "model": {
         "name": "model",
         "type": "String",
@@ -8851,7 +8864,7 @@
         "default": 100.0,
         "group": "Cloud",
         "label": "core depth (m)",
-        "comment": "How far into the cloud, in metres, its droplets reach the core's size: they grow from the edge's size at its outside to the core's this deep. The colours follow the cloud's edges, in a band about this wide."
+        "comment": "How far into the cloud, in metres, its droplets reach the core's size: they grow from the edge's size at its outside to the core's this deep. The colours follow the cloud's edges, in a band about this wide. With Shape at Built-in Pileus it is measured in from the cap's edge, along the cap (too thin to measure through): a kilometre or so lets its colours fill the cap in bands that follow its outline."
       },
       "droplet_spread": {
         "name": "droplet_spread",
@@ -8868,6 +8881,70 @@
         "group": "Cloud",
         "label": "visibility (m)",
         "comment": "How far one would see through the cloud where its density is 1, in metres (meteorological visibility): lower is a thicker, whiter cloud. Iridescence shows best in thin cloud."
+      },
+      "patch_width": {
+        "name": "patch_width",
+        "type": "Float",
+        "default": 1000.0,
+        "group": "Built-in Patches",
+        "label": "width (m)",
+        "comment": "How wide the slab the patches lie in is, along both of its sides, in metres (the item's X and Y; its scale scales it too). A pileus: the dome's width."
+      },
+      "patch_thickness": {
+        "name": "patch_thickness",
+        "type": "Float",
+        "default": 80.0,
+        "group": "Built-in Patches",
+        "label": "thickness (m)",
+        "comment": "How thick a patch is at its thickest, in metres (along the item's Z, which faces the camera): iridescence shows in thin cloud. A pileus: its shell's thickness."
+      },
+      "patch_size": {
+        "name": "patch_size",
+        "type": "Float",
+        "default": 150.0,
+        "group": "Built-in Patches",
+        "label": "patch size (m)",
+        "comment": "About how big one patch of cloud is across, in metres. A pileus: the size of its billows and of its edge's raggedness."
+      },
+      "coverage": {
+        "name": "coverage",
+        "type": "Float",
+        "default": 0.5,
+        "group": "Built-in Patches",
+        "label": "coverage",
+        "comment": "The share of the slab the patches cover, from 0 (none) to 1 (an unbroken layer). A pileus: how far down its dome it reaches, from about 25 degrees from the top (0) to 100 (1)."
+      },
+      "softness": {
+        "name": "softness",
+        "type": "Float",
+        "default": 0.5,
+        "group": "Built-in Patches",
+        "label": "softness",
+        "comment": "How soft the patches' edges are, from 0 (crisp) to 1 (wispy). The colours follow the edges. A pileus: at 1 a smooth cap; lower heaps it in billows, its thickness and edge lumped as cumulus puffs."
+      },
+      "stretch": {
+        "name": "stretch",
+        "type": "Float",
+        "default": 1.5,
+        "group": "Built-in Patches",
+        "label": "stretch",
+        "comment": "How much longer the patches are along the item's X than along its Y: 1 for round patches, more for the long lenses of lenticular clouds. A pileus: how much longer its dome is along X."
+      },
+      "seed": {
+        "name": "seed",
+        "type": "Int",
+        "default": 1,
+        "group": "Built-in Patches",
+        "label": "seed",
+        "comment": "Another number gives other patches of the same kind."
+      },
+      "patch_detail": {
+        "name": "patch_detail",
+        "type": "Int",
+        "default": 256,
+        "group": "Built-in Patches",
+        "label": "detail (cells across)",
+        "comment": "How finely the patches are made: cells across the width, 64 to 1024. Finer shows finer edges, and takes longer to make (a second at 256) and more memory."
       },
       "bake_divisions": {
         "comment": "Divide widest axis by this many divisions",

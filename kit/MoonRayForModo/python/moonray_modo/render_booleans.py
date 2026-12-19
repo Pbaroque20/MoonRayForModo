@@ -170,6 +170,11 @@ def overlap(a, b):
     return all(a[0][i] <= b[1][i] and b[0][i] <= a[1][i] for i in range(3))
 
 
+def item_of(mesh):
+    """The Modo item a captured mesh is a part of: its source_item, else its identity's first part (item|...)."""
+    return str(mesh.get('source_item') or str(mesh.get('identity', '')).split('|')[0])
+
+
 def inside_cutter(cutter, point):
     """Whether a point (world space) is inside a cutter, as sdf_booleans.h's Cutter::distance is below 0: a primitive's
     own shape (a cube's half side its radius; a cylinder centred, along Y; a cone's base at its foot); a mesh cutter's
@@ -193,14 +198,93 @@ def inside_cutter(cutter, point):
 
 
 def inside_mesh(mesh, point):
-    """Whether a point (world space) is inside a captured mesh: an odd count of its surface crossed going one way."""
-    points, faces = world_mesh(mesh)
-    return inside_points(points, faces, point)
+    """Whether a point (world space) is inside a captured mesh: an odd count of its surface crossed going one way, in the
+    mesh's own space (the point taken there), where its faces are laid out for it once whatever its placement."""
+    m = mesh.get('matrix') or [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    try:
+        local = transform(point, inverse(m))
+    except (ValueError, ZeroDivisionError):
+        return False
+    return inside_points(mesh['vertices'], mesh['faces'], local)
+
+
+# The way a crossing count goes: off the axes, so that it runs along no edge of a mesh made square to them.
+CROSS_WAY = (1.0, 0.000123, 0.000457)
+# Each surface's faces laid out by where they stand across that way (y and z, in a grid), worked out once for its points
+# and faces: a point's count then tries the few faces on its way, not every face of the surface. A pick on a Render
+# Boolean's cut face asked it of the whole mesh at each face its ray met, every point of the mesh carried into the world
+# first: 0.1 to 0.7 s a click on the user's 405,000-face scene (2026-12-18). Kept for the last few surfaces asked.
+_CROSSINGS = {}
+_CROSSINGS_KEPT = 32
+
+
+def _plain(sequence):
+    """Points or faces as the plain list they stand for (rows.Rows, read item by item through Python, makes it once)."""
+    rows = getattr(sequence, 'rows', None)
+    return rows() if callable(rows) else sequence
+
+
+def _crossing_grid(points, faces):
+    """(points, faces as lists, the low y and z, a cell's size across y and z, the cells a side, the greatest x, and the
+    faces each cell holds: {cell: [face index]})."""
+    key = (id(points), id(faces))
+    held = _CROSSINGS.get(key)
+    if held is not None and held[0] is points and held[1] is faces:
+        return held[2]
+    if len(_CROSSINGS) >= _CROSSINGS_KEPT:
+        _CROSSINGS.clear()
+    plain_points, plain_faces = _plain(points), _plain(faces)
+    ys = [p[1] for p in plain_points]
+    zs = [p[2] for p in plain_points]
+    y0, z0 = min(ys), min(zs)
+    side = max(1, min(256, int(math.sqrt(len(plain_faces) / 4.0))))
+    sy, sz = (max(ys) - y0) / side or 1.0, (max(zs) - z0) / side or 1.0
+    top = side - 1
+    cells = {}
+    for index, face in enumerate(plain_faces):
+        fy = [ys[i] for i in face]
+        fz = [zs[i] for i in face]
+        a0, a1 = min(top, int((min(fy) - y0) / sy)), min(top, int((max(fy) - y0) / sy))
+        b0, b1 = min(top, int((min(fz) - z0) / sz)), min(top, int((max(fz) - z0) / sz))
+        for a in range(a0, a1 + 1):
+            for b in range(b0, b1 + 1):
+                cells.setdefault(a * side + b, []).append(index)
+    grid = (plain_points, plain_faces, y0, z0, sy, sz, side, max(p[0] for p in plain_points), cells)
+    _CROSSINGS[key] = (points, faces, grid)
+    return grid
 
 
 def inside_points(points, faces, point):
-    # A way off the axes, so that it runs along no edge of a mesh made square to them.
-    dx, dy, dz = 1.0, 0.000123, 0.000457
+    """Whether a point is inside a closed surface (points, faces in the point's own space): an odd count of the surface
+    crossed going one way (CROSS_WAY). Only the faces in the cells its way passes over are tried (_crossing_grid)."""
+    if not points or not faces:
+        return False
+    plain_points, plain_faces, y0, z0, sy, sz, side, x1, cells = _crossing_grid(points, faces)
+    dx, dy, dz = CROSS_WAY
+    ox, oy, oz = point
+    if ox > x1:
+        return False
+    reach = x1 - ox
+    ya, yb = sorted((oy, oy + dy * reach))
+    za, zb = sorted((oz, oz + dz * reach))
+    top = side - 1
+    if yb < y0 or za > z0 + sz * side + 1e-9 * abs(sz * side) or zb < z0 or ya > y0 + sy * side + 1e-9 * abs(sy * side):
+        return False
+    a0, a1 = max(0, min(top, int((ya - y0) / sy))), max(0, min(top, int((yb - y0) / sy)))
+    b0, b1 = max(0, min(top, int((za - z0) / sz))), max(0, min(top, int((zb - z0) / sz)))
+    if a0 == a1 and b0 == b1:
+        tried = cells.get(a0 * side + b0, ())
+    else:
+        tried = set()
+        for a in range(a0, a1 + 1):
+            for b in range(b0, b1 + 1):
+                tried.update(cells.get(a * side + b, ()))
+    return _crossed(plain_points, (plain_faces[i] for i in tried), point) % 2 == 1
+
+
+def _crossed(points, faces, point):
+    """How many of the faces the way from the point crosses (CROSS_WAY, ahead of the point only)."""
+    dx, dy, dz = CROSS_WAY
     ox, oy, oz = point
     crossed = 0
     for face in faces:
@@ -223,7 +307,7 @@ def inside_points(points, faces, point):
                 continue
             if (e2[0] * qx + e2[1] * qy + e2[2] * qz) / det > 0.0:
                 crossed += 1
-    return crossed % 2 == 1
+    return crossed
 
 
 def surface_material(scene, cutter):
@@ -231,7 +315,7 @@ def surface_material(scene, cutter):
     intersecting surface gets its surface shading from the Mesh Item itself"). None otherwise."""
     if not cutter.get('local_shader') or cutter.get('shape') != MESH_GRID or not cutter.get('surface'):
         return None
-    mesh = next((m for m in scene.get('meshes') or [] if str(m.get('identity', '')).split('|')[0] == cutter['surface']), None)
+    mesh = next((m for m in scene.get('meshes') or [] if item_of(m) == cutter['surface']), None)
     if mesh is None:
         return None
     return mesh.get('material') or next((m for m in mesh.get('face_materials') or [] if m), None)
@@ -341,15 +425,29 @@ def place(result, warnings):
     removed = set()
     for cutter in result.get('render_booleans', []):
         if cutter['shape'] == MESH_GRID:
-            own = by_id.get(cutter['surface'])
-            if own is None:
+            # The surface's meshes: every part read of its item (a part a material; mesh039|False|, mesh039|evaluated_...),
+            # found by the item. Looked up by the whole identity, a Use Surface cutter found none in a scene read from
+            # Modo: it cut nothing, its surface stayed in the render, and a pick in its hole selected it
+            # (tools/probe_cl_boolean_pick.py; the user, 2026-12-18).
+            parts = [m for m in meshes if item_of(m) == cutter['surface']]
+            if not parts:
                 warnings.append('The Render Boolean %s uses a surface that is not rendered: it cuts nothing.' % cutter['name'])
                 cutter['cuts'], cutter['faces'] = [], []
                 continue
-            points, faces = _kept(('world', own.get('identity')), (own['vertices'], own['faces']), _matrix_of(own), lambda: world_mesh(own))
+            if len(parts) == 1:
+                own = parts[0]
+                points, faces = _kept(('world', own.get('identity')), (own['vertices'], own['faces']), _matrix_of(own), lambda: world_mesh(own))
+            else:
+                points, faces = [], []
+                for own in parts:
+                    held_points, held_faces = _kept(('world', own.get('identity')), (own['vertices'], own['faces']), _matrix_of(own),
+                                                    lambda own=own: world_mesh(own))
+                    base = len(points)
+                    points.extend(held_points)
+                    faces.extend([base + corner for corner in face] for face in held_faces)
             cutter['surface_mesh'] = (points, faces)
             if cutter.get('remove_surface'):
-                removed.add(cutter['surface'])
+                removed.update(m.get('identity') for m in parts)
         else:
             local, faces = primitive(cutter['shape'], cutter['radius'], cutter['height'])
             if cutter['shape'] == 3:
@@ -360,7 +458,7 @@ def place(result, warnings):
         cutter['reach'] = reach
         cutter['cuts'], cutter['faces'] = [], []
         for mesh in meshes:
-            if mesh.get('identity') == cutter.get('surface'):
+            if item_of(mesh) == cutter.get('surface'):
                 continue
             if mesh.get('instances') or mesh.get('instance_ids'):
                 instances = tuple(tuple(m) for m in mesh.get('instances') or [])

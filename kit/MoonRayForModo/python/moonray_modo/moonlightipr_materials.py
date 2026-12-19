@@ -745,6 +745,14 @@ def usd_texture(node, graph, decoded=False):
     return layer
 
 
+def _missing_picture(layer):
+    """Whether a layer is a graph image node's picture that is not on this machine."""
+    if layer.get('kind', 'imageMap') != 'imageMap' or layer.get('node_default') is None:
+        return False
+    from .textures import missing
+    return missing(layer['path'])
+
+
 def graph_image(node, graph=None, decoded=False):
     """An image node of a material graph as a texture layer, or a word for why it cannot be one. decoded: it feeds a
     normal as a direction (a USD Preview Surface's), so a UsdUVTexture must decode its image (usd_texture)."""
@@ -764,6 +772,10 @@ def graph_image(node, graph=None, decoded=False):
                  'tile_v': GRAPH_WRAP.get(values.get('vaddressmode', 'periodic'), 'repeat')}
         if values.get('invert'):
             layer['invert'] = True
+        # What the node gives where its picture is not on this machine (the pack, _missing_picture).
+        fallback = values.get('default', [0.0, 0.0, 0.0])
+        fallback = [float(v) for v in fallback] if isinstance(fallback, (list, tuple)) else [float(fallback)]
+        layer['node_default'] = (fallback * 3)[:3]
         if 'texcoord' not in node.get('inputs', {}):
             # Its UV map and scale are baked onto the meshes under this name.
             layer['coordinate_key'] = nodes.image_descriptor(node)['coordinate_key']
@@ -2323,6 +2335,15 @@ class Compiler:
                 layer.pop('procedural')
                 self.note('the alpha of procedural layers', name)
             kind = layer.get('kind', 'imageMap')
+            if _missing_picture(layer):
+                # A graph image node's picture not on this machine: the node's Default, as MoonRay and XPU2 show it
+                # (nodes.py: the node's own default value; MaterialX's image node gives its default where its file
+                # cannot be read). The tyre's brake disc, 2026-12-18: black in MoonRay and XPU2, and the metal's own
+                # white here, where the picture was left out.
+                self.note("a texture not on this machine (%s): its image node's Default instead" % layer['path'], name)
+                layer.update(kind='constant', value=list(layer['node_default']))
+                layer.pop('invert', None)
+                kind = 'constant'
             enter(layer.get('groups') or [])
             blend = layer.get('blend', 'normal')
             if kind == 'materialBase':

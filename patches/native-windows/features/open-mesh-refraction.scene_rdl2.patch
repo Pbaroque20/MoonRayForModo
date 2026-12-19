@@ -1,0 +1,13 @@
+diff --git a/lib/render/util/CpuAffinityMask.h b/lib/render/util/CpuAffinityMask.h
+index b24a3ef..995c97b 100644
+--- a/lib/render/util/CpuAffinityMask.h
++++ b/lib/render/util/CpuAffinityMask.h
+@@ -4,6 +4,8 @@
+ 
+ #include <sched.h> // cpu_set_t
+ #include <string>
++#include <cstdint>
++#include <cstring>
+ 
+ namespace scene_rdl2 {
+ #ifdef _WIN32

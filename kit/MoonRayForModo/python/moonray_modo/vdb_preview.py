@@ -71,12 +71,12 @@ def _make(key):
         _busy.discard(key)
 
 
-def _target(path, grid):
-    """(the name the coarse copy of a file's grid is kept under, its file in the cache)."""
+def _target(path, grid, cells=POINT_CELLS):
+    """(the name the coarse copy of a file's grid is kept under, its file in the cache), cells along its longest edge."""
     from .moonlightipr_materials import cache_folder
     source = Path(path)
     stat = source.stat()
-    digest = hashlib.sha256(repr((str(source.resolve()), stat.st_size, stat.st_mtime_ns, grid, POINT_CELLS, 'viewport-vdb-v1')).encode()).hexdigest()
+    digest = hashlib.sha256(repr((str(source.resolve()), stat.st_size, stat.st_mtime_ns, grid, cells, 'viewport-vdb-v1')).encode()).hexdigest()
     return digest, cache_folder() / (digest + '.mlv')
 
 
@@ -105,20 +105,20 @@ def _coarse_only(key):
         _busy.discard(key)
 
 
-def _made(path, grid):
-    """The coarse copy of a file's grid in the cache, read by the runtime's modo_vdb_grid where it is not there yet:
-    (its name, its file), or None where it cannot be read."""
+def _made(path, grid, cells=POINT_CELLS):
+    """The coarse copy of a file's grid in the cache (cells along its longest edge), read by the runtime's modo_vdb_grid
+    where it is not there yet: (its name, its file), or None where it cannot be read."""
     from . import native
     source = Path(path)
     runtime = native.default_runtime()
-    digest, target = _target(source, grid)
+    digest, target = _target(source, grid, cells)
     if not target.is_file() or not target.stat().st_size:
         tool = Path(runtime) / 'modo_vdb_grid.exe'
         if not tool.is_file():
             return None
         target.parent.mkdir(parents=True, exist_ok=True)
         staged = target.with_suffix('.part')
-        done = subprocess.run([str(tool), str(source), grid or '', str(POINT_CELLS), str(staged)], env=native.environment(runtime),
+        done = subprocess.run([str(tool), str(source), grid or '', str(cells), str(staged)], env=native.environment(runtime),
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=300)
         if done.returncode or not staged.is_file():
             return None
@@ -144,7 +144,44 @@ def extent(path, grid):
 # Where an iridescent cloud is outside itself: its density, blurred over CLOUD_BLUR cells either way (a noisy cloud's
 # thin pockets inside it are not its edge), below this share of its thickest (depth_block).
 CLOUD_EDGE = 0.1
+# A rim block's cells along its longest edge (rim_block): the droplets' size follows it closely enough that, read
+# between cells some 110 m apart (40 along a 5 km pileus), the bends at the cells drew lines across its colours.
+RIM_CELLS = 128
 CLOUD_BLUR = 2
+
+
+def rim_block(path, grid, scale=(1.0, 1.0, 1.0)):
+    """A built-in shape's own depth (cloud_patches.RIM_GRID: metres in from the cloud's edge along it, which the pileus
+    bakes) as depth_block's block: its coarse copy (_made) times the item's scale, the mean of its three. (its file, the
+    rows) or None where the file has no such grid."""
+    import struct
+    from array import array
+    made = _made(path, grid, RIM_CELLS)
+    if made is None:
+        return None
+    source = made[1]
+    factor = sum(abs(float(v)) or 1.0 for v in scale) / 3.0
+    key = hashlib.sha256(repr((made[0], round(factor, 9), 'cloud-rim-v1')).encode()).hexdigest()
+    target = source.with_name(key + '.depth.mlv')
+    with open(source, 'rb') as stream:
+        head = stream.read(84)
+        if len(head) < 84 or head[:4] != b'MLV1':
+            return None
+        nx, ny, nz = struct.unpack('<3I', head[4:16])
+        rows = struct.unpack('<16f', head[20:84])
+        if target.is_file() and target.stat().st_size:
+            return target, rows
+        values = array('f')
+        values.frombytes(stream.read(4 * nx * ny * nz))
+    if len(values) != nx * ny * nz:
+        return None
+    depth = array('f', (v * factor for v in values))
+    staged = target.with_suffix('.part')
+    with open(staged, 'wb') as out:
+        out.write(b'MLV1' + struct.pack('<3I', nx, ny, nz) + struct.pack('<f', max(depth) if depth else 0.0) + head[20:84])
+        out.write(depth.tobytes())
+    staged.replace(target)
+    return target, rows
 
 
 def depth_block(path, grid, scale=(1.0, 1.0, 1.0)):

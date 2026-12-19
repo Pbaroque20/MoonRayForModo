@@ -1,0 +1,317 @@
+diff --git a/lib/rendering/pbr/Types.h b/lib/rendering/pbr/Types.h
+index c326b86..812b6da 100644
+--- a/lib/rendering/pbr/Types.h
++++ b/lib/rendering/pbr/Types.h
+@@ -251,6 +251,7 @@ struct CryptomatteData
+         mHit = 0;                                   // if zero, hit a presence surface or terminated early
+         mPrevPresence = 0;                          // whether previously on presence path (0 = false, 1 = true)
+         mId = 0;                                    // id for hit
++        mMaterialId = 0; mAssetId = 0; mCryptoPadding = 0;
+         mPosition = scene_rdl2::math::Vec3f(0.f);   // position at hit
+         mNormal = scene_rdl2::math::Vec3f(0.f);     // shading normal at hit
+         mPresenceDepth = -1;                        // presence depth, -1 indicates that this isn't a presence path
+@@ -259,6 +260,8 @@ struct CryptomatteData
+     }
+ };
+ 
++static_assert(sizeof(CryptomatteData) <= 64, "CryptomatteData must fit the ray allocation cache line");
++
+ finline void
+ uint32ToPixelLocation(uint32_t val, unsigned *px, unsigned *py)
+ {
+diff --git a/lib/rendering/pbr/Types.hh b/lib/rendering/pbr/Types.hh
+index bb6f65e..e6fc074 100644
+--- a/lib/rendering/pbr/Types.hh
++++ b/lib/rendering/pbr/Types.hh
+@@ -210,9 +210,13 @@ enum BundledOcclRayDataFlags
+ #define CRYPTOMATTE_DATA_MEMBERS                                    \
+     HUD_CPP_MEMBER(std::atomic<int>, mRefCount, 4);                 \
+     HUD_CPP_PTR(pbr::CryptomatteBuffer*, mCryptomatteBuffer);       \
+-    HUD_MEMBER(uint32_t, mHit);                                     \
+-    HUD_MEMBER(uint32_t, mPrevPresence);                            \
++    HUD_MEMBER(uint8_t, mHit);                                     \
++    HUD_MEMBER(uint8_t, mPrevPresence);                            \
++    HUD_MEMBER(uint8_t, mIsFirstSample);                           \
++    HUD_MEMBER(uint8_t, mCryptoPadding);                            \
+     HUD_MEMBER(float, mId);                                         \
++    HUD_MEMBER(float, mMaterialId);                                 \
++    HUD_MEMBER(float, mAssetId);                                         \
+     HUD_MEMBER(HVD_NAMESPACE(scene_rdl2::math, Vec3f), mPosition);  \
+     HUD_MEMBER(HVD_NAMESPACE(scene_rdl2::math, Vec3f), mNormal);    \
+     HUD_MEMBER(int32_t, mPresenceDepth);                            \
+@@ -226,6 +230,9 @@ enum BundledOcclRayDataFlags
+     HUD_VALIDATE(CryptomatteData, mHit);                \
+     HUD_VALIDATE(CryptomatteData, mPrevPresence);       \
+     HUD_VALIDATE(CryptomatteData, mId);                 \
++    HUD_VALIDATE(CryptomatteData, mMaterialId);         \
++    HUD_VALIDATE(CryptomatteData, mAssetId);            \
++    HUD_VALIDATE(CryptomatteData, mCryptoPadding);                 \
+     HUD_VALIDATE(CryptomatteData, mPosition);           \
+     HUD_VALIDATE(CryptomatteData, mNormal);             \
+     HUD_VALIDATE(CryptomatteData, mPresenceDepth);      \
+diff --git a/lib/rendering/pbr/core/Cryptomatte.cc b/lib/rendering/pbr/core/Cryptomatte.cc
+index e2f9e10..41fe295 100644
+--- a/lib/rendering/pbr/core/Cryptomatte.cc
++++ b/lib/rendering/pbr/core/Cryptomatte.cc
+@@ -27,8 +27,20 @@ CryptomatteBuffer::~CryptomatteBuffer()
+ 
+ void CryptomatteBuffer::init(unsigned width, unsigned height, unsigned numIdChannels, bool multiPresenceOn)
+ {
+-    MNRY_ASSERT_REQUIRE(numIdChannels == 1);     // Production only wants simple 32-bit ids at present
++    if (numIdChannels < 1 || numIdChannels > 3) throw std::runtime_error("Cryptomatte supports one to three category channels");
++    mCategories.clear();
++    resetCategory(width, height, multiPresenceOn);
++    for (unsigned channel = 1; channel < numIdChannels; ++channel) {
++        std::unique_ptr<CryptomatteBuffer> buffer(new CryptomatteBuffer);
++        buffer->mCategoryIndex = channel;
++        buffer->resetCategory(width, height, multiPresenceOn);
++        mCategories.push_back(std::move(buffer));
++    }
++}
+ 
++void CryptomatteBuffer::resetCategory(unsigned width, unsigned height, bool multiPresenceOn)
++{
++    for (auto &entries : mPixelEntries) entries.clear();
+     mWidth = width;
+     mHeight = height;
+     for (int iType = 0; iType < NUM_CRYPTOMATTE_TYPES; iType++) {
+@@ -43,6 +55,7 @@ void CryptomatteBuffer::init(unsigned width, unsigned height, unsigned numIdChan
+ 
+ void CryptomatteBuffer::clear()
+ {
++    for (auto &buffer : mCategories) buffer->clear();
+     for (int iType = 0; iType < NUM_CRYPTOMATTE_TYPES; iType++) {
+         for (size_t iPixel = 0; iPixel < mWidth * mHeight; iPixel++) {
+             PixelEntry &pixelEntry = mPixelEntries[iType][iPixel];
+@@ -53,6 +66,14 @@ void CryptomatteBuffer::clear()
+ }
+ 
+ 
++void computeCryptomatteCategoryIds(moonray::shading::Intersection &isect, float &material, float &asset)
++{
++    static const shading::TypedAttributeKey<float> materialKey("modo_material_id");
++    static const shading::TypedAttributeKey<float> assetKey("modo_asset_id");
++    material = isect.isProvided(materialKey) ? isect.getAttribute(materialKey) : 0.f;
++    asset = isect.isProvided(assetKey) ? isect.getAttribute(assetKey) : 0.f;
++}
++
+ void computeCryptomatteResults(CryptomatteResults &results, int cryptoIdAttrIdx, int cryptoUVAttrIdx,
+                                moonray::shading::Intersection &isect)
+ {
+@@ -60,6 +81,7 @@ void computeCryptomatteResults(CryptomatteResults &results, int cryptoIdAttrIdx,
+     results.mPosition = isect.getP();
+     results.mNormal   = isect.getN();
+ 
++    computeCryptomatteCategoryIds(isect, results.mMaterialId, results.mAssetId);
+     results.mId = 0.0f;
+     if (cryptoIdAttrIdx >= 0) {
+         moonray::shading::TypedAttributeKey<float> cryptoIdAttrKey(cryptoIdAttrIdx);
+@@ -94,6 +116,11 @@ void CryptomatteBuffer::addSampleScalar(unsigned x, unsigned y, float weight,
+                                         unsigned presenceDepth,
+                                         int cryptoType)
+ {
++    for (auto &buffer : mCategories) {
++        CryptomatteResults result = cryptomatteResults;
++        result.mId = buffer->mCategoryIndex == 1 ? result.mMaterialId : result.mAssetId;
++        buffer->addSampleScalar(x, y, weight, result, beauty, presenceDepth, cryptoType);
++    }
+     PixelEntry &pixelEntry = mPixelEntries[cryptoType][y * mWidth + x];
+ 
+     const float                    sampleId = cryptomatteResults.mId;
+@@ -138,8 +165,12 @@ void CryptomatteBuffer::addSampleVector(unsigned x, unsigned y, float sampleId,
+                                         const scene_rdl2::math::Vec3f refN,
+                                         const scene_rdl2::math::Vec2f uv,
+                                         unsigned presenceDepth,
+-                                        bool incrementSamples)
++                                        bool incrementSamples, float materialId, float assetId)
+ {
++    for (auto &buffer : mCategories) {
++        buffer->addSampleVector(x, y, buffer->mCategoryIndex == 1 ? materialId : assetId, weight,
++                                position, normal, beauty, refP, p0, refN, uv, presenceDepth, incrementSamples);
++    }
+     // Lock in case multiple threads want to add samples to this pixel
+     tbb::mutex::scoped_lock lock(mPixelMutexes[getMutexIdx(x, y)]);
+ 
+@@ -171,7 +202,7 @@ void CryptomatteBuffer::addSampleVector(unsigned x, unsigned y, float sampleId,
+ 
+ void CryptomatteBuffer::addBeautySampleVector(unsigned x, unsigned y, 
+                                               float id, const scene_rdl2::math::Color4& beauty,
+-                                              unsigned depth) 
++                                              unsigned depth, float materialId, float assetId) 
+ {
+     // Only adds beauty, with all other data zeroed out
+     // We only call this function when dealing with presence paths in vector mode. When a presence path is encountered, 
+@@ -182,11 +213,12 @@ void CryptomatteBuffer::addBeautySampleVector(unsigned x, unsigned y,
+     // to the incrementSamples parameter in order to suppress this incrementation 
+     addSampleVector(x, y, id, 0.f, scene_rdl2::math::Vec3f(0.f), scene_rdl2::math::Vec3f(0.f), beauty,
+                     scene_rdl2::math::Vec3f(0.f), scene_rdl2::math::Vec3f(0.f), scene_rdl2::math::Vec3f(0.f),
+-                    scene_rdl2::math::Vec2f(0.f), depth, false);
++                    scene_rdl2::math::Vec2f(0.f), depth, false, materialId, assetId);
+ }
+ 
+ void CryptomatteBuffer::finalize(const scene_rdl2::fb_util::PixelBuffer<unsigned>& samplesCount) 
+ {
++    for (auto &buffer : mCategories) buffer->finalize(samplesCount);
+     if (mFinalized) {
+         return;
+     }
+@@ -238,6 +270,10 @@ void CryptomatteBuffer::outputFragments(unsigned x, unsigned y,
+                                         int numLayers, float *dest, 
+                                         const scene_rdl2::rdl2::RenderOutput& ro) const
+ {
++    if (ro.getCryptomatteIdChannel() != mCategoryIndex) {
++        categoryBuffer(ro.getCryptomatteIdChannel())->outputFragments(x, y, numLayers, dest, ro);
++        return;
++    }
+     // Clamp numLayers so the output string will contain 2 digits 00-99 (per Cryptomatte spec)
+     if (numLayers < 1)   numLayers = 1;
+     if (numLayers > 100) numLayers = 100;
+@@ -366,6 +402,7 @@ void CryptomatteBuffer::outputFragments(unsigned x, unsigned y,
+ // accumulation following a checkpoint
+ void CryptomatteBuffer::unfinalize(const scene_rdl2::fb_util::PixelBuffer<unsigned>& samplesCount)
+ {
++    for (auto &buffer : mCategories) buffer->unfinalize(samplesCount);
+     if (!mFinalized) {
+         return;
+     }
+diff --git a/lib/rendering/pbr/core/Cryptomatte.h b/lib/rendering/pbr/core/Cryptomatte.h
+index fa92eec..d5260d0 100644
+--- a/lib/rendering/pbr/core/Cryptomatte.h
++++ b/lib/rendering/pbr/core/Cryptomatte.h
+@@ -10,6 +10,8 @@
+ 
+ #include <cstring>
+ #include <list>
++#include <memory>
++#include <stdexcept>
+ #include <tbb/mutex.h>
+ #include <vector>
+ 
+@@ -79,6 +81,8 @@ struct CryptomatteResults
+     // intersection results
+     bool mHit;
+     float mId;
++    float mMaterialId;
++    float mAssetId;
+     scene_rdl2::math::Vec3f mPosition;
+     scene_rdl2::math::Vec3f mP0;
+     scene_rdl2::math::Vec3f mNormal;
+@@ -92,6 +96,8 @@ struct CryptomatteResults
+ };
+ 
+ 
++void computeCryptomatteCategoryIds(moonray::shading::Intersection &isect, float &material, float &asset);
++
+ void computeCryptomatteResults(CryptomatteResults &results, int cryptoIdAttrIdx, int cryptoUVAttrIdx,
+                                moonray::shading::Intersection &isect);
+ 
+@@ -150,6 +156,15 @@ public:
+     void init(unsigned width, unsigned height, unsigned numIdChannels, bool multiPresenceOn);
+ 
+     void clear();
++    void resetCategory(unsigned width, unsigned height, bool multiPresenceOn);
++    CryptomatteBuffer* categoryBuffer(int index) {
++        if (index == mCategoryIndex) return this;
++        if (mCategoryIndex == 0 && index > 0 && size_t(index) <= mCategories.size()) return mCategories[index-1].get();
++        throw std::runtime_error("Cryptomatte category unavailable; export all three Modo deep ID attributes");
++    }
++    const CryptomatteBuffer* categoryBuffer(int index) const {
++        return const_cast<CryptomatteBuffer*>(this)->categoryBuffer(index);
++    }
+ 
+     // ---------------------------------------- Setters ----------------------------------------------------------------
+     void setFinalized(bool finalized) { mFinalized = finalized; }
+@@ -178,7 +193,7 @@ public:
+                          const scene_rdl2::math::Vec3f refN,
+                          const scene_rdl2::math::Vec2f uv,
+                          unsigned presenceDepth,
+-                         bool incrementSamples = true);
++                         bool incrementSamples = true, float materialId = 0.f, float assetId = 0.f);
+ 
+     // see CryptomatteBuffer.cc::addBeautySampleVector for info on why this function exists only in vector mode
+     void addBeautySampleVector(unsigned x, unsigned y, float id, const scene_rdl2::math::Color4& beauty, unsigned depth, float materialId = 0.f, float assetId = 0.f);
+@@ -211,6 +226,8 @@ private:
+ 
+     // buffer dimensions
+     unsigned mWidth;
++    int mCategoryIndex = 0;
++    std::vector<std::unique_ptr<CryptomatteBuffer>> mCategories;
+     unsigned mHeight;
+ 
+     bool mFinalized;
+diff --git a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
+index b216269..f224efa 100644
+--- a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
++++ b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
+@@ -253,6 +253,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                         isect->getAttribute(shading::StandardAttributes::sP0));
+                 }
+ 
++                computeCryptomatteCategoryIds(*isect, cryptomatteData->mMaterialId, cryptomatteData->mAssetId);
+                 // Retrieve the first deep id (if present) for this intersection from the primitive attrs.
+                 // At the request of production, cryptomatte currently only supports one deep id associated
+                 // with each layer, rather than a generalized vector of ids. So here we are only interested
+diff --git a/lib/rendering/rndr/RenderOutputDriver.cc b/lib/rendering/rndr/RenderOutputDriver.cc
+index e3a7ecc..1522d0a 100644
+--- a/lib/rendering/rndr/RenderOutputDriver.cc
++++ b/lib/rendering/rndr/RenderOutputDriver.cc
+@@ -20,6 +20,8 @@
+ #include <scene_rdl2/common/math/Vec3.h>
+ #include <scene_rdl2/common/math/Viewport.h>
+ #include <scene_rdl2/render/util/Files.h>
++#include <scene_rdl2/scene/rdl2/SceneContext.h>
++#include <scene_rdl2/scene/rdl2/SceneVariables.h>
+ #include <scene_rdl2/render/logging/logging.h>
+ #include <scene_rdl2/render/util/Strings.h>
+ #include <scene_rdl2/render/util/StrUtil.h>
+@@ -153,6 +155,16 @@ RenderOutputDriver::Impl::getAovSchemaID(const scene_rdl2::rdl2::RenderOutput* r
+         roAovSchemaId = pbr::AOV_SCHEMA_ID_BEAUTY;
+     } else if (ro->getResult() == scene_rdl2::rdl2::RenderOutput::RESULT_ALPHA) {
+         roAovSchemaId = pbr::AOV_SCHEMA_ID_ALPHA;
++    } else if (ro->getResult() == scene_rdl2::rdl2::RenderOutput::RESULT_CRYPTOMATTE) {
++        // Crypto IDs must reach intersections even without a primitive-attribute AOV.
++        const auto& vars = ro->getSceneClass().getSceneContext()->getSceneVariables();
++        for (const auto& name : vars.get(scene_rdl2::rdl2::SceneVariables::sDeepIDAttributeNames)) {
++            mPrimAttrs.insert(shading::TypedAttributeKey<float>(name));
++        }
++        if (ro->getCryptomatteIdChannel() != 0) {
++            mPrimAttrs.insert(shading::TypedAttributeKey<float>("modo_material_id"));
++            mPrimAttrs.insert(shading::TypedAttributeKey<float>("modo_asset_id"));
++        }
+     }
+     return roAovSchemaId;
+ }
+diff --git a/lib/rendering/rndr/RenderOutputDriverImplRead.cc b/lib/rendering/rndr/RenderOutputDriverImplRead.cc
+index adf52c6..8739ab2 100644
+--- a/lib/rendering/rndr/RenderOutputDriverImplRead.cc
++++ b/lib/rendering/rndr/RenderOutputDriverImplRead.cc
+@@ -518,9 +518,9 @@ RenderOutputDriver::Impl::readSubImageOneEntry(OiioReader& reader,
+     case scene_rdl2::rdl2::RenderOutput::RESULT_CRYPTOMATTE:
+         {
+             // Clear the cryptomatte buffer ready for loading resume data
+-            pbr::CryptomatteBuffer* cryptomatteBuf = film.getCryptomatteBuffer();
+-            cryptomatteBuf->clear();
+-            cryptomatteBuf->init(reader.getWidth(), reader.getHeight(), 1, cryptomatteBuf->getMultiPresenceOn());
++            pbr::CryptomatteBuffer* cryptomatteBuf = film.getCryptomatteBuffer()->categoryBuffer(ro->getCryptomatteIdChannel());
++            // Reset only this category: other EXR parts may already be restored.
++            cryptomatteBuf->resetCategory(reader.getWidth(), reader.getHeight(), cryptomatteBuf->getMultiPresenceOn());
+ 
+             scene_rdl2::fb_util::Tiler tiler(reader.getWidth(), reader.getHeight());
+             reader.crawlAllTiledScanline
+diff --git a/lib/rendering/rndr/RenderOutputDriverImplWrite.cc b/lib/rendering/rndr/RenderOutputDriverImplWrite.cc
+index 0db9d7d..dc0d1e0 100644
+--- a/lib/rendering/rndr/RenderOutputDriverImplWrite.cc
++++ b/lib/rendering/rndr/RenderOutputDriverImplWrite.cc
+@@ -162,8 +162,10 @@ RenderOutputDriver::Impl::write(const bool checkpointOutput,
+                 attrTbl = writeCheckpointResumeMetadata(currCheckpointTileSampleTotals);
+ 
+                 // save timeSaveSecBySignalCheckpoint value into cache for statistical info dump
+-                float sec = mRenderContext->getResumeHistoryMetaData()->getTimeSaveSecBySignalCheckpoint();
+-                cache->setTimeSaveSecBySignalCheckpoint(sec);
++                if (cache) {
++                    float sec = mRenderContext->getResumeHistoryMetaData()->getTimeSaveSecBySignalCheckpoint();
++                    cache->setTimeSaveSecBySignalCheckpoint(sec);
++                }
+             }
+             return attrTbl;
+         };

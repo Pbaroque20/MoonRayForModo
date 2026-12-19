@@ -12,18 +12,10 @@ index 6664618..0409a19 100644
  
  mark_as_advanced(Libatomic_LIBRARY)
 diff --git a/cmake/MoonrayDso.cmake b/cmake/MoonrayDso.cmake
-index 101f9d3..21de253 100644
+index 101f9d3..87a3296 100644
 --- a/cmake/MoonrayDso.cmake
 +++ b/cmake/MoonrayDso.cmake
-@@ -1,3 +1,7 @@
-+set(MOONRAY_DSO_STAGE_COMMAND create_symlink)
-+if(WIN32)
-+    set(MOONRAY_DSO_STAGE_COMMAND copy_if_different)
-+endif()
- # Copyright 2023-2024 DreamWorks Animation LLC
- # SPDX-License-Identifier: Apache-2.0
- 
-@@ -15,7 +19,7 @@ function(Moonray_dso_cxx_compile_options target)
+@@ -15,7 +15,7 @@ function(Moonray_dso_cxx_compile_options target)
                  -fno-strict-aliasing            # TODO: add a note
                  -fno-var-tracking-assignments   # Turn off variable tracking
                  -fpermissive                    # Downgrade some diagnostics about nonconformant code from errors to warnings.
@@ -32,7 +24,7 @@ index 101f9d3..21de253 100644
                  -mavx                           # x86 options
                  -pipe                           # Use pipes rather than intermediate files.
                  -pthread                        # Define additional macros required for using the POSIX threads library.
-@@ -40,7 +44,7 @@ function(Moonray_dso_cxx_compile_options target)
+@@ -40,7 +40,7 @@ function(Moonray_dso_cxx_compile_options target)
          target_compile_options(${target}
              # TODO: Some if not all of these should probably be PUBLIC
              PRIVATE
@@ -41,7 +33,7 @@ index 101f9d3..21de253 100644
                  -mavx                           # x86 options
                  -fdelayed-template-parsing      # Shader.h has a template method that uses a moonray class which is no available to scene_rdl2 and is only used in moonray+
                  -Wno-deprecated-declarations    # disable auto_ptr deprecated warnings from log4cplus-1.
-@@ -50,7 +54,7 @@ function(Moonray_dso_cxx_compile_options target)
+@@ -50,7 +50,7 @@ function(Moonray_dso_cxx_compile_options target)
          target_compile_options(${target}
              # TODO: Some if not all of these should probably be PUBLIC
              PRIVATE
@@ -50,7 +42,7 @@ index 101f9d3..21de253 100644
                  -mavx                           # x86 options
          )
      endif()
-@@ -216,7 +220,9 @@ function(Moonray_dso_cxx_compile_features target)
+@@ -216,7 +216,9 @@ function(Moonray_dso_cxx_compile_features target)
  endfunction()
  
  function(Moonray_dso_link_options target)
@@ -61,7 +53,7 @@ index 101f9d3..21de253 100644
          target_link_options(${target}
              PRIVATE
                  -Wl,--enable-new-dtags              # Use RUNPATH instead of RPATH
-@@ -285,7 +291,7 @@ function(moonray_dso_simple targetName)
+@@ -285,7 +287,7 @@ function(moonray_dso_simple targetName)
  
      # proxy dso
      set_target_properties(${targetName}_proxy PROPERTIES
@@ -70,7 +62,7 @@ index 101f9d3..21de253 100644
      target_sources(${targetName}_proxy PRIVATE ${attrs})
      target_include_directories(${targetName}_proxy PRIVATE ${includeDir})
      target_link_libraries(${targetName}_proxy PUBLIC SceneRdl2::scene_rdl2)
-@@ -302,12 +308,10 @@ function(moonray_dso_simple targetName)
+@@ -302,12 +304,10 @@ function(moonray_dso_simple targetName)
         # Defines a custom command that when run generates the json files
         # needed for third party apps
         add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${dsoName}.json
@@ -84,7 +76,7 @@ index 101f9d3..21de253 100644
             VERBATIM
             )
         add_custom_target(coredata_${targetName} ALL DEPENDS
-@@ -316,8 +320,8 @@ function(moonray_dso_simple targetName)
+@@ -316,8 +316,8 @@ function(moonray_dso_simple targetName)
         # copy resulting DSOs to <build>/rdl2dso dir to be found by tests
         add_custom_command(TARGET ${targetName} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/rdl2dso
@@ -95,16 +87,7 @@ index 101f9d3..21de253 100644
         )
     endif()
  
-@@ -406,7 +410,7 @@ function(moonray_ispc_dso name)
-         COMMAND
-             ${CMAKE_COMMAND} -E make_directory ${genDir}
-         COMMAND
--            ${ISPC_DSO_GEN_SCRIPT} ${jsonSrc}
-+            "${PYTHON_EXECUTABLE}" "${ISPC_DSO_GEN_SCRIPT}" "${jsonSrc}"
-             -o ${genDir} -i ${jsonIncludeDir}
-         DEPENDS
-             ${jsonSrc}
-@@ -414,6 +418,7 @@ function(moonray_ispc_dso name)
+@@ -414,6 +414,7 @@ function(moonray_ispc_dso name)
              ${CMAKE_CURRENT_LIST_DIR}
          COMMENT
              "Generating DSO files from ${jsonSrc}"
@@ -112,7 +95,7 @@ index 101f9d3..21de253 100644
      )
  
      # Mark files as generated so CMake doesn't expect them to exist at configure time
-@@ -439,7 +444,7 @@ function(moonray_ispc_dso name)
+@@ -439,7 +440,7 @@ function(moonray_ispc_dso name)
      file(RELATIVE_PATH relBinDir ${CMAKE_BINARY_DIR} ${genDir})
      set_target_properties(${objLib} PROPERTIES
          ISPC_HEADER_SUFFIX _ispc_stubs.h
@@ -121,7 +104,7 @@ index 101f9d3..21de253 100644
          ISPC_INSTRUCTION_SETS ${GLOBAL_ISPC_INSTRUCTION_SETS}
          LINKER_LANGUAGE CXX
      )
-@@ -487,7 +492,7 @@ function(moonray_ispc_dso name)
+@@ -487,7 +488,7 @@ function(moonray_ispc_dso name)
      # proxy dso
      add_library(${name}_proxy SHARED "")
      set_target_properties(${name}_proxy PROPERTIES
@@ -130,12 +113,8 @@ index 101f9d3..21de253 100644
      target_compile_features(${name}_proxy
          PRIVATE cxx_std_17)
      target_sources(${name}_proxy PRIVATE ${genDir}/attributes.cc)
-@@ -508,12 +513,12 @@ function(moonray_ispc_dso name)
-        else()
-            set(configDir "")
-        endif()
--       set(proxyDsoPath "${CMAKE_CURRENT_BINARY_DIR}/${configDir}/${name}.so.proxy")
-+       set(proxyDsoPath "$<TARGET_FILE:${name}_proxy>")
+@@ -511,9 +512,9 @@ function(moonray_ispc_dso name)
+        set(proxyDsoPath "${CMAKE_CURRENT_BINARY_DIR}/${configDir}/${name}.so.proxy")
         add_custom_command(TARGET ${name} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/rdl2dso
 -           COMMAND ${CMAKE_COMMAND} -E create_symlink $<TARGET_FILE:${name}> ${CMAKE_BINARY_DIR}/rdl2dso/$<TARGET_FILE_NAME:${name}>

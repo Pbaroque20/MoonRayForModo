@@ -1,0 +1,305 @@
+diff --git a/dso/material/UsdPreviewSurface/UsdPreviewSurface.ispc b/dso/material/UsdPreviewSurface/UsdPreviewSurface.ispc
+index 25771c0..809f9ed 100644
+--- a/dso/material/UsdPreviewSurface/UsdPreviewSurface.ispc
++++ b/dso/material/UsdPreviewSurface/UsdPreviewSurface.ispc
+@@ -235,8 +235,16 @@ shade(const uniform Material * uniform  me,
+ 
+     // Diffuse
+     if (!isBlack(albedo)) {
++        // Modo: a rounded edge rounded in its highlights only (tools/port_round_edges.py, the intersection's
++        // mModoRoundDelta): the diffuse lit by the face's own normal, the reflections (N) by the turned one.
++        varying Vec3f diffuseN = N;
++        const varying Vec3f modoRoundDelta = state.mModoRoundDelta;
++        if (dot(modoRoundDelta, modoRoundDelta) > 0.0f) {
++            const varying Vec3f face = N - modoRoundDelta;
++            if (dot(face, face) > 0.0f) diffuseN = normalize(face);
++        }
+         LambertianBRDF diffuseRefl;
+-        LambertianBRDF_init(diffuseRefl, N, albedo);
++        LambertianBRDF_init(diffuseRefl, diffuseN, albedo);
+         BsdfBuilder_addLambertianBRDF(bsdfBuilder, diffuseRefl,
+                                       1.0f, // weight
+                                       BSDFBUILDER_PHYSICAL,
+diff --git a/lib/rendering/pbr/core/Scene.cc b/lib/rendering/pbr/core/Scene.cc
+index 2984d2b..8771ba2 100644
+--- a/lib/rendering/pbr/core/Scene.cc
++++ b/lib/rendering/pbr/core/Scene.cc
+@@ -238,6 +238,9 @@ Scene::preFrame(const LightAovs &lightAovs, mcrt_common::ExecutionMode execution
+ {
+     const rdl2::SceneVariables &vars = mRdlSceneContext->getSceneVariables();
+ 
++    // Modo: the rounding meshes' sharp edges this frame (tools/port_round_edges.py).
++    modoRoundEdgesUpdate(mRdlSceneContext, mRdlLayer);
++
+     mPropagateVisibilityBounceType = vars.get(
+             rdl2::SceneVariables::sPropagateVisibilityBounceType);
+ 
+diff --git a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
+index abd7308..007c4fd 100644
+--- a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
++++ b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
+@@ -186,6 +186,8 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                                    -ray->getDirection());
+ 
+         shading::Intersection *isect = &isectMemory[i];
++        // Modo: a hit near a rounding mesh's sharp edge is shaded as its fillet (tools/port_round_edges.py).
++        modoRoundEdges(tls, scene, *isect, *ray);
+ 
+         // early termination if intersection doesn't provide all the
+         // required primitive attributes shader request
+diff --git a/lib/rendering/pbr/integrator/PathIntegrator.cc b/lib/rendering/pbr/integrator/PathIntegrator.cc
+index 6ed0e13..51dfd4a 100644
+--- a/lib/rendering/pbr/integrator/PathIntegrator.cc
++++ b/lib/rendering/pbr/integrator/PathIntegrator.cc
+@@ -487,6 +487,8 @@ PathIntegrator::computeRadianceRecurse0(pbr::TLState *pbrTls, mcrt_common::RayDi
+                                  isSubsurfaceAllowed(pv.subsurfaceDepth),
+                                  pv.minRoughness,
+                                  -ray.getDirection());
++    // Modo: a hit near a rounding mesh's sharp edge is shaded as its fillet (tools/port_round_edges.py).
++    modoRoundEdges(pbrTls->mTopLevelTls, scene, isect, ray);
+ 
+     // Save the t value of the intersection point since we're about to relocate the ray origin there.
+     // (Note that Embree uses tfar to signal the t value of the intersection point.)
+@@ -946,6 +948,8 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
+                                  isSubsurfaceAllowed(pv.subsurfaceDepth),
+                                  pv.minRoughness,
+                                  -ray.getDirection());
++    // Modo: a hit near a rounding mesh's sharp edge is shaded as its fillet (tools/port_round_edges.py).
++    modoRoundEdges(pbrTls->mTopLevelTls, scene, isect, ray);
+ 
+     //---------------------------------------------------------------------
+     // Transfer the ray to its intersection before we run shaders. This is
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
+index a7a3019..847fa92 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
++++ b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
+@@ -3,6 +3,14 @@
+ 
+ 
+ #include "PathIntegratorUtil.h"
++#include <scene_rdl2/scene/rdl2/Geometry.h>
++#include <scene_rdl2/scene/rdl2/Layer.h>
++#include <scene_rdl2/scene/rdl2/SceneContext.h>
++#include <scene_rdl2/scene/rdl2/UserData.h>
++#include "round_core.h"
++#include <cstdio>
++#include <cstdlib>
++#include <memory>
+ 
+ #include <moonray/rendering/shading/Intersection.h>
+ #include <moonray/rendering/geom/IntersectionInit.h>
+@@ -41,6 +49,120 @@ using namespace moonray::shading;
+ namespace moonray {
+ namespace pbr {
+ 
++//----------------------------------------------------------------------------
++// Modo: rounded edges as shading (tools/port_round_edges.py, rounding/round_core.h).
++
++namespace {
++
++// The scene's rounding meshes' sharp edges, in render space: read before each frame, read while it renders.
++std::unique_ptr<rnde::Scene> sModoRoundEdges;
++
++bool
++modoRoundEdgesOn()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_ROUND_EDGES");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++std::unique_ptr<rnde::Scene>
++modoRoundEdgesRead(const scene_rdl2::rdl2::SceneContext *context)
++{
++    const std::string name("/modo/round_edges");
++    if (!context->sceneObjectExists(name)) {
++        return nullptr;
++    }
++    const scene_rdl2::rdl2::UserData *data = context->getSceneObject(name)->asA<scene_rdl2::rdl2::UserData>();
++    if (!data || !data->hasStringData() || data->getStringValues().empty()) {
++        return nullptr;
++    }
++    const scene_rdl2::math::Mat4d w = context->getRender2World()->inverse();
++    const float rows[12] = {float(w.vx.x), float(w.vy.x), float(w.vz.x), float(w.vw.x),
++                            float(w.vx.y), float(w.vy.y), float(w.vz.y), float(w.vw.y),
++                            float(w.vx.z), float(w.vy.z), float(w.vz.z), float(w.vw.z)};
++    auto scene = std::make_unique<rnde::Scene>();
++    if (!scene->read(data->getStringValues()[0], rows)) {
++        std::fprintf(stderr, "Rounded edges: %s\n", scene->error.c_str());
++        return nullptr;
++    }
++    return scene;
++}
++
++} // namespace
++
++void
++modoRoundEdgesUpdate(const scene_rdl2::rdl2::SceneContext *context, const scene_rdl2::rdl2::Layer *)
++{
++    sModoRoundEdges.reset();
++    if (modoRoundEdgesOn() && context) {
++        sModoRoundEdges = modoRoundEdgesRead(context);
++    }
++}
++
++void
++modoRoundEdges(mcrt_common::ThreadLocalState *, const Scene *, shading::Intersection &isect, const mcrt_common::Ray &ray)
++{
++    if (!sModoRoundEdges) {
++        return;
++    }
++    const scene_rdl2::rdl2::Geometry *geometry = isect.getGeometryObject();
++    if (!geometry) {
++        return;
++    }
++    const rnde::Scene &edges = *sModoRoundEdges;
++    const auto found = edges.byName.find(geometry->getName());
++    if (found == edges.byName.end()) {
++        return;
++    }
++    // The hit's normals on the side the ray arrived on: initIntersectionPhase1 turned them to it, but for a mesh with
++    // explicit attributes, whose own sides are kept (turned back below).
++    const scene_rdl2::math::Vec3f D = scene_rdl2::math::normalize(ray.getDirection());
++    const bool facing = scene_rdl2::math::dot(isect.getNg(), D) <= 0.0f;
++    const scene_rdl2::math::Vec3f ng = facing ? isect.getNg() : -isect.getNg();
++    scene_rdl2::math::Vec3f ns = facing ? isect.getN() : -isect.getN();
++    if (scene_rdl2::math::dot(ns, ng) < 0.0f) {
++        ns = -ns;
++    }
++    const scene_rdl2::math::Vec3f P = isect.getP();
++    const float p[3] = {P.x, P.y, P.z}, g[3] = {ng.x, ng.y, ng.z};
++    float turn[3], lift = 0.0f;
++    if (!rnde::bend(edges.grids[found->second], edges.edges.data(), edges.corners.data(), edges.cells.data(),
++                    edges.list.data(), p, g, turn, lift)) {
++        return;
++    }
++    // The geometric normal turned as across the fillet, kept facing the viewer (rnde::turned): the side MoonRay takes its
++    // lights and sampled directions on, as a fillet's. The shading normal (its smoothing kept) turned by as much.
++    const float wo[3] = {-D.x, -D.y, -D.z};
++    float nb[3] = {g[0], g[1], g[2]};
++    rnde::turned(nb, turn, wo);
++    const scene_rdl2::math::Vec3f bent(nb[0], nb[1], nb[2]);
++    scene_rdl2::math::Vec3f shading = ns + scene_rdl2::math::Vec3f(turn[0], turn[1], turn[2]);
++    const float length = scene_rdl2::math::length(shading);
++    shading = length > 0.0f ? shading / length : bent;
++    isect.setN(facing ? shading : -shading);
++    // Highlights Only (the object's MoonRay tab, rnde::GridHighlightsOnly): the turn in the shading normal alone, which
++    // the reflections are lit by; the geometric normal (the side lights are taken on), the point (where its rays start)
++    // and the diffuse keep the face's own. What the turn moved the shading normal by goes on the hit, for MoonRay's
++    // material to light its diffuse without it (Intersection::mModoRoundDelta, DwaBase.ispc): the edges catch the light
++    // in their reflections and never darken.
++    if (edges.grids[found->second].flags & rnde::GridHighlightsOnly) {
++        const scene_rdl2::math::Vec3f delta = shading - ns;
++        isect.setModoRoundDelta(facing ? delta : -delta);
++        return;
++    }
++    isect.setNg(facing ? bent : -bent);
++    // Every ray from the hit starts at its point: moved out along the turned normal to the plane through the edge
++    // (rnde::liftPast), from where a ray on the turned side never meets the hard corner, which would else shadow the face
++    // turned from a light past its edge (a dark band along every edge) and stand in its reflections. A mesh whose
++    // material lets light through keeps its point (the kit's 'through'): the light it refracts in starts there.
++    if (lift > 0.0f && !edges.through.count(found->first)) {
++        isect.setP(P + bent * lift);
++    }
++}
++
++
+ // ----------------------------------------------------------------------------
+ 
+ float updateMaterialPriorities(mcrt_common::RayDifferential& ray, const Scene* scene, 
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorUtil.h b/lib/rendering/pbr/integrator/PathIntegratorUtil.h
+index b5e5447..c4de0cc 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorUtil.h
++++ b/lib/rendering/pbr/integrator/PathIntegratorUtil.h
+@@ -18,6 +18,8 @@
+ #include <scene_rdl2/common/math/ReferenceFrame.h>
+ #include <scene_rdl2/common/math/Vec3.h>
+ #include <scene_rdl2/scene/rdl2/Material.h>
++#include <scene_rdl2/scene/rdl2/Layer.h>
++#include <scene_rdl2/scene/rdl2/SceneContext.h>
+ #include <scene_rdl2/scene/rdl2/VisibilityFlags.h>
+ 
+ namespace moonray {
+@@ -33,6 +35,13 @@ namespace pbr {
+ 
+ //----------------------------------------------------------------------------
+ 
++// Modo: rounded edges (tools/port_round_edges.py). modoRoundEdgesUpdate reads, before each frame, the sharp edges the
++// scene's /modo/round_edges UserData holds; modoRoundEdges turns a hit's normals near one of them as across its fillet.
++// Both do nothing where MoonRay was started with MOONRAY_MODO_ROUND_EDGES=0.
++void modoRoundEdgesUpdate(const scene_rdl2::rdl2::SceneContext *context, const scene_rdl2::rdl2::Layer *layer);
++void modoRoundEdges(mcrt_common::ThreadLocalState *tls, const Scene *scene, shading::Intersection &isect,
++                    const mcrt_common::Ray &ray);
++
+ /// This converts a lobe type to the corresponding embree compatible ray mask.
+ /// Compute the proper ray mask value by shift left the lobe category bit by
+ /// the surface side category bit - 1 position (0 or 1 left shift). Note that
+diff --git a/lib/rendering/pbr/light/LightTree.hh b/lib/rendering/pbr/light/LightTree.hh
+index 803eb6f..b30a3f2 100644
+--- a/lib/rendering/pbr/light/LightTree.hh
++++ b/lib/rendering/pbr/light/LightTree.hh
+@@ -70,4 +70,4 @@
+     HUD_VALIDATE(LightTree, mSamplingThreshold);     \
+     HUD_END_VALIDATION
+ 
+-//----------------------------------------------------------------------------
+\ No newline at end of file
++//----------------------------------------------------------------------------
+diff --git a/lib/rendering/shading/Intersection.h b/lib/rendering/shading/Intersection.h
+index d1c8a8f..07d42ae 100644
+--- a/lib/rendering/shading/Intersection.h
++++ b/lib/rendering/shading/Intersection.h
+@@ -160,6 +160,11 @@ public:
+     }
+     finline const scene_rdl2::math::Vec3f &getModoSmoothOffset() const { return mModoSmoothOffset; }
+ 
++    // Modo: on a rounded edge rounded in its highlights only (tools/port_round_edges.py), what the turn moved the
++    // shading normal by (N less the face's own, as N faces); the material lights its diffuse without it. Zero
++    // elsewhere (init clears it).
++    finline void setModoRoundDelta(const scene_rdl2::math::Vec3f &delta) { mModoRoundDelta = delta; }
++    finline const scene_rdl2::math::Vec3f &getModoRoundDelta() const { return mModoRoundDelta; }
+ 
+     finline void setDifferentialGeometry(const scene_rdl2::math::Vec3f &Ng, const scene_rdl2::math::Vec3f &N,
+             const scene_rdl2::math::Vec2f &St, const scene_rdl2::math::Vec3f &dPds, const scene_rdl2::math::Vec3f &dPdt,
+diff --git a/lib/rendering/shading/ispc/Intersection.hh b/lib/rendering/shading/ispc/Intersection.hh
+index 7127a5a..fcdb5f7 100644
+--- a/lib/rendering/shading/ispc/Intersection.hh
++++ b/lib/rendering/shading/ispc/Intersection.hh
+@@ -86,7 +86,11 @@ enum AttributeStatus
+     /* 64-bit index separated into two 32-bit values */                     \
+     HVD_MEMBER(uint32_t, mIdLo);                                            \
+     HVD_MEMBER(uint32_t, mIdHi);                                            \
+-    HVD_ISPC_PAD(mPad2, 44)
++    /* Modo: where a toon material's shadow rays start, from the hit */     \
++    HVD_MEMBER(HVD_NAMESPACE(scene_rdl2::math, Vec3f), mModoSmoothOffset);  \
++    /* Modo: a rounded edge's turn, where the diffuse is lit without it */ \
++    HVD_MEMBER(HVD_NAMESPACE(scene_rdl2::math, Vec3f), mModoRoundDelta);    \
++    HVD_ISPC_PAD(mPad2, 20)
+ 
+ #define INTERSECTION_VALIDATION(vlen)                                       \
+     HVD_BEGIN_VALIDATION(Intersection, vlen);                               \
+@@ -122,6 +126,7 @@ enum AttributeStatus
+     HVD_VALIDATE(Intersection, mIdLo);                                      \
+     HVD_VALIDATE(Intersection, mIdHi);                                      \
+     HVD_VALIDATE(Intersection, mModoSmoothOffset);                          \
++    HVD_VALIDATE(Intersection, mModoRoundDelta);                            \
+     HVD_END_VALIDATION
+ 
+ 
+diff --git a/lib/rendering/shading/ispc/State.isph b/lib/rendering/shading/ispc/State.isph
+index 21829a5..f91bc38 100644
+--- a/lib/rendering/shading/ispc/State.isph
++++ b/lib/rendering/shading/ispc/State.isph
+@@ -202,6 +202,10 @@ extract(const varying State &vState,
+     uIntersection.mModoSmoothOffset.y = extract(vState.mModoSmoothOffset.y, lane);
+     uIntersection.mModoSmoothOffset.z = extract(vState.mModoSmoothOffset.z, lane);
+ 
++    uIntersection.mModoRoundDelta.x = extract(vState.mModoRoundDelta.x, lane);
++    uIntersection.mModoRoundDelta.y = extract(vState.mModoRoundDelta.y, lane);
++    uIntersection.mModoRoundDelta.z = extract(vState.mModoRoundDelta.z, lane);
++
+     uIntersection.mIdLo = extract(vState.mIdLo, lane);
+     uIntersection.mIdHi = extract(vState.mIdHi, lane);
+ 

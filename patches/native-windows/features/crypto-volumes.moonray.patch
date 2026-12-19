@@ -1,0 +1,573 @@
+diff --git a/dso/camera/TiltShiftCamera/TiltShiftCamera.cc b/dso/camera/TiltShiftCamera/TiltShiftCamera.cc
+new file mode 100644
+index 0000000..8886297
+--- /dev/null
++++ b/dso/camera/TiltShiftCamera/TiltShiftCamera.cc
+@@ -0,0 +1,103 @@
++// Copyright 2023-2024 DreamWorks Animation LLC
++// SPDX-License-Identifier: Apache-2.0
++
++#include <scene_rdl2/common/math/Math.h>
++#include <scene_rdl2/scene/rdl2/rdl2.h>
++
++#include "attributes.cc"
++
++using namespace scene_rdl2;
++using namespace scene_rdl2::math;
++
++RDL2_DSO_CLASS_BEGIN(TiltShiftCamera, rdl2::Camera)
++
++public:
++    RDL2_DSO_DEFAULT_CTOR(TiltShiftCamera)
++
++    void setFocalLength(float length) override
++    {
++        this->set<rdl2::Float>(attrFocalKey, length);
++    }
++
++    bool doesSupportProjectionMatrix() const override
++    {
++        return true;
++    }
++
++    math::Mat4f computeProjectionMatrix(float t, const std::array<float, 4>& window, float interocularOffset) const override
++    {
++        // Get focal length (mm)
++        float focal = get(attrFocalKey, t);
++        focal = max(focal, 0.00001f);
++
++        // Get film-back width (mm)
++        float filmWidth = get(attrFilmWidthApertureKey);
++        filmWidth = max(filmWidth, 0.00001f);
++        float halfFilmWidth = filmWidth * 0.5f;
++
++        // Get near plane
++        float near = get(rdl2::Camera::sNearKey);
++        near = max(near, 0.00001f);
++
++        // Get far plane
++        float far = get(rdl2::Camera::sFarKey);
++        far = max(far, 0.00001f);
++
++        // Get film back offset
++        float filmOffsetX = get(attrHorizontalFilmOffset);
++        float filmOffsetY = get(attrVerticalFilmOffset);
++
++        // Get pixel aspect ratio
++        float par = get(attrPixelAspectRatio);
++        if (isEqual(par, 0.0f)) {
++            par = 1.0f;
++        }
++
++        // Compute additional horizontal film offset and translation due to stereo
++        // See diagram pbr/doc/stereo_projection_top_view.jpg for details.
++        float convergenceDistance = get(attrStereoConvergenceDistance);
++        convergenceDistance = max(convergenceDistance, 0.00001f);
++
++        float stereoFilmOffsetX = interocularOffset * focal / convergenceDistance;
++        filmOffsetX += stereoFilmOffsetX;
++
++        // Compute window corners on the near plane
++        float factor = near / focal;
++        float windowNear[4];
++        windowNear[0] = (window[0] * halfFilmWidth + filmOffsetX) * factor;
++        windowNear[1] = (window[1] * halfFilmWidth + filmOffsetY) * factor / par;
++        windowNear[2] = (window[2] * halfFilmWidth + filmOffsetX) * factor;
++        windowNear[3] = (window[3] * halfFilmWidth + filmOffsetY) * factor / par;
++
++        // Center view to stereo view camera translation
++        Mat4f stereoTranslation = Mat4f::translate(
++            Vec4f(interocularOffset, 0.0f, 0.0f, 1.0f));
++
++        // See Appendix C.5 of the SGI Graphics Library Programming Guide
++        // for format of projection matrix.
++        Mat4f c2s;
++        c2s[0][0] = (2.0f * near) / (windowNear[2] - windowNear[0]);
++        c2s[0][1] = 0.0f;
++        c2s[0][2] = 0.0f;
++        c2s[0][3] = 0.0f;
++
++        c2s[1][0] = 0.0f;
++        c2s[1][1] = (2.0f * near) / (windowNear[3] - windowNear[1]);
++        c2s[1][2] = 0.0f;
++        c2s[1][3] = 0.0f;
++
++        c2s[2][0] = (windowNear[2] + windowNear[0]) / (windowNear[2] - windowNear[0]);
++        c2s[2][1] = (windowNear[3] + windowNear[1]) / (windowNear[3] - windowNear[1]);
++        c2s[2][2] = -(far + near) / (far - near);
++        c2s[2][3] = -1.0f;
++
++        c2s[3][0] = 0.0f;
++        c2s[3][1] = 0.0f;
++        c2s[3][2] = -(2.0f * far * near) / (far - near);
++        c2s[3][3] = 0.0f;
++
++        return stereoTranslation * c2s;
++    }
++
++RDL2_DSO_CLASS_END(TiltShiftCamera)
++
+diff --git a/dso/camera/TiltShiftCamera/attributes.cc b/dso/camera/TiltShiftCamera/attributes.cc
+new file mode 100644
+index 0000000..a7fd332
+--- /dev/null
++++ b/dso/camera/TiltShiftCamera/attributes.cc
+@@ -0,0 +1,33 @@
++// Copyright 2023-2024 DreamWorks Animation LLC
++// SPDX-License-Identifier: Apache-2.0
++
++#include <scene_rdl2/scene/rdl2/rdl2.h>
++
++using namespace scene_rdl2;
++
++RDL2_DSO_ATTR_DECLARE
++
++    rdl2::AttributeKey<rdl2::Float> attrFocalKey;
++
++    rdl2::AttributeKey<rdl2::Int>   attrStereoView;
++    rdl2::AttributeKey<rdl2::Float> attrStereoInterocularDistance;
++    rdl2::AttributeKey<rdl2::Float> attrStereoConvergenceDistance;
++
++    rdl2::AttributeKey<rdl2::Float> attrHorizontalFilmOffset;
++    rdl2::AttributeKey<rdl2::Float> attrVerticalFilmOffset;
++    rdl2::AttributeKey<rdl2::Float> attrFilmWidthApertureKey;
++    rdl2::AttributeKey<rdl2::Float> attrPixelAspectRatio;
++
++    rdl2::AttributeKey<rdl2::Bool>  attrDofKey;
++    rdl2::AttributeKey<rdl2::Float> attrDofApertureKey;
++    rdl2::AttributeKey<rdl2::Float> attrDofFocusDistance;
++
++    rdl2::AttributeKey<rdl2::Bool>   attrBokehKey;
++
++    // Shape
++    rdl2::AttributeKey<rdl2::Int>    attrBokehSides;
++    rdl2::AttributeKey<rdl2::String> attrBokehImage;
++
++    // Control
++    rdl2::AttributeKey<rdl2::Float>  attrBokehAngle;
++    rdl2::AttributeKey<rdl2::Float>  attrBokehWeightLocation;
+diff --git a/dso/geometry/Vdb/attributes.cc b/dso/geometry/Vdb/attributes.cc
+index c3c63b7..5b1c9cc 100644
+--- a/dso/geometry/Vdb/attributes.cc
++++ b/dso/geometry/Vdb/attributes.cc
+@@ -15,6 +15,7 @@ RDL2_DSO_ATTR_DECLARE
+     rdl2::AttributeKey<rdl2::Float>  attrVelocityScale;
+     rdl2::AttributeKey<rdl2::Float>  attrVelocitySampleRate;
+     rdl2::AttributeKey<rdl2::Float>  attrEmissionSampleRate;
++    rdl2::AttributeKey<rdl2::SceneObjectVector> attrPrimitiveAttributes;
+ 
+ RDL2_DSO_ATTR_DEFINE(rdl2::Geometry)
+ 
+@@ -98,6 +99,14 @@ RDL2_DSO_ATTR_DEFINE(rdl2::Geometry)
+         "with the cost of lower fidelity of emission shape and illumination");
+     sceneClass.setGroup("VDB", attrEmissionSampleRate);
+ 
++    // Modo: what the plugin gives a VDB for Cryptomatte to read its IDs from (tools/port_crypto_volumes.py).
++    attrPrimitiveAttributes =
++        sceneClass.declareAttribute<rdl2::SceneObjectVector>("primitive_attributes", { "primitive attributes" });
++    sceneClass.setMetadata(attrPrimitiveAttributes, "label", "primitive attributes");
++    sceneClass.setMetadata(attrPrimitiveAttributes, "comment",
++        "Vector of UserData. Read only for the volume's Cryptomatte IDs.");
++    sceneClass.setGroup("User Data", attrPrimitiveAttributes);
++
+ 
+ RDL2_DSO_ATTR_END
+ 
+diff --git a/lib/rendering/pbr/Types.h b/lib/rendering/pbr/Types.h
+index 812b6da..3ae8998 100644
+--- a/lib/rendering/pbr/Types.h
++++ b/lib/rendering/pbr/Types.h
+@@ -245,6 +245,11 @@ struct CryptomatteData
+     CRYPTOMATTE_DATA_MEMBERS;
+ 
+     static uint32_t hudValidation(bool verbose) { CRYPTOMATTE_DATA_VALIDATION; }
++    // Modo: how much of what lies behind the volumes this ray has passed shows through (tools/port_crypto_volumes.py).
++    float volumeFront() const { return float(mVolumeFront) * (1.f / 65535.f); }
++    void setVolumeFront(float front) {
++        mVolumeFront = uint16_t((front < 0.f ? 0.f : front > 1.f ? 1.f : front) * 65535.f + 0.5f);
++    }
+     void init(CryptomatteBuffer* buffer) {
+         mRefCount = 1;                              // number of "owners" of this data; when 0, data is released
+         mCryptomatteBuffer = buffer;                // cryptomatte buffer
+@@ -255,6 +260,7 @@ struct CryptomatteData
+         mPosition = scene_rdl2::math::Vec3f(0.f);   // position at hit
+         mNormal = scene_rdl2::math::Vec3f(0.f);     // shading normal at hit
+         mPresenceDepth = -1;                        // presence depth, -1 indicates that this isn't a presence path
++        mVolumeFront = 65535;                       // Modo: no volume before yet
+         mPathPixelWeight = 1.f;                     // accumulated presence (used to remove presence from beauty) 
+         mIsFirstSample = 1;                         // is this the first sample added for this path? (0 = false, 1 = true)
+     }
+diff --git a/lib/rendering/pbr/Types.hh b/lib/rendering/pbr/Types.hh
+index e6fc074..dd7dd0b 100644
+--- a/lib/rendering/pbr/Types.hh
++++ b/lib/rendering/pbr/Types.hh
+@@ -219,9 +219,9 @@ enum BundledOcclRayDataFlags
+     HUD_MEMBER(float, mAssetId);                                         \
+     HUD_MEMBER(HVD_NAMESPACE(scene_rdl2::math, Vec3f), mPosition);  \
+     HUD_MEMBER(HVD_NAMESPACE(scene_rdl2::math, Vec3f), mNormal);    \
+-    HUD_MEMBER(int32_t, mPresenceDepth);                            \
+-    HUD_MEMBER(float, mPathPixelWeight);                            \
+-    HUD_MEMBER(uint32_t, mIsFirstSample)                   
++    HUD_MEMBER(int16_t, mPresenceDepth);                            \
++    HUD_MEMBER(uint16_t, mVolumeFront); /* Modo: what shows through the volumes before, 0-65535 */ \
++    HUD_MEMBER(float, mPathPixelWeight) /* compact category record */                   
+ 
+ #define CRYPTOMATTE_DATA_VALIDATION                     \
+     HUD_BEGIN_VALIDATION(CryptomatteData);              \
+@@ -236,6 +236,7 @@ enum BundledOcclRayDataFlags
+     HUD_VALIDATE(CryptomatteData, mPosition);           \
+     HUD_VALIDATE(CryptomatteData, mNormal);             \
+     HUD_VALIDATE(CryptomatteData, mPresenceDepth);      \
++    HUD_VALIDATE(CryptomatteData, mVolumeFront);        \
+     HUD_VALIDATE(CryptomatteData, mPathPixelWeight);    \
+     HUD_VALIDATE(CryptomatteData, mIsFirstSample);      \
+     HUD_END_VALIDATION
+diff --git a/lib/rendering/pbr/camera/TiltShiftCamera.cc b/lib/rendering/pbr/camera/TiltShiftCamera.cc
+new file mode 100644
+index 0000000..0adc6f2
+--- /dev/null
++++ b/lib/rendering/pbr/camera/TiltShiftCamera.cc
+@@ -0,0 +1,13 @@
++#include <scene_rdl2/scene/rdl2/rdl2.h>
++
++namespace moonray {
++namespace pbr {
++
++using namespace scene_rdl2;
++using namespace scene_rdl2::math;
++
++bool                            TiltShiftCamera::sAttributeKeyInitialized = false;
++rdl2::AttributeKey<rdl2::Float> TiltShiftCamera::sFocalKey;
++
++rdl2::AttributeKey<rdl2::Int>   TiltShiftCamera::sStereoView;
++rdl2::AttributeKey<rdl2::Float> TiltShiftCamera::sStereoInterocularDistance;
+diff --git a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
+index f224efa..f8e028d 100644
+--- a/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
++++ b/lib/rendering/pbr/handlers/ShadeBundleHandler.cc
+@@ -593,7 +593,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                             if (cryptomatteData->mCryptomatteBuffer != nullptr && rs->mPathVertex.pathPixelWeight > 0.01f) {
+                                 scene_rdl2::math::Color4 beauty(0.f, 0.f, 0.f, presences[i]);
+                                 cryptomatteData->mCryptomatteBuffer->addSampleVector(px, py, cryptomatteData->mId, 
+-                                                                                    rs->mPathVertex.pathPixelWeight,
++                                                                                    rs->mPathVertex.pathPixelWeight * cryptomatteData->volumeFront(),
+                                                                                     cryptomatteData->mPosition,
+                                                                                     cryptomatteData->mNormal, 
+                                                                                     beauty,
+@@ -613,6 +613,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                             cryptomatteDataNext->mPrevPresence = 1;
+                             cryptomatteDataNext->mPathPixelWeight = rs->mPathVertex.pathPixelWeight;
+                             cryptomatteDataNext->mCryptomatteBuffer = cryptomatteData->mCryptomatteBuffer;
++                            cryptomatteDataNext->setVolumeFront(cryptomatteData->volumeFront());
+                         }
+ 
+                         // LPE
+@@ -639,7 +640,7 @@ void shadeBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                         if (cryptomatteData->mCryptomatteBuffer != nullptr && rs->mPathVertex.pathPixelWeight > 0.01f) {
+                             scene_rdl2::math::Color4 beauty(0.f, 0.f, 0.f, presences[i]);
+                             cryptomatteData->mCryptomatteBuffer->addSampleVector(px, py, cryptomatteData->mId, 
+-                                                                                rs->mPathVertex.pathPixelWeight,
++                                                                                rs->mPathVertex.pathPixelWeight * cryptomatteData->volumeFront(),
+                                                                                 cryptomatteData->mPosition,
+                                                                                 cryptomatteData->mNormal, 
+                                                                                 beauty, 
+diff --git a/lib/rendering/pbr/integrator/ModoCryptoVolumes.h b/lib/rendering/pbr/integrator/ModoCryptoVolumes.h
+new file mode 100644
+index 0000000..8bdf3a0
+--- /dev/null
++++ b/lib/rendering/pbr/integrator/ModoCryptoVolumes.h
+@@ -0,0 +1,101 @@
++// Modo: fog in Cryptomatte (tools/port_crypto_volumes.py).
++#pragma once
++
++#include <scene_rdl2/scene/rdl2/rdl2.h>
++
++#include <cstdlib>
++#include <string>
++#include <vector>
++
++namespace moonray {
++namespace pbr {
++
++/// True unless MoonRay was started with MOONRAY_MODO_CRYPTO_VOLUMES=0. Read once.
++inline bool modoCryptoVolumes()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_CRYPTO_VOLUMES");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++/// A volume's Cryptomatte IDs, as the plugin gives them to its geometry.
++struct ModoCryptoIds
++{
++    bool mValid = false;
++    float mId = 0.f;
++    float mMaterialId = 0.f;
++    float mAssetId = 0.f;
++};
++
++/// The IDs of each assignment that holds a volume shader, by assignment ID. Built as the frame starts.
++inline std::vector<ModoCryptoIds>& modoCryptoVolumeTable()
++{
++    static std::vector<ModoCryptoIds> table;
++    return table;
++}
++
++inline const ModoCryptoIds* modoCryptoVolumeIds(int assignmentId)
++{
++    const std::vector<ModoCryptoIds> &table = modoCryptoVolumeTable();
++    if (assignmentId < 0 || size_t(assignmentId) >= table.size() || !table[assignmentId].mValid) {
++        return nullptr;
++    }
++    return &table[assignmentId];
++}
++
++/// For a scalar camera sample: how much of what lies behind the volumes passed so far shows through.
++inline float& modoCryptoVolumeFront()
++{
++    static thread_local float front = 1.f;
++    return front;
++}
++
++inline bool modoReadCryptoId(const scene_rdl2::rdl2::SceneObjectVector &data, const std::string &key, float &value)
++{
++    for (const scene_rdl2::rdl2::SceneObject *object : data) {
++        const scene_rdl2::rdl2::UserData *userData = object ? object->asA<scene_rdl2::rdl2::UserData>() : nullptr;
++        if (userData && userData->hasFloatData() && userData->getFloatKey() == key &&
++            !userData->getFloatValues().empty()) {
++            value = userData->getFloatValues()[0];
++            return true;
++        }
++    }
++    return false;
++}
++
++inline void modoCryptoVolumesBuild(const scene_rdl2::rdl2::Layer *layer, const scene_rdl2::rdl2::StringVector &idNames)
++{
++    std::vector<ModoCryptoIds> &table = modoCryptoVolumeTable();
++    table.clear();
++    if (!modoCryptoVolumes() || !layer) {
++        return;
++    }
++    const std::string objectKey = idNames.empty() ? std::string("modo_object_id") : idNames[0];
++    const int count = layer->getAssignmentCount();
++    table.resize(count > 0 ? count : 0);
++    for (int i = 0; i < count; ++i) {
++        if (!layer->lookupVolumeShader(i)) {
++            continue;
++        }
++        const scene_rdl2::rdl2::Geometry *geometry = layer->lookupGeomAndPart(i).first;
++        if (!geometry) {
++            continue;
++        }
++        scene_rdl2::rdl2::AttributeKey<scene_rdl2::rdl2::SceneObjectVector> key;
++        try {
++            key = geometry->getSceneClass().getAttributeKey<scene_rdl2::rdl2::SceneObjectVector>("primitive_attributes");
++        } catch (...) {
++            continue;
++        }
++        const scene_rdl2::rdl2::SceneObjectVector &data = geometry->get(key);
++        ModoCryptoIds &ids = table[i];
++        ids.mValid = modoReadCryptoId(data, objectKey, ids.mId);
++        modoReadCryptoId(data, "modo_material_id", ids.mMaterialId);
++        modoReadCryptoId(data, "modo_asset_id", ids.mAssetId);
++    }
++}
++
++} // namespace pbr
++} // namespace moonray
+diff --git a/lib/rendering/pbr/integrator/PathIntegrator.cc b/lib/rendering/pbr/integrator/PathIntegrator.cc
+index fcfc199..000fa35 100644
+--- a/lib/rendering/pbr/integrator/PathIntegrator.cc
++++ b/lib/rendering/pbr/integrator/PathIntegrator.cc
+@@ -16,6 +16,7 @@
+ #include <moonray/rendering/pbr/core/Aov.h>
+ #include <moonray/rendering/pbr/core/Constants.h>
+ #include <moonray/rendering/pbr/core/Cryptomatte.h>
++#include "ModoCryptoVolumes.h"
+ #include <moonray/rendering/pbr/core/DeepBuffer.h>
+ #include <moonray/rendering/pbr/core/PathVisualizer.h>
+ #include <moonray/rendering/pbr/core/RayState.h>
+@@ -226,6 +227,7 @@ PathIntegrator::update(const FrameState &fs, const PathIntegratorParams& params)
+     }
+ 
+     mCryptoIdAttrIdx = mDeepIDAttrIdxs.empty() ? -1 : mDeepIDAttrIdxs[0];
++    modoCryptoVolumesBuild(scene->getLayer(), attrNames);
+ 
+     scene_rdl2::rdl2::String cryptoUVAttributeName = vars.get(scene_rdl2::rdl2::SceneVariables::sCryptoUVAttributeName);
+     if (!cryptoUVAttributeName.empty()) {
+@@ -424,6 +426,8 @@ PathIntegrator::computeRadianceRecurse0(pbr::TLState *pbrTls, mcrt_common::RayDi
+         if (deepParams) deepParams->mHitVolume = hitVolume;
+         pv.pathThroughput *= vt.transmittance();
+     }
++    // Modo: what shows through the volumes before this surface, for its Cryptomatte coverage.
++    const float modoCryptoFront = modoCryptoVolumes() ? modoCryptoVolumeFront() : 1.f;
+ 
+     //---------------------------------------------------------------------
+     // Add contribution from light hit by the primary ray
+@@ -764,7 +768,7 @@ PathIntegrator::computeRadianceRecurse0(pbr::TLState *pbrTls, mcrt_common::RayDi
+             float reciprocalWeight = 1.0f / scene_rdl2::math::max(pv.pathPixelWeight, 0.01f);
+             scene_rdl2::math::Color beauty = (radiance - presenceRadiance) * reciprocalWeight;
+ 
+-            ((CryptomatteBuffer *)sp.mCryptomatteBuffer)->addSampleScalar(px, py, pv.pathPixelWeight,
++            ((CryptomatteBuffer *)sp.mCryptomatteBuffer)->addSampleScalar(px, py, pv.pathPixelWeight * modoCryptoFront,
+                                                                           cryptomatteResults,
+                                                                           beauty,
+                                                                           pv.presenceDepth,
+@@ -1327,6 +1331,7 @@ PathIntegrator::computeRadiance(pbr::TLState *pbrTls, int pixelX, int pixelY,
+     VolumeTransmittance vt;
+ 
+     sp.mCryptomatteBuffer = (void *)cryptomatteBuffer;
++    modoCryptoVolumeFront() = 1.f;
+     CryptomatteResults cryptomatteResultsArray[NUM_CRYPTOMATTE_TYPES];
+     sp.mCryptomatteResultsArray = (void *)cryptomatteResultsArray;
+ 
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorVolume.cc b/lib/rendering/pbr/integrator/PathIntegratorVolume.cc
+index 2626266..8b67ac6 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorVolume.cc
++++ b/lib/rendering/pbr/integrator/PathIntegratorVolume.cc
+@@ -15,6 +15,8 @@
+ #include "VolumeEmissionBsdfSampler.h"
+ #include "VolumeEmissionLightSampler.h"
+ #include <moonray/rendering/pbr/core/Constants.h>
++#include <moonray/rendering/pbr/core/Cryptomatte.h>
++#include "ModoCryptoVolumes.h"
+ #include <moonray/rendering/pbr/core/DeepBuffer.h>
+ #include <moonray/rendering/pbr/core/PbrTLState.h>
+ #include <moonray/rendering/pbr/core/RayState.h>
+@@ -1408,6 +1410,97 @@ PathIntegrator::approximateVolumeMultipleScattering(pbr::TLState *pbrTls,
+     return lMultiScatter;
+ }
+ 
++namespace {
++
++// Modo: the volumes a camera ray passes through, each recorded in Cryptomatte with the share of the opacity it gives,
++// and what shows through them kept for the surface behind (tools/port_crypto_volumes.py).
++void
++modoRecordCryptoVolumes(pbr::TLState *pbrTls, const mcrt_common::Ray &ray, const Subpixel &sp, const PathVertex &pv,
++                        const RayState *rs, const VolumeProperties *volumeProperties, size_t stepCount, bool opaque,
++                        const scene_rdl2::math::Color &volumeRadiance)
++{
++    CryptomatteBuffer *buffer = nullptr;
++    CryptomatteData *data = nullptr;
++    if (rs) {
++        if (rs->mCryptomatteDataHandle == nullHandle) {
++            return;
++        }
++        data = static_cast<CryptomatteData *>(pbrTls->getListItem(rs->mCryptomatteDataHandle, 0));
++        buffer = data->mCryptomatteBuffer;
++    } else {
++        buffer = static_cast<CryptomatteBuffer *>(sp.mCryptomatteBuffer);
++    }
++    if (!buffer || stepCount == 0) {
++        return;
++    }
++    const float front = data ? data->volumeFront() : modoCryptoVolumeFront();
++
++    struct Share { int mAssignmentId; float mCoverage; float mDepth; };
++    constexpr int maxShares = 16;
++    Share shares[maxShares];
++    int shareCount = 0;
++    auto add = [&](int assignmentId, float coverage, float depth) {
++        if (coverage <= 0.f) {
++            return;
++        }
++        for (int i = 0; i < shareCount; ++i) {
++            if (shares[i].mAssignmentId == assignmentId) {
++                shares[i].mCoverage += coverage;
++                shares[i].mDepth += coverage * depth;
++                return;
++            }
++        }
++        if (shareCount < maxShares) {
++            shares[shareCount++] = {assignmentId, coverage, coverage * depth};
++        }
++    };
++
++    float shown = 1.f;
++    for (size_t i = 0; i < stepCount; ++i) {
++        const VolumeProperties &step = volumeProperties[i];
++        const float sigmaT = scene_rdl2::math::luminance(step.mSigmaT);
++        const float covered = shown * (1.f - std::exp(-sigmaT * step.mDelta));
++        add(step.mAssignmentId, covered, step.mTStart + 0.5f * step.mDelta);
++        shown -= covered;
++    }
++    if (opaque) {
++        const VolumeProperties &last = volumeProperties[stepCount - 1];
++        add(last.mAssignmentId, shown, last.mTStart + last.mDelta);
++        shown = 0.f;
++    }
++    shown = scene_rdl2::math::clamp(shown, 0.f, 1.f);
++
++    const float weight = pv.pathPixelWeight * front;
++    const float opacity = 1.f - shown;
++    if (weight > 0.f && opacity > 0.f) {
++        unsigned px, py;
++        uint32ToPixelLocation(sp.mPixel, &px, &py);
++        const scene_rdl2::math::Color light = volumeRadiance / scene_rdl2::math::max(weight * opacity, 0.01f);
++        const scene_rdl2::math::Color4 beauty(light.r, light.g, light.b, 1.f);
++        const scene_rdl2::math::Vec3f normal = -scene_rdl2::math::normalize(ray.getDirection());
++        const unsigned presenceDepth = pv.presenceDepth > 0 ? unsigned(pv.presenceDepth) : 0u;
++        for (int i = 0; i < shareCount; ++i) {
++            const ModoCryptoIds *ids = modoCryptoVolumeIds(shares[i].mAssignmentId);
++            if (!ids) {
++                continue;
++            }
++            const scene_rdl2::math::Vec3f position = ray.getOrigin() +
++                ray.getDirection() * (shares[i].mDepth / shares[i].mCoverage);
++            buffer->addSampleVector(px, py, ids->mId, weight * shares[i].mCoverage, position, normal, beauty,
++                                    position, scene_rdl2::math::Vec3f(0.f), normal, scene_rdl2::math::Vec2f(0.f),
++                                    presenceDepth, true, ids->mMaterialId, ids->mAssetId);
++        }
++    }
++
++    if (data) {
++        data->setVolumeFront(front * shown);
++    } else {
++        modoCryptoVolumeFront() = front * shown;
++    }
++}
++
++} // namespace
++
+ bool
+ PathIntegrator::computeRadianceVolume(pbr::TLState *pbrTls, const mcrt_common::Ray& ray,
+         Subpixel& sp, PathVertex& pv, const int lobeType,
+@@ -1418,6 +1511,8 @@ PathIntegrator::computeRadianceVolume(pbr::TLState *pbrTls, const mcrt_common::R
+     EXCL_ACCUMULATOR_PROFILE(pbrTls, EXCL_ACCUM_VOL_INTEGRATION);
+ 
+     vt.reset();
++    const scene_rdl2::math::Color modoRadianceBefore = radiance;
++
+ 
+     // Set the proper ray mask. If lobeType is 0,
+     // it's a primary ray from camera.
+@@ -1629,6 +1724,11 @@ PathIntegrator::computeRadianceVolume(pbr::TLState *pbrTls, const mcrt_common::R
+         }
+     }
+ 
++    if (modoCryptoVolumes() && ray.getDepth() == 0 && lobeType == 0) {
++        modoRecordCryptoVolumes(pbrTls, ray, sp, pv, rs, volumeProperties, marchingStepsCount,
++                                reachTransmittanceThreshold, radiance - modoRadianceBefore);
++    }
++
+     return true;
+ }
+ 
+diff --git a/lib/rendering/rndr/Film.cc b/lib/rendering/rndr/Film.cc
+index 2be8757..3373e27 100644
+--- a/lib/rendering/rndr/Film.cc
++++ b/lib/rendering/rndr/Film.cc
+@@ -1020,8 +1020,8 @@ Film::addSampleBundleHandlerHelper(mcrt_common::ThreadLocalState *tls,
+                             // we only want to increment coverage, position, normal, and the normalization factor
+                             // numFragSamples if we're dealing with the first sample for this path. We don't want 
+                             // any data from the subsequent bounces except for the beauty (for GI)
+-                            film.mCryptomatteBuf->addSampleVector(px, py, id, 1.f, position, normal, beauty,
+-                                                                  refP, p0, refN, uv, depth);
++                            film.mCryptomatteBuf->addSampleVector(px, py, id, cryptomatteData->volumeFront(), position, normal, beauty,
++                                                                  refP, p0, refN, uv, depth, true, cryptomatteData->mMaterialId, cryptomatteData->mAssetId);
+                             cryptomatteData->mIsFirstSample = 0;
+                         } else {
+                             film.mCryptomatteBuf->addBeautySampleVector(px, py, id, beauty, depth, cryptomatteData->mMaterialId, cryptomatteData->mAssetId);

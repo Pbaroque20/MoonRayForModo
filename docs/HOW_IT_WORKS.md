@@ -31,8 +31,10 @@ expects while producing ordinary Windows executables and DLLs. Nothing runs unde
   jemalloc. Their exact versions are recorded in `patches/native-windows/installed-packages.txt`.
 - Two shims cover most of MoonRay's POSIX assumptions without touching its source: **winpthreads** for pthreads and
   **dlfcn-win32** for `dlopen`/`dlsym`.
-- Compiler settings: GCC `-march=ivybridge -mno-avx2 -mno-fma -ffp-contract=off`, ISPC `avx1-i32x8`. AVX1 keeps it
-  running on older processors, and no contraction of multiply-adds keeps results the same on every machine.
+- On first use the kit checks Windows for AVX2 support and saves the corresponding choice in
+  **MoonRay > General > Processor > CPU instruction set**. The paired AVX2 renderer uses `core-avx2` and
+  ISPC `avx2-i32x8`. The root AVX renderer uses `ivybridge` and ISPC `avx1-i32x8`. A manual choice of
+  AVX or a fallback after an AVX2 startup failure persists until you select AVX2 again.
 
 `tools/build_native.py --renderer --dsos` configures, builds and tests; `tools/stage_runtime.py` gathers the binaries
 and every DLL they load into the runtime folder, with checksums. [AVX_BUILD.md](AVX_BUILD.md) has the commands.
@@ -40,17 +42,21 @@ and every DLL they load into the runtime folder, with checksums. [AVX_BUILD.md](
 ### The patches
 
 The source is OpenMoonRay at pinned commits. `patches/native-windows/sources.json` names each repository, its commit,
-its patch and the patch's SHA-256, so the build can be reproduced:
+its base patch and the patch's SHA-256, so the build can be reproduced. A repository's base patch holds the Windows build:
 
-| Repository | Patch | Size |
+| Repository | Base patch | Size |
 |---|---|---|
-| moonray | `moonray.patch` | 126 files, about 3,500 lines added |
-| scene_rdl2 | `scene_rdl2.patch` | 51 files, about 600 lines |
-| moonshine | `moonshine.patch` | 5 files, about 330 lines |
-| mcrt_denoise | `mcrt_denoise.patch` | 5 files |
+| moonray | `moonray.patch` | 72 files, about 530 lines added |
+| scene_rdl2 | `scene_rdl2.patch` | 46 files, about 440 lines |
+| mcrt_denoise | `mcrt_denoise.patch` | 4 files |
 | cmake_modules | `cmake_modules.patch` | 3 files |
 
-Most of the changes are portability:
+Every change of the plugin's own is a patch of its own in `patches/native-windows/features`, 60 of them, applied after
+the bases in `features/series.json`'s order: each Source Override below, and the Windows build's pieces that a script
+made. MoonShine has no base patch, for its changes are all the plugin's own. `tools/apply_feature_patches.py` applies
+them all to clean checkouts of the commits.
+
+The Windows build's changes, in the base patches and those pieces, are portability:
 
 - **Memory.** Linux's aligned allocation (`posix_memalign`, aligned `new`) goes through scene_rdl2's own
   `alignedMalloc`/`alignedFree`. A frame buffer keeps its aligned deleter when it is shared. Windows gives a thread a

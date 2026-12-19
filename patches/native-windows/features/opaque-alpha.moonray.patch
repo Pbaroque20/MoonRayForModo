@@ -1,0 +1,75 @@
+diff --git a/lib/rendering/shading/BasicTexture.cc b/lib/rendering/shading/BasicTexture.cc
+index 31c070c..51f20f2 100644
+--- a/lib/rendering/shading/BasicTexture.cc
++++ b/lib/rendering/shading/BasicTexture.cc
+@@ -23,6 +23,20 @@
+ 
+ #include <OpenImageIO/texture.h>
+ 
++#include <cstdlib>
++
++namespace {
++// Modo: an image with no alpha channel reads as opaque (tools/port_source_switches.py). True unless MoonRay was started with MOONRAY_MODO_OPAQUE_ALPHA=0; read once.
++inline bool modoOpaqueAlpha()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_OPAQUE_ALPHA");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++}
++
+ #include <memory>
+ #include <mutex>
+ 
+@@ -185,6 +199,12 @@ public:
+             mTextureOpt[i].swrap = getOIIOWrap(wrapS);
+             mTextureOpt[i].twrap = getOIIOWrap(wrapT);
+             mTextureOpt[i].subimagename.clear();
++            // Modo: with MOONRAY_MODO_OPAQUE_ALPHA, a missing fourth channel is opaque, matching ImageMap's
++            // documented alpha-only behaviour (TextureSampler expands grayscale to RGB). Off, as MoonRay's source:
++            // OpenImageIO's fill, 0.
++            if (modoOpaqueAlpha()) {
++                mTextureOpt[i].fill = 1.0f;
++            }
+         }
+ 
+         MNRY_ASSERT(mTextureHandles[0]);
+diff --git a/lib/rendering/shading/UdimTexture.cc b/lib/rendering/shading/UdimTexture.cc
+index 396db2f..5d0118d 100644
+--- a/lib/rendering/shading/UdimTexture.cc
++++ b/lib/rendering/shading/UdimTexture.cc
+@@ -22,6 +22,20 @@
+ #endif
+ #include <OpenImageIO/texture.h>
+ 
++#include <cstdlib>
++
++namespace {
++// Modo: an image with no alpha channel reads as opaque (tools/port_source_switches.py). True unless MoonRay was started with MOONRAY_MODO_OPAQUE_ALPHA=0; read once.
++inline bool modoOpaqueAlpha()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_OPAQUE_ALPHA");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++}
++
+ #include <tbb/blocked_range.h>
+ #include <tbb/parallel_for.h>
+ #include <tbb/mutex.h>
+@@ -293,6 +307,11 @@ public:
+             mTextureOpt[i].swrap = getOIIOWrap(wrapS);
+             mTextureOpt[i].twrap = getOIIOWrap(wrapT);
+             mTextureOpt[i].subimagename.clear();
++            // Modo: with MOONRAY_MODO_OPAQUE_ALPHA, a tile with no fourth channel is opaque, as BasicTexture's images
++            // are. Off, as MoonRay's source: OpenImageIO's fill, 0.
++            if (modoOpaqueAlpha()) {
++                mTextureOpt[i].fill = 1.0f;
++            }
+         }
+         mIspc.mApplyGamma = applyGamma;
+         mIspc.mIs8bit = mIs8bit;

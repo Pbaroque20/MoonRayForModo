@@ -170,17 +170,11 @@ index bd58ba8..6bdf216 100644
      # If we don't request the C++ linker, cmake will complain about
      # a missing variable CMAKE_ISPC_CREATE_SHARED_LIBRARY. This seems
 diff --git a/lib/common/grid_util/Arg.cc b/lib/common/grid_util/Arg.cc
-index d3a6bcb..02c6284 100644
+index d3a6bcb..9efc610 100644
 --- a/lib/common/grid_util/Arg.cc
 +++ b/lib/common/grid_util/Arg.cc
-@@ -167,8 +167,13 @@ Arg::msg(const std::string &msg) const
-     }
- 
+@@ -169,6 +169,7 @@ Arg::msg(const std::string &msg) const
      if (mTlSvr) {
-+#ifdef MOONRAY_WINDOWS_DESKTOP
-+        std::cerr << "Telnet debugging is unavailable in the Windows desktop renderer.\n";
-+        flag = false;
-+#else
          // output to TlSvr if necessary
          if (!mTlSvr->send(msg)) flag = false; // blocking function
 +#endif
@@ -428,6 +422,30 @@ index aabb83a..c0a90bc 100644
  
  // MoonRay: end *****
  
+diff --git a/lib/common/platform/WindowsEndian.h b/lib/common/platform/WindowsEndian.h
+new file mode 100644
+index 0000000..4f7f5a4
+--- /dev/null
++++ b/lib/common/platform/WindowsEndian.h
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: Apache-2.0
++#pragma once
++#include <boost/endian/conversion.hpp>
++#include <cstdint>
++
++// Fixed-width conversions for the Windows port; retain the existing wire format.
++inline uint16_t htobe16(uint16_t x) { return boost::endian::native_to_big(x); }
++inline uint32_t htobe32(uint32_t x) { return boost::endian::native_to_big(x); }
++inline uint64_t htobe64(uint64_t x) { return boost::endian::native_to_big(x); }
++inline uint16_t be16toh(uint16_t x) { return boost::endian::big_to_native(x); }
++inline uint32_t be32toh(uint32_t x) { return boost::endian::big_to_native(x); }
++inline uint64_t be64toh(uint64_t x) { return boost::endian::big_to_native(x); }
++inline uint16_t htole16(uint16_t x) { return boost::endian::native_to_little(x); }
++inline uint32_t htole32(uint32_t x) { return boost::endian::native_to_little(x); }
++inline uint64_t htole64(uint64_t x) { return boost::endian::native_to_little(x); }
++inline uint16_t le16toh(uint16_t x) { return boost::endian::little_to_native(x); }
++inline uint32_t le32toh(uint32_t x) { return boost::endian::little_to_native(x); }
++inline uint64_t le64toh(uint64_t x) { return boost::endian::little_to_native(x); }
 diff --git a/lib/common/rec_time/RecTime.h b/lib/common/rec_time/RecTime.h
 index b87c384..99d823f 100644
 --- a/lib/common/rec_time/RecTime.h
@@ -910,15 +928,11 @@ index e13264f..9aab023 100644
      while (ul > 0x7f) {
          ul >>= 7;
 diff --git a/lib/render/util/CpuAffinityMask.h b/lib/render/util/CpuAffinityMask.h
-index 0d59083..995c97b 100644
+index 0d59083..b24a3ef 100644
 --- a/lib/render/util/CpuAffinityMask.h
 +++ b/lib/render/util/CpuAffinityMask.h
-@@ -4,8 +4,27 @@
- 
- #include <sched.h> // cpu_set_t
+@@ -6,6 +6,23 @@
  #include <string>
-+#include <cstdint>
-+#include <cstring>
  
  namespace scene_rdl2 {
 +#ifdef _WIN32
@@ -942,7 +956,7 @@ index 0d59083..995c97b 100644
  #define CPU_ZERO(a)
  #define CPU_SET(a, b)
 diff --git a/lib/render/util/Files.cc b/lib/render/util/Files.cc
-index 623a2b9..2cd179a 100644
+index 623a2b9..3f0ac60 100644
 --- a/lib/render/util/Files.cc
 +++ b/lib/render/util/Files.cc
 @@ -31,10 +31,14 @@
@@ -961,35 +975,7 @@ index 623a2b9..2cd179a 100644
  
  namespace scene_rdl2 {
  namespace util {
-@@ -92,6 +96,27 @@ fileExists(const std::string& filePath)
- bool
- writeTest(const std::string& filePath, bool createDirectories)
- {
-+#ifdef _WIN32
-+    const auto path = std::filesystem::u8path(filePath);
-+    if (createDirectories && !path.parent_path().empty()) {
-+        std::error_code error;
-+        std::filesystem::create_directories(path.parent_path(), error);
-+        if (error) return false;
-+    }
-+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE,
-+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-+        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-+    const bool created = file != INVALID_HANDLE_VALUE;
-+    if (!created && (GetLastError() == ERROR_FILE_EXISTS || GetLastError() == ERROR_ALREADY_EXISTS)) {
-+        file = CreateFileW(path.c_str(), GENERIC_WRITE,
-+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-+    }
-+    if (file == INVALID_HANDLE_VALUE) return false;
-+    CloseHandle(file);
-+    if (created && !DeleteFileW(path.c_str())) return false;
-+    return true;
-+#else
-     // If the file exists, we're done.
-     if (access(filePath.c_str(), W_OK) == 0) {
-         return true;
-@@ -122,7 +147,11 @@ writeTest(const std::string& filePath, bool createDirectories)
+@@ -122,7 +126,11 @@ writeTest(const std::string& filePath, bool createDirectories)
              }
  
              // Does not exist, try to create directory.
@@ -1001,7 +987,7 @@ index 623a2b9..2cd179a 100644
                  return false;
              }
          }
-@@ -131,6 +160,7 @@ writeTest(const std::string& filePath, bool createDirectories)
+@@ -131,6 +139,7 @@ writeTest(const std::string& filePath, bool createDirectories)
      // No need to try to create the file again, since by this point we created
      // the directory hierarchy.
      return true;
@@ -1009,7 +995,7 @@ index 623a2b9..2cd179a 100644
  }
  
  std::string
-@@ -141,7 +171,11 @@ findFile(const std::string& name, const std::string& searchPath)
+@@ -141,7 +150,11 @@ findFile(const std::string& name, const std::string& searchPath)
      std::string remaining = searchPath;
      while (!remaining.empty()) {
          // Grab the next path entry.
@@ -1021,7 +1007,7 @@ index 623a2b9..2cd179a 100644
          std::string directory = remaining.substr(0, colonPos);
  
          // Concatenate it with the filename and check for existence.
-@@ -244,6 +278,9 @@ absolutePath(const std::string& filePath, std::string relativeToPath)
+@@ -244,6 +257,9 @@ absolutePath(const std::string& filePath, std::string relativeToPath)
  std::string
  currentWorkingDirectory()
  {
@@ -1031,7 +1017,7 @@ index 623a2b9..2cd179a 100644
      #if defined(__APPLE__)
      char* cwd = getcwd (NULL, 0);
      #else
-@@ -252,6 +289,7 @@ currentWorkingDirectory()
+@@ -252,6 +268,7 @@ currentWorkingDirectory()
      std::string path(cwd);
      free(cwd);
      return path;
@@ -1327,67 +1313,6 @@ index a1979c9..dc78f69 100644
      if (className.empty()) {
          return false;
      }
-diff --git a/lib/scene/rdl2/DsoFinder.cc b/lib/scene/rdl2/DsoFinder.cc
-index badb0dc..5432f7c 100644
---- a/lib/scene/rdl2/DsoFinder.cc
-+++ b/lib/scene/rdl2/DsoFinder.cc
-@@ -25,6 +25,34 @@ static const std::string sOsPathSep(":");
- 
- using util::Args;
- 
-+// Modo: PATH entries that are not folders passed over (tools/port_dso_search.py).
-+static bool
-+modoDsoSearch()
-+{
-+    static const bool on = [] {
-+        const char *value = std::getenv("MOONRAY_MODO_DSO_SEARCH");
-+        return !value || value[0] != '0';
-+    }();
-+    return on;
-+}
-+
-+// Modo: whether a readable folder holds a file of this whole name, without throwing.
-+static bool
-+modoFolderHolds(const std::filesystem::path &folder, const std::string &name)
-+{
-+    std::error_code error;
-+    if (!std::filesystem::is_directory(folder, error)) {
-+        return false;
-+    }
-+    std::filesystem::directory_iterator entry(folder, std::filesystem::directory_options::skip_permission_denied, error);
-+    for (; !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
-+        if (entry->path().filename().string() == name) {
-+            return true;
-+        }
-+    }
-+    return false;
-+}
-+
- std::string
- DsoFinder::guessDsoPath()
- {
-@@ -41,7 +69,9 @@ DsoFinder::guessDsoPath()
-     if (found == std::string::npos) { // single path
-         path = std::filesystem::path(pathEnv).make_preferred();
- 
--        if (std::filesystem::exists(path)) {
-+        if (modoDsoSearch()) {
-+            pathFound = modoFolderHolds(path, sRaasRender);
-+        } else if (std::filesystem::exists(path)) {
-             for (auto const& dirEntry : std::filesystem::directory_iterator(path)) {
-                 if (dirEntry.path().filename().string() == sRaasRender) {
-                     pathFound = true;
-@@ -53,7 +83,9 @@ DsoFinder::guessDsoPath()
-         int counter = 0;
-         while (found != std::string::npos) {
-             path = std::filesystem::path(pathEnv.substr(counter, found - counter)).make_preferred();
--            if (std::filesystem::exists(path)) {
-+            if (modoDsoSearch()) {
-+                pathFound = modoFolderHolds(path, sRaasRender);
-+            } else if (std::filesystem::exists(path)) {
-                 for ( const auto & dirEntry : std::filesystem::directory_iterator(path)) {
-                     std::string file = dirEntry.path().stem().string();
-                     if (file == sRaasRender) {
 diff --git a/lib/scene/rdl2/ISPCSupport.h b/lib/scene/rdl2/ISPCSupport.h
 index ba431d1..baf5bc2 100644
 --- a/lib/scene/rdl2/ISPCSupport.h
@@ -1459,108 +1384,8 @@ index 14d874b..e3c6f4f 100644
  #endif
  
  
-diff --git a/lib/scene/rdl2/Material.cc b/lib/scene/rdl2/Material.cc
-index 1d26673..fbb4487 100644
---- a/lib/scene/rdl2/Material.cc
-+++ b/lib/scene/rdl2/Material.cc
-@@ -17,6 +17,9 @@ AttributeKey<String> Material::sLabel;
- AttributeKey<Int> Material::sPriority;
- AttributeKey<Bool> Material::sRecordReflectedCryptomatte;
- AttributeKey<Bool> Material::sRecordRefractedCryptomatte;
-+AttributeKey<Bool> Material::sModoShadowCatcher;
-+AttributeKey<Float> Material::sModoShadowStrength;
-+AttributeKey<Bool> Material::sModoShadowMatte;
- 
- Material::Material(const SceneClass& sceneClass, const std::string& name) :
-     Parent(sceneClass, name),
-@@ -79,6 +82,16 @@ Material::declare(SceneClass& sceneClass)
-     sceneClass.setMetadata(sRecordRefractedCryptomatte, "comment", "Indicates whether the next refracted surface should "
-                                                                      "appear in the refracted cryptomatte layers");
- 
-+    // Modo: shadow catchers (tools/port_shadow_catcher.py)
-+    sModoShadowCatcher = sceneClass.declareAttribute<Bool>("modo_shadow_catcher", false);
-+    sceneClass.setMetadata(sModoShadowCatcher, "comment", "Modo: the surface is a shadow catcher. The camera sees what "
-+        "it wears (its emission) darkened where the scene shades it; other rays see it unlit.");
-+    sModoShadowStrength = sceneClass.declareAttribute<Float>("modo_shadow_strength", 1.0f);
-+    sceneClass.setMetadata(sModoShadowStrength, "comment", "Modo: how dark a shadow catcher's shadows are, 0 to 1.");
-+    sModoShadowMatte = sceneClass.declareAttribute<Bool>("modo_shadow_matte", false);
-+    sceneClass.setMetadata(sModoShadowMatte, "comment", "Modo: a shadow catcher shows no colour to the camera, its "
-+        "alpha holding the shadows alone.");
-+
-     return interface | INTERFACE_MATERIAL;
- }
- 
-diff --git a/lib/scene/rdl2/Material.h b/lib/scene/rdl2/Material.h
-index 865006e..13cebe6 100644
---- a/lib/scene/rdl2/Material.h
-+++ b/lib/scene/rdl2/Material.h
-@@ -34,6 +34,10 @@ public:
-     static AttributeKey<Int> sPriority;
-     static AttributeKey<Bool> sRecordReflectedCryptomatte;
-     static AttributeKey<Bool> sRecordRefractedCryptomatte;
-+    // Modo: shadow catchers (tools/port_shadow_catcher.py)
-+    static AttributeKey<Bool> sModoShadowCatcher;
-+    static AttributeKey<Float> sModoShadowStrength;
-+    static AttributeKey<Bool> sModoShadowMatte;
- 
-     Material(const SceneClass& sceneClass, const std::string& name);
-     virtual ~Material();
-@@ -96,6 +100,11 @@ public:
-         return get(sRecordRefractedCryptomatte);
-     }
- 
-+    // Modo: shadow catchers (tools/port_shadow_catcher.py)
-+    finline bool getModoShadowCatcher() const { return get(sModoShadowCatcher); }
-+    finline float getModoShadowStrength() const { return get(sModoShadowStrength); }
-+    finline bool getModoShadowMatte() const { return get(sModoShadowMatte); }
-+
-     // Unfortunately, this member has been made public to allow
-     //  for computing its offset into the binary
-     ShadeFunc mShadeFunc;
-diff --git a/lib/scene/rdl2/RenderOutput.cc b/lib/scene/rdl2/RenderOutput.cc
-index ede9a6c..11ae49d 100644
---- a/lib/scene/rdl2/RenderOutput.cc
-+++ b/lib/scene/rdl2/RenderOutput.cc
-@@ -36,6 +36,7 @@ AttributeKey<String> RenderOutput::sAttrCheckpointFileName;
- AttributeKey<String> RenderOutput::sAttrCheckpointMultiVersionFileName;
- AttributeKey<String> RenderOutput::sAttrResumeFileName;
- AttributeKey<Int> RenderOutput::sAttrCryptomatteDepth;
-+AttributeKey<Int> RenderOutput::sAttrCryptomatteIdChannel;
- AttributeKey<Bool> RenderOutput::sAttrCryptomatteOutputPositions;
- AttributeKey<Bool> RenderOutput::sAttrCryptomatteOutputP0;
- AttributeKey<Bool> RenderOutput::sAttrCryptomatteOutputNormals;
-@@ -385,6 +386,9 @@ RenderOutput::declare(SceneClass &sceneClass)
-     sceneClass.setMetadata(sAttrResumeFileName, SceneClass::sComment, "Name of input file for resume render start condition");
- 
-     // "cryptomatte depth"
-+    sAttrCryptomatteIdChannel = sceneClass.declareAttribute<Int>("cryptomatte_id_channel", 0);
-+    sceneClass.setMetadata(sAttrCryptomatteIdChannel, SceneClass::sComment,
-+                          "Modo surface category: 0 primary deep ID, 1 modo_material_id, 2 modo_asset_id.");
-     sAttrCryptomatteDepth = sceneClass.declareAttribute<Int>("cryptomatte_depth", 6);
-     sceneClass.setMetadata(sAttrCryptomatteDepth, SceneClass::sComment,
-         "Number of cryptomatte (id,coverage) data sets to output");
-diff --git a/lib/scene/rdl2/RenderOutput.h b/lib/scene/rdl2/RenderOutput.h
-index 442132d..d1e1ef7 100644
---- a/lib/scene/rdl2/RenderOutput.h
-+++ b/lib/scene/rdl2/RenderOutput.h
-@@ -266,6 +266,7 @@ public:
- 
-     // Cryptomatte depth & number of layers
-     int getCryptomatteDepth() const;
-+    int getCryptomatteIdChannel() const { return get(sAttrCryptomatteIdChannel); }
-     int getCryptomatteNumLayers() const;
- 
-     // Cryptomatte output settings
-@@ -311,6 +312,7 @@ private:
-     static AttributeKey<String> sAttrCheckpointMultiVersionFileName;
-     static AttributeKey<String> sAttrResumeFileName;
-     static AttributeKey<Int> sAttrCryptomatteDepth;
-+    static AttributeKey<Int> sAttrCryptomatteIdChannel;
-     static AttributeKey<Bool> sAttrCryptomatteOutputPositions;
-     static AttributeKey<Bool> sAttrCryptomatteOutputP0;
-     static AttributeKey<Bool> sAttrCryptomatteOutputNormals;
 diff --git a/lib/scene/rdl2/SceneContext.cc b/lib/scene/rdl2/SceneContext.cc
-index c380cf4..1d8bd67 100644
+index c380cf4..413c0c3 100644
 --- a/lib/scene/rdl2/SceneContext.cc
 +++ b/lib/scene/rdl2/SceneContext.cc
 @@ -2,6 +2,7 @@
@@ -1571,30 +1396,6 @@ index c380cf4..1d8bd67 100644
  #include "SceneContext.h"
  
  #include "Camera.h"
-@@ -790,10 +791,22 @@ SceneContext::loadAllSceneClasses()
-     std::string remaining(getDsoPath());
-     while (!remaining.empty()) {
-         // Grab the next path entry.
-+#ifdef _WIN32
-+        std::size_t colonPos = remaining.find_first_of(';');
-+#else
-         std::size_t colonPos = remaining.find_first_of(':');
-+#endif
-         std::string directory = remaining.substr(0, colonPos);
-         std::filesystem::path p(directory);
--        if (std::filesystem::exists(p)) {
-+        // Modo: an entry that is not a readable folder passed over (tools/port_dso_search.py).
-+        static const bool modoDsoSearch = [] {
-+            const char *value = std::getenv("MOONRAY_MODO_DSO_SEARCH");
-+            return !value || value[0] != '0';
-+        }();
-+        std::error_code modoError;
-+        if (modoDsoSearch && !std::filesystem::is_directory(p, modoError)) {
-+            // Nothing to read here.
-+        } else if (std::filesystem::exists(p)) {
-             for (auto const& dirEntry : std::filesystem::directory_iterator(p)) {
-                 // If the file is a valid DSO, then create a SceneClass from it.
-                 if (Dso::isValidDso(dirEntry.path().string(), mProxyModeEnabled)) {
 diff --git a/lib/scene/rdl2/SceneObject.cc b/lib/scene/rdl2/SceneObject.cc
 index 4d57b80..1a7c18e 100644
 --- a/lib/scene/rdl2/SceneObject.cc
@@ -2296,26 +2097,3 @@ index 314d7ef..4d2c8d0 100644
  }
  
  template <typename T>
-diff --git a/lib/common/platform/WindowsEndian.h b/lib/common/platform/WindowsEndian.h
-new file mode 100644
---- /dev/null
-+++ b/lib/common/platform/WindowsEndian.h
-@@ -0,0 +1,18 @@
-+// SPDX-License-Identifier: Apache-2.0
-+#pragma once
-+#include <boost/endian/conversion.hpp>
-+#include <cstdint>
-+
-+// Fixed-width conversions for the Windows port; retain the existing wire format.
-+inline uint16_t htobe16(uint16_t x) { return boost::endian::native_to_big(x); }
-+inline uint32_t htobe32(uint32_t x) { return boost::endian::native_to_big(x); }
-+inline uint64_t htobe64(uint64_t x) { return boost::endian::native_to_big(x); }
-+inline uint16_t be16toh(uint16_t x) { return boost::endian::big_to_native(x); }
-+inline uint32_t be32toh(uint32_t x) { return boost::endian::big_to_native(x); }
-+inline uint64_t be64toh(uint64_t x) { return boost::endian::big_to_native(x); }
-+inline uint16_t htole16(uint16_t x) { return boost::endian::native_to_little(x); }
-+inline uint32_t htole32(uint32_t x) { return boost::endian::native_to_little(x); }
-+inline uint64_t htole64(uint64_t x) { return boost::endian::native_to_little(x); }
-+inline uint16_t le16toh(uint16_t x) { return boost::endian::little_to_native(x); }
-+inline uint32_t le32toh(uint32_t x) { return boost::endian::little_to_native(x); }
-+inline uint64_t le64toh(uint64_t x) { return boost::endian::little_to_native(x); }

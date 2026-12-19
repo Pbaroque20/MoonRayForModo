@@ -106,6 +106,27 @@ class Placing(unittest.TestCase):
         self.assertEqual(render_booleans.surface_material(scene, held), 'steel')
         self.assertIsNone(render_booleans.surface_material(scene, dict(held, local_shader=False)))
 
+    def test_a_use_surface_cutter_is_found_by_its_item_whatever_its_parts_are_called(self):
+        # Read from Modo a mesh's identity is item|...: mesh039|False|, or one part a material (mesh039|evaluated_...).
+        # Looked up by the whole identity the cutter found no surface: it cut nothing, its own mesh stayed in the render,
+        # and a pick in its hole selected it (tools/probe_cl_boolean_pick.py; the user, 2026-12-18).
+        blade_a = dict(cube_mesh('blade|evaluated_material_0|0', (1, 1, 1)), name='Blade', vertices=[(x * 0.4, y * 0.4, z * 0.4)
+                       for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)])
+        blade_b = dict(blade_a, identity='blade|evaluated_material_1|0')
+        held = dict(cutter((0, 0, 0)), shape=render_booleans.MESH_GRID, surface='blade', remove_surface=True)
+        scene = {'meshes': [cube_mesh('cube|False|'), blade_a, blade_b], 'render_booleans': [held]}
+        warnings = []
+        render_booleans.place(scene, warnings)
+        self.assertEqual(warnings, [])
+        self.assertEqual(held['cuts'], ['cube|False|'])
+        # Both parts are the cutter's surface (their points together), and both are taken out of the render.
+        self.assertEqual(len(held['surface_mesh'][0]), 16)
+        self.assertEqual(len(held['surface_mesh'][1]), 12)
+        names = [m['identity'] for m in scene['meshes']]
+        self.assertNotIn('blade|evaluated_material_0|0', names)
+        self.assertNotIn('blade|evaluated_material_1|0', names)
+        self.assertIn('cube|False|', names)
+
     def test_hollow_cuts_with_no_face(self):
         scene = {'meshes': [cube_mesh()], 'render_booleans': [cutter((1, 1, 1), hollow=True)]}
         render_booleans.place(scene, [])

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-# Build the real Moonshine DwaBase shader with the same native AVX1 ABI.
+# Build the Moonshine shaders with the renderer's ISA and eight-wide ABI.
 project(Moonshine LANGUAGES CXX ISPC)
 set(PACKAGE_NAME moonshine)
 set(PROJECT_SOURCE_DIR "${ROOT}/upstream/openmoonray/moonray/moonshine")
@@ -11,7 +11,7 @@ include(MoonshineLinkOptions)
 include(MoonrayDso)
 include(SConscriptStub)
 function(Moonshine_cxx_compile_options target)
-  target_compile_options(${target} PRIVATE -march=ivybridge -mno-avx2 -mno-fma -ffp-contract=off -fno-strict-aliasing)
+  target_compile_options(${target} PRIVATE ${MODO_CPU_FLAGS} -fno-strict-aliasing)
 endfunction()
 function(Moonshine_ispc_compile_options target)
   get_target_property(output_dir ${target} BINARY_DIR)
@@ -39,7 +39,9 @@ foreach(target common_interpolation map_projection material_glitter material_dwa
       set(header "${PROJECT_BINARY_DIR}/include/moonshine/${part}/${stem}_ispc_stubs.h")
       add_custom_command(OUTPUT "${header}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${output_dir}/${stem}_ispc_stubs.h" "${header}"
-        DEPENDS ${target}_objlib "${output_dir}/${stem}_ispc_stubs.h")
+        # Ninja records ISPC's generated header with an absolute path on Windows.
+        # Use the object outputs as dependencies so a clean build needs no preseeded stubs.
+        DEPENDS ${target}_objlib $<TARGET_OBJECTS:${target}_objlib>)
       list(APPEND headers "${header}")
     endif()
   endforeach()

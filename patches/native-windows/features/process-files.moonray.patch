@@ -1,0 +1,89 @@
+diff --git a/lib/rendering/rndr/ImageWriteDriver.cc b/lib/rendering/rndr/ImageWriteDriver.cc
+index b712194..1571468 100644
+--- a/lib/rendering/rndr/ImageWriteDriver.cc
++++ b/lib/rendering/rndr/ImageWriteDriver.cc
+@@ -1,3 +1,6 @@
++#include <moonray/common/mcrt_util/ProcessStats.h>
++#ifdef _WIN32
++#include <windows.h>
+ // Copyright 2023-2025 DreamWorks Animation LLC
+ // SPDX-License-Identifier: Apache-2.0
+ #include "ImageWriteDriver.h"
+@@ -286,26 +289,7 @@ size_t
+ ImageWriteDriver::getProcMemUsage()
+ // Return current process memory size (rss size and not include vsize) for debug
+ {
+-    std::ifstream stat_stream("/proc/self/stat", std::ios_base::in);
+-
+-    std::string pid, comm, state, ppid, pgrp, session, tty_nr;
+-    std::string tpgid, flags, minflt, cminflt, majflt, cmajflt;
+-    std::string utime, stime, cutime, cstime, priority, niceval;
+-    std::string O, itrealvalue, starttime;
+-
+-    unsigned long vsize;
+-    long rss;
+-
+-    stat_stream >> pid >> comm >> state >> ppid >> pgrp >> session >> tty_nr
+-                >> tpgid >> flags >> minflt >> cminflt >> majflt >> cmajflt
+-                >> utime >> stime >> cutime >> cstime >> priority >> niceval
+-                >> O >> itrealvalue >> starttime >> vsize >> rss; // don't care about the rest
+-    stat_stream.close();
+-
+-    size_t rssByteSize = rss * sysconf(_SC_PAGE_SIZE); // byte
+-
+-    // return vsize + rssByteSize;
+-    return rssByteSize;         // Only return rss size
++    return static_cast<size_t>(moonray::util::ProcessStats().getProcessMemory());
+ }
+ 
+ std::string
+diff --git a/lib/rendering/rndr/ProcKeeper.cc b/lib/rendering/rndr/ProcKeeper.cc
+index 5e32582..b31b919 100644
+--- a/lib/rendering/rndr/ProcKeeper.cc
++++ b/lib/rendering/rndr/ProcKeeper.cc
+@@ -99,7 +99,12 @@ ProcKeeper::closeWriteProgressFile(std::string& msg)
+     if (::close(mImageWriteProgressFd) == -1) return false;
+     mImageWriteProgressFd = -1;
+ 
+-    if (::unlink(mImageWriteProgressFilename.c_str()) == -1) {
++#ifdef _WIN32
++    const bool unlinkFailed = ::_wunlink(std::filesystem::u8path(mImageWriteProgressFilename).c_str()) == -1;
++#else
++    const bool unlinkFailed = ::unlink(mImageWriteProgressFilename.c_str()) == -1;
++#endif
++    if (unlinkFailed) {
+         return false;
+     }
+ 
+@@ -279,6 +284,10 @@ void
+ ProcKeeper::setupImageWriteProgressFilename()
+ {
+     std::ostringstream ostr;
++#ifdef _WIN32
++    ostr << (std::filesystem::temp_directory_path() / "moonray_write.").u8string()
++         << static_cast<unsigned>(getpid()) << ".log";
++#else
+     ostr << WRITE_PROGRESS_UPDATE_FILE_NAME << static_cast<unsigned>(getpid()) << ".log";
+ #endif
+ 
+@@ -298,6 +307,10 @@ ProcKeeper::openWriteProgressFileMain()
+         scene_rdl2::logging::Logger::info(ostr.str());
+     };
+ 
++#ifdef _WIN32
++    mImageWriteProgressFd = ::_wopen(std::filesystem::u8path(mImageWriteProgressFilename).c_str(),
++                                   _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
++#else
+     mImageWriteProgressFd = ::open(mImageWriteProgressFilename.c_str(), O_WRONLY | O_CREAT, S_IREAD);
+ #endif
+     if (mImageWriteProgressFd == -1) {
+@@ -320,6 +333,9 @@ ProcKeeper::updateWriteProgressFile(const std::string &str) const
+     if (::write(mImageWriteProgressFd, static_cast<const void *>(str.c_str()), str.size()) == -1) {
+         return false;
+     }
++#ifdef _WIN32
++    if (::_commit(mImageWriteProgressFd) == -1) return false;
++#else
+     if (::fsync(mImageWriteProgressFd) == -1) return false;
+ #endif
+     return true;

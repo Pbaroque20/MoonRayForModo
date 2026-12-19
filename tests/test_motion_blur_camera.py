@@ -78,8 +78,17 @@ class EveryEngineFollowsIt(unittest.TestCase):
         self.assertNotIn('xpu2_motion', panel)
 
     def test_exports_and_rhizome_blur_by_the_camera_at_each_frame(self):
-        self.assertIn("if held.get('final_motion') or host.camera_motion_blur(scene):", self.read('scene_export.py'))
-        self.assertIn("if held.get('final_motion') or host.camera_motion_blur(modo.Scene()):", self.read('rhizome_window.py'))
+        self.assertIn("            if host.camera_motion_blur(scene):", self.read('scene_export.py'))
+        self.assertIn("            if host.camera_motion_blur(modo.Scene()):", self.read('rhizome_window.py'))
+
+    def test_render_settings_have_no_motion_blur_of_their_own(self):
+        # The camera's Motion Blur decides, and the preview's Motion Blur in RT for realtime (the user, 2026-12-18).
+        # An RDL scene that blurs turns its camera's Motion Blur on as it is brought in.
+        for name in ('scene_settings.py', 'animation.py', 'panel.py', 'scene_export.py', 'rhizome_window.py', 'rdl_import.py'):
+            self.assertNotIn('final_motion', self.read(name), name)
+        form = (ROOT / 'kit/MoonRayForModo/render_settings.cfg').read_text(encoding='utf-8')
+        self.assertNotIn('final_motion', form)
+        self.assertIn("item.channel('motionBlur').set(1)", self.read('rdl_import.py'))
 
 
 if __name__ == '__main__':

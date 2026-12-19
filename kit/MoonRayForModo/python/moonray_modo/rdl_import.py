@@ -1376,7 +1376,9 @@ def apply(data, alone=True, progress=None):
             created.append(item)
             pose(item, record['matrix'], record.get('matrix_close'))
             if steps:
-                # The shutter as the scene's: open to close, in frames about the frame (motion.capture's endpoints).
+                # The shutter as the scene's: open to close, in frames about the frame (motion.capture's endpoints), and
+                # the camera's Motion Blur on, which renders of it go by (Render Settings had a switch of its own).
+                item.channel('motionBlur').set(1)
                 item.channel('blurLen').set(float(steps[-1]) - float(steps[0]))
                 item.channel('blurOff').set((float(steps[-1]) + float(steps[0])) / 2.0)
             item.channel('focalLen').set(record['focal'] * .001)
@@ -1433,9 +1435,6 @@ def apply(data, alone=True, progress=None):
                 scene.renderItem.channel('resY').set(settings['resolution'][1])
             if 'samples' in settings:
                 stored['samples'] = settings['samples']
-            if settings.get('motion_steps'):
-                # The scene blurs what moves, so renders of it do too (Render Settings, Motion Blur).
-                stored['final_motion'] = True
             if 'render' in settings:
                 stored['render'] = dict(stored.get('render') or {}, **settings['render'])
             if 'scene_variables' in settings:

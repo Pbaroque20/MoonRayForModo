@@ -4,8 +4,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
-// Keep scheduler and progress telemetry on the same frame-dependent grid.
-inline unsigned modoBucketSize(unsigned width,unsigned height) {
+inline unsigned modoManualBucketSize() {
     const char* value=std::getenv("MOONRAY_MODO_BUCKET_SIZE");
     if(value) {
         if(std::strcmp(value,"32")==0)return 32;
@@ -13,6 +12,11 @@ inline unsigned modoBucketSize(unsigned width,unsigned height) {
         if(std::strcmp(value,"128")==0)return 128;
         if(std::strcmp(value,"256")==0)return 256;
     }
+    return 0;
+}
+// Used for the optional large overlay and explicitly grouped traversal.
+inline unsigned modoBucketSize(unsigned width,unsigned height) {
+    if (const auto manual = modoManualBucketSize()) return manual;
     const unsigned side=std::min(width,height);
     return side<256 ? 32 : side<512 ? 64 : side<1024 ? 128 : 256;
 }

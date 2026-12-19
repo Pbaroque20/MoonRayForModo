@@ -1,0 +1,83 @@
+diff --git a/lib/rendering/shading/CMakeLists.txt b/lib/rendering/shading/CMakeLists.txt
+index ad992a9..ccc9a25 100644
+--- a/lib/rendering/shading/CMakeLists.txt
++++ b/lib/rendering/shading/CMakeLists.txt
+@@ -152,3 +152,9 @@ install(TARGETS ${component}
+ #     NAMESPACE ${PROJECT_NAME}::
+ #     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}-${PROJECT_VERSION}
+ # )
++
++if(MOONRAY_WINDOWS_DESKTOP)
++    target_link_libraries(rendering_shading PRIVATE shading_eval_objects shading_bsdf_objects)
++else()
++    target_link_libraries(rendering_shading PUBLIC ${PROJECT_NAME}::shading_eval_ispc ${PROJECT_NAME}::shading_ispc)
++endif()
+diff --git a/lib/rendering/shading/ispc/CMakeLists.txt b/lib/rendering/shading/ispc/CMakeLists.txt
+index b725f69..648d791 100644
+--- a/lib/rendering/shading/ispc/CMakeLists.txt
++++ b/lib/rendering/shading/ispc/CMakeLists.txt
+@@ -1,3 +1,12 @@
++# Windows DLLs must resolve the mutual C++/ISPC callbacks at link time.
++set(eval_component shading_eval_ispc)
++set(bsdf_component shading_ispc)
++set(shading_library_type SHARED)
++if(MOONRAY_WINDOWS_DESKTOP)
++    set(eval_component shading_eval_objects)
++    set(bsdf_component shading_bsdf_objects)
++    set(shading_library_type OBJECT)
++endif()
+ # Copyright 2023-2024 DreamWorks Animation LLC
+ # SPDX-License-Identifier: Apache-2.0
+ 
+@@ -17,8 +26,10 @@ set(exportGroup ${PROJECT_NAME}Targets)
+ # as part of rendering_shading lib, ( I guess )
+ # -------------------------------------------------------------------
+ 
+-add_library(shading_eval_ispc SHARED "")
+-add_library(${PROJECT_NAME}::shading_eval_ispc ALIAS shading_eval_ispc)
++add_library(${eval_component} ${shading_library_type} "")
++if(NOT MOONRAY_WINDOWS_DESKTOP)
++add_library(${PROJECT_NAME}::shading_eval_ispc ALIAS ${eval_component})
++endif()
+ 
+ # If we don't request the C++ linker, cmake-3.21 will complain about
+ # a missing variable CMAKE_ISPC_CREATE_SHARED_LIBRARY
+@@ -135,8 +146,10 @@ install(TARGETS ${eval_component}
+ # =====================================================================================
+ # ${bsdf_component}: component that shaders depend on to define shaders
+ # =====================================================================================
+-add_library(shading_ispc SHARED "")
+-add_library(${PROJECT_NAME}::shading_ispc ALIAS shading_ispc)
++add_library(${bsdf_component} ${shading_library_type} "")
++if(NOT MOONRAY_WINDOWS_DESKTOP)
++add_library(${PROJECT_NAME}::shading_ispc ALIAS ${bsdf_component})
++endif()
+ 
+ # ----------------------------------------
+ # We'd like the *_ispc_stubs.h files to be placed into the build
+@@ -412,7 +425,7 @@ target_include_directories(${bsdf_component}
+ 
+ target_link_libraries(${bsdf_component}
+     PRIVATE
+-        shading_eval_ispc
++        ${eval_component}
+         ${PROJECT_NAME}::texturing_sampler
+     PUBLIC
+         OpenImageIO::OpenImageIO
+@@ -539,3 +552,16 @@ install(TARGETS ${bsdf_component}
+ #     NAMESPACE ${PROJECT_NAME}::
+ #     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}-${PROJECT_VERSION}
+ # )
++
++if(MOONRAY_WINDOWS_DESKTOP)
++    # Existing public dependency names all refer to the single owning DLL.
++    add_library(shading_eval_ispc INTERFACE)
++    add_library(${PROJECT_NAME}::shading_eval_ispc ALIAS shading_eval_ispc)
++    target_link_libraries(shading_eval_ispc INTERFACE rendering_shading)
++    target_include_directories(shading_eval_ispc INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>)
++    add_library(shading_ispc INTERFACE)
++    add_library(${PROJECT_NAME}::shading_ispc ALIAS shading_ispc)
++    target_link_libraries(shading_ispc INTERFACE rendering_shading)
++    target_include_directories(shading_ispc INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>)
++    install(TARGETS shading_eval_ispc shading_ispc EXPORT ${exportGroup})
++endif()

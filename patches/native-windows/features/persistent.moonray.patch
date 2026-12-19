@@ -1,0 +1,67 @@
+diff --git a/cmd/raas_cmd/moonray/moonray.cc b/cmd/raas_cmd/moonray/moonray.cc
+index dd3d05c..f18ee79 100644
+--- a/cmd/raas_cmd/moonray/moonray.cc
++++ b/cmd/raas_cmd/moonray/moonray.cc
+@@ -25,6 +25,7 @@ protected:
+     void parseOptions();
+     void render(rndr::RenderContext & renderContext);
+     void renderOutput(rndr::RenderContext &renderContext);
++    void renderPersistent(const std::string& directory);
+     void run();
+ };
+ 
+@@ -109,14 +110,27 @@ RaasCommandLineApplication::renderOutput(rndr::RenderContext &renderContext)
+     }
+ }
+ 
++} // namespace moonray
++#include "persistent_session.inc"
++namespace moonray {
++
+ void
+ RaasCommandLineApplication::run()
+ {
+     // Run global init (creates a RenderDriver) This *must* be called on the same thread we
+     // intend to call RenderContext::startFrame from.
++    // Release rendering threads before Windows enters DLL shutdown, including
++    // when scene preparation or image writing throws an exception.
++    struct DriverCleanup {
++        ~DriverCleanup() { rndr::cleanUpGlobalDriver(); }
++    } driverCleanup;
+     rndr::initGlobalDriver(mOptions);
+ 
+     logInitMessages();
++    if (const char* session = std::getenv("MOONRAY_MODO_SESSION")) {
++        renderPersistent(session);
++        return;
++    }
+ 
+     // Create a RenderContext. Since the RenderContext internally holds a
+     // ref on the RenderDriver, scope it to this block so it gets destroyed
+diff --git a/lib/rendering/rndr/RenderContext.cc b/lib/rendering/rndr/RenderContext.cc
+index 2d8184d..9773ec4 100644
+--- a/lib/rendering/rndr/RenderContext.cc
++++ b/lib/rendering/rndr/RenderContext.cc
+@@ -1,3 +1,4 @@
++#include "modo_scene_memory.h"
+ // Copyright 2023-2026 DreamWorks Animation LLC
+ // SPDX-License-Identifier: Apache-2.0
+ #include <scene_rdl2/render/util/AtomicFloat.h> // Needs to be included before any OpenImageIO file
+@@ -775,7 +776,8 @@ RenderContext::updateScene(const std::string& filename)
+         return false;
+     } else {
+         RenderTimer funcTimer(mRenderStats->mUpdateSceneTime);
+-        readSceneFromFile(filename, *mSceneContext);
++        if (modoSceneMemory(filename)) { scene_rdl2::rdl2::AsciiReader reader(*mSceneContext); reader.fromString(modoReadSceneMemory(filename)); }
++        else readSceneFromFile(filename, *mSceneContext);
+         mSceneUpdated = true;
+ 
+         return checkGeometryChangesRequireReload();
+@@ -2129,6 +2131,7 @@ RenderContext::loadScene(std::stringstream &initMessages)
+     // Load each scene file in order.
+     const auto& sceneFiles = mOptions.getSceneFiles();
+     for (const auto& sceneFile : sceneFiles) {
++        if (modoSceneMemory(sceneFile)) { asciiReader.fromString(modoReadSceneMemory(sceneFile)); continue; }
+         if (!sceneFile.empty()) {
+             mRenderStats->logLoadingScene(initMessages, sceneFile);
+             // Grab the file extension and convert it to lower case.

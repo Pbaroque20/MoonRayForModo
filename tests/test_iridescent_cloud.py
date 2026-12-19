@@ -169,6 +169,181 @@ class DepthBlock(unittest.TestCase):
         self.assertLess(middle, 60.0)
         self.assertEqual(held[1], rows)
 
+    def test_a_rim_block_is_the_baked_distance_at_the_items_scale(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        values = [0.0, 100.0, 250.0, 0.0, 50.0, 400.0, 10.0, 0.0]
+        rows = (2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, -1, -1, -1, 1)
+        source = pathlib.Path(folder.name) / 'rim.mlv'
+        source.write_bytes(b'MLV1' + struct.pack('<3I', 2, 2, 2) + struct.pack('<f', 400.0) + struct.pack('<16f', *rows)
+                           + struct.pack('<8f', *values))
+        asked = []
+        def made(path, grid, cells=40):
+            asked.append(cells)
+            return ('rim-%s-%d' % (grid, cells), source)
+        with mock.patch.object(vdb_preview, '_made', made):
+            held = vdb_preview.rim_block('cap.vdb', 'rim_depth', (2, 2, 5))
+            # Made once: asked again, the same file.
+            self.assertEqual(vdb_preview.rim_block('cap.vdb', 'rim_depth', (2, 2, 5))[0], held[0])
+        data = pathlib.Path(held[0]).read_bytes()
+        self.assertEqual(struct.unpack('<8f', data[84:]), tuple(v * 3.0 for v in values))
+        self.assertEqual(struct.unpack('<f', data[16:20])[0], 1200.0)
+        self.assertEqual(held[1], rows)
+        # Read finer than the viewport's copies: between coarse cells the bends drew lines across the colours.
+        self.assertEqual(asked[0], vdb_preview.RIM_CELLS)
+        self.assertGreaterEqual(vdb_preview.RIM_CELLS, 100)
+        with mock.patch.object(vdb_preview, '_made', lambda path, grid, cells=40: None):
+            self.assertIsNone(vdb_preview.rim_block('own.vdb', 'rim_depth'))
+
+
+class BuiltInPatches(unittest.TestCase):
+    """Shape: Built-in Patches (the user, 2026-12-18, "baked"): thin, broken patches of cloud the kit makes into a VDB in
+    its cache (cloud_patches, modo_vdb_grid --patches), rendered from that file as from one's own, by every engine. No
+    engine's GPU programs change. Rendered by MoonRay through Package for Render on a scene the kit read
+    (tools/probe_cl_cloud_patches.py): the patches, coloured at their edges near the sun."""
+    def test_its_controls_and_their_defaults(self):
+        attributes = entities.catalog()['IridescentCloudVolume']['attributes']
+        self.assertEqual(attributes['shape']['default'], 0)  # saved scenes' clouds keep their VDB
+        self.assertEqual(attributes['shape']['enum'], {'VDB file': 0, 'built-in patches': 1, 'built-in pileus': 2})
+        self.assertEqual(list(attributes)[0], 'shape')
+        defaults = {key: attributes[key]['default'] for key in ('patch_width', 'patch_thickness', 'patch_size', 'coverage', 'softness',
+                                                                 'stretch', 'seed', 'patch_detail')}
+        self.assertEqual(defaults, {'patch_width': 1000.0, 'patch_thickness': 80.0, 'patch_size': 150.0, 'coverage': 0.5,
+                                    'softness': 0.5, 'stretch': 1.5, 'seed': 1, 'patch_detail': 256})
+        form = (ROOT / 'kit/MoonRayForModo/entities.cfg').read_text(encoding='utf-8')
+        for key in ('coverage', 'patch_size', 'patch_detail'):
+            self.assertIn('IridescentCloudVolume$mr_' + key, form)
+        # Shape, a choice, through its choice command.
+        self.assertRegex(form, r'cmd moonray\.entity\.choice\d+_\d+ \?">\s*<atom type="Label">shape</atom>')
+
+    def test_the_cloud_renders_from_the_baked_file(self):
+        from moonray_modo import cloud_patches
+        asked = {}
+        def baked(get, kind='patches'):
+            asked.update({key: get(key) for key in cloud_patches.SETTINGS}, kind=kind)
+            return pathlib.Path('C:/cache/CloudPatches/made.vdb')
+        with mock.patch.object(cloud_patches, 'baked', baked), \
+                mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: ('C:/cache/made.depth.mlv', ROWS)):
+            held = entities.fog_as_rain(cloud(shape=1, coverage=0.7, seed=4))
+        self.assertEqual(held['cloud']['model'], 'C:/cache/CloudPatches/made.vdb')
+        self.assertEqual(held['cloud']['density_grid'], 'density')
+        self.assertEqual((asked['coverage'], asked['seed'], asked['patch_size'], asked['kind']), (0.7, 4, 150.0, 'patches'))
+        # Built-in Pileus: the cap made the same way, its own kind; its droplets' depth in from its edge along the cap
+        # (its rim grid; the user, 2026-12-18: its colours should flood the cloud, not ring the sun).
+        rims = []
+        def rim(path, grid, scale):
+            rims.append((path, grid))
+            return ('C:/cache/rim.depth.mlv', ROWS)
+        with mock.patch.object(cloud_patches, 'baked', baked), mock.patch.object(vdb_preview, 'rim_block', rim), \
+                mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: self.fail('through the sheet')):
+            capped = entities.fog_as_rain(cloud(shape=2))
+        self.assertEqual(capped['cloud']['model'], 'C:/cache/CloudPatches/made.vdb')
+        self.assertEqual(asked['kind'], 'pileus')
+        self.assertEqual(rims, [('C:/cache/CloudPatches/made.vdb', 'rim_depth')])
+        self.assertEqual(capped['parameters']['cloud_depth_file'], 'C:/cache/rim.depth.mlv')
+        # A file baked before the rim grid (or none in it): the depth through the cloud, as before.
+        with mock.patch.object(cloud_patches, 'baked', baked), mock.patch.object(vdb_preview, 'rim_block', lambda *a: None), \
+                mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: ('C:/cache/through.depth.mlv', ROWS)):
+            self.assertEqual(entities.fog_as_rain(cloud(shape=2))['parameters']['cloud_depth_file'], 'C:/cache/through.depth.mlv')
+        # Patches keep the depth through the cloud.
+        with mock.patch.object(cloud_patches, 'baked', baked), \
+                mock.patch.object(vdb_preview, 'rim_block', lambda *a: self.fail('patches have no rim grid')), \
+                mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: None):
+            entities.fog_as_rain(cloud(shape=1))
+        for own in ('shape',) + cloud_patches.SETTINGS:
+            self.assertNotIn(own, held['parameters'])
+        # Shape at VDB File: one's own file, as before.
+        with mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: None), \
+                mock.patch.object(vdb_preview, 'rim_block', lambda *a: self.fail('one\'s own file has no rim grid')):
+            self.assertEqual(entities.fog_as_rain(cloud(shape=0))['cloud']['model'], 'C:/clouds/veil.vdb')
+
+    def test_settings_name_their_file(self):
+        from moonray_modo import cloud_patches
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch('moonray_modo.moonlightipr_materials.cache_folder', lambda: pathlib.Path(folder)):
+            first = cloud_patches.target({'coverage': 0.5})
+            self.assertEqual(first, cloud_patches.target({'coverage': 0.5, 'seed': 1}))  # the default seed
+            self.assertNotEqual(first, cloud_patches.target({'coverage': 0.6}))
+            self.assertEqual(first.parent.name, 'CloudPatches')
+            self.assertNotEqual(first, cloud_patches.target({'coverage': 0.5}, 'pileus'))
+        held = cloud_patches.settings({'coverage': 3, 'patch_detail': 5, 'stretch': 'x'})
+        self.assertEqual((held['coverage'], held['patch_detail'], held['stretch']), (1.0, 64, 1.5))
+
+    def test_a_new_cloud_starts_with_patches_and_the_viewport_draws_them(self):
+        source = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_entities.py').read_text(encoding='utf-8')
+        self.assertIn("item.channel(entities.CHANNEL_PREFIX+'shape').set(1)", source)
+        self.assertNotIn("if name=='IridescentCloudVolume':\n                    path=ask_vdb()", source)
+        self.assertIn("made=cloud_patches.ready(values,cloud_patches.KINDS[channel('shape','i')])", source)
+
+    @unittest.skipUnless((ROOT / 'build/native-avx/bin/modo_vdb_grid.exe').is_file(), 'modo_vdb_grid not built here')
+    def test_the_generator_covers_what_is_asked_and_repeats_itself(self):
+        import os
+        import subprocess
+        tool = ROOT / 'build/native-avx/bin/modo_vdb_grid.exe'
+        env = dict(os.environ, PATH=str(ROOT / 'toolchain/msys64/ucrt64/bin') + os.pathsep + os.environ.get('PATH', ''))
+        def bake(folder, name, coverage, seed):
+            vdb, block = pathlib.Path(folder) / (name + '.vdb'), pathlib.Path(folder) / (name + '.mlv')
+            for command in ([str(tool), '--patches', str(vdb), '1000', '80', '150', str(coverage), '0.5', '1.5', str(seed), '96'],
+                            [str(tool), str(vdb), 'density', '96', str(block)]):
+                done = subprocess.run(command, env=env, capture_output=True)
+                if done.returncode:
+                    self.skipTest('modo_vdb_grid does not run here: %r' % done.stdout[-300:])
+            return block.read_bytes()
+        def covered(block):
+            nx, ny, nz = struct.unpack_from('<3i', block, 4)
+            values = struct.unpack_from('<%df' % (nx * ny * nz), block, 84)
+            column = [sum(values[z * nx * ny + i] for z in range(nz)) for i in range(nx * ny)]
+            return sum(1 for v in column if v > 0.02 * max(column)) / float(96 * 96)
+        with tempfile.TemporaryDirectory() as folder:
+            once, again = bake(folder, 'a', 0.5, 7), bake(folder, 'b', 0.5, 7)
+            self.assertEqual(once, again)
+            self.assertNotEqual(once, bake(folder, 'c', 0.5, 8))
+            self.assertAlmostEqual(covered(once), 0.5, delta=0.15)
+            self.assertLess(covered(bake(folder, 'd', 0.2, 7)), covered(once))
+            # The pileus: a cap, the same for the same settings, reaching further down with more coverage.
+            def cap(name, coverage):
+                vdb, block = pathlib.Path(folder) / (name + '.vdb'), pathlib.Path(folder) / (name + '.mlv')
+                for command in ([str(tool), '--pileus', str(vdb), '1000', '60', '150', str(coverage), '0.5', '1.5', '3', '96'],
+                                [str(tool), str(vdb), 'density', '96', str(block)]):
+                    self.assertEqual(subprocess.run(command, env=env, capture_output=True).returncode, 0)
+                return block.read_bytes()
+            low, again_low, deep = cap('p', 0.3), cap('q', 0.3), cap('r', 0.9)
+            self.assertEqual(low, again_low)
+            self.assertGreater(struct.unpack_from('<3i', deep, 4)[1], struct.unpack_from('<3i', low, 4)[1])
+            # Its rim grid: how far in from the edge, along the cap, in metres: about nothing at the edge, the most at
+            # the crown, near the arc from crown to edge (its reach, 25 + 75 x coverage degrees, of a dome some 500 m
+            # about).
+            vdb, block = pathlib.Path(folder) / 'r.vdb', pathlib.Path(folder) / 'r-rim.mlv'
+            self.assertEqual(subprocess.run([str(tool), str(vdb), 'rim_depth', '40', str(block)], env=env, capture_output=True).returncode, 0)
+            data = block.read_bytes()
+            nx, ny, nz = struct.unpack_from('<3i', data, 4)
+            rim = struct.unpack_from('<%df' % (nx * ny * nz), data, 84)
+            across = [max(rim[(nz // 2 * ny + y) * nx + x] for y in range(ny)) for x in range(nx)]
+            crown = max(across)
+            self.assertGreater(crown, 400.0)
+            self.assertLess(crown, 1500.0)
+            self.assertLess(min(across[0], across[-1]), 0.15 * crown)
+            self.assertGreater(across[nx // 2], 0.6 * crown)
+            # Below Softness 1 the cap is heaped in billows (the user, 2026-12-18: a cloud like the photograph's): over
+            # its middle, the density through the sheet varies from place to place far more than the smooth cap's
+            # (measured 0.47 against 0.07 of their means).
+            def lumpiness(name, softness):
+                vdb, block = pathlib.Path(folder) / (name + '.vdb'), pathlib.Path(folder) / (name + '.mlv')
+                for command in ([str(tool), '--pileus', str(vdb), '1000', '60', '150', '0.6', str(softness), '1.5', '3', '96'],
+                                [str(tool), str(vdb), 'density', '96', str(block)]):
+                    self.assertEqual(subprocess.run(command, env=env, capture_output=True).returncode, 0)
+                data = block.read_bytes()
+                nx, ny, nz = struct.unpack_from('<3i', data, 4)
+                cells = struct.unpack_from('<%df' % (nx * ny * nz), data, 84)
+                columns = [sum(cells[(z * ny + y) * nx + x] for y in range(ny))
+                           for z in range(nz // 4, 3 * nz // 4) for x in range(nx // 4, 3 * nx // 4)]
+                columns = [c for c in columns if c > 0]
+                mean = sum(columns) / len(columns)
+                return (sum((c - mean) ** 2 for c in columns) / len(columns)) ** 0.5 / mean
+            smooth = lumpiness('smooth', 1.0)
+            self.assertLess(smooth, 0.2)
+            self.assertGreater(lumpiness('billowy', 0.3), 3.0 * smooth)
+
 
 if __name__ == '__main__':
     unittest.main()

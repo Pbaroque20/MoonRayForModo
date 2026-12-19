@@ -14,12 +14,11 @@ active = None
 
 
 def scene_motion():
-    """Whether the scene asks for motion blur now: Motion Blur in its render settings, or on the camera rendered through
-    at this moment (host.rendered_camera: a Camera Sequence's for the frame), as Render takes it (panel._motion_wanted)."""
+    """Whether the scene asks for motion blur now: Motion Blur on the camera rendered through at this moment
+    (host.rendered_camera: a Camera Sequence's for the frame), as Render takes it (panel._motion_wanted). Render Settings
+    had a Motion Blur of its own that blurred every camera; the camera alone says, and the preview's Motion Blur in RT for
+    realtime (the user, 2026-12-18)."""
     try:
-        from . import properties
-        if properties.scene_settings().get('final_motion'):
-            return True
         import modo
         return host.camera_motion_blur(modo.Scene())
     except Exception:
@@ -46,11 +45,9 @@ def camera_status(first, last, step=1, camera=None):
     """What the frames first to last (by step) will be rendered with, for Render Animation's window (the user,
     2026-12-16: "show the user the status of motion blur and depth of field for the active camera"): the camera rendered
     through (a Camera Sequence's for each frame, else the MoonRay camera chosen, else the render camera), whether it
-    blurs and has depth of field, and Motion Blur in Render Settings, which blurs every camera. Text, a line a camera."""
+    blurs and has depth of field. Text, a line a camera."""
     import modo
-    from . import properties
     scene = modo.Scene()
-    every = bool(properties.scene_settings().get('final_motion'))
     runs = []  # [camera name, motion, dof, first frame, last frame]
     try:
         from . import camera_sequence
@@ -69,7 +66,7 @@ def camera_status(first, last, step=1, camera=None):
         motion, dof = camera_switches(item)
         runs = [[item.name, motion, dof, first, last]]
     def said(name, motion, dof):
-        blur = 'on (Render Settings)' if every else ('on (camera)' if motion else 'off')
+        blur = 'on (camera)' if motion else 'off'
         return '%s: motion blur %s, depth of field %s' % (name, blur, 'on' if dof else 'off')
     if len(runs) == 1:
         return said(*runs[0][:3])

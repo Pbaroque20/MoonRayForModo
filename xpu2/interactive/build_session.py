@@ -51,7 +51,7 @@ def sha_text(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()[:32]
 
 
-def build_session(source, runtime, async_build, out, cpu_test=False):
+def build_session(source, runtime, async_build, out, cpu_test=False, isa='both'):
     source, runtime, async_build, out = (Path(p).resolve() for p in (source, runtime, async_build, out))
     out.mkdir(parents=True, exist_ok=False)
     verify(runtime, json.loads((HERE / 'reference-lock.json').read_text()))
@@ -86,33 +86,48 @@ def build_session(source, runtime, async_build, out, cpu_test=False):
         import threading
         from build_geom import build_geom
         # And the displaced hard edges' rule it includes (native-port/modo_hard_edges.h).
-        key = sha_text('|'.join(sha(HERE / n) for n in ('xpu2_geom.cc', 'xpu2_geom.h', 'build_geom.py', '../../native-port/modo_hard_edges.h')) + '|' + str(source))
-        cached = out.parent / 'geom-cache' / key
-        geom_result = {}
+        variants = {}
+        for target in {'avx': ('avx',), 'both': ('avx', 'avx2')}[isa]:
+            print('Building XPU2 ' + target.upper(), flush=True)
+            fast = target == 'avx2'
+            work = out / 'avx2' if fast else out
+            work.mkdir(exist_ok=True)
+            key = sha_text('|'.join(sha(HERE / n) for n in ('xpu2_geom.cc', 'xpu2_geom.h', 'build_geom.py', '../../native-port/modo_hard_edges.h'))
+                           + '|' + str(source) + '|' + target)
+            cached = out.parent / 'geom-cache' / key
+            geom_result = {}
 
-        def make_geom():
-            if (cached / 'xpu2_geom.dll').is_file():
-                shutil.copytree(cached, out / 'geom')
-                geom_result.update(json.loads((out / 'geom' / 'build.json').read_text(encoding='utf-8')), cached=str(cached))
-                return
-            geom_result.update(build_geom(source, out / 'geom'))
-            if geom_result.get('status') == 'passed':
-                shutil.copytree(out / 'geom', cached, dirs_exist_ok=True)
-        geom_thread = threading.Thread(target=make_geom)
-        geom_thread.start()
-        try:
-            kernels, kernel_flags = bc6h_kernels(source, out / 'bc6h')
-            exe, report['native_build'] = build_units(source, [HERE / 'xpu2_session.cc', HERE / 'xpu2_scene.cc', HERE / 'xpu2_cpu.cc', HERE / 'xpu2_meshopt.cc', HERE / 'xpu2_bc6h.cc'], out / 'native',
-                                                      [runtime / 'libembree4.dll', runtime / 'librendering_lpe.dll',
-                                                       runtime / 'librendering_displayfilter.dll', runtime / 'libdeepfile.dll',
-                                                       runtime / 'libOpenEXR-3_4.dll', runtime / 'libImath-3_2.dll', *kernels, '-lcfgmgr32', '-lwinmm', '-lbcrypt', '-lws2_32', '-liphlpapi'],
-                                                      ['-I' + str(v) for v in include] + ['-I' + str(source / 'upstream/meshoptimizer/src'), '-DXPU2_SPLIT_UNITS'] + kernel_flags)
-        finally:
-            geom_thread.join()
-        geom = geom_result
-        report['geom_build'] = geom
-        if geom['status'] != 'passed':
-            raise RuntimeError('xpu2_geom.dll failed to build: ' + geom.get('error', '')[-500:])
+            def make_geom():
+                if (cached / 'xpu2_geom.dll').is_file():
+                    shutil.copytree(cached, work / 'geom')
+                    geom_result.update(json.loads((work / 'geom/build.json').read_text(encoding='utf-8')), cached=str(cached))
+                    return
+                geom_result.update(build_geom(source, work / 'geom', target))
+                if geom_result.get('status') == 'passed':
+                    shutil.copytree(work / 'geom', cached, dirs_exist_ok=True)
+
+            geom_thread = threading.Thread(target=make_geom)
+            geom_thread.start()
+            try:
+                kernels, kernel_flags = bc6h_kernels(source, work / 'bc6h', target)
+                # Enable only AVX2 above the baseline. Do not assume FMA or BMI2.
+                flags = ['-mavx2', '-DXPU2_AVX2_SESSION'] if fast else ['-mno-avx2']
+                exe, native = build_units(source, [HERE / n for n in ('xpu2_session.cc', 'xpu2_scene.cc', 'xpu2_cpu.cc', 'xpu2_meshopt.cc', 'xpu2_bc6h.cc')],
+                    work / 'native', [runtime / 'libembree4.dll', runtime / 'librendering_lpe.dll',
+                    runtime / 'librendering_displayfilter.dll', runtime / 'libdeepfile.dll',
+                    runtime / 'libOpenEXR-3_4.dll', runtime / 'libImath-3_2.dll', *kernels, '-lcfgmgr32', '-lwinmm', '-lbcrypt', '-lws2_32', '-liphlpapi'],
+                    ['-I' + str(v) for v in include] + ['-I' + str(source / 'upstream/meshoptimizer/src'), '-DXPU2_SPLIT_UNITS',
+                    '-mno-fma'] + flags + kernel_flags)
+            finally:
+                geom_thread.join()
+            suffix = '_avx2' if fast else ''
+            report['native_build'+suffix] = native
+            report['geom_build'+suffix] = geom_result
+            geom = work / 'geom/xpu2_geom.dll'
+            if geom_result.get('status') != 'passed' or geom_result.get('isa') != target or sha(geom) != geom_result['dll_sha256']:
+                raise RuntimeError('XPU2 geometry build failed for ' + target + ': ' + geom_result.get('error', '')[-500:])
+            variants['moonray_xpu2'+suffix+'.exe'] = exe
+            variants['xpu2_geom'+suffix+'.dll'] = geom
         rt = out / 'runtime-xpu2'
         (rt / 'adaptive').mkdir(parents=True)
         (rt / 'material').mkdir(parents=True)
@@ -124,8 +139,8 @@ def build_session(source, runtime, async_build, out, cpu_test=False):
         (rt / 'dwa').mkdir(parents=True)
         (rt / 'dwalobes').mkdir(parents=True)
         (rt / 'extras').mkdir(parents=True)
-        shutil.copyfile(exe, rt / 'moonray_xpu2.exe')
-        shutil.copyfile(out / 'geom' / 'xpu2_geom.dll', rt / 'xpu2_geom.dll')
+        for name, binary in variants.items():
+            shutil.copyfile(binary, rt / name)
         for name in ('async_gpu.ptx', 'material/async_material.ptx', 'maps/async_maps.ptx', 'lights/async_lights.ptx', 'lobes/async_lobes.ptx', 'volumes/async_volumes.ptx', 'volumemaps/async_volumes.ptx', 'dwa/async_dwa.ptx', 'dwalobes/async_dwalobes.ptx', 'extras/async_extras.ptx', 'adaptive/async_adaptive.ptx',
                      'bc_1D_integrator_points_4096_sequences_of_1024.bin',
                      'ppd_2D_integrator_points_4096_sequences_of_1024.bin'):
@@ -153,7 +168,7 @@ def build_session(source, runtime, async_build, out, cpu_test=False):
         # the kit's scenes ask of it. As the reference's it gives every Output Mode the shading with its lines.
         for name in ('ToonDisplayFilter.so', 'ToonDisplayFilter.so.proxy'):
             shutil.copyfile(source / 'build/native-renderer-avx/bin' / name, rt / name)
-        libraries = closure(objdump, runtime, [exe] + proxies + filters + [out / 'geom' / 'xpu2_geom.dll'])
+        libraries = closure(objdump, runtime, list(variants.values()) + proxies + filters)
         for p in libraries:
             shutil.copyfile(p, rt / p.name)
         # The scene library as the kit's MoonRay has it (build/native-renderer-avx): the reference's declares none of the
@@ -173,6 +188,8 @@ def build_session(source, runtime, async_build, out, cpu_test=False):
                                                           'dwa/async_dwa.ptx', 'dwalobes/async_dwalobes.ptx', 'extras/async_extras.ptx',
                                                           'adaptive/async_adaptive.ptx')},
                     'libraries': [p.name for p in libraries], 'proxies': len(proxies)}
+        if isa == 'both':
+            manifest['avx2'] = {n: sha(rt / n) for n in ('moonray_xpu2_avx2.exe', 'xpu2_geom_avx2.dll')}
         (rt / 'xpu2-runtime.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
         report.update(status='passed', runtime=str(rt), **manifest)
     except Exception as error:
@@ -186,7 +203,8 @@ if __name__ == '__main__':
     for n in ('source', 'runtime', 'build', 'output'):
         p.add_argument('--' + n, type=Path, required=True)
     p.add_argument('--cpu-test', action='store_true', help='allow GPU program sources changed since the build (CPU-only tests)')
+    p.add_argument('--isa', choices=('avx','both'), default='both', help='Always include the AVX fallback')
     a = p.parse_args()
-    r = build_session(a.source, a.runtime, a.build, a.output, a.cpu_test)
+    r = build_session(a.source, a.runtime, a.build, a.output, a.cpu_test, a.isa)
     print(json.dumps({k: v for k, v in r.items() if k in ('status', 'error', 'runtime', 'proxies')}, indent=2), flush=True)
     raise SystemExit(r['status'] != 'passed')

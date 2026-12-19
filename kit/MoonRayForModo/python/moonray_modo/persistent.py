@@ -14,6 +14,26 @@ from .session_files import swap_in
 
 
 
+# What was last written to each of the session's small files (important.txt, draft.txt), by path: written again only where
+# it changes. Written at every submit, each step of a drag XPU2 RT follows swapped them in while the session read them,
+# and Windows refused the swap until it had (session_files.swap_in tries for up to 0.4 s): a step held Modo's thread up to
+# 0.5 s, on the user's Render Boolean scene through a MoonRay camera (2026-12-18).
+_WRITTEN = {}
+
+
+def _write_small(root, name, text):
+    """A small file the session reads as a whole (name, in its folder root), staged and swapped in, only where its text is
+    not what was last written there (or the file is gone: a session started again in the same folder)."""
+    target = Path(root) / name
+    key = str(target)
+    if _WRITTEN.get(key) == text and target.is_file():
+        return
+    staged = target.with_suffix('.tmp')
+    staged.write_text(text, encoding='ascii')
+    swap_in(staged, target)
+    _WRITTEN[key] = text
+
+
 def write_outlines(root):
     """Rhea's outlines and style (Preferences: Rhea style, outlines with Vector gradient alone: "on vector", "off vanilla") for XPU2 RT, read by its session in folder root as each frame begins
     (draft.txt): a change shows at the next picture, not only once the scene is opened again (it was a setting XPU2
@@ -21,8 +41,7 @@ def write_outlines(root):
     if root is None:
         return
     try:
-        staged=Path(root)/'draft.tmp';staged.write_text(('on' if native.xpu2_rhea_outlines() else 'off')+' '+native.xpu2_rhea_style(),encoding='ascii')
-        swap_in(staged,Path(root)/'draft.txt')
+        _write_small(root,'draft.txt',('on' if native.xpu2_rhea_outlines() else 'off')+' '+native.xpu2_rhea_style())
     except (OSError,AttributeError,TypeError):pass
 
 
@@ -163,6 +182,7 @@ class Session(QtCore.QObject):
         self.root=Path(self.workspace.name)
         self.latest=None;self.sent=None;self.applied=None;self.signature=None
         self.scene_memory=False;self.mappings={};self.command_channel=None
+        self.xpu2_isa=None
         self.partial='';self.stopping=False;self.closed=False;self.view='beauty'
         from .idle_release import IdleRelease
         self.idle=IdleRelease(self,self._release_idle,lambda:self.running() and not self.stopping and self.sent is None)
@@ -214,7 +234,7 @@ class Session(QtCore.QObject):
         self.idle.cancel()
         # Whether the render takes the tiles with the most in them first: read by MoonRay as each render begins.
         try:
-            staged=self.root/'important.tmp';staged.write_text('1' if important else '0',encoding='ascii');swap_in(staged,self.root/'important.txt')
+            _write_small(self.root,'important.txt','1' if important else '0')
         except (OSError,AttributeError):pass
         write_outlines(getattr(self,'root',None))
         request=dict(text=text,runtime=Path(runtime),threads=threads,mode=mode,id=generation,bucket_size=bucket_size,prepared=prepared,
@@ -225,7 +245,9 @@ class Session(QtCore.QObject):
         signature=(str(runtime),threads,mode,bucket_size,moonray_mode)+native.source_switches()+(xpu2_chosen(self),)
         self.latest=request
         retry=getattr(self,'_retry_xpu2',False);self._retry_xpu2=False
-        if self.running() and (signature!=self.signature or (retry and getattr(self,'xpu2_refused',None))):
+        # XPU2 has its own pair even if the selected MoonRay folder is AVX-only.
+        isa_changed=(getattr(self,'xpu2_active',False) and self.xpu2_isa!=native.cpu_instruction_set())
+        if self.running() and (signature!=self.signature or isa_changed or (retry and getattr(self,'xpu2_refused',None))):
             # A preference changed (XPU2's among them), or a render started by hand (retry_xpu2): XPU2 may try again.
             self.xpu2_refused=None
             self.stopping=True;self.process.kill();return
@@ -339,7 +361,8 @@ class Session(QtCore.QObject):
         # The view again, now that it is known whose: Denoised Beauty is XPU2's own (realtime), the beauty MoonRay's.
         self.select_view(self.view)
         if self.xpu2_active:
-            program=native.xpu2_runtime()/'moonray_xpu2.exe'
+            self.xpu2_isa=native.cpu_instruction_set()
+            program=native.xpu2_program()
             for key,value in native.xpu2_environment(request['runtime']).items():env.insert(key,value)
         self.process.setProcessEnvironment(env);self.process.setWorkingDirectory(str(self.root))
         self.process.setProgram(str(program))
@@ -349,7 +372,8 @@ class Session(QtCore.QObject):
         args[args.index('-in')+1]=str(scene)
         if binary:args[2:2]=['-in',str(binary)]
         self.process.setArguments(args)
-        self.status.emit('Starting persistent MoonRay session')
+        if not request.pop('_avx_retry', False):
+            self.status.emit('Starting persistent MoonRay session')
         self.process.start()
 
     def _dispatch(self):
@@ -483,14 +507,39 @@ class Session(QtCore.QObject):
                 self.ready.emit(generation)
         self.partial=self.partial[-65536:]
 
+    def _retry_avx(self, code):
+        if self.closed or self.stopping or not self.latest or not self.signature:
+            return False
+        if getattr(self, 'xpu2_active', False):
+            if not native.retry_xpu2_avx(self.process.program(), code):
+                return False
+            # The fallback scene renderer and PATH must follow General as well.
+            from .cpu_isa import portable_root
+            fallback = portable_root(self.latest['runtime'])
+        else:
+            fallback = native.retry_avx(self.signature[0], code)
+            if fallback is None:
+                return False
+        self.latest['runtime'] = fallback
+        self.latest['_avx_retry'] = True
+        self.sent = self.applied = None
+        self._release_mappings()
+        # Relaunch the latest complete request with the same mode, including XPU.
+        QtCore.QTimer.singleShot(0, self._launch)
+        return True
+
     def _error(self,error):
         if error==QtCore.QProcess.FailedToStart and not self.stopping and not self.closed:
+            if self._retry_avx(None):
+                return
             self._release_mappings()
             self.failed.emit('Cannot start persistent MoonRay: '+self.process.errorString())
 
     def _exit(self,code,status):
         self.idle.cancel()
         self._read()
+        if code and self._retry_avx(code):
+            return
         if getattr(self,'xpu2_active',False) and not self.stopping and not self.closed:
             # XPU2 ended without saying why: MoonRay takes the preview over.
             self.xpu2_refused='ended unexpectedly (0x%08X; see Render Log)'%(code&0xffffffff)

@@ -42,7 +42,10 @@ class SwapIn(unittest.TestCase):
     def test_every_session_file_goes_through_it(self):
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/persistent.py').read_text(encoding='utf-8')
         self.assertNotIn('staged.replace(', source)
-        self.assertGreaterEqual(source.count('swap_in(staged,'), 8)
+        # important.txt and draft.txt through _write_small, which swaps them in the same way (only where they change).
+        self.assertGreaterEqual(source.count('swap_in(staged,'), 6)
+        self.assertIn('    swap_in(staged, target)\n', source)
+        self.assertEqual(source.count("_write_small(self.root,'important.txt'") + source.count("_write_small(root,'draft.txt'"), 2)
 
 
 if __name__ == '__main__':

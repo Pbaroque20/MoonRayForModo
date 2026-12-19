@@ -1,0 +1,15 @@
+diff --git a/lib/common/grid_util/Arg.cc b/lib/common/grid_util/Arg.cc
+index 9efc610..02c6284 100644
+--- a/lib/common/grid_util/Arg.cc
++++ b/lib/common/grid_util/Arg.cc
+@@ -167,6 +167,10 @@ Arg::msg(const std::string &msg) const
+     }
+ 
+     if (mTlSvr) {
++#ifdef MOONRAY_WINDOWS_DESKTOP
++        std::cerr << "Telnet debugging is unavailable in the Windows desktop renderer.\n";
++        flag = false;
++#else
+         // output to TlSvr if necessary
+         if (!mTlSvr->send(msg)) flag = false; // blocking function
+ #endif

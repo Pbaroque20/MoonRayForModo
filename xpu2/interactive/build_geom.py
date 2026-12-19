@@ -18,7 +18,7 @@ from fallback import environment  # noqa: E402
 from reference_runtime import sha  # noqa: E402
 
 
-def build_geom(source, out):
+def build_geom(source, out, isa='avx'):
     source, out = Path(source).resolve(), Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     root = source / 'build/native-renderer-avx'
@@ -27,6 +27,9 @@ def build_geom(source, out):
     linked = block(ninja, 'build bin/librendering_geom.dll moonray/lib/rendering/geom/librendering_geom.dll.a:')
     compiler = source / 'toolchain/msys64/ucrt64/bin/g++.exe'
     flags = [f for f in shlex.split(' '.join(compiled[k] for k in ('DEFINES', 'FLAGS', 'INCLUDES'))) if f != '-Drendering_geom_EXPORTS']
+    # Use the same MoonRay geometry ABI in both processes. Only XPU2's own
+    # tessellator changes instruction set. Keep the session's rounding rules.
+    flags += [{'avx':'-mno-avx2','avx2':'-mavx2'}[isa], '-mno-fma', '-fno-fast-math', '-ffp-contract=off']
     libs = [str(root / 'moonray/lib/rendering/geom/librendering_geom.dll.a')]
     libs += [v if v.startswith('-') else str((root / v).resolve()) for v in shlex.split(linked['LINK_LIBRARIES'])]
     dll = out / 'xpu2_geom.dll'
@@ -34,7 +37,7 @@ def build_geom(source, out):
     r = subprocess.run(cmd, env=environment(compiler.parent, out), capture_output=True, text=True, timeout=900,
                        creationflags=subprocess.CREATE_NO_WINDOW)
     (out / 'compile.log').write_text(r.stdout + r.stderr, encoding='utf-8')
-    report = {'status': 'passed' if r.returncode == 0 and dll.is_file() else 'failed',
+    report = {'isa': isa, 'status': 'passed' if r.returncode == 0 and dll.is_file() else 'failed',
               'sources': {str(p): sha(p) for p in (HERE / 'xpu2_geom.cc', HERE / 'xpu2_geom.h')}}
     if report['status'] == 'passed':
         report['dll_sha256'] = sha(dll)

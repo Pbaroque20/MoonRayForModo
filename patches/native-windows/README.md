@@ -1,8 +1,37 @@
 # Patches to OpenMoonRay for the native Windows build
 
-These patches are applied to OpenMoonRay's own source (`sources.json` names each repository, its commit and its
-patch) to build MoonRay natively on Windows with MinGW-w64 (UCRT64) for the MoonRay for Modo plugin. Most of them
-are portability changes. This file explains the ones whose reason is not obvious from the diff.
+These patches are applied to OpenMoonRay's own source to build MoonRay natively on Windows with MinGW-w64 (UCRT64)
+for the MoonRay for Modo plugin. This file explains the ones whose reason is not obvious from the diff.
+
+## The patches
+
+- `features/progressive-xpu.moonray.patch` captures native XPU beauty images only
+  when a pass has finished. `native-port/modo_pass_preview.h` shares a completed
+  image with the session without exposing the film while it changes.
+- `features/native-tile-history.moonray.patch` enables the native XPU tile
+  order for Auto and passes the render context to the CLI reporter.
+  `native-port/xpu_tile_progress.h` collects the tile history for the CLI
+  and persistent session. The Modo viewer handles the four fade levels.
+- `features/cross-isa.cmake_modules.patch` permits cross-building the AVX2 DSOs
+  without running the target metadata exporter on a processor that lacks AVX2.
+- `features/instance-indices.moonray.patch` records the existing lower-bound
+  check from `tools/port_instance_indices.py` so the series reproduces the build.
+
+- `<repository>.patch` is each repository's base patch: the Windows build itself, its portability changes.
+  `sources.json` names each repository, its commit and its base patch. MoonShine has none, for its changes are all
+  the plugin's own.
+- `features/` holds every change of the plugin's own as a patch of its own: the MoonRay Source Overrides and the rest,
+  including the Windows build's changes that a script made. They apply after the bases, in `features/series.json`'s
+  order, each on top of those before it. Each is named after its change and its repository
+  (`toon-terminator.moonray.patch`), and `series.json` names the script that made it, or the commit where none did.
+- Until 2026-12-18 the changes were edits that scripts (`tools/port_*.py`) made to the source tree, kept as one patch
+  per repository. `tools/split_native_patches.py` split them into the patches above, giving each line to the script
+  that made it, and checked that the bases and the patches rebuild the source tree byte for byte.
+- `tools/apply_feature_patches.py` applies them all to a clean checkout of each commit, or those a source tree lacks;
+  `--verify` checks that a tree is exactly its patches. A new change goes into a patch of its own at the end of the
+  series, not into the tree by a script.
+- `cl1-pool-scale.patch` is the CL1 pool scale change alone, for the one-library rebuild. In the series it is
+  `features/cl1-pool-scale.moonray.patch`.
 
 ## How MoonRay reads the switches of MoonRay Source Overrides
 
@@ -113,7 +142,7 @@ to mean anything there.
 - Every other output is unchanged: the display filter check, and a toon scene compared between MoonRay and the
   plugin's own preview renderer, give the same results as before the patch.
 
-## `moonray.patch`: toon materials on coarse smooth-shaded meshes (`MOONRAY_MODO_TOON_TERMINATOR`)
+## `features/toon-terminator.moonray.patch`: toon materials on coarse smooth-shaded meshes (`MOONRAY_MODO_TOON_TERMINATOR`)
 
 Applied by `tools/port_toon_terminator.py`. Active unless MoonRay is started with `MOONRAY_MODO_TOON_TERMINATOR=0`
 (the plugin's preference, on by default); with it 0 MoonRay renders exactly as its source does.
@@ -167,7 +196,7 @@ modes (two renders with it off differ as much).
 
 *Close up on the coarse torus.*
 
-## `moonray.patch`: a toon material's albedo output (`MOONRAY_MODO_TOON_ALBEDO`)
+## `features/toon-terminator.moonray.patch`: a toon material's albedo output (`MOONRAY_MODO_TOON_ALBEDO`)
 
 Applied by `tools/port_toon_terminator.py`, behind a switch of its own (the plugin's preference, on by default).
 
@@ -200,7 +229,7 @@ it does a `DwaBaseMaterial` one (`test-results/issue-129/check_albedo.py`).
 
 *The render, then denoised with the switch off (as noisy as rendered: the albedo guide is full of specks) and on.*
 
-## `mcrt_denoise.patch`: the denoiser cleans its guides first (`MOONRAY_MODO_DENOISE_CLEAN_GUIDES`)
+## `features/denoise-overrides.mcrt_denoise.patch`: the denoiser cleans its guides first (`MOONRAY_MODO_DENOISE_CLEAN_GUIDES`)
 
 Applied by `tools/port_denoise_overrides.py`, behind the preference "Denoiser cleans its guides first", on by default.
 The plugin starts `denoise.exe` with the same environment as MoonRay, so the switch reaches it.
@@ -233,7 +262,7 @@ denoising helped only by flattening bright highlights' edges, which would dim a 
 model the picture's brightness (`optixDenoiserComputeIntensity`), and OptiX's AOV model, each gave a picture identical to
 MoonRay's own (OptiX measures the brightness itself when it is not given one).
 
-## `moonray.patch`: volumes in Cryptomatte (`MOONRAY_MODO_CRYPTO_VOLUMES`)
+## `features/crypto-volumes.moonray.patch`: volumes in Cryptomatte (`MOONRAY_MODO_CRYPTO_VOLUMES`)
 
 Applied by `tools/port_crypto_volumes.py`, behind a switch of its own (the plugin's preference, on by default).
 
@@ -282,7 +311,7 @@ pane hide 0.76. The coverage is 0.76.
 
 *The check scene at 16 samples a pixel (vector): the render, the fog's own matte, and the boxes' matte with the switch off (bottom left, solid behind the fog) and on (bottom right, faded where the fog hides the box).*
 
-## `moonray.patch`: fog in front of a see-through surface in alpha (`MOONRAY_MODO_FOG_ALPHA`)
+## `features/fog-alpha.moonray.patch`: fog in front of a see-through surface in alpha (`MOONRAY_MODO_FOG_ALPHA`)
 
 Applied by `tools/port_fog_alpha.py`, behind a switch of its own (the plugin's preference, on by default).
 
@@ -325,7 +354,7 @@ scene without a presence surface the alpha is unchanged.
 
 *A pane of presence 0.4 with fog in front of it and sky behind (left); its alpha with the switch off, the pane alone (middle), and on, the fog counted in front of the pane (right). 16 samples a pixel, scalar.*
 
-## `moonray.patch`: a light the camera sees, in light path outputs (`MOONRAY_MODO_CAMERA_LIGHT_LPE`)
+## `features/camera-light-lpe.moonray.patch`: a light the camera sees, in light path outputs (`MOONRAY_MODO_CAMERA_LIGHT_LPE`)
 
 Applied by `tools/port_camera_light_lpe.py`, behind a switch of its own (the plugin's preference, on by default).
 
@@ -351,7 +380,7 @@ the channel for a compositor. A MoonRay EnvLight item has no such label, so soft
 
 XPU2 follows the switch (`modoSwitches` 8). Off, MoonRay is as its source has it, and pictures are as they were.
 
-## `moonray.patch`: mirrored meshes face outward (`MOONRAY_MODO_MIRRORED_MESHES`)
+## `features/mirrored-meshes.moonray.patch`: mirrored meshes face outward (`MOONRAY_MODO_MIRRORED_MESHES`)
 
 Applied by `tools/port_mirrored_meshes.py`, behind a switch of its own (the plugin's preference, on by default).
 
@@ -383,7 +412,7 @@ A cube of quads, lit from one side, mirrored and beside the same cube with the m
 XPU2 follows the switch (`modoSwitches` 16: the same winding reversal of a mirrored mesh it bakes; mirrored instances were
 already right) and gives the same values within its noise. Off, MoonRay is as its source has it, and pictures are as they were.
 
-## `scene_rdl2.patch`: MoonRay starts with any PATH (`MOONRAY_MODO_DSO_SEARCH`)
+## `features/dso-search.scene_rdl2.patch`: MoonRay starts with any PATH (`MOONRAY_MODO_DSO_SEARCH`)
 
 Applied by `tools/port_dso_search.py`, behind a switch of its own (the plugin's preference, on by default).
 
@@ -406,7 +435,7 @@ stops with the error above; with the switch on, the scene renders.
 The kit also hands MoonRay a PATH of folders only (`native.folders_only`), so a runtime without this patch starts too. Off,
 MoonRay is as its source has it.
 
-## `moonray.patch`: each Cryptomatte sample counted once (`MOONRAY_MODO_CRYPTO_ONCE`)
+## `features/crypto-once.moonray.patch`: each Cryptomatte sample counted once (`MOONRAY_MODO_CRYPTO_ONCE`)
 
 Applied by `tools/port_crypto_once.py`, behind a switch of its own (the plugin's preference, on by default).
 
@@ -433,7 +462,7 @@ over 1: 2 of 16 renders without this switch had one (one with fog in Cryptomatte
 off and none of 54 on. A rare race is not proven gone by this, but the exchange leaves no
 window for it.
 
-## `moonray.patch`: a stopped render finishing the tiles in hand (Stop finishes the tiles in hand)
+## `features/drain.moonray.patch`: a stopped render finishing the tiles in hand (Stop finishes the tiles in hand)
 
 Applied by `tools/port_drain.py`. The plugin's preference "Stop finishes the tiles in hand" (on by default) decides
 whether the plugin asks for it; off, MoonRay is stopped as its own source stops it.
@@ -461,7 +490,7 @@ A preview stopped part way with the switch on and with it off: on, the session i
 a finished one; off, the plugin does not ask, and stops as MoonRay's own stop does
 (`tools/probe_drain_override.py`).
 
-## `moonray.patch`: UsdPreviewSurface's specular colour (`MOONRAY_MODO_USD_SPECULAR`)
+## `features/usd-specular.moonray.patch`: UsdPreviewSurface's specular colour (`MOONRAY_MODO_USD_SPECULAR`)
 
 Applied by `tools/port_source_switches.py`, behind a switch of its own (the plugin's preference "UsdPreviewSurface
 specular colour", on by default).
@@ -485,7 +514,7 @@ A material made in the specular workflow, as USD and MaterialX assets often are,
 A ball in the specular workflow under a rectangle light, rendered with the switch on and off: on, it has its highlight;
 off, none (mean difference 47 across the picture).
 
-## `moonray.patch`: an image without alpha reads as opaque (`MOONRAY_MODO_OPAQUE_ALPHA`)
+## `features/opaque-alpha.moonray.patch`: an image without alpha reads as opaque (`MOONRAY_MODO_OPAQUE_ALPHA`)
 
 Applied by `tools/port_source_switches.py`, behind the preference "Images without alpha are opaque", on by default.
 
@@ -510,7 +539,7 @@ alpha channel is opaque, as `ImageMap`'s alpha-only mode documents. Off, OpenIma
 
 An `ImageMap` with `alpha_only` on a three-channel texture as a ball's albedo: white with the switch on, black with it off.
 
-## `moonshine.patch`: rough glass under a mirror smooth surface (`MOONRAY_MODO_TRANSMISSION_ROUGHNESS`)
+## `features/transmission-roughness.moonshine.patch`: rough glass under a mirror smooth surface (`MOONRAY_MODO_TRANSMISSION_ROUGHNESS`)
 
 Applied by `tools/port_source_switches.py`, behind the preference "Rough glass under a smooth surface", on by default.
 
@@ -533,7 +562,7 @@ lobes, which take the transmission roughness. Off, MoonRay's test on the surface
 A smooth glass ball with a transmission roughness of 0.6 in front of a small bright light: with the switch on the light
 seen through the ball is blurred, off it is sharp (mean difference 22).
 
-## `moonray.patch`: Auto renders on the graphics card first (`MOONRAY_MODO_AUTO_XPU`)
+## `features/auto-xpu.moonray.patch`: Auto renders on the graphics card first (`MOONRAY_MODO_AUTO_XPU`)
 
 Applied by `tools/port_source_switches.py`, behind the preference "Auto renders on the graphics card first", on by
 default. It is in Preferences > MoonRay > XPU (graphics card), not on the Source Overrides page.
@@ -557,7 +586,7 @@ Upstream's own branch, taken with the switch on. Off, Auto starts in vector mode
 The same scene in Auto: MoonRay's log says "Executing an XPU render since execution mode was set to auto." with the switch
 on, and "Executing a vectorized render since execution mode was set to auto." with it off.
 
-## `moonray.patch`: VDB fire from temperature or flames grids (`MOONRAY_MODO_SCALAR_EMISSION`)
+## `features/scalar-emission.moonray.patch`: VDB fire from temperature or flames grids (`MOONRAY_MODO_SCALAR_EMISSION`)
 
 Applied by `tools/port_scalar_emission.py`, behind a switch of its own (the plugin's preference, on by default).
 
@@ -590,7 +619,7 @@ distribution); its average matches MoonRay's within 0.001%, the card's and the p
 The MoonLightIPR preview follows it too: its single-number grid is expanded to grey colours once (`moonlightipr_volumes.py`).
 Off, MoonRay is as its source has it.
 
-## `moonray.patch`: a tilt-shift camera (`MOONRAY_MODO_TILT_SHIFT`)
+## `features/tilt-shift.moonray.patch`: a tilt-shift camera (`MOONRAY_MODO_TILT_SHIFT`)
 
 Applied by `tools/port_tilt_shift.py`, behind a switch of its own (the plugin's preference, on by default).
 
@@ -623,7 +652,7 @@ MoonRay as its source has it. The tilt shows only with depth of field on. XPU2 t
 it), and MoonLightIPR too (`moonlightipr_scene.lens_focus_tilt`, the kernel's `lensRay`). Its runtime holds
 `TiltShiftCamera.dll` and `TiltShiftCamera.so.proxy`, and the rebuilt `librendering_rndr.dll`.
 
-## `moonray.patch`: displaced hard edges stay sharp (`MOONRAY_MODO_DISPLACED_HARD_EDGES`)
+## `features/displaced-hard-edges.moonray.patch`: displaced hard edges stay sharp (`MOONRAY_MODO_DISPLACED_HARD_EDGES`)
 
 Applied by `tools/port_displaced_hard_edges.py` (after `tools/port_mirrored_meshes.py`), behind a switch of its own (the
 plugin's preference, on by default).
@@ -657,7 +686,7 @@ A box of 2.4 m sides, displaced 5 cm by an image, Modo's 40 degree smoothing (`t
 alone, in all three engines (2.4% of MoonRay's picture), the faces bit for bit as before, and no edge opens. MoonRay and XPU2
 differ by the same amount with the switch on as off (their sampling alone). Off, MoonRay is as its source has it.
 
-## `moonray.patch`: glass and mirrors past Total bounces (`MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL`)
+## `features/mirror-outside-total.moonray.patch`: glass and mirrors past Total bounces (`MOONRAY_MODO_MIRROR_OUTSIDE_TOTAL`)
 
 Applied by `tools/port_mirror_outside_total.py`, behind a switch of its own (the plugin's preference, on by default).
 
@@ -685,7 +714,7 @@ hit's mirror lobes first) and matches (0.894). MoonLightIPR follows one way at e
 crossing goes on past Total up to Mirror / Refraction, which the kit now hands it (scene form `f`). Off, MoonRay is as its
 source has it.
 
-## `moonray.patch`: light through thin glass to its shadows (`MOONRAY_MODO_THIN_GLASS_SHADOWS`)
+## `features/thin-glass-shadows.moonray.patch`: light through thin glass to its shadows (`MOONRAY_MODO_THIN_GLASS_SHADOWS`)
 
 Applied by `tools/port_thin_glass_shadows.py`, behind a switch of its own (the plugin's preference, on by default).
 
@@ -708,7 +737,7 @@ A thin glass pane (80% transmission, light blue) over a floor beside an opaque b
 (`dwaTreePresence`, `MatModoThinGlassShadows`) and MoonLightIPR (its presence any-hit, `thinGlassShadows`) do the same:
 XPU2 0.24 to 0.50 against MoonRay's 0.24 to 0.49. Off, MoonRay is as its source has it.
 
-## `moonshine.patch`: toon lines without gaps (`close_line_gaps`)
+## `features/toon-lines.moonshine.patch`: toon lines without gaps (`close_line_gaps`)
 
 A new attribute of `ToonDisplayFilter`, behind the preference "Toon lines without gaps", on by default; with it off the
 plugin does not write the attribute and the filter renders as MoonRay's own.
@@ -738,7 +767,7 @@ The result: with the switch on, the lines come out whole, one solid stroke along
 
 ![The material ball's toon lines alone, white on black, each edge one solid unbroken line](../../docs/images/toon-line-gaps-fixed.png)
 
-## `moonshine.patch`: toon lines apart from the shading (`output_mode`)
+## `features/toon-lines.moonshine.patch`: toon lines apart from the shading (`output_mode`)
 
 A new attribute of `ToonDisplayFilter`, behind the preference "Toon lines apart from the shading", on by default; with it
 off the plugin does not write the attribute and the filter renders as MoonRay's own.
@@ -763,7 +792,7 @@ without its lines. Two Toon filters, one of each, are two buffers of the preview
 Built (`ninja bin/ToonDisplayFilter.so bin/ToonDisplayFilter.so.proxy` in `build/native-renderer-avx`), and rendered by
 `tools/check_toon_lines.py`: each Output Mode's Toon channel, with and without closing the gaps.
 
-## `moonshine.patch`: toon lines in a colour (`ink_color`)
+## `features/toon-lines.moonshine.patch`: toon lines in a colour (`ink_color`)
 
 A new attribute of `ToonDisplayFilter`, behind the preference "Toon lines in a colour", on by default; with it off the
 plugin does not write the attribute and the lines are black, as MoonRay draws them. Asked in issue 134.
@@ -795,7 +824,7 @@ material ball: black ink, red ink, and the lines alone. Where there is no ink th
 black. The Ink Lines node gives the same values from the compositor program, the image tool and the probe's arithmetic
 (`tests/test_toon_ink_lines.py`).
 
-## `moonshine.patch`: toon lines smoothed (`smooth_lines`)
+## `features/toon-lines.moonshine.patch`: toon lines smoothed (`smooth_lines`)
 
 A new attribute of `ToonDisplayFilter`, behind the preference "Toon lines smoothed", on by default; with it off the plugin
 does not write the attribute and the lines are as MoonRay draws them. Asked in issue 134.
@@ -836,8 +865,8 @@ single-part one: alpha equal to the lines' cover (within half-float rounding), c
 
 ## `cl1-pool-scale.patch`: a larger store for rays in flight (no switch)
 
-The change is in `moonray.patch` too, which the build applies; the file alone is kept for the one-library rebuild
-(`tools/install_moonlightipr.py`).
+The change is `features/cl1-pool-scale.moonray.patch` in the series too, which the build applies; the file alone is
+kept for the one-library rebuild (`tools/install_moonlightipr.py`).
 
 `ThreadLocalState.cc` gives each thread four times MoonRay's store of CacheLine1 items, about 4 GB of address space at 16
 threads, touched only as it is used. In XPU mode, with many render outputs and adaptive sampling, MoonRay's own size runs
@@ -845,7 +874,7 @@ out and the render stops with "timed out whilst trying to allocate a CacheLine1"
 MoonRay Source Override; `MOONRAY_MODO_CL1_POOL_SCALE` sets another multiple, from 1 (MoonRay's own) to 8.
 
 
-## `moonray.patch`: the camera background seen (`MOONRAY_MODO_CAMERA_ONLY_LIGHTS`)
+## `features/camera-only-lights.moonray.patch`: the camera background seen (`MOONRAY_MODO_CAMERA_ONLY_LIGHTS`)
 
 Behind the preference "Camera Background seen in MoonRay", on by default (`tools/port_camera_only_lights.py`).
 
@@ -869,7 +898,7 @@ Built (`ninja bin/librendering_rndr.dll` in `build/native-renderer-avx`) and ren
 a red camera background: the gaps between the tiles are red with the switch on and black with it off
 (`tests/test_camera_only_lights.py` for the port itself).
 
-## `moonray.patch`: cookie filters and IES lights without blur (`MOONRAY_MODO_COOKIE_UNBLURRED`)
+## `features/cookie-unblurred.moonray.patch`: cookie filters and IES lights without blur (`MOONRAY_MODO_COOKIE_UNBLURRED`)
 
 Behind the preference "Cookie filters and IES lights without blur", on by default (`tools/port_cookie_unblurred.py`).
 
@@ -890,7 +919,58 @@ ISPC (through `CPP_modoCookieUnblurred`). With `MOONRAY_MODO_COOKIE_UNBLURRED=0`
 Built with the change above, and the lights soak frame rendered in scalar, vector and XPU modes, counting pixels that are
 not finite (`tests/test_cookie_unblurred.py` for the port itself).
 
-## `moonray.patch`: the Wireframe output through Dissolve (`MOONRAY_MODO_WIREFRAME_PRESENCE`)
+## `features/rotation-axis.patch`: rotation blur about the turn's axis (`MOONRAY_MODO_ROTATION_AXIS`)
+
+Behind the preference "Rotation blur about the turn's axis", on by default. A feature patch of its own,
+`features/rotation-axis.patch`, applied by `tools/apply_feature_patches.py` (`features/series.json`).
+
+### What MoonRay does
+
+A mesh with `use_rotation_motion_blur`, and every moving instance, is placed over the shutter by `MotionTransform::eval`:
+both transforms decomposed, the turn slerped and the translation lerped. The part turns about its own origin while that
+origin slides along the straight line between its two places. A part modelled with its origin off the axle (a wheel's
+rim, spokes and hub) therefore swings out of place: at 1/50 s a rim turning 91 degrees flew off to one side of its tyre.
+
+### The change
+
+`MotionTransform::initialize()` finds the point of the part's own space that moves least between its two transforms:
+the least squares solution of `q (L1 - L0) = p0 - p1`, held toward the origin, which for a turn is the point of the turn's
+axis nearest the origin (any rigid motion is a turn about one axis and a slide along it). `eval()` then places the part
+so that this point slides along its straight line while the part turns about it. A part that only slides is placed as
+before. MoonRay XPU's keys come from `eval()`, so they follow too. With `MOONRAY_MODO_ROTATION_AXIS=0` MoonRay places
+it as before. XPU2 does the same (`turnAxis` in `xpu2/interactive/cpu_scene.h`).
+
+### How it was checked
+
+The pivot maths against a true rotation of a point on a part whose origin is off the axle (exact mid-shutter, where the
+lerped origin was 0.57 units out), and the tyre renders at 1/50 to 1/500 s.
+
+## `features/rotation-keys.patch`: MoonRay XPU's keys along a turning part's arc (`MOONRAY_MODO_ROTATION_KEYS`)
+
+Behind the preference "Rotation motion keys", on by default. A feature patch of its own, `features/rotation-keys.patch`,
+applied by `tools/apply_feature_patches.py` (`features/series.json`).
+
+### What MoonRay does
+
+A mesh with `use_rotation_motion_blur` (which the kit writes on a mesh that turns while the shutter is open, where the
+render camera's Rotation Motion Blur is on) becomes an instance whose transform MoonRay slerps over the shutter. On the
+CPU, Embree follows that slerp exactly. OptiX can only lerp between a motion transform's keys, so MoonRay XPU sets the
+transform at a fixed 64 keys along the arc (`OptixGPUInstance::sNumMotionKeys`) and lerps between them, whatever the
+scene asks.
+
+### The change
+
+`OptixGPUInstance::numMotionKeys()` reads `MOONRAY_MODO_ROTATION_KEYS` once: a count from 2 to 129 is the number of keys;
+unset, 0 or out of bounds is 64, as MoonRay has it. The keys array holds up to 129. The kit sets the variable to the
+render camera's Rotation Motion Keys (the camera's MoonRay tab, default 16), the count XPU2 also takes, from the mesh's
+`curved_motion_blur_sample_count`, as its steps along the arc; with the preference off it sets 0.
+
+### How it was checked
+
+A tyre turning 182 degrees a frame, rendered at shutters of 1/50 to 1/500 s, its lettering smeared along the arc
+(`tests/test_render_cache_shutter.py` for the kit side).
+
+## `features/wireframe-presence.moonray.patch`: the Wireframe output through Dissolve (`MOONRAY_MODO_WIREFRAME_PRESENCE`)
 
 Behind the preference "Wireframe through Dissolve", on by default (`tools/port_wireframe_presence.py`).
 
@@ -914,7 +994,7 @@ the same (`async_integrator.h`, `Config::wireframePresence`).
 Built with the change above, and the outputs soak frame rendered in vector and XPU modes: the Dissolve cell's Wireframe
 stays within 0 to 1 (`tests/test_wireframe_presence.py` for the port itself).
 
-## `moonray.patch`: 8-bit textures by the sRGB curve (`MOONRAY_MODO_SRGB_CURVE`)
+## `features/srgb-curve.moonray.patch`: 8-bit textures by the sRGB curve (`MOONRAY_MODO_SRGB_CURVE`)
 
 Behind the preference "8-bit textures by the sRGB curve", on by default (`tools/port_srgb_curve.py`).
 
@@ -939,7 +1019,7 @@ below 0. With `MOONRAY_MODO_SRGB_CURVE=0` they raise it to 2.2 as before. XPU2 d
 `tests/test_srgb_curve.py` for the port and XPU2's matching code; the processing soak's EasyGrad cells against Modo's
 own render (round 49).
 
-## `moonray.patch`: open meshes refract alike from both sides (`MOONRAY_MODO_OPEN_MESH_REFRACTION`)
+## `features/open-mesh-refraction.moonray.patch`: open meshes refract alike from both sides (`MOONRAY_MODO_OPEN_MESH_REFRACTION`)
 
 Applied by `tools/port_open_mesh_refraction.py`, behind a switch of its own (the plugin's preference, on by default).
 

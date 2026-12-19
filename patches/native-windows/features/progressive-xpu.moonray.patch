@@ -1,0 +1,71 @@
+diff --git a/lib/rendering/rndr/RenderFrame.cc b/lib/rendering/rndr/RenderFrame.cc
+--- a/lib/rendering/rndr/RenderFrame.cc
++++ b/lib/rendering/rndr/RenderFrame.cc
+@@ -22,6 +22,7 @@
+ #include "PixSampleRuntimeVerify.h"
+ #include "RenderContext.h"
+ #include "RenderDriver.h"
++#include "modo_pass_preview.h"
+ #include "ResumeHistoryMetaData.h"
+ #include "TileSampleSpecialEvent.h"
+ #include "PathVisualizerManager.h"
+@@ -33,6 +34,12 @@
+ #ifdef RUNTIME_VERIFY_PIX_SAMPLE_SPAN // See RuntimeVerify.h
+ #define RUNTIME_VERIFY
+ #endif // end RUNTIME_VERIFY_PIX_SAMPLE_SPAN
++
++extern "C" ModoPassPreview* modoPassPreview()
++{
++    static ModoPassPreview preview;
++    return &preview;
++}
+ 
+ namespace moonray {
+ 
+@@ -188,6 +195,11 @@
+     //
+ 
+     bool canceled = false;
++
++    // The UI runs in another process. Keep the normal batch and CPU schedules.
++    modoPassPreview()->enabled.store(fs.mExecutionMode == mcrt_common::ExecutionMode::XPU &&
++        (fs.mRenderMode == RenderMode::PROGRESSIVE || fs.mRenderMode == RenderMode::PROGRESS_CHECKPOINT) &&
++        std::getenv("MOONRAY_MODO_SESSION") != nullptr);
+ 
+     switch(fs.mRenderMode) {
+     case RenderMode::BATCH:
+@@ -400,7 +412,8 @@
+             // must be run at the end of the pass.
+             bool hasDisplayFilters = driver->getDisplayFilterDriver().hasDisplayFilters()
+                 && !driver->areCoarsePassesComplete();
+-            bool clampPasses = hasDisplayFilters;
++            // Give the XPU preview a consistent film at each native pass boundary.
++            bool clampPasses = hasDisplayFilters || modoPassPreview()->enabled.load();
+             if (clampPasses) {
+                 for (clampPass = 1; clampPass < workQueue->getNumPasses(); ++clampPass) {
+                     // we are responsible for ensuring thread-safety
+diff --git a/lib/rendering/rndr/RenderFramePasses.cc b/lib/rendering/rndr/RenderFramePasses.cc
+--- a/lib/rendering/rndr/RenderFramePasses.cc
++++ b/lib/rendering/rndr/RenderFramePasses.cc
+@@ -13,6 +13,7 @@
+ #include <moonray/rendering/pbr/core/Scene.h>
+ 
+ #include "RenderDriver.h"
++#include "modo_pass_preview.h"
+ #include "AdaptiveRenderTilesTable.h"
+ #include <cmath>
+ #include <mutex>
+@@ -426,6 +427,13 @@
+     }
+ #   endif // end DEBUG
+ 
++    // Primary weights can precede queued GPU light contributions. Only here,
++    // after taskGroup.wait(), are all of this pass's samples accounted for.
++    if (!canceled && !driver->isDraining() && modoPassPreview()->enabled.load()) {
++        scene_rdl2::fb_util::RenderBuffer beauty;
++        driver->snapshotRenderBuffer(&beauty, true, false);
++        modoPassPreview()->publish(std::move(beauty));
++    }
+     if (stopAtPassBoundary) return RenderPassesResult::STOP_AT_PASS_BOUNDARY;
+     if (canceled) return RenderPassesResult::ERROR_OR_CANCEL;
+     if (driver->isDraining()) return RenderPassesResult::STOP_AT_PASS_BOUNDARY; // Modo: the frame ends here

@@ -1,0 +1,34 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 34be238..79d73e0 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -24,7 +24,9 @@ option(${PROJECT_NAME_UPPER}_BUILD_TESTING "Whether or not to build the unittest
+ # Find dependencies
+ # ================================================
+ if (MOONRAY_USE_OPTIX)
+-    find_package(CUDAToolkit REQUIRED) # built-in
++    if(NOT TARGET CUDA::cudart)
++        find_package(CUDAToolkit REQUIRED)
++    endif()
+     find_package(OptiX REQUIRED)
+ endif()
+ 
+diff --git a/lib/denoiser/OptixDenoiserImpl.cc b/lib/denoiser/OptixDenoiserImpl.cc
+index 777684c..bba3b3d 100644
+--- a/lib/denoiser/OptixDenoiserImpl.cc
++++ b/lib/denoiser/OptixDenoiserImpl.cc
+@@ -284,6 +284,14 @@ OptixDenoiserImpl::createOptixContext(OptixLogCallback logCallback,
+ {
+     *errorMsg = "";
+ 
++#if defined(_WIN32)
++    // Windows CUDA driver capability check; optixInit verifies OptiX ABI support.
++    int cudaVersion = 0;
++    if (cudaDriverGetVersion(&cudaVersion) != cudaSuccess || cudaVersion < 12000) {
++        *errorMsg = "CUDA driver unavailable or too old (CUDA 12 required)";
++        return false;
++    }
++#else
+     int major, minor;
+     if (!getNVIDIADriverVersion(&major, &minor)) {
+         *errorMsg = "Unable to query NVIDIA driver version";

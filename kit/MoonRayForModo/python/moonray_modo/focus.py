@@ -9,6 +9,52 @@ test per mesh placement first.
 import math
 
 IDENTITY = [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]
+# Faces are tested in runs of this many near one another, each run's box first (_chunks_of): a ray then meets few
+# triangles of a heavy mesh, so the Focus tool can say the distance under the cursor as it moves (the user, 2026-12-18),
+# not only where clicked. Sixteen and groups of 32 were quickest on the user's 405,000-face scene of CAD parts, whose
+# long thin triangles make big boxes (a pick 5.6 ms on average, 15 at most; with 256 and 64, 35 and 117).
+CHUNK = 16
+# And the runs in groups of this many, each group's box tested before its runs': a ray meets a few dozen boxes.
+GROUP = 32
+# Each mesh's box and runs, worked out the first time a ray needs them, for its points and faces as read: kept while
+# the scenes asked of keep that reading of the mesh, however often they are made again around it (realtime makes a new
+# scene at each edit and each step of a camera's move, and a mesh moved keeps its points and faces), and let go when a
+# scene no longer has it. Worked out again for every new scene, every mesh's runs first, a click after a camera move
+# went through every face of the scene before its ray (2.9 s on the user's 405,000-face scene, 2026-12-18).
+_HELD = {'scene': None, 'boxes': {}, 'chunks': {}}
+
+
+def _plain(sequence):
+    """A mesh's points or faces as the plain list they stand for: rows.Rows keeps the run of numbers Modo gave and
+    reads it item by item through Python; its list, made once and kept with it, is read at C speed."""
+    rows = getattr(sequence, 'rows', None)
+    return rows() if callable(rows) else sequence
+
+
+def _box_of(vertices):
+    """The box of a mesh's points in its own space, (low, high), worked out once: from the run of numbers itself where
+    the points are a rows.Rows (no list made for a mesh no ray comes near)."""
+    held = _HELD['boxes'].get(id(vertices))
+    if held is not None and held[0] is vertices:
+        return held[1]
+    data = getattr(vertices, 'data', None)
+    if data is not None and getattr(vertices, 'width', 0) == 3 and len(data) >= 3:
+        axes = [data[k::3] for k in range(3)]
+    else:
+        axes = [[p[k] for p in vertices] for k in range(3)]
+    box = ([min(a) for a in axes], [max(a) for a in axes]) if axes[0] else None
+    _HELD['boxes'][id(vertices)] = (vertices, box)
+    return box
+
+
+def _keep_for(scene):
+    """The boxes and runs kept for the meshes a new scene still has, the others let go."""
+    _HELD['scene'] = scene
+    meshes = scene.get('meshes') or []
+    points = {id(m.get('vertices')) for m in meshes}
+    both = {(id(m.get('vertices')), id(m.get('faces'))) for m in meshes}
+    _HELD['boxes'] = {k: v for k, v in _HELD['boxes'].items() if k in points}
+    _HELD['chunks'] = {k: v for k, v in _HELD['chunks'].items() if k in both}
 
 
 def ray(camera, width, height, u, v):
@@ -45,20 +91,91 @@ def inverse(m):
             (d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det]
 
 
-def box_hit(origin, direction, low, high, nearest):
+def box_entry(origin, direction, low, high, nearest):
+    """Where a ray enters a box (0 where it starts inside), if it does before nearest; else None."""
     start, end = 0.0, nearest
     for k in range(3):
         if abs(direction[k]) < 1e-12:
             if origin[k] < low[k] or origin[k] > high[k]:
-                return False
+                return None
             continue
         one, two = (low[k] - origin[k]) / direction[k], (high[k] - origin[k]) / direction[k]
         if one > two:
             one, two = two, one
         start, end = max(start, one), min(end, two)
         if start > end:
-            return False
-    return True
+            return None
+    return start
+
+
+def box_hit(origin, direction, low, high, nearest):
+    return box_entry(origin, direction, low, high, nearest) is not None
+
+
+def _first(entry):
+    return entry[0]
+
+
+def _entered(o, d, boxes, nearest):
+    """The boxes ((low, high, ...) each) a ray enters before nearest, nearest first, each with where it enters."""
+    found = []
+    for box in boxes:
+        enter = box_entry(o, d, box[0], box[1], nearest)
+        if enter is not None:
+            found.append((enter, box))
+    found.sort(key=_first)
+    return found
+
+
+# A number's ten low bits spread three apart, for interleaving three of them (a Morton code).
+_SPREAD = [sum(1 << (3 * b) for b in range(10) if i >> b & 1) for i in range(1024)]
+
+
+def _near_order(vertices, faces):
+    """The mesh's face indices in the order of where they stand: along a Morton curve through each face's first corner.
+    Runs cut from it hold faces near one another. In the order a mesh has its faces, a modelled part's are scattered
+    over it: each run's box was as big as the part, and a ray tried most of its faces (97,000 a ray on the user's
+    405,000-face scene, 2026-12-18; 0.46 s a pick)."""
+    firsts = [vertices[face[0]] if len(face) else None for face in faces]
+    shown = [p for p in firsts if p is not None]
+    if not shown:
+        return []
+    axes = [[p[k] for p in shown] for k in range(3)]
+    low = [min(a) for a in axes]
+    scale = [1023.0 / ((max(a) - lo) or 1.0) for a, lo in zip(axes, low)]
+    lx, ly, lz = low
+    kx, ky, kz = scale
+    spread = _SPREAD
+    codes = [spread[int((p[0] - lx) * kx)] | spread[int((p[1] - ly) * ky)] << 1 | spread[int((p[2] - lz) * kz)] << 2
+             if p is not None else -1 for p in firsts]
+    return sorted((i for i in range(len(faces)) if codes[i] >= 0), key=codes.__getitem__)
+
+
+def _chunks_of(mesh, vertices, faces):
+    """A mesh's faces in runs of CHUNK faces near one another (_near_order), (low, high, face indices) each, its box in
+    the mesh's own space; the runs in groups of GROUP, (low, high, runs) each. Kept for the points and faces (vertices,
+    faces: as the mesh has them)."""
+    key = (id(vertices), id(faces))
+    held = _HELD['chunks'].get(key)
+    if held is not None and held[0] is vertices and held[1] is faces:
+        return held[2]
+    held_points, held_faces = vertices, faces
+    vertices, faces = _plain(vertices), _plain(faces)
+    order = _near_order(vertices, faces)
+    runs = []
+    for start in range(0, len(order), CHUNK):
+        members = order[start:start + CHUNK]
+        corners = [vertices[c] for index in members for c in faces[index]]
+        if not corners:
+            continue
+        axes = [[p[k] for p in corners] for k in range(3)]
+        runs.append(([min(a) for a in axes], [max(a) for a in axes], members))
+    groups = []
+    for start in range(0, len(runs), GROUP):
+        members = runs[start:start + GROUP]
+        groups.append(([min(r[0][k] for r in members) for k in range(3)], [max(r[1][k] for r in members) for k in range(3)], members))
+    _HELD['chunks'][key] = (held_points, held_faces, groups)
+    return groups
 
 
 def depth(scene, u, v):
@@ -74,13 +191,24 @@ def hit(scene, u, v, placed=False):
     eye, direction = ray(scene['camera'], scene['width'], scene['height'], u, v)
     nearest = math.inf
     struck = None
+    # What is kept is for the meshes of the scene asked of (_keep_for).
+    if _HELD['scene'] is not scene:
+        _keep_for(scene)
     kept = _boolean_filter(scene, eye, direction)
+    # Every placement of every mesh whose box the ray enters, nearest first, and in each its groups and runs nearest
+    # first: a surface met ends the look at anything whose box starts beyond it. In the scene's order a part far behind
+    # was searched before the one in front (41,000 faces tried a ray on the user's scene, 2026-12-18).
+    ahead = []
     for mesh in scene.get('meshes', []):
-        vertices, faces = mesh.get('vertices') or [], mesh.get('faces') or []
-        if not vertices or not faces:
+        held_points, held_faces = mesh.get('vertices'), mesh.get('faces')
+        if not held_points or not held_faces:
             continue
-        low = [min(p[k] for p in vertices) for k in range(3)]
-        high = [max(p[k] for p in vertices) for k in range(3)]
+        # The mesh's box (_box_of), worked out once; read from every point at every ray, it was most of a ray's time on
+        # a heavy mesh. Its runs (_chunks_of) only once a ray meets it.
+        box = _box_of(held_points)
+        if box is None:
+            continue
+        low, high = box
         for number, placement in enumerate(mesh['instances'] if 'instances' in mesh else [mesh.get('matrix', IDENTITY)]):
             m = [float(value) for value in placement]
             back = inverse(m)
@@ -90,32 +218,47 @@ def hit(scene, u, v, placed=False):
             moved = [eye[k] - m[12 + k] for k in range(3)]
             o = [moved[0] * back[k] + moved[1] * back[3 + k] + moved[2] * back[6 + k] for k in range(3)]
             d = [direction[0] * back[k] + direction[1] * back[3 + k] + direction[2] * back[6 + k] for k in range(3)]
-            if not box_hit(o, d, low, high, nearest):
-                continue
-            ox, oy, oz = o
-            dx, dy, dz = d
-            for index, face in enumerate(faces):
-                a = vertices[face[0]]
-                ax, ay, az = a[0], a[1], a[2]
-                for n in range(1, len(face) - 1):
-                    b, c = vertices[face[n]], vertices[face[n + 1]]
-                    e1x, e1y, e1z = b[0] - ax, b[1] - ay, b[2] - az
-                    e2x, e2y, e2z = c[0] - ax, c[1] - ay, c[2] - az
-                    px, py, pz = dy * e2z - dz * e2y, dz * e2x - dx * e2z, dx * e2y - dy * e2x
-                    det = e1x * px + e1y * py + e1z * pz
-                    if -1e-14 < det < 1e-14:
-                        continue
-                    tx, ty, tz = ox - ax, oy - ay, oz - az
-                    s = (tx * px + ty * py + tz * pz) / det
-                    if s < 0.0 or s > 1.0:
-                        continue
-                    qx, qy, qz = ty * e1z - tz * e1y, tz * e1x - tx * e1z, tx * e1y - ty * e1x
-                    w = (dx * qx + dy * qy + dz * qz) / det
-                    if w < 0.0 or s + w > 1.0:
-                        continue
-                    t = (e2x * qx + e2y * qy + e2z * qz) / det
-                    if 1e-6 < t < nearest and (kept is None or kept(mesh, t)):
-                        nearest, struck = t, (mesh, index, number)
+            enter = box_entry(o, d, low, high, nearest)
+            if enter is not None:
+                ahead.append((enter, mesh, number, o, d))
+    ahead.sort(key=_first)
+    for enter, mesh, number, o, d in ahead:
+        if enter >= nearest:
+            break
+        held_points, held_faces = mesh['vertices'], mesh['faces']
+        groups = _chunks_of(mesh, held_points, held_faces)
+        vertices, faces = _plain(held_points), _plain(held_faces)
+        ox, oy, oz = o
+        dx, dy, dz = d
+        for group_enter, group in _entered(o, d, groups, nearest):
+            if group_enter >= nearest:
+                break
+            for run_enter, run in _entered(o, d, group[2], nearest):
+                if run_enter >= nearest:
+                    break
+                for index in run[2]:
+                    face = faces[index]
+                    a = vertices[face[0]]
+                    ax, ay, az = a[0], a[1], a[2]
+                    for n in range(1, len(face) - 1):
+                        b, c = vertices[face[n]], vertices[face[n + 1]]
+                        e1x, e1y, e1z = b[0] - ax, b[1] - ay, b[2] - az
+                        e2x, e2y, e2z = c[0] - ax, c[1] - ay, c[2] - az
+                        px, py, pz = dy * e2z - dz * e2y, dz * e2x - dx * e2z, dx * e2y - dy * e2x
+                        det = e1x * px + e1y * py + e1z * pz
+                        if -1e-14 < det < 1e-14:
+                            continue
+                        tx, ty, tz = ox - ax, oy - ay, oz - az
+                        s = (tx * px + ty * py + tz * pz) / det
+                        if s < 0.0 or s > 1.0:
+                            continue
+                        qx, qy, qz = ty * e1z - tz * e1y, tz * e1x - tx * e1z, tx * e1y - ty * e1x
+                        w = (dx * qx + dy * qy + dz * qz) / det
+                        if w < 0.0 or s + w > 1.0:
+                            continue
+                        t = (e2x * qx + e2y * qy + e2z * qz) / det
+                        if 1e-6 < t < nearest and (kept is None or kept(mesh, t)):
+                            nearest, struck = t, (mesh, index, number)
     if struck is None:
         return None
     return (nearest,) + (struck if placed else struck[:2])

@@ -1,0 +1,43 @@
+diff --git a/lib/rendering/rndr/RenderContext.cc b/lib/rendering/rndr/RenderContext.cc
+index 7d1eac5..a17e738 100644
+--- a/lib/rendering/rndr/RenderContext.cc
++++ b/lib/rendering/rndr/RenderContext.cc
+@@ -902,16 +902,28 @@ RenderContext::startFrame(const bool simulationMode)
+             executionModeString += ".";
+             mExecutionMode = ExecutionMode::SCALAR;
+         } else {
+-            // Uncomment the following to have AUTO mode start with XPU:
+-            //   executionModeString = "Executing an XPU render since execution mode was set to auto.";
+-            //   allowUnsupportedXPUFeatures = false; // want to fall back if unsupported
+-            //   mExecutionMode = ExecutionMode::XPU;
+-            // If there is an error setting up the GPU, we will fall back to vector mode
+-            // in GeometryManager::updateGPUAccelerator().
+-
+-            // AUTO mode starts with vector mode
+-            executionModeString = "Executing a vectorized render since execution mode was set to auto.";
+-            mExecutionMode = ExecutionMode::VECTORIZED;
++            // Modo: with MOONRAY_MODO_AUTO_XPU, Auto starts with XPU (upstream's own commented branch), falling back
++            // where the scene has what XPU does not support: XPU > Vector > Scalar. Off, as MoonRay's source.
++            static const bool modoAutoXpu = [] {
++                const char *value = std::getenv("MOONRAY_MODO_AUTO_XPU");
++                return !value || value[0] != '0';
++            }();
++            if (modoAutoXpu) {
++                executionModeString = "Executing an XPU render since execution mode was set to auto.";
++                allowUnsupportedXPUFeatures = false; // want to fall back if unsupported
++                mExecutionMode = ExecutionMode::XPU;
++            } else {
++                // Uncomment the following to have AUTO mode start with XPU:
++                //   executionModeString = "Executing an XPU render since execution mode was set to auto.";
++                //   allowUnsupportedXPUFeatures = false; // want to fall back if unsupported
++                //   mExecutionMode = ExecutionMode::XPU;
++                // If there is an error setting up the GPU, we will fall back to vector mode
++                // in GeometryManager::updateGPUAccelerator().
++
++                // AUTO mode starts with vector mode
++                executionModeString = "Executing a vectorized render since execution mode was set to auto.";
++                mExecutionMode = ExecutionMode::VECTORIZED;
++            }
+         }    
+     }
+ 

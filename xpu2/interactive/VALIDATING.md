@@ -9,7 +9,7 @@ their random numbers, so a CPU-lane pixel and a GPU pixel follow the same path u
 **device split (VER-3)** must agree within 0.0001 on every 8x8 block's mean. Against MoonRay XPU, the renderer XPU2
 implements and falls back to, which draws other random numbers, XPU2 must **converge**: at 1024 samples a pixel no
 pixel past 0.08 and no 8x8 block's mean past 0.015. Bit-for-bit agreement is the stricter level the kit also measures
-(`--rule exact`). The checks below test the gates from four sides.
+(`--rule exact`). The checks below include a direct comparison of the two CPU builds.
 
 ## The app, and the scenes
 
@@ -40,6 +40,13 @@ python validate.py all --runtime <runtime-xpu2> --scene <scene.rdlb> [--scene <m
   Store's Python starts see their own private application data, and the session finds no compiled GPU programs.
 
 ## The checks
+
+**CPU instruction sets** (`isa`). On an AVX2 workstation, run
+`validate.py isa --runtime <runtime-xpu2> --scene <scene.rdla> --out <output>`.
+It renders the same scene in each executable on the CPU with geometry caching off,
+checks every pixel for an exact match and writes a heat map. The check requires a
+paired runtime and AVX2 support. Asking for `isa` alone returns exit code 2 when
+either is unavailable. The `all` suite skips this comparison on an AVX-only host.
 
 | Check | What it renders or reads | Passes when |
 |---|---|---|

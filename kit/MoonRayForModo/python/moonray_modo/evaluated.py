@@ -578,6 +578,81 @@ def _unpack(data,held):
             segment['uv_sets']=[_row(entry,held) if isinstance(entry,dict) else entry for entry in segment.get('uv_sets',[])]
 
 
+def shutter_open(time):
+    """When Modo's render cache places the surfaces it gives for the scene at time (seconds): with Motion Blur on on
+    Modo's render camera, where they stand as that camera's shutter opens, time + (Blur Offset - Blur Length / 2)
+    frames (its endpoint T0, which the adapter reads as each surface's matrix), not at time itself; else time. The
+    cache evaluates the scene at its current time whatever time it is updated to (tools/probe_cl_tire_direct.py).
+    tools/probe_cl_tire_cache.py: a tyre turning 182 degrees a frame stood 45.5 degrees early with a half-frame
+    shutter, 91 with a whole one, exact with Motion Blur off."""
+    try:
+        import modo
+        scene = modo.Scene()
+        camera = scene.renderCamera
+        if camera is None or not int(camera.channel('motionBlur').get()):
+            return float(time)
+        early = float(camera.channel('blurOff').get()) - float(camera.channel('blurLen').get()) / 2
+        fps = float(scene.fps)
+        if not (math.isfinite(early) and math.isfinite(fps) and fps > 0):
+            return float(time)
+        return float(time) + early / fps
+    except Exception:
+        return float(time)
+
+
+def _product(a, b):
+    """Two row-major 4x4 matrices (row vectors, as the adapter and worldMatrix give them) multiplied, a then b."""
+    return [sum(a[r * 4 + k] * b[k * 4 + c] for k in range(4)) for r in range(4) for c in range(4)]
+
+
+def _inverse(m):
+    """The inverse of an affine row-major 4x4 matrix (row vectors: translation in its last row); None where singular."""
+    a = [m[0:3], m[4:7], m[8:11]]
+    det = (a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+           + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]))
+    if not det or not math.isfinite(det):
+        return None
+    inv = [[(a[(c + 1) % 3][(r + 1) % 3] * a[(c + 2) % 3][(r + 2) % 3] - a[(c + 1) % 3][(r + 2) % 3] * a[(c + 2) % 3][(r + 1) % 3]) / det
+            for c in range(3)] for r in range(3)]
+    t = m[12:15]
+    moved = [-sum(t[k] * inv[k][c] for k in range(3)) for c in range(3)]
+    return [inv[0][0], inv[0][1], inv[0][2], 0, inv[1][0], inv[1][1], inv[1][2], 0, inv[2][0], inv[2][1], inv[2][2], 0,
+            moved[0], moved[1], moved[2], 1]
+
+
+def placed_at_time(data, time):
+    """The surfaces of a render cache reading put where they stand at time, where the cache placed them as the render
+    camera's shutter opened (shutter_open): each moved as its item moved between the two, its world matrix read at
+    both (Modo gives an item's world matrix at any time). The kit reads the shutter's ends itself (animation.
+    capture_frame), so a reading half a shutter early blurred a turning tyre before the frame, its frame standing where
+    it was a moment before (the user, 2026-12-17: "The labeling on the tires should be unreadable when downing the
+    shutter speed"). Points a deformer moves stay as the cache gives them. Returns how many were moved."""
+    opened = shutter_open(time)
+    if abs(opened - float(time)) < 1e-9 or not data.get('surfaces'):
+        return 0
+    import modo
+    from .host import world_matrix
+    scene = modo.Scene()
+    turns, moved = {}, 0
+    for surface in data['surfaces']:
+        identity = surface.get('source_item') or ''
+        if not surface.get('matrix') or not identity:
+            continue
+        if identity not in turns:
+            try:
+                item = scene.item(identity)
+                back = _inverse(world_matrix(item, opened))
+                turns[identity] = _product(back, world_matrix(item, float(time))) if back else None
+            except Exception:
+                turns[identity] = None
+        turn = turns[identity]
+        if turn is None:
+            continue
+        surface['matrix'] = _product(surface['matrix'], turn)
+        moved += 1
+    return moved
+
+
 def capture(time, path=None, displaced=True, only=None, before=None, kept=True, direct=True):
     """Modo's render cache read: every surface, and each surface's segments. only (item identifiers) and before (the
     reading before): the segments of those items' surfaces alone, the others' taken from before by their item, material
@@ -619,8 +694,9 @@ def capture(time, path=None, displaced=True, only=None, before=None, kept=True, 
             except AttributeError:rows=None
         held=Path(folder)/'geometry.rows'
         error=None
+        moment=float(time)
         if live is not None:
-            error=live(float(time),int(displaced),str(output).encode('utf-8'),str(held).encode('utf-8'),listed)
+            error=live(moment,int(displaced),str(output).encode('utf-8'),str(held).encode('utf-8'),listed)
             if error:
                 # Not to be read now (Modo updating it, another time, gone, a surface's segments not given) or failed:
                 # a cache made anew, as before. A render never fails on the live cache's account.
@@ -633,9 +709,9 @@ def capture(time, path=None, displaced=True, only=None, before=None, kept=True, 
             # The meshes' long rows of numbers come as they are, in a file of their own: written out as text and
             # read back, they were most of what a reading took.
             rows.argtypes=[ctypes.c_double,ctypes.c_int,ctypes.c_char_p,ctypes.c_char_p];rows.restype=ctypes.c_char_p
-            error=rows(float(time),int(displaced),str(output).encode('utf-8'),str(held).encode('utf-8'))
+            error=rows(moment,int(displaced),str(output).encode('utf-8'),str(held).encode('utf-8'))
         elif live is None:
-            error=_bridge.MR_geometry_snapshot_file(float(time),int(displaced),str(output).encode('utf-8'))
+            error=_bridge.MR_geometry_snapshot_file(moment,int(displaced),str(output).encode('utf-8'))
         if error:
             raise ValueError('Modo evaluated geometry: '+error.decode('utf-8',errors='replace'))
         # A polygon tag in Windows' own code page read as such (geometry_cache.adapter_text).
@@ -644,6 +720,9 @@ def capture(time, path=None, displaced=True, only=None, before=None, kept=True, 
         if rows is not None:_unpack(data,memoryview(held.read_bytes()))
     if 'error' in data:
         raise ValueError('Modo evaluated geometry: ' + data['error'])
+    # Where the surfaces stand at time, not as the render camera's shutter opens (placed_at_time).
+    try:placed_at_time(data,time)
+    except Exception:pass
     if some is not None:
         earlier={(held.get('item'),held.get('material'),held.get('part')):held for held in before['prototypes'].values()}
         for key,held in list(data.get('prototypes',{}).items()):
@@ -706,6 +785,7 @@ def _capture_kept(time, path, displaced):
     except Exception:
         memory = None
     if memory and memory.get('held') is not None and memory.get('time') == float(time) and \
+            memory.get('moment') == geometry_cache._moment(time) and \
             memory.get('displaced') == bool(displaced) and geometry_cache._EDITS.quiet(memory):
         report.update(quiet=True, in_memory=True, render_cache=False)
         report['seconds'] = round(clock.perf_counter() - began, 3)

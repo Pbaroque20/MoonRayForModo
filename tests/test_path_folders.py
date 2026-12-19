@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import native_patches
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
 from moonray_modo import native
@@ -37,7 +39,7 @@ class Folders(unittest.TestCase):
         self.assertIn("'dso_search': (True, bool)", (ROOT / 'kit/MoonRayForModo/python/moonray_modo/preferences.py').read_text(encoding='utf-8'))
         self.assertIn('cmd moonray.pref.dsoSearch ?', (ROOT / 'kit/MoonRayForModo/preferences.cfg').read_text(encoding='utf-8'))
         self.assertIn("'moonray.pref.dsoSearch'", (ROOT / 'kit/MoonRayForModo/lxserv/moonray_preferences.py').read_text(encoding='utf-8'))
-        self.assertIn('MOONRAY_MODO_DSO_SEARCH', (ROOT / 'patches/native-windows/scene_rdl2.patch').read_text(encoding='utf-8'))
+        self.assertIn('MOONRAY_MODO_DSO_SEARCH', native_patches.text('scene_rdl2'))
 
 
 if __name__ == '__main__':

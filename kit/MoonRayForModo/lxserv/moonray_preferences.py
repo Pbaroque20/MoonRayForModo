@@ -165,6 +165,7 @@ class RuntimeBrowse(lxu.command.BasicCommand):
         if path:held().set('runtime',path)
 
 
+lx.bless(choice('cpu_isa', (('avx2', 'AVX2'), ('avx', 'AVX')), render_settings_changed), 'moonray.pref.cpuIsa')
 lx.bless(choice('open_engine',(('moonray','MoonRay'),('moonray_ls','MoonRay LS'),('moonlightipr','MoonLightIPR'))),'moonray.pref.engine')
 lx.bless(choice('environment_lighting',(('moonray','MoonRay: always'),('modo','Follow Modo: with Global Illumination on'))),'moonray.pref.environmentLighting')
 lx.bless(choice('environment_stacking',(('override','Override: each ray sees the topmost'),('add','Add: each adds to those under it'))),'moonray.pref.environmentStacking')
@@ -189,6 +190,8 @@ lx.bless(switch('round_edges'),'moonray.pref.roundEdges')
 lx.bless(switch('displaced_hard_edges'),'moonray.pref.displacedHardEdges')
 lx.bless(switch('camera_only_lights'),'moonray.pref.cameraOnlyLights')
 lx.bless(switch('cookie_unblurred'),'moonray.pref.cookieUnblurred')
+lx.bless(switch('rotation_keys'),'moonray.pref.rotationKeys')
+lx.bless(switch('rotation_axis'),'moonray.pref.rotationAxis')
 lx.bless(switch('wireframe_presence'),'moonray.pref.wireframePresence')
 lx.bless(switch('srgb_curve'),'moonray.pref.srgbCurve')
 lx.bless(switch('eight_bit_textures'),'moonray.pref.eightBitTextures')

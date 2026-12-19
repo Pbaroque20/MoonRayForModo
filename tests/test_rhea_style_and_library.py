@@ -25,8 +25,11 @@ class RheaStyle(unittest.TestCase):
     def test_draft_file_carries_the_style(self):
         # Read as text: importing persistent needs Qt, and its stand-ins would be left to the rest of the suite.
         source = (KIT / 'persistent.py').read_text(encoding='utf-8')
-        self.assertIn("staged.write_text(('on' if native.xpu2_rhea_outlines() else 'off')+' '+native.xpu2_rhea_style(),encoding='ascii')",
+        self.assertIn("_write_small(root,'draft.txt',('on' if native.xpu2_rhea_outlines() else 'off')+' '+native.xpu2_rhea_style())",
                       source)
+        # Written only where it changes: swapped in at every step of a drag XPU2 RT follows, it waited on the session
+        # reading it, up to 0.4 s a step (the user's scene, 2026-12-18).
+        self.assertIn("if _WRITTEN.get(key) == text and target.is_file():", source)
 
     def test_session_and_lines(self):
         session = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')

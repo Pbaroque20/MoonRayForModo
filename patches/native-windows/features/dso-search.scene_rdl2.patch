@@ -1,0 +1,121 @@
+diff --git a/lib/render/util/Files.cc b/lib/render/util/Files.cc
+index 3f0ac60..2cd179a 100644
+--- a/lib/render/util/Files.cc
++++ b/lib/render/util/Files.cc
+@@ -96,6 +96,27 @@ fileExists(const std::string& filePath)
+ bool
+ writeTest(const std::string& filePath, bool createDirectories)
+ {
++#ifdef _WIN32
++    const auto path = std::filesystem::u8path(filePath);
++    if (createDirectories && !path.parent_path().empty()) {
++        std::error_code error;
++        std::filesystem::create_directories(path.parent_path(), error);
++        if (error) return false;
++    }
++    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE,
++        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
++        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
++    const bool created = file != INVALID_HANDLE_VALUE;
++    if (!created && (GetLastError() == ERROR_FILE_EXISTS || GetLastError() == ERROR_ALREADY_EXISTS)) {
++        file = CreateFileW(path.c_str(), GENERIC_WRITE,
++            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
++            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++    }
++    if (file == INVALID_HANDLE_VALUE) return false;
++    CloseHandle(file);
++    if (created && !DeleteFileW(path.c_str())) return false;
++    return true;
++#else
+     // If the file exists, we're done.
+     if (access(filePath.c_str(), W_OK) == 0) {
+         return true;
+diff --git a/lib/scene/rdl2/DsoFinder.cc b/lib/scene/rdl2/DsoFinder.cc
+index badb0dc..5432f7c 100644
+--- a/lib/scene/rdl2/DsoFinder.cc
++++ b/lib/scene/rdl2/DsoFinder.cc
+@@ -25,6 +25,34 @@ static const std::string sOsPathSep(":");
+ 
+ using util::Args;
+ 
++// Modo: PATH entries that are not folders passed over (tools/port_dso_search.py).
++static bool
++modoDsoSearch()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_DSO_SEARCH");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++// Modo: whether a readable folder holds a file of this whole name, without throwing.
++static bool
++modoFolderHolds(const std::filesystem::path &folder, const std::string &name)
++{
++    std::error_code error;
++    if (!std::filesystem::is_directory(folder, error)) {
++        return false;
++    }
++    std::filesystem::directory_iterator entry(folder, std::filesystem::directory_options::skip_permission_denied, error);
++    for (; !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
++        if (entry->path().filename().string() == name) {
++            return true;
++        }
++    }
++    return false;
++}
++
+ std::string
+ DsoFinder::guessDsoPath()
+ {
+@@ -41,7 +69,9 @@ DsoFinder::guessDsoPath()
+     if (found == std::string::npos) { // single path
+         path = std::filesystem::path(pathEnv).make_preferred();
+ 
+-        if (std::filesystem::exists(path)) {
++        if (modoDsoSearch()) {
++            pathFound = modoFolderHolds(path, sRaasRender);
++        } else if (std::filesystem::exists(path)) {
+             for (auto const& dirEntry : std::filesystem::directory_iterator(path)) {
+                 if (dirEntry.path().filename().string() == sRaasRender) {
+                     pathFound = true;
+@@ -53,7 +83,9 @@ DsoFinder::guessDsoPath()
+         int counter = 0;
+         while (found != std::string::npos) {
+             path = std::filesystem::path(pathEnv.substr(counter, found - counter)).make_preferred();
+-            if (std::filesystem::exists(path)) {
++            if (modoDsoSearch()) {
++                pathFound = modoFolderHolds(path, sRaasRender);
++            } else if (std::filesystem::exists(path)) {
+                 for ( const auto & dirEntry : std::filesystem::directory_iterator(path)) {
+                     std::string file = dirEntry.path().stem().string();
+                     if (file == sRaasRender) {
+diff --git a/lib/scene/rdl2/SceneContext.cc b/lib/scene/rdl2/SceneContext.cc
+index 413c0c3..1d8bd67 100644
+--- a/lib/scene/rdl2/SceneContext.cc
++++ b/lib/scene/rdl2/SceneContext.cc
+@@ -791,10 +791,22 @@ SceneContext::loadAllSceneClasses()
+     std::string remaining(getDsoPath());
+     while (!remaining.empty()) {
+         // Grab the next path entry.
++#ifdef _WIN32
++        std::size_t colonPos = remaining.find_first_of(';');
++#else
+         std::size_t colonPos = remaining.find_first_of(':');
++#endif
+         std::string directory = remaining.substr(0, colonPos);
+         std::filesystem::path p(directory);
+-        if (std::filesystem::exists(p)) {
++        // Modo: an entry that is not a readable folder passed over (tools/port_dso_search.py).
++        static const bool modoDsoSearch = [] {
++            const char *value = std::getenv("MOONRAY_MODO_DSO_SEARCH");
++            return !value || value[0] != '0';
++        }();
++        std::error_code modoError;
++        if (modoDsoSearch && !std::filesystem::is_directory(p, modoError)) {
++            // Nothing to read here.
++        } else if (std::filesystem::exists(p)) {
+             for (auto const& dirEntry : std::filesystem::directory_iterator(p)) {
+                 // If the file is a valid DSO, then create a SceneClass from it.
+                 if (Dso::isValidDso(dirEntry.path().string(), mProxyModeEnabled)) {

@@ -24,6 +24,8 @@ def directory(runtime):
     # version, which would refuse them. So the kit's own copy is the one used wherever there is one.
     bundled = Path(__file__).resolve().parents[2] / 'runtime' / 'moonlightipr'
     selected = Path(runtime) / 'moonlightipr'
+    if (Path(runtime) / 'modo-avx2.json').is_file() and not supported(selected):
+        selected = Path(runtime).parent / 'moonlightipr'
     return bundled if supported(bundled) else selected
 
 

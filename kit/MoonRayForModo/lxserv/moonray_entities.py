@@ -208,8 +208,19 @@ def register():
                 prefix=entities.CHANNEL_PREFIX
                 def channel(key,kind):
                     index=self.item.ChannelLookup(prefix+key)
-                    return read.String(self.item,index) if kind=='s' else read.Integer(self.item,index)
+                    return read.String(self.item,index) if kind=='s' else read.Float(self.item,index) if kind=='f' else read.Integer(self.item,index)
                 model=channel('model','s') or ''
+                if not sequenced and channel('shape','i') in (1,2):
+                    # An iridescent cloud's built-in patches or pileus: the file the kit makes for their settings
+                    # (cloud_patches), drawn once it is made.
+                    from moonray_modo import cloud_patches
+                    values={key:channel(key,'i' if key in ('seed','patch_detail') else 'f') for key in cloud_patches.SETTINGS}
+                    made=cloud_patches.ready(values,cloud_patches.KINDS[channel('shape','i')])
+                    if not made:return
+                    model=str(made).replace(chr(92),'/')
+                    shown=vdb_preview.ready(model,cloud_patches.GRID)
+                    if shown and vdb_preview.draw(stroke,shown,itemColor):self.grid_shown=shown
+                    return
                 if not model:return
                 if not sequenced:
                     shown=vdb_preview.ready(model,channel('density_grid','s'))
@@ -1253,8 +1264,9 @@ def register():
                 # an ice cloud, its halo about the sun) shows. An iridescent cloud is a VDB's, asked for now too, and
                 # stands toward the sun, where its colours show.
                 if name=='IridescentCloudVolume':
-                    path=ask_vdb()
-                    if path:item.channel(entities.CHANNEL_PREFIX+'model').set(str(path).replace(chr(92),'/'))
+                    # Built-in patches from the start (the user, 2026-12-18): a cloud shows at once, a kilometre across, and
+                    # a VDB of one's own is a Shape and a file away. Saved scenes' clouds keep their VDB (Shape's default).
+                    item.channel(entities.CHANNEL_PREFIX+'shape').set(1)
                 try:rain_sun(item,scene,{'FogVolume':'Fog Volume','IceCloudVolume':'Ice Cloud','IridescentCloudVolume':'Iridescent Cloud'}.get(name,'Rain Volume'),
                              toward_sun=name in ('IceCloudVolume','IridescentCloudVolume'))
                 except RuntimeError:pass

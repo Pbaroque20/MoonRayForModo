@@ -1,0 +1,161 @@
+diff --git a/lib/rendering/rndr/ImageWriteDriver.cc b/lib/rendering/rndr/ImageWriteDriver.cc
+index 1571468..ffa140f 100644
+--- a/lib/rendering/rndr/ImageWriteDriver.cc
++++ b/lib/rendering/rndr/ImageWriteDriver.cc
+@@ -1,6 +1,18 @@
+ #include <moonray/common/mcrt_util/ProcessStats.h>
+ #ifdef _WIN32
+ #include <windows.h>
++#ifndef HOST_NAME_MAX
++#define HOST_NAME_MAX 255
++#endif
++namespace {
++int desktopHostname(char* buffer, size_t length) {
++    DWORD capacity = static_cast<DWORD>(length);
++    return GetComputerNameA(buffer, &capacity) ? 0 : -1;
++}
++}
++#else
++#define desktopHostname gethostname
++#endif
+ // Copyright 2023-2025 DreamWorks Animation LLC
+ // SPDX-License-Identifier: Apache-2.0
+ #include "ImageWriteDriver.h"
+diff --git a/lib/rendering/rndr/RenderContext.cc b/lib/rendering/rndr/RenderContext.cc
+index 99848d1..2d8184d 100644
+--- a/lib/rendering/rndr/RenderContext.cc
++++ b/lib/rendering/rndr/RenderContext.cc
+@@ -13,6 +13,7 @@
+ #include "PathVisualizerManager.h"
+ #include "PixelBufferUtils.h"
+ #include "ProcKeeper.h"
++#ifndef MOONRAY_WINDOWS_DESKTOP
+ #include "RenderContextConsoleDriver.h"
+ #endif
+ #include "RenderDriver.h"
+@@ -531,6 +532,7 @@ RenderContext::initActiveCamera(const scene_rdl2::rdl2::Camera *camera)
+ 
+ RenderContext::~RenderContext()
+ {
++#ifndef MOONRAY_WINDOWS_DESKTOP
+     if (RenderContextConsoleDriver::get()) {
+         // We have to reset RenderContext pointer inside renderContextConsoleDriver
+         RenderContextConsoleDriver::get()->setRenderContext(nullptr); // MTsafe
+@@ -832,6 +834,10 @@ RenderContext::startFrame(const bool simulationMode)
+     const scene_rdl2::rdl2::SceneVariables &vars = mSceneContext->getSceneVariables();
+ 
+ 
++#ifdef MOONRAY_WINDOWS_DESKTOP
++    if (vars.get(scene_rdl2::rdl2::SceneVariables::sDebugConsole) >= 0)
++        throw std::runtime_error("Telnet debugging is unavailable in the Windows desktop renderer.");
++#else
+     { // renderContext console setup for debug purpose
+         int debugConsolePort = vars.get(scene_rdl2::rdl2::SceneVariables::sDebugConsole);
+         if (debugConsolePort >= 0) {
+diff --git a/lib/rendering/rndr/RenderStatistics.cc b/lib/rendering/rndr/RenderStatistics.cc
+index b638f4f..777101e 100644
+--- a/lib/rendering/rndr/RenderStatistics.cc
++++ b/lib/rendering/rndr/RenderStatistics.cc
+@@ -1,3 +1,17 @@
++#ifdef _WIN32
++#include <windows.h>
++#ifndef HOST_NAME_MAX
++#define HOST_NAME_MAX 255
++#endif
++namespace {
++int desktopHostname(char* buffer, size_t length) {
++    DWORD capacity = static_cast<DWORD>(length);
++    return GetComputerNameA(buffer, &capacity) ? 0 : -1;
++}
++}
++#else
++#define desktopHostname gethostname
++#endif
+ // Copyright 2023-2025 DreamWorks Animation LLC
+ // SPDX-License-Identifier: Apache-2.0
+ 
+@@ -31,6 +45,13 @@
+ #include <ctime>
+ #include <iomanip>
+ #include <fstream>
++#ifdef _WIN32
++#include <windows.h>
++#include <filesystem>
++#ifndef MAXPATHLEN
++#define MAXPATHLEN 32768
++#endif
++#else
+ #include <sys/param.h>
+ #endif
+ #include <unistd.h>
+@@ -122,6 +143,13 @@ addLaneUtilization(moonray_stats::StatsTable<2> &table, const pbr::Statistics &p
+ std::string
+ getExecutablePath()
+ {
++#ifdef _WIN32
++    std::wstring path(32768, L'\0');
++    DWORD count = GetModuleFileNameW(nullptr, &path[0], static_cast<DWORD>(path.size()));
++    if (!count || count >= path.size()) throw std::runtime_error("Cannot query executable path");
++    path.resize(count);
++    return std::filesystem::path(path).u8string();
++#else
+     // readlink does not append '\0'
+     char dest[PATH_MAX] = {0};
+     if (readlink("/proc/self/exe", dest, PATH_MAX - 1) < 0) {
+diff --git a/lib/rendering/rndr/RenderStatistics.h b/lib/rendering/rndr/RenderStatistics.h
+index 9d57e5c..7eb6838 100644
+--- a/lib/rendering/rndr/RenderStatistics.h
++++ b/lib/rendering/rndr/RenderStatistics.h
+@@ -4,7 +4,10 @@
+ 
+ #include "RenderOptions.h"
+ #include <moonray/rendering/rndr/statistics/ArrasLogStream.h>
++#ifndef MOONRAY_WINDOWS_DESKTOP
+ #include <moonray/rendering/rndr/statistics/AthenaCSVStream.h>
++#endif
++#include <fstream>
+ #include <moonray/common/mcrt_util/Average.h>
+ #include <moonray/common/mcrt_util/ProcessStats.h>
+ #include <moonray/statistics/StatsTable.h>
+@@ -236,6 +239,9 @@ public:
+ 
+     // Open the stream to the Athena server.
+     void openAthenaStream(const scene_rdl2::util::GUID& guid, bool debug) {
++#ifdef MOONRAY_WINDOWS_DESKTOP
++        scene_rdl2::Logger::warn("Windows desktop renderer does not use Athena studio telemetry.");
++#else
+         if (guid != scene_rdl2::util::GUID::nil()) {
+             mAthenaStream.open(guid, debug);
+         } else {
+@@ -421,6 +427,9 @@ private:
+ 
+     std::ofstream mCSVStream;
+ 
++#ifdef MOONRAY_WINDOWS_DESKTOP
++    std::ofstream mAthenaStream;
++#else
+     moonray::stats::AthenaCSVStream mAthenaStream;
+ #endif
+ 
+diff --git a/lib/rendering/rndr/ResumeHistoryMetaData.cc b/lib/rendering/rndr/ResumeHistoryMetaData.cc
+index 8ffedf7..d1b448f 100644
+--- a/lib/rendering/rndr/ResumeHistoryMetaData.cc
++++ b/lib/rendering/rndr/ResumeHistoryMetaData.cc
+@@ -1,3 +1,17 @@
++#ifdef _WIN32
++#include <windows.h>
++#ifndef HOST_NAME_MAX
++#define HOST_NAME_MAX 255
++#endif
++namespace {
++int desktopHostname(char* buffer, size_t length) {
++    DWORD capacity = static_cast<DWORD>(length);
++    return GetComputerNameA(buffer, &capacity) ? 0 : -1;
++}
++}
++#else
++#define desktopHostname gethostname
++#endif
+ // Copyright 2023-2025 DreamWorks Animation LLC
+ // SPDX-License-Identifier: Apache-2.0
+ 

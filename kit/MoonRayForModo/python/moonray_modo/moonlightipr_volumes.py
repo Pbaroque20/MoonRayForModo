@@ -25,7 +25,8 @@ def dense(path, grid, runtime, colours=False):
     from .moonlightipr_materials import cache_folder
     source = Path(path)
     stat = source.stat()
-    runtime = Path(runtime) if runtime else native.default_runtime()
+    # default_runtime() gives a string: a pack made without a runtime (a probe's) failed on a VDB.
+    runtime = Path(runtime or native.default_runtime())
     digest = hashlib.sha256(repr((str(source.resolve()), stat.st_size, stat.st_mtime_ns, grid, GRID_CELLS, 'moonlightipr-vdb-v2')).encode()).hexdigest()
     target = cache_folder() / (digest + '.mlv')
     if not target.is_file() or not target.stat().st_size:

@@ -13,7 +13,7 @@ from .preferences import moonlightipr_render_samples
 
 # What Panel.run() does in the window; any other page is a group of render settings.
 WINDOW_PAGES = ('preferences', 'final', 'bake', 'export', 'animation', 'stop', 'log', 'objects', 'outputs', 'colors',
-                'report', 'package', 'package_sequence', 'preview', 'playblast', 'cameras', 'moonlightipr_textures')
+                'report', 'package', 'package_sequence', 'render_package', 'preview', 'playblast', 'cameras', 'moonlightipr_textures')
 
 
 class Tools:
@@ -22,8 +22,12 @@ class Tools:
         actions = {'preferences': self.edit_preferences, 'final': self.render_final, 'bake': self.bake_texture, 'export': self.export_moonray_scene,
                    'animation': self.render_animation, 'playblast': self.render_playblast, 'stop': self.stop, 'log': self.show_log,
                    'objects': self._edit_production, 'outputs': self._edit_outputs, 'colors': self._edit_assets,
-                   'report': self._report_assets, 'package': self._package_assets,
-                   'package_sequence': self._package_sequence, 'preview': lambda: None, 'cameras': self.camera_sequence,
+                   'report': self._report_assets, 'render_package': self._render_package,
+                   # Package Render Scene and Package Animation, merged into Package for Render (2026-12-18): their
+                   # commands, in a keymap or a form of the user's, open it at Current frame or at Frames.
+                   'package': lambda: self._render_package(False),
+                   'package_sequence': lambda: self._render_package(True),
+                   'preview': lambda: None, 'cameras': self.camera_sequence,
                    'moonlightipr_textures': self._texture_manager}
         # Anything else names a group of render settings, which are on the Render item.
         actions.get(page, self.open_settings)()
@@ -115,45 +119,81 @@ class Tools:
         except Exception as exc:
             self._failed(str(exc))
 
-    def _package_assets(self):
-        path = self._save_path('New portable scene folder', 'package', '', 'All names (*)')
-        if not path:
-            return
-        try:
-            from .assets import package
-            scene = self._capture_output()
-            width, height = self._dimensions(scene, True)
-            values = self._settings_values()
-            output = package(scene, path, width, height, values['samples'], values['environment'])
-            self.status.setText('Packaged render scene: ' + output)
-        except Exception as exc:
-            self._failed(str(exc))
-
-    def _package_sequence(self):
-        if getattr(getattr(self, 'packaging', None), 'running', False):
-            return
+    def _render_package(self, frames_chosen=None):
+        """The Package for Render window (render_package_dialog): the scene, or a range of its frames, as MoonRay renders
+        it, every file it reads beside it by relative paths, render.bat and, where asked, the MoonRay runtime, to hand to
+        someone to render. The user, 2026-12-18: a "consolidate" or "flightcheck" option. frames_chosen: True opens it at
+        Frames, False at Current frame (the old Package Animation and Package Render Scene commands); None as last left."""
         if self._output_busy():
             self.status.setText('Wait for the active output to finish before packaging.')
             return
-        import modo
-        first, ok = QtWidgets.QInputDialog.getInt(self, 'Package animation', 'First frame', 1, -100000, 100000)
-        if not ok:
-            return
-        last, ok = QtWidgets.QInputDialog.getInt(self, 'Package animation', 'Last frame', first, first, 100000)
-        if not ok:
-            return
-        step, ok = QtWidgets.QInputDialog.getInt(self, 'Package animation', 'Frame step', 1, 1, 10000)
-        if not ok:
-            return
-        path = self._save_path('New sequence package folder', 'sequence', '', 'All names (*)')
-        if not path:
-            return
         try:
-            from .package_sequence import PackageSequence
-            self.packaging = PackageSequence(self, path, first, last, step, float(modo.Scene().fps), self._motion_wanted())
-            self.packaging.start()
+            import modo
+            from . import native, __version__
+            from .host import channel
+            from .preferences import Preferences
+            from .render_package_dialog import RenderPackageDialog
+            runtime = native.find_runtime(Preferences().get('runtime') or native.default_runtime())
+            render = modo.Scene().renderItem
+            frames = (int(round(float(channel(render, 'first', 1)))), int(round(float(channel(render, 'last', 1)))))
+            if frames_chosen is not None:
+                # The window opens at what it was last left at (its 'range' setting).
+                QtCore.QSettings('MoonRayForModo', 'RenderPackage').setValue('range', 'true' if frames_chosen else 'false')
+            RenderPackageDialog(self, runtime, frames, __version__).exec_()
         except Exception as exc:
             self._failed(str(exc))
+
+    def _render_package_stage(self, frames, kind, progress=None):
+        """Each frame's scene written as MoonRay renders it, into a staging folder (render_package.Staged): frames None, the
+        current frame as Render reads it; else each frame as Render Animation reads it (the scene's motion blur at that
+        frame). The picture each writes is named relative to the package (output/...). progress(done, total): False stops."""
+        import lx
+        import modo
+        from . import animation, host, native, rdla, render_package
+        values = self._settings_values()
+        chosen = [None] if frames is None else list(frames)
+        staged = render_package.Staged(kind)
+        try:
+            fps = float(modo.Scene().fps)
+            for index, frame in enumerate(chosen):
+                if progress is not None and progress(index, len(chosen)) is False:
+                    raise ValueError('stopped')
+                # Read as MoonRay takes the scene (displaced by Modo), whichever engine the preview has.
+                with host.by_engine('moonray'):
+                    if frame is None:
+                        snapshot = self._capture_output_read()
+                    else:
+                        if animation.single_request is not None:
+                            raise ValueError('Another scene capture is active')
+                        animation.single_request = lambda: animation.capture_frame(frame / fps, values['surface'] == 2, None, fps)
+                        animation.single_result = None
+                        try:
+                            lx.eval('moonray.captureMotion')
+                            read = animation.single_result
+                        finally:
+                            animation.single_request = None
+                            animation.single_result = None
+                        if read is None:
+                            raise ValueError('Frame %d could not be read' % frame)
+                        snapshot = self._configure_snapshot(read)
+                width, height = self._dimensions(snapshot, True)
+                name = 'scene' if frame is None else 'frame.%04d' % frame
+                output = 'output/beauty.exr' if frame is None else 'output/beauty.%04d.exr' % frame
+                arguments = (snapshot, width, height, values['samples'], values['environment'], output)
+                payload = None
+                if kind != 'rdla' and native.binary_geometry():
+                    # The geometry's heavy lists as binary, as Convert LXO to RDL writes them (scene_export).
+                    from . import rdlb
+                    with rdlb.collecting(fingerprints=False) as sink:
+                        text = rdla.scene_text(*arguments)
+                    payload = sink.payload() if sink.objects else None
+                else:
+                    text = rdla.scene_text(*arguments)
+                staged.add(name, text, payload, frame, native.rotation_keys_value(snapshot), snapshot.get('warnings', []))
+            return staged
+        except Exception:
+            staged.discard()
+            raise
 
     def _save_path(self, title, key, suffix, name_filter):
         dialog = QtWidgets.QFileDialog(self, title, str(self.settings.value('output/' + key, '')))

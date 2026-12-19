@@ -1,0 +1,50 @@
+diff --git a/lib/common/mcrt_util/Wait.h b/lib/common/mcrt_util/Wait.h
+index 81fd1ef..0114d21 100644
+--- a/lib/common/mcrt_util/Wait.h
++++ b/lib/common/mcrt_util/Wait.h
+@@ -34,7 +34,7 @@
+ #endif
+ #endif
+ 
+-#if defined(__clang__)
++#if defined(__clang__) && !defined(_WIN32)
+ #include <climits>
+ #include <sys/syscall.h>
+ #include <unistd.h>
+@@ -395,7 +395,13 @@ void atomic_notify_address(const T* addr, bool all) noexcept
+ template <typename T>
+ inline void wait(const std::atomic<T>& a, T old, std::memory_order order = std::memory_order_seq_cst) noexcept
+ {
+-#if defined(__cpp_lib_atomic_wait)
++#if defined(_WIN32)
++    static_assert(sizeof(T) == 1 || sizeof(T) == 2 || sizeof(T) == 4 || sizeof(T) == 8,
++                  "Windows address wait requires a 1, 2, 4 or 8 byte atomic");
++    static_assert(sizeof(a) == sizeof(T), "Atomic storage must match Windows wait size");
++    while (wait_impl::atomic_compare(a.load(order), old))
++        WaitOnAddress(const_cast<std::atomic<T>*>(std::addressof(a)), &old, sizeof(T), INFINITE);
++#elif defined(__cpp_lib_atomic_wait)
+     a.wait(old, order);
+ #elif defined(__GNUC__) && !defined(__clang__) && !defined(_WIN32)
+     const T* const addr = reinterpret_cast<const T*>(std::addressof(a));
+@@ -408,7 +414,9 @@ inline void wait(const std::atomic<T>& a, T old, std::memory_order order = std::
+ template <typename T>
+ inline void notify_one(std::atomic<T>& a) noexcept
+ {
+-#if defined(__cpp_lib_atomic_wait)
++#if defined(_WIN32)
++    WakeByAddressSingle(std::addressof(a));
++#elif defined(__cpp_lib_atomic_wait)
+     a.notify_one();
+ #elif defined(__GNUC__) && !defined(__clang__) && !defined(_WIN32)
+     const T* const addr = reinterpret_cast<const T*>(std::addressof(a));
+@@ -419,7 +427,9 @@ inline void notify_one(std::atomic<T>& a) noexcept
+ template <typename T>
+ inline void notify_all(std::atomic<T>& a) noexcept
+ {
+-#if defined(__cpp_lib_atomic_wait)
++#if defined(_WIN32)
++    WakeByAddressAll(std::addressof(a));
++#elif defined(__cpp_lib_atomic_wait)
+     a.notify_all();
+ #elif defined(__GNUC__) && !defined(__clang__) && !defined(_WIN32)
+ #pragma warning push

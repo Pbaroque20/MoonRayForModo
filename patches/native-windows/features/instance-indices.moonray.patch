@@ -1,0 +1,12 @@
+diff --git a/lib/rendering/geom/InstanceProceduralLeaf.cc b/lib/rendering/geom/InstanceProceduralLeaf.cc
+--- a/lib/rendering/geom/InstanceProceduralLeaf.cc
++++ b/lib/rendering/geom/InstanceProceduralLeaf.cc
+@@ -381,7 +381,7 @@
+             }
+ 
+             int index = applyIndex ? indices[i] : 0;
+-            if (index > maxIndex) {
++            if (index < 0 || index > maxIndex) {
+                 index = 0;
+             }
+ 

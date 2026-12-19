@@ -1,0 +1,454 @@
+diff --git a/lib/rendering/geom/prim/OpenSubdivMesh.cc b/lib/rendering/geom/prim/OpenSubdivMesh.cc
+index 901a567..baa2feb 100644
+--- a/lib/rendering/geom/prim/OpenSubdivMesh.cc
++++ b/lib/rendering/geom/prim/OpenSubdivMesh.cc
+@@ -3208,6 +3208,13 @@ OpenSubdivMesh::postIntersect(mcrt_common::ThreadLocalState& tls,
+         }
+     }
+ 
++    // Modo: shadow rays of a toon material start from the smooth surface (shading/ModoToonTerminator.h).
++    if (shading::modoToonTerminator() && !ray.isInstanceHit()) {
++        intersection.setModoSmoothOffset(intersection.getP(),
++            Vec3f(mTessellatedVertices(isecId1)), Vec3f(mTessellatedVertices(isecId2)), Vec3f(mTessellatedVertices(isecId3)),
++            mSurfaceNormal(isecId1), mSurfaceNormal(isecId2), mSurfaceNormal(isecId3), w, u, v);
++    }
++
+     intersection.setDifferentialGeometry(Ng,
+                                          N,
+                                          St,
+diff --git a/lib/rendering/geom/prim/QuadMesh.cc b/lib/rendering/geom/prim/QuadMesh.cc
+index f083739..b518078 100644
+--- a/lib/rendering/geom/prim/QuadMesh.cc
++++ b/lib/rendering/geom/prim/QuadMesh.cc
+@@ -368,6 +368,18 @@ QuadMesh::postIntersect(mcrt_common::ThreadLocalState& tls,
+         }
+     }
+ 
++    // Modo: shadow rays of a toon material start from the smooth surface (shading/ModoToonTerminator.h).
++    if (shading::modoToonTerminator() && !ray.isInstanceHit()) {
++        Vec3f n1, n2, n3;
++        getQuadNormal(baseFaceId, tessFaceId, n1, n2, n3, ray.time, isFirst);
++        const auto at = [&](uint32_t id) {
++            return isMotionBlurOn() ? Vec3f(lerp(Vec3f(mVertices(id, 0)), Vec3f(mVertices(id, 1)), ray.time))
++                                    : Vec3f(mVertices(id));
++        };
++        intersection.setModoSmoothOffset(intersection.getP(), at(isecId1), at(isecId2), at(isecId3),
++                                         n1, n2, n3, w, u, v);
++    }
++
+     intersection.setDifferentialGeometry(Ng,
+                                          N,
+                                          St,
+diff --git a/lib/rendering/geom/prim/TriMesh.cc b/lib/rendering/geom/prim/TriMesh.cc
+index 0ffa409..b13d464 100644
+--- a/lib/rendering/geom/prim/TriMesh.cc
++++ b/lib/rendering/geom/prim/TriMesh.cc
+@@ -402,6 +402,18 @@ TriMesh::postIntersect(mcrt_common::ThreadLocalState& tls,
+         }
+     }
+ 
++    // Modo: shadow rays of a toon material start from the smooth surface (shading/ModoToonTerminator.h).
++    if (shading::modoToonTerminator() && !ray.isInstanceHit()) {
++        Vec3f n1, n2, n3;
++        getTriangleNormal(baseFaceId, tessFaceId, n1, n2, n3, ray.time, isFirst);
++        const auto at = [&](uint32_t id) {
++            return isMotionBlurOn() ? Vec3f(lerp(Vec3f(mVertices(id, 0)), Vec3f(mVertices(id, 1)), ray.time))
++                                    : Vec3f(mVertices(id));
++        };
++        intersection.setModoSmoothOffset(intersection.getP(), at(isecId1), at(isecId2), at(isecId3),
++                                         n1, n2, n3, w, u, v);
++    }
++
+     intersection.setDifferentialGeometry(Ng,
+                                          N,
+                                          St,
+diff --git a/lib/rendering/pbr/core/Aov.cc b/lib/rendering/pbr/core/Aov.cc
+index 77fd882..e66fdab 100644
+--- a/lib/rendering/pbr/core/Aov.cc
++++ b/lib/rendering/pbr/core/Aov.cc
+@@ -15,6 +15,8 @@
+ #include <moonray/rendering/pbr/integrator/BsdfSampler.h>
+ #include <moonray/rendering/shading/AovLabels.h>
+ #include <moonray/rendering/shading/bsdf/BsdfSlice.h>
++#include <moonray/rendering/shading/bsdf/npr/BsdfToon.h>
++#include <moonray/rendering/shading/ModoToonTerminator.h>
+ #include <moonray/rendering/shading/bssrdf/Bssrdf.h>
+ #include <moonray/rendering/shading/bsdf/Bsdfv.h>
+ #include <moonray/rendering/shading/bssrdf/VolumeSubsurface.h>
+@@ -1205,6 +1207,11 @@ trim(const std::string &in)
+ 
+ // returns albedo sum for all matching selections
+ 
++// Modo: the vector code is told once, as the library loads.
++namespace {
++const bool sModoToonAlbedoSet = (ispc::Aov_setModoToonAlbedo(shading::modoToonAlbedo()), true);
++}
++
+ static void
+ computeAlbedo(const MaterialAovs::ComputeParams &p, float *dest)
+ {
+@@ -1234,6 +1241,11 @@ computeAlbedo(const MaterialAovs::ComputeParams &p, float *dest)
+                     if (lobe->matchesFlags(flags) &&
+                         labelMatch(shading::aovDecodeLabel(lobe->getLabel()), p.mEntry.mLabelIndices)) {
+                         ++numContributions;
++                        // Modo: under MOONRAY_MODO_TOON_ALBEDO, a toon diffuse lobe's own albedo. Its samples are
++                        // albedo / (2 cos): the lobe is flat and sampled by the cosine (ModoToonTerminator.h).
++                        if (shading::modoToonAlbedo() && dynamic_cast<const shading::ToonBsdfLobe *>(lobe)) {
++                            result += lobe->albedo(p.mBSampler->getBsdfSlice());
++                        } else
+                         for (int i = 0; i < ni; ++i) {
+                             const BsdfSample &bsmp = p.mBsmps[s + i];
+                             if (bsmp.isValid()) {
+diff --git a/lib/rendering/pbr/core/Aov.ispc b/lib/rendering/pbr/core/Aov.ispc
+index 9a3dbc8..8ff02ff 100644
+--- a/lib/rendering/pbr/core/Aov.ispc
++++ b/lib/rendering/pbr/core/Aov.ispc
+@@ -16,6 +16,15 @@
+ #include <moonray/rendering/shading/ispc/bsdf/BsdfSlice.isph>
+ #include <moonray/rendering/shading/ispc/bssrdf/Bssrdf.isph>
+ 
++// Modo: MOONRAY_MODO_TOON_ALBEDO, set once from C++ (Aov.cc).
++uniform bool gModoToonAlbedo = false;
++
++export void
++Aov_setModoToonAlbedo(uniform bool on)
++{
++    gModoToonAlbedo = on;
++}
++
+ #include <scene_rdl2/common/math/ispc/Mat4.isph>
+ #include <scene_rdl2/common/math/ispc/ReferenceFrame.isph>
+ #include <scene_rdl2/common/math/ispc/Vec3.isph>
+@@ -187,6 +196,10 @@ computeAlbedo(const uniform int flags,
+                         BsdfLobe_matchesFlags(lobe, flags) &&
+                         labelMatch(aovDecodeLabel(lobeLabel), entryLabelIndices)) {
+                         ++numContributions;
++                        // Modo: under MOONRAY_MODO_TOON_ALBEDO, a toon diffuse lobe's own albedo (as in Aov.cc).
++                        if (gModoToonAlbedo && lobe->mName == BSDF_LOBE_TOON) {
++                            result = result + BsdfLobe_albedo(lobe, *bSampler->mSlice);
++                        } else {
+                         uniform int s = bSampler->mLobeToSampleIndex[lobeIdx];
+                         for (int i = 0; i < lobeSampleCount; ++i, ++s) {
+                             const varying BsdfSample &bsmp = bsmps[s];
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc
+index 6c7d5e7..5c0684d 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc
++++ b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc
+@@ -28,6 +28,22 @@ using RenderTimer = moonray::time::RAIITimerAverageDouble;
+ namespace moonray {
+ namespace pbr {
+ 
++// Modo: a toon material's shadow ray toward a light near the terminator starts from the smooth surface, not the
++// flat face, whose neighbours would otherwise shadow it (shading/ModoToonTerminator.h). Fully when the light is at
++// or behind the face, fading out by the time it is 0.1 (in cosine) above it.
++static finline scene_rdl2::math::Vec3f
++modoShadowOrigin(const shading::Intersection &isect, const scene_rdl2::math::Vec3f &P, const scene_rdl2::math::Vec3f &wi)
++{
++    const scene_rdl2::math::Vec3f &offset = isect.getModoSmoothOffset();
++    const scene_rdl2::math::Vec3f &N = isect.getN();
++    if (scene_rdl2::math::dot(offset, offset) == 0.0f || scene_rdl2::math::dot(N, wi) <= 0.0f ||
++        scene_rdl2::math::dot(offset, N) < 0.0f) return P;
++    scene_rdl2::math::Vec3f Ng = isect.getNg();
++    if (scene_rdl2::math::dot(N, Ng) < 0.0f) Ng = -Ng;
++    const float amount = scene_rdl2::math::clamp(1.0f - scene_rdl2::math::dot(Ng, wi) / 0.1f, 0.0f, 1.0f);
++    return P + offset * amount;
++}
++
+ finline void
+ PathIntegrator::addDirectVisibleBsdfLobeSampleContribution(pbr::TLState *pbrTls,
+         const Subpixel &sp, const PathVertex &pv,
+@@ -55,7 +71,7 @@ PathIntegrator::addDirectVisibleBsdfLobeSampleContribution(pbr::TLState *pbrTls,
+     // bsmp[s].distance is the distance from the surface point to
+     // the light, so we use that for the ray length minus an
+     // epsilon factor.
+-    const scene_rdl2::math::Vec3f& P = parentRay.getOrigin();
++    const scene_rdl2::math::Vec3f P = modoShadowOrigin(isect, parentRay.getOrigin(), bsmp.wi);
+     float tfar = bsmp.distance * sHitEpsilonEnd;
+     float time = parentRay.getTime();
+     int rayDepth = parentRay.getDepth() + 1;
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc
+index f9aed75..15ad373 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc
++++ b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc
+@@ -94,6 +94,24 @@ fillOcclRay(       uniform PbrTLState *      uniform pbrTls,
+     return numNewEntries;
+ }
+ 
++// Modo: a toon material's shadow ray toward a light near the terminator starts from the smooth surface, not the
++// flat face (as modoShadowOrigin in PathIntegratorMultiSampler.cc).
++inline varying Vec3f
++modoShadowOrigin(const varying Intersection &isect, const varying Vec3f &P, const varying Vec3f &wi)
++{
++    const varying Vec3f offset = isect.mModoSmoothOffset;
++    const varying Vec3f N = isect.mN;
++    varying Vec3f Ng = isect.mNg;
++    if (dot(offset, offset) == 0.0f || dot(N, wi) <= 0.0f || dot(offset, N) < 0.0f) {
++        return P;
++    }
++    if (dot(N, Ng) < 0.0f) {
++        Ng = Ng * -1.0f;
++    }
++    const varying float amount = clamp(1.0f - dot(Ng, wi) / 0.1f, 0.0f, 1.0f);
++    return P + offset * amount;
++}
++
+ // fill out occlusion or presence shadow ray based on light attribute
+ // (whether this light request presence shadow)
+ void
+@@ -161,6 +179,10 @@ prepareOcclusionTestRays(
+ 
+     int32_t assignmentId = isect.mLayerAssignmentId;
+ 
++    // Modo: the shadow ray's start, moved up to the smooth surface for a toon material.
++    varying RayDifferential shadowParent = parentRay;
++    shadowParent.org = modoShadowOrigin(isect, parentRay.org, wi);
++
+     // pass in light for shadow linking purpose
+     b->mLight = light;
+     if (light->mPresenceShadows) {
+@@ -174,7 +196,7 @@ prepareOcclusionTestRays(
+             dstPresenceShadowRays,
+             &dstPresenceShadowsRayIndices[numPresenceShadowsRays],
+             srcRayIndices,
+-            parentRay, wi,
++            shadowParent, wi,
+             rayEpsilon, maxT,
+             tDirect, rayState, bundledOcclRayData, occlTestType, assignmentId, lsmpVisibility);
+     } else {
+@@ -182,7 +204,7 @@ prepareOcclusionTestRays(
+             dstOcclRays,
+             &dstOcclRayIndices[numOcclRays],
+             srcRayIndices,
+-            parentRay, wi,
++            shadowParent, wi,
+             rayEpsilon, maxT,
+             tDirect, rayState, bundledOcclRayData, occlTestType, assignmentId, lsmpVisibility);
+     }
+diff --git a/lib/rendering/shading/BsdfBuilder.cc b/lib/rendering/shading/BsdfBuilder.cc
+index 389b0ea..aaf846c 100644
+--- a/lib/rendering/shading/BsdfBuilder.cc
++++ b/lib/rendering/shading/BsdfBuilder.cc
+@@ -21,6 +21,7 @@
+ #include "bsdf/under/BsdfUnderClearcoatTransmission.h"
+ #include "bsdf/fabric/BsdfFabric.h"
+ #include "bsdf/npr/BsdfToon.h"
++#include "ModoToonTerminator.h"
+ #include "bsdf/npr/BsdfFlatDiffuse.h"
+ #include "bssrdf/Bssrdf.h"
+ #include "bssrdf/VolumeSubsurface.h"
+@@ -1945,7 +1946,8 @@ public:
+             component.getRampColors(),
+             component.getExtendRamp());
+ 
+-        if (mPreventLightCulling) {
++        // Modo: under MOONRAY_MODO_TOON_TERMINATOR, as if prevent_light_culling were on (ModoToonTerminator.h).
++        if (mPreventLightCulling || modoToonTerminator()) {
+             // Force lobe to be "spherical" to prevent culling
+             // when light sample is on backside
+             const shading::BsdfLobe::Type lobeType = shading::BsdfLobe::ALL_DIFFUSE;
+diff --git a/lib/rendering/shading/Intersection.h b/lib/rendering/shading/Intersection.h
+index 0df2162..d1c8a8f 100644
+--- a/lib/rendering/shading/Intersection.h
++++ b/lib/rendering/shading/Intersection.h
+@@ -14,11 +14,13 @@
+ #include <moonray/rendering/shading/Interpolator.h>
+ #include <moonray/rendering/shading/ispc/Intersection.hh>
+ #include <moonray/rendering/shading/MipSelector.h>
++#include <moonray/rendering/shading/ModoToonTerminator.h>
+ 
+ #include <moonray/rendering/mcrt_common/Ray.h>
+ #include <moonray/rendering/mcrt_common/ThreadLocalState.h>
+ #include <scene_rdl2/scene/rdl2/Layer.h>
+ #include <scene_rdl2/scene/rdl2/Material.h>
++#include <scene_rdl2/scene/rdl2/SceneClass.h>
+ #include <scene_rdl2/scene/rdl2/Types.h>
+ 
+ namespace moonray {
+@@ -137,6 +139,28 @@ public:
+         mShadowEpsilonHint = value;
+     }
+ 
++    // Modo: on a toon material, how far the smooth surface the corner normals describe lies above the flat
++    // face at P: P moved up to the tangent planes at the corners, weighted by its barycentric coordinates
++    // (Hanika, "Hacking the Shadow Terminator", 2021). Shadow rays near the terminator start there.
++    void setModoSmoothOffset(const scene_rdl2::math::Vec3f &P,
++                             const scene_rdl2::math::Vec3f &p1, const scene_rdl2::math::Vec3f &p2,
++                             const scene_rdl2::math::Vec3f &p3, const scene_rdl2::math::Vec3f &n1,
++                             const scene_rdl2::math::Vec3f &n2, const scene_rdl2::math::Vec3f &n3,
++                             float w1, float w2, float w3)
++    {
++        if (!mMaterial || mMaterial->getSceneClass().getName() != "DwaToonMaterial") return;
++        scene_rdl2::math::Vec3f offset(0.0f);
++        const auto lift = [&](const scene_rdl2::math::Vec3f &corner, const scene_rdl2::math::Vec3f &n, float weight) {
++            const scene_rdl2::math::Vec3f unit = scene_rdl2::math::normalize(n);
++            const float below = scene_rdl2::math::dot(P - corner, unit);
++            if (below < 0.0f) offset = offset - (weight * below) * unit;
++        };
++        lift(p1, n1, w1); lift(p2, n2, w2); lift(p3, n3, w3);
++        if (scene_rdl2::math::isFinite(offset)) mModoSmoothOffset = offset;
++    }
++    finline const scene_rdl2::math::Vec3f &getModoSmoothOffset() const { return mModoSmoothOffset; }
++
++
+     finline void setDifferentialGeometry(const scene_rdl2::math::Vec3f &Ng, const scene_rdl2::math::Vec3f &N,
+             const scene_rdl2::math::Vec2f &St, const scene_rdl2::math::Vec3f &dPds, const scene_rdl2::math::Vec3f &dPdt,
+             bool hasDerivatives, bool hasExplicitAttributes=false)
+diff --git a/lib/rendering/shading/ModoToonTerminator.h b/lib/rendering/shading/ModoToonTerminator.h
+new file mode 100644
+index 0000000..f6ddcb6
+--- /dev/null
++++ b/lib/rendering/shading/ModoToonTerminator.h
+@@ -0,0 +1,31 @@
++// Modo: toon materials lit by their smooth shading normals, not by the faces under them (tools/port_toon_terminator.py).
++#pragma once
++
++#include <cstdlib>
++
++namespace moonray {
++namespace shading {
++
++/// True unless MoonRay was started with MOONRAY_MODO_TOON_TERMINATOR=0. Read once.
++inline bool modoToonTerminator()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_TOON_TERMINATOR");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++/// True unless MoonRay was started with MOONRAY_MODO_TOON_ALBEDO=0: the albedo AOV gives a toon diffuse lobe its own
++/// albedo, a clean guide for the denoisers. Read once.
++inline bool modoToonAlbedo()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_TOON_ALBEDO");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++} // namespace shading
++} // namespace moonray
+diff --git a/lib/rendering/shading/bsdf/npr/BsdfToon.cc b/lib/rendering/shading/bsdf/npr/BsdfToon.cc
+index e5a2d65..b7447b8 100644
+--- a/lib/rendering/shading/bsdf/npr/BsdfToon.cc
++++ b/lib/rendering/shading/bsdf/npr/BsdfToon.cc
+@@ -9,6 +9,8 @@
+ #include "BsdfToon.h"
+ #include <scene_rdl2/common/math/MathUtil.h>
+ #include <moonray/rendering/shading/Util.h>
++#include <moonray/rendering/shading/ModoToonTerminator.h>
++#include <moonray/rendering/shading/ispc/bsdf/npr/BsdfToon_ispc_stubs.h>
+ 
+ #include <algorithm>
+ 
+@@ -376,6 +378,11 @@ ToonSpecularBsdfLobe::show(std::ostream& os,
+     }
+ }
+ 
++// Modo: the vector code is told once, as the library loads.
++namespace {
++const bool sModoToonTerminatorSet = (ispc::BsdfToon_setModoToonTerminator(modoToonTerminator()), true);
++}
++
+ scene_rdl2::math::Color
+ ToonBsdfLobe::eval(const BsdfSlice &slice,
+                    const Vec3f &wi,
+@@ -409,7 +416,9 @@ ToonBsdfLobe::eval(const BsdfSlice &slice,
+ 
+     const Color albedo = clamp(ramp*mAlbedo, sBlack, sWhite);
+     // Soften hard shadow terminator due to shading normals
+-    const float Gs = slice.computeShadowTerminatorFix(N, wi);
++    // Modo: under MOONRAY_MODO_TOON_TERMINATOR, cut off by the shading normal alone, not faded by the faces'.
++    const float Gs = modoToonTerminator() ? (cosThetaWi > 0.0f ? 1.0f : 0.0f)
++                                          : slice.computeShadowTerminatorFix(N, wi);
+ 
+     // We use the upper bound of 1/2pi as the normalization factor
+     // for the maximum possible toon step function
+diff --git a/lib/rendering/shading/ispc/BsdfBuilder.ispc b/lib/rendering/shading/ispc/BsdfBuilder.ispc
+index 1995f76..0f71270 100644
+--- a/lib/rendering/shading/ispc/BsdfBuilder.ispc
++++ b/lib/rendering/shading/ispc/BsdfBuilder.ispc
+@@ -1437,7 +1437,8 @@ BsdfBuilder_addToonBRDF(
+                       brdf.mRampColors,
+                       brdf.mExtendRamp);
+ 
+-    if (me.mPreventLightCulling) {
++    // Modo: under MOONRAY_MODO_TOON_TERMINATOR, as if prevent_light_culling were on (ModoToonTerminator.h).
++    if (me.mPreventLightCulling || gModoToonTerminator) {
+         // Force lobe to be "spherical" to prevent culling
+         // when light sample is on backside
+         const uniform BsdfLobeType lobeType = BSDF_LOBE_TYPE_ALL_DIFFUSE;
+diff --git a/lib/rendering/shading/ispc/Intersection.hh b/lib/rendering/shading/ispc/Intersection.hh
+index d3b890c..7127a5a 100644
+--- a/lib/rendering/shading/ispc/Intersection.hh
++++ b/lib/rendering/shading/ispc/Intersection.hh
+@@ -121,6 +121,7 @@ enum AttributeStatus
+     HVD_VALIDATE(Intersection, mWo);                                        \
+     HVD_VALIDATE(Intersection, mIdLo);                                      \
+     HVD_VALIDATE(Intersection, mIdHi);                                      \
++    HVD_VALIDATE(Intersection, mModoSmoothOffset);                          \
+     HVD_END_VALIDATION
+ 
+ 
+diff --git a/lib/rendering/shading/ispc/State.isph b/lib/rendering/shading/ispc/State.isph
+index e9ae811..21829a5 100644
+--- a/lib/rendering/shading/ispc/State.isph
++++ b/lib/rendering/shading/ispc/State.isph
+@@ -198,6 +198,10 @@ extract(const varying State &vState,
+     uIntersection.mWo.y = extract(vState.mWo.y, lane);
+     uIntersection.mWo.z = extract(vState.mWo.z, lane);
+ 
++    uIntersection.mModoSmoothOffset.x = extract(vState.mModoSmoothOffset.x, lane);
++    uIntersection.mModoSmoothOffset.y = extract(vState.mModoSmoothOffset.y, lane);
++    uIntersection.mModoSmoothOffset.z = extract(vState.mModoSmoothOffset.z, lane);
++
+     uIntersection.mIdLo = extract(vState.mIdLo, lane);
+     uIntersection.mIdHi = extract(vState.mIdHi, lane);
+ 
+diff --git a/lib/rendering/shading/ispc/bsdf/npr/BsdfToon.ispc b/lib/rendering/shading/ispc/bsdf/npr/BsdfToon.ispc
+index a4a1a3f..00b68bd 100644
+--- a/lib/rendering/shading/ispc/bsdf/npr/BsdfToon.ispc
++++ b/lib/rendering/shading/ispc/bsdf/npr/BsdfToon.ispc
+@@ -10,6 +10,15 @@
+ 
+ #include <scene_rdl2/common/platform/IspcUtil.isph>
+ 
++// Modo: MOONRAY_MODO_TOON_TERMINATOR, set once from C++ (BsdfToon.cc).
++uniform bool gModoToonTerminator = false;
++
++export void
++BsdfToon_setModoToonTerminator(uniform bool on)
++{
++    gModoToonTerminator = on;
++}
++
+ varying Color
+ ToonBsdfLobe_eval(const varying BsdfLobe * uniform lobe,
+                   const varying BsdfSlice &slice,
+@@ -48,7 +57,9 @@ ToonBsdfLobe_eval(const varying BsdfLobe * uniform lobe,
+ 
+     const Color albedo = clamp(toon->mAlbedo * ramp, 0.0f, 1.0f);
+     // Soften hard shadow terminator due to shading normals
+-    const float Gs = BsdfSlice_computeShadowTerminatorFix(&slice, N, wi);
++    // Modo: under MOONRAY_MODO_TOON_TERMINATOR, cut off by the shading normal alone, not faded by the faces'.
++    const float Gs = gModoToonTerminator ? (cosThetaWi > 0.0f ? 1.0f : 0.0f)
++                                         : BsdfSlice_computeShadowTerminatorFix(&slice, N, wi);
+ 
+     // We use the upper bound of 1/2pi as the normalization factor
+     // for the maximum possible toon step function
+diff --git a/lib/rendering/shading/ispc/bsdf/npr/BsdfToon.isph b/lib/rendering/shading/ispc/bsdf/npr/BsdfToon.isph
+index ffa00c3..5639469 100644
+--- a/lib/rendering/shading/ispc/bsdf/npr/BsdfToon.isph
++++ b/lib/rendering/shading/ispc/bsdf/npr/BsdfToon.isph
+@@ -10,6 +10,9 @@
+ #include <moonray/rendering/shading/ispc/bsdf/cook_torrance/BsdfGGXCookTorrance.isph>
+ #include <moonray/rendering/shading/ispc/bsdf/hair/BsdfHairLobes.isph>
+ 
++// Modo: set once from C++ (BsdfToon.cc) to MOONRAY_MODO_TOON_TERMINATOR (ModoToonTerminator.h).
++extern uniform bool gModoToonTerminator;
++
+ // Derive a directional differential scale that varies according to roughness
+ // Experimentally, we found that we want 1.0 when roughness is 0
+ // and 8 when it is 1.

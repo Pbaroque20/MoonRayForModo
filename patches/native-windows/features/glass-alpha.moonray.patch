@@ -1,0 +1,352 @@
+diff --git a/lib/rendering/pbr/core/ModoGlassAlpha.h b/lib/rendering/pbr/core/ModoGlassAlpha.h
+new file mode 100644
+index 0000000..d86d9f6
+--- /dev/null
++++ b/lib/rendering/pbr/core/ModoGlassAlpha.h
+@@ -0,0 +1,27 @@
++// Modo: glass in alpha (tools/port_glass_alpha.py).
++#pragma once
++
++#include <cstdlib>
++
++namespace moonray {
++namespace pbr {
++
++/// True unless MoonRay was started with MOONRAY_MODO_GLASS_ALPHA=0. Read once.
++inline bool modoGlassAlpha()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_GLASS_ALPHA");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++/// Scalar mode: how much of a camera sample went through glass alone and out of the scene.
++inline float &modoSeenThrough()
++{
++    thread_local float held = 0.f;
++    return held;
++}
++
++} // namespace pbr
++} // namespace moonray
+diff --git a/lib/rendering/pbr/core/RayState.hh b/lib/rendering/pbr/core/RayState.hh
+index d6e2720..d3fb52d 100644
+--- a/lib/rendering/pbr/core/RayState.hh
++++ b/lib/rendering/pbr/core/RayState.hh
+@@ -70,7 +70,13 @@
+     /* only used by bundling incoherent ray */                                         \
+     /* queue, invalid in all other cases    */                                         \
+     HVD_MEMBER(int, lpeStateIdLight);                                       /*   80  */\
+-    HVD_MEMBER(int, lobeType)                                               /*   84  */
++    HVD_MEMBER(int, lobeType);                                              /*   84  */\
++    /* Modo: fog in a camera ray's alpha (tools/port_fog_alpha.py) */                  \
++    HVD_MEMBER(float, modoFogFront);                                        /*   88  */\
++    HVD_MEMBER(float, modoFogPending);                                      /*   92  */\
++    /* Modo: seen through glass alone so far, and a spare int: C++ pads the vertex to 8 (tools/port_glass_alpha.py) */\
++    HVD_MEMBER(int, modoSeeThrough);                                        /*   96  */\
++    HVD_MEMBER(int, modoSpare)                                              /*  100  */
+ 
+ 
+ #define PATH_VERTEX_VALIDATION(vlen)                \
+@@ -95,6 +101,8 @@
+     HVD_VALIDATE(PathVertex, lobeType);             \
+     HVD_VALIDATE(PathVertex, modoFogFront);         \
+     HVD_VALIDATE(PathVertex, modoFogPending);       \
++    HVD_VALIDATE(PathVertex, modoSeeThrough);       \
++    HVD_VALIDATE(PathVertex, modoSpare);            \
+     HVD_END_VALIDATION
+ 
+ 
+@@ -122,9 +130,9 @@
+ //----------------------------------------------------------------------------
+ 
+ #if CACHE_LINE_SIZE == 128
+-#define RAY_STATE_MEMBERS_PAD   76
++#define RAY_STATE_MEMBERS_PAD   60 /* Modo: 8 bytes to PathVertex (tools/port_fog_alpha.py), 8 (tools/port_glass_alpha.py) */
+ #else
+-#define RAY_STATE_MEMBERS_PAD   28
++#define RAY_STATE_MEMBERS_PAD   12 /* Modo: 8 bytes to PathVertex (tools/port_fog_alpha.py), 8 (tools/port_glass_alpha.py) */
+ #endif
+ 
+ #define RAY_STATE_MEMBERS                                                   \
+diff --git a/lib/rendering/pbr/handlers/RayHandlers.cc b/lib/rendering/pbr/handlers/RayHandlers.cc
+index 8d0bf0f..5449ad0 100644
+--- a/lib/rendering/pbr/handlers/RayHandlers.cc
++++ b/lib/rendering/pbr/handlers/RayHandlers.cc
+@@ -16,6 +16,7 @@
+ #include <moonray/rendering/pbr/core/PathVisualizer.h>
+ #include <moonray/rendering/pbr/core/PbrTLState.h>
+ #include <moonray/rendering/pbr/core/ModoFogAlpha.h>
++#include <moonray/rendering/pbr/core/ModoGlassAlpha.h>
+ #include <moonray/rendering/pbr/core/RayState.h>
+ #include <moonray/rendering/pbr/core/Scene.h>
+ #include <moonray/rendering/pbr/integrator/PathIntegrator.h>
+@@ -622,6 +623,10 @@ rayBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                 if (modoFogAlpha() && rs->mRay.getDepth() == 0) {
+                     alpha = rs->mPathVertex.modoFogPending;
+                 }
++                // Modo: a path seen through glass alone that leaves the scene is see-through in alpha
++                // (tools/port_glass_alpha.py).
++                if (modoGlassAlpha() && rs->mRay.getDepth() > 0 && rs->mPathVertex.modoSeeThrough) {
++                    alpha = -reduceTransparency(rs->mPathVertex.pathThroughput);
+                 }
+ 
+                 // add in any volume radiance
+diff --git a/lib/rendering/pbr/handlers/XPURayHandlers.cc b/lib/rendering/pbr/handlers/XPURayHandlers.cc
+index dbf1b67..0888812 100644
+--- a/lib/rendering/pbr/handlers/XPURayHandlers.cc
++++ b/lib/rendering/pbr/handlers/XPURayHandlers.cc
+@@ -15,6 +15,7 @@
+ #include <moonray/rendering/mcrt_common/ThreadLocalState.h>
+ #include <moonray/rendering/pbr/core/PbrTLState.h>
+ #include <moonray/rendering/pbr/core/ModoFogAlpha.h>
++#include <moonray/rendering/pbr/core/ModoGlassAlpha.h>
+ #include <moonray/rendering/pbr/core/RayState.h>
+ #include <moonray/rendering/pbr/integrator/PathIntegrator.h>
+ #include <moonray/rendering/pbr/integrator/PathIntegratorUtil.h>
+@@ -605,6 +606,10 @@ xpuRayBundleHandler(mcrt_common::ThreadLocalState *tls,
+                 if (modoFogAlpha() && rs->mRay.getDepth() == 0) {
+                     alpha = rs->mPathVertex.modoFogPending;
+                 }
++                // Modo: a path seen through glass alone that leaves the scene is see-through in alpha
++                // (tools/port_glass_alpha.py).
++                if (modoGlassAlpha() && rs->mRay.getDepth() > 0 && rs->mPathVertex.modoSeeThrough) {
++                    alpha = -reduceTransparency(rs->mPathVertex.pathThroughput);
+                 }
+ 
+                 // add in any volume radiance
+diff --git a/lib/rendering/pbr/integrator/PathIntegrator.cc b/lib/rendering/pbr/integrator/PathIntegrator.cc
+index 1dbd849..362debc 100644
+--- a/lib/rendering/pbr/integrator/PathIntegrator.cc
++++ b/lib/rendering/pbr/integrator/PathIntegrator.cc
+@@ -18,6 +18,7 @@
+ #include <moonray/rendering/pbr/core/Cryptomatte.h>
+ #include "ModoCryptoVolumes.h"
+ #include <moonray/rendering/pbr/core/ModoFogAlpha.h>
++#include <moonray/rendering/pbr/core/ModoGlassAlpha.h>
+ #include <moonray/rendering/pbr/core/DeepBuffer.h>
+ #include <moonray/rendering/pbr/core/PathVisualizer.h>
+ #include <moonray/rendering/pbr/core/RayState.h>
+@@ -857,6 +858,10 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
+             aovAccumBackgroundExtraAovs(pbrTls, fs, pv, aovs);
+         }
+         transparency = reduceTransparency(vt.mTransmittanceAlpha);
++        // Modo: seen through glass alone, out of the scene: see-through in alpha (tools/port_glass_alpha.py).
++        if (modoGlassAlpha() && pv.modoSeeThrough) {
++            modoSeenThrough() += reduceTransparency(pv.pathThroughput);
++        }
+         return radiance;
+     }
+ 
+@@ -1108,6 +1113,16 @@ PathIntegrator::computeRadianceRecurse1(pbr::TLState *pbrTls, mcrt_common::RayDi
+ 
+     //---------------------------------------------------------------------
+     // Do bsdf sampling and light sampling
++        // Modo: seen through glass alone, the lights the camera sees past it (tools/port_glass_alpha.py).
++        const bool modoCameraSees = pv.modoSeeThrough != 0;
++        // Modo: seen through glass alone, see-through in alpha as the sky through glass is, but for its shadows
++        // (tools/port_glass_alpha.py).
++        if (modoGlassAlpha() && pv.modoSeeThrough) {
++            modoSeenThrough() += reduceTransparency(pv.pathThroughput) * (1.f - strength * (1.f - part));
++        }
++        return radiance;
++    }
++
+     radiance += computeRadianceBsdfMultiSampler(pbrTls, sp, pv, ray, isect, *bsdf, slice,
+         doIndirect, indirectFlags, newPriorityList, newPriorityListCount, activeLightSet, normalPtr,
+         rayEpsilon, shadowRayEpsilon, ssAov, sequenceID, aovs, cryptomatteFlags,
+@@ -1192,6 +1207,7 @@ PathIntegrator::initPrimaryRay(pbr::TLState *pbrTls,
+     pv.accumOpacity = 0;
+     pv.modoFogFront = 1.f;
+     pv.modoFogPending = 0.f;
++    pv.modoSeeThrough = 1;      // Modo: tools/port_glass_alpha.py
+     pv.lpeStateId = 0;
+     pv.lobeType = 0;
+ 
+@@ -1446,6 +1462,7 @@ PathIntegrator::computeRadiance(pbr::TLState *pbrTls, int pixelX, int pixelY,
+ 
+         // not deep render
+         float transparency;
++        modoSeenThrough() = 0.f;    // Modo: tools/port_glass_alpha.py
+         radiance = computeRadianceRecurse0(pbrTls, ray, sp, pv, /* lobe = */ nullptr,
+                                            transparency, vt,
+                                            sequenceID, aovs, depth,
+@@ -1453,6 +1470,10 @@ PathIntegrator::computeRadiance(pbr::TLState *pbrTls, int pixelX, int pixelY,
+                                            Rdl2LightSetList());
+ 
+         alpha = 1.f - transparency;
++        // Modo: what of this sample went through glass alone and out of the scene (tools/port_glass_alpha.py).
++        if (modoGlassAlpha()) {
++            alpha = scene_rdl2::math::max(0.f, alpha - modoSeenThrough());
++        }
+         pathPixelWeight = pv.pathPixelWeight;
+ 
+         if (checkForNanSimple(radiance, "Path integrator", sp)) {
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc b/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc
+index 1520ae1..4682ae4 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc
++++ b/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc
+@@ -161,6 +161,29 @@ fillBundledRadiance(       uniform PbrTLState *     uniform pbrTls,
+ }
+ 
+ //-----------------------------------------------------------------------------
++// Modo: alpha taken off a sample at a hit past the camera, as RayHandlers.cc's miss takes it for glass in alpha: an
++// entry of its own, with no colour and no pixel weight (tools/port_glass_alpha.py).
++inline void
++modoTakeAlpha(uniform PbrTLState * uniform pbrTls, const varying RayState &rs, const varying float alpha)
++{
++    varying BundledRadiance entry;
++    uniform uint32_t indices[programCount + 1];
++    entry.mRadiance = Vec4f_ctor(0.f, 0.f, 0.f, alpha);
++    entry.mPathPixelWeight = 0.f;
++    entry.mPixel = rs.mSubpixel.mPixel;
++    entry.mSubPixelIndex = rs.mSubpixel.mSubpixelIndex;
++    entry.mDeepDataHandle = rs.mDeepDataHandle;
++    entry.mCryptomatteDataHandle = rs.mCryptomatteDataHandle;
++    entry.mCryptoRefP = rs.mCryptoRefP;
++    entry.mCryptoP0 = rs.mCryptoP0;
++    entry.mCryptoRefN = rs.mCryptoRefN;
++    entry.mCryptoUV = rs.mCryptoUV;
++    PbrTLState_acquireDeepData(pbrTls, entry.mDeepDataHandle);
++    PbrTLState_acquireCryptomatteData(pbrTls, entry.mCryptomatteDataHandle);
++    entry.mTilePass = rs.mTilePass;
++    const uniform uint32_t count = packed_store_active2(indices, programIndex);
++    CPP_addRadianceQueueEntries(pbrTls, &entry, count, indices);
++}
+ 
+ void
+ integrateBundled( const uniform PathIntegrator * uniform this,
+@@ -367,6 +390,20 @@ integrateBundled( const uniform PathIntegrator * uniform this,
+             }
+         }
+         //---------------------------------------------------------------------
++        varying bool modoCameraSees = rayDepth == 0;
++        // Modo: a matte seen through glass alone (a path past the camera that went only through glossy or mirror
++        // transmission) is seen as from the camera: the lights the camera sees past it (tools/port_glass_alpha.py).
++        const varying bool modoThroughGlass = rayDepth > 0 && modoMatte && rs->mPathVertex.modoSeeThrough != 0;
++        modoCameraSees = modoCameraSees || modoThroughGlass;
++                // Modo: seen through glass alone, see-through in alpha as the sky through glass is (-throughput), but
++                // for its shadows: -throughput x (1 - strength) here, the unshadowed samples taking the rest
++                // (modoCatcherShare); nothing taken with the switch off (tools/port_glass_alpha.py). A path past the
++                // camera carries no pixel weight, so this goes as a miss's does, an entry of its own (modoTakeAlpha).
++                if (modoThroughGlass) {
++                    if (CPP_modoGlassAlpha()) {
++                        modoTakeAlpha(pbrTls, *rs, -reduceTransparency(pv.pathThroughput) * (1.f - modoCatcher));
++                    }
++                }
+         // Early out if we don't have any Bsdf lobes nor Bssrdf
+         if (Bsdf_getLobeCount(bsdf) == 0  &&  Bsdf_hasSubsurface(bsdf) == false) {
+ 
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc
+index 5c0684d..efdf9de 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc
++++ b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.cc
+@@ -504,6 +504,8 @@ PathIntegrator::addIndirectAndDirectVisibleContributions(
+             pv.subsurfaceDepth = parentPv.subsurfaceDepth;
+             pv.accumOpacity = newAccumOpacity;
+             pv.lobeType = lobe->getType();
++            // Modo: still seen through glass alone (tools/port_glass_alpha.py).
++            pv.modoSeeThrough = (parentPv.modoSeeThrough && (lobe->getType() & shading::BsdfLobe::TRANSMISSION) && (lobe->getType() & (shading::BsdfLobe::GLOSSY | shading::BsdfLobe::MIRROR))) ? 1 : 0;
+ 
+             // LPE
+             if (aovs) {
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc
+index 15ad373..156aeb8 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc
++++ b/lib/rendering/pbr/integrator/PathIntegratorMultiSampler.ispc
+@@ -699,6 +699,10 @@ addIndirectOrDirectVisibleContributionsBundled( const uniform PathIntegrator * u
+             pv.subsurfaceDepth = parentPv.subsurfaceDepth;
+             pv.accumOpacity = newAccumOpacity;
+             pv.lobeType = BsdfLobe_getType(lobe);
++            // Modo: still seen through glass alone (tools/port_glass_alpha.py).
++            pv.modoSeeThrough = (parentPv.modoSeeThrough != 0 &&
++                                 (BsdfLobe_getType(lobe) & BSDF_LOBE_TYPE_TRANSMISSION) != 0 &&
++                                 (BsdfLobe_getType(lobe) & (BSDF_LOBE_TYPE_GLOSSY | BSDF_LOBE_TYPE_MIRROR)) != 0) ? 1 : 0;
+ 
+             // LPE
+             const uniform AovSchema &aovSchema = *((const uniform AovSchema * uniform) fs.mAovSchema);
+@@ -986,6 +990,10 @@ computeRadianceBsdfMultiSampler(const uniform PathIntegrator * uniform this,
+                                                        isect);
+     }
+ 
++        const varying float modoAlphaScale = ray.ext.depth == 0 ? pv.pathPixelWeight :
++            // Modo: past the camera, seen through glass alone: by what the glass lets through, as the sky seen through it
++            // is (tools/port_glass_alpha.py).
++            ((CPP_modoGlassAlpha() && pv.modoSeeThrough != 0) ? reduceTransparency(pv.pathThroughput) : 0.f);
+     MNRY_ASSERT(numOcclRaysFilled <= numOcclRaysToAlloc * VLEN);
+ 
+     if (numOcclRaysFilled) {
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorSubsurface.cc b/lib/rendering/pbr/integrator/PathIntegratorSubsurface.cc
+index 5a7870c..b302490 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorSubsurface.cc
++++ b/lib/rendering/pbr/integrator/PathIntegratorSubsurface.cc
+@@ -348,6 +348,7 @@ PathIntegrator::computeRadianceSubsurfaceSample(pbr::TLState *pbrTls,
+ 
+     // Prepare our next potential path vertex
+     PathVertex nextPv;
++    nextPv.modoSeeThrough = 0;      // Modo: tools/port_glass_alpha.py
+     nextPv.pathPixelWeight = pv.pathPixelWeight;
+     nextPv.aovPathPixelWeight = pv.pathPixelWeight;
+     nextPv.pathDistance = pv.pathDistance + parentRay.getEnd();
+@@ -949,6 +950,7 @@ PathIntegrator::computeDiffusionForwardScattering(pbr::TLState *pbrTls, const Bs
+ 
+     // Prepare a path vertex
+     PathVertex nextPv;
++    nextPv.modoSeeThrough = 0;      // Modo: tools/port_glass_alpha.py
+     nextPv.pathThroughput  = scene_rdl2::math::sWhite;     // Unused
+     nextPv.pathPixelWeight = 0.0f;
+     // Use previous path pixel weight for aovPathPixelWeight as there's existing logic
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
+index 642a901..59c0274 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
++++ b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
+@@ -32,6 +32,7 @@
+ // using namespace scene_rdl2::math; // can't use this as it breaks openvdb in clang.
+ using namespace moonray::shading;
+ 
++#include <moonray/rendering/pbr/core/ModoGlassAlpha.h>
+ namespace moonray {
+ namespace pbr {
+ 
+@@ -1425,6 +1426,13 @@ CPP_applyVolumeTransmittance(const PathIntegrator *pathIntegrator,
+ 
+ // -----------------------------------------------------------------
+ 
++// Modo: glass in alpha's switch, 1 for on (tools/port_glass_alpha.py).
++int
++CPP_modoGlassAlpha()
++{
++    return modoGlassAlpha() ? 1 : 0;
++}
++
+ } // namespace pbr
+ } // namespace moonray
+ 
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorUtil.h b/lib/rendering/pbr/integrator/PathIntegratorUtil.h
+index 0f4e294..68996ec 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorUtil.h
++++ b/lib/rendering/pbr/integrator/PathIntegratorUtil.h
+@@ -346,6 +346,9 @@ extern "C"
+ 
+ bool CPP_isIntegratorAccumulatorRunning(pbr::TLState *pbrTls);
+ 
++// Modo: glass in alpha's switch, 1 for on (tools/port_glass_alpha.py)
++int CPP_modoGlassAlpha();
++
+ bool CPP_isIspcAccumulatorRunning(pbr::TLState *pbrTls);
+ 
+ void CPP_computeRadianceSubsurface(const PathIntegrator * pathIntegrator,
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorVolume.cc b/lib/rendering/pbr/integrator/PathIntegratorVolume.cc
+index 8b67ac6..3a1a440 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorVolume.cc
++++ b/lib/rendering/pbr/integrator/PathIntegratorVolume.cc
+@@ -498,6 +498,7 @@ PathIntegrator::integrateVolumeScatteringIndirect(pbr::TLState *pbrTls, const mc
+         scene_rdl2::math::Color multiplier = (ph / (mVolumeIndirectSamples * pdfDir * pdfTd))
+                                                     * vp.mSigmaS * trToScatterPoint;
+         PathVertex newPv = pv;
++        newPv.modoSeeThrough = 0;   // Modo: scattered in a volume (tools/port_glass_alpha.py)
+         newPv.pathThroughput *= multiplier;
+         newPv.pathPixelWeight = 0.0f;
+         newPv.pathDistance += td;

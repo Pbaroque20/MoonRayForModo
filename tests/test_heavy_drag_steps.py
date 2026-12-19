@@ -62,7 +62,10 @@ class CameraItemAlone(unittest.TestCase):
     def test_the_check_in_the_tick(self):
         source = live_tick_source()
         self.assertIn("if fast is not None and not camera_alone and xdrag:", source)
-        self.assertIn("all(fast.get(part) is kept.get(part) for part in set(fast)|set(kept) if part!='camera')", source)
+        # Every other part the same, but the entities where only the rendered-through MoonRay camera's own record moved
+        # (panel._camera_record_alone; the user's preview through a dwPerspectiveCamera, 2026-12-18).
+        self.assertIn("all(fast.get(part) is kept.get(part) or (part=='entities' and _camera_record_alone(fast,kept))", source)
+        self.assertIn("for part in set(fast)|set(kept) if part!='camera'))", source)
         # Before the step is marked and its delta made.
         self.assertLess(source.index('if fast is not None and not camera_alone and xdrag:'), source.index('delta=rdla.camera_delta(scene)'))
 
