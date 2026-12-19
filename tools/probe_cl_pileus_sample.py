@@ -87,10 +87,10 @@ try:
     pileus = [item for item in scene.items(kind)][-1]
     pileus.name = 'Pileus'
     channels(pileus, {'shape': 2, 'patch_width': 3600.0, 'patch_thickness': 80.0, 'coverage': 0.7, 'softness': 0.9, 'stretch': 2.0,
-                      'seed': 3, 'patch_detail': 384, 'edge_droplet_size': 1.5, 'core_droplet_size': 6.0, 'droplet_spread': 0.03,
+                      'seed': 3, 'patch_detail': 384, 'edge_droplet_size': 1.0, 'core_droplet_size': 4.5, 'droplet_spread': 0.02,
                       # Core Depth in from the cap's edge (the built-in pileus's rim_depth, up to about 1.8 km at its
                       # crown): the droplets grow across most of the cap, so its colours fill it in bands along its outline.
-                      'visibility': 1200.0, 'core_droplet_depth': 1200.0})
+                      'visibility': 1200.0, 'core_droplet_depth': 1500.0})
     # Its baked shape is 5.1 km across, its cap's top 1293 m above the item (measured with modo_vdb_grid).
     placed(pileus, (0.0, 3414.0 + 300.0 + 200.0 - 1293.0, -7000.0))
     result['suns'] = {item.name: item.channel(entities.CHANNEL_PREFIX + 'modo_sun').get() for item in (tower, pileus)}
