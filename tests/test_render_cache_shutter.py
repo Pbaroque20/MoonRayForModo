@@ -212,9 +212,14 @@ class FeaturePatches(unittest.TestCase):
         import json
         features = ROOT / 'patches/native-windows/features'
         series = json.loads((features / 'series.json').read_text(encoding='utf-8'))['patches']
-        own = [entry for entry in series if not entry.get('split')]
+        # The rotation patches, after every patch split from the port scripts; other changes' own patches may follow
+        # (the AVX2 and XPU preview patches, 2026-12-19).
+        names = [entry['patch'] for entry in series]
+        own = [entry for entry in series if entry['patch'] in ('rotation-axis.patch', 'rotation-keys.patch')]
         self.assertEqual([entry['patch'] for entry in own], ['rotation-axis.patch', 'rotation-keys.patch'])
-        self.assertEqual(series[-2:], own)
+        last_split = max(i for i, entry in enumerate(series) if entry.get('split'))
+        self.assertGreater(names.index('rotation-axis.patch'), last_split)
+        self.assertFalse(any(entry.get('split') for entry in own))
         for entry in own:
             text = (features / entry['patch']).read_text(encoding='utf-8')
             self.assertTrue(text.startswith('diff --git a/lib/rendering/'), entry['patch'])
