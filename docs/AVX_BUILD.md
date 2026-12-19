@@ -18,6 +18,19 @@ rendering mode unchanged. Scene and GPU errors still appear as usual.
 Package for Render includes both variants and checks the destination processor
 before rendering. Launching the root `moonray.exe` directly always runs AVX.
 
+## XPU2 in Modo
+
+The same General preference selects the CPU build for XPU2 previews, XPU2 RT
+(including Rhea) and XPU2 animation sessions. Changing it restarts an active
+session on the next render, even with an AVX-only MoonRay runtime. This leaves
+device selection, GPU programs and sampling settings alone.
+
+The [XPU2 session builder](../xpu2/interactive/BUILDING.md) puts both versions
+in one `runtime-xpu2` folder. A missing or mismatched AVX2 pair uses the AVX
+executable. A Windows loader or illegal-instruction failure in an AVX2 session
+retries the latest scene in XPU2 on AVX and saves the preference. A scene that
+XPU2 cannot render still follows its usual fallback to MoonRay.
+
 ## Earlier AVX validation on the Core i7-4930K
 
 The complete CPU renderer executable and its upstream shader DSOs compile and

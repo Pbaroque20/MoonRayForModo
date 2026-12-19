@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Selection happens before starting the native renderer, including from a saved preference."""
+import hashlib
 import json
 import runpy
 from types import SimpleNamespace
@@ -157,6 +158,111 @@ class NativeIsa(unittest.TestCase):
             state.signature = (str(self.root),)
             self.assertFalse(session._retry_avx(state, None))
         self.assertEqual(launched, [(self.root, 'xpu', 3)])
+
+    def xpu2_pair(self):
+        directory = self.root / 'runtime-xpu2'
+        directory.mkdir()
+        base, fast, geom = (directory / name for name in
+                            (cpu_isa.XPU2_AVX, cpu_isa.XPU2_AVX2, cpu_isa.XPU2_GEOM_AVX2))
+        for path in (base, fast, geom):
+            path.write_bytes(path.name.encode())
+        manifest = dict(executable_sha256=hashlib.sha256(base.read_bytes()).hexdigest(),
+                        avx2={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (fast, geom)})
+        (directory / 'xpu2-runtime.json').write_text(json.dumps(manifest))
+        location = patch.object(native, 'xpu2_runtime', return_value=directory)
+        location.start()
+        self.addCleanup(location.stop)
+        return base, fast, geom
+
+    def test_xpu2_uses_detected_and_explicit_general_preference(self):
+        base, fast, geom = self.xpu2_pair()
+        command, store = self.preference_command()
+        self.supported.return_value = False
+        self.assertEqual(native.xpu2_program(), base)
+        self.assertEqual(store['cpu_isa'], 'avx')
+        self.supported.return_value = True
+        native.settings_forget()
+        self.assertEqual(native.xpu2_program(), base)
+        command.dyna_Int = lambda index: 0
+        command.basic_Execute(None, 0)
+        self.assertEqual(native.xpu2_program(), fast)
+        command.dyna_Int = lambda index: 1
+        command.basic_Execute(None, 0)
+        self.assertEqual(native.xpu2_program(), base)
+
+    def test_xpu2_legacy_and_incomplete_runtime_stays_on_avx(self):
+        base, fast, geom = self.xpu2_pair()
+        for path in (fast, geom, base, base.parent / 'xpu2-runtime.json'):
+            self.assertEqual(native.xpu2_program(), fast)
+            contents = path.read_bytes()
+            path.write_bytes(b'broken')
+            self.assertEqual(native.xpu2_program(), base)
+            path.unlink()
+            self.assertEqual(native.xpu2_program(), base)
+            path.write_bytes(contents)
+
+    def test_xpu2_native_parity_check_never_compares_avx_with_itself(self):
+        base, fast, geom = self.xpu2_pair()
+        validation = Path(__file__).resolve().parents[1] / 'xpu2/interactive/validate.py'
+        check = runpy.run_path(str(validation))['check_isa']
+        args = SimpleNamespace(runtime=base.parent, check='isa', env=[])
+        launched = []
+
+        def render(args, folder, exe, env):
+            self.assertEqual(env['XPU2_SESSION_MODE'], '0')
+            self.assertEqual(env['XPU2_SESSION_GEOMETRY_CACHE'], '0')
+            launched.append(exe)
+            return (8, 8, 3, [1.0] * 192), {}
+
+        with patch.dict(check.__globals__, render=render):
+            self.supported.return_value = False
+            self.assertFalse(check(args, self.root)['passed'])
+            self.supported.return_value = True
+            self.assertTrue(check(args, self.root)['passed'])
+            geom.unlink()
+            self.assertFalse(check(args, self.root)['passed'])
+        self.assertEqual(launched, [base, fast])
+
+    def test_xpu2_avx_retry_keeps_engine_scene_and_general_preference(self):
+        from test_bucket_settings import persistent_session
+        session = persistent_session()
+        base, fast, geom = self.xpu2_pair()
+        command, store = self.preference_command()
+        launched = []
+        request = dict(runtime=self.fast, mode='xpu', id=7, text='same scene')
+        state = SimpleNamespace(closed=False, stopping=False, latest=request, signature=(str(self.fast),),
+                                xpu2_active=True, process=SimpleNamespace(program=lambda: str(native.xpu2_program())),
+                                _launch=lambda: launched.append((native.xpu2_program(), request.copy())),
+                                _release_mappings=lambda: None)
+        timer = SimpleNamespace(singleShot=lambda delay, callback: callback())
+        with patch.object(session._retry_avx.__globals__['QtCore'], 'QTimer', timer, create=True):
+            for code in (1, 2, 0xc0000005):
+                self.assertFalse(session._retry_avx(state, code))
+            self.assertEqual(native.xpu2_program(), fast)
+            self.assertTrue(session._retry_avx(state, -1073741795))
+            self.assertFalse(session._retry_avx(state, None))
+        self.assertEqual(launched, [(base, dict(runtime=self.root, mode='xpu', id=7, text='same scene', _avx_retry=True))])
+        self.assertEqual(store['cpu_isa'], 'avx')
+        self.assertEqual(native.find_runtime(self.root), self.root)
+        command.dyna_Int = lambda index: 0
+        command.basic_Execute(None, 0)
+        self.assertEqual(native.xpu2_program(), fast)
+        self.assertTrue(native.retry_xpu2_avx(fast, None))
+        self.assertEqual(native.xpu2_program(), base)
+
+    def test_xpu2_restarts_after_cpu_change_with_avx_only_moonray_folder(self):
+        from test_bucket_settings import persistent_session
+        session = persistent_session()
+        calls = []
+        state = SimpleNamespace(running=lambda: True, signature=(str(self.root), 0, 'auto', 0, None) +
+                                native.source_switches() + (native.xpu2(),), stopping=False, sent=None,
+                                xpu2_active=True, xpu2_isa='avx2', idle=SimpleNamespace(cancel=lambda: None),
+                                process=SimpleNamespace(kill=lambda: calls.append('restart')),
+                                _dispatch=lambda: calls.append('dispatch'))
+        session.submit(state, 'one', self.root, 0, 'auto', 1)
+        self.supported.return_value = False
+        session.submit(state, 'two', self.root, 0, 'auto', 2)
+        self.assertEqual(calls, ['dispatch', 'restart'])
 
     def test_missing_saved_executable_uses_portable_parent(self):
         (self.fast / 'moonray.exe').unlink()

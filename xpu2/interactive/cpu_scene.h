@@ -798,7 +798,12 @@ struct SubdLibrary{X2SubdTessellateFn tessellate=nullptr;X2SubdFreeFn release=nu
  X2VdbVelocityFn vdbVelocity=nullptr;X2PolyTessellateFn polyTessellate=nullptr;X2PolyFreeFn polyRelease=nullptr;};
 inline const SubdLibrary& subdLibrary(){
  static const SubdLibrary lib=[]{SubdLibrary l;wchar_t path[MAX_PATH];const DWORD n=GetModuleFileNameW(nullptr,path,MAX_PATH);
-  if(n&&n<MAX_PATH)if(HMODULE h=LoadLibraryW((fs::path(path).parent_path()/"xpu2_geom.dll").c_str())){
+#ifdef XPU2_AVX2_SESSION
+  constexpr auto geometry="xpu2_geom_avx2.dll";
+#else
+  constexpr auto geometry="xpu2_geom.dll";
+#endif
+  if(n&&n<MAX_PATH)if(HMODULE h=LoadLibraryW((fs::path(path).parent_path()/geometry).c_str())){
    l.tessellate=reinterpret_cast<X2SubdTessellateFn>(reinterpret_cast<void*>(GetProcAddress(h,"x2SubdTessellate")));
    l.release=reinterpret_cast<X2SubdFreeFn>(reinterpret_cast<void*>(GetProcAddress(h,"x2SubdFree")));
    l.vdbRead=reinterpret_cast<X2VdbReadFn>(reinterpret_cast<void*>(GetProcAddress(h,"x2VdbRead")));

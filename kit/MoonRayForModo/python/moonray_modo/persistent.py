@@ -182,6 +182,7 @@ class Session(QtCore.QObject):
         self.root=Path(self.workspace.name)
         self.latest=None;self.sent=None;self.applied=None;self.signature=None
         self.scene_memory=False;self.mappings={};self.command_channel=None
+        self.xpu2_isa=None
         self.partial='';self.stopping=False;self.closed=False;self.view='beauty'
         from .idle_release import IdleRelease
         self.idle=IdleRelease(self,self._release_idle,lambda:self.running() and not self.stopping and self.sent is None)
@@ -244,7 +245,9 @@ class Session(QtCore.QObject):
         signature=(str(runtime),threads,mode,bucket_size,moonray_mode)+native.source_switches()+(xpu2_chosen(self),)
         self.latest=request
         retry=getattr(self,'_retry_xpu2',False);self._retry_xpu2=False
-        if self.running() and (signature!=self.signature or (retry and getattr(self,'xpu2_refused',None))):
+        # XPU2 has its own pair even if the selected MoonRay folder is AVX-only.
+        isa_changed=(getattr(self,'xpu2_active',False) and self.xpu2_isa!=native.cpu_instruction_set())
+        if self.running() and (signature!=self.signature or isa_changed or (retry and getattr(self,'xpu2_refused',None))):
             # A preference changed (XPU2's among them), or a render started by hand (retry_xpu2): XPU2 may try again.
             self.xpu2_refused=None
             self.stopping=True;self.process.kill();return
@@ -358,7 +361,8 @@ class Session(QtCore.QObject):
         # The view again, now that it is known whose: Denoised Beauty is XPU2's own (realtime), the beauty MoonRay's.
         self.select_view(self.view)
         if self.xpu2_active:
-            program=native.xpu2_runtime()/'moonray_xpu2.exe'
+            self.xpu2_isa=native.cpu_instruction_set()
+            program=native.xpu2_program()
             for key,value in native.xpu2_environment(request['runtime']).items():env.insert(key,value)
         self.process.setProcessEnvironment(env);self.process.setWorkingDirectory(str(self.root))
         self.process.setProgram(str(program))
@@ -507,10 +511,15 @@ class Session(QtCore.QObject):
         if self.closed or self.stopping or not self.latest or not self.signature:
             return False
         if getattr(self, 'xpu2_active', False):
-            return False
-        fallback = native.retry_avx(self.signature[0], code)
-        if fallback is None:
-            return False
+            if not native.retry_xpu2_avx(self.process.program(), code):
+                return False
+            # The fallback scene renderer and PATH must follow General as well.
+            from .cpu_isa import portable_root
+            fallback = portable_root(self.latest['runtime'])
+        else:
+            fallback = native.retry_avx(self.signature[0], code)
+            if fallback is None:
+                return False
         self.latest['runtime'] = fallback
         self.latest['_avx_retry'] = True
         self.sent = self.applied = None

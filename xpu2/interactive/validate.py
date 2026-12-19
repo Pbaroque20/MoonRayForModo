@@ -8,6 +8,7 @@ Checks (exit code 0: passed; 1: failed; 2: could not run):
 
   parity       The same frame on the CPU lane alone (XPU2_SESSION_MODE=0), the graphics card alone (1) and both (2).
                XPU2's lanes must agree bit for bit (rhea/DESIGN.md; xpu2-exact-parity): any differing value fails.
+  isa          On AVX2 hardware, compare the AVX and AVX2 sessions on the CPU lane, value by value.
   determinism  The same frame twice on both lanes, and on the CPU lane at one thread and at all of them: identical.
   reference    XPU2 against MoonRay XPU (--moonray <folder with moonray.exe>), the renderer it implements and falls back
                to. At one thread (--threads 1, the default here) MoonRay is deterministic and must match; at more it
@@ -300,6 +301,35 @@ def check_parity(a, out):
             'note': note}
 
 
+def check_isa(a, out):
+    """Exercise both native CPU paths. Never count a fallback to the same binary as parity."""
+    sys.path.insert(0, str(HERE.parents[1] / 'kit/MoonRayForModo/python'))
+    try:
+        from moonray_modo import cpu_isa
+    finally:
+        sys.path.pop(0)
+    if not cpu_isa.avx2_supported():
+        reason = 'Windows does not report AVX2 support'
+        if a.check == 'all':
+            return {'check': 'isa', 'passed': None, 'skipped': reason}
+        return {'check': 'isa', 'passed': False, 'could_not_run': [reason]}
+    fast = cpu_isa.select_xpu2(a.runtime)
+    if fast.name != cpu_isa.XPU2_AVX2:
+        reason = 'No matching AVX2 executable and geometry DLL in this runtime'
+        if a.check == 'all' and not (a.runtime / cpu_isa.XPU2_AVX2).exists():
+            return {'check': 'isa', 'passed': None, 'skipped': reason}
+        return {'check': 'isa', 'passed': False, 'could_not_run': [reason]}
+    env = xpu2_env(a, 0)
+    env.update(XPU2_SESSION_MODE='0', XPU2_SESSION_GEOMETRY_CACHE='0')
+    runs = {}
+    avx, runs['avx'] = render(a, out / 'avx', a.runtime / cpu_isa.XPU2_AVX, env)
+    avx2, runs['avx2'] = render(a, out / 'avx2', fast, env)
+    missing = [name for name, frame in (('avx', avx), ('avx2', avx2)) if not frame]
+    pairs = [] if missing else [compare(avx, avx2, 'avx', 'avx2', out / 'heat-avx-avx2.png')]
+    return {'check': 'isa', 'passed': not missing and all(p.get('identical') for p in pairs),
+            'could_not_run': missing, 'runs': runs, 'comparisons': pairs}
+
+
 def check_determinism(a, out):
     exe = a.runtime / 'moonray_xpu2.exe'
     runs, pairs = {}, []
@@ -349,7 +379,7 @@ def check_flags(a, out):
     objdump = shutil.which('objdump') or str(Path(sys.executable).parent / 'objdump.exe')
     cpu = []
     for f in sorted(a.runtime.glob('*')):
-        if not (f.name.lower() == 'moonray_xpu2.exe' or re.match(r'xpu2.*\.dll$', f.name.lower())):
+        if not (f.name.lower() in ('moonray_xpu2.exe', 'moonray_xpu2_avx2.exe') or re.match(r'xpu2.*\.dll$', f.name.lower())):
             continue
         r = subprocess.run([objdump, '-d', '--no-show-raw-insn', str(f)], capture_output=True, text=True, errors='replace')
         if r.returncode != 0:
@@ -402,7 +432,8 @@ def check_flags(a, out):
                     "CUDA's own maths, which the CPU lane must compute alike."}
 
 
-CHECKS = {'parity': check_parity, 'determinism': check_determinism, 'reference': check_reference, 'flags': check_flags}
+CHECKS = {'parity': check_parity, 'determinism': check_determinism, 'reference': check_reference,
+          'flags': check_flags, 'isa': check_isa}
 
 
 # --- the page -------------------------------------------------------------------------------------------------------

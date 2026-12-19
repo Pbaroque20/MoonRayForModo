@@ -76,6 +76,26 @@ def retry_avx(runtime, code):
     return root
 
 
+def xpu2_program():
+    """Select the CPU build independently of XPU2's GPU and device settings."""
+    from .cpu_isa import select_xpu2, XPU2_AVX
+    directory = xpu2_runtime()
+    exe = select_xpu2(directory, prefer_avx2=cpu_instruction_set() == 'avx2')
+    return directory / XPU2_AVX if exe in _AVX_ONLY else exe
+
+
+def retry_xpu2_avx(program, code):
+    """Retry only an AVX2 session, without triggering the separate XPU2-to-MoonRay fallback."""
+    from .cpu_isa import XPU2_AVX, XPU2_AVX2
+    if not program or not _isa_failure(code):
+        return False
+    program = Path(program)
+    if program.name.lower() != XPU2_AVX2 or not (program.parent / XPU2_AVX).is_file():
+        return False
+    _remember_avx(program)
+    return True
+
+
 def find_runtime(root):
     root = Path(root).expanduser()
     candidates = [root, root / 'bin']

@@ -27,6 +27,10 @@ def main():
     # XPU2's runtime as its build left it: its preview session, every GPU program and library its manifest names.
     xpu2_manifest=json.loads((xpu2_runtime/'xpu2-runtime.json').read_text(encoding='utf-8'))
     if digest(xpu2_runtime/'moonray_xpu2.exe')!=xpu2_manifest['executable_sha256']:raise ValueError('XPU2 runtime checksum mismatch: moonray_xpu2.exe')
+    if 'avx2' in xpu2_manifest:
+        for name in ('moonray_xpu2_avx2.exe','xpu2_geom_avx2.dll'):
+            if digest(xpu2_runtime/name)!=xpu2_manifest['avx2'].get(name):
+                raise ValueError('XPU2 AVX2 runtime checksum mismatch: '+name)
     for name,sha in xpu2_manifest['programs'].items():
         if digest(xpu2_runtime/name)!=sha:raise ValueError('XPU2 runtime checksum mismatch: '+name)
     missing=[name for name in xpu2_manifest['libraries'] if not (xpu2_runtime/name).is_file()]

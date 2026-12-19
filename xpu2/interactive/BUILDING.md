@@ -29,6 +29,27 @@ python xpu2/interactive/build_async.py --source $toolchainRoot --runtime $refere
 python xpu2/interactive/build_session.py --source $toolchainRoot --runtime $referenceRoot --build test-results/async-build-N --output test-results/xpu2-session-N
 ```
 
+### CPU builds
+
+`build_session.py` defaults to `--isa both`. Use `--isa avx` for a baseline-only
+build. Stage the contents of the resulting `runtime-xpu2` together.
+
+| CPU | Session | Geometry |
+| --- | --- | --- |
+| AVX | `moonray_xpu2.exe` | `xpu2_geom.dll` |
+| AVX2 | `moonray_xpu2_avx2.exe` | `xpu2_geom_avx2.dll` |
+
+Each session links its own ISPC texture kernels and loads its matching geometry
+library. Both share the reference libraries, scene proxies, sampling tables
+and GPU programs. The kit checks the session and AVX2 geometry hashes in
+`xpu2-runtime.json` before starting AVX2. Device discovery, shader compilation
+and Rhizome service commands keep the baseline executable.
+
+Use **General > Processor > CPU instruction set** to select a build in Modo.
+See [AVX selection and fallback](../../docs/AVX_BUILD.md#xpu2-in-modo).
+To test both builds on AVX2 hardware, render the same scene under each setting
+with the same device choices. Check the active process name and compare the output.
+
 ## The 22 October prototype and its preview
 
 The standalone prototype these tools build is kept as a record; it is not what the kit runs.
