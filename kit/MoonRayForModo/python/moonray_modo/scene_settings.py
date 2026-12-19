@@ -26,9 +26,10 @@ DEFAULTS = {
     # How the final EXR is compressed, by MoonRay's numbers (options.EXR_COMPRESSIONS), and the level of its DWA ones.
     'exr': {'compression': 1, 'dwa_level': 85.0, 'multipart': False, 'cryptomatte_file': False},
     'denoising': {'engine': 'off', 'preview': True, 'final': True, 'safe': False, 'smart': 'off', 'detail': 'some', 'flakes': False},
-    # XPU2's sampling generations: 8 samples a pixel on average (16 until 2026-12-11: with OpenQMC on, the user found 8
-    # as clean in about half the time) and a noise target of 10 by default; the rest are what XPU2 does without them.
-    'xpu2_generations': {'on': True, 'samples': 8, 'spend': 'time', 'noise': 10.0, 'seed': 4, 'most': 0, 'cpu': True, 'realtime': 30},
+    # XPU2's sampling generations: 16 samples a pixel on average and a noise target of 10 by default; the rest are what
+    # XPU2 does without them. 8 from 2026-12-11, when OpenQMC (since removed) made 8 as clean as 16 in about half the
+    # time; 16 again from 2026-12-19 (the user: "make 16 pixel samples for xpu2 default again").
+    'xpu2_generations': {'on': True, 'samples': 16, 'spend': 'time', 'noise': 10.0, 'seed': 4, 'most': 0, 'cpu': True, 'realtime': 30},
     # MoonLightIPR's Render (realtime off): samples a pixel it gathers before it stops.
     # MoonLightIPR's own: its Render's samples, and its firefly controls apart from MoonRay's (Noise and Filtering): its
     # Sample Clamp, the bounce it holds from (1, as MoonRay: what the camera sees directly, a sun in a mirror too, is
