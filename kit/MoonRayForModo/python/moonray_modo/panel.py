@@ -2389,11 +2389,10 @@ class Panel(Tools, QtWidgets.QWidget):
         return standing(document,scene)
 
     def _motion_wanted(self):
-        """Whether the scene asks for motion blur: Motion Blur in its render settings, or on the camera rendered through
-        (host.rendered_camera: the Camera Sequence's for the frame, a MoonRay camera chosen, else the render camera).
-        Every engine blurs by it, realtime too; the preview has no switch of its own (up to 0.5.4, one for MoonLightIPR
-        and one for XPU2's realtime)."""
-        if self._settings_values()['final_motion']:return True
+        """Whether the scene asks for motion blur: Motion Blur on the camera rendered through (host.rendered_camera: the
+        Camera Sequence's for the frame, a MoonRay camera chosen, else the render camera). Every engine blurs by it, realtime
+        too where Motion Blur in RT says so. Render Settings had a Motion Blur of its own, which blurred every camera
+        (the user, 2026-12-18: "that is determined by the camera and preview prefs")."""
         try:
             import modo
             from .host import camera_motion_blur

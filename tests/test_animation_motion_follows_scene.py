@@ -32,7 +32,7 @@ class MotionFollowsScene(unittest.TestCase):
         # The frame's time first, then what the scene asks there (a Camera Sequence's camera for that frame).
         self.assertLess(capture.index('selection.SetTime(float(time))'), capture.index('motion = scene_motion()'))
         scene = source[source.index('def scene_motion'):source.index('def capture_frame')]
-        self.assertIn("get('final_motion')", scene)
+        self.assertNotIn("get('final_motion')", scene)  # Render Settings' Motion Blur, removed 2026-12-18
         self.assertIn('camera_motion_blur', scene)
 
     def test_the_sequence_records_what_it_started_with(self):

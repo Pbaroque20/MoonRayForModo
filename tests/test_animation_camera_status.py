@@ -70,10 +70,11 @@ class CameraStatus(unittest.TestCase):
         cameras = {'Camera': cam('Camera', blur=1, dof=0)}
         self.assertEqual(self.run_status(world(cameras, 'Camera')), 'Camera: motion blur on (camera), depth of field off')
 
-    def test_render_settings_blur_every_camera(self):
+    def test_render_settings_no_longer_blur_every_camera(self):
+        # The camera alone says (the user, 2026-12-18: Render Settings' Motion Blur removed, "that is determined by the
+        # camera and preview prefs"); a Motion Blur left set in an older scene's settings blurs nothing.
         cameras = {'Camera': cam('Camera', blur=0, dof=1)}
-        self.assertEqual(self.run_status(world(cameras, 'Camera', every=True)),
-                         'Camera: motion blur on (Render Settings), depth of field on')
+        self.assertEqual(self.run_status(world(cameras, 'Camera', every=True)), 'Camera: motion blur off, depth of field on')
 
     def test_a_camera_sequence_by_its_cuts(self):
         cameras = {'Wide': cam('Wide', blur=1), 'Close': cam('Close', dof=1)}
