@@ -2561,8 +2561,8 @@ def cloud_as_rain(entity):
     edge_drop_radius, core_drop_radius in millimetres; core_depth in metres over its depth block, cloud_depth_file),
     their spread, its visibility at density 1 as extinction, Rain Rate 0. Its VDB (file, density grid) goes in
     entity['cloud'], written as the VdbGeometry it fills (emit_geometry) in place of a curtain, with its depth block's
-    frame (to_unit), which takes the curtain's place. With Shape at Built-in Patches, the VDB is the patches the kit makes
-    for its settings (cloud_patches.baked), in place of a file of one's own."""
+    frame (to_unit), which takes the curtain's place. With Shape at Built-in Patches or Built-in Pileus, the VDB is the
+    shape the kit makes for its settings (cloud_patches.baked), in place of a file of one's own."""
     from . import cloud_patches
     edge = min(25.0, max(1.0, float(value(entity, 'edge_droplet_size'))))
     core = min(25.0, max(1.0, float(value(entity, 'core_droplet_size'))))
@@ -2575,13 +2575,13 @@ def cloud_as_rain(entity):
                       core_depth=max(1e-3, float(value(entity, 'core_droplet_depth'))))
     model, grid = str(value(entity, 'model') or ''), str(value(entity, 'density_grid') or 'density')
     try:
-        patches = int(value(entity, 'shape') or 0) == 1
+        kind = cloud_patches.KINDS.get(int(value(entity, 'shape') or 0))
     except (TypeError, ValueError):
-        patches = False
-    if patches:
+        kind = None
+    if kind:
         import subprocess
         try:
-            made = cloud_patches.baked(lambda key: value(entity, key))
+            made = cloud_patches.baked(lambda key: value(entity, key), kind)
         except (OSError, ValueError, subprocess.SubprocessError):
             made = None
         model, grid = (str(made), cloud_patches.GRID) if made else ('', cloud_patches.GRID)

@@ -26,6 +26,15 @@
 // (patch size its feature size, stretched along X by stretch); coverage is the share of the slab they cover, exactly (a
 // quantile of the noise); each patch is thickest where its noise is highest and thins to nothing at its edges, ragged by
 // a finer 3D noise, its edge as soft as softness (0 to 1) asks. The same arguments give the same file.
+//
+//   modo_vdb_grid --pileus <output.vdb> <width m> <thickness m> <patch size m> <coverage> <softness> <stretch> <seed>
+//                 <cells across>
+// writes dwIridescentCloud's built-in pileus (the user, 2026-12-18, after a photograph of pileus iridescence): a cap
+// cloud, a smooth thin shell draped over a dome (as a pileus over a rising storm tower), width across in X and Z,
+// thickness through its shell, its top along Y. Coverage is how far down the dome the cap reaches (from about 25 to 100
+// degrees from its top), stretch sweeps it longer along X, patch size is the scale of its edge's raggedness and softness
+// how softly the edge fades. Smooth within (a pileus forms all at once, its droplets alike): its colours come in long
+// bands, where broken patches give a mottle.
 #include <openvdb/openvdb.h>
 #include <openvdb/tools/Interpolation.h>
 
@@ -169,6 +178,57 @@ static openvdb::Vec3d blackbody(double kelvin) {
     return openvdb::Vec3d(std::max(0.0, rgb[0]), std::max(0.0, rgb[1]), std::max(0.0, rgb[2]));
 }
 
+// dwIridescentCloud's built-in pileus (see --pileus above). Returns the active voxels written.
+static size_t cloud_pileus(const std::string& output, double width, double thickness, double patch, double coverage,
+                           double softness, double stretch, unsigned seed, int cells) {
+    cells = std::max(16, std::min(2048, cells));
+    width = std::max(1e-3, width), thickness = std::max(1e-3, thickness), patch = std::max(1e-3, patch);
+    coverage = std::min(1.0, std::max(0.0, coverage)), softness = std::min(1.0, std::max(0.0, softness));
+    stretch = std::min(20.0, std::max(0.05, stretch));
+    const double pi = 3.14159265358979323846;
+    // The dome's half widths: along X swept by stretch, along Z its width's half, along Y lower (a flattened dome).
+    const double rz = width / 2.0, rx = rz * std::sqrt(stretch), ry = rz * 0.7, mean = (rx + ry + rz) / 3.0;
+    const double reach = (25.0 + 75.0 * coverage) * pi / 180.0, fade = (0.04 + 0.3 * softness) * reach;
+    const double voxel = std::max(rx, rz) * 2.0 / cells;
+    const Noise edge(seed), within(seed * 2654435761u + 13u);
+    openvdb::FloatGrid::Ptr grid = openvdb::FloatGrid::create(0.0f);
+    grid->setName("density");
+    grid->setGridClass(openvdb::GRID_FOG_VOLUME);
+    grid->setTransform(openvdb::math::Transform::createLinearTransform(voxel));
+    openvdb::FloatGrid::Accessor put = grid->getAccessor();
+    const int nx = int(std::ceil((rx + thickness) / voxel)) + 1, nz = int(std::ceil((rz + thickness) / voxel)) + 1;
+    const int top = int(std::ceil((ry + thickness) / voxel)) + 1;
+    const int bottom = int(std::floor(std::min(0.0, ry * std::cos(std::min(pi, reach * 1.2 + fade)) - thickness) / voxel)) - 1;
+    size_t written = 0;
+    for (int k = -nz; k <= nz; ++k)
+        for (int i = -nx; i <= nx; ++i)
+            for (int j = bottom; j <= top; ++j) {
+                const double x = i * voxel, y = j * voxel, z = k * voxel;
+                const double rho = std::sqrt((x / rx) * (x / rx) + (y / ry) * (y / ry) + (z / rz) * (z / rz));
+                if (rho < 1e-9) continue;
+                // Through the shell: how far from its middle surface, against its half thickness.
+                const double through = std::fabs(rho - 1.0) * mean / (thickness / 2.0);
+                if (through > 1.0) continue;
+                // How far down the dome from its top, and the cap's edge there, ragged by noise along the surface.
+                const double down = std::acos(std::min(1.0, std::max(-1.0, (y / ry) / rho)));
+                const double ux = x / (rx * rho), uz = z / (rz * rho);
+                const double ragged = 0.18 * reach * edge.fbm(ux * mean / patch, uz * mean / patch, 0.61, 4);
+                const double inside = (reach + ragged - down) / fade;
+                if (inside <= 0.0) continue;
+                // Smooth within: a gentle swell across the cap, the shell rounded through its thickness.
+                const double swell = 0.85 + 0.15 * within.fbm(x / (patch * 2.0), y / (patch * 2.0), z / (patch * 2.0), 2);
+                const double density = smooth(0.0, 1.0, inside) * (1.0 - through * through) * swell;
+                if (density > 1e-4) {
+                    put.setValue(openvdb::Coord(i, j, k), float(density));
+                    ++written;
+                }
+            }
+    openvdb::io::File out(output);
+    out.write(openvdb::GridPtrVec{grid});
+    out.close();
+    return written;
+}
+
 int main(int argc, char** argv) {
     try {
         openvdb::initialize();
@@ -223,11 +283,12 @@ int main(int argc, char** argv) {
             std::cout << "blackbody " << hottest << " " << hottest * kelvin << " K" << std::endl;
             return 0;
         }
-        if (argc == 11 && std::string(argv[1]) == "--patches") {
-            const size_t written = cloud_patches(argv[2], std::atof(argv[3]), std::atof(argv[4]), std::atof(argv[5]), std::atof(argv[6]),
+        if (argc == 11 && (std::string(argv[1]) == "--patches" || std::string(argv[1]) == "--pileus")) {
+            const bool cap = std::string(argv[1]) == "--pileus";
+            const size_t written = (cap ? cloud_pileus : cloud_patches)(argv[2], std::atof(argv[3]), std::atof(argv[4]), std::atof(argv[5]), std::atof(argv[6]),
                                                  std::atof(argv[7]), std::atof(argv[8]), unsigned(std::strtoul(argv[9], nullptr, 10)),
                                                  std::atoi(argv[10]));
-            std::cout << "patches " << written << " voxels" << std::endl;
+            std::cout << (cap ? "pileus " : "patches ") << written << " voxels" << std::endl;
             return written ? 0 : 3;
         }
         if (argc == 3 && std::string(argv[1]) == "--ball") {

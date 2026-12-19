@@ -179,7 +179,7 @@ class BuiltInPatches(unittest.TestCase):
     def test_its_controls_and_their_defaults(self):
         attributes = entities.catalog()['IridescentCloudVolume']['attributes']
         self.assertEqual(attributes['shape']['default'], 0)  # saved scenes' clouds keep their VDB
-        self.assertEqual(attributes['shape']['enum'], {'VDB file': 0, 'built-in patches': 1})
+        self.assertEqual(attributes['shape']['enum'], {'VDB file': 0, 'built-in patches': 1, 'built-in pileus': 2})
         self.assertEqual(list(attributes)[0], 'shape')
         defaults = {key: attributes[key]['default'] for key in ('patch_width', 'patch_thickness', 'patch_size', 'coverage', 'softness',
                                                                  'stretch', 'seed', 'patch_detail')}
@@ -194,15 +194,20 @@ class BuiltInPatches(unittest.TestCase):
     def test_the_cloud_renders_from_the_baked_file(self):
         from moonray_modo import cloud_patches
         asked = {}
-        def baked(get):
-            asked.update({key: get(key) for key in cloud_patches.SETTINGS})
+        def baked(get, kind='patches'):
+            asked.update({key: get(key) for key in cloud_patches.SETTINGS}, kind=kind)
             return pathlib.Path('C:/cache/CloudPatches/made.vdb')
         with mock.patch.object(cloud_patches, 'baked', baked), \
                 mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: ('C:/cache/made.depth.mlv', ROWS)):
             held = entities.fog_as_rain(cloud(shape=1, coverage=0.7, seed=4))
         self.assertEqual(held['cloud']['model'], 'C:/cache/CloudPatches/made.vdb')
         self.assertEqual(held['cloud']['density_grid'], 'density')
-        self.assertEqual((asked['coverage'], asked['seed'], asked['patch_size']), (0.7, 4, 150.0))
+        self.assertEqual((asked['coverage'], asked['seed'], asked['patch_size'], asked['kind']), (0.7, 4, 150.0, 'patches'))
+        # Built-in Pileus: the cap made the same way, its own kind.
+        with mock.patch.object(cloud_patches, 'baked', baked), \
+                mock.patch.object(vdb_preview, 'depth_block', lambda path, grid, scale: None):
+            self.assertEqual(entities.fog_as_rain(cloud(shape=2))['cloud']['model'], 'C:/cache/CloudPatches/made.vdb')
+        self.assertEqual(asked['kind'], 'pileus')
         for own in ('shape',) + cloud_patches.SETTINGS:
             self.assertNotIn(own, held['parameters'])
         # Shape at VDB File: one's own file, as before.
@@ -217,6 +222,7 @@ class BuiltInPatches(unittest.TestCase):
             self.assertEqual(first, cloud_patches.target({'coverage': 0.5, 'seed': 1}))  # the default seed
             self.assertNotEqual(first, cloud_patches.target({'coverage': 0.6}))
             self.assertEqual(first.parent.name, 'CloudPatches')
+            self.assertNotEqual(first, cloud_patches.target({'coverage': 0.5}, 'pileus'))
         held = cloud_patches.settings({'coverage': 3, 'patch_detail': 5, 'stretch': 'x'})
         self.assertEqual((held['coverage'], held['patch_detail'], held['stretch']), (1.0, 64, 1.5))
 
@@ -224,7 +230,7 @@ class BuiltInPatches(unittest.TestCase):
         source = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_entities.py').read_text(encoding='utf-8')
         self.assertIn("item.channel(entities.CHANNEL_PREFIX+'shape').set(1)", source)
         self.assertNotIn("if name=='IridescentCloudVolume':\n                    path=ask_vdb()", source)
-        self.assertIn('made=cloud_patches.ready(values)', source)
+        self.assertIn("made=cloud_patches.ready(values,cloud_patches.KINDS[channel('shape','i')])", source)
 
     @unittest.skipUnless((ROOT / 'build/native-avx/bin/modo_vdb_grid.exe').is_file(), 'modo_vdb_grid not built here')
     def test_the_generator_covers_what_is_asked_and_repeats_itself(self):
@@ -251,6 +257,16 @@ class BuiltInPatches(unittest.TestCase):
             self.assertNotEqual(once, bake(folder, 'c', 0.5, 8))
             self.assertAlmostEqual(covered(once), 0.5, delta=0.15)
             self.assertLess(covered(bake(folder, 'd', 0.2, 7)), covered(once))
+            # The pileus: a cap, the same for the same settings, reaching further down with more coverage.
+            def cap(name, coverage):
+                vdb, block = pathlib.Path(folder) / (name + '.vdb'), pathlib.Path(folder) / (name + '.mlv')
+                for command in ([str(tool), '--pileus', str(vdb), '1000', '60', '150', str(coverage), '0.5', '1.5', '3', '96'],
+                                [str(tool), str(vdb), 'density', '96', str(block)]):
+                    self.assertEqual(subprocess.run(command, env=env, capture_output=True).returncode, 0)
+                return block.read_bytes()
+            low, again_low, deep = cap('p', 0.3), cap('q', 0.3), cap('r', 0.9)
+            self.assertEqual(low, again_low)
+            self.assertGreater(struct.unpack_from('<3i', deep, 4)[1], struct.unpack_from('<3i', low, 4)[1])
 
 
 if __name__ == '__main__':

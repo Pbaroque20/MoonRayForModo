@@ -210,12 +210,12 @@ def register():
                     index=self.item.ChannelLookup(prefix+key)
                     return read.String(self.item,index) if kind=='s' else read.Float(self.item,index) if kind=='f' else read.Integer(self.item,index)
                 model=channel('model','s') or ''
-                if not sequenced and channel('shape','i')==1:
-                    # An iridescent cloud's built-in patches: the file the kit makes for their settings (cloud_patches),
-                    # drawn once it is made.
+                if not sequenced and channel('shape','i') in (1,2):
+                    # An iridescent cloud's built-in patches or pileus: the file the kit makes for their settings
+                    # (cloud_patches), drawn once it is made.
                     from moonray_modo import cloud_patches
                     values={key:channel(key,'i' if key in ('seed','patch_detail') else 'f') for key in cloud_patches.SETTINGS}
-                    made=cloud_patches.ready(values)
+                    made=cloud_patches.ready(values,cloud_patches.KINDS[channel('shape','i')])
                     if not made:return
                     model=str(made).replace(chr(92),'/')
                     shown=vdb_preview.ready(model,cloud_patches.GRID)

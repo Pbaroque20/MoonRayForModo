@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""dwIridescentCloud's built-in patches (the user, 2026-12-18: the cloud without a VDB file of one's own, "baked", so
+"""dwIridescentCloud's built-in shapes (the user, 2026-12-18: the cloud without a VDB file of one's own, "baked", so
 that no engine's GPU programs change and nothing is compiled again): thin, broken patches of cloud, as altocumulus and
-lenticular clouds are, made by the runtime's modo_vdb_grid --patches into a VDB file in the Cache folder, once for each
-set of its settings (width, thickness, patch size, coverage, softness, stretch, seed, detail). The cloud then renders
+lenticular clouds are (Shape: Built-in Patches), or a pileus, a smooth thin cap draped over a dome (Built-in Pileus, after
+his photograph of pileus iridescence), made by the runtime's modo_vdb_grid --patches or --pileus into a VDB file in the
+Cache folder, once for each kind and set of settings (width, thickness, patch size, coverage, softness, stretch, seed,
+detail). The cloud then renders
 from that file exactly as from a VDB of one's own (entities.cloud_as_rain): MoonRay, XPU2 and MoonLightIPR alike.
 
 A file is made when a scene is read (baked: about a second at the default detail) and, for Modo's viewport, on a thread
@@ -18,6 +20,8 @@ SETTINGS = ('patch_width', 'patch_thickness', 'patch_size', 'coverage', 'softnes
 # Changed when the generator makes other patches for the same settings: files made before are not used again.
 VERSION = 'cloud-patches-v1'
 GRID = 'density'
+# Shape's values for the built-in shapes, as modo_vdb_grid's modes.
+KINDS = {1: 'patches', 2: 'pileus'}
 
 _lock = threading.Lock()
 _busy = set()
@@ -45,8 +49,8 @@ def _tool():
     return Path(runtime) / 'modo_vdb_grid.exe', runtime
 
 
-def target(values):
-    """The file the patches for these settings are kept in (made or not)."""
+def target(values, kind='patches'):
+    """The file the patches (or the pileus) for these settings are kept in (made or not)."""
     from .moonlightipr_materials import cache_folder
     held = settings(values)
     tool, _ = _tool()
@@ -55,14 +59,14 @@ def target(values):
         made_by = (stamp.st_size, stamp.st_mtime_ns)
     except OSError:
         made_by = None
-    digest = hashlib.sha256(repr((VERSION, made_by, sorted(held.items()))).encode('utf-8')).hexdigest()[:24]
+    digest = hashlib.sha256(repr((VERSION, made_by, sorted(held.items())) + (() if kind == 'patches' else (kind,))).encode('utf-8')).hexdigest()[:24]
     return cache_folder() / 'CloudPatches' / (digest + '.vdb')
 
 
-def baked(values):
-    """The VDB file of the patches for these settings, made now where it is not there yet; None where it cannot be made
-    (no modo_vdb_grid in the runtime, or patches that cover nothing)."""
-    found = target(values)
+def baked(values, kind='patches'):
+    """The VDB file of the patches (or the pileus: kind) for these settings, made now where it is not there yet; None
+    where it cannot be made (no modo_vdb_grid in the runtime, or a shape that covers nothing)."""
+    found = target(values, kind)
     if found.is_file() and found.stat().st_size:
         return found
     tool, runtime = _tool()
@@ -72,7 +76,7 @@ def baked(values):
     held = settings(values)
     found.parent.mkdir(parents=True, exist_ok=True)
     staged = found.with_suffix('.part')
-    command = [str(tool), '--patches', str(staged)] + [repr(held[key]) if isinstance(held[key], float) else str(held[key]) for key in SETTINGS]
+    command = [str(tool), '--' + kind, str(staged)] + [repr(held[key]) if isinstance(held[key], float) else str(held[key]) for key in SETTINGS]
     done = subprocess.run(command, env=native.environment(runtime), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=600)
     if done.returncode or not staged.is_file():
@@ -85,10 +89,10 @@ def baked(values):
     return found
 
 
-def ready(values):
-    """The patches' file where it is made; else None, and it is made on a thread of its own (Modo's viewport draws the
-    cloud once it is there, and never waits for it)."""
-    found = target(values)
+def ready(values, kind='patches'):
+    """The patches' (or pileus') file where it is made; else None, and it is made on a thread of its own (Modo's viewport
+    draws the cloud once it is there, and never waits for it)."""
+    found = target(values, kind)
     if found.is_file() and found.stat().st_size:
         return found
     key = str(found)
@@ -99,7 +103,7 @@ def ready(values):
 
     def make():
         try:
-            baked(values)
+            baked(values, kind)
         except Exception:
             pass
         with _lock:

@@ -8818,10 +8818,11 @@
         "default": 0,
         "group": "Cloud",
         "label": "shape",
-        "comment": "Where the cloud's shape comes from: a VDB file of your own (VDB File: its file and density grid below), or thin, broken patches of cloud made for you, as altocumulus and lenticular clouds are (Built-in Patches: their width, thickness, size and coverage below). A new cloud starts with Built-in Patches.",
+        "comment": "Where the cloud's shape comes from: a VDB file of your own (VDB File: its file and density grid below); thin, broken patches of cloud made for you, as altocumulus and lenticular clouds are (Built-in Patches); or a cap cloud made for you, a smooth thin shell draped over a dome as a pileus over a rising storm tower, whose colours come in long bands (Built-in Pileus). The built-in ones take their settings below. A new cloud starts with Built-in Patches.",
         "enum": {
           "VDB file": 0,
-          "built-in patches": 1
+          "built-in patches": 1,
+          "built-in pileus": 2
         }
       },
       "model": {
@@ -8887,7 +8888,7 @@
         "default": 1000.0,
         "group": "Built-in Patches",
         "label": "width (m)",
-        "comment": "How wide the slab the patches lie in is, along both of its sides, in metres (the item's X and Y; its scale scales it too)."
+        "comment": "How wide the slab the patches lie in is, along both of its sides, in metres (the item's X and Y; its scale scales it too). A pileus: the dome's width."
       },
       "patch_thickness": {
         "name": "patch_thickness",
@@ -8895,7 +8896,7 @@
         "default": 80.0,
         "group": "Built-in Patches",
         "label": "thickness (m)",
-        "comment": "How thick a patch is at its thickest, in metres (along the item's Z, which faces the camera): iridescence shows in thin cloud."
+        "comment": "How thick a patch is at its thickest, in metres (along the item's Z, which faces the camera): iridescence shows in thin cloud. A pileus: its shell's thickness."
       },
       "patch_size": {
         "name": "patch_size",
@@ -8903,7 +8904,7 @@
         "default": 150.0,
         "group": "Built-in Patches",
         "label": "patch size (m)",
-        "comment": "About how big one patch of cloud is across, in metres."
+        "comment": "About how big one patch of cloud is across, in metres. A pileus: the scale of its edge's raggedness."
       },
       "coverage": {
         "name": "coverage",
@@ -8911,7 +8912,7 @@
         "default": 0.5,
         "group": "Built-in Patches",
         "label": "coverage",
-        "comment": "The share of the slab the patches cover, from 0 (none) to 1 (an unbroken layer)."
+        "comment": "The share of the slab the patches cover, from 0 (none) to 1 (an unbroken layer). A pileus: how far down its dome it reaches, from about 25 degrees from the top (0) to 100 (1)."
       },
       "softness": {
         "name": "softness",
@@ -8927,7 +8928,7 @@
         "default": 1.5,
         "group": "Built-in Patches",
         "label": "stretch",
-        "comment": "How much longer the patches are along the item's X than along its Y: 1 for round patches, more for the long lenses of lenticular clouds."
+        "comment": "How much longer the patches are along the item's X than along its Y: 1 for round patches, more for the long lenses of lenticular clouds. A pileus: how much longer its dome is along X."
       },
       "seed": {
         "name": "seed",
