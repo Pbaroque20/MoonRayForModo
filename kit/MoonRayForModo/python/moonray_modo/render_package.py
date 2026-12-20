@@ -323,7 +323,13 @@ def pack(staged, checked, destination, runtime, include_runtime=False, mode='aut
     packed_runtime = None
     if include_runtime:
         told('Copying the MoonRay runtime')
-        shutil.copytree(str(portable_root(runtime)), str(destination / 'runtime'), ignore=shutil.ignore_patterns(*RUNTIME_LEFT_OUT))
+        # The AVX2 runtime whole first (cpu_isa.complete: its files shared with the AVX runtime put back), so the render
+        # machines have every file; where it cannot be made whole it stays behind, and render.bat renders with AVX.
+        from .cpu_isa import complete
+        left_out = RUNTIME_LEFT_OUT
+        if (portable_root(runtime) / 'avx2').is_dir() and not complete(portable_root(runtime) / 'avx2'):
+            left_out = tuple(RUNTIME_LEFT_OUT) + ('avx2',)
+        shutil.copytree(str(portable_root(runtime)), str(destination / 'runtime'), ignore=shutil.ignore_patterns(*left_out))
         packed_runtime = 'runtime'
         done += 1
     switches = dict(switches or {})

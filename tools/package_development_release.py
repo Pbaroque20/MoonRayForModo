@@ -16,6 +16,23 @@ def digest(path):
         for block in iter(lambda:stream.read(1024*1024),b''):h.update(block)
     return h.hexdigest()
 
+# cpu_isa.SHARED, written here and read by the kit.
+SHARED='modo-avx2-shared.json'
+# The AVX2 runtime's own markers and listings, never taken from the AVX runtime even where they match.
+AVX2_OWN={'build-manifest.json','modo-avx2.json','modo-session.json',SHARED,'modo-avx2-shared.done'}
+
+def shared_with_avx(runtime):
+    """The files of runtime/avx2 the AVX runtime holds byte for byte, by their path in avx2: their SHA-256."""
+    avx2=runtime/'avx2';shared={}
+    if not (avx2/'modo-avx2.json').is_file():return shared
+    for p in sorted(avx2.rglob('*')):
+        if not p.is_file() or p.name in AVX2_OWN or '__pycache__' in p.parts:continue
+        name=p.relative_to(avx2).as_posix();twin=runtime/name
+        if twin.is_file() and twin.stat().st_size==p.stat().st_size:
+            sha=digest(p)
+            if digest(twin)==sha:shared[name]=sha
+    return shared
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--kit-only',action='store_true',help='Repackage the kit while retaining the already packaged runtime archive')
@@ -35,6 +52,10 @@ def main():
         if digest(xpu2_runtime/name)!=sha:raise ValueError('XPU2 runtime checksum mismatch: '+name)
     missing=[name for name in xpu2_manifest['libraries'] if not (xpu2_runtime/name).is_file()]
     if missing:raise ValueError('XPU2 runtime lacks: '+', '.join(missing))
+    # Every open-source library the runtime ships is cited in THIRD_PARTY.md, at the version shipped (third_party_runtime).
+    import third_party_runtime
+    uncited=third_party_runtime.missing(third_party_runtime.packages(runtime,xpu2_runtime),(ROOT/'THIRD_PARTY.md').read_text(encoding='utf-8'))
+    if uncited:raise ValueError('THIRD_PARTY.md does not cite: '+', '.join(uncited)+'. Run tools/third_party_runtime.py --write')
     version=ET.parse(ROOT/'kit/MoonRayForModo/index.cfg').getroot().attrib['version']
     destination=ROOT/'dist'/('release-'+version);destination.mkdir(parents=True,exist_ok=True)
     revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
@@ -87,6 +108,11 @@ def main():
     kit_file=package('MoonRayForModo-'+version+'-kit.zip',kit,{prefix+FILE:(number()+'\n').encode('ascii')})
     rprefix=prefix+'runtime/'
     entries={rprefix+p.relative_to(runtime).as_posix():p for p in runtime.rglob('*') if p.is_file() and p.name!='build-manifest.json'}
+    # The AVX2 renderer's files that are the AVX renderer's own, byte for byte (the third-party libraries, the helper
+    # programs), are not packed twice: listed in avx2/modo-avx2-shared.json and copied in from the AVX runtime the first
+    # time the kit chooses the AVX2 renderer (cpu_isa.complete). Some 200 MB of the download (2026-12-20).
+    shared=shared_with_avx(runtime)
+    for name in shared:entries.pop(rprefix+'avx2/'+name)
     # XPU2's runtime beside it, where the kit looks for it (native.xpu2_runtime).
     entries.update({prefix+'runtime-xpu2/'+p.relative_to(xpu2_runtime).as_posix():p for p in xpu2_runtime.rglob('*') if p.is_file() and '__pycache__' not in p.parts})
     # Include dependency notices as installed by their original package providers.
@@ -109,6 +135,7 @@ def main():
         if (folder/'desc').is_file():entries[rprefix+'provenance/msys2/'+folder.name+'.txt']=folder/'desc'
     generated={rprefix+path:json.dumps({name:{'sha256':entry['sha256'],'source':Path(entry['source']).name}
               for name,entry in manifest.items()},indent=2).encode() for path,manifest in manifests.items()}
+    if shared:generated[rprefix+'avx2/'+SHARED]=json.dumps({'from':'..','files':shared},indent=2,sort_keys=True).encode()
     generated.update({rprefix+'provenance/SOURCES.txt':b'MSYS2 dependency source recipes: https://github.com/msys2/MINGW-packages\nPackage source/version metadata: msys2/ alongside this file.\nMoonRay port source and patches: https://github.com/Pbaroque20/MoonRayForModo\nPinned upstream source locations: sources.json\n'})
     runtime_file=destination/('MoonRayForModo-'+version+'-windows-runtime.zip')
     if args.kit_only:
