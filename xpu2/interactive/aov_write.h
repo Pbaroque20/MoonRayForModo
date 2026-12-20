@@ -258,6 +258,9 @@ inline std::string writeOutputs(const Plan& plan, const async::RenderResult& r, 
             if (!io->write_image(OIIO::TypeDesc::FLOAT, data.data())) return "Cannot write " + file.name + ": " + io->geterror();
         }
         if (!io->close()) return "Cannot write " + file.name + ": " + io->geterror();
+        // An error the writer met without failing the call (OpenEXR refused memory for its compression: the file was
+        // left corrupt, and "written"; 2026-12-20).
+        if (io->has_error()) return "Cannot write " + file.name + ": " + io->geterror();
         if (written) written(file.name);
         return "";
     };
