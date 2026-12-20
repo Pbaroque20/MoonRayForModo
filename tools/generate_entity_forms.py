@@ -178,11 +178,41 @@ def menu_group(name):
     return MENU_GROUPS.get(name, (catalog[name]['category'], catalog[name]['category_label']))
 
 
+def added_by_patches():
+    """The files the kit's MoonRay patches add (paths within their repository, as dso/camera/TiltShiftCamera/...)."""
+    added = set()
+    for patch in sorted((root / 'patches/native-windows').rglob('*.patch')):
+        header = None
+        for line in patch.read_text(encoding='utf-8', errors='replace').splitlines():
+            if line.startswith('diff --git a/'):
+                header = line.split()[2][2:]
+            elif line.startswith('new file mode') and header:
+                added.add(header)
+    return added
+
+
+ADDED = added_by_patches()
+
+
+def proposal(name):
+    """The user, 2026-12-19: "have our custom entities have a '*' starting it to signify they're proposals rather than
+    actual dreamworks entities". A class of the kit's own (its catalog source the kit, or a MoonRay volume of the kit's,
+    as RainVolume), or one the kit's MoonRay patches add (TiltShiftCamera): the menu shows it starting with '*'."""
+    source = catalog[name].get('source', '')
+    if not source.startswith('upstream/'):
+        return True
+    return '/dso/' in source and 'dso/' + source.split('/dso/', 1)[1] in ADDED
+
+
 for name in sorted(catalog, key=lambda name: (ORDER.index(menu_group(name)[0]), name)):
     group, label = menu_group(name)
     if group not in categories:
         categories[group] = nested(menu, 'MoonRayEntityMenu_%s:sheet' % group, label, menu=True)
-    control(categories[group], 'moonray.entity.add ' + name, entities.display(name))
+    if proposal(name):
+        control(categories[group], 'moonray.entity.add ' + name, '*' + entities.display(name),
+                'A proposal: written for this kit, not one of DreamWorks\' MoonRay classes')
+    else:
+        control(categories[group], 'moonray.entity.add ' + name, entities.display(name))
 
 # The forms, each shown only while an item of its type is selected and placed ahead of the
 # locator's own tabs, with a section per group of attributes; all but the first start closed.

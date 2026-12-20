@@ -130,10 +130,23 @@ class Optics(unittest.TestCase):
         self.assertIn('<atom type="Label">Atmospherics</atom>', group)
         self.assertIn('cmd moonray.entity.add RainVolume', group)
         self.assertIn('cmd moonray.entity.add FogVolume', group)
-        self.assertIn('<atom type="Label">dwFogVolume</atom>', group)
-        self.assertIn('<atom type="Label">dwIceCloud</atom>', group)
+        self.assertIn('<atom type="Label">*dwFogVolume</atom>', group)
+        self.assertIn('<atom type="Label">*dwIceCloud</atom>', group)
         volumes = menu[menu.index('<hash type="Sheet" key="MoonRayEntityMenu_volume:sheet">'):]
         self.assertNotIn('RainVolume', volumes[:volumes.index('</hash>')])
+
+    def test_the_kits_own_classes_start_with_a_star(self):
+        # The user, 2026-12-19: "have our custom entities have a '*' starting it to signify they're proposals rather than
+        # actual dreamworks entities": the kit's own classes, and TiltShiftCamera, a camera its MoonRay patches add.
+        import re
+        menu = (ROOT / 'kit/MoonRayForModo/entities.cfg').read_text(encoding='utf-8')
+        menu = menu[menu.index('<hash type="Sheet" key="MoonRayEntityMenu:sheet">'):menu.index('MoonRayEntity0:sheet')]
+        labels = dict(re.findall(r'val="cmd moonray\.entity\.add (\w+)">\s*<atom type="Label">([^<]+)</atom>', menu))
+        self.assertEqual(len(labels), 55)
+        starred = {name for name, label in labels.items() if label.startswith('*')}
+        self.assertEqual(starred, {'BackplateEnvironment', 'FogVolume', 'IceCloudVolume', 'IridescentCloudVolume', 'OceanPlaneGeometry',
+                                   'RainVolume', 'TiltShiftCamera'})
+        self.assertEqual(labels['RectLight'], 'dwRectLight')
 
     @unittest.skipUnless(COMPILER.is_file(), 'Native compiler required')
     def test_the_bows_are_where_rain_puts_them_and_draws_are_unbiased(self):
