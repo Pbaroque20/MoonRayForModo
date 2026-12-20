@@ -1,11 +1,49 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Conservative host notifications; scene access is deferred to the idle timer."""
-import lx,lxifc
+import lx,lxifc,weakref
+
+# Modo's hide commands (Hide Selected, Hide Unselected, Invert Hidden, Unhide, Unhide Selected Items). Hiding items
+# changes no channel and no geometry: Modo keeps it apart, and its render cache leaves hidden items out, so the scene
+# listener heard nothing of it. A 0.6.3.4 tester (2026-12-20, the DeLorean): everything but the selection hidden, then
+# shown again, and the preview kept rendering only the selection, RT restarted or not, until a mesh's Render was
+# switched to Yes and back. Each one run reads the scene whole again (every live Changes made full) and moves HIDDEN on,
+# which geometry_cache.shown holds, so a reading kept from before it is not taken again.
+HIDE_COMMANDS=('hide.sel','hide.unsel','hide.invert','unhide','item.unhide')
+HIDDEN=[0]
+_LIVE=weakref.WeakSet()
+_HIDING={}
+
+
+def hidden_changed():
+    """Something was hidden or shown again (a hide command ran): every live listener reads the scene whole."""
+    HIDDEN[0]+=1
+    for changes in list(_LIVE):
+        changes.full=True
+
+
+def watch_hiding():
+    """Listens, once, for Modo's hide commands as they run (hidden_changed). Quietly where it cannot."""
+    if 'com' in _HIDING:return True
+
+    class Listener(lxifc.CmdSysListener):
+        def cmdsysevent_ExecutePost(self,cmd,isSandboxed,isPostCmd):
+            if isSandboxed:return
+            try:name=lx.object.Command(cmd).Name()
+            except Exception:return
+            if name in HIDE_COMMANDS:hidden_changed()
+    try:
+        held=Listener()
+        from . import quit_release
+        _HIDING.update(listener=held,com=quit_release.listen(held))
+    except Exception:return False
+    return True
+
 
 class Changes(lxifc.SceneItemListener):
     def __init__(self):
         self.full=True;self.items=set();self.service=lx.service.Listener();self.registered=False
+        _LIVE.add(self);watch_hiding()
         # The items whose channels changed, beside items (a material's tag alone is told of in tagged): consume hands
         # them on as consumed_channels, so a material's tag rewritten with nothing to render anew can be told apart.
         self.channel_items=set();self.consumed_channels=set()

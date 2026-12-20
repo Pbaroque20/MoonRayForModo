@@ -395,6 +395,13 @@ def shown():
     import modo
     from .host import render_visible
     digest = hashlib.blake2b(digest_size=16)
+    # And how often Modo's hide commands have run (changes.HIDDEN): hiding changes no channel, so a reading kept while
+    # meshes were hidden held for them shown again too (a tester, 2026-12-20).
+    try:
+        from .changes import HIDDEN
+        digest.update(b'hidden %d;' % HIDDEN[0])
+    except ImportError:
+        pass
     scene = modo.Scene()
     for kind in ('mesh', 'meshInst'):
         for item in scene.items(kind, superType=False):
