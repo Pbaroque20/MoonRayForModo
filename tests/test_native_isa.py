@@ -41,6 +41,15 @@ class NativeIsa(unittest.TestCase):
             isolated.start()
             self.addCleanup(isolated.stop)
 
+    def choose_avx2(self):
+        """A user who chose AVX2 (General > Processor; AVX is the default), where the tests run without Qt's settings
+        store."""
+        original = native.settings_value
+        chosen = patch.object(native, 'settings_value', side_effect=lambda key, *a, **k: 'avx2' if key == 'cpu_isa'
+                              else original(key, *a, **k))
+        chosen.start()
+        self.addCleanup(chosen.stop)
+
     def preference_command(self):
         """Run the kit's registered Modo command with a private settings store."""
         import moonray_modo
@@ -109,6 +118,11 @@ class NativeIsa(unittest.TestCase):
         command, store = self.preference_command()
         with patch.object(native, '_default_runtime', side_effect=lambda: str(native.find_runtime(self.root))), \
                 patch.dict('os.environ', MOONRAY_MODO_RUNTIME=''):
+            # AVX until AVX2 is chosen, even on a processor that has it; then AVX2, kept.
+            self.assertEqual(native.default_runtime(), str(self.root))
+            self.assertEqual(store['cpu_isa'], 'avx')
+            command.dyna_Int = lambda index: 0
+            command.basic_Execute(None, 0)
             self.assertEqual(native.default_runtime(), str(self.fast))
             self.assertEqual(store['cpu_isa'], 'avx2')
             command.dyna_Int = lambda index: 1
@@ -126,7 +140,11 @@ class NativeIsa(unittest.TestCase):
             command.basic_Execute(None, 0)
             self.assertEqual(native.default_runtime(), str(self.fast))
 
-    def test_avx2_by_default(self):
+    def test_avx_by_default_and_avx2_once_chosen(self):
+        # The user, 2026-12-19: "make the avx build default since it works for everyone".
+        self.assertEqual(native.find_runtime(self.root), self.root)
+        self.assertEqual(native.tool('moonray.exe', self.root), self.root / 'moonray.exe')
+        self.choose_avx2()
         self.assertEqual(native.find_runtime(self.root), self.fast)
         self.assertEqual(native.find_runtime(self.root / 'moonray.exe'), self.fast)
         self.assertEqual(native.tool('moonray.exe', self.root), self.fast / 'moonray.exe')
@@ -140,6 +158,7 @@ class NativeIsa(unittest.TestCase):
             self.assertEqual(native.default_runtime(), str(self.root))
 
     def test_fast_dso_search_excludes_parent_plugins(self):
+        self.choose_avx2()
         (self.root / 'rdl2dso').mkdir()
         env = native.environment(native.find_runtime(self.root))
         self.assertEqual(env['RDL2_DSO_PATH'], str(self.fast))
@@ -191,6 +210,7 @@ class NativeIsa(unittest.TestCase):
         self.assertEqual(native.xpu2_program(), base)
 
     def test_xpu2_legacy_and_incomplete_runtime_stays_on_avx(self):
+        self.choose_avx2()
         base, fast, geom = self.xpu2_pair()
         for path in (fast, geom, base, base.parent / 'xpu2-runtime.json'):
             self.assertEqual(native.xpu2_program(), fast)
@@ -228,6 +248,8 @@ class NativeIsa(unittest.TestCase):
         session = persistent_session()
         base, fast, geom = self.xpu2_pair()
         command, store = self.preference_command()
+        command.dyna_Int = lambda index: 0  # AVX2 chosen (AVX is the default)
+        command.basic_Execute(None, 0)
         launched = []
         request = dict(runtime=self.fast, mode='xpu', id=7, text='same scene')
         state = SimpleNamespace(closed=False, stopping=False, latest=request, signature=(str(self.fast),),
@@ -251,6 +273,7 @@ class NativeIsa(unittest.TestCase):
         self.assertEqual(native.xpu2_program(), base)
 
     def test_xpu2_restarts_after_cpu_change_with_avx_only_moonray_folder(self):
+        self.choose_avx2()
         from test_bucket_settings import persistent_session
         session = persistent_session()
         calls = []
@@ -283,6 +306,7 @@ class NativeIsa(unittest.TestCase):
             native.find_runtime(self.fast)
 
     def test_silent_loader_retry_keeps_avx_for_the_session(self):
+        self.choose_avx2()
         self.assertEqual(native.find_runtime(self.root), self.fast)
         self.assertIsNone(native.retry_avx(self.fast, 1))
         self.assertIsNone(native.retry_avx(self.fast, 0xc0000005))
