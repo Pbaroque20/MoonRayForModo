@@ -197,6 +197,17 @@ class MoonLightIPRAnimation(Playblast):
         self._fresh()
         self._show('beauty')
         super().start()
+        # Its progress window, where it can be canceled (animation_progress).
+        if self.running:
+            from . import animation_progress
+            animation_progress.show(self)
+
+    def stop(self, status='canceled'):
+        was = self.running
+        super().stop(status)
+        if was and status != 'failed':
+            from . import animation_progress
+            animation_progress.ended(self, status)
 
     def _show(self, wanted):
         panel = self.panel
@@ -306,6 +317,14 @@ class MoonLightIPRAnimation(Playblast):
             self.failed('frame %d could not be written: %s' % (self.frame, exc))
             return
         self.completed.append(written)
+        from . import animation_progress
+        animation_progress.frame_done(self)
+        # Stop After This Frame (animation_progress): this frame written, the rest left for later.
+        if len(self.completed) < self.total and animation_progress.stop_after_frame(self):
+            said = animation_progress.stopped_text(self, 'after')
+            self.stop()
+            self.panel.status.setText(said)
+            return
         if len(self.completed) == self.total:
             self.stop()
             self.panel.status.setText('Animation complete with MoonLightIPR: %d frames in %s' % (self.total, self.directory))
@@ -317,8 +336,10 @@ class MoonLightIPRAnimation(Playblast):
     def failed(self, message):
         if not self.running:
             return
-        self.stop()
+        self.stop('failed')
         self.panel.status.setText('Animation stopped (MoonLightIPR): ' + message)
+        from . import animation_progress
+        animation_progress.ended(self, 'failed', 'Animation stopped (MoonLightIPR): ' + message)
 
     def _write(self, linear, denoised=False, alpha=None, sky=None):
         """The frame as MoonLightIPR rendered it, from its own numbers (linear): an EXR, the denoised one under its

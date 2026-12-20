@@ -239,6 +239,9 @@ class Sequence(QtCore.QObject):
         except OSError as exc:
             self.failed('Cannot create sequence manifest: '+str(exc))
             return
+        # Its progress window, where it can be canceled (animation_progress).
+        from . import animation_progress
+        animation_progress.show(self)
         said=(' '+' '.join(self.notices)) if getattr(self,'notices',None) else ''
         if len(self.completed)==self.total:self.stop('complete');self.panel.status.setText('All sequence frames already exist.'+said)
         else:
@@ -308,6 +311,14 @@ class Sequence(QtCore.QObject):
         except OSError as exc:
             self.failed('Frame saved, but sequence manifest could not be updated: '+str(exc))
             return
+        from . import animation_progress
+        animation_progress.frame_done(self)
+        # Stop After This Frame (animation_progress): this frame done, the rest left for Render missing frames.
+        if self.pending_frames and animation_progress.stop_after_frame(self):
+            said=animation_progress.stopped_text(self,'after')
+            self.stop('canceled')
+            self.panel.status.setText(said)
+            return
         if not self.pending_frames:
             if not self.stop('complete'):
                 self.panel.status.setText('Animation complete: %d frames'%len(self.completed))
@@ -338,7 +349,10 @@ class Sequence(QtCore.QObject):
 
     def failed(self, message):
         manifest_error = self.stop('failed')
-        self.panel.status.setText('Animation stopped: '+message + ('; '+manifest_error if manifest_error else ''))
+        said = 'Animation stopped: '+message + ('; '+manifest_error if manifest_error else '')
+        self.panel.status.setText(said)
+        from . import animation_progress
+        animation_progress.ended(self, 'failed', said)
 
     def stop(self, status='canceled'):
         global active
@@ -356,6 +370,10 @@ class Sequence(QtCore.QObject):
         # The window's buttons said a render was going to the last: the render that ended under this sequence was still
         # its own when they were last set, and RT stayed greyed until another engine was chosen.
         if hasattr(self.panel,'_set_rendering'):self.panel._set_rendering(False)
+        # Its progress window closed (a failure's stays, with the reason: failed).
+        if status!='failed':
+            from . import animation_progress
+            animation_progress.ended(self, status)
         try:
             self.write_manifest(status)
         except OSError as exc:
