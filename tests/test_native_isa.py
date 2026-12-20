@@ -63,7 +63,7 @@ class NativeIsa(unittest.TestCase):
         commands = {}
         self.refreshes = []
         followed = SimpleNamespace(Followed=type('Followed', (), {}), NAME='test',
-                                   notify=lambda: self.refreshes.append(store['cpu_isa']))
+                                   notify=lambda: self.refreshes.append(store.get('cpu_isa', store.get('xpu_scheduling'))))
         sys.modules['moonray_modo.property_notifications'] = followed
         qt = SimpleNamespace(QtCore=SimpleNamespace(QSettings=Settings), QtWidgets=SimpleNamespace(QDialog=object))
         lx = SimpleNamespace(bless=lambda cls, name: commands.update({name: cls}),
@@ -148,6 +148,8 @@ class NativeIsa(unittest.TestCase):
             command.basic_Execute(None, 0)
             command.cmd_Query(0, query)
             self.assertEqual(values[-1], index)
+            # The Render item's form told to look again: it greys Important Parts First under Linux (e09a494d).
+            self.assertEqual(self.refreshes[-1], expected)
             self.assertEqual(store['xpu_scheduling'], expected)
             self.assertEqual(native.xpu_scheduling(), expected)
             self.assertEqual(native.environment(self.root)['MOONRAY_MODO_XPU_SCHEDULING'], expected)

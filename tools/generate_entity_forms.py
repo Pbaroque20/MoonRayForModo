@@ -16,7 +16,7 @@ root = Path(__file__).resolve().parents[1]
 kit = root / 'kit/MoonRayForModo'
 catalog = json.loads((kit / 'python/moonray_modo/entity_catalog.json').read_text(encoding='utf-8'))
 sys.path.insert(0, str(kit / 'python'))
-from moonray_modo import entities
+from moonray_modo import atmosphere_presets, entities
 config = ET.Element('configuration')
 attributes = ET.SubElement(config, 'atom', type='Attributes')
 
@@ -269,6 +269,9 @@ for i, name in enumerate(sorted(catalog)):
                         'A starting point for the sea: Calm, Light Breeze, Open Sea, Rough Sea, Storm, Long Swell, Lake or '
                         'Tropical Lagoon sets the wind, waves, swell, foam, colours and roughness below at once (one undo). '
                         'Change any of them after; the popup then shows Custom.')
+            if atmosphere_presets.GROUPS.get(name) == group:
+                # The atmospherics' starting points (moonray_modo.atmosphere_presets; the user, 2026-12-19).
+                control(groups[group], atmosphere_presets.COMMANDS[name] + ' ?', 'Preset', atmosphere_presets.tip(name))
         label = spec.get('label', key.replace('_', ' '))
         tip = brief(spec.get('comment', ''))
         channel_control = 'item.channel %s$%s ?' % (entities.channel_owner(name), channel)
