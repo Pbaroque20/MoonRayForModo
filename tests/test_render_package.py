@@ -7,6 +7,7 @@ The user, 2026-12-18: a "consolidate" or "flightcheck" option that writes RDLA/B
 tools/probe_cl_render_package.py (a tyre, its label, RDLA + RDLB, identical picture) and the test-results notes."""
 import hashlib
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -144,7 +145,8 @@ class Packing(Folder):
         self.assertIn('set "RUNTIME=%~dp0runtime"', bat)
         self.assertIn('set "MOONRAY_MODO_ROTATION_AXIS=1"', bat)
         # The picture named exactly as the scene names it (another spelling was written twice over the same file).
-        self.assertIn('-in "scene.rdla" -out "output/beauty.exr" -exec_mode %MODE% -info', bat)
+        self.assertIn('call :moonray -in "scene.rdla" -out "output/beauty.exr"', bat)
+        self.assertIn('"%RUNTIME%\\moonray.exe" %* -exec_mode %MODE% -info', bat)
         self.assertIn('set "MOONRAY_MODO_ROTATION_KEYS=24"', bat)
         self.assertIn('set "MODE=scalar"', bat)
         manifest = json.loads((package / 'manifest.json').read_text(encoding='utf-8'))
@@ -154,6 +156,56 @@ class Packing(Folder):
         self.assertTrue(manifest['runtime']['packed'])
         self.assertIn('X:/gone/brakes.jpg', (package / 'README.txt').read_text(encoding='utf-8'))
         self.assertTrue((package / 'output').is_dir())
+
+    @unittest.skipUnless(os.name == 'nt' and (ROOT / 'toolchain/msys64/ucrt64/bin/gcc.exe').is_file(), 'needs Windows and the toolchain gcc')
+    def test_render_bat_goes_back_to_avx_where_avx2_will_not_start(self):
+        # The user, 2026-12-19: "package for render should have the fallback". Stand-ins built here: the AVX2 MoonRay
+        # stops with an illegal instruction (0xC000001D), the AVX one writes the picture; each says it ran.
+        import subprocess
+        gcc = ROOT / 'toolchain/msys64/ucrt64/bin/gcc.exe'
+        env = dict(os.environ, PATH=str(gcc.parent) + os.pathsep + os.environ.get('PATH', ''))
+        source = self.folder / 'stand_in.c'
+        source.write_text('#include <stdio.h>\n#include <string.h>\nint main(int argc, char** argv) {\n'
+                          '  FILE* log = fopen("ran.txt", "a"); fputs(NAME "\\n", log); fclose(log);\n'
+                          '  for (int i = 1; i + 1 < argc; ++i) if (!strcmp(argv[i], "-out") && CODE == 0) {\n'
+                          '    FILE* f = fopen(argv[i + 1], "w"); fputs(NAME, f); fclose(f); }\n'
+                          '  return (int)CODE;\n}\n')
+        package = self.folder / 'package'
+        (package / 'runtime/avx2').mkdir(parents=True)
+        (package / 'output').mkdir()
+        def build(target, name, code):
+            done = subprocess.run([str(gcc), '-O1', '-DNAME="%s"' % name, '-DCODE=%s' % code, str(source), '-o', str(target)],
+                                  env=env, capture_output=True)
+            self.assertEqual(done.returncode, 0, done.stderr[-500:])
+        build(package / 'runtime/moonray.exe', 'avx', '0')
+        build(package / 'runtime/avx2/moonray.exe', 'avx2', '0xC000001Du')
+        (package / 'runtime/avx2/modo-avx2.json').write_text('{"isa": "avx2", "xpu": false}')
+        def probe(answer):
+            build(package / 'runtime/avx2/modo_cpu_isa.exe', 'probe', answer)
+        bat = rp.render_bat([{'files': ['scene.rdla'], 'output': 'output/beauty.exr', 'rotation_keys': '0'}], 'runtime', 'xpu', {})
+        (package / 'render.bat').write_bytes(bat.encode('utf-8'))
+        def run():
+            return subprocess.run(['cmd', '/c', str(package / 'render.bat')], cwd=str(package), env=env, capture_output=True,
+                                  text=True, errors='replace')
+        probe('0')  # AVX2 there: tried, would not start, the AVX build renders the scene
+        done = run()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn('rendering with the AVX build', done.stdout)
+        self.assertEqual((package / 'ran.txt').read_text().split(), ['probe', 'avx2', 'avx'])
+        self.assertEqual((package / 'output/beauty.exr').read_text(), 'avx')
+        # Run again with the picture there, on a processor without AVX2 (the probe answers 1): passed over, not
+        # taken for MoonRay stopping.
+        probe('1')
+        done = run()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn('is there already', done.stdout)
+        self.assertNotIn('MoonRay stopped', done.stdout)
+        # A MoonRay that crashes otherwise (a negative code) stops the render, as before.
+        (package / 'output/beauty.exr').unlink()
+        build(package / 'runtime/moonray.exe', 'avx', '0xC0000005u')
+        done = run()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('MoonRay stopped on scene.rdla', done.stdout)
 
     def test_frames_with_their_geometry_binary(self):
         staged, _, _ = self.staged_scene('split', frames=(1, 2))
