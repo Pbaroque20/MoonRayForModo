@@ -1,0 +1,13 @@
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorVolume.cc b/lib/rendering/pbr/integrator/PathIntegratorVolume.cc
+--- a/lib/rendering/pbr/integrator/PathIntegratorVolume.cc
++++ b/lib/rendering/pbr/integrator/PathIntegratorVolume.cc
+@@ -1596,7 +1596,8 @@
+     if (shading::modo_rainbow::enabled()) {
+         const float modoO[3] = {ray.org.x, ray.org.y, ray.org.z}, modoD[3] = {ray.dir.x, ray.dir.y, ray.dir.z};
+         float modoBow[3] = {0.0f, 0.0f, 0.0f};
+-        if (shading::modo_rainbow::addOverlays(modoO, modoD, ray.tfar, modoBow)) {
++        // The ray met nothing (Scene::intersectRay's own test): an infinite curtain, part of the sky, lights no other.
++        if (shading::modo_rainbow::addOverlays(modoO, modoD, ray.tfar, ray.geomID == -1, modoBow)) {
+             radiance += pv.pathThroughput * scene_rdl2::math::Color(modoBow[0], modoBow[1], modoBow[2]);
+             modoOverlaid = true;
+         }

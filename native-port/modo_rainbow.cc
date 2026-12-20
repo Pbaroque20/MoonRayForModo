@@ -87,12 +87,12 @@ void setOverlay(const void* shader, const ::rainbow::Curtain* curtain, const ::r
     if (slot >= used) sOverlaysUsed.store(slot + 1, std::memory_order_release);
 }
 
-bool addOverlays(const float o[3], const float d[3], float tHit, float out[3])
+bool addOverlays(const float o[3], const float d[3], float tHit, bool sky, float out[3])
 {
     const int used = sOverlaysUsed.load(std::memory_order_acquire);
     bool any = false;
     for (int i = 0; i < used; ++i)
-        if (sOverlayKeys[i].load(std::memory_order_acquire)) any = ::rainbow::overlay(sCurtains[i], sOverlayViews[i], o, d, tHit, out) || any;
+        if (sOverlayKeys[i].load(std::memory_order_acquire)) any = ::rainbow::overlay(sCurtains[i], sOverlayViews[i], o, d, tHit, sky, out) || any;
     return any;
 }
 

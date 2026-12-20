@@ -3300,7 +3300,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             bool any = false;
             for (unsigned k = 0; k < params.rainOverlayCount; ++k)
                 if (overlays[k].view < params.rainbowCount)
-                    any = rainbow::overlay(overlays[k].curtain, views[overlays[k].view], o3, d3, hit.valid ? hit.t : 1e30f, bow) || any;
+                    any = rainbow::overlay(overlays[k].curtain, views[overlays[k].view], o3, d3, hit.valid ? hit.t : 1e30f, !hit.valid, bow) || any;
             if (any) radiance += throughput * lightWeight * make_float3(bow[0], bow[1], bow[2]);
         }
         // A light pass takes nothing of fog before the first surface.

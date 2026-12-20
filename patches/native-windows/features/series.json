@@ -397,6 +397,10 @@
     {
       "patch": "xpu-completed-passes.moonray.patch",
       "repo": "upstream/openmoonray/moonray/moonray"
+    },
+    {
+      "patch": "infinite-curtain-sky.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray"
     }
   ]
 }

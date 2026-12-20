@@ -2,6 +2,7 @@
 
 ## 0.6.4
 
+- **Infinite Depth stays behind the sea:** a dwFogVolume, dwIceCloud or dwRainVolume with Infinite Depth is part of the sky, so whatever stands in front of it hides it, an infinite dwOcean included. Its glory, fogbow, halo or rainbow was drawn over the water, at full strength, wherever the sea lay inside or beyond the curtain's box. In MoonRay, XPU2 and MoonLightIPR alike.
 - **The kit's own MoonRay items start with \* in the menu:** in Add MoonRay Item, dwBackplate, dwTiltShiftCamera, dwOcean, dwRainVolume, dwFogVolume, dwIceCloud and dwIridescentCloud read \*dwOcean and so on: they are proposals written for this kit, not DreamWorks' own MoonRay classes. Their tooltips say so.
 - **dwIridescentCloud shows a VDB file you choose:** picking its file sets Shape to VDB File and sizes the cloud to about a kilometre across, unless you have sized it yourself. A cloud made as built-in patches stayed at the size of the file's own units, a few metres of cloud kilometres away, and seemed not to render.
 - **dwFogVolume has no Hide Droplets:** a fog's glory, corona, fogbow and haze are its droplets' own light, so hiding the droplets hid them too. A fog now always renders with them; dwRainVolume keeps the setting.

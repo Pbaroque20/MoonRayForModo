@@ -22,6 +22,12 @@ for the MoonRay for Modo plugin. This file explains the ones whose reason is not
   XPU to one progressive pass at a time. The session reads only completed
   beauty images. Linux retains periodic framebuffer updates protected by
   the per-tile checks in `features/xpu-preview-tiles.moonray.patch`.
+- `features/infinite-curtain-sky.moonray.patch` tells the rain curtains' overlay
+  (`native-port/modo_rainbow.cc`, `rainbow/rain_overlay.h`) whether the ray met
+  nothing (`ray.geomID == -1`, `Scene::intersectRay`'s own test). An Infinite
+  Depth curtain is part of the sky: only such a ray gains its light, so what
+  stands in front, an infinite dwOcean among them, hides it. Under the Rainbow
+  override's switch, as the overlay is.
 - `features/cross-isa.cmake_modules.patch` permits cross-building the AVX2 DSOs
   without running the target metadata exporter on a processor that lacks AVX2.
 - `features/instance-indices.moonray.patch` records the existing lower-bound

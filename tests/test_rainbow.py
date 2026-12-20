@@ -297,6 +297,60 @@ class Engines(unittest.TestCase):
         self.assertIn('scene_rdl2::math::Color eval(const scene_rdl2::math::Vec3f& wo, const scene_rdl2::math::Vec3f& wi) const {', port)
         self.assertIn("text = edit(text, 'VolumePhase(vp.mG)', 'VolumePhase(vp.mG, vp.mModoRainbow, vp.mModoRainbowShare)', count=5, what=what)", port)
 
+    def test_an_infinite_curtain_is_part_of_the_sky(self):
+        # The user, 2026-12-19: "fogvolume when set to infinite depth doesn't go behind an infinite dwocean, same with
+        # icecloud": drawn over the sea, it should stay behind it. An infinite curtain lights only a ray that met nothing;
+        # each engine says whether its ray did.
+        header = (ROOT / 'rainbow/rain_overlay.h').read_text(encoding='utf-8')
+        self.assertIn('float tHit, bool sky, float out[3]) {', header)
+        self.assertIn('if (c.infinite && !sky) return false;', header)
+        integrator = (ROOT / 'xpu2/interactive/async_integrator.h').read_text(encoding='utf-8')
+        self.assertIn('const bool sky = hit.geom == ~0u;', integrator)
+        self.assertIn('wo, wd, sky ? ray.farT : hit.t, sky, bow)', integrator)
+        self.assertEqual(integrator.count('rainbow::overlay('), 1)
+        kernel = (ROOT / 'moonlightipr/src/device/kernel.cu').read_text(encoding='utf-8')
+        self.assertIn('o3, d3, hit.valid ? hit.t : 1e30f, !hit.valid, bow)', kernel)
+        self.assertIn('o, d, tHit, sky, out)', (ROOT / 'native-port/modo_rainbow.cc').read_text(encoding='utf-8'))
+        patch = (ROOT / 'patches/native-windows/features/infinite-curtain-sky.moonray.patch').read_text(encoding='utf-8')
+        self.assertIn('+        if (shading::modo_rainbow::addOverlays(modoO, modoD, ray.tfar, ray.geomID == -1, modoBow)) {', patch)
+
+    @unittest.skipUnless(COMPILER.is_file(), 'Native compiler required')
+    def test_an_infinite_curtain_lights_rays_that_reach_the_sky(self):
+        source = r'''
+#include <cmath>
+#include <cstdio>
+#include "rain_overlay.h"
+int main() {
+    float theta[2] = {0.0f, 3.2f}, rgb[6] = {1, 1, 1, 1, 1, 1}, cdf[2] = {0, 1};
+    rainbow::View v;
+    v.theta = theta, v.rgb = rgb, v.cdf = cdf, v.count = 2;
+    rainbow::Curtain c;
+    c.half[0] = c.half[1] = 100.0f, c.half[2] = 10.0f;
+    c.toLocal[11] = 50.0f;  // the box from z -60 to -40
+    c.sun[0] = c.sun[1] = c.sun[2] = 1.0f, c.sigma = 0.01f;
+    const float o[3] = {0, 0, 0}, d[3] = {0, 0, -1};
+    float sky[3] = {0, 0, 0}, sea[3] = {0, 0, 0}, finite[3] = {0, 0, 0};
+    c.infinite = 1;
+    const bool a = rainbow::overlay(c, v, o, d, 1e30f, true, sky);
+    const bool b = rainbow::overlay(c, v, o, d, 55.0f, false, sea);  // met something inside the box
+    c.infinite = 0;
+    const bool f = rainbow::overlay(c, v, o, d, 55.0f, false, finite);
+    std::printf("%d %g %d %g %d %g\n", int(a), sky[0], int(b), sea[0], int(f), finite[0]);
+}
+'''
+        env = dict(os.environ, PATH=str(COMPILER.parent) + os.pathsep + os.environ.get('PATH', ''))
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'check.cpp').write_text(source, encoding='utf-8')
+            exe = Path(folder) / 'check.exe'
+            built = subprocess.run([str(COMPILER), '-O2', '-std=c++17', '-I', str(ROOT / 'rainbow'), str(Path(folder) / 'check.cpp'), '-o', str(exe)],
+                                   env=env, capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            a, sky, b, sea, f, finite = subprocess.run([str(exe)], env=env, capture_output=True, text=True, timeout=60).stdout.split()
+        self.assertEqual((a, float(sky)), ('1', 1.0))          # the sky: the curtain's whole light
+        self.assertEqual((b, float(sea)), ('0', 0.0))          # the sea in front: none
+        self.assertEqual(f, '1')                                # a finite curtain still lights what is in it, by depth
+        self.assertAlmostEqual(float(finite), 1.0 - math.exp(-0.01 * 15.0), places=5)
+
     def test_xpu2_and_moonlightipr_share_the_header(self):
         # Through rain_overlay.h, which includes it (the curtain as an overlay, 2026-12-10), and NVRTC is given both.
         self.assertIn('#include "rainbow_phase.h"', (ROOT / 'rainbow/rain_overlay.h').read_text(encoding='utf-8'))
@@ -314,8 +368,10 @@ class Engines(unittest.TestCase):
         # XPU2, which renders in world space, turned its rays by the camera's turn first, and MoonRay, which renders in
         # the camera's space, met the world's curtain with its rays as they were. Each was off by the camera's turn.
         integrator = (ROOT / 'xpu2/interactive/async_integrator.h').read_text(encoding='utf-8')
-        overlay = integrator[integrator.index('Rain curtains drawn as overlays'):integrator.index('if (n == 0 && regions == 0) return radiance;')]
-        self.assertIn('const float wo[3] = {org.x, org.y, org.z}, wd[3] = {dir.x, dir.y, dir.z};', overlay)
+        start = integrator.index('Rain curtains drawn as overlays')
+        overlay = integrator[start:integrator.index('radiance += volumeLight;', start)]
+        self.assertIn('const float wo[3] = {ray.origin.x, ray.origin.y, ray.origin.z}, wd[3] = {ray.direction.x, ray.direction.y, ray.direction.z};',
+                      overlay)
         self.assertNotIn('worldToRender', overlay[overlay.index('const volume::Grids og'):])
         scene = (ROOT / 'xpu2/interactive/cpu_scene.h').read_text(encoding='utf-8')
         self.assertNotIn('rainToRender', scene)  # a feathered rain's fade is met in world space too
