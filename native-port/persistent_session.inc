@@ -117,13 +117,32 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                 using Clock = std::chrono::steady_clock;
                 const bool xpu = context->getCurrentExecutionMode() == mcrt_common::ExecutionMode::XPU;
                 const char* show = std::getenv("MOONRAY_MODO_BUCKETS");
-                const bool showXpuTiles = xpu && show && show[0] == '1';
+                const bool windowsXpu = xpu && rndr::modoGroupedTiles(true);
+                // Linux preview policies change only the reader. Never clamp
+                // the native work queue to obtain extra preview images.
+                const char* completed = std::getenv("MOONRAY_MODO_LINUX_XPU_COMPLETED_ONLY");
+                const bool linuxCompleted = xpu && !windowsXpu && completed && std::string(completed) == "1";
+                const char* limited = std::getenv("MOONRAY_MODO_LINUX_XPU_LIMIT_PREVIEWS");
+                const bool linuxLimited = xpu && !windowsXpu && !linuxCompleted && limited && std::string(limited) == "1";
+                const bool passOnly = windowsXpu || linuxCompleted;
+                const bool tracePasses = passOnly && std::getenv("MOONRAY_MODO_TRACE_PASSES");
+                const bool showXpuTiles = xpu && !windowsXpu && show && show[0] == '1';
+                if (xpu && !windowsXpu) {
+                    std::cout << "MoonRay Linux XPU beauty previews: "
+                              << (linuxCompleted ? "completed passes only" :
+                                  linuxLimited ? "progressive (2 fps)" : "periodic") << std::endl;
+                }
                 XpuTileProgress tileProgress(*context);
                 // RenderGui::updateProgressiveRendering uses the scene FPS with 1 ms slop.
                 const auto interval = xpu ? tileProgress.period() - std::chrono::milliseconds(1)
                                           : std::chrono::microseconds(100000);
                 ModoSnapshotTimer snapshotTimer(xpu);
+                // The activity clock keeps the original scene FPS. In limited
+                // mode only successful beauty transfers advance the second clock.
                 auto lastSnapshot = Clock::time_point{};
+                auto lastBeauty = Clock::time_point{};
+                const auto beautyInterval = std::chrono::milliseconds(500);
+                bool beautyPending = false;
                 auto lastStatus = Clock::time_point{};
                 unsigned lastFilmActivity=0;
                 bool published=false;
@@ -178,11 +197,12 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                     // the environment can have zero alpha and valid, sampled RGB.
                     scene_rdl2::fb_util::FloatBuffer sampleWeights;
                     scene_rdl2::fb_util::RenderBuffer pixels;
-                    // MoonRay drains pass zero before permitting display. Seed the preview from
-                    // that exact image, then let the native queue run all remaining passes.
+                    // Both modes start with a drained image. Only periodic
+                    // Linux previews may subsequently copy settled film tiles.
                     const bool xpuBeauty = xpu && !finished && key == "beauty";
-                    const bool stable = xpuBeauty && passView.read(pixels, seenPass, !heldViews.count(key));
-                    if (xpuBeauty && !seenPass) return false;
+                    const bool repeat = !heldViews.count(key) || (passOnly && (!holdKeys.empty() || key != lastView));
+                    const bool stable = xpuBeauty && passView.read(pixels, seenPass, repeat);
+                    if (xpuBeauty && (!seenPass || (passOnly && !stable))) return false;
                     auto& tileWork = *modoTileWork();
                     if (xpuBeauty && !stable) {
                         // A denominator can be unchanged for many frames while GPU
@@ -290,9 +310,10 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                     event(("FRAME_"+key).c_str(), id);
                     return true;
                 };
-                ModoBucketReporter tiles(id,driver->getWidth(),driver->getHeight(),*context,xpu);
+                ModoBucketReporter tiles(id,driver->getWidth(),driver->getHeight(),*context,true);
                 while (!context->isFrameComplete() && !waiting()) {
-                    if (xpu) snapshotTimer.pollUntil(lastSnapshot + interval);
+                    if (windowsXpu) snapshotTimer.pollUntil(Clock::now() + std::chrono::milliseconds(10));
+                    else if (xpu) snapshotTimer.pollUntil(lastSnapshot + interval);
                     else std::this_thread::sleep_for(std::chrono::milliseconds(20));
                     if(waiting())break;
                     if(!draining && drainRequest()) {
@@ -330,9 +351,16 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                     const bool renderSamplesPending = filmActivity != lastFilmActivity;
                     const bool roChanged = key != lastView;
                     const bool readyForDisplay = context->isFrameReadyForDisplay();
-                    const bool refresh = xpu ? ((snapshotIntervalElapsed && renderSamplesPending) || roChanged)
-                                             : ((!published || snapshotIntervalElapsed) &&
-                                                (renderSamplesPending || roChanged || !published));
+                    const bool completedBeauty = passOnly && key == "beauty";
+                    const bool newPass = completedBeauty && passView.newerThan(seenPass);
+                    const bool limitedBeauty = linuxLimited && key == "beauty";
+                    const bool beautyDue = limitedBeauty && now - lastBeauty >= beautyInterval;
+                    const bool refresh = windowsXpu && completedBeauty
+                        ? (roChanged || newPass)
+                        : xpu ? ((snapshotIntervalElapsed && (renderSamplesPending || (beautyDue && beautyPending))) ||
+                                 roChanged || newPass)
+                              : ((!published || snapshotIntervalElapsed) &&
+                                 (renderSamplesPending || roChanged || !published));
                     if (readyForDisplay && refresh) {
                         if (!xpu || now-lastStatus >= std::chrono::milliseconds(100)) {
                             lastStatus = now;
@@ -345,11 +373,23 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                             modoProtocolLine(progress.str());
                         }
                         try {
-                            if(snapshot(key)){
-                                published=true;
+                            // The first image and view changes are immediate. Skips
+                            // update only progress and tile history. The final image
+                            // and explicit hold requests bypass this loop's limiter.
+                            const bool activityOnly = !roChanged &&
+                                ((linuxCompleted && key == "beauty" && !newPass) ||
+                                 (limitedBeauty && !beautyDue));
+                            if (activityOnly || snapshot(key)) {
+                                if (!activityOnly) published=true;
+                                if (limitedBeauty) {
+                                    beautyPending = activityOnly;
+                                    if (!activityOnly) lastBeauty = now;
+                                }
                                 lastFilmActivity=filmActivity;
                                 lastView=key;
                                 if (xpu) lastSnapshot = now;
+                                if (tracePasses && !activityOnly && key == "beauty")
+                                    modoProtocolLine("@@MODO_PASS " + id + " " + std::to_string(seenPass));
                                 if (showXpuTiles && !context->isFrameComplete())
                                     tileProgress.snapshot(id, driver->getWidth(), driver->getHeight());
                             }

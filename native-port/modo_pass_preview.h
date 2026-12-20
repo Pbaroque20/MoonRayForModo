@@ -31,6 +31,11 @@ public:
         ++revision;
     }
 
+    bool newerThan(unsigned seen) {
+        std::lock_guard<std::mutex> lock(mutex);
+        return revision > seen;
+    }
+
     bool read(Buffer& buffer, unsigned& seen, bool repeat) {
         std::lock_guard<std::mutex> lock(mutex);
         if (!revision || (!repeat && seen == revision)) return false;

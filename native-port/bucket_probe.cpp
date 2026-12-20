@@ -4,6 +4,7 @@
 #include <scene_rdl2/render/util/Arena.h>
 #include <set>
 #include "modo_cpu_tiles.h"
+#include "modo_xpu_scheduling.h"
 #include "modo_tile_work.h"
 #include <vector>
 #include <iostream>
@@ -45,6 +46,13 @@ void checkPreviewWork() {
 }
 int main() try {
     checkPreviewWork();
+    using moonray::rndr::modoGroupedTiles;
+    using moonray::rndr::modoWindowsScheduling;
+    check(modoWindowsScheduling(nullptr) && modoWindowsScheduling("bad") &&
+          modoWindowsScheduling("windows") && !modoWindowsScheduling("linux"), "XPU policy default");
+    const bool windows = modoWindowsScheduling(std::getenv("MOONRAY_MODO_XPU_SCHEDULING"));
+    check(modoGroupedTiles(false) && modoGroupedTiles(true)==windows, "Wrong native schedule");
+    std::cout << "XPU scheduling: " << (windows ? "Windows" : "Linux") << '\n';
     scene_rdl2::util::Ref<scene_rdl2::alloc::ArenaBlockPool> pool=scene_rdl2::util::alignedMallocCtorArgs<scene_rdl2::alloc::ArenaBlockPool>(CACHE_LINE_SIZE);
     scene_rdl2::alloc::Arena arena;arena.init(pool.get());
     unsigned cases=0;
@@ -67,9 +75,10 @@ int main() try {
         const auto type=static_cast<TileScheduler::Type>(mode);
         const unsigned side=modoBucketSize(width,height);
         for (bool xpu : {true, false}) {
-            auto scheduler=xpu ? TileScheduler::create(type) : moonray::rndr::modoCpuScheduler(type,frame);
+            const bool grouped = modoGroupedTiles(xpu);
+            auto scheduler=grouped ? moonray::rndr::modoCpuScheduler(type,frame) : TileScheduler::create(type);
             scheduler->generateTiles(&arena,width,height,view);
-            if (xpu) {
+            if (!grouped) {
                 const auto* indices=scheduler->getTileIndices();
                 std::vector<uint32_t> current(indices, indices+scheduler->getTiles().size());
                 if (*setting=='0') nativeOrders.push_back(current);
@@ -81,7 +90,7 @@ int main() try {
             for(const auto& tile:scheduler->getTiles()) {
                 check(tile.mMaxX-tile.mMinX<=8 && tile.mMaxY-tile.mMinY<=8,"Changed native tile size");
                 auto bucket=std::make_pair(tile.mMinX/side,tile.mMinY/side);
-                if(!xpu && bucket!=previous){check(!completed.count(bucket),"Bucket revisited before pass ended");completed.insert(bucket);previous=bucket;}
+                if(grouped && bucket!=previous){check(!completed.count(bucket),"Bucket revisited before pass ended");completed.insert(bucket);previous=bucket;}
                 for(unsigned y=tile.mMinY;y<tile.mMaxY;++y)for(unsigned x=tile.mMinX;x<tile.mMaxX;++x)++coverage[y*width+x];
             }
             for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x)
@@ -91,6 +100,6 @@ int main() try {
     }
     }
     _putenv_s("MOONRAY_MODO_BUCKET_SIZE","0");
-    std::cout<<cases<<" scheduler/region cases passed; native order invariant, CPU groups contiguous; pixels covered exactly once\n";
+    std::cout<<cases<<" scheduler/region cases passed; traversal checked, grouped buckets contiguous; pixels covered exactly once\n";
     return 0;
 } catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

@@ -389,6 +389,14 @@
     {
       "patch": "xpu-preview-tiles.moonray.patch",
       "repo": "upstream/openmoonray/moonray/moonray"
+    },
+    {
+      "patch": "xpu-scheduling-choice.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray"
+    },
+    {
+      "patch": "xpu-completed-passes.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray"
     }
   ]
 }

@@ -34,64 +34,171 @@ preview can be slower because GPU setup has a fixed cost. No speedup is promised
 
 ## Progressive XPU and RealTime
 
-The XPU runtime uses MoonRay's original [tile scheduler](https://github.com/OpenMoonRay/moonray/blob/eef67ae992b5037943a7716cca96ed443c36dcec/lib/rendering/rndr/TileScheduler.cc)
-and work queue. The progressive loop releases the remaining passes after the
-initial pass according to the upstream display-filter rules. Interactive
-rendering uses the scene's progressive order. Batch uses Morton and checkpoint
-rendering follows its own scene settings. Bucket Size and Important Parts First
-leave XPU dispatch unchanged. CPU rendering keeps its grouped order.
+Choose **System Preferences > MoonRay > XPU > XPU scheduling**. The kit
+remembers this preference on the current machine. A change takes effect on
+the next native XPU render, restarting the persistent renderer if needed.
+The Render Log identifies the selected schedule.
 
-The first drained pass seeds a clean preview. A sample weight can arrive
-before its lighting, so the XPU session tracks outstanding work for each
-8x8 film tile. This covers primary and secondary rays, shadow and presence
-queries, and radiance until the film receives it. The session checks both
-the outstanding count and the tile generation around each film snapshot.
-It reuses the last complete tile if work was pending or a new pass touched
-the tile during the copy. Legitimately black tiles can update as soon as
-their work finishes. No pass barrier or brightness threshold is needed.
+In **Render Settings > System > Bucket Order**, **Auto (scheduler default)**
+chooses Morton for Linux XPU and Spiral square for Windows XPU and CPU.
+The kit resolves Auto when writing progressive and checkpoint scene settings.
+Changing the schedule leaves saved choices and keyed channel values alone.
+The nine existing channel indices stay in place. Auto is the new index 9.
 
-The completed frame and EXR use the full film. A camera change starts a fresh
-history. This also applies when RealTime uses the XPU session.
+Older kits sometimes saved Spiral square when editing another render setting.
+Those scenes are indistinguishable from an explicit choice of Spiral square,
+so they keep that order until you select Auto. With Auto, an RDL import
+keeps any authored progressive and checkpoint orders independently. A
+manual Bucket Order selection overrides both.
+
+| Interactive XPU | Windows (default) | Linux |
+| --- | --- | --- |
+| Native tiles | 8×8 pixels | 8×8 pixels |
+| Scheduling | Groups tiles in 32, 64, 128 or 256 px buckets. Important Parts First can prioritize fine-pass tiles. | [Upstream tile order](https://github.com/OpenMoonRay/moonray/blob/eef67ae992b5037943a7716cca96ed443c36dcec/lib/rendering/rndr/TileScheduler.cc). Bucket Size and Important Parts First do not affect dispatch. |
+| Activity | Samples currently occupied worker tiles about every 16.7 ms, independently of the image. | Collects all tiles touched since the previous activity update. |
+| First indicators | Eligible immediately, including before the first beauty image. | Hidden until fewer than 10% of scheduled tiles were touched in an update. |
+| Fade | Time-based, with a 120 ms rise and a 450 ms fade. | Four brightness levels advanced by successive tile reports. |
+| Beauty preview | Latest completed pass, once its queues have drained. | The kit previews settled tiles up to twice per second by default. |
+
+For command-line runs set `MOONRAY_MODO_XPU_SCHEDULING` to `windows` or
+`linux`. Only `linux` selects native traversal. Windows batch groups the
+scene's traversal by Bucket Size. Linux batch uses Morton order. Checkpoint
+rendering uses the checkpoint order with the selected grouping. CPU keeps
+its grouped order. XPU2 retains its scheduler and separate GPU indicators.
+
+### Linux XPU preview updates
+
+**System Preferences > MoonRay > Source Overrides > Linux XPU preview
+updates** controls how often the viewer receives a beauty image when
+**MoonRay > XPU > XPU scheduling** is set to **Linux**.
+
+| Setting | Image updates | Persistent session environment |
+| --- | --- | --- |
+| Scene FPS | Follow the scene frame rate (24 fps fallback). | Both flags set to 0 |
+| Progressive (2 fps, kit default) | Show the first available image, then refresh at most twice per second as samples arrive. | `MOONRAY_MODO_LINUX_XPU_LIMIT_PREVIEWS=1` |
+| Completed passes only | Show images published at native queue drains. This can mean only the first preview and final result. | `MOONRAY_MODO_LINUX_XPU_COMPLETED_ONLY=1` |
+
+The kit selects Progressive (2 fps) when there is no saved choice. This
+only affects Linux XPU previews. Windows remains the default scheduler.
+The old completed-pass checkbox maps to Progressive (2 fps) when enabled
+and Scene FPS when disabled. An explicit choice in the menu takes priority.
+A native process started directly without the kit or either flag still
+uses Scene FPS. The completed-only flag takes priority if both flags are 1.
+
+Changing the selection restarts an existing Linux XPU process on the next
+submission. The Render Log reports the active policy. Limiting image updates
+leaves the scene's tile activity cadence and progress reporting in place.
+View changes, held images and the final image bypass the limit. Windows
+scheduling, CPU, XPU2 and other render outputs are unaffected.
+
+Linux releases native passes together after the first pass unless extra
+boundaries are needed, for example for display filters. The last completed
+preview and the final image can arrive together. Progressive (2 fps) reads
+settled tiles between these boundaries without adding queue drains.
+
+To time the effect, run the following commands in the project root with
+an idle GPU and fresh output directories.
+
+~~~powershell
+python tools/check_xpu_progressive.py runtime/xpu-scheduling-choice test-results/linux-limited-check sphere --linux-limited --verify --camera --buckets --samples 5 --width 512 --height 512
+python tools/benchmark_xpu_previews.py runtime/xpu-scheduling-choice test-results/linux-limited-bench --compare limited completed --blocks 1
+python tools/check_xpu_progressive.py runtime/xpu-scheduling-choice test-results/linux-pass-check sphere --linux-completed-only --verify --camera --buckets --samples 4
+python tools/benchmark_xpu_previews.py runtime/xpu-scheduling-choice test-results/linux-preview-bench --width 768 --height 768 --samples 3 --blocks 2
+~~~
+
+The preview check saves image arrival times in `preview-times.json` and
+checks for changing intermediate images on longer sphere renders.
+The benchmark compares Scene FPS with Completed passes only by default.
+Use `--compare` to choose two of `periodic`, `limited` and `completed`.
+It runs one excluded warm-up and four trials per block,
+alternating ABBA and BAAB. It fixes Morton order, 24 fps and uniform
+sampling. The sample argument is the square root of samples per pixel.
+The reader acknowledges every shared RGB image and collects tile reports.
+It skips intermediate PFM writes and pixel scans during timing. Each
+trial uses a fresh native process, without the Modo UI. `trials.json`
+records individual runs. `summary.json` compares median renderer MCRT
+time and elapsed time to the final output notification.
+
+On the i7-4930K AVX host, with eight threads and nine uniform samples
+per pixel, these were the medians from 2026-12-19. Each pair of columns
+lists Scene FPS first and Completed passes only second.
+
+| RDL example | Trials per mode | MCRT (s) | Elapsed (s) | Images received |
+| --- | ---: | ---: | ---: | ---: |
+| sphere, 768 by 768 | 4 | 6.912 / 6.458 | 9.154 / 8.679 | 167 / 3 |
+| box, 416 by 520 | 2 | 12.265 / 12.242 | 14.410 / 14.397 | 295 / 3 |
+
+The reduction in elapsed time was 5.2% on the sphere. The box difference
+was within run-to-run variation. Final EXRs varied slightly across runs.
+In the first four trials of each scene, differences across policies were
+comparable to repeat renders under one policy. These tests isolate the cost
+of periodic shared-image updates on this machine. They do not measure
+Modo's viewport repaint cost or predict a speedup for another scene.
+
+In a separate AVX check of the staged kit on the 768 by 768 sphere,
+two timed runs per policy gave median elapsed times of 8.45 s with
+Progressive (2 fps) and 8.98 s with Completed passes only. They delivered
+13 and 3 images respectively. The small trial count does not establish a
+speed advantage. A separate 512 by 512 sphere check at 25 samples per
+pixel delivered 18 successive images with 17 changes over 8.8 s. All
+18 passed the interior black-pixel check. Moving the camera off the
+sphere cleared the previous view.
+
+### Progressive image safety
+
+Both modes start from a drained pass. Sample weights can reach the film
+before lighting, leaving temporary black wedges around active tiles.
+Windows releases one progressive pass at a time and publishes an immutable
+beauty buffer after the workers finish. A slow reader can skip intermediate
+passes. A worker report alone never causes the viewer to read the live film.
+
+Linux keeps the upstream pass release rules. With Scene FPS or Progressive
+(2 fps), the session checks each tile's outstanding work and generation around a film
+copy. It reuses the last complete tile if work was pending or the tile
+changed during the copy. This covers primary and secondary rays, shadow
+and presence queries, and radiance through delivery to the film.
+
+Neither path rejects legitimately black pixels by brightness. The final
+image and EXR use the full film. A camera change starts a fresh history.
+These rules also apply when RealTime uses native XPU.
 
 ### XPU tile progress
 
-**Show Buckets** and **Show Worker Tiles** display the 8x8 film tiles that
-submitted primary rays. The [upstream GUI](https://github.com/OpenMoonRay/moonray_gui/blob/c16b83d304046442138486d278ea475365e6b72c/cmd/moonray_gui/RenderGui.cc#L859)
-reads this activity once per displayed snapshot. The XPU session follows
-that cadence (scene FPS with a 24 fps fallback and 1 ms tolerance). It begins
-drawing when fewer than 10% of scheduled tiles are active. Each update ends
-with a packet shorter than 512 tiles, including an empty packet for an exact
-multiple. The viewer waits for that packet before showing any new outlines.
+**Show Buckets** enables the overlay. **Show Worker Tiles** switches between
+individual 8×8 tiles and their grouped outlines without changing dispatch.
+Windows worker and bucket outlines reach 100% opacity. Linux peaks at 20%.
+Both use thin blue (#a9cdf2) edges. Adjacent tiles share one physical display
+pixel at the brighter opacity, including corners.
 
-The Modo viewer eases blue outlines (#a9cdf2) toward 20% opacity over 120 ms.
-It offsets large batches of new outlines in report order by up to 36 ms to
-avoid a simultaneous flash. Worker tiles begin fading 160 ms after the last
-activity and grouped buckets after 200 ms. Both ease out over 180 ms.
-Revisits resume at the displayed brightness. A 16 ms Qt timer requests
-repaints between reports. A full transition needs at least six paints, so
-a slow redraw can extend these times. Each edge is one physical display
-pixel wide at any zoom. Adjacent tiles share an edge at the brighter of
-their two opacities, including corners. The viewer composites these lines
-once over the image. Scheduling and saved images are unchanged.
+Windows sends each occupied-worker sample as one `@@MODO_XPU_WORKERS`
+packet. The viewer holds worker tiles for 120 ms and grouped buckets for
+700 ms after the last sighting before fading. Revisits resume from the
+displayed brightness. A 16 ms Qt timer repaints between reports. Slow
+redraws can extend the fade so transitions remain visible.
 
-With **Show Worker Tiles** off, Bucket Size groups outlines for display only.
-Command-line batch has no intermediate beauty transport, so it still reports
-activity separately. XPU2 keeps its separate worker and GPU indicators.
+Linux follows [RenderGui::showTileProgress](https://github.com/OpenMoonRay/moonray_gui/blob/c16b83d304046442138486d278ea475365e6b72c/cmd/moonray_gui/RenderGui.cc#L859).
+The viewer collects `@@MODO_XPU_TILES` chunks until a packet shorter than
+512 tiles ends the update. An empty packet terminates an exact multiple.
+Each complete report, including an empty update, advances the four alpha
+levels (51, 23, 15, 8 out of 255). A revisit returns to the brightest level.
+Command-line batch reports activity independently of image updates.
 
 Run these commands from the project root using new output directories.
 
 ```powershell
-python tools/check_xpu_progressive.py runtime/progressive-xpu test-results/preview sphere box sphere2 rectangle --verify
-python tools/check_xpu_progressive.py runtime/progressive-xpu test-results/preview curves multi-level-instances --width 320 --height 400 --samples 3
-python tools/check_xpu_progressive.py runtime/progressive-xpu test-results/camera sphere --samples 3 --camera --verify --buckets
-python tools/check_xpu_progressive.py runtime/progressive-xpu test-results/bottom-up sphere --bottom-up --verify
+python tools/check_xpu_progressive.py runtime/xpu-scheduling-choice test-results/preview sphere box sphere2 rectangle --verify
+python tools/check_xpu_progressive.py runtime/xpu-scheduling-choice test-results/preview curves multi-level-instances --width 320 --height 400 --samples 3
+python tools/check_xpu_progressive.py runtime/xpu-scheduling-choice test-results/camera sphere --samples 3 --camera --verify --buckets
+python tools/check_xpu_progressive.py runtime/xpu-scheduling-choice test-results/windows-order sphere --bottom-up --verify --scheduling windows
+python tools/check_xpu_progressive.py runtime/xpu-scheduling-choice test-results/linux-order sphere --bottom-up --verify --scheduling linux
 ```
 
-The harness records the shared-memory frames, render log and EXR. With
-`--buckets` it checks the initial coverage threshold, tile bounds, duplicate
-tiles and complete packets paired with images. Each row in `buckets.json` records elapsed
-milliseconds, generation, snapshot number and distinct tile count. CPU-only
-modes retain their paired bucket and worker reports. The sphere
+The harness records shared-memory images, the render log and EXR. With
+`--buckets` it verifies bounds, duplicates and the expected report type.
+Windows checks occupied-worker samples independently of the beauty and
+traces completed pass revisions with `MOONRAY_MODO_TRACE_PASSES=1`. Linux
+checks the initial coverage threshold and complete history packets paired
+with images. CPU modes retain paired bucket and worker reports. The sphere
 check counts black or invalid red-channel values inside a lit rectangle on the
 yellow sphere. The camera test moves the sphere out of view in the same session
 and checks for a genuinely black image. The rectangle example intentionally

@@ -121,6 +121,8 @@ KEYS = {
     # Meshes from Modo's Alembic import read from their files (native.alembic_import).
     'alembic_import': (True, bool),
     'auto_xpu': (True, bool),
+    'xpu_scheduling': ('windows', str),
+    'linux_xpu_previews': (native.DEFAULT_LINUX_XPU_PREVIEWS, str),
     # Realtime with MoonRay where XPU2 does not render the preview (MoonRay XPU chosen): off, on MoonRay's processor
     # path (vector), or on the graphics card (XPU). xpu_realtime is the switch it was before 0.5.3.1, read for its default.
     'xpu_realtime_mode': ('', str),
@@ -159,6 +161,10 @@ KEYS = {
     'xpu2/rhea_style': ('hybrid', str),
 }
 RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance projection', 'vanilla'), ('Hybrid', 'hybrid')]
+XPU_SCHEDULING_CHOICES = (('windows', 'Windows'), ('linux', 'Linux'))
+LINUX_XPU_PREVIEWS = (('periodic', 'Scene FPS'), ('limited', 'Progressive (2 fps, default)'),
+                      ('completed', 'Completed passes only'))
+
 # Realtime with MoonRay XPU: off, on the processor (MoonRay's vector mode), or on the graphics card (XPU).
 XPU_REALTIME_MODES = ('off', 'vector', 'xpu')
 XPU_REALTIME_CHOICES = (('off', 'Off'), ('vector', 'On the processor (vector)'), ('xpu', 'On the graphics card (XPU)'))
@@ -204,6 +210,8 @@ class Preferences:
     def get(self, key):
         if key == 'cpu_isa':
             return native.cpu_instruction_set()
+        if key == 'linux_xpu_previews':
+            return native.linux_xpu_previews()
         default, kind = KEYS[key]
         # Kept for a moment (native.settings_value): read from the registry at every call, the panel's timers spent
         # seconds of a realtime camera move here. A store of another kind (a test's) is read as it is.
@@ -218,6 +226,8 @@ class Preferences:
             if kind is str:
                 if key == 'ipr/sampling' and value not in ('adaptive', 'uniform'):
                     return default
+                if key == 'xpu_scheduling':
+                    return native.scheduling_value(value)
                 if key == 'xpu_realtime_mode' and value not in XPU_REALTIME_MODES:
                     # Not chosen yet: on the processor where the switch it replaces was on, else on the graphics card.
                     return 'vector' if self.get('xpu_realtime') else 'xpu'

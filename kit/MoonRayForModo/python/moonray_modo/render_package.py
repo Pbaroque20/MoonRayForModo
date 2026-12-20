@@ -270,7 +270,7 @@ def pack(staged, checked, destination, runtime, include_runtime=False, mode='aut
          progress=None):
     """The package written at destination (a new folder): the files found copied into assets/, the scenes pointing
     there, render.bat, manifest.json and README.txt, and the runtime where asked. switches: the MoonRay Source Overrides
-    (MOONRAY_MODO_*: '1' or '0') render.bat starts MoonRay with. progress(done, total, what): told as it goes. Returns
+    and XPU scheduling that render.bat starts MoonRay with. progress(done, total, what): told as it goes. Returns
     the folder."""
     from . import scene_export
     destination = Path(destination).expanduser().resolve()
@@ -458,8 +458,10 @@ def readme(scenes, checked, packed_runtime, notices, version=''):
 
 
 def switches_now(runtime):
-    """The MoonRay Source Overrides as Modo starts MoonRay now (native.environment): MOONRAY_MODO_* set to 1 or 0."""
+    """Capture the source overrides and the XPU scheduling choice for render.bat."""
     from . import native
     env = native.environment(runtime)
-    return {k: v for k, v in env.items() if k.startswith('MOONRAY_MODO_') and v in ('0', '1')
-            and k not in ('MOONRAY_MODO_ROTATION_KEYS',)}
+    switches = {k: v for k, v in env.items() if k.startswith('MOONRAY_MODO_') and v in ('0', '1')
+                and k != 'MOONRAY_MODO_ROTATION_KEYS'}
+    switches['MOONRAY_MODO_XPU_SCHEDULING'] = native.scheduling_value(env.get('MOONRAY_MODO_XPU_SCHEDULING'))
+    return switches

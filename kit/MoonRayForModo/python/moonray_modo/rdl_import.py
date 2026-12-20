@@ -904,6 +904,11 @@ def plan(document, path, recover_instancer_materials=False):
     extra = {key: scene[key] for key in sorted(set_keys | ({'scene_scale'} if 'authored' in variables else set()))
              if key in scene and key not in apart and key not in render and isinstance(scene[key], (bool, int, float))
              and not key.startswith(('checkpoint', 'debug', 'deep_', 'fatal_', 'cryptomatte'))}
+    # Preserve independently authored orders. An unmodified RDL default must
+    # remain unset so that a new schedule can choose its own traversal.
+    for key in options.TILE_ORDER_ATTRIBUTES:
+        if key in set_keys and type(scene.get(key)) is int and 0 <= scene[key] <= 8:
+            extra[key] = scene[key]
     if extra:
         settings['scene_variables'] = extra
     if render:

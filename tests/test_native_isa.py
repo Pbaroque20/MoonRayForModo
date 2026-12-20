@@ -50,7 +50,7 @@ class NativeIsa(unittest.TestCase):
         chosen.start()
         self.addCleanup(chosen.stop)
 
-    def preference_command(self):
+    def preference_command(self, name='moonray.pref.cpuIsa'):
         """Run the kit's registered Modo command with a private settings store."""
         import moonray_modo
         store = {}
@@ -72,8 +72,8 @@ class NativeIsa(unittest.TestCase):
         sys.modules.update({'PySide2': qt, 'lx': lx, 'lxu': lxu, 'lxu.command': lxu.command,
                             'lxifc': SimpleNamespace(UIValueHints=object)})
         sys.modules.pop('moonray_modo.preferences', None)
-        for name, value in [('property_notifications', followed), ('preferences', None)]:
-            stub = patch.object(moonray_modo, name, value, create=True)
+        for attr, value in [('property_notifications', followed), ('preferences', None)]:
+            stub = patch.object(moonray_modo, attr, value, create=True)
             stub.start()
             self.addCleanup(stub.stop)
         installation = patch.object(native, 'installation_id', return_value='')
@@ -88,8 +88,75 @@ class NativeIsa(unittest.TestCase):
         self.assertIsNotNone(page.find("list[@val='sub MoonRayProcessor:sheet']"))
         control = sheets['MoonRayProcessor:sheet'].find("list[@val='cmd moonray.pref.cpuIsa ?']")
         self.assertEqual(control.findtext("atom[@type='Label']"), 'CPU instruction set')
-        command = object.__new__(commands['moonray.pref.cpuIsa'])
-        return command, store
+        self.sheets = sheets
+        return object.__new__(commands[name]), store
+
+    def test_linux_xpu_preview_modes_migrate_and_round_trip(self):
+        command, store = self.preference_command('moonray.pref.linuxXpuPreviews')
+        page = self.sheets['MoonRaySourceOverrides:sheet']
+        self.assertIsNotNone(page.find("list[@val='cmd moonray.pref.linuxXpuPreviews ?']"))
+        values = []
+        query = SimpleNamespace(AddInt=values.append)
+        self.assertEqual(command.listed()[1], ('limited', 'Progressive (2 fps, default)'))
+        for legacy, expected in ((None, 1), ('false', 0), ('true', 1)):
+            if legacy is not None:
+                store['linux_xpu_completed_only'] = legacy
+            native.settings_forget()
+            command.cmd_Query(0, query)
+            self.assertEqual(values[-1], expected)
+            env = native.environment(self.root)
+            self.assertEqual(env['MOONRAY_MODO_LINUX_XPU_LIMIT_PREVIEWS'], str(expected))
+            self.assertEqual(env['MOONRAY_MODO_LINUX_XPU_COMPLETED_ONLY'], '0')
+        for index in (0, 1, 2, 1):
+            command.dyna_Int = lambda _: index
+            command.basic_Execute(None, 0)
+            command.cmd_Query(0, query)
+            self.assertEqual(values[-1], index)
+            policy = ('periodic', 'limited', 'completed')[index]
+            self.assertEqual(store['linux_xpu_previews'], policy)
+            env = native.environment(self.root)
+            self.assertEqual(env['MOONRAY_MODO_LINUX_XPU_LIMIT_PREVIEWS'], str(int(index == 1)))
+            self.assertEqual(env['MOONRAY_MODO_LINUX_XPU_COMPLETED_ONLY'], str(int(index == 2)))
+            self.assertEqual(native.linux_xpu_previews_from_env(env), policy)
+            self.assertEqual(native.xpu_scheduling(), 'windows')
+
+    def test_headless_kit_defaults_to_limited_and_honours_preview_flags(self):
+        flags = {}
+        self.assertEqual(native.linux_xpu_previews_from_env(flags), 'limited')
+        flags['MOONRAY_MODO_LINUX_XPU_LIMIT_PREVIEWS'] = '0'
+        self.assertEqual(native.linux_xpu_previews_from_env(flags), 'periodic')
+        flags['MOONRAY_MODO_LINUX_XPU_LIMIT_PREVIEWS'] = '1'
+        self.assertEqual(native.linux_xpu_previews_from_env(flags), 'limited')
+        flags['MOONRAY_MODO_LINUX_XPU_COMPLETED_ONLY'] = '1'
+        self.assertEqual(native.linux_xpu_previews_from_env(flags), 'completed')
+
+    def test_xpu_page_defaults_to_windows_and_remembers_linux(self):
+        command, store = self.preference_command('moonray.pref.xpuScheduling')
+        page = self.sheets['MoonRayXPUPage:sheet']
+        self.assertEqual(page.findtext("atom[@type='Filter']"), 'prefs/moonray/xpu:filterPreset')
+        self.assertIsNotNone(page.find("list[@val='sub MoonRayXPU:sheet']"))
+        control = self.sheets['MoonRayXPU:sheet'].find("list[@val='cmd moonray.pref.xpuScheduling ?']")
+        self.assertEqual(control.findtext("atom[@type='Label']"), 'XPU scheduling')
+        self.assertEqual(command.listed(), (('windows', 'Windows'), ('linux', 'Linux')))
+        values = []
+        query = SimpleNamespace(AddInt=values.append)
+        command.cmd_Query(0, query)
+        self.assertEqual(values, [0])
+        self.assertEqual(native.xpu_scheduling(), 'windows')
+        for index, expected in ((1, 'linux'), (0, 'windows')):
+            command.dyna_Int = lambda _: index
+            command.basic_Execute(None, 0)
+            command.cmd_Query(0, query)
+            self.assertEqual(values[-1], index)
+            self.assertEqual(store['xpu_scheduling'], expected)
+            self.assertEqual(native.xpu_scheduling(), expected)
+            self.assertEqual(native.environment(self.root)['MOONRAY_MODO_XPU_SCHEDULING'], expected)
+            self.assertEqual(render_package.switches_now(self.root)['MOONRAY_MODO_XPU_SCHEDULING'], expected)
+        store['xpu_scheduling'] = 'unknown'
+        native.settings_forget()
+        command.cmd_Query(0, query)
+        self.assertEqual(values[-1], 0)
+        self.assertEqual(native.xpu_scheduling(), 'windows')
 
     def test_general_preference_detects_and_keeps_avx_until_explicit_reselection(self):
         self.supported.return_value = False

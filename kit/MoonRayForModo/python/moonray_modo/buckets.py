@@ -10,7 +10,7 @@ KINDS=('@@MODO_TILES','@@MODO_WORKERS','@@MODO_GPU_WORKERS')+tuple(HANDOFF)
 def parse(line):
     parts=line.strip().split()
     if not parts:return None
-    progress=parts[0]=='@@MODO_XPU_TILES'
+    progress=parts[0] in ('@@MODO_XPU_TILES','@@MODO_XPU_WORKERS')
     if not progress and parts[0] not in KINDS:return None
     start=6 if progress else 4
     if not start<=len(parts)<=start+512:return None
@@ -42,7 +42,8 @@ def route(line,packet):
     ('workers', ...): the CPU workers' squares as they are, XPU2's GPU cells marked 'gpu', and its handed-on tiles marked
     'deferred' or 'provisional' (viewer.py set_workers)."""
     word=line.split(None,1)[0]
-    if word=='@@MODO_XPU_TILES':return 'workers',('xpu',)+tuple(packet)
+    if word=='@@MODO_XPU_TILES':return 'workers',('xpu_history',)+tuple(packet)
+    if word=='@@MODO_XPU_WORKERS':return 'workers',('xpu',)+tuple(packet)
     if word in HANDOFF:return 'workers',(HANDOFF[word],)+tuple(packet)
     if word=='@@MODO_GPU_WORKERS':return 'workers',('gpu',)+tuple(packet)
     if word=='@@MODO_WORKERS':return 'workers',packet
@@ -52,10 +53,10 @@ def route(line,packet):
 class _TimedOutlines:
     """One record per group of tiles that share a fade, independent of film FPS."""
 
-    # Six visible steps cover a full ramp. A skipped paint can only move
-    # smoothstep by at most 13 of the 51 alpha levels in either direction.
+    # Windows worker and bucket edges reach full opacity. Limit the ramp
+    # to one sixth per paint so a missed repaint cannot skip the fade.
     MAX_STEP = 1. / 6
-    PEAK = 51
+    PEAK = 255
 
     def __init__(self, appear, hold, fade):
         self.appear, self.hold, self.fade = appear, hold, fade
@@ -125,15 +126,38 @@ class _TimedOutlines:
         return visible.items()
 
 
-class XpuTileHistory:
-    """Commit whole native snapshots, then let the viewer clock fade their tiles."""
+class _SnapshotOutlines:
+    """MoonRay GUI's four intensities, advanced once per complete history packet."""
 
-    def __init__(self, appear=.120, worker_hold=.160, bucket_hold=.200, fade=.180):
+    # RenderGui::showTileProgress uses .2 for the current update and
+    # .2 * .6 * (1 - age/4) for the previous three, newest visit wins.
+    ALPHA = (51, 23, 15, 8)
+
+    def __init__(self):
+        self.clear()
+
+    def clear(self):
+        self.groups = []
+
+    def touch(self, tiles, now):
+        current = set(tiles)
+        self.groups = [current] + [older - current for older in self.groups[:3]]
+
+    def outlines(self, now):
+        return ((alpha, group) for alpha, group in zip(self.ALPHA, self.groups) if group)
+
+
+class XpuTileHistory:
+    """Windows reports a whole worker sample. Linux can split one history across chunks."""
+
+    def __init__(self, appear=.120, worker_hold=.160, bucket_hold=.200, fade=.180, discrete=False, occupied=False):
         self.frame = None
         self.step = 0
         self.pending = None
-        self.workers = _TimedOutlines(appear, worker_hold, fade)
-        self.buckets = _TimedOutlines(appear, bucket_hold, fade)
+        self.discrete = discrete
+        self.occupied = occupied
+        self.workers = _SnapshotOutlines() if discrete else _TimedOutlines(appear, worker_hold, fade)
+        self.buckets = _SnapshotOutlines() if discrete else _TimedOutlines(appear, bucket_hold, fade)
 
     def add(self, generation, width, height, rectangles, step, side, now):
         frame = (generation, width, height)
@@ -151,7 +175,7 @@ class XpuTileHistory:
             self.pending = (step, {})
         tiles = self.pending[1]
         tiles.update(dict.fromkeys(rectangles))
-        if len(rectangles) == 512:
+        if len(rectangles) == 512 and not self.occupied:
             return False
         self.pending = None
         self.step = step
@@ -162,10 +186,14 @@ class XpuTileHistory:
         return True
 
     def expire(self, now, workers=True, visible=True):
+        if self.discrete:
+            return
         self.workers.expire(now, hidden=not visible or not workers)
         self.buckets.expire(now, hidden=not visible or workers)
 
     def active(self):
+        if self.discrete:
+            return any(self.workers.groups) or any(self.buckets.groups)
         return bool(self.workers.groups or self.buckets.groups)
 
     def outlines(self, workers, now):

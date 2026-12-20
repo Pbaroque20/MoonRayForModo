@@ -342,13 +342,17 @@ class _PreviewBody:
     HANDOFF_COLOURS={'deferred':(255,140,0,128),'provisional':(40,120,255,128)}
 
     def set_workers(self,packet):
-        if packet and packet[0]=='xpu':
+        if packet and packet[0] in ('xpu','xpu_history'):
             if not self.show_buckets:return
-            if self._xpu_tiles is None:
+            discrete=packet[0]=='xpu_history'
+            if self._xpu_tiles is None or self._xpu_tiles.discrete!=discrete:
                 from .buckets import XpuTileHistory
-                # XPU reports whole film updates. Allow the rise to complete
-                # even for the last group in a large update.
-                self._xpu_tiles=XpuTileHistory()
+                # The actual packet selects the clock, even during a session restart.
+                # Windows keeps the original worker and grouped-bucket timings.
+                self._xpu_tiles=(XpuTileHistory(discrete=True) if discrete else
+                                 XpuTileHistory(appear=.120, worker_hold=.120, bucket_hold=.700,
+                                                fade=.450, occupied=True))
+                self._xpu_boxes.clear()
                 self.bucket_timeout.stop()
                 self._fading.clear()
                 self._fade_timer.stop()
@@ -356,7 +360,10 @@ class _PreviewBody:
             now=self._fade_clock.elapsed()/1000.
             previous=self._xpu_tiles.frame
             if self._xpu_tiles.add(*packet[1:],now=now):
-                if self._xpu_tiles.active() and not self._fade_timer.isActive():
+                if self._xpu_tiles.discrete:
+                    # Clear a stale overlay if the stream ends without a final reset.
+                    self.bucket_timeout.start(1500)
+                elif self._xpu_tiles.active() and not self._fade_timer.isActive():
                     self._fade_timer.start()
                 self.update()
             elif previous!=self._xpu_tiles.frame:

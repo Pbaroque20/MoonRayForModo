@@ -18,9 +18,31 @@ class XpuTiles(unittest.TestCase):
         prefix = '@@MODO_XPU_TILES 7 19 18 '
         line = prefix + '1 32 0,0,8,8 16,16,19,18'
         packet = buckets.parse(line)
-        self.assertEqual(buckets.route(line, packet), ('workers', ('xpu', 7, 19, 18, [(0,0,8,8), (16,16,19,18)], 1, 32)))
+        self.assertEqual(buckets.route(line, packet), ('workers', ('xpu_history', 7, 19, 18, [(0,0,8,8), (16,16,19,18)], 1, 32)))
+        workers = line.replace('XPU_TILES', 'XPU_WORKERS')
+        self.assertEqual(buckets.parse(workers), packet)
+        self.assertEqual(buckets.route(workers, packet), ('workers', ('xpu',)+packet))
         for tail in ('0 32', '2 0', '1 64 0,0,9,8', '1 32 4,0,12,8', '1 32 16,16,20,18', '1 32' + ' 0,0,8,8'*513):
             self.assertIsNone(buckets.parse(prefix + tail))
+
+    def test_full_worker_sample_is_immediate_but_linux_waits_for_complete_update(self):
+        from moonray_modo.buckets import XpuTileHistory
+        tiles = [(8*i,0,8*i+8,8) for i in range(512)]
+        windows = XpuTileHistory(occupied=True)
+        linux = XpuTileHistory(discrete=True)
+        args = (1,4096,8,tiles,1,64,0.)
+        self.assertTrue(windows.add(*args))
+        self.assertTrue(windows.active())
+        self.assertFalse(linux.add(*args))
+        self.assertFalse(linux.active())
+        self.assertTrue(linux.add(1,4096,8,[],1,64,.01))
+        self.assertEqual(dict(linux.outlines(True,.01)), {51:set(tiles)})
+        self.assertEqual(len(dict(linux.outlines(False,10.))[51]),64)
+        for step,alpha in enumerate((23,15,8),2):
+            self.assertTrue(linux.add(1,4096,8,[],step,64,step))
+            self.assertEqual(dict(linux.outlines(True,999.)), {alpha:set(tiles)})
+        linux.add(1,4096,8,[],5,64,5)
+        self.assertFalse(linux.active())
 
     def test_commit_whole_updates_and_ignore_old_packets(self):
         from moonray_modo.buckets import XpuTileHistory
@@ -35,11 +57,11 @@ class XpuTiles(unittest.TestCase):
         self.assertTrue(add(1, tiles[512:], .070))
         self.assertFalse(shown(70))
         # Ordered groups follow the complete native report, not packet boundaries.
-        self.assertEqual(set(shown(86)), set(tiles[:150]))
+        self.assertEqual(set(shown(82)), set(tiles[:150]))
         for ms in range(102, 231, 16):
             result = shown(ms)
             coarse = shown(ms, False)
-        self.assertEqual(result, dict.fromkeys(tiles, 51))
+        self.assertEqual(result, dict.fromkeys(tiles, 255))
         self.assertEqual(len(coarse), 75)
         self.assertFalse(add(2, tiles[:512], .231))
         self.assertEqual(history.step, 1)
@@ -89,10 +111,11 @@ class XpuTiles(unittest.TestCase):
                 history.expire(ms/1000., workers)
                 current = {r:a for a,rs in history.outlines(workers, ms/1000.) for r in rs}
                 for rect in current.keys() | previous.keys():
-                    self.assertLessEqual(abs(current.get(rect,0)-previous.get(rect,0)),13)
+                    # A sixth of the smoothstep ramp spans at most 64 of 255 alpha levels.
+                    self.assertLessEqual(abs(current.get(rect,0)-previous.get(rect,0)),64)
                 peak = max(peak, max(current.values(),default=0))
                 previous = current
-            self.assertEqual(peak,51)
+            self.assertEqual(peak,255)
             self.assertFalse(previous)
 
 
@@ -126,17 +149,33 @@ class BucketIndicators(unittest.TestCase):
             painter.end()
         return image.pixelColor(x, 228).alpha()
 
+    def test_linux_steps_only_on_new_images_and_windows_resets_the_clock(self):
+        v = self.view
+        v.set_workers(('xpu_history',)+self.work+(1,64))
+        self.assertEqual(self.opacity(0),51)
+        self.assertEqual(self.opacity(900),51)
+        self.assertFalse(v._fade_timer.isActive())
+        for step,level in enumerate((23,15,8,0),2):
+            v.set_workers(('xpu_history',1,320,240,[],step,64))
+            self.assertEqual(self.opacity(900),level)
+        v.set_workers(('xpu_history',)+self.work+(6,64))
+        self.assertEqual(self.opacity(900),51)
+        v.set_workers(('xpu',)+self.work+(1,64))
+        self.assertEqual(self.opacity(900),0)
+        self.assertTrue(v._fade_timer.isActive())
+        self.assertFalse(v.bucket_timeout.isActive())
+
     def test_xpu_elapsed_fade_and_blue_shared_border(self):
         v = self.view
         v.set_workers(('xpu',)+self.work+(1,64))
         self.assertTrue(v._fade_timer.isActive())
         ramp = [self.opacity(t) for t in range(0, 129, 16)]
         self.assertTrue(all(a < b for a,b in zip(ramp,ramp[1:])), ramp)
-        self.assertEqual(ramp[-1], 51)
+        self.assertEqual(ramp[-1], 255)
         # A burst of reports at a fixed time cannot advance the fade.
         for step in range(2, 12):
             v.set_workers(('xpu',1,320,240,[],step,64))
-        self.assertEqual(self.opacity(128), 51)
+        self.assertEqual(self.opacity(128), 255)
         image = QtGui.QImage(320,240,QtGui.QImage.Format_ARGB32)
         image.fill(QtGui.QColor(50,50,50))
         painter = QtGui.QPainter(image)
@@ -146,23 +185,41 @@ class BucketIndicators(unittest.TestCase):
             painter.end()
         pixel = image.pixelColor(8,228)
         self.assertEqual(pixel, image.pixelColor(16,228))
-        for component, blue in zip(pixel.getRgb()[:3], (169,205,242)):
-            self.assertAlmostEqual(component, 50+(blue-50)*.2, delta=1)
+        self.assertEqual(pixel.getRgb(), (169,205,242,255))
         self.assertEqual(image.pixelColor(15,228).blue(), 50)
         self.assertEqual(image.pixelColor(10,228).red(), 50)
-        for t in range(160,251,15):
+        # Workers stay for 120 ms, then fade over 450 ms.
+        for t in range(135,346,15):
             opacity = self.opacity(t)
-        self.assertIn(opacity, (25, 26))
-        for t in range(265,356,15):
+        self.assertIn(opacity, (127, 128))
+        for t in range(360,571,15):
             opacity = self.opacity(t)
         self.assertEqual(opacity, 0)
         v.set_worker_overlay(False)
-        self.assertGreater(self.opacity(355, 0), 0)
-        self.assertEqual(self.opacity(381, 0), 0)
+        # The containing bucket is held for 700 ms and has the same fade.
+        self.assertGreater(self.opacity(570, 0), 0)
+        for t in range(585,1171,15):
+            self.opacity(t, 0)
+        self.assertEqual(self.opacity(1171, 0), 0)
         v._fade_step()
         self.assertFalse(v._fade_timer.isActive())
         v.set_worker_overlay(True)
-        self.assertEqual(self.opacity(400), 0)
+        self.assertEqual(self.opacity(1200), 0)
+
+    def test_windows_grouped_bucket_reaches_full_opacity_and_fades(self):
+        self.view.set_worker_overlay(False)
+        self.view.set_workers(('xpu',)+self.work+(1,64))
+        for ms in range(0, 129, 16):
+            self.opacity(ms, 0)
+        self.assertEqual(self.opacity(128, 0), 255)
+        self.assertEqual(self.opacity(128, 8), 0)  # Worker edges are hidden.
+        self.assertEqual(self.opacity(700, 0), 255)
+        for ms in range(715, 926, 15):
+            alpha = self.opacity(ms, 0)
+        self.assertIn(alpha, (127, 128))
+        for ms in range(940, 1151, 15):
+            alpha = self.opacity(ms, 0)
+        self.assertEqual(alpha, 0)
 
     def test_xpu_shared_grid_is_one_device_pixel_with_unpainted_interiors(self):
         v = self.view
@@ -188,7 +245,7 @@ class BucketIndicators(unittest.TestCase):
             actual = [(x,y) for y in range(size) for x in range(size) if img.pixelColor(x,y).alpha()]
             expected = [(x,y) for y in range(lo,hi+1) for x in range(lo,hi+1) if x in edges or y in edges]
             self.assertEqual(actual, expected, (zoom, dpr))
-            self.assertEqual(img.pixelColor(mid,mid).alpha(), 51)
+            self.assertEqual(img.pixelColor(mid,mid).alpha(), 255)
 
     def test_xpu_adjacent_edges_do_not_stack_when_zoomed_out(self):
         v = self.view
@@ -200,7 +257,7 @@ class BucketIndicators(unittest.TestCase):
             v.set_workers(('xpu',size,128,128,tiles,1,32))
             previous = bytes(size*size)
             peak = 0
-            for self.ms in range(0, 530, 33):
+            for self.ms in range(0, 720, 33):
                 image = QtGui.QImage(size,size,QtGui.QImage.Format_ARGB32_Premultiplied)
                 image.fill(QtCore.Qt.transparent)
                 painter = QtGui.QPainter(image)
@@ -210,9 +267,9 @@ class BucketIndicators(unittest.TestCase):
                     painter.end()
                 pixels = bytes(image.constBits())[3::4]
                 peak = max(peak,max(pixels))
-                self.assertLessEqual(max(abs(a-b) for a,b in zip(previous,pixels)),13)
+                self.assertLessEqual(max(abs(a-b) for a,b in zip(previous,pixels)),64)
                 previous = pixels
-            self.assertTrue(0 < peak <= 51)
+            self.assertGreater(peak, 200)
             self.assertFalse(any(previous))
 
     def test_gl_edges_at_fractional_zoom(self):
@@ -237,16 +294,16 @@ class BucketIndicators(unittest.TestCase):
             v.set_workers(('xpu',1,128,128,tiles,1,32))
             peak = 0
             previous = None
-            for self.ms in range(0, 530, 33):
+            for self.ms in range(0, 720, 33):
                 img = v.grabFramebuffer().convertToFormat(QtGui.QImage.Format_ARGB32_Premultiplied)
                 if img.isNull():
                     self.skipTest('No OpenGL framebuffer available')
                 blue = bytes(img.constBits())[0::4]
                 peak = max(peak, max(blue))
                 if previous:
-                    self.assertLessEqual(max(abs(a-b) for a,b in zip(previous, blue)), 13)
+                    self.assertLessEqual(max(abs(a-b) for a,b in zip(previous, blue)), 61)
                 previous = blue
-            self.assertTrue(0 < peak <= 51)
+            self.assertTrue(190 < peak <= 242)
             self.assertFalse(v.isVisible())
         finally:
             v.close()

@@ -515,6 +515,16 @@ def display_filter_lines(scene, lines, target):
         lines.append('}')
 
 
+def _default_tile_order(scene):
+    """Only native XPU with Linux scheduling defaults to MoonRay's Morton traversal."""
+    from . import native
+    mode = scene.get('execution_mode', 'auto')
+    if not scene.get('_xpu2') and (mode == 'xpu' or (mode == 'auto' and native.auto_xpu())):
+        if native.xpu_scheduling() == 'linux':
+            return options.MORTON
+    return options.SPIRAL_SQUARE
+
+
 def scene_text(scene, width=640, height=360, samples=2, environment=0.15, output_file=None):
     # Ocean nodes' tiles are made for the frame being written (ocean.writing): the scene's time, in seconds.
     from . import ocean
@@ -1279,7 +1289,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         else:
             lines.append('  [%s] = %s,' % (string(key), number(value)))
         if key=='batch_tile_order':
-            lines.extend('  [%s] = %s,'%(string(name),number(value)) for name in ('progressive_tile_order','checkpoint_tile_order'))
+            if value == options.AUTO_TILE_ORDER:
+                value = _default_tile_order(scene)
+            lines.extend('  [%s] = %s,'%(string(name),number(value)) for name in options.TILE_ORDER_ATTRIBUTES)
     deep=scene.get('_deep_file') if output_file else None
     if deep:
         held=scene.get('deep') or {}
@@ -1323,6 +1335,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     # Scene variables the scene holds beyond the plugin's own settings, as a scene brought in from MoonRay does: each
     # has the last word over what the plugin would have written for it.
     for key, value in sorted((scene.get('scene_variables') or {}).items()):
+        # Auto keeps imported RDL orders. An explicit Modo choice overrides both.
+        if key in options.TILE_ORDER_ATTRIBUTES and held_render['batch_tile_order'] != options.AUTO_TILE_ORDER:
+            continue
         if not isinstance(key, str) or not key.replace('_', '').isalnum() or not isinstance(value, (bool, int, float)):
             continue
         opening = len(lines) - 1 - lines[::-1].index('SceneVariables {')

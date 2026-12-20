@@ -40,5 +40,5 @@ print('Active tile telemetry source enabled')
 rndr = base / 'lib/rendering/rndr'
 if ('modoCpuScheduler(' not in (rndr / 'RenderDriver.cc').read_text(encoding='utf-8')
         or 'modoBucketSize' in (rndr / 'TileScheduler.cc').read_text(encoding='utf-8')
-        or 'bool clampPasses = hasDisplayFilters;' not in (rndr / 'RenderFrame.cc').read_text(encoding='utf-8')):
+        or 'modoPassPreview()->enabled.load() && modoGroupedTiles(true)' not in (rndr / 'RenderFrame.cc').read_text(encoding='utf-8')):
     raise RuntimeError('Apply the XPU scheduler patch with tools/apply_feature_patches.py before building')

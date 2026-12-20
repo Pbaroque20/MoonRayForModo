@@ -38,14 +38,14 @@ from PySide2 import QtGui  # noqa: E402
 
 # Every MoonRay Source Override variable (native.environment and the switches native.py reads with _switch). MoonRay reads
 # the first group; the rest the kit reads (outside Modo, from these variables: the judge's MoonLightIPR packing).
-RENDER_VARIABLES = ['TOON_TERMINATOR', 'TOON_ALBEDO', 'DENOISE_CLEAN_GUIDES', 'CRYPTO_VOLUMES', 'FOG_ALPHA', 'CRYPTO_ONCE',
+RENDER_VARIABLES = ['LINUX_XPU_COMPLETED_ONLY', 'TOON_TERMINATOR', 'TOON_ALBEDO', 'DENOISE_CLEAN_GUIDES', 'CRYPTO_VOLUMES', 'FOG_ALPHA', 'CRYPTO_ONCE',
                     'CAMERA_LIGHT_LPE', 'MIRRORED_MESHES', 'SCALAR_EMISSION', 'SHADOW_CATCHER', 'GLASS_ALPHA', 'FLAKE_CACHES',
                     'MIRROR_OUTSIDE_TOTAL', 'THIN_GLASS_SHADOWS', 'OPEN_MESH_REFRACTION', 'TILT_SHIFT', 'DISPLACED_HARD_EDGES', 'DSO_SEARCH',
                     'USD_SPECULAR', 'OPAQUE_ALPHA', 'TRANSMISSION_ROUGHNESS', 'SRGB_CURVE']
 KIT_VARIABLES = ['LOW_LATENCY', 'LIGHT_MOTION', 'PREMULTIPLIED_EXR', 'EIGHT_BIT_TEXTURES', 'NGON_EARS', 'BUMP_NODE',
                  'ENVIRONMENT_PROJECTIONS', 'OCEAN', 'OCEAN_SPLIT', 'VDB_BLACKBODY', 'VDB_SEQUENCES', 'ALEMBIC_IMPORT',
                  'BINARY_GEOMETRY', 'DRAIN', 'SURFACE_PROJECTIONS']
-HELD = {'MOONRAY_MODO_AUTO_XPU': '1'}
+HELD = {'MOONRAY_MODO_AUTO_XPU': '1', 'MOONRAY_MODO_LINUX_XPU_LIMIT_PREVIEWS': '0'}
 
 
 def env(value):
@@ -66,6 +66,8 @@ PREFERENCES = ['low_latency', 'binary_geometry', 'drain_tiles', 'toon_terminator
 
 # Overrides no cell's beauty can judge, and how each is to be checked instead.
 NOT_BY_PICTURE = {
+    'MOONRAY_MODO_LINUX_XPU_LIMIT_PREVIEWS': 'tools/check_xpu_progressive.py --linux-limited checks live previews',
+    'MOONRAY_MODO_LINUX_XPU_COMPLETED_ONLY': 'tools/benchmark_xpu_previews.py compares Linux XPU image cadence and render time',
     'MOONRAY_MODO_LOW_LATENCY': 'speed/latency: render beside a stand-in for Modo work; MoonRay below normal priority, threads = cores - 1',
     'MOONRAY_MODO_BINARY_GEOMETRY': 'load time: a heavy scene as .rdla+.rdlb against text, picture "same", load time faster',
     'MOONRAY_MODO_DRAIN': 'stop a render by hand mid-frame: no dark or coarse tiles in the kept picture',
