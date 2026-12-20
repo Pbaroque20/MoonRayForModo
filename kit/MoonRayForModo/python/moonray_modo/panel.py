@@ -4178,6 +4178,11 @@ class Panel(Tools, QtWidgets.QWidget):
     def _render_progress(self,value,label):
         if getattr(self,'_draft_quiet',False):return
         if self.sequence is not None and self.sequence.running:
+            # The frame's own progress in Render Animation's window too (animation_progress).
+            try:
+                from . import animation_progress
+                animation_progress.progress(self.sequence,value,label)
+            except Exception:pass
             label='Frame %d (%d/%d) | %s'%(self.sequence.frame,len(self.sequence.completed)+1,self.sequence.total,label)
         # Its range set only when it changes: set at every tick, it repainted the bar, 66 ms each in a heavy scene.
         top=0 if value<0 else 100
