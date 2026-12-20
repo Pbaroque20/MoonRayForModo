@@ -309,7 +309,10 @@ class Engines(unittest.TestCase):
         self.assertIn('wo, wd, sky ? ray.farT : hit.t, sky, bow)', integrator)
         self.assertEqual(integrator.count('rainbow::overlay('), 1)
         kernel = (ROOT / 'moonlightipr/src/device/kernel.cu').read_text(encoding='utf-8')
-        self.assertIn('o3, d3, hit.valid ? hit.t : 1e30f, !hit.valid, bow)', kernel)
+        self.assertIn('o3, d3, hit.valid ? hit.t : 1e30f, sky > 0, bow)', kernel)
+        # MoonLightIPR's fogs have edges the ray goes on through (the curtain's own box among them): past one, the rest of
+        # the line is asked, surfaces only.
+        self.assertIn('traceRadiance(origin, direction, beyond, 1e16f, seen, true);', kernel)
         self.assertIn('o, d, tHit, sky, out)', (ROOT / 'native-port/modo_rainbow.cc').read_text(encoding='utf-8'))
         patch = (ROOT / 'patches/native-windows/features/infinite-curtain-sky.moonray.patch').read_text(encoding='utf-8')
         self.assertIn('+        if (shading::modo_rainbow::addOverlays(modoO, modoD, ray.tfar, ray.geomID == -1, modoBow)) {', patch)

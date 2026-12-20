@@ -3298,9 +3298,22 @@ extern "C" __global__ void __raygen__moonlightipr() {
             const float o3[3] = {origin.x, origin.y, origin.z}, d3[3] = {direction.x, direction.y, direction.z};
             float bow[3] = {0.0f, 0.0f, 0.0f};
             bool any = false;
+            // Whether the ray meets nothing (an infinite curtain, part of the sky, lights no other ray). A fog's edge is
+            // no surface: the ray goes on through it (below), so past one the rest of its line is asked, surfaces only.
+            // The curtain's own box is such an edge, the curtain's light added along the stretch inside it.
+            int sky = hit.valid ? -1 : 1;
             for (unsigned k = 0; k < params.rainOverlayCount; ++k)
-                if (overlays[k].view < params.rainbowCount)
-                    any = rainbow::overlay(overlays[k].curtain, views[overlays[k].view], o3, d3, hit.valid ? hit.t : 1e30f, !hit.valid, bow) || any;
+                if (overlays[k].view < params.rainbowCount) {
+                    if (overlays[k].curtain.infinite && sky < 0) {
+                        sky = 0;
+                        if (hit.flags & MATERIAL_VOLUME) {
+                            Hit beyond;
+                            traceRadiance(origin, direction, beyond, 1e16f, seen, true);
+                            sky = beyond.valid ? 0 : 1;
+                        }
+                    }
+                    any = rainbow::overlay(overlays[k].curtain, views[overlays[k].view], o3, d3, hit.valid ? hit.t : 1e30f, sky > 0, bow) || any;
+                }
             if (any) radiance += throughput * lightWeight * make_float3(bow[0], bow[1], bow[2]);
         }
         // A light pass takes nothing of fog before the first surface.
