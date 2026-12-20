@@ -2,6 +2,7 @@
 
 ## 0.6.4
 
+- **The denoiser keeps metallic flakes and more fur detail by default:** in new scenes, and scenes that never set them, Keep Metallic Flakes is on (it only acts where a material has Glitter) and Keep Fine Detail is More, half of the strands' rendered detail put back over the denoised fur. Scenes that set either keep their choice.
 - **Important Parts First greys out under Linux XPU scheduling:** with XPU scheduling set to Linux in the Preferences, MoonRay XPU renders in MoonRay's own tile order and does not use Important Parts First, so the setting is greyed in XPU or Auto mode. Under Windows scheduling, or in Vector or Scalar mode, it can be turned on.
 - **Infinite Depth stays behind the sea:** a dwFogVolume, dwIceCloud or dwRainVolume with Infinite Depth is part of the sky, so whatever stands in front of it hides it, an infinite dwOcean included. Its glory, fogbow, halo or rainbow was drawn over the water, at full strength, wherever the sea lay inside or beyond the curtain's box. In MoonRay, XPU2 and MoonLightIPR alike.
 - **The kit's own MoonRay items start with \* in the menu:** in Add MoonRay Item, dwBackplate, dwTiltShiftCamera, dwOcean, dwRainVolume, dwFogVolume, dwIceCloud and dwIridescentCloud read \*dwOcean and so on: they are proposals written for this kit, not DreamWorks' own MoonRay classes. Their tooltips say so.

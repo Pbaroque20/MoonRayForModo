@@ -25,7 +25,9 @@ DEFAULTS = {
     'deep': {'enabled': False, 'format': 0, 'curvature': 45.0, 'z': 2.0, 'volume': 10},
     # How the final EXR is compressed, by MoonRay's numbers (options.EXR_COMPRESSIONS), and the level of its DWA ones.
     'exr': {'compression': 1, 'dwa_level': 85.0, 'multipart': False, 'cryptomatte_file': False},
-    'denoising': {'engine': 'off', 'preview': True, 'final': True, 'safe': False, 'smart': 'off', 'detail': 'some', 'flakes': False},
+    # Keep Fine Detail More and Keep Metallic Flakes on (the user, 2026-12-19: "keep metallic flakes in denoiser on should be
+    # default", fur detail More): flakes only act in a scene with glitter (denoising.keeps_flakes).
+    'denoising': {'engine': 'off', 'preview': True, 'final': True, 'safe': False, 'smart': 'off', 'detail': 'more', 'flakes': True},
     # XPU2's sampling generations: 16 samples a pixel on average and a noise target of 10 by default; the rest are what
     # XPU2 does without them. 8 from 2026-12-11, when OpenQMC (since removed) made 8 as clean as 16 in about half the
     # time; 16 again from 2026-12-19 (the user: "make 16 pixel samples for xpu2 default again").

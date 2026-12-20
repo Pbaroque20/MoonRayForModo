@@ -57,8 +57,10 @@ class KeepFineDetail(unittest.TestCase):
             self.assertIn('--clamp:min=0:max=%s' % share, mask)
             self.assertAlmostEqual(float(mask[mask.index('--mulc') + 1]), 1.5 * share)
 
-    def test_the_setting_is_some_unless_said(self):
-        self.assertEqual(denoising.settings({})['detail'], 'some')
+    def test_the_setting_is_more_unless_said(self):
+        # More by default since the user's 2026-12-19 choice (fur detail); Some before.
+        self.assertEqual(denoising.settings({})['detail'], 'more')
+        self.assertEqual(denoising.settings({'detail': 'some'})['detail'], 'some')
         with self.assertRaises(ValueError):
             denoising.settings({'detail': 'lots'})
 
