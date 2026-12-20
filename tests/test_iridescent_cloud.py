@@ -269,6 +269,17 @@ class BuiltInPatches(unittest.TestCase):
         held = cloud_patches.settings({'coverage': 3, 'patch_detail': 5, 'stretch': 'x'})
         self.assertEqual((held['coverage'], held['patch_detail'], held['stretch']), (1.0, 64, 1.5))
 
+    def test_choosing_a_vdb_file_shows_it(self):
+        # The user, 2026-12-19: "i set shape to vdb and it doesn't render": the cloud, made as built-in patches at
+        # scale 1, was its VDB's 5 units, 5 m of cloud 3 km away. Choosing the file (either picker) sets Shape to VDB
+        # File and sizes the cloud to about a kilometre, unless sized by hand.
+        source = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_entities.py').read_text(encoding='utf-8')
+        self.assertEqual(source.count("if name=='IridescentCloudVolume' and channel==entities.CHANNEL_PREFIX+'model':"), 2)
+        helper = source[source.index('    def cloud_file(item,path):'):source.index('    def load_vdb(item,path):')]
+        self.assertIn("item.channel(prefix+'shape').set(0)", helper)
+        self.assertIn('return 1000.0/max(found)', helper)
+        self.assertIn('locator.scale.set((wanted,)*3)', helper)
+
     def test_a_new_cloud_starts_with_patches_and_the_viewport_draws_them(self):
         source = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_entities.py').read_text(encoding='utf-8')
         self.assertIn("item.channel(entities.CHANNEL_PREFIX+'shape').set(1)", source)

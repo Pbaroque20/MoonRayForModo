@@ -2,6 +2,8 @@
 
 ## 0.6.4
 
+- **dwIridescentCloud shows a VDB file you choose:** picking its file sets Shape to VDB File and sizes the cloud to about a kilometre across, unless you have sized it yourself. A cloud made as built-in patches stayed at the size of the file's own units, a few metres of cloud kilometres away, and seemed not to render.
+- **dwFogVolume has no Hide Droplets:** a fog's glory, corona, fogbow and haze are its droplets' own light, so hiding the droplets hid them too. A fog now always renders with them; dwRainVolume keeps the setting.
 - **XPU scheduling, Windows or Linux:** System > Preferences > MoonRay > XPU > XPU scheduling chooses how MoonRay XPU lays out its work. Windows, the default, groups the small tiles by Bucket Size and follows Important Parts First; Linux uses MoonRay's own tile order. The choice is kept on each computer. Render Settings > System > Bucket Order has a new Auto, the order that suits the scheduling chosen, and Source Overrides > Linux XPU preview updates sets how often the preview updates with Linux scheduling.
 - **XPU2 renders 16 samples a pixel by default again:** Render Settings' Generation Samples starts at 16, as it did before XPU2 used OpenQMC sampling. With OpenQMC, 8 were as clean as 16 in about half the time; without it, 8 were noisier. A scene that set its own Generation Samples keeps them.
 - **Render Animation with MoonLightIPR and a Denoiser finishes again:** with the preview window on MoonLightIPR and a Denoiser chosen in Render Settings, Render Animation stopped at the first frame ("MoonLightIPR sent no denoised picture"). Each frame and its denoised picture are written again, whichever engine the preview is on.

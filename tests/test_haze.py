@@ -22,6 +22,21 @@ def fog(**parameters):
             'attributes': {}, 'parameters': dict({'droplet_radius': 10.0, 'droplet_spread': 0.1, 'visibility': 500.0}, **parameters)}
 
 
+class HideDroplets(unittest.TestCase):
+    """The user, 2026-12-19: "for fogvolume we should remove hide droplets because turning it off turns off the
+    haze/glory/etc effect": a fog's effects are its droplets' own light. Not on its form; rendered with them always."""
+    def test_a_fog_always_shows_its_droplets(self):
+        self.assertIs(entities.fog_as_rain(fog(hide_drops=True))['parameters']['hide_drops'], False)
+
+    def test_hidden_on_the_fog_alone(self):
+        self.assertEqual(entities.presentation('FogVolume', 'hide_drops'), 'hidden')
+        self.assertNotEqual(entities.presentation('RainVolume', 'hide_drops'), 'hidden')
+        form = (ROOT / 'kit/MoonRayForModo/entities.cfg').read_text(encoding='utf-8')
+        fog_form = form[form.index('MoonRayEntity_FogVolume'):]
+        fog_form = fog_form[:fog_form.index('MoonRayEntity_', 30)]
+        self.assertNotIn('hide_drops', fog_form)
+
+
 class Particles(unittest.TestCase):
     def test_water_droplets_unchanged(self):
         made = entities.fog_as_rain(fog(particles=0))

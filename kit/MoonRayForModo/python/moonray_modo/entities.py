@@ -303,6 +303,11 @@ UNSHOWN = ('medium_geometry', 'medium_material', 'map_shader', 'texture_map', 'p
            'edge_drop_radius', 'core_drop_radius', 'cloud_depth_file', 'core_depth',
            # A rain volume's oriented ice crystals, which dwIceCloud sets (ice_as_rain).
            'halo_maps', 'halo_plates', 'halo_columns', 'halo_wobble')
+# Hidden for one class alone. dwFogVolume's Hide Droplets (the user, 2026-12-19: "for fogvolume we should remove hide
+# droplets because turning it off turns off the haze/glory/etc effect"): a fog's glory, corona, fogbow and haze are its
+# droplets' own light, so hiding them hid the effect too; it renders with them always (fog_as_rain). The channel stays,
+# for scenes saved with it.
+UNSHOWN_FOR = {'FogVolume': ('hide_drops',)}
 
 
 # Image attributes chosen among Modo's images (Clips), a file chosen being loaded there too.
@@ -320,7 +325,7 @@ def presentation(name, key):
     """
     spec = catalog()[name]['attributes'][key]
     kind = spec['type']
-    if key in UNSHOWN:
+    if key in UNSHOWN or key in UNSHOWN_FOR.get(name, ()):
         return 'hidden'
     if any(key in ramp[1:] for ramp in RAMPS.get(name, [])):
         return 'ramp'
@@ -2517,7 +2522,7 @@ def fog_as_rain(entity):
     visibility = max(0.01, float(value(entity, 'visibility')))
     parameters = {k: v for k, v in entity['parameters'].items() if k not in ('droplet_radius', 'droplet_spread', 'visibility', 'particles')}
     parameters.update(rain_rate=0.0, density=1.0, drop_radius=radius_um / 1000.0, drop_spread=spread,
-                      extinction=VISIBILITY_CONTRAST / visibility)
+                      extinction=VISIBILITY_CONTRAST / visibility, hide_drops=False)
     if kind:
         parameters['rainbow_table'] = haze_table(kind)
         entity['haze'] = kind
