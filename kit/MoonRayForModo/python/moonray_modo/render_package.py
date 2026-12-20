@@ -270,7 +270,7 @@ def pack(staged, checked, destination, runtime, include_runtime=False, mode='aut
          progress=None):
     """The package written at destination (a new folder): the files found copied into assets/, the scenes pointing
     there, render.bat, manifest.json and README.txt, and the runtime where asked. switches: the MoonRay Source Overrides
-    (MOONRAY_MODO_*: '1' or '0') render.bat starts MoonRay with. progress(done, total, what): told as it goes. Returns
+    and XPU scheduling that render.bat starts MoonRay with. progress(done, total, what): told as it goes. Returns
     the folder."""
     from . import scene_export
     destination = Path(destination).expanduser().resolve()
@@ -354,12 +354,17 @@ def _output_of(text):
 def render_bat(scenes, packed_runtime, mode, switches, version=''):
     """render.bat: from the package's folder (relative paths are read from the folder MoonRay runs in), each scene
     rendered by the runtime packed beside it or the one given as its first argument, with the Source Overrides as Modo
-    set them, a frame whose picture is there already passed over (to carry on after a stop)."""
+    set them, a frame whose picture is there already passed over (to carry on after a stop). The AVX2 build where the
+    processor has it, and the AVX build in its place where the AVX2 one does not start (the user, 2026-12-19: "package
+    for render should have the fallback"), as the kit goes back to it (native._isa_failure): an instruction, an image, a
+    library or an entry point the computer lacks, or a library that would not start; that scene rendered again with the
+    AVX build, and the ones after it too."""
     lines = ['@echo off',
              'rem Package for Render, MoonRay for Modo %s: renders this folder\'s scenes with MoonRay.' % version,
              'rem   render.bat [MoonRay for Modo runtime folder]' + ('' if packed_runtime is None else '   (the one packed beside it unless given)'),
              'setlocal',
-             'cd /d "%~dp0"']
+             'cd /d "%~dp0"',
+             'set "SYSPATH=%PATH%"']
     if packed_runtime is not None:
         lines.append('set "RUNTIME=%%~dp0%s"' % packed_runtime)
         lines.append('if not "%~1"=="" set "RUNTIME=%~1"')
@@ -369,13 +374,13 @@ def render_bat(scenes, packed_runtime, mode, switches, version=''):
               '  echo Give the MoonRay for Modo runtime folder: render.bat "C:\\path\\to\\runtime"',
               '  exit /b 1',
               ')',
+              # The AVX build, kept to go back to.
+              'set "BASE=%RUNTIME%"',
               # Probe from a baseline executable before setting the DSO and shader paths.
               'if exist "%RUNTIME%\\avx2\\modo-avx2.json" if exist "%RUNTIME%\\avx2\\moonray.exe" if exist "%RUNTIME%\\avx2\\modo_cpu_isa.exe" (',
               '  "%RUNTIME%\\avx2\\modo_cpu_isa.exe" && set "RUNTIME=%RUNTIME%\\avx2"',
               ')',
-              'set "PATH=%RUNTIME%;%PATH%"',
-              'set "REZ_MOONRAY_ROOT=%RUNTIME%"',
-              'if exist "%RUNTIME%\\rdl2dso" (set "RDL2_DSO_PATH=%RUNTIME%\\rdl2dso;%RUNTIME%") else (set "RDL2_DSO_PATH=%RUNTIME%")',
+              'call :paths',
               'set "TMPDIR=%TEMP%"',
               'set "MOONRAY_MODO_CACHE=%~dp0cache"',
               'set "MODE=%s"' % mode]
@@ -390,16 +395,46 @@ def render_bat(scenes, packed_runtime, mode, switches, version=''):
         # The picture named exactly as the scene's outputs name it, as Modo starts MoonRay (native.arguments): without
         # -out, MoonRay writes a picture of its own too, named after the scene; with it spelt otherwise (backslashes),
         # MoonRay took it for another file and wrote it twice over the same one ("Failed to open two stage output").
-        command = '"%%RUNTIME%%\\moonray.exe" %s%s -exec_mode %%MODE%% -info' % (inputs, ' -out "%s"' % named if named else '')
+        command = 'call :moonray %s%s' % (inputs, ' -out "%s"' % named if named else '')
         if output:
-            lines.append('if exist "%s" (echo %s is there already) else (%s & %s)' % (output, output, keys, command))
+            # A picture there already: nothing run, and nothing to have stopped (the AVX2 probe's answer, 1 where the
+            # processor lacks it, is not taken for MoonRay's).
+            lines.append('if exist "%s" (echo %s is there already& cmd /c exit 0) else (%s & %s)' % (output, output, keys, command))
         else:
             lines.append(keys)
             lines.append(command)
-        lines.append('if errorlevel 1 (echo MoonRay stopped on %s & exit /b 1)' % scene['files'][0])
-    lines.append('echo Done: the pictures are in the output folder.')
+        # Any code but 0: a crash is a negative one, which "if errorlevel 1" let through.
+        lines.append('if not "%%ERRORLEVEL%%"=="0" (echo MoonRay stopped on %s & exit /b 1)' % scene['files'][0])
+    lines += ['echo Done: the pictures are in the output folder.',
+              'exit /b 0',
+              '',
+              ':paths',
+              'set "PATH=%RUNTIME%;%SYSPATH%"',
+              'set "REZ_MOONRAY_ROOT=%RUNTIME%"',
+              'if exist "%RUNTIME%\\rdl2dso" (set "RDL2_DSO_PATH=%RUNTIME%\\rdl2dso;%RUNTIME%") else (set "RDL2_DSO_PATH=%RUNTIME%")',
+              'exit /b 0',
+              '',
+              ':moonray',
+              '"%RUNTIME%\\moonray.exe" %* -exec_mode %MODE% -info',
+              'set "CODE=%ERRORLEVEL%"',
+              'if "%CODE%"=="0" exit /b 0',
+              'if /i "%RUNTIME%"=="%BASE%" exit /b %CODE%',
+              # 0xC000001D, 0xC000007B, 0xC0000135, 0xC0000139, 0xC0000142, as cmd gives them (signed).
+              'for %%%%c in (%s) do if "%%CODE%%"=="%%%%c" goto avx' % ' '.join(str(code - (1 << 32)) for code in AVX_RETRY_CODES),
+              'exit /b %CODE%',
+              '',
+              ':avx',
+              'echo The AVX2 build of MoonRay did not start on this computer: rendering with the AVX build.',
+              'set "RUNTIME=%BASE%"',
+              'call :paths',
+              '"%RUNTIME%\\moonray.exe" %* -exec_mode %MODE% -info',
+              'exit /b %ERRORLEVEL%']
     return '\r\n'.join(lines) + '\r\n'
 
+
+# The exit codes after which render.bat goes back to the AVX build: as native._isa_failure's (illegal instruction,
+# invalid image, DLL not found, entry point not found, DLL initialisation failed).
+AVX_RETRY_CODES = (0xc000001d, 0xc000007b, 0xc0000135, 0xc0000139, 0xc0000142)
 
 def readme(scenes, checked, packed_runtime, notices, version=''):
     lines = ['Package for Render, made by MoonRay for Modo %s.' % version, '',
@@ -423,8 +458,10 @@ def readme(scenes, checked, packed_runtime, notices, version=''):
 
 
 def switches_now(runtime):
-    """The MoonRay Source Overrides as Modo starts MoonRay now (native.environment): MOONRAY_MODO_* set to 1 or 0."""
+    """Capture the source overrides and the XPU scheduling choice for render.bat."""
     from . import native
     env = native.environment(runtime)
-    return {k: v for k, v in env.items() if k.startswith('MOONRAY_MODO_') and v in ('0', '1')
-            and k not in ('MOONRAY_MODO_ROTATION_KEYS',)}
+    switches = {k: v for k, v in env.items() if k.startswith('MOONRAY_MODO_') and v in ('0', '1')
+                and k != 'MOONRAY_MODO_ROTATION_KEYS'}
+    switches['MOONRAY_MODO_XPU_SCHEDULING'] = native.scheduling_value(env.get('MOONRAY_MODO_XPU_SCHEDULING'))
+    return switches

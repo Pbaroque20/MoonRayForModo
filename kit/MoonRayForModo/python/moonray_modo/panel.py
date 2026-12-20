@@ -2127,6 +2127,12 @@ class Panel(Tools, QtWidgets.QWidget):
         shown=self.buffer.currentData()
         # An AOV MoonLightIPR gathers stays chosen.
         if shown in MOONLIGHTIPR_AOVS:return
+        # A playblast or Render Animation with MoonLightIPR chooses the picture itself: the beauty while a frame renders,
+        # then the denoised one (playblast._settled). Put back to the denoised picture under it at each frame, the beauty
+        # it kept was the denoised picture already, and asking for the denoised one then changed nothing: "Animation
+        # stopped (MoonLightIPR) frame 1: MoonLightIPR sent no denoised picture" (a 0.6.3.4.1 report, 2026-12-19),
+        # wherever the preview itself was on MoonLightIPR with a Denoiser chosen.
+        if self._playblasting() is not None and shown in ('beauty','denoised_beauty'):return
         # With a denoiser chosen the denoised picture is what is shown, as in the other engines (the user, 2026-12-09:
         # a denoiser chosen is used in all engines), unless the beauty is chosen by hand; with none, the beauty.
         wanted='denoised_beauty' if denoises and self._buffer_picked in (None,'denoised_beauty') else 'beauty'

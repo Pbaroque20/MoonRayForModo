@@ -5,12 +5,21 @@ import math
 ENUMS = {'sampling_mode': [('Uniform',0),('Adaptive',2)],
          'light_sampling_mode': [('Uniform lights',0),('Adaptive lights',1)],
          'shadow_terminator_fix': [('Off',0),('Targeted',1),('Sine',2),('GGX',3),('Cosine',4)]}
-ENUMS['batch_tile_order'] = [('Morton',4),('Top to bottom',0),('Bottom to top',1),('Left to right',2),('Right to left',3),('Random',5),('Spiral square (default)',6),('Spiral rectangle',7),('Morton shift / flip',8)]
+# Append Auto so existing Modo channel indices 0 through 8 keep their meanings.
+# Resolve this kit-only value at export, after the render mode and scheduler are known.
+TILE_ORDER_ATTRIBUTES = ('progressive_tile_order', 'checkpoint_tile_order')
+AUTO_TILE_ORDER = -1
+MORTON = 4
+SPIRAL_SQUARE = 6
+ENUMS['batch_tile_order'] = [
+    ('Morton', MORTON), ('Top to bottom', 0), ('Bottom to top', 1), ('Left to right', 2),
+    ('Right to left', 3), ('Random', 5), ('Spiral square', SPIRAL_SQUARE), ('Spiral rectangle', 7),
+    ('Morton shift / flip', 8), ('Auto (scheduler default)', AUTO_TILE_ORDER)]
 ENUMS['displacement_tessellation'] = [('Uniform (mesh resolution)',0),('Follow Modo (Displacement Rate)',1),('Fixed dicing camera',2)]
 ENUMS['bucket_size'] = [('Auto (resolution)',0),('32 x 32',32),('64 x 64',64),('128 x 128',128),('256 x 256',256)]
 RENDER = {
     'bucket_size': (0, 0, 256, 'Bucket size (preview and final)'),
-    'batch_tile_order': (6, 0, 8, 'Tile order (preview and final)'),
+    'batch_tile_order': (AUTO_TILE_ORDER, AUTO_TILE_ORDER, 8, 'Tile order (preview and final)'),
     'important_first': (0, 0, 1, 'Important parts first (preview)'),
     'sampling_mode': (0, 0, 2, 'Sampling mode'),
     'min_adaptive_samples': (16, 1, 1048576, 'Minimum samples / pixel'),

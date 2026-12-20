@@ -36,16 +36,19 @@ def set_cpu_instruction_set(value, store=None):
 
 
 def cpu_instruction_set():
-    """Detect on first use, and remember AVX until the user explicitly chooses AVX2."""
+    """AVX unless the user has chosen AVX2 (General > Processor), which is then kept for them; AVX again where the
+    processor lacks AVX2 or the AVX2 build failed to start. The user, 2026-12-19: "make the avx build default since it
+    works for everyone. if a user turns it on, then it'll save for that user" (it was AVX2 wherever the processor
+    had it)."""
     from .cpu_isa import avx2_supported
     try:
         saved = settings_value('cpu_isa')
     except (ImportError, AttributeError):
-        # Native command-line tools can run without Qt.
-        return 'avx2' if avx2_supported() else 'avx'
+        # Native command-line tools can run without Qt: the default.
+        return 'avx'
     if saved == 'avx' or (saved == 'avx2' and avx2_supported()):
         return saved
-    return set_cpu_instruction_set('avx2')
+    return set_cpu_instruction_set('avx')
 
 
 def _isa_failure(code):
@@ -228,6 +231,10 @@ def environment(directory):
     env['MOONRAY_MODO_OPAQUE_ALPHA'] = '1' if opaque_alpha() else '0'
     env['MOONRAY_MODO_TRANSMISSION_ROUGHNESS'] = '1' if transmission_roughness() else '0'
     env['MOONRAY_MODO_AUTO_XPU'] = '1' if auto_xpu() else '0'
+    env['MOONRAY_MODO_XPU_SCHEDULING'] = xpu_scheduling()
+    previews = linux_xpu_previews()
+    env['MOONRAY_MODO_LINUX_XPU_COMPLETED_ONLY'] = '1' if previews == 'completed' else '0'
+    env['MOONRAY_MODO_LINUX_XPU_LIMIT_PREVIEWS'] = '1' if previews == 'limited' else '0'
     # A child process must not load Modo's Python/Qt libraries into MoonRay.
     for key in ('PYTHONHOME', 'PYTHONPATH', 'QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH', 'MOONRAY_MODO_SESSION', 'MOONRAY_MODO_GENERATION', 'MOONRAY_MODO_COMMAND'):
         env.pop(key, None)
@@ -703,6 +710,46 @@ def transmission_roughness():
     """Whether a Dwa material's independent transmission roughness is kept when its surface is mirror smooth;
     MoonRay's own then makes the transmission mirror sharp as well."""
     return _switch('transmission_roughness', 'MOONRAY_MODO_TRANSMISSION_ROUGHNESS')
+
+
+def scheduling_value(value):
+    """Only the explicit Linux choice bypasses the Windows grouping."""
+    return 'linux' if value == 'linux' else 'windows'
+
+
+def xpu_scheduling():
+    """Machine preference for native XPU. Command-line tools can select it without Qt."""
+    try:
+        value = settings_value('xpu_scheduling', 'windows')
+    except (ImportError, AttributeError):
+        value = os.environ.get('MOONRAY_MODO_XPU_SCHEDULING')
+    return scheduling_value(value)
+
+
+DEFAULT_LINUX_XPU_PREVIEWS = 'limited'
+
+
+def linux_xpu_previews_from_env(env):
+    if env.get('MOONRAY_MODO_LINUX_XPU_COMPLETED_ONLY') == '1':
+        return 'completed'
+    limited = env.get('MOONRAY_MODO_LINUX_XPU_LIMIT_PREVIEWS')
+    if limited in ('0', '1'):
+        return 'limited' if limited == '1' else 'periodic'
+    return DEFAULT_LINUX_XPU_PREVIEWS
+
+
+def linux_xpu_previews():
+    # Session.submit applies changes on the next Linux XPU request only.
+    try:
+        value = settings_value('linux_xpu_previews')
+        if value in ('periodic', 'limited', 'completed'):
+            return value
+        # Preserve an explicitly disabled legacy override as Scene FPS.
+        if value is None and str(settings_value('linux_xpu_completed_only')).lower() in ('false', '0'):
+            return 'periodic'
+        return DEFAULT_LINUX_XPU_PREVIEWS
+    except (ImportError, AttributeError):
+        return linux_xpu_previews_from_env(os.environ)
 
 
 def auto_xpu():

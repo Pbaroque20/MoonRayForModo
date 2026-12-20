@@ -1,0 +1,19 @@
+diff --git a/lib/rendering/rndr/RenderFrame.cc b/lib/rendering/rndr/RenderFrame.cc
+--- a/lib/rendering/rndr/RenderFrame.cc
++++ b/lib/rendering/rndr/RenderFrame.cc
+@@ -23,6 +23,7 @@
+ #include "RenderContext.h"
+ #include "RenderDriver.h"
+ #include "modo_pass_preview.h"
++#include "modo_xpu_scheduling.h"
+ #include "ResumeHistoryMetaData.h"
+ #include "TileSampleSpecialEvent.h"
+ #include "PathVisualizerManager.h"
+@@ -423,6 +424,7 @@
+             bool hasDisplayFilters = driver->getDisplayFilterDriver().hasDisplayFilters()
+                 && !driver->areCoarsePassesComplete();
+             bool clampPasses = hasDisplayFilters;
++            if (modoPassPreview()->enabled.load() && modoGroupedTiles(true)) clampPasses = true;
+             if (clampPasses) {
+                 for (clampPass = 1; clampPass < workQueue->getNumPasses(); ++clampPass) {
+                     // we are responsible for ensuring thread-safety

@@ -41,7 +41,16 @@ class NativeIsa(unittest.TestCase):
             isolated.start()
             self.addCleanup(isolated.stop)
 
-    def preference_command(self):
+    def choose_avx2(self):
+        """A user who chose AVX2 (General > Processor; AVX is the default), where the tests run without Qt's settings
+        store."""
+        original = native.settings_value
+        chosen = patch.object(native, 'settings_value', side_effect=lambda key, *a, **k: 'avx2' if key == 'cpu_isa'
+                              else original(key, *a, **k))
+        chosen.start()
+        self.addCleanup(chosen.stop)
+
+    def preference_command(self, name='moonray.pref.cpuIsa'):
         """Run the kit's registered Modo command with a private settings store."""
         import moonray_modo
         store = {}
@@ -54,7 +63,7 @@ class NativeIsa(unittest.TestCase):
         commands = {}
         self.refreshes = []
         followed = SimpleNamespace(Followed=type('Followed', (), {}), NAME='test',
-                                   notify=lambda: self.refreshes.append(store['cpu_isa']))
+                                   notify=lambda: self.refreshes.append(store.get('cpu_isa', store.get('xpu_scheduling'))))
         sys.modules['moonray_modo.property_notifications'] = followed
         qt = SimpleNamespace(QtCore=SimpleNamespace(QSettings=Settings), QtWidgets=SimpleNamespace(QDialog=object))
         lx = SimpleNamespace(bless=lambda cls, name: commands.update({name: cls}),
@@ -63,8 +72,8 @@ class NativeIsa(unittest.TestCase):
         sys.modules.update({'PySide2': qt, 'lx': lx, 'lxu': lxu, 'lxu.command': lxu.command,
                             'lxifc': SimpleNamespace(UIValueHints=object)})
         sys.modules.pop('moonray_modo.preferences', None)
-        for name, value in [('property_notifications', followed), ('preferences', None)]:
-            stub = patch.object(moonray_modo, name, value, create=True)
+        for attr, value in [('property_notifications', followed), ('preferences', None)]:
+            stub = patch.object(moonray_modo, attr, value, create=True)
             stub.start()
             self.addCleanup(stub.stop)
         installation = patch.object(native, 'installation_id', return_value='')
@@ -79,8 +88,77 @@ class NativeIsa(unittest.TestCase):
         self.assertIsNotNone(page.find("list[@val='sub MoonRayProcessor:sheet']"))
         control = sheets['MoonRayProcessor:sheet'].find("list[@val='cmd moonray.pref.cpuIsa ?']")
         self.assertEqual(control.findtext("atom[@type='Label']"), 'CPU instruction set')
-        command = object.__new__(commands['moonray.pref.cpuIsa'])
-        return command, store
+        self.sheets = sheets
+        return object.__new__(commands[name]), store
+
+    def test_linux_xpu_preview_modes_migrate_and_round_trip(self):
+        command, store = self.preference_command('moonray.pref.linuxXpuPreviews')
+        page = self.sheets['MoonRaySourceOverrides:sheet']
+        self.assertIsNotNone(page.find("list[@val='cmd moonray.pref.linuxXpuPreviews ?']"))
+        values = []
+        query = SimpleNamespace(AddInt=values.append)
+        self.assertEqual(command.listed()[1], ('limited', 'Progressive (2 fps, default)'))
+        for legacy, expected in ((None, 1), ('false', 0), ('true', 1)):
+            if legacy is not None:
+                store['linux_xpu_completed_only'] = legacy
+            native.settings_forget()
+            command.cmd_Query(0, query)
+            self.assertEqual(values[-1], expected)
+            env = native.environment(self.root)
+            self.assertEqual(env['MOONRAY_MODO_LINUX_XPU_LIMIT_PREVIEWS'], str(expected))
+            self.assertEqual(env['MOONRAY_MODO_LINUX_XPU_COMPLETED_ONLY'], '0')
+        for index in (0, 1, 2, 1):
+            command.dyna_Int = lambda _: index
+            command.basic_Execute(None, 0)
+            command.cmd_Query(0, query)
+            self.assertEqual(values[-1], index)
+            policy = ('periodic', 'limited', 'completed')[index]
+            self.assertEqual(store['linux_xpu_previews'], policy)
+            env = native.environment(self.root)
+            self.assertEqual(env['MOONRAY_MODO_LINUX_XPU_LIMIT_PREVIEWS'], str(int(index == 1)))
+            self.assertEqual(env['MOONRAY_MODO_LINUX_XPU_COMPLETED_ONLY'], str(int(index == 2)))
+            self.assertEqual(native.linux_xpu_previews_from_env(env), policy)
+            self.assertEqual(native.xpu_scheduling(), 'windows')
+
+    def test_headless_kit_defaults_to_limited_and_honours_preview_flags(self):
+        flags = {}
+        self.assertEqual(native.linux_xpu_previews_from_env(flags), 'limited')
+        flags['MOONRAY_MODO_LINUX_XPU_LIMIT_PREVIEWS'] = '0'
+        self.assertEqual(native.linux_xpu_previews_from_env(flags), 'periodic')
+        flags['MOONRAY_MODO_LINUX_XPU_LIMIT_PREVIEWS'] = '1'
+        self.assertEqual(native.linux_xpu_previews_from_env(flags), 'limited')
+        flags['MOONRAY_MODO_LINUX_XPU_COMPLETED_ONLY'] = '1'
+        self.assertEqual(native.linux_xpu_previews_from_env(flags), 'completed')
+
+    def test_xpu_page_defaults_to_windows_and_remembers_linux(self):
+        command, store = self.preference_command('moonray.pref.xpuScheduling')
+        page = self.sheets['MoonRayXPUPage:sheet']
+        self.assertEqual(page.findtext("atom[@type='Filter']"), 'prefs/moonray/xpu:filterPreset')
+        self.assertIsNotNone(page.find("list[@val='sub MoonRayXPU:sheet']"))
+        control = self.sheets['MoonRayXPU:sheet'].find("list[@val='cmd moonray.pref.xpuScheduling ?']")
+        self.assertEqual(control.findtext("atom[@type='Label']"), 'XPU scheduling')
+        self.assertEqual(command.listed(), (('windows', 'Windows'), ('linux', 'Linux')))
+        values = []
+        query = SimpleNamespace(AddInt=values.append)
+        command.cmd_Query(0, query)
+        self.assertEqual(values, [0])
+        self.assertEqual(native.xpu_scheduling(), 'windows')
+        for index, expected in ((1, 'linux'), (0, 'windows')):
+            command.dyna_Int = lambda _: index
+            command.basic_Execute(None, 0)
+            command.cmd_Query(0, query)
+            self.assertEqual(values[-1], index)
+            # The Render item's form told to look again: it greys Important Parts First under Linux (e09a494d).
+            self.assertEqual(self.refreshes[-1], expected)
+            self.assertEqual(store['xpu_scheduling'], expected)
+            self.assertEqual(native.xpu_scheduling(), expected)
+            self.assertEqual(native.environment(self.root)['MOONRAY_MODO_XPU_SCHEDULING'], expected)
+            self.assertEqual(render_package.switches_now(self.root)['MOONRAY_MODO_XPU_SCHEDULING'], expected)
+        store['xpu_scheduling'] = 'unknown'
+        native.settings_forget()
+        command.cmd_Query(0, query)
+        self.assertEqual(values[-1], 0)
+        self.assertEqual(native.xpu_scheduling(), 'windows')
 
     def test_general_preference_detects_and_keeps_avx_until_explicit_reselection(self):
         self.supported.return_value = False
@@ -109,6 +187,11 @@ class NativeIsa(unittest.TestCase):
         command, store = self.preference_command()
         with patch.object(native, '_default_runtime', side_effect=lambda: str(native.find_runtime(self.root))), \
                 patch.dict('os.environ', MOONRAY_MODO_RUNTIME=''):
+            # AVX until AVX2 is chosen, even on a processor that has it; then AVX2, kept.
+            self.assertEqual(native.default_runtime(), str(self.root))
+            self.assertEqual(store['cpu_isa'], 'avx')
+            command.dyna_Int = lambda index: 0
+            command.basic_Execute(None, 0)
             self.assertEqual(native.default_runtime(), str(self.fast))
             self.assertEqual(store['cpu_isa'], 'avx2')
             command.dyna_Int = lambda index: 1
@@ -126,7 +209,11 @@ class NativeIsa(unittest.TestCase):
             command.basic_Execute(None, 0)
             self.assertEqual(native.default_runtime(), str(self.fast))
 
-    def test_avx2_by_default(self):
+    def test_avx_by_default_and_avx2_once_chosen(self):
+        # The user, 2026-12-19: "make the avx build default since it works for everyone".
+        self.assertEqual(native.find_runtime(self.root), self.root)
+        self.assertEqual(native.tool('moonray.exe', self.root), self.root / 'moonray.exe')
+        self.choose_avx2()
         self.assertEqual(native.find_runtime(self.root), self.fast)
         self.assertEqual(native.find_runtime(self.root / 'moonray.exe'), self.fast)
         self.assertEqual(native.tool('moonray.exe', self.root), self.fast / 'moonray.exe')
@@ -140,6 +227,7 @@ class NativeIsa(unittest.TestCase):
             self.assertEqual(native.default_runtime(), str(self.root))
 
     def test_fast_dso_search_excludes_parent_plugins(self):
+        self.choose_avx2()
         (self.root / 'rdl2dso').mkdir()
         env = native.environment(native.find_runtime(self.root))
         self.assertEqual(env['RDL2_DSO_PATH'], str(self.fast))
@@ -191,6 +279,7 @@ class NativeIsa(unittest.TestCase):
         self.assertEqual(native.xpu2_program(), base)
 
     def test_xpu2_legacy_and_incomplete_runtime_stays_on_avx(self):
+        self.choose_avx2()
         base, fast, geom = self.xpu2_pair()
         for path in (fast, geom, base, base.parent / 'xpu2-runtime.json'):
             self.assertEqual(native.xpu2_program(), fast)
@@ -228,6 +317,8 @@ class NativeIsa(unittest.TestCase):
         session = persistent_session()
         base, fast, geom = self.xpu2_pair()
         command, store = self.preference_command()
+        command.dyna_Int = lambda index: 0  # AVX2 chosen (AVX is the default)
+        command.basic_Execute(None, 0)
         launched = []
         request = dict(runtime=self.fast, mode='xpu', id=7, text='same scene')
         state = SimpleNamespace(closed=False, stopping=False, latest=request, signature=(str(self.fast),),
@@ -251,6 +342,7 @@ class NativeIsa(unittest.TestCase):
         self.assertEqual(native.xpu2_program(), base)
 
     def test_xpu2_restarts_after_cpu_change_with_avx_only_moonray_folder(self):
+        self.choose_avx2()
         from test_bucket_settings import persistent_session
         session = persistent_session()
         calls = []
@@ -283,6 +375,7 @@ class NativeIsa(unittest.TestCase):
             native.find_runtime(self.fast)
 
     def test_silent_loader_retry_keeps_avx_for_the_session(self):
+        self.choose_avx2()
         self.assertEqual(native.find_runtime(self.root), self.fast)
         self.assertIsNone(native.retry_avx(self.fast, 1))
         self.assertIsNone(native.retry_avx(self.fast, 0xc0000005))

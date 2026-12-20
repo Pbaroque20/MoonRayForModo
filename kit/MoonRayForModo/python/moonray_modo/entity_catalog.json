@@ -8413,7 +8413,7 @@
         "type": "Bool"
       },
       "infinite_depth": {
-        "comment": "The curtain has no back: its rainbow shows as an endless curtain's would, whatever its depth, like part of the environment. The rain then neither dims nor hazes what is behind it.",
+        "comment": "The curtain has no back: its rainbow shows as an endless curtain's would, whatever its depth, like part of the environment: anything in front hides it, the sea of an infinite dwOcean included. The rain then neither dims nor hazes what is behind it.",
         "default": false,
         "group": "Fog",
         "label": "infinite depth",
@@ -8571,7 +8571,7 @@
         "type": "Float"
       },
       "infinite_depth": {
-        "comment": "The curtain has no back: its rainbow shows as an endless curtain's would, whatever its depth, like part of the environment. The rain then neither dims nor hazes what is behind it.",
+        "comment": "The curtain has no back: its rainbow shows as an endless curtain's would, whatever its depth, like part of the environment: anything in front hides it, the sea of an infinite dwOcean included. The rain then neither dims nor hazes what is behind it.",
         "default": false,
         "group": "Ice",
         "label": "infinite depth",
@@ -8693,7 +8693,7 @@
         "type": "Bool"
       },
       "infinite_depth": {
-        "comment": "The curtain has no back: its rainbow shows as an endless curtain's would, whatever its depth, like part of the environment. The rain then neither dims nor hazes what is behind it.",
+        "comment": "The curtain has no back: its rainbow shows as an endless curtain's would, whatever its depth, like part of the environment: anything in front hides it, the sea of an infinite dwOcean included. The rain then neither dims nor hazes what is behind it.",
         "default": false,
         "group": "Rain",
         "label": "infinite depth",
@@ -9002,7 +9002,7 @@
         "type": "Float"
       },
       "infinite_depth": {
-        "comment": "The curtain has no back: its rainbow shows as an endless curtain's would, whatever its depth, like part of the environment. The rain then neither dims nor hazes what is behind it.",
+        "comment": "The curtain has no back: its rainbow shows as an endless curtain's would, whatever its depth, like part of the environment: anything in front hides it, the sea of an infinite dwOcean included. The rain then neither dims nor hazes what is behind it.",
         "default": false,
         "group": "Cloud",
         "label": "infinite depth",

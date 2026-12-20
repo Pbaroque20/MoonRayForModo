@@ -1,0 +1,86 @@
+diff --git a/lib/rendering/rndr/RenderDriver.cc b/lib/rendering/rndr/RenderDriver.cc
+--- a/lib/rendering/rndr/RenderDriver.cc
++++ b/lib/rendering/rndr/RenderDriver.cc
+@@ -11,6 +11,7 @@
+ #include "PixelBufferUtils.h"
+ #include "RenderContext.h"
+ #include "RenderDriver.h"
++#include "modo_xpu_scheduling.h"
+ #include "RenderOutputDriver.h"
+ #include "RenderOutputHelper.h"
+ #include "TileScheduler.h"
+@@ -697,7 +698,7 @@
+     // Update RenderDriver state:
+     //
+ 
+-    // Never reuse a grouped CPU scheduler across a change of execution mode.
++    // A switch between CPU and XPU may also switch the traversal policy.
+     const bool xpu = fs.mExecutionMode == mcrt_common::ExecutionMode::XPU;
+     if (mTileScheduler && xpu != (mFs.mExecutionMode == mcrt_common::ExecutionMode::XPU)) {
+         mTileScheduler.reset();
+@@ -807,9 +808,14 @@
+         }
+     }
+ 
++    const bool grouped = modoGroupedTiles(xpu);
+     // Update the tile scheduler if necessary.
+     if (!mTileScheduler || (mTileScheduler->getType() != fs.mTileSchedulerType)) {
+         if (xpu) {
++            Logger::info(grouped ? "MoonRay XPU scheduling: Windows (grouped buckets)"
++                                 : "MoonRay XPU scheduling: Linux (native tiles)");
++        }
++        if (!grouped) {
+             mTileScheduler = TileScheduler::create((TileScheduler::Type)fs.mTileSchedulerType);
+         } else {
+             mTileScheduler = modoCpuScheduler((TileScheduler::Type)fs.mTileSchedulerType, mFs);
+@@ -828,7 +834,7 @@
+     if (mFs.mRenderMode == RenderMode::PROGRESS_CHECKPOINT &&
+         mTileSchedulerCheckpointInitEstimation == nullptr) {
+         // We have to generate special tileScheduler for checkpoint mode
+-        if (xpu) {
++        if (!grouped) {
+             mTileSchedulerCheckpointInitEstimation = TileScheduler::create(TileScheduler::Type::RANDOM);
+         } else {
+             mTileSchedulerCheckpointInitEstimation = modoCpuScheduler(TileScheduler::Type::RANDOM, mFs);
+diff --git a/lib/rendering/rndr/RenderContext.cc b/lib/rendering/rndr/RenderContext.cc
+--- a/lib/rendering/rndr/RenderContext.cc
++++ b/lib/rendering/rndr/RenderContext.cc
+@@ -18,6 +18,7 @@
+ #include "RenderContextConsoleDriver.h"
+ #endif
+ #include "RenderDriver.h"
++#include "modo_xpu_scheduling.h"
+ #include "RenderOptions.h"
+ #include "RenderOutputDriver.h"
+ #include "RenderOutputHelper.h"
+@@ -3082,8 +3083,8 @@
+         MNRY_ASSERT(0);
+     }
+ 
+-    // Only the CPU kit overrides MoonRay's batch order.
+-    if (fs->mExecutionMode != mcrt_common::ExecutionMode::XPU && getRenderMode() == RenderMode::BATCH) {
++    // The grouped scheduler uses the scene's traversal for batch as well.
++    if (getRenderMode() == RenderMode::BATCH && modoGroupedTiles(fs->mExecutionMode == mcrt_common::ExecutionMode::XPU)) {
+         fs->mTileSchedulerType = (unsigned)vars.get(scene_rdl2::rdl2::SceneVariables::sProgressiveTileOrder);
+     }
+ 
+diff --git a/lib/rendering/rndr/RenderFramePasses.cc b/lib/rendering/rndr/RenderFramePasses.cc
+--- a/lib/rendering/rndr/RenderFramePasses.cc
++++ b/lib/rendering/rndr/RenderFramePasses.cc
+@@ -13,6 +13,7 @@
+ #include <moonray/rendering/pbr/core/Scene.h>
+ 
+ #include "RenderDriver.h"
++#include "modo_xpu_scheduling.h"
+ #include "modo_pass_preview.h"
+ #include "AdaptiveRenderTilesTable.h"
+ #include <cmath>
+@@ -572,7 +573,7 @@
+     unsigned processedSampleTotal = 0;
+     for (unsigned itile = group.mStartTileIdx; itile != group.mEndTileIdx; ++itile) {
+         params.mTileIdx = itile;
+-        if (fs.mExecutionMode != mcrt_common::ExecutionMode::XPU && driver->mModoImportant) {
++        if (driver->mModoImportant && modoGroupedTiles(fs.mExecutionMode == mcrt_common::ExecutionMode::XPU)) {
+             params.mTileIdx = driver->modoTileOf(group.mPassIdx, itile);
+         }
+         if (!renderTile(driver, tls, group, params, deepBuffer, cryptomatteBuffer, processedSampleTotal)) {

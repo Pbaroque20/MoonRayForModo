@@ -247,11 +247,22 @@ class Session(QtCore.QObject):
         retry=getattr(self,'_retry_xpu2',False);self._retry_xpu2=False
         # XPU2 has its own pair even if the selected MoonRay folder is AVX-only.
         isa_changed=(getattr(self,'xpu2_active',False) and self.xpu2_isa!=native.cpu_instruction_set())
+        # Only a native XPU process reads these startup settings. A preview
+        # override change matters only when Linux scheduling is selected.
+        schedule_changed=False
+        if (not getattr(self,'xpu2_active',False) and (moonray_mode or mode) in ('xpu','auto')
+                and getattr(self,'xpu_scheduling',None) is not None):
+            schedule_changed=(self.xpu_scheduling!=native.xpu_scheduling() or
+                              (self.xpu_scheduling=='linux' and
+                               getattr(self,'linux_xpu_previews',native.DEFAULT_LINUX_XPU_PREVIEWS)!=native.linux_xpu_previews()))
         if self.running() and (signature!=self.signature or isa_changed or (retry and getattr(self,'xpu2_refused',None))):
             # A preference changed (XPU2's among them), or a render started by hand (retry_xpu2): XPU2 may try again.
             self.xpu2_refused=None
             self.stopping=True;self.process.kill();return
         if self.stopping:return
+        if schedule_changed and self.running():
+            # Keep any XPU2 refusal for this scene when restarting only native XPU.
+            self.stopping=True;self.process.kill();return
         if not self.running():self._launch()
         elif self.sent is None:
             from . import drag_timing
@@ -338,7 +349,10 @@ class Session(QtCore.QObject):
         else:
             scene=self._write_scene(request,'full',request['text'],(request.get('prepared') or {}).get('full_bytes'));binary=None
         env=QtCore.QProcessEnvironment()
-        for key,value in native.environment(request['runtime']).items():env.insert(key,value)
+        launch_env=native.environment(request['runtime'])
+        self.xpu_scheduling=launch_env.get('MOONRAY_MODO_XPU_SCHEDULING')
+        self.linux_xpu_previews=native.linux_xpu_previews_from_env(launch_env)
+        for key,value in launch_env.items():env.insert(key,value)
         env.insert('MOONRAY_MODO_BUCKETS','1')
         env.insert('MOONRAY_MODO_BUCKET_SIZE',str(request['bucket_size']))
         env.insert('MOONRAY_MODO_SHARED','1')

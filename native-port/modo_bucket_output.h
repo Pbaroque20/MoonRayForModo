@@ -2,6 +2,7 @@
 // Copyright 2026 Raphael Tobar
 #pragma once
 #include "modo_bucket_tracker.h"
+#include "modo_xpu_scheduling.h"
 #include "xpu_tile_progress.h"
 #include "modo_bucket_size.h"
 #include "modo_protocol_line.h"
@@ -12,6 +13,22 @@
 #include <windows.h>
 #include <set>
 #include <algorithm>
+// Publish one atomic worker sample. The XPU viewer derives the larger boxes
+// from the same positions and bucket size, so a display toggle never changes
+// traversal or mixes worker samples taken at two different times.
+inline void modoXpuWorkers(const std::string& generation, unsigned width, unsigned height, uint64_t step) {
+    uint64_t rectangles[512];
+    const unsigned count = modoBucketSnapshot(rectangles, 512);
+    std::ostringstream line;
+    line << "@@MODO_XPU_WORKERS " << generation << " " << width << " " << height
+         << " " << step << " " << modoBucketSize(width, height);
+    for (unsigned i=0; i<count; ++i) {
+        const auto r = rectangles[i];
+        line << " " << (r&65535) << "," << ((r>>16)&65535) << "," << ((r>>32)&65535) << "," << ((r>>48)&65535);
+    }
+    modoProtocolLine(line.str());
+}
+
 inline void modoBucketOutput(const std::string& generation,unsigned width,unsigned height) {
     uint64_t rectangles[512];
     unsigned count=modoBucketSnapshot(rectangles,512);
@@ -47,24 +64,29 @@ class ModoBucketReporter {
     std::thread thread;
 public:
     ModoBucketReporter(std::string generation, unsigned width, unsigned height, moonray::rndr::RenderContext& context,
-                       bool sessionXpu = false) {
-        if (sessionXpu) return;
+                       bool session = false) {
+        // Windows XPU and CPU sample occupied worker slots on their own clock.
+        // Linux XPU instead sends tile history with each interactive beauty.
+        const bool xpu = context.getCurrentExecutionMode() == moonray::mcrt_common::ExecutionMode::XPU;
+        const bool history = xpu && !moonray::rndr::modoGroupedTiles(true);
+        if (session && history) return;
         const char* enabled = std::getenv("MOONRAY_MODO_BUCKETS");
         if (!enabled || enabled[0] != '1') return;
         done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (!done) return;
         try {
-            const bool xpu = context.getCurrentExecutionMode() == moonray::mcrt_common::ExecutionMode::XPU;
-            const auto tick = xpu ? XpuTileProgress(context).period() : std::chrono::microseconds(16667);
-            thread = std::thread([this, generation, width, height, &context, xpu, tick]() {
+            const auto tick = history ? XpuTileProgress(context).period() : std::chrono::microseconds(16667);
+            thread = std::thread([this, generation, width, height, &context, xpu, history, tick]() {
                 using namespace std::chrono;
+                uint64_t step = 0;
                 XpuTileProgress progress(context);
                 HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr,
                     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_MODIFY_STATE | SYNCHRONIZE);
                 const HANDLE events[] = {done, timer};
                 auto next = steady_clock::now();
                 for (;;) {
-                    if (xpu) progress.update(generation, width, height);
+                    if (history) progress.update(generation, width, height);
+                    else if (xpu) modoXpuWorkers(generation, width, height, ++step);
                     else modoBucketOutput(generation, width, height);
                     next += tick;
                     const auto now = steady_clock::now();

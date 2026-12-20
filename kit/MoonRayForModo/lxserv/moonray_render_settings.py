@@ -94,6 +94,16 @@ def register():
                         from moonray_modo import xpu2_sampling
                         return xpu2_sampling.active()
                     except Exception:return True
+                # Important Parts First orders the Windows scheduling's grouped tiles. Linux XPU scheduling (Preferences)
+                # renders MoonRay XPU in MoonRay's own tile order, which leaves it out (modo_xpu_scheduling.h): greyed
+                # then in XPU or Auto mode; Vector and Scalar still use it (the user, 2026-12-19: "if linux is set,
+                # important parts first should be greyed out. if windows, activatable").
+                if entry['key']=='important_first':
+                    try:
+                        from moonray_modo import native
+                        mode=scene_settings.complete(properties.scene_settings()).get('execution_mode','auto')
+                        if native.xpu_scheduling()=='linux' and str(mode or 'auto') in ('xpu','auto'):return False
+                    except Exception:pass
                 # Smart Render is MoonRay's: greyed while XPU2 renders the preview, which is quick enough to need it no more.
                 # Safe Denoising is XPU2's too: its renders save as they go and can be continued.
                 if entry['key'] in ('smart_render',):

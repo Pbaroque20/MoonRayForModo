@@ -9,8 +9,8 @@
 namespace moonray {
 namespace rndr {
 
-// Keep the kit's grouped traversal confined to CPU schedulers. The driver
-// owns both the scheduler and mFs, which it refreshes before generateTiles.
+// Shared by the CPU and Windows XPU schedules. The driver owns both the
+// scheduler and mFs, which it refreshes before generateTiles.
 template<class Base>
 class ModoCpuTiles final : public Base {
     const FrameState& frame;

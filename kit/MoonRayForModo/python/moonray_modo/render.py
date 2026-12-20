@@ -834,7 +834,7 @@ class Renderer(QtCore.QObject):
         self.backend_status={'auto':'Auto requested (XPU → Vector → Scalar)','xpu':'XPU requested','vectorized':'Vector requested','vector':'Vector requested','scalar':'Scalar requested'}[mode]
         self.buffer_key = 'beauty'
         self.buffer_path = self.current_base.with_suffix('.buffer.exr')
-        snapshot = dict(request['snapshot'],preview_buffer=self.buffer_key)
+        snapshot = dict(request['snapshot'],preview_buffer=self.buffer_key,execution_mode=self.moonray_mode or mode)
         # XPU2 renders it where it is chosen, the mode is XPU or Auto and it has not left this
         # session to MoonRay.
         snapshot['_xpu2']=bool(request.get('persistent') and mode in ('xpu','auto') and self.session.xpu2_chosen() and not getattr(self.session,'xpu2_refused',None))

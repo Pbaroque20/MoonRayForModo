@@ -8,7 +8,10 @@
 // In overlay the rain is no medium: it neither dims what is behind it nor scatters light about. A ray crossing the
 // curtain's box gains the light its drops would send it from the sun (single scattering), sun * phase(angle):
 //   infinite depth: the light of a curtain with no back, sun * phase (an endless homogeneous curtain's single
-//                   scattering, sigma_s / sigma_t = 1 past the forward peak);
+//                   scattering, sigma_s / sigma_t = 1 past the forward peak), part of the sky: only a ray that meets
+//                   nothing (sky) gains it, so whatever stands in front, an infinite dwOcean to its horizon among them,
+//                   hides it (the user, 2026-12-19: "fogvolume when set to infinite depth doesn't go behind an infinite
+//                   dwocean, same with icecloud"; drawn over the sea, it should stay behind it);
 //   finite depth:   as much as the part of the box the ray crosses before what it hits: sun * phase * (1 - exp(-sigma d)).
 // The phase is the rain's (rainbow_phase.h), or its colours alone with the drops hidden (Mixer::bowOnly): the light
 // each angle sends less its colourless part, so the haze and the white light inside the bow go and the bows stay.
@@ -52,11 +55,12 @@ RAINBOW_HD inline float featherAt(const Curtain& c, const float p[3]) {
 }
 
 // The light a ray (o, d unit, render space) gains crossing the curtain before tHit (out: rgb, added to). false where
-// it does not cross it. The phase at the scattering angle between the light's travel (-sunDirection) and the way it
+// it does not cross it. sky: the ray met nothing (tHit is where it ends); an infinite curtain lights no other. The phase at the scattering angle between the light's travel (-sunDirection) and the way it
 // leaves toward the viewer (-d): cos theta = dot(-sunDirection, -d) = dot(sunDirection, d), -1 looking straight away
 // from the sun (the point the bows circle).
-RAINBOW_HD inline bool overlay(const Curtain& c, const View& v, const float o[3], const float d[3], float tHit, float out[3]) {
+RAINBOW_HD inline bool overlay(const Curtain& c, const View& v, const float o[3], const float d[3], float tHit, bool sky, float out[3]) {
     if (!v.valid()) return false;
+    if (c.infinite && !sky) return false;
     // The ray in the curtain's space (a rigid or scaled frame: distances along it scale by |R d|).
     float lo[3], ld[3];
     for (int r = 0; r < 3; ++r) {

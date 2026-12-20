@@ -11,7 +11,23 @@ for the MoonRay for Modo plugin. This file explains the ones whose reason is not
 - `features/native-tile-history.moonray.patch` enables the native XPU tile
   order for Auto and passes the render context to the CLI reporter.
   `native-port/xpu_tile_progress.h` collects the tile history for the CLI
-  and persistent session. The Modo viewer handles the four fade levels.
+  and persistent session in Linux mode. Its viewer advances four brightness
+  levels on complete history reports.
+- `features/xpu-scheduling-choice.moonray.patch` selects grouped Windows
+  traversal by default or Linux traversal with
+  `MOONRAY_MODO_XPU_SCHEDULING=linux`. The choice covers the scheduler
+  factory, batch order and fine-pass prioritization. The Windows reporter
+  samples occupied workers independently of the time-based viewer fade.
+- `features/xpu-completed-passes.moonray.patch` limits interactive Windows
+  XPU to one progressive pass at a time. The session reads only completed
+  beauty images. Linux retains periodic framebuffer updates protected by
+  the per-tile checks in `features/xpu-preview-tiles.moonray.patch`.
+- `features/infinite-curtain-sky.moonray.patch` tells the rain curtains' overlay
+  (`native-port/modo_rainbow.cc`, `rainbow/rain_overlay.h`) whether the ray met
+  nothing (`ray.geomID == -1`, `Scene::intersectRay`'s own test). An Infinite
+  Depth curtain is part of the sky: only such a ray gains its light, so what
+  stands in front, an infinite dwOcean among them, hides it. Under the Rainbow
+  override's switch, as the overlay is.
 - `features/cross-isa.cmake_modules.patch` permits cross-building the AVX2 DSOs
   without running the target metadata exporter on a processor that lacks AVX2.
 - `features/instance-indices.moonray.patch` records the existing lower-bound

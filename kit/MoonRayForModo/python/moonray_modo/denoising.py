@@ -29,7 +29,7 @@ def settings(value):
     # smart: a MoonRay render is stopped once its picture is clean enough for the denoiser (smart_render.py); 'off',
     # or how clean is clean enough.
     result={'engine':value.get('engine','off'),'preview':value.get('preview',True),'final':value.get('final',True),'safe':value.get('safe',False),
-            'smart':value.get('smart','off'),'detail':value.get('detail','some'),'flakes':value.get('flakes',False)}
+            'smart':value.get('smart','off'),'detail':value.get('detail','more'),'flakes':value.get('flakes',True)}
     if result['detail'] not in DETAIL or type(result['flakes']) is not bool:raise ValueError('Invalid denoising settings')
     if result['smart'] not in SMART:raise ValueError('Invalid denoising settings')
     # Smart Render stops a render for the denoiser to finish: with the Denoiser Off it is off too, its control greyed,

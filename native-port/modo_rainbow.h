@@ -37,8 +37,9 @@ const ::rainbow::View* at(const void* shader, const ::rainbow::View* given, cons
 // A rain volume drawn as an overlay (rainbow/rain_overlay.h: Infinite Depth or Hide Drops): its curtain and phase under
 // its address (curtain nullptr: none). Kept as set, copies, the view's arrays the caller's as for set().
 void setOverlay(const void* shader, const ::rainbow::Curtain* curtain, const ::rainbow::View* view);
-// Every overlay's light along a ray (o, d unit) before tHit, added to out (rgb). false where there are none.
-bool addOverlays(const float o[3], const float d[3], float tHit, float out[3]);
+// Every overlay's light along a ray (o, d unit) before tHit, added to out (rgb). false where there are none. sky: the
+// ray met nothing (an infinite curtain lights no other ray: rain_overlay.h).
+bool addOverlays(const float o[3], const float d[3], float tHit, bool sky, float out[3]);
 
 }  // namespace modo_rainbow
 }  // namespace shading

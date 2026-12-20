@@ -25,10 +25,13 @@ DEFAULTS = {
     'deep': {'enabled': False, 'format': 0, 'curvature': 45.0, 'z': 2.0, 'volume': 10},
     # How the final EXR is compressed, by MoonRay's numbers (options.EXR_COMPRESSIONS), and the level of its DWA ones.
     'exr': {'compression': 1, 'dwa_level': 85.0, 'multipart': False, 'cryptomatte_file': False},
-    'denoising': {'engine': 'off', 'preview': True, 'final': True, 'safe': False, 'smart': 'off', 'detail': 'some', 'flakes': False},
-    # XPU2's sampling generations: 8 samples a pixel on average (16 until 2026-12-11: with OpenQMC on, the user found 8
-    # as clean in about half the time) and a noise target of 10 by default; the rest are what XPU2 does without them.
-    'xpu2_generations': {'on': True, 'samples': 8, 'spend': 'time', 'noise': 10.0, 'seed': 4, 'most': 0, 'cpu': True, 'realtime': 30},
+    # Keep Fine Detail More and Keep Metallic Flakes on (the user, 2026-12-19: "keep metallic flakes in denoiser on should be
+    # default", fur detail More): flakes only act in a scene with glitter (denoising.keeps_flakes).
+    'denoising': {'engine': 'off', 'preview': True, 'final': True, 'safe': False, 'smart': 'off', 'detail': 'more', 'flakes': True},
+    # XPU2's sampling generations: 16 samples a pixel on average and a noise target of 10 by default; the rest are what
+    # XPU2 does without them. 8 from 2026-12-11, when OpenQMC (since removed) made 8 as clean as 16 in about half the
+    # time; 16 again from 2026-12-19 (the user: "make 16 pixel samples for xpu2 default again").
+    'xpu2_generations': {'on': True, 'samples': 16, 'spend': 'time', 'noise': 10.0, 'seed': 4, 'most': 0, 'cpu': True, 'realtime': 30},
     # MoonLightIPR's Render (realtime off): samples a pixel it gathers before it stops.
     # MoonLightIPR's own: its Render's samples, and its firefly controls apart from MoonRay's (Noise and Filtering): its
     # Sample Clamp, the bounce it holds from (1, as MoonRay: what the camera sees directly, a sun in a mirror too, is
@@ -332,8 +335,9 @@ GROUPS = [
         field('threads', ('threads',), 'int', 'CPU Threads', '0 uses every thread', 0, 4096),
         field('timeout', ('timeout',), 'int', 'Time Limit', 'Minutes; 0 is no limit', 0, 10080),
         render_field('bucket_size', 'Bucket Size'),
-        render_field('batch_tile_order', 'Bucket Order'),
-        render_field('important_first', 'Important Parts First', 'A MoonRay render in the preview window looks over the whole picture in its first passes, then renders the buckets with the most in them (edges, detail, noise) before the plain ones, in the Bucket Order chosen'),
+        render_field('batch_tile_order', 'Bucket Order',
+                     'Auto uses Morton for Linux XPU scheduling and Spiral square for Windows XPU and CPU. Choose an order to keep it when switching schedules.'),
+        render_field('important_first', 'Important Parts First', 'A MoonRay render in the preview window looks over the whole picture in its first passes, then renders the buckets with the most in them (edges, detail, noise) before the plain ones, in the Bucket Order chosen. Greyed under Linux XPU scheduling (Preferences) in XPU or Auto mode, which renders in the tile order MoonRay itself uses'),
     ]),
     # Outputs that are written as expressions rather than ticked: a part of the light picked out by the path it took,
     # a value a material holds, an ID matte.

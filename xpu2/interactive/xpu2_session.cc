@@ -84,8 +84,9 @@ std::string fileText(const fs::path& path) {
     return std::string((std::istreambuf_iterator<char>(file)), {});
 }
 
-// The session's memory ceiling (memoryCeiling), 0 before it is set.
+// The session's memory ceiling (memoryCeiling), 0 before it is set, and the job object that holds it.
 size_t ceilingBytes = 0;
+HANDLE ceilingJob = nullptr;
 
 // A ceiling on the session's memory, its own job object's: past it Windows refuses an allocation, which the session
 // reports as a fallback (main), where without it a scene asking for too much took memory the machine could not page
@@ -107,6 +108,7 @@ void memoryCeiling() {
     if (SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, sizeof info) &&
         AssignProcessToJobObject(job, GetCurrentProcess())) {
         ceilingBytes = limit;
+        ceilingJob = job;
         std::printf("MoonRay XPU2: memory ceiling %zu MB (%.1f GB of the machine's %.1f GB free)\n", limit >> 20, double(status.ullAvailPhys) / (1 << 30),
                     double(status.ullTotalPhys) / (1 << 30));
     } else {
@@ -114,6 +116,58 @@ void memoryCeiling() {
         CloseHandle(job);
     }
 }
+
+// The ceiling set to limit bytes: false where Windows refused it (or there is none).
+bool setCeiling(size_t limit) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+    info.ProcessMemoryLimit = limit;
+    return ceilingJob && SetInformationJobObject(ceilingJob, JobObjectExtendedLimitInformation, &info, sizeof info);
+}
+
+// The ceiling lifted while a render's files are written, as far as the machine can spare, and set back once the last
+// writer is done (a checkpoint is written beside the render). The user, 2026-12-20: "for writing exr the cap should be
+// removed", "but there should be a safeguard where the users computer shouldn't run out of memory": raised by the RAM
+// free as the files are written less a reserve for Windows and Modo (a 32nd of the machine's, 1 GB at least); with none
+// to spare it stays, and a file that cannot be written is an error (aov_write.h), not a corrupt file. A 0.6.3.4 user's
+// session, at 21917 MB of its 21918 MB ceiling as it finished, had every one of OpenEXR's compression buffers refused:
+// its beauty was written corrupt, and denoising failed on it.
+class WritingRoom {
+public:
+    WritingRoom() {
+        std::lock_guard<std::mutex> lock(mutex());
+        if (writers()++ || !ceilingJob || !ceilingBytes) return;
+        MEMORYSTATUSEX status{};
+        status.dwLength = sizeof status;
+        if (!GlobalMemoryStatusEx(&status)) return;
+        const size_t keep = std::max<size_t>(size_t(status.ullTotalPhys / 32), 1ull << 30);
+        const size_t spare = status.ullAvailPhys > keep ? size_t(status.ullAvailPhys) - keep : 0;
+        if (spare >= (64ull << 20)) lifted() = setCeiling(ceilingBytes + spare);
+    }
+    ~WritingRoom() {
+        std::lock_guard<std::mutex> lock(mutex());
+        if (--writers() == 0 && lifted()) {
+            setCeiling(ceilingBytes);
+            lifted() = false;
+        }
+    }
+    WritingRoom(const WritingRoom&) = delete;
+    WritingRoom& operator=(const WritingRoom&) = delete;
+
+private:
+    static std::mutex& mutex() {
+        static std::mutex m;
+        return m;
+    }
+    static int& writers() {
+        static int n = 0;
+        return n;
+    }
+    static bool& lifted() {
+        static bool on = false;
+        return on;
+    }
+};
 
 // The session's committed memory now and at its peak, in MB.
 // Where the scene's textures stand, for the MoonRay XPU2 Terminal: at a load (whole) and after each frame (what changes).
@@ -186,8 +240,8 @@ size_t cardMemory() {
 
 // The prepared geometry a scene may have (cpu::Limits::bytes: its meshes' positions and triangles once tessellated and
 // displaced, shared instances' once): XPU2_SESSION_GEOMETRY_MB when set (tests); else what the machine has room for,
-// measured as each scene is prepared: the RAM free then, less a reserve for Windows and Modo (a tenth of the machine's,
-// 4 GB at least) and for the GPU lane's pinned memory (an eighth, 2 to 8 GB), over GeometryFootprint, within the
+// measured as each scene is prepared: the RAM free then, less a reserve for Windows and Modo (a sixteenth of the
+// machine's, 2 GB at least) and for the GPU lane's pinned memory (a thirty-second, 1 to 2 GB), over GeometryFootprint, within the
 // session's memory ceiling (memoryCeiling), between 256 MB and 64 GB. The card's share is routed, not refused (gpuGeometryBudget). A scene asking more falls back to XPU as it is
 // prepared, where a fixed 1 GiB refused scenes the machine held easily, and more than the machine has froze it.
 size_t geometryBudget() {
@@ -197,7 +251,11 @@ size_t geometryBudget() {
     status.dwLength = sizeof status;
     if (!GlobalMemoryStatusEx(&status)) return size_t(1) << 30;
     const size_t total = size_t(status.ullTotalPhys), free = size_t(status.ullAvailPhys);
-    const size_t reserve = std::max<size_t>(total / 10, 4ull << 30) + std::clamp<size_t>(total / 8, 2ull << 30, 8ull << 30);
+    // The free RAM read already leaves out what Windows, Modo and this session hold. The reserve was a tenth (4 GB at least)
+    // and an eighth (2 to 8 GB), 14.4 GB of a 64 GB machine: a 0.6.3.4 user's DeLorean with 12.4 GB free had a budget of
+    // nothing, the 256 MB floor, and went to MoonRay XPU for 275 MB (about 3 GB in all) on pressing Render (2026-12-20).
+    // The GPU lane pins 0.6 to 1.2 GB in such scenes.
+    const size_t reserve = std::max<size_t>(total / 16, 2ull << 30) + std::clamp<size_t>(total / 32, 1ull << 30, 2ull << 30);
     size_t budget = (free > reserve ? free - reserve : 0) / GeometryFootprint;
     if (ceilingBytes) budget = std::min(budget, ceilingBytes / GeometryFootprint);
     return std::clamp<size_t>(budget, 256ull << 20, cpu::HardGeometryBytes);
@@ -1462,6 +1520,7 @@ private:
             }
             try {
                 if (first) first();
+                const WritingRoom room;  // room to write in near the memory ceiling
                 if (filters && !filters->empty()) {
                     std::vector<std::vector<float>> filtered;
                     filters->run(*plan, r, filtered);
@@ -5554,6 +5613,7 @@ int session(const Args& args, const fs::path& directory) {
                         } else publish(rgb, width, height);
                         if (scene.plan->aovs) {
                             const auto writing = Clock::now();
+                            const WritingRoom room;  // room to write in near the memory ceiling, deep files too
                             std::vector<std::string> warnings;
                             if (!scene.displayFilters.empty()) {
                                 std::vector<std::vector<float>> filtered;

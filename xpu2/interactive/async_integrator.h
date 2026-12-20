@@ -1307,23 +1307,6 @@ X2_CALL V3 volumeRadiance(const mixed::Config& c, const sample::Identity& root, 
     const U32 rayMask = paths::rayMask(pv.lobeType);
     const U32 n = volumeIntervals(backend, org, dir, tnear, x, regions, rayMask);
     if (backend.deferred()) return radiance;  // a volume the GPU does not render: the CPU lane renders the sample (its data is not here)
-    {
-        // Rain curtains drawn as overlays (Infinite Depth, Hide Drops: rainbow/rain_overlay.h; MoonRay's in
-        // computeRadianceVolume, tools/port_rainbow.py): the bow each adds to this ray before tfar, through the path. The
-        // curtains are in world space, as XPU2 renders (camera_core.h): the ray as it is. (Taken "back" through
-        // worldToRender it was turned by the camera's own turn: the curtain and its bow stood as far to one side as the
-        // camera was turned; the user, 2026-12-14: "the rainbow in xpu2 would appear if you move the curtain to the left".)
-        const volume::Grids og = backend.volumeGrids();
-        if (og.rainOverlayCount && og.rainbows) {
-            const float wo[3] = {org.x, org.y, org.z}, wd[3] = {dir.x, dir.y, dir.z};
-            float bow[3] = {0.0f, 0.0f, 0.0f};
-            bool any = false;
-            const volume::RainOverlay* overlays = static_cast<const volume::RainOverlay*>(og.rainOverlays);
-            for (U32 k = 0; k < og.rainOverlayCount; ++k)
-                if (overlays[k].view < og.rainbowCount) any = rainbow::overlay(overlays[k].curtain, og.rainbows[overlays[k].view], wo, wd, tfar, bow) || any;
-            if (any) radiance = volume::plus(radiance, volume::times(pv.T, V3{bow[0], bow[1], bow[2]}));
-        }
-    }
     if (n == 0 && regions == 0) return radiance;
     const volume::Shader* shaders = backend.volumes();
     const U64 volumeBranch = childBranch(pv.branch, 0xfffc, pv.volumeDepth);
@@ -2311,10 +2294,33 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
         float volumeSurfaceT = 3.402823466e38f;
         if (c.volumeCount && !pv.noLobe) {
             const VolumeLpe volumeLpe{&at, aovs, aovDepths};
+            const V3 overlayT = pv.T;  // the path's throughput before the volumes dim it, as MoonRay adds the curtains'
             volumeLight = volumeRadianceCall(c, root, backend, pv, ray.origin, ray.direction, ray.nearT, hit.geom == ~0u ? ray.farT : hit.t, &volumeAlphaT,
                                          &volumeMinT, cryptoVolumes ? &volumeShares : nullptr, lpeOn && pv.lpe >= 0 ? &volumeLpe : nullptr,
                                          pv.depth == 0 ? &volumeSurfaceT : nullptr, stack, &top);
             if (backend.deferred()) return SampleStatus::Defer;
+            {
+                // Rain curtains drawn as overlays (Infinite Depth, Hide Drops: rainbow/rain_overlay.h; MoonRay's in
+                // computeRadianceVolume, tools/port_rainbow.py): the bow each adds to this ray before what it meets,
+                // through the path, as the volumes' light. Here, where the hit is known: an infinite curtain, part of the
+                // sky, lights only a ray that met nothing (the user, 2026-12-19: drawn over an infinite dwOcean, "it
+                // should stay behind it"). The curtains are in world space, as XPU2 renders (camera_core.h): the ray as it
+                // is. (Taken "back" through worldToRender it was turned by the camera's own turn: the curtain and its bow
+                // stood as far to one side as the camera was turned; the user, 2026-12-14: "the rainbow in xpu2 would
+                // appear if you move the curtain to the left".)
+                const volume::Grids og = backend.volumeGrids();
+                if (og.rainOverlayCount && og.rainbows) {
+                    const bool sky = hit.geom == ~0u;
+                    const float wo[3] = {ray.origin.x, ray.origin.y, ray.origin.z}, wd[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
+                    float bow[3] = {0.0f, 0.0f, 0.0f};
+                    bool any = false;
+                    const volume::RainOverlay* overlays = static_cast<const volume::RainOverlay*>(og.rainOverlays);
+                    for (U32 k = 0; k < og.rainOverlayCount; ++k)
+                        if (overlays[k].view < og.rainbowCount)
+                            any = rainbow::overlay(overlays[k].curtain, og.rainbows[overlays[k].view], wo, wd, sky ? ray.farT : hit.t, sky, bow) || any;
+                    if (any) volumeLight = volume::plus(volumeLight, volume::times(overlayT, V3{bow[0], bow[1], bow[2]}));
+                }
+            }
             radiance += volumeLight;
         }
         // MOONRAY_MODO_CRYPTO_VOLUMES: the volumes as samples of their IDs, each its share of the coverage at its depth,

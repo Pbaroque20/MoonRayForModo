@@ -210,7 +210,10 @@ lx.bless(switch('usd_specular'),'moonray.pref.usdSpecular')
 lx.bless(switch('opaque_alpha'),'moonray.pref.opaqueAlpha')
 lx.bless(switch('transmission_roughness'),'moonray.pref.transmissionRoughness')
 lx.bless(switch('auto_xpu'),'moonray.pref.autoXpu')
-from moonray_modo.preferences import XPU_REALTIME_CHOICES
+from moonray_modo.preferences import XPU_REALTIME_CHOICES, XPU_SCHEDULING_CHOICES, LINUX_XPU_PREVIEWS
+lx.bless(choice('linux_xpu_previews',LINUX_XPU_PREVIEWS),'moonray.pref.linuxXpuPreviews')
+# The Render item's form greys Important Parts First under Linux scheduling: told to look again.
+lx.bless(choice('xpu_scheduling',XPU_SCHEDULING_CHOICES,render_settings_changed),'moonray.pref.xpuScheduling')
 lx.bless(choice('xpu_realtime_mode',XPU_REALTIME_CHOICES,render_settings_changed),'moonray.pref.xpuRealtime')
 lx.bless(switch('pbr_validity',render_settings_changed),'moonray.pref.pbrValidity')
 # The Render item's form greys Smart Render, Safe Denoising and XPU2's sampling by this choice: told to look again.

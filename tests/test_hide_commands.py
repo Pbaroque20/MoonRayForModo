@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""Modo's hide commands read the scene whole again. A 0.6.3.4 tester (2026-12-20, the DeLorean): everything but the
+selection hidden, then shown again, and the preview kept rendering only the selection, RT restarted or not, until a
+mesh's Render was switched to Yes and back. Found in a test Modo (tools/probe_gui_hide_by_hand.py): Hide Unselected
+hides the items in the viewport and Modo's render cache leaves them out (one surface of three cubes), but no channel
+and no polygon changes, so the scene listener heard nothing and the reading kept from while they were hidden was taken
+again."""
+import pathlib
+import sys
+import types
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+KIT = ROOT / 'kit/MoonRayForModo/python'
+sys.path.insert(0, str(KIT))
+
+
+def stubs():
+    lx = types.ModuleType('lx')
+    lxifc = types.ModuleType('lxifc')
+    lxifc.SceneItemListener = type('SceneItemListener', (), {})
+    lxifc.CmdSysListener = type('CmdSysListener', (), {})
+    return {'lx': sys.modules.get('lx') or lx, 'lxifc': sys.modules.get('lxifc') or lxifc}
+
+
+class HideCommands(unittest.TestCase):
+    def setUp(self):
+        for name, module in stubs().items():
+            sys.modules.setdefault(name, module)
+        lxifc = sys.modules['lxifc']
+        for kind in ('SceneItemListener', 'CmdSysListener'):
+            if not hasattr(lxifc, kind):
+                setattr(lxifc, kind, type(kind, (), {}))
+        sys.modules.pop('moonray_modo.changes', None)
+        from moonray_modo import changes
+        self.changes = changes
+
+    def test_the_commands_heard(self):
+        self.assertEqual(self.changes.HIDE_COMMANDS, ('hide.sel', 'hide.unsel', 'hide.invert', 'unhide', 'item.unhide'))
+
+    def test_each_reads_every_live_listener_whole(self):
+        class Listener:
+            full = False
+        held = [Listener(), Listener()]
+        for listener in held:
+            self.changes._LIVE.add(listener)
+        before = self.changes.HIDDEN[0]
+        self.changes.hidden_changed()
+        self.assertEqual(self.changes.HIDDEN[0], before + 1)
+        self.assertTrue(all(listener.full for listener in held))
+
+    def test_the_listener_is_made_with_each_panels_changes_and_hears_only_them(self):
+        source = (KIT / 'moonray_modo/changes.py').read_text(encoding='utf-8')
+        self.assertIn('_LIVE.add(self);watch_hiding()', source)
+        self.assertIn('if name in HIDE_COMMANDS:hidden_changed()', source)
+        self.assertIn('if isSandboxed:return', source)
+        self.assertIn("_HIDING.update(listener=held,com=quit_release.listen(held))", source)
+
+    def test_a_reading_kept_before_is_not_taken_again(self):
+        # geometry_cache.shown holds how often the commands ran: the kept reading's standing no longer matches.
+        modo = types.ModuleType('modo')
+        modo.Scene = lambda: types.SimpleNamespace(items=lambda kind, superType=False: [])
+        host = types.ModuleType('moonray_modo.host')
+        host.render_visible = lambda item: True
+        from unittest import mock
+        with mock.patch.dict(sys.modules, {'modo': modo, 'moonray_modo.host': host}):
+            from moonray_modo import geometry_cache
+            before = geometry_cache.shown()
+            self.changes.hidden_changed()
+            self.assertNotEqual(geometry_cache.shown(), before)
+
+
+if __name__ == '__main__':
+    unittest.main()

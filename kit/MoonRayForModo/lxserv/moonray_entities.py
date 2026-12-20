@@ -592,8 +592,37 @@ def register():
                 try:path=modo.dialogs.customFile('fileOpen','Choose '+label,(wanted[0],'all'),(wanted[1],'All files'),(wanted[2],'*.*'))
                 except RuntimeError:return
                 if not path:return
+                if name=='IridescentCloudVolume' and channel==entities.CHANNEL_PREFIX+'model':
+                    for item in items:cloud_file(item,str(path))
+                    return
                 for item in items:item.channel(channel).set(str(path).replace('\\','/'))
         return Browse
+
+    def cloud_file(item,path):
+        """An iridescent cloud's VDB file, chosen: Shape set to VDB File (picking a file means the file is wanted, where a
+        new cloud starts as built-in patches), and the cloud sized to about a kilometre across, as one made with a file
+        is (rain_sun), unless sized by hand: left at 1, or at the size given for its file before, it takes the new
+        file's. The user, 2026-12-19: "i set shape to vdb and it doesn't render": a VDB some 5 units across was 5 m of
+        cloud 3 km away."""
+        import modo
+        from moonray_modo import vdb_preview
+        prefix=entities.CHANNEL_PREFIX
+        before=text(item,prefix+'model');grid=text(item,prefix+'density_grid') or 'density'
+        item.channel(prefix+'model').set(str(path).replace(chr(92),'/'))
+        try:item.channel(prefix+'shape').set(0)
+        except (TypeError,ValueError,AttributeError,LookupError,RuntimeError):pass
+        def kilometre(model):
+            found=vdb_preview.extent(model,grid) if model else None
+            return 1000.0/max(found) if found and max(found)>0 else None
+        try:
+            wanted=kilometre(str(path))
+            if wanted is None:return
+            locator=modo.LocatorSuperType(item);now=[float(v) for v in locator.scale.get()]
+            earlier=kilometre(before) if before and before!=str(path) else None
+            if (all(abs(v-1.0)<1e-6 for v in now)
+                    or (earlier and all(abs(v-earlier)<=1e-6*max(1.0,earlier) for v in now))):
+                locator.scale.set((wanted,)*3)
+        except (TypeError,ValueError,AttributeError,LookupError,RuntimeError):pass
 
     def load_vdb(item,path):
         """Give a VDB shape its file, and what it needs to show as one: the file's first grid as its density, and
@@ -722,6 +751,9 @@ def register():
                     value=str(path).replace('\\','/')
                     if name=='VdbGeometry' and channel==entities.CHANNEL_PREFIX+'model':
                         for item in items:load_vdb(item,value)
+                        return
+                    if name=='IridescentCloudVolume' and channel==entities.CHANNEL_PREFIX+'model':
+                        for item in items:cloud_file(item,value)
                         return
                 else:
                     from PySide2 import QtWidgets

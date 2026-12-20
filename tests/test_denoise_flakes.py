@@ -83,9 +83,11 @@ class Steps(unittest.TestCase):
 
 
 class Setting(unittest.TestCase):
-    def test_off_unless_said(self):
-        self.assertFalse(denoising.settings({})['flakes'])
-        self.assertIs(scene_settings.DEFAULTS['denoising']['flakes'], False)
+    def test_on_unless_said(self):
+        # The user, 2026-12-19: "keep metallic flakes in denoiser on should be default" (off before).
+        self.assertTrue(denoising.settings({})['flakes'])
+        self.assertIs(scene_settings.DEFAULTS['denoising']['flakes'], True)
+        self.assertFalse(denoising.settings({'flakes': False})['flakes'])
         with self.assertRaises(ValueError):
             denoising.settings({'flakes': 'yes'})
 
@@ -123,7 +125,8 @@ class Glitter(unittest.TestCase):
         self.assertTrue(denoising.keeps_flakes(dict(on, materials={}, native_materials={'lib': GLITTER})))
         self.assertFalse(denoising.keeps_flakes(dict(on, materials={'paint': {'color': [1, 1, 1]}})))
         self.assertFalse(denoising.keeps_flakes({'denoising': {'flakes': False}, 'materials': {'paint': GLITTER}}))
-        self.assertFalse(denoising.keeps_flakes({'materials': {'paint': GLITTER}}))
+        # On by default: a scene that has not said keeps its glitter's flakes.
+        self.assertTrue(denoising.keeps_flakes({'materials': {'paint': GLITTER}}))
 
 
 class SceneText(unittest.TestCase):
