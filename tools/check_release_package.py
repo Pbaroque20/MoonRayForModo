@@ -8,6 +8,7 @@ Checks that the three ZIPs merge into one kit with what it needs, that MoonRay r
 and CPU modes with a bare environment, that the scene reader, the VDB reader, the hair grower and the MoonLightIPR session start, that the kit finds its
 own runtime, and that the unpacked kit writes a scene MoonRay accepts for a mesh one part of which holds a volume."""
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -80,6 +81,14 @@ print(json.dumps({'scenes':len(expected),'indexed_assets':len(entries),'library'
 """
 
 
+def sha256(path):
+    h = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for block in iter(lambda: stream.read(1 << 20), b''):
+            h.update(block)
+    return h.hexdigest()
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('version')
@@ -110,6 +119,15 @@ def main():
     # Import the installed kit's own library code: not the development tree or the original downloads.
     found=subprocess.run([sys.executable,'-c',LIBRARY,str(kit)],capture_output=True,text=True,timeout=120)
     check('the merged content appears in the asset library',found.returncode==0,found.stdout.strip() or found.stderr.strip()[-500:])
+    # The AVX2 renderer packs only its own files: the unpacked kit's own module puts the rest back from the AVX runtime
+    # (cpu_isa.complete), after which every file its build manifest names must be there and as built.
+    if (runtime / 'avx2' / 'modo-avx2.json').is_file():
+        made = subprocess.run([sys.executable, '-c', 'import sys;sys.path.insert(0,sys.argv[1]);from moonray_modo.cpu_isa import complete;'
+                               'print(complete(sys.argv[2]))', str(kit / 'python'), str(runtime / 'avx2')], capture_output=True, text=True, timeout=600)
+        built = json.loads((runtime / 'avx2' / 'build-manifest.json').read_text(encoding='utf-8'))
+        wrong = [name for name, entry in sorted(built.items()) if not (runtime / 'avx2' / name).is_file() or sha256(runtime / 'avx2' / name) != entry['sha256']]
+        check('the AVX2 runtime is made whole from the AVX one', made.stdout.strip() == 'True' and not wrong,
+              ', '.join(wrong[:5]) or made.stderr.strip()[-300:])
     if args.no_render:
         print('Packaging checks only; no render or Modo UI tests run. Unpacked in',root)
         if failed:raise SystemExit('%d check(s) failed'%len(failed))
