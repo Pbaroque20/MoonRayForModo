@@ -167,3 +167,18 @@ class BucketSettings(unittest.TestCase):
         Session.submit(state,'scene','runtime',0,'auto',2,64)
         self.assertEqual(calls,['dispatch','restart'])
         self.assertEqual(state.latest['bucket_size'],64)
+
+
+class ImportantFirstUnderLinux(unittest.TestCase):
+    """The user, 2026-12-19: "for the linux/windows scheduling, if linux is set, important parts first should be greyed
+    out. if windows, activatable". Linux XPU scheduling renders MoonRay XPU in MoonRay's own tile order
+    (modo_xpu_scheduling.h: modoGroupedTiles), which leaves Important Parts First out; Vector and Scalar still use it."""
+    def test_greyed_under_linux_in_xpu_or_auto(self):
+        import re
+        kit=Path(__file__).resolve().parents[1]/'kit/MoonRayForModo'
+        form=(kit/'lxserv/moonray_render_settings.py').read_text(encoding='utf-8')
+        self.assertTrue(re.search(r"entry\['key'\]=='important_first':[\s\S]*?if native\.xpu_scheduling\(\)=='linux' and str\(mode or 'auto'\) in \('xpu','auto'\):return False",form))
+        prefs=(kit/'lxserv/moonray_preferences.py').read_text(encoding='utf-8')
+        self.assertIn("choice('xpu_scheduling',XPU_SCHEDULING_CHOICES,render_settings_changed)",prefs)
+        header=(Path(__file__).resolve().parents[1]/'native-port/modo_xpu_scheduling.h').read_text(encoding='utf-8')
+        self.assertIn('if (!xpu) return true;',header)

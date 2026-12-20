@@ -2,6 +2,7 @@
 
 ## 0.6.4
 
+- **Important Parts First greys out under Linux XPU scheduling:** with XPU scheduling set to Linux in the Preferences, MoonRay XPU renders in MoonRay's own tile order and does not use Important Parts First, so the setting is greyed in XPU or Auto mode. Under Windows scheduling, or in Vector or Scalar mode, it can be turned on.
 - **Infinite Depth stays behind the sea:** a dwFogVolume, dwIceCloud or dwRainVolume with Infinite Depth is part of the sky, so whatever stands in front of it hides it, an infinite dwOcean included. Its glory, fogbow, halo or rainbow was drawn over the water, at full strength, wherever the sea lay inside or beyond the curtain's box. In MoonRay, XPU2 and MoonLightIPR alike.
 - **The kit's own MoonRay items start with \* in the menu:** in Add MoonRay Item, dwBackplate, dwTiltShiftCamera, dwOcean, dwRainVolume, dwFogVolume, dwIceCloud and dwIridescentCloud read \*dwOcean and so on: they are proposals written for this kit, not DreamWorks' own MoonRay classes. Their tooltips say so.
 - **dwIridescentCloud shows a VDB file you choose:** picking its file sets Shape to VDB File and sizes the cloud to about a kilometre across, unless you have sized it yourself. A cloud made as built-in patches stayed at the size of the file's own units, a few metres of cloud kilometres away, and seemed not to render.
