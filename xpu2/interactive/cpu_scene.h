@@ -401,6 +401,12 @@ inline std::string geometryBudgetText(size_t bytes,size_t limit){
  return "Prepared geometry budget: "+std::to_string(bytes>>20)+" MB of positions and triangles, of "+std::to_string(limit>>20)+" MB";}
 template<class T>inline T get(const rdl::SceneObject& o,const char* name){return o.get<T>(name);}
 template<class T>inline T get(const rdl::SceneObject& o,const std::string& name){return o.get<T>(name);}
+// The camera and layer a scene renders through, as MoonRay chooses them: SceneVariables' camera, else the first camera
+// made (rdl SceneContext::getPrimaryCamera); its layer, else the first layer found (SceneVariables::getLayer). XPU2 read
+// SceneVariables' alone, and a scene naming neither (the example scenes, given to moonray_xpu2 render as they are) went
+// to MoonRay saying "Perspective camera required" (the user, 2026-12-20: "fix the xpu2 camera default").
+inline const rdl::SceneObject* sceneCamera(const rdl::SceneContext& context){return context.getPrimaryCamera();}
+inline const rdl::SceneObject* sceneLayer(const rdl::SceneContext& context){return context.getSceneVariables().getLayer();}
 struct State {bool isDefault,stationary;};
 template<class T>inline bool equal(const T& a,const T& b){return a==b;}
 inline bool equal(const rdl::SceneObjectIndexable& a,const rdl::SceneObjectIndexable& b){return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin());}
@@ -2477,8 +2483,7 @@ inline void admitCurves(const rdl::SceneObject& o,const rdl::Mat4d& transform,Me
    // Under motion each raw time step (vertex_list_0, vertex_list_1) has radii from its own points.
    const auto& v1=o.get<rdl::Vec3fVector>("vertex_list_1");
    const bool second=motion&&motion->on&&v1.size()==vertCount;
-   const rdl::SceneVariables& sv=o.getSceneClass().getSceneContext()->getSceneVariables();
-   const rdl::SceneObject* camera=get<rdl::SceneObject*>(sv,"camera");
+   const rdl::SceneObject* camera=sceneCamera(*o.getSceneClass().getSceneContext());
    bool hasFocal=false;if(camera)for(auto i=camera->getSceneClass().beginAttributes();i!=camera->getSceneClass().endAttributes();++i)if((*i)->getName()=="focal")hasFocal=true;
    if(camera&&hasFocal){
     const float focal=get<rdl::Float>(*camera,"focal");const rdl::Mat4d cm=camera->get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_BEGIN);
@@ -2946,8 +2951,7 @@ inline void admitPoints(const rdl::SceneObject& o,const MotionParams& mp,MeshDat
  // use_screen_space_radius (applyScreenSpaceRadius): each radius times its distance from the primary camera over the
  // camera's focal, times its min/max distance radius lerped between min_distance and max_distance (each one by default).
  if(get<rdl::Bool>(o,"use_screen_space_radius")){
-  const rdl::SceneVariables& sv=o.getSceneClass().getSceneContext()->getSceneVariables();
-  const rdl::SceneObject* camera=get<rdl::SceneObject*>(sv,"camera");
+  const rdl::SceneObject* camera=sceneCamera(*o.getSceneClass().getSceneContext());
   bool hasFocal=false;if(camera)for(auto i=camera->getSceneClass().beginAttributes();i!=camera->getSceneClass().endAttributes();++i)if((*i)->getName()=="focal")hasFocal=true;
   if(camera&&hasFocal){
    const float focal=get<rdl::Float>(*camera,"focal");const rdl::Mat4d cm=camera->get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_BEGIN);
@@ -3139,7 +3143,7 @@ inline void admitCamera(const rdl::SceneObject& camera,const rdl::SceneVariables
 // again for its camera).
 inline bool updateCamera(Plan& plan,const rdl::SceneContext& context,std::string* why=nullptr,bool keepCameraGeometry=false){
  const auto& sv=context.getSceneVariables();
- auto* camera=get<rdl::SceneObject*>(sv,"camera");
+ auto* camera=sceneCamera(context);
  auto refuse=[&](const char* reason){if(why)*why=reason;return false;};
  if(!camera||!plan.paths)return refuse("no camera, or not the path tracer");
  if(plan.camera.type==surface::CameraBake)return refuse("a bake camera");
@@ -3621,8 +3625,8 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
  // a scene's noise (two renders with the one seed are all but the same picture: a sample is its pixel, index and seed).
  if(const char* s=std::getenv("XPU2_SIMULATE_SEED"))if(const unsigned n=unsigned(std::strtoul(s,nullptr,10)))plan->seed^=0x9E3779B9u*n;
  int filter=get<rdl::Int>(sv,"pixel_filter");plan->filterWidth=get<rdl::Float>(sv,"pixel_filter_width");need(filter>=0&&filter<=5&&surface::finite(plan->filterWidth)&&plan->filterWidth>0&&plan->filterWidth<=64,"Unsupported pixel filter");plan->filter=surface::Filter(filter);
- auto* camera=get<rdl::SceneObject*>(sv,"camera");auto* layerObject=get<rdl::SceneObject*>(sv,"layer");
- need(camera&&(paths||camera->getSceneClass().getName()=="PerspectiveCamera"),"Perspective camera required");need(layerObject&&layerObject->isA<rdl::Layer>(),"Layer required");auto& layer=*layerObject->asA<rdl::Layer>();
+ auto* camera=sceneCamera(context);auto* layerObject=sceneLayer(context);
+ need(camera,"No camera in the scene");need(paths||camera->getSceneClass().getName()=="PerspectiveCamera","Perspective camera required");need(layerObject&&layerObject->isA<rdl::Layer>(),"Layer required");auto& layer=*layerObject->asA<rdl::Layer>();
  // The lens's depth of field, bokeh and shutter count only with depth of field or motion blur, which are refused.
  if(!paths)attributes(*camera,{"node_xform","focal","film_width_aperture","near","far","dof_aperture","dof_focus_distance","bokeh_sides","bokeh_angle",
   "bokeh_weight_location","bokeh_weight_strength","mb_shutter_open","mb_shutter_close","mb_shutter_bias"});auto cm=plan->paths?rigid(*camera):translation(*camera);need(plan->paths||cm[3][2]>0,"Camera must face the planar surface from positive Z");

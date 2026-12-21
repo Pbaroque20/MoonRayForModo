@@ -885,7 +885,7 @@ struct Scene {
         editedLights.clear();
         instancePlaces.clear();
         placementCamera = outputsRenamed = false;
-        const rdl::SceneObject* camera = source->getSceneVariables().get(rdl::SceneVariables::sCamera);
+        const rdl::SceneObject* camera = xpu2::interactive::cpu::sceneCamera(*source);
         for (auto it = source->beginSceneObject(); it != source->endSceneObject(); ++it) {
             const rdl::SceneObject* o = it->second;
             if (!o->isDirty()) continue;
@@ -945,7 +945,7 @@ struct Scene {
     // meshes would only prepare twice (a car: first picture 28.6 s to 31.0 s, the frame 30.8 s to 43.8 s).
     bool heavyTessellation() const {
         const rdl::SceneVariables& sv = source->getSceneVariables();
-        const rdl::SceneObject* held = sv.get<rdl::SceneObject*>("layer");
+        const rdl::SceneObject* held = xpu2::interactive::cpu::sceneLayer(*source);
         const rdl::Layer* layer = held ? held->asA<rdl::Layer>() : nullptr;
         const bool displacement = sv.get<rdl::Bool>("enable_displacement");
         auto displaced = [&](const rdl::Geometry* g, const std::string& part) {
@@ -1008,7 +1008,7 @@ struct Scene {
     // scene again. Whether only their files changed is told by their plan made again (sameButFiles), not by what rdl
     // says changed: that is since its last update(), which nothing here calls, so every attribute ever set.
     bool onlyCameraDirty() {
-        const rdl::SceneObject* camera = source->getSceneVariables().get(rdl::SceneVariables::sCamera);
+        const rdl::SceneObject* camera = xpu2::interactive::cpu::sceneCamera(*source);
         bool cameraDirty = false;
         outputsRenamed = false;
         for (auto it = source->beginSceneObject(); it != source->endSceneObject(); ++it) {
