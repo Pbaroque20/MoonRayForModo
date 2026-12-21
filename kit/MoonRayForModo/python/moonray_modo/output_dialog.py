@@ -18,13 +18,9 @@ def alpha_choice(held=None):
     """The OpenEXR alpha drop-down of the windows that save renders (Render Animation, Export AOVs): Straight, the colour
     as rendered with the sky in it where alpha is 0 (as Octane saves it, transparent with clean edges in Photoshop), or
     Premultiplied, the visible environment taken out of the colour (as After Effects and Nuke read OpenEXR). held: what
-    was last chosen; None, the MoonRay Source Override "Premultiplied OpenEXR alpha"."""
-    from . import native
+    was last chosen; None, nothing yet: Straight."""
     box=QtWidgets.QComboBox()
     box.addItem(STRAIGHT,False);box.addItem(PREMULTIPLIED,True)
-    if held is None:
-        try:held=native.premultiplied_exr()
-        except Exception:held=False
     box.setCurrentIndex(1 if held else 0)
     box.setToolTip('How the beauty and denoised beauty keep their alpha in the OpenEXR. Straight: the colour as rendered, the '
                    'environment still in it where alpha is 0, as Octane saves it; Photoshop shows the background transparent with clean '
@@ -115,7 +111,7 @@ class AnimationDialog(QtWidgets.QDialog):
         form.addRow(self.environment)
         # How the beauty's alpha is saved in the OpenEXR, chosen for each export (the user, 2026-12-17: "for after effects
         # or Nuke, we should have an option for the user to choose when one exports"). It opens on what was last chosen,
-        # or else on the MoonRay Source Override "Premultiplied OpenEXR alpha".
+        # or else on Straight.
         self.alpha=alpha_choice(values.get('premultiplied'))
         form.addRow('OpenEXR alpha',self.alpha)
         self.environment.toggled.connect(lambda on:self.alpha.setEnabled(not on));self.alpha.setEnabled(not self.environment.isChecked())

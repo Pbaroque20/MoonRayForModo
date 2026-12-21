@@ -199,19 +199,18 @@ class Writing(unittest.TestCase):
             self.assertIn('R, G, B, A', info)
 
     def test_its_sky_is_kept_beside_the_beauty_and_taken_out_of_it(self):
-        # A soft edge over a visible sky: beauty 0.5 = surface 0.3 + sky 0.2, alpha 0.25. With Premultiplied OpenEXR alpha
-        # on, the EXR is premultiplied (its colour 0.3, the sky its own channels); the PNG beside it straight (0.3 / 0.25,
-        # past white).
-        with mock.patch('moonray_modo.native.premultiplied_exr', return_value=True):
-            self._sky_case([0.3, 0.3, 0.3, 0.25])
+        # A soft edge over a visible sky: beauty 0.5 = surface 0.3 + sky 0.2, alpha 0.25. With OpenEXR alpha Premultiplied
+        # chosen in Render Animation, the EXR is premultiplied (its colour 0.3, the sky its own channels); the PNG beside it
+        # straight (0.3 / 0.25, past white).
+        self._sky_case([0.3, 0.3, 0.3, 0.25], premultiplied=True)
 
     def test_its_colour_is_kept_as_rendered_by_default(self):
-        # Off (the default since 0.6.4, as Octane saves it): the colour as rendered, the alpha beside it, the sky its own
-        # channels too.
-        with mock.patch('moonray_modo.native.premultiplied_exr', return_value=False):
-            self._sky_case([0.5, 0.5, 0.5, 0.25], tif=None)
+        # Straight (the default, as Octane saves it): the colour as rendered, the alpha beside it, the sky its own
+        # channels too; nothing chosen is the same.
+        self._sky_case([0.5, 0.5, 0.5, 0.25], tif=None, premultiplied=False)
+        self._sky_case([0.5, 0.5, 0.5, 0.25], tif=None, premultiplied=None)
 
-    def _sky_case(self, expected, tif=(1.2, 1.2, 1.2, 0.25)):
+    def _sky_case(self, expected, tif=(1.2, 1.2, 1.2, 0.25), premultiplied=None):
         playblast = _playblast(self)
         from moonray_modo import native
         width, height = 4, 2
@@ -220,6 +219,7 @@ class Writing(unittest.TestCase):
             return (width, height, struct.pack('<%df' % (width * height * 3), *([value] * width * height * 3)))
         with tempfile.TemporaryDirectory() as folder:
             a = types.SimpleNamespace(directory=Path(folder), prefix='frame', frame=1, digits=4, export_as={'type': 'tif32'}, denoise=False,
+                                      premultiplied=premultiplied,
                                       panel=types.SimpleNamespace(renderer=types.SimpleNamespace(active={'runtime': str(RUNTIME)}, buffers=None)))
             written = playblast.MoonLightIPRAnimation._write(a, grey(0.5), alpha=grey(0.25), sky=grey(0.2))
 

@@ -811,11 +811,10 @@ class Tools:
         return bool((frame.get('snapshot') or {}).get('_keep_environment'))
 
     def _premultiplied(self, frame, source, target):
-        """An OpenEXR saved here with a beauty and its alpha made premultiplied, as a render's is (MoonRay Source Override
-        "Premultiplied OpenEXR alpha", image_formats.take_out_environment): the visible environment taken out of its
-        colour, from its own Environment background channels or else the render's output. Where that cannot be done the
-        file stays as written. Premultiplied as chosen in Export AOVs where it is exporting, or else as the render was
-        (Render Animation's OpenEXR alpha), or else as the Source Override says."""
+        """An OpenEXR saved here with a beauty and its alpha made premultiplied (image_formats.take_out_environment): the
+        visible environment taken out of its colour, from its own Environment background channels or else the render's
+        output. Where that cannot be done the file stays as written. Premultiplied as chosen in Export AOVs where it is
+        exporting, or else as the render was (Render Animation's OpenEXR alpha), or else straight."""
         from . import image_formats
         sky = self._background_of(frame, source)
         chosen = getattr(self, '_export_premultiplied', None)

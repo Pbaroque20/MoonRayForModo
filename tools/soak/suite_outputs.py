@@ -242,7 +242,7 @@ def capture_outputs(g):
             g.report['errors'].append('manifest %s: %s' % (category, traceback.format_exc(limit=3)))
     expect = {'frame': FRAME, 'variants': variants, 'manifests': manifests, 'cell_mattes': cell_mattes(g, manifests),
               'camera_height': g.height, 'spacing': g.spacing, 'samples': g.samples, 'runtime': str(runtime),
-              'switches': {k: bool(getattr(native, k)()) for k in ('premultiplied_exr', 'camera_light_lpe', 'glass_alpha', 'pbr_validity')},
+              'switches': {k: bool(getattr(native, k)()) for k in ('camera_light_lpe', 'glass_alpha', 'pbr_validity')},
               'moonlightipr_aovs': list(snapshot.get('moonlightipr_aovs') or scene_setup.values().get('moonlightipr_aovs') or [])}
     (g.out / 'outputs_expect.json').write_text(json.dumps(expect, indent=1, default=str), encoding='utf-8')
 

@@ -177,7 +177,7 @@ class Sequence(QtCore.QObject):
                  keep_environment=False, through=None, premultiplied=None):
         super().__init__(panel)
         # The OpenEXR alpha chosen in Render Animation (output_dialog): True premultiplied (After Effects, Nuke), False
-        # straight (Photoshop, Octane), None as the MoonRay Source Override "Premultiplied OpenEXR alpha" says.
+        # straight (Photoshop, Octane); None, nothing chosen, straight.
         self.premultiplied=None if premultiplied is None else bool(premultiplied)
         # The camera every frame is rendered through (Render Animation's own, host.through); None, the scene's.
         self.through=through or None

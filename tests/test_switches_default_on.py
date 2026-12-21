@@ -70,11 +70,12 @@ class OverrideSections(unittest.TestCase):
                 current.append(control.get('val').split()[1].split('.')[-1])
         self.assertEqual(list(sections), ['Additions to MoonRay', "Changes to MoonRay's behaviour"])
         # 50 until XPU2's OpenQMC sampling went (0.6.4); 51 with Rotation motion keys and the turn's axis (0.6.4); 52 with
-        # Linux XPU preview updates (0.6.4, with the XPU scheduling preference).
-        self.assertEqual(len(sections['Additions to MoonRay']) + len(sections["Changes to MoonRay's behaviour"]), 52)
+        # Linux XPU preview updates (0.6.4, with the XPU scheduling preference); 51 again without Premultiplied OpenEXR
+        # alpha, which Render Animation and Export AOVs choose for each save (0.6.4).
+        self.assertEqual(len(sections['Additions to MoonRay']) + len(sections["Changes to MoonRay's behaviour"]), 51)
         for key in ('roundEdges', 'booleans', 'rainbow', 'tiltShift', 'backplate', 'dielectrics', 'rotationKeys', 'linuxXpuPreviews'):
             self.assertIn(key, sections['Additions to MoonRay'])
-        for key in ('openMeshRefraction', 'mirroredMeshes', 'premultipliedExr', 'srgbCurve', 'ngonEars', 'rotationAxis'):
+        for key in ('openMeshRefraction', 'mirroredMeshes', 'srgbCurve', 'ngonEars', 'rotationAxis'):
             self.assertIn(key, sections["Changes to MoonRay's behaviour"])
 
 

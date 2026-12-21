@@ -42,7 +42,7 @@ RENDER_VARIABLES = ['LINUX_XPU_COMPLETED_ONLY', 'TOON_TERMINATOR', 'TOON_ALBEDO'
                     'CAMERA_LIGHT_LPE', 'MIRRORED_MESHES', 'SCALAR_EMISSION', 'SHADOW_CATCHER', 'GLASS_ALPHA', 'FLAKE_CACHES',
                     'MIRROR_OUTSIDE_TOTAL', 'THIN_GLASS_SHADOWS', 'OPEN_MESH_REFRACTION', 'TILT_SHIFT', 'DISPLACED_HARD_EDGES', 'DSO_SEARCH',
                     'USD_SPECULAR', 'OPAQUE_ALPHA', 'TRANSMISSION_ROUGHNESS', 'SRGB_CURVE']
-KIT_VARIABLES = ['LOW_LATENCY', 'LIGHT_MOTION', 'PREMULTIPLIED_EXR', 'EIGHT_BIT_TEXTURES', 'NGON_EARS', 'BUMP_NODE',
+KIT_VARIABLES = ['LOW_LATENCY', 'LIGHT_MOTION', 'EIGHT_BIT_TEXTURES', 'NGON_EARS', 'BUMP_NODE',
                  'ENVIRONMENT_PROJECTIONS', 'OCEAN', 'OCEAN_SPLIT', 'VDB_BLACKBODY', 'VDB_SEQUENCES', 'ALEMBIC_IMPORT',
                  'BINARY_GEOMETRY', 'DRAIN', 'SURFACE_PROJECTIONS']
 HELD = {'MOONRAY_MODO_AUTO_XPU': '1', 'MOONRAY_MODO_LINUX_XPU_LIMIT_PREVIEWS': '0'}
@@ -59,7 +59,7 @@ def env(value):
 PREFERENCES = ['low_latency', 'binary_geometry', 'drain_tiles', 'toon_terminator', 'toon_albedo', 'denoise_clean_guides',
                'usd_specular', 'opaque_alpha', 'transmission_roughness', 'ngon_ears', 'bump_node', 'environment_projections',
                'ocean', 'surface_projections', 'backplate', 'glass_alpha', 'flake_caches', 'mirror_outside_total', 'thin_glass_shadows', 'open_sheet_refraction', 'ocean_split',
-               'light_motion', 'crypto_volumes', 'fog_alpha', 'camera_light_lpe', 'premultiplied_exr', 'mirrored_meshes',
+               'light_motion', 'crypto_volumes', 'fog_alpha', 'camera_light_lpe', 'mirrored_meshes',
                'vdb_blackbody', 'vdb_sequences', 'alembic_import', 'scalar_emission', 'tilt_shift', 'displaced_hard_edges',
                'eight_bit_textures', 'srgb_curve', 'filter_inputs', 'toon_close_gaps', 'toon_smooth_lines', 'toon_ink_color',
                'toon_lines_apart', 'crypto_once', 'dso_search']
@@ -74,7 +74,6 @@ NOT_BY_PICTURE = {
     'MOONRAY_MODO_FLAKE_CACHES': 'stability: frame 3 (dense glitter, Vector/XPU) must render; off it overflows the stack',
     'MOONRAY_MODO_DSO_SEARCH': 'start MoonRay with a file entry in PATH: on starts, off stops with "cannot open directory"',
     'MOONRAY_MODO_AUTO_XPU': "-info log: 'auto' starts in XPU on, vector off (held 1 here)",
-    'MOONRAY_MODO_PREMULTIPLIED_EXR': 'output file: EXR beauty colour where alpha 0 is 0 on, sky kept off (image_formats)',
     'MOONRAY_MODO_TOON_TERMINATOR': 'a coarse smooth ball in DwaToonMaterial lit from the side the camera sees its terminator '
         'on: the lit band smooth on, stepped per face off (the grid has one key light, which leaves every terminator out of view)',  # noqa: E501
     'MOONRAY_MODO_TOON_ALBEDO': 'albedo AOV of a toon material: no values far above 1 on',

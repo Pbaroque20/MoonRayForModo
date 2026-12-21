@@ -1386,7 +1386,7 @@ class Renderer(QtCore.QObject):
             except Exception as exc:
                 self.status.emit('The Toon lines were not given their alpha: '+str(exc))
             self._show_output(destination)
-            # Premultiplied, as OpenEXR is read (MoonRay Source Override "Premultiplied OpenEXR alpha"): the sky seen past
+            # Premultiplied where Render Animation's OpenEXR alpha says so (the Render button's is straight): the sky seen past
             # the surfaces taken out of the beauty's colour, and its denoised copy's, once the composite, the copies and the
             # preview above have what MoonRay wrote. Over a visible sky After Effects showed a halo at soft edges.
             # Render Animation's Keep the environment background: the frame as it rendered, the sky in it, opaque.

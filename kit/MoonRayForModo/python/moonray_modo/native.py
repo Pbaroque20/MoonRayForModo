@@ -547,16 +547,6 @@ def camera_light_lpe():
     return _switch('camera_light_lpe', 'MOONRAY_MODO_CAMERA_LIGHT_LPE')
 
 
-def premultiplied_exr():
-    """Whether a render's OpenEXR with alpha is written premultiplied, as After Effects and Nuke read the type: the
-    environment seen past every surface taken out of the beauty's colour (image_formats.take_out_environment), and kept
-    as the Environment background channels. Off (the default since 0.6.4) is MoonRay's own, and Octane's: the colour as
-    rendered, the sky in it where alpha is 0, which Photoshop shows transparent there with clean edges; premultiplied,
-    Photoshop laid the alpha over colour already darkened by it and the edges came out with a black halo (the user,
-    2026-12-17, with an Octane render as the example)."""
-    return _switch('premultiplied_exr', 'MOONRAY_MODO_PREMULTIPLIED_EXR', default=False)
-
-
 def pbr_validity():
     """Whether renders hold MoonRay's PBR validity output (Preferences > MoonRay > Diagnostics, off by default): green where
     a material's albedo, glass index or metal reflectivity is physically plausible, red where it is not."""

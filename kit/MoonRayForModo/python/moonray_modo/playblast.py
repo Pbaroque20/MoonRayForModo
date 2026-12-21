@@ -158,7 +158,7 @@ class MoonLightIPRAnimation(Playblast):
         # Keep the environment background (output_dialog): each frame written opaque, the sky in its colour, no alpha.
         self.keep_environment = bool(keep_environment)
         # The OpenEXR alpha chosen in Render Animation: True premultiplied (After Effects, Nuke), False straight
-        # (Photoshop, Octane), None as the MoonRay Source Override "Premultiplied OpenEXR alpha" says.
+        # (Photoshop, Octane); None, nothing chosen, straight.
         self.premultiplied = None if premultiplied is None else bool(premultiplied)
         only = bool(export_as and export_as.get('only'))
 
@@ -365,8 +365,8 @@ class MoonLightIPRAnimation(Playblast):
                 stream.write(('PF\n%d %d\n-1.0\n' % (width, height)).encode('ascii'))
                 stream.write(pixels)
             # One run of the image tool a frame (a tester: "why does MoonLight need to rerun OIIOtool.exe after every
-            # rendered frame?"): the EXR, premultiplied where the MoonRay Source Override "Premultiplied OpenEXR alpha"
-            # says (image_formats.without_environment, its colour less the Environment background, at least 0), and the
+            # rendered frame?"): the EXR, premultiplied where Render Animation's OpenEXR alpha says so
+            # (image_formats.without_environment, its colour less the Environment background, at least 0), and the
             # picture type asked for beside it, read back from the EXR in the same run (image_formats.with_alpha or
             # arguments). It was up to five runs: the EXR, the picture type (and a look at the EXR's channels), and the
             # EXR made premultiplied (and another look at them). This frame's channels are known here: no look needed.
@@ -377,7 +377,7 @@ class MoonLightIPRAnimation(Playblast):
             covered = bool(alpha and alpha[:2] == (width, height)) and not getattr(self, 'keep_environment', False)
             behind = covered and bool(sky and sky[:2] == (width, height))
             chosen = getattr(self, 'premultiplied', None)
-            premultiplied = behind and (native.premultiplied_exr() if chosen is None else chosen)
+            premultiplied = behind and bool(chosen)
             if covered:
                 # Its alpha (grey, as the session sends it), as A: R, G, B and A, as MoonRay writes its beauty.
                 coverage = Path(folder) / 'alpha.pfm'
