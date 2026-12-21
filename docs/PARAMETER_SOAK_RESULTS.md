@@ -199,9 +199,10 @@ alpha.
 
 - **XPU2 against MoonRay in the outputs suite:** anisotropic indirect glossy (both its outputs, 1.04 of MoonRay's
   brightness), the glass ball's refractions (1.07) and its `visibility_all` (0.59).
-- **XPU2's camera and layer:** XPU2 takes them only from the scene's `SceneVariables`; a scene naming neither (the
-  example scenes, rendered with `moonray_xpu2 render`) is rendered by MoonRay instead, its log saying "Perspective camera
-  required". Every scene the kit writes names them. To be fixed.
+- **Fixed the same night (64ff1212): XPU2's camera and layer.** XPU2 took them only from the scene's `SceneVariables`; a
+  scene naming neither (the example scenes, rendered with `moonray_xpu2 render`) was rendered by MoonRay instead, its log
+  saying "Perspective camera required". It now takes them as MoonRay does: the first camera and the first layer where
+  none is named. Every scene the kit writes names them.
 - **Lights' pictures (`tools/probe_gui_light_texture_transform.py`):** the four textured RectLights it makes are neither
   seen by the camera nor lighting anything in any engine, with the old OpenImageIO as with the new.
 - **XPU2's first render of Modo's empty start-up scene** came out black in the sessions probe; the next one was right.
