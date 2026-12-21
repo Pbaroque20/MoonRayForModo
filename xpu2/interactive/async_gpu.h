@@ -1524,6 +1524,7 @@ public:
             LaunchParams p = baseParams();
             p.mode = 4;
             auto& slot = takeParams(p);
+            gpu::launched("frame start");
             ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt, p.pixels, 1, 1));
             gpu::Driver::check(driver.cuEventRecord_p(scene_.aovInitDone->value, stream_));
             slot.done = scene_.aovInitDone;
@@ -1598,6 +1599,7 @@ public:
             r.ended = std::make_shared<TimingEvent>(driver);
         }
         gpu::Driver::check(driver.cuEventRecord_p(r.begun->value, stream_));
+        gpu::launched("path tracing");
         ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt,
                        options_.launchThreads, 1, 1));
         gpu::Driver::check(driver.cuEventRecord_p(r.ended->value, stream_));
@@ -1986,6 +1988,7 @@ public:
         LaunchParams p = baseParams();
         p.mode = 2;
         auto& slot = takeParams(p);
+        gpu::launched("noise estimate");
         ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt, p.pixels, 1, 1));
         copyOut(scene_.hostErrors, scene_.errors, size_t(p.pixels) * sizeof(float));
         if (countsWithErrors_) {  // to pool them: the film's sums, odd sums and counts, apart from the pictures' copy
@@ -2095,6 +2098,7 @@ public:
             p.firstLooks = reinterpret_cast<void*>(firstLooksDevice_->pointer);
         }
         auto& slot = takeParams(p);
+        gpu::launched("first hits (Rhea)");
         ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt, unsigned(count), 1, 1));
         copyOut(firstHitsHost_, firstHitsDevice_, hitBytes);
         if (firstLooking_) copyOut(firstLooksHost_, firstLooksDevice_, lookBytes);
@@ -2135,6 +2139,7 @@ public:
             p.smoothOut = reinterpret_cast<float*>(to->pointer);
             p.smoothParams = reinterpret_cast<const void*>(smoothSettings_[size_t(k)]->pointer);
             auto& slot = takeParams(p);
+            gpu::launched("Rhea smoothing");
             ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt, unsigned(settings.gw),
                            unsigned(settings.gh), 1));
             // Each pass's slot held until its launch is done (its pinned copy of the parameters is read by the stream).
@@ -2170,6 +2175,7 @@ public:
         p.lineSettings = reinterpret_cast<const void*>(lineSettings_->pointer);
         p.lineOut = reinterpret_cast<float*>(lineOut_->pointer);
         auto& slot = takeParams(p);
+        gpu::launched("Rhea outlines");
         ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt, unsigned(settings.width),
                        unsigned(settings.height), 1));
         copyOut(lineHost_, lineOut_, bytes);
@@ -2414,6 +2420,7 @@ public:
             kernel(chain_.masks, (chain_.args.tiles + 255) / 256, 256, uniform, size);
             kernel(chain_.compact, 1, 1024, pass, size);
             mark();
+            gpu::launched("adaptive pass");
             ox(optixLaunch(program_->pipeline, stream_, chain_.params->pointer + k * sizeof(LaunchParams),
                            sizeof(LaunchParams), &program_->sbt, options_.launchThreads, 1, 1));
             mark();
@@ -2988,6 +2995,7 @@ private:
     template <class... A>
     void kernel(CUfunction f, U32 blocks, U32 threads, A&... extra) {
         void* args[] = {&chain_.args, &extra...};
+        gpu::launched("adaptive pass bookkeeping");
         gpu::Driver::check(driver.cuLaunchKernel_p(f, blocks, 1, 1, threads, 1, 1, 0, stream_, args, nullptr));
     }
     // Reads back what the host needs after a launch, then clears the touch marks.
@@ -3971,6 +3979,7 @@ private:
             p.updates = reinterpret_cast<const TileUpdate*>(deviceList->pointer);
             p.updateCount = U32(updates.size());
             auto& slot = takeParams(p);
+            gpu::launched("texture tiles committed");
             ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt,
                            p.updateCount, 1, 1));
             auto done = std::make_shared<gpu::Event>(driver);
