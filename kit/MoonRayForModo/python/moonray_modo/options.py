@@ -181,9 +181,13 @@ AOVS = {
     'unshadowed_diffuse': ('Diffuse without shadows (shadow pass)', {'result': 8, 'lpe': 'unoccluded;CD[<L.>O]'}, 'unshadowed_diffuse'),
     # Past at least one bounce: what is past cut-outs alone is the Environment background's (below).
     'environment_lighting': ('Environment lighting', {'result':8,'lpe':"C<Ts>*(<R.>|<TD>|<TG>|<TS>|<V.>).*<L.'modo_environment'>"}, 'environment_lighting'),
-    # The environment seen past every surface, cut-outs (presence, a straight <Ts> event) included: a picture with
-    # straight alpha takes it out (image_formats); without the cut-outs, After Effects showed a halo past them.
-    'environment_background': ('Environment background', {'result':8,'lpe':"C<Ts>*<L.'modo_environment'>"}, 'environment_background'),
+    # What the camera sees past every surface, cut-outs (presence, a straight <Ts> event) included: the environment, and
+    # every light seen there (an area light's card, a mesh light shown as its light, the sun's disc). The alpha leaves
+    # all of it out (MoonRay counts surfaces alone), and a picture with alpha takes it out with the sky (image_formats).
+    # Without the cut-outs, After Effects showed a halo past them; with the environment alone, the coffee maker's soft
+    # edges, blurred by depth of field before its rect lights, saved with a light rim in every engine (the user,
+    # 2026-12-21: what the alpha left out and nothing took out, divided by the soft edges' small alpha).
+    'environment_background': ('Environment background', {'result':8,'lpe':"C<Ts>*<L.>"}, 'environment_background'),
     'alpha': ('Alpha', {'result': 1}, 'A'),
     'depth': ('Camera depth', {'result': 2}, 'depth.Z'),
     'normal': ('Shading normal', {'result': 3, 'state_variable': 2}, 'normal'),

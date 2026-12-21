@@ -407,6 +407,10 @@ class Tools:
         kept = dict(dialog.kept(), scene=scene)
         if kept != stored:
             self._store(animation_output=kept)
+        # A sequence of this prefix already in the folder, Render missing frames off: overwrite it or cancel, asked.
+        if not dialog.missing.isChecked() and not self._overwrite_asked(directory, dialog.prefix.text(), dialog.first.value(),
+                                                                        dialog.last.value(), dialog.step.value()):
+            return
         try:
             if dialog.engine.currentData() == 'moonlightipr':
                 # MoonLightIPR as the engine: frames rendered as a playblast's are, at the render's resolution and Render
@@ -439,6 +443,40 @@ class Tools:
             self.sequence.start()
         except Exception as exc:
             self._failed(str(exc))
+
+    def _overwrite_asked(self, directory, prefix, first, last, step):
+        """Where a sequence of this prefix already has frames of the range (or its record) in the folder: asks Overwrite
+        or Cancel (the user, 2026-12-21: "we also need render animation to provide a dialogue if the same name is
+        provided, asking the user to overwrite or cancel"). Overwrite puts them away (sequence_plan.put_away: to the
+        Recycle Bin where it can) and returns True; Cancel returns False. True where there is nothing to overwrite."""
+        from .sequence_plan import existing_outputs, overwrite_question, put_away
+        try:
+            found = existing_outputs(directory, prefix, first, last, step)
+        except OSError:
+            found = []
+        if not found:
+            return True
+        question, detail = overwrite_question(directory, prefix, found)
+        asked = QtWidgets.QMessageBox(self)
+        asked.setWindowTitle('Render Animation')
+        asked.setIcon(QtWidgets.QMessageBox.Warning)
+        asked.setText(question)
+        asked.setInformativeText(detail)
+        overwrite = asked.addButton('Overwrite', QtWidgets.QMessageBox.DestructiveRole)
+        cancel = asked.addButton(QtWidgets.QMessageBox.Cancel)
+        asked.setDefaultButton(cancel)
+        asked.exec_()
+        if asked.clickedButton() is not overwrite:
+            self.status.setText('Render Animation canceled: %s is already in %s.' % (prefix, directory))
+            return False
+        try:
+            trashed, deleted = put_away(found)
+        except OSError as exc:
+            self.status.setText('Could not overwrite %s: %s' % (prefix, exc))
+            return False
+        self.status.setText('Overwriting %s: %d file%s moved to the Recycle Bin%s.' % (
+            prefix, trashed, '' if trashed == 1 else 's', ', %d deleted' % deleted if deleted else ''))
+        return True
 
     def render_playblast(self):
         """MoonLightIPR Playblast: the animation rendered on the graphics card into a folder of PNGs, and played."""

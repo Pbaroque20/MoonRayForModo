@@ -68,6 +68,12 @@ class Watch:
             return said + '  \u00b7  time left known after the first frame'
         return said + '  \u00b7  about %s left (%s a frame)' % (clock(left), clock(each))
 
+    def took(self):
+        """How long the run took, once it is over, and a frame on average where any was rendered in it."""
+        said = 'Took %s' % clock(self.now() - self.started)
+        each = self.per_frame()
+        return said if each is None else said + '  \u00b7  %s a frame' % clock(each)
+
     def bar(self):
         """The bar's value of 1000: frames done and the one being rendered by its progress."""
         if self.total <= 0:
@@ -124,15 +130,35 @@ def progress(sequence, value, label):
 
 
 def ended(sequence, status, message=None):
-    """The sequence has stopped: done or canceled, its window closes; failed, it stays with the reason."""
+    """The sequence has stopped, and its window stays, saying how: every frame rendered, its Cancel become OK;
+    canceled (or stopped after a frame), Close, with the frames kept; failed, Close, with the reason. The user,
+    2026-12-21: "when animation completes there's no way for the dialogue to close. it stays open even if you press
+    cancel. so there should be a button which changes Cancel to OK", then "after cancelling, the button should change to
+    close. when the animation ends, it changes to OK"."""
     window = _WINDOWS.pop(id(sequence), None)
     if window is None:
         return
+    held = getattr(sequence, '_progress_watch', None)
+    every = held is not None and held.done >= held.total
     if status == 'failed' and message:
         window.failed(message)
+    elif status == 'complete' or every:
+        window.complete()
     else:
-        window.done = True
-        window.close()
+        window.canceled()
+
+
+def canceled_text(watch, folder):
+    """What the window says once the animation is canceled: (heading, the line under the bar)."""
+    kept = '1 frame kept' if watch.done == 1 else '%d frames kept' % watch.done
+    return ('Animation canceled  \u00b7  %s of %d' % (kept, watch.total),
+            'In %s. Render missing frames takes it up from there.' % folder)
+
+
+def complete_text(watch, folder):
+    """What the window says once every frame is rendered: (heading, the line under the bar)."""
+    frames = '1 frame' if watch.total == 1 else '%d frames' % watch.total
+    return 'Animation complete  \u00b7  ' + frames, 'Every frame is in ' + str(folder)
 
 
 def question_text(done):
@@ -167,7 +193,10 @@ def _window_class():
         def __init__(self, sequence):
             panel = sequence.panel
             super().__init__(panel.window() if hasattr(panel, 'window') else None)
-            self.sequence, self.done = sequence, False
+            # Whether the animation is over (complete, canceled or failed). Not 'done': that is QDialog's own done(),
+            # which close and reject call to hide the dialog. Named so, a True put in its place, the window never closed,
+            # by Cancel nor OK nor its frame (the user, 2026-12-21: "OK does not close the window").
+            self.sequence, self.over = sequence, False
             self.setWindowTitle('Render Animation')
             self.setModal(False)
             self.setMinimumWidth(460)
@@ -215,7 +244,7 @@ def _window_class():
             self.tick.start()
 
         def refresh(self):
-            if self.done:
+            if self.over:
                 return
             held = watched(self.sequence)
             self.heading.setText(held.heading(getattr(self.sequence, 'frame', 0)))
@@ -237,7 +266,7 @@ def _window_class():
             self.after.setText('Stopping After This Frame' if on else 'Stop After This Frame')
 
         def ask_cancel(self):
-            if self.done or not getattr(self.sequence, 'running', False):
+            if self.over or not getattr(self.sequence, 'running', False):
                 self.close()
                 return
             held = watched(self.sequence)
@@ -252,8 +281,39 @@ def _window_class():
             if asked.clickedButton() is stop:
                 cancel(self.sequence)
 
+        def complete(self):
+            """Every frame rendered: said so, the bar full, the time it took; OK closes the window."""
+            self.over = True
+            self.tick.stop()
+            held = watched(self.sequence)
+            heading, line = complete_text(held, getattr(self.sequence, 'directory', ''))
+            self.heading.setText(heading)
+            self.bar.setValue(1000)
+            self.now.setText(line)
+            self.now.setStyleSheet('')
+            self.times.setText(held.took())
+            self.after.setEnabled(False)
+            self.cancel.setText('OK')
+            self.cancel.setToolTip('Close this window')
+            self.cancel.setDefault(True)
+
+        def canceled(self):
+            """Canceled, or stopped after a frame: the frames kept said; Close closes the window."""
+            self.over = True
+            self.tick.stop()
+            held = watched(self.sequence)
+            heading, line = canceled_text(held, getattr(self.sequence, 'directory', ''))
+            self.heading.setText(heading)
+            self.bar.setValue(int(round(1000 * min(1.0, held.done / max(1, held.total)))))
+            self.now.setText(line)
+            self.now.setStyleSheet('')
+            self.times.setText(held.took())
+            self.after.setEnabled(False)
+            self.cancel.setText('Close')
+            self.cancel.setToolTip('Close this window')
+
         def failed(self, message):
-            self.done = True
+            self.over = True
             self.tick.stop()
             self.heading.setText('Animation stopped')
             self.now.setText(str(message)[:300])
@@ -263,7 +323,7 @@ def _window_class():
             self.cancel.setText('Close')
 
         def closeEvent(self, event):
-            if not self.done and getattr(self.sequence, 'running', False):
+            if not self.over and getattr(self.sequence, 'running', False):
                 # Closed by its frame: the same as Cancel, asked first; the window stays if the render goes on.
                 event.ignore()
                 self.ask_cancel()

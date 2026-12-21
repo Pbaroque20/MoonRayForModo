@@ -3579,8 +3579,15 @@ extern "C" __global__ void __raygen__moonlightipr() {
                 seenLight = true;
             }
             if (seenLight) {
-                PASS_NOW(PASS_EMISSION);
-                if (!params.aovPass || params.aovPass == PASS_EMISSION) radiance += throughput * shining;
+                // Past every surface (nothing behind it), the light seen is background, as the sky is: the alpha leaves
+                // it out (__raygen__aovs meets no surface), so a picture saved with alpha takes it out with the sky, and
+                // a soft edge before it keeps none of it. Left in Emission, the coffee maker's edges blurred by depth of
+                // field before its rect lights saved with a light rim (the user, 2026-12-21), as in MoonRay before its
+                // Environment background took every light seen there (options.AOVS, C<Ts>*<L.>). Before a surface,
+                // which it hides, it is the light's own (Emission), opaque in alpha as that surface is.
+                const unsigned seenPass = hit.valid ? PASS_EMISSION : PASS_BACKGROUND;
+                PASS_NOW(seenPass);
+                if (!params.aovPass || params.aovPass == seenPass) radiance += throughput * shining;
                 guideAlbedo = make_float3(fminf(shining.x, 1.0f), fminf(shining.y, 1.0f), fminf(shining.z, 1.0f));
                 guideNormal = -direction;
                 break;
