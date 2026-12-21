@@ -88,7 +88,8 @@ class DragRenderBooleans(unittest.TestCase):
         self.assertLess(asked, tick.index('self._submit('))
         block = tick[asked:tick.index('reuse=not full and not changed')]
         self.assertIn('self.release_timer.start();return', block)
-        self.assertIn('self.changes.items.update(items)', block)
+        # Put back for the release with what was told of (changes.put_back keeps the channel marks too).
+        self.assertIn('self.changes.put_back(full,items)', block)
 
 
 if __name__ == '__main__':

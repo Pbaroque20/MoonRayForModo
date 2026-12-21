@@ -185,6 +185,15 @@ class Changes(lxifc.SceneItemListener):
     def consume(self):
         result=(self.full or not self.registered,set(self.items));self.full=False;self.items.clear()
         self.consumed_channels=set(self.channel_items);self.channel_items.clear();return result
+    def put_back(self,full,items):
+        """What consume handed out, put back to be looked at later (a drag's release): the items with the mark of those
+        whose channels changed (consumed_channels). Put back without it, a texture layer's Invert clicked while the mouse
+        button was still down (it changes as the button goes down) waited for the release and was then taken for a
+        material's settings written again with nothing to render anew (panel._materials_as_rendered): MoonLightIPR kept
+        the picture from before it, until some other edit (the user, 2026-12-21: "it's when i apply the invert option
+        where moonlight has trouble updating")."""
+        self.full=self.full or bool(full);items=set(items);self.items.update(items)
+        self.channel_items.update(items&self.consumed_channels)
     def close(self):
         if self.registered:
             self.registered=False

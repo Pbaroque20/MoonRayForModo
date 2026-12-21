@@ -45,6 +45,10 @@ def start_word(active, again, pausing=False):
 
 # What the status says while Modo's thread reads the whole scene, Modo held meanwhile (Render, and realtime alike).
 READING = "Reading Modo's scene graph..."
+# The preview engine last chosen in this run of Modo: a preview window made anew (a workspace switched to) opens on it.
+CHOSEN_ENGINE = [None]
+# The Denoisers of Render Settings by name, for what Safe Denoising says it denoises with (denoising.ENGINES).
+DENOISER_NAMES = {'optix': 'OptiX', 'oidn_cpu': 'Open Image Denoise'}
 # Always offered in the buffer list; choosing one adds the output to the scene if it lacks it.
 # Modo's own style draws menu entries hard against the edge.
 MENU_STYLE = 'QMenu::item { padding: 5px 24px 5px 24px; } QMenu::separator { height: 1px; margin: 4px 10px; }'
@@ -337,10 +341,12 @@ class Panel(Tools, QtWidgets.QWidget):
         self.preview_engine.addItem('MoonRay', 'moonray')
         self.preview_engine.addItem('MoonRay LS', 'moonray_ls')
         self.preview_engine.addItem('MoonLightIPR', 'moonlightipr')
-        # The window opens on the engine named in Preferences, MoonRay unless that is changed. The engine it was
-        # last left on is not remembered: a window that opened on a realtime engine would be one that renders
-        # before it is asked to.
-        stored=self.preferences.get('open_engine')
+        # The window opens on the engine named in Preferences, MoonRay unless that is changed; within one run of Modo,
+        # on the engine last chosen (CHOSEN_ENGINE): switching workspaces makes the window anew, and it came back on
+        # MoonRay with MoonLightIPR chosen before (the user, 2026-12-21: "switching workspaces resets the engine to
+        # moonray, when, for example, moonlightIPR, was selected before"). Nothing renders for it: realtime is switched
+        # on with its button alone.
+        stored=CHOSEN_ENGINE[0] or self.preferences.get('open_engine')
         self.preview_engine.setCurrentIndex(max(0,self.preview_engine.findData(stored)))
         self.preview_engine.setToolTip('MoonRay: the full render, once, as an output render would be.\n'
                                        'MoonRay LS (low sample): a quick MoonRay render, once, at fewer samples and a smaller size.\n'
@@ -630,20 +636,31 @@ class Panel(Tools, QtWidgets.QWidget):
             from . import native
             if self._xpu2_previews():smart.setEnabled(False);smart.setToolTip("Smart Render is MoonRay's; XPU2 renders the preview.")
         except Exception:pass
+        # Nor to MoonRay LS, nor to RT with MoonRay XPU (_denoise_switches_away): greyed, saying so.
+        away=self._denoise_switches_away()
+        if away:smart.setEnabled(False);smart.setToolTip('Smart Render does not apply to %s.'%away)
         menu.addMenu(smart);self._smart_menu=smart
-        # Safe Denoising itself, chosen here as in the scene's render settings: off, or on with one denoiser or the
-        # other. The foot of the picture says when it is on. (The menu and its actions are made first and then added:
-        # what a menu makes for a label cannot be used afterwards in Modo's Qt.)
+        # Safe Denoising itself: on or off. It denoises with the Denoiser chosen in Render Settings, which is not chosen
+        # here (the user, 2026-12-21: "safe denoising, right click menu shoudl be either on/off, because the denoiser
+        # method would be driven by render settings"); with that Off, On is greyed, saying so. The foot of the picture
+        # says when it is on. (The menu and its actions are made first and then added: what a menu makes for a label
+        # cannot be used afterwards in Modo's Qt.)
         safe=QtWidgets.QMenu('Safe Denoising',menu);safe.setStyleSheet(MENU_STYLE);safe.setToolTipsVisible(True)
         try:chosen=self._settings_values()['denoising']
         except Exception:chosen={}
-        now=chosen.get('engine','off') if chosen.get('safe') else 'off'
-        for words,engine,tip in (('Off','off','MoonRay renders as usual. A render stopped by hand keeps its beauty and its denoised picture.'),
-                                 ('OptiX','optix','MoonRay saves its picture as it renders, so that a render stopped by hand is kept with all its buffers and can be continued; denoised on the graphics card.'),
-                                 ('Open Image Denoise','oidn_cpu','The same, denoised on the processor.')):
-            action=QtWidgets.QAction(words,safe);action.setCheckable(True);action.setChecked(engine==now);action.setToolTip(tip)
-            action.triggered.connect(lambda checked=False,engine=engine:self._safe_chosen(engine));safe.addAction(action)
+        denoiser=chosen.get('engine','off')
+        now=bool(chosen.get('safe')) and denoiser!='off'
+        named=DENOISER_NAMES.get(denoiser)
+        for words,value,tip in (('Off',False,'MoonRay renders as usual. A render stopped by hand keeps its beauty and its denoised picture.'),
+                                ('On',True,'MoonRay saves its picture as it renders, so that a render stopped by hand is kept with all its buffers and can '
+                                 'be continued; denoised with %s, the Denoiser chosen in Render Settings.'%named if named else
+                                 'Choose a Denoiser in Render Settings first: Safe Denoising denoises with it.')):
+            action=QtWidgets.QAction(words,safe);action.setCheckable(True);action.setChecked(value==now);action.setToolTip(tip)
+            if value and not named:action.setEnabled(False)
+            action.triggered.connect(lambda checked=False,value=value:self._safe_chosen(value));safe.addAction(action)
         # Under XPU2 too: its renders save between sampling generations, and Stop saves where it stands, to be continued.
+        # Not MoonRay LS, nor RT with MoonRay XPU (_denoise_switches_away): greyed, saying so.
+        if away:safe.setEnabled(False);safe.setToolTip('Safe Denoising does not apply to %s.'%away)
         menu.addMenu(safe);self._safe_menu=safe
         menu.addSeparator()
         menu.addAction('Copy Image',self.copy_image)
@@ -1356,7 +1373,7 @@ class Panel(Tools, QtWidgets.QWidget):
                     # or the meshes it changed read again (a draft's lines are of their shapes alone, and points pulled
                     # are drawn as they move). One that needs the whole scene read again waits for the button to come
                     # up: what Modo told of is put back to be looked at then.
-                    self.changes.full=self.changes.full or full;self.changes.items.update(items);return
+                    self.changes.put_back(full,items);return
                 # But the first step of a drag often makes something new in the scene (an item's first move gives it
                 # a place of its own), which needs the scene read whole. That is done once in a drag, so that the
                 # rest of it can be followed.
@@ -1558,12 +1575,24 @@ class Panel(Tools, QtWidgets.QWidget):
         return pauses(self._engine(),self._xpu2_previews(),safe,realtime=self._following or self.ipr_mode.isChecked(),
                       draft=self.draft.isChecked(),output=bool(output) or self._output_busy())
 
+    def _denoise_switches_away(self):
+        """What Smart Render and Safe Denoising do not apply to as the preview now renders, in a few words, or None:
+        MoonRay LS, and RT with MoonRay on the standard XPU (render.py leaves both out for them). The user, 2026-12-21:
+        "smart render/safe denoise should not apply to RT XPU moonray and moonray LS". XPU2's RT is as it was."""
+        try:
+            if self._engine()=='moonlightipr':return None
+            if self._low():return 'MoonRay LS'
+            if (self._following or self.ipr_mode.isChecked()) and not self._xpu2_previews():return 'RT with MoonRay XPU'
+        except Exception:return None
+        return None
+
     def _smart_on(self):
-        """Whether Smart Render is on for the scene."""
+        """Whether Smart Render is on for the scene, and applies to the preview as it renders."""
         from . import denoising, native
         try:
             values=self._settings_values()
             if native.xpu2_renders(values.get('execution_mode','auto')):return False
+            if self._denoise_switches_away():return False
             return denoising.settings(values['denoising'])['smart']!='off'
         except Exception:return False
 
@@ -1709,20 +1738,25 @@ class Panel(Tools, QtWidgets.QWidget):
         self.status.setText('Smart Render is off.' if level=='off' else 'Smart Render is on: a MoonRay render stops once it is clean enough for the denoiser.'
                             +(' Safe Denoising is switched off.' if was else '')+(' The Denoiser is set to %s.'%('OptiX' if stored['engine']=='optix' else 'Open Image Denoise') if given else ''))
 
-    def _safe_chosen(self,engine):
-        """Safe Denoising chosen from the picture's menu: off, or on with a denoiser. Written to the scene's settings,
-        as its render settings write them: the denoiser itself is left as it is when Safe Denoising is switched off."""
+    def _safe_chosen(self,on):
+        """Safe Denoising switched on or off from the picture's menu, written to the scene's settings as its render
+        settings write it. The Denoiser is Render Settings' own, left as it is: switched on with it Off, nothing is
+        written and the status says to choose one. (A denoiser's name, as the menu once offered, is taken as on.)"""
+        on=bool(on) and on!='off'
         try:
             from .denoising import one_or_other
             stored=dict(self._settings_values()['denoising']);was=stored.get('smart','off')!='off'
-            if engine=='off':stored['safe']=False
-            else:stored.update(engine=engine,safe=True)
+            named=DENOISER_NAMES.get(stored.get('engine','off'))
+            if on and not named:
+                self.status.setText('Choose a Denoiser in Render Settings first: Safe Denoising denoises with it.');return
+            stored['safe']=on
             one_or_other(stored,'safe')
             if not self._store(denoising=stored):return
         except Exception as exc:
             self.status.setText('Cannot set Safe Denoising: '+str(exc));return
         self._hud_update()
-        self.status.setText('Safe Denoising is off.' if engine=='off' else 'Safe Denoising is on, with %s.'%('OptiX' if engine=='optix' else 'Open Image Denoise')+(' Smart Render is switched off.' if was else ''))
+        self.status.setText('Safe Denoising is on, with %s (the Denoiser in Render Settings).'%named+(' Smart Render is switched off.' if was else '')
+                            if on else 'Safe Denoising is off.')
 
     def _hud_words(self):
         """The modes worth saying at the foot of the picture: each a line."""
@@ -1734,15 +1768,17 @@ class Panel(Tools, QtWidgets.QWidget):
             if self._preview_blurred() and not (self._engine()=='moonlightipr' and not self._moonlightipr_blur()):words.append('Motion Blur')
             from . import native
             xpu2=native.xpu2_renders(values.get('execution_mode','auto'))
+            # Neither said under RT with MoonRay XPU, where neither applies (_denoise_switches_away).
+            away=self._denoise_switches_away()
             if self.preview_engine.currentData()=='moonray' and values['denoising'].get('safe') and values['denoising'].get('engine','off')!='off' \
-                    and not xpu2:
+                    and not xpu2 and not away:
                 words.append('Safe Denoiser')
             level=values['denoising'].get('smart','off')
             # Not while XPU2 renders the preview: Smart Render is MoonRay's, and is not applied then (render.py).
             # With the Denoiser Off it is not applied either (denoising.settings): said, not shown as if it were.
-            if self.preview_engine.currentData()=='moonray' and level!='off' and not xpu2 and values['denoising'].get('engine','off')=='off':
+            if self.preview_engine.currentData()=='moonray' and level!='off' and not xpu2 and not away and values['denoising'].get('engine','off')=='off':
                 words.append('Smart Render: needs a Denoiser')
-            elif self.preview_engine.currentData()=='moonray' and level!='off' and not xpu2:
+            elif self.preview_engine.currentData()=='moonray' and level!='off' and not xpu2 and not away:
                 from .smart_render import LEVELS
                 watch=getattr(self.renderer,'smart',None)
                 read=getattr(watch,'noise',None) if self._rendering else None
@@ -1934,6 +1970,8 @@ class Panel(Tools, QtWidgets.QWidget):
         return self.preview_engine.currentData()=='moonray_ls'
 
     def _engine_changed(self,index):
+        # The engine chosen, for a window made anew in this run of Modo (a workspace switched to).
+        if not self.disposed:CHOSEN_ENGINE[0]=self.preview_engine.currentData() or CHOSEN_ENGINE[0]
         live=self._live()
         # Whatever was rendering or being followed is stopped: nothing renders for a change of engine. A realtime
         # engine is chosen with realtime off, and is switched on with its button, so that none starts by accident.
@@ -3725,15 +3763,12 @@ class Panel(Tools, QtWidgets.QWidget):
                 # again"): each step's cuts are worked out in a fraction of a second (render_booleans' running sdf_bake),
                 # and MoonLightIPR is sent the changed cut faces alone, not the meshes it holds.
                 self._drag_count('waited: a Render Boolean')
-                self.changes.full=self.changes.full or full;self.changes.items.update(items)
+                self.changes.put_back(full,items)
                 self.release_timer.start();return
             reuse=not full and not changed and bool(items or settling or released) and self._geometry_cache is not None
             if reuse:
                 from .incremental import classify
                 reuse=classify(modo.Scene(),items,self._geometry_cache) if items else True
-            # A material's settings written again with nothing to render anew (a node moved or added unwired in the graph
-            # editor): the picture stands.
-            if reuse=='materials' and not settling and self._materials_as_rendered(items,self.changes.consumed_channels):return
             sky=False
             if held and reuse is True:
                 # A physically based sky is painted again for every place its sun is put, which a drag cannot keep
@@ -3747,8 +3782,14 @@ class Panel(Tools, QtWidgets.QWidget):
                 self._drag_count('waited: '+('the scene read whole' if full else 'settings or time changed' if changed
                                              else 'sky' if sky else 'no reading kept' if self._geometry_cache is None
                                              else 'edit is %s'%(type(reuse).__name__ if isinstance(reuse,dict) else reuse)))
-                self.changes.full=self.changes.full or full;self.changes.items.update(items)
+                self.changes.put_back(full,items)
                 self.release_timer.start();return
+            # A material's settings written again with nothing to render anew (a node moved or added unwired in the graph
+            # editor): the picture stands. Judged once the edit is taken up, not while it waits for the release (above):
+            # judging notes the material's form as rendered (nodes.FORMS), so an edit judged and then held back was, at
+            # the release, the form already noted, and dropped. A graph image node's Invert pressed on a presence with the
+            # mouse button still down was never rendered (the user, 2026-12-21: "sometimes it never updates").
+            if reuse=='materials' and not settling and self._materials_as_rendered(items,self.changes.consumed_channels):return
             if held and reuse not in (True,'transforms','materials') and not sky and not getattr(self,'_live_drag_read',False):
                 # The first step of a drag often makes something new in the scene (an item's first move gives it a
                 # place of its own), which needs the scene read whole. That is done once in a drag, so that the rest
@@ -3762,7 +3803,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 # release (viewport navigation). Of those it reports, only light, transform and
                 # material edits are followed live; reading meshes or the whole scene in the
                 # middle of a tool waits for the release.
-                self.changes.full=self.changes.full or full;self.changes.items.update(items)
+                self.changes.put_back(full,items)
                 self.release_timer.start();return
             # MoonLightIPR with motion blur, or XPU2's realtime: once an edit is let go, the scene is read at both ends of the shutter as well
             # (three readings in all). A material edit, or a move of items (the camera among them) none of whose channels is animated, to a scene
@@ -3916,7 +3957,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 from .incremental import surroundings
                 if self._surroundings is not None and surroundings(scene)!=self._surroundings:
                     self._drag_count('waited: what lights the scene from around it changed')
-                    self.changes.items.update(items);self.release_timer.start();return
+                    self.changes.put_back(False,items);self.release_timer.start();return
             if held and self.preview_engine.currentData()=='moonray_ls':
                 # Host notices already establish a drag edit. Hash once after release, not on every move.
                 self._live_digest_pending=True

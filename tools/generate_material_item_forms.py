@@ -111,6 +111,10 @@ for i, shader in enumerate([''] + sorted(catalog)):
         made = ET.SubElement(parent, 'list', type='Control', val='cmd moonray.material.map%d_%d ?' % (i, j))
         atom(made, 'Label', plain(spec.get('label', key.replace('_', ' '))) + ' image')
         atom(made, 'Tooltip', 'Load an image for this input, or remove it. It appears as a node in the graph editor')
+        # And its Invert: the image node's own, the same tick as in the graph editor; greyed with no image.
+        made = ET.SubElement(parent, 'list', type='Control', val='cmd moonray.material.invert%d_%d ?' % (i, j))
+        atom(made, 'Label', plain(spec.get('label', key.replace('_', ' '))) + ' invert')
+        atom(made, 'Tooltip', "Invert this input's image: one less its value, as the image node's Invert in the graph editor")
     found = ramps.groups(catalog[shader]['attributes'])
     members = {member: positions for positions, held in found.items() for member in held[1:]}
     for j, (key, spec) in enumerate(sorted(catalog[shader]['attributes'].items())):
