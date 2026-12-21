@@ -13,6 +13,7 @@ alpha channel, the alpha in a corner (sky) and in the middle (ball), and over it
 its colour goes above its alpha (above it only where straight: premultiplied colour is never more than its alpha).
 Writes test-results/save-image/ (report.json and the files); Modo then quits."""
 import json
+import os
 import pathlib
 import shutil
 import time
@@ -25,7 +26,13 @@ from PySide2 import QtCore, QtGui
 OUT = pathlib.Path(r'C:\Users\Raphael Tobar\MoonRayForModo\test-results\save-image')
 shutil.rmtree(str(OUT), ignore_errors=True)
 OUT.mkdir(parents=True, exist_ok=True)
-ENGINES = ['moonlightipr', 'moonray']
+ENGINES = (os.environ.get('PROBE_ENGINES') or 'moonlightipr,moonray').split(',')
+# PROBE_SCENE: a scene of the user's opened as it is (never saved) in place of the ball. PROBE_STOP_AFTER: seconds
+# after which a MoonRay render is stopped part way, as Stop does (the user, 2026-12-21: "xpu moonray didn't save alpha
+# but switched to xpu2 and the dialogue popped up", the dragon test scene). Engine 'moonray-xpu': MoonRay on the
+# standard XPU, XPU2 switched off in this Modo alone.
+SCENE = os.environ.get('PROBE_SCENE')
+STOP_AFTER = float(os.environ.get('PROBE_STOP_AFTER') or 0)
 SAVES = [('jpg', 'jpg', None), ('png-none', 'png8', 'none'), ('png-straight', 'png8', 'straight'),
          ('png-premultiplied', 'png8', 'premultiplied')]
 result = {'engines': {}, 'errors': []}
@@ -48,6 +55,11 @@ def later(ms, step):
 
 
 def build():
+    if SCENE:
+        lx.eval('!scene.open {%s} normal' % SCENE)
+        lx.eval('moonray.page preview')
+        later(8000, next_engine)
+        return
     scene = modo.Scene()
     mesh = scene.addMesh('Ball')
     lx.eval('select.item {%s} set' % mesh.id)
@@ -92,16 +104,31 @@ def next_engine():
         finish()
         return
     engine = held['engine'] = ENGINES.pop(0)
-    p.preview_engine.setCurrentIndex(p.preview_engine.findData(engine))
+    from moonray_modo import native
+    if engine == 'moonray-xpu':
+        held.setdefault('xpu2', native.xpu2)
+        native.xpu2 = lambda: False
+    elif 'xpu2' in held:
+        native.xpu2 = held['xpu2']
+    p._sync_engines()
+    p.preview_engine.setCurrentIndex(p.preview_engine.findData('moonray' if engine.startswith('moonray') else engine))
     p.buffer.setCurrentIndex(max(0, p.buffer.findData('beauty')))
-    result['engines'][engine] = {'saves': {}}
+    result['engines'][engine] = {'saves': {}, 'xpu2': bool(native.xpu2())}
     held['began'] = time.monotonic()
+    held.pop('stopped', None)
     later(1500, lambda: (p.start.click(), later(3000, wait_done)))
 
 
 def wait_done():
     p, engine = held['panel'], held['engine']
     took = time.monotonic() - held['began']
+    if STOP_AFTER and engine != 'moonlightipr' and p._rendering and 'stopped' not in held and took >= STOP_AFTER:
+        # Stopped part way, as Stop does: the picture as it stands is kept (render.keep_progress).
+        held['stopped'] = round(took, 1)
+        result['engines'][engine]['stopped_after'] = held['stopped']
+        p.start.click()
+        later(1000, wait_done)
+        return
     if engine == 'moonlightipr':
         ready = p._moonlightipr_linear('beauty') is not None and not p._rendering
     else:

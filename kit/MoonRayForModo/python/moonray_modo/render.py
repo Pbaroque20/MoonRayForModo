@@ -392,7 +392,14 @@ class Renderer(QtCore.QObject):
         # The guides, with the fur matte and the flakes' light where this render makes them (Keep Fine Detail, Keep
         # Metallic Flakes), and the beauty last.
         views=['denoise_albedo','denoise_normal']+['denoise_'+key for key in ('fine','flakes') if key in (self.denoise_guides or {})]+['beauty']
-        self.gather=gather={'want':[view for view in views for _ in range(5)],'got':{}}
+        # And, after the beauty, its Alpha and Environment background where the render makes them: the picture kept is
+        # then saved with its alpha as a finished one is (Save Image's PNG, Export AOVs). Kept with only the beauty and
+        # the guides, a MoonRay XPU render stopped part way (by hand, or by Smart Render) had no alpha to save, where
+        # XPU2, which finishes its frame, had (the user, 2026-12-21: "xpu moonray didn't save alpha but switched to xpu2
+        # and the dialogue popped up"). Not waited for: what came of the rest is kept without them (_gathered).
+        extra=[key for key in ('alpha','environment_background') if key in (getattr(self,'preview_files',None) or {})]
+        views+=extra
+        self.gather=gather={'want':[view for view in views for _ in range(5)],'got':{},'needed':set(views)-set(extra)}
         self.pending=None
         if holds(self.active['runtime']):
             # A MoonRay that can hand over several views at one asking hands each over once, with no waiting on the
@@ -411,6 +418,9 @@ class Renderer(QtCore.QObject):
         if getattr(self,'gather',None) is not gather:return
         self.gather=None
         done=False
+        # Out of time with the beauty and the guides all in, only the alpha or the Environment background still to
+        # come: kept without them, as before they were asked for.
+        if not whole and gather.get('needed') and gather['needed']<=set(gather['got']):whole=True
         if whole and not self.closed and not self.canceled and self.active:
             done=self.buffers.keep({key:taken[-3:] for key,taken in gather['got'].items()},self.active['runtime'],self.active['snapshot'],self.backend_status)
         self.session.select_view('beauty')
@@ -606,12 +616,14 @@ class Renderer(QtCore.QObject):
         self.progress_state=Progress()
         self.progress_timer.start()
         # Smart Render watches a MoonRay preview's picture as it comes on (not one that follows the scene, nor an
-        # output, nor MoonLightIPR's).
+        # output, nor MoonLightIPR's, nor MoonRay LS's (_ipr), nor RT's (_realtime): the user, 2026-12-21, "smart
+        # render/safe denoise should not apply to RT XPU moonray and moonray LS").
         self.smart=None
         try:
             level=denoising.settings(self.active['snapshot'].get('denoising',{}))['smart']
             # Not while XPU2 renders the preview: Smart Render is MoonRay's.
             if level!='off' and not self.active['output'] and not self.active['moonlightipr'] and not self.active.get('linear_preview') and not self.active['snapshot'].get('_ipr') \
+                    and not self.active['snapshot'].get('_realtime') \
                     and not native.xpu2_renders(self.active['snapshot'].get('execution_mode','auto')):
                 from .smart_render import Watch
                 self.smart=Watch(level,time.monotonic)
@@ -896,7 +908,11 @@ class Renderer(QtCore.QObject):
             # Safe denoising: MoonRay saves each file it is writing every few seconds, to be finished with on Stop.
             self.safe_files=[];snapshot.pop('_safe',None)
             # XPU2's too: it saves between its sampling generations and where a stop leaves it, which Continue takes up.
-            if denoising.settings(snapshot.get('denoising',{}))['safe'] and not snapshot.get('_ipr') and not snapshot.get('_recovery') and not request.get('linear_preview'):
+            # Not MoonRay LS's (_ipr), nor RT's with MoonRay XPU (_realtime, not XPU2): a picture that follows the scene
+            # is never one to finish from what was saved (the user, 2026-12-21: "smart render/safe denoise should not
+            # apply to RT XPU moonray and moonray LS").
+            xpu_rt=bool(snapshot.get('_realtime')) and not snapshot.get('_xpu2')
+            if denoising.settings(snapshot.get('denoising',{}))['safe'] and not snapshot.get('_ipr') and not xpu_rt and not snapshot.get('_recovery') and not request.get('linear_preview'):
                 data=self.current_base.with_suffix('.resume-data.exr')
                 snapshot['_safe']={'data':str(data)}
                 self.safe_written=set();self.safe_whole=False;self.safe_tail='';self.saved_at=None;self.kept_behind=None
