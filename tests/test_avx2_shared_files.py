@@ -169,8 +169,12 @@ class CitationTests(unittest.TestCase):
         text = (ROOT / 'THIRD_PARTY.md').read_text(encoding='utf-8')
         start = text.index('## Runtime libraries\n')
         runtime = text[start:text.index('\n## ', start)]
-        for row in ('| ffmpeg | ', '| openimageio | ', '| embree | ', '| openimagedenoise | ', '| x265 | ', '| opencolorio | '):
+        for row in ('| openimageio | ', '| embree | ', '| openimagedenoise | ', '| x265 | ', '| opencolorio | '):
             self.assertIn(row, runtime)
+        # OpenImageIO built here without FFmpeg (tools/build_oiio.py, 2026-12-20): FFmpeg and what only it loaded are gone.
+        self.assertIn('| openimageio | 3.1.17.0-3, built here without FFmpeg and OpenCV |', runtime)
+        for gone in ('| ffmpeg | ', '| gstreamer | ', '| opencv | ', '| xvidcore | '):
+            self.assertNotIn(gone, runtime)
         self.assertIn('https://repo.msys2.org/mingw/sources/', runtime)
         self.assertIn('`runtime/avx2/modo-avx2-shared.json`', runtime)
         self.assertLess(start, text.index('## MoonLightIPR'))

@@ -45,7 +45,12 @@ elif 'MODO_ISA:STRING=avx2' in cache:
     raise ValueError('The fallback must use an AVX build.')
 if not (build / 'bin/moonray.exe').is_file():
     raise SystemExit('The native renderer has not been built yet.')
-search = [build / 'bin', build / 'log4cplus/bin', tools]
+# OpenImageIO, oiiotool and maketx built without FFmpeg (tools/build_oiio.py), found before the toolchain's MSYS2 build,
+# which loads FFmpeg (GPL 3.0) and OpenCV's video module for movie files no one reads.
+oiio = root / 'build/oiio/bin'
+if not (oiio / 'libOpenImageIO-3.1.dll').is_file():
+    raise SystemExit('Build OpenImageIO without FFmpeg first: tools/build_oiio.py')
+search = [build / 'bin', build / 'log4cplus/bin', oiio, tools]
 if args.xpu: search.append(root/'toolchain/xpu/cuda_cudart-windows-x86_64-12.8.90-archive/bin')
 available = {path.name.lower(): path for directory in reversed(search)
              for path in directory.iterdir() if path.is_file()}
@@ -86,8 +91,8 @@ for name in ('modo_abc_reader.exe', 'modo_fur_grow.exe', 'modo_hair_grow.exe', '
 if (build/'bin/modo_rdl_import.exe').is_file(): pending.append(build/'bin/modo_rdl_import.exe')
 if (build/'bin/modo_display_stream.exe').is_file(): pending.append(build/'bin/modo_display_stream.exe')
 if (build/'bin/denoise.exe').is_file(): pending.append(build/'bin/denoise.exe')
-pending.append(tools / 'maketx.exe')
-pending.append(tools / 'oiiotool.exe')
+pending.append(oiio / 'maketx.exe')
+pending.append(oiio / 'oiiotool.exe')
 pending += [path for path in (build / 'bin').iterdir()
             if path.suffix.lower() in ('.dll', '.so', '.proxy')]
 pending += list(tools.glob('*OpenImageDenoise*cpu*.dll'))
@@ -122,6 +127,11 @@ while pending:
             continue
         else:
             raise RuntimeError('Missing native DLL dependency: ' + name + ' required by ' + source.name)
+# A runtime staged over an older one keeps the older one's libraries (previous, above): FFmpeg's among them, from when
+# OpenImageIO loaded it. Stage into a new folder then.
+ffmpeg = sorted(name for name in manifest if name.startswith(('avcodec', 'avformat', 'avutil', 'swscale', 'libopencv')))
+if ffmpeg:
+    raise SystemExit('The staged runtime holds ' + ', '.join(ffmpeg) + ', carried from an older staging: stage into a new folder')
 # OIDN's Windows module loader requests this unprefixed basename even in
 # MinGW builds; keep the imported lib-prefixed binary and a loader alias.
 oidn_cpu = tools/'libOpenImageDenoise_device_cpu.dll'

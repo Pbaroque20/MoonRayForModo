@@ -1,0 +1,18 @@
+{
+  "note": "OpenImageIO for the runtime, built by tools/build_oiio.py from MSYS2's own source package and recipe without FFmpeg and OpenCV. Both files are signed by MSYS2 (checked with the toolchain's keyring) and kept in downloads/oiio-src, which Git ignores.",
+  "openimageio": {
+    "recipe": "mingw-w64-openimageio 3.1.17.0-3",
+    "url": "https://repo.msys2.org/mingw/sources/mingw-w64-openimageio-3.1.17.0-3.src.tar.zst",
+    "file": "downloads/oiio-src/mingw-w64-openimageio-3.1.17.0-3.src.tar.zst",
+    "bytes": 55930600,
+    "sha256": "14562b7c567075d52392727170cf8dd59c407a49c4845e18af6793352f37021d",
+    "upstream_sha256": "9cc504323ea4653f8faaddbaa6be3058c8523194a9a71e21b9d8ce94c8971575"
+  },
+  "robin_map": {
+    "package": "mingw-w64-ucrt-x86_64-robin-map 1.4.1-1",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-robin-map-1.4.1-1-any.pkg.tar.zst",
+    "file": "downloads/oiio-src/mingw-w64-ucrt-x86_64-robin-map-1.4.1-1-any.pkg.tar.zst",
+    "bytes": 22804,
+    "sha256": "b66e1ea1c730d18a8daa06fa17d7c7da28ed23268e0411a97b102ca882b32717"
+  }
+}
