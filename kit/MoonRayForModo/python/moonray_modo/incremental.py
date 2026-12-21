@@ -596,6 +596,12 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
             for owner in scene.item(held).itemGraph('xfrmCore').forward():
                 carried.add(owner.id);carried.update(child.id for child in owner.children(recursive=True))
         if identities and not carried:return _refused('what moves cannot be told')
+        # A texture locator moved or turned (an environment picture's rotation, a projected texture's place): what it
+        # places is read anew, not where it stands. The scene records an environment's rotation as numbers, not by the
+        # locator's name, so named_by_place below did not catch it: each step of turning an HDRI went out with the
+        # environment as it was, XPU2 RT redrawing the same light, and the release too, until a value was typed (a
+        # tester, 2026-12-21: "It doesn't pick up the changes when dragging, but when entering values they are used").
+        if any(scene.item(held).type=='txtrLocator' for held in carried):return _refused('a texture locator')
         known=transform_targets(scene,identities) if identities else set()
         targets=carried if known is None else known
         if identity in targets:camera_moved=True

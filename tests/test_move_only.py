@@ -68,6 +68,16 @@ class MoveOnly(unittest.TestCase):
                             ('scene_references', [{'item': 'mesh'}])):
             self.assertIsNone(move_only(self.scene(), self.snapshot(**{part: value}), ['move']), part)
 
+    def test_a_texture_locator_turned_is_read_the_usual_way(self):
+        """An environment picture's rotation dragged (its Texture Locator's Rotation Y, by the Properties slider or the
+        Transform tool): the scene records the rotation as numbers, so the locator is named nowhere, and each step went
+        out with the old environment, the release too (a tester, 2026-12-21, XPU2 RT). Refused, it is read anew."""
+        scene = self.scene(owner='other')
+        scene.item('other').type = 'txtrLocator'
+        self.assertIsNone(move_only(scene, self.snapshot(environments=[{'layers': [{'rotation': 144.9}]}]), ['move']))
+        from moonray_modo.incremental import REFUSED
+        self.assertEqual(REFUSED[0], 'a texture locator')
+
     def test_a_light_moved_is_given_its_place(self):
         """A light hanging from the item moved (or moved itself): its record is only its place, made new as a mesh's is.
         Up to 0.5.7.1 every light dragged was read the usual way, each step (the user, 2026-11-29)."""
