@@ -40,6 +40,56 @@ def held_manifest(directory,prefix):
     except (OSError,ValueError,AttributeError):pass
     return None
 
+def existing_outputs(directory,prefix,first,last,step=1):
+    """What a sequence of this prefix already has in a folder for the frames of a range: each frame's files whatever
+    they are (frame.0001.exr, frame.denoised.0001.exr, frame.composite.0001.exr, frame.0001.png, the frame.0001.denoised.exr
+    frames had until 0.5.2), what was kept to denoise each (frame.0001.exr.postprocess), and the sequence's record. Render
+    Animation asks before it overwrites them (the user, 2026-12-21: "we also need render animation to provide a
+    dialogue if the same name is provided, asking the user to overwrite or cancel"). Sorted paths; [] where there are
+    none or the folder is not there."""
+    import re
+    directory=Path(directory)
+    if not directory.is_dir():return []
+    wanted=set(range(int(first),int(last)+1,max(1,int(step))))
+    named=re.compile(r'%s\.(?:[A-Za-z_]+\.)?(-?\d+)(?:\.denoised)?\.[A-Za-z0-9]+(?:\.postprocess)?'%re.escape(prefix))
+    found=[]
+    for path in directory.iterdir():
+        matched=named.fullmatch(path.name)
+        if matched and int(matched.group(1)) in wanted:found.append(path)
+    manifest=held_manifest(directory,prefix)
+    if manifest is not None:found.append(manifest)
+    return sorted(found)
+
+def put_away(paths):
+    """Files and folders overwritten by Render Animation, sent to the Recycle Bin where Qt can (QFile.moveToTrash), so
+    that a sequence overwritten by mistake can be had back; else deleted. Returns (how many to the Recycle Bin, deleted)."""
+    trashed=deleted=0
+    try:
+        from PySide2.QtCore import QFile
+        to_trash=getattr(QFile,'moveToTrash',None)
+    except Exception:
+        to_trash=None
+    for path in paths:
+        path=Path(path)
+        if not path.exists():continue
+        if to_trash is not None:
+            try:
+                if to_trash(str(path)):
+                    trashed+=1;continue
+            except Exception:pass
+        if path.is_dir():shutil.rmtree(str(path))
+        else:path.unlink()
+        deleted+=1
+    return trashed,deleted
+
+def overwrite_question(directory,prefix,found):
+    """What Render Animation asks before it overwrites a sequence's frames: (its question, the line under it)."""
+    frames=sum(1 for path in found if not path.name.endswith('.json') and not path.name.endswith('.postprocess'))
+    return ('A sequence named %s is already in this folder. Overwrite it?'%prefix,
+            '%d file%s of the frames to render will be replaced%s, in %s. Cancel to choose another file prefix or folder, or '
+            'tick Render missing frames to keep them and render the rest.'%(frames,'' if frames==1 else 's',
+            ' (with its record)' if any(path.name.endswith('.json') for path in found) else '',directory))
+
 def window_values(held,scene,preview=None):
     """What the Render Animation window opens with, from the scene's own (scene: first, last, step, fps, motion) and what
     it was last rendered with (held, as kept with the scene). The folder, prefix and digits stay. The frames, rate and
