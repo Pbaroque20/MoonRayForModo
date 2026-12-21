@@ -58,23 +58,86 @@ def redact(text, home=None, user=None, computer=None):
     return text
 
 
-def terminal_text(entries, most=LOG_LINES):
+# A line of MoonRay's tile rectangles (x0,y0,x1,y1 ...), as XPU prints them by the thousand: no use in a report. A tester's
+# report (2026-12-21, CUDA error 719) was its Render Log of them and its Terminal of one block of OptiX statistics 28
+# times over, and nothing of what XPU2 said before it left the scene.
+_TILE = re.compile(r'\d+,\d+(?:,\d+,\d+)?')
+# Lines looked at for repeats and tile lists: the report shows the last of them only.
+_LOOKED = 4000
+_STAMP = re.compile(r'^\d\d:\d\d:\d\d ')
+
+
+def tile_list(line):
+    """Whether a line is mostly MoonRay's tile rectangles."""
+    words = line.split()
+    return len(words) >= 6 and sum(1 for word in words if _TILE.fullmatch(word)) >= 0.8 * len(words)
+
+
+def collapse(lines):
+    """Lines with each block repeated in a row kept once, and how many times it came said; their times aside."""
+    keys = [_STAMP.sub('', line) for line in lines]
+    out, i, n = [], 0, len(lines)
+    while i < n:
+        best = None
+        for size in range(1, 41):
+            if i + 2 * size > n:
+                break
+            block = keys[i:i + size]
+            times = 1
+            while i + (times + 1) * size <= n and keys[i + times * size:i + (times + 1) * size] == block:
+                times += 1
+            if (times >= 3 or (times >= 2 and size >= 3)) and (best is None or size * times > best[0] * best[1]):
+                best = (size, times)
+        if best:
+            size, times = best
+            out.extend(lines[i:i + size])
+            out.append('(the %s above, %d times in all)' % ('line' if size == 1 else '%d lines' % size, times))
+            i += size * times
+        else:
+            out.append(lines[i])
+            i += 1
+    return out
+
+
+def tidied(lines):
+    """Lines as a report shows them: the plugin's packets (@@) and MoonRay's tile lists left out, said once; repeats
+    collapsed."""
+    lines = [line for line in lines[-_LOOKED:] if not line.startswith('@@')]
+    # Blank lines in a row are one.
+    lines = [line for k, line in enumerate(lines) if line.strip() or not (k and not lines[k - 1].strip())]
+    tiles = sum(1 for line in lines if tile_list(line))
+    kept = collapse([line for line in lines if not tile_list(line)])
+    return (['(%d line%s of MoonRay\'s tile lists left out)' % (tiles, '' if tiles == 1 else 's')] if tiles else []) + kept
+
+
+def terminal_text(entries, most=LOG_LINES, source=None):
     """The MoonRay Terminal's last lines (terminal.entries: serial, time, kind, source, text), the packets MoonRay prints
-    for the plugin left out, each with its time and source."""
+    for the plugin left out, each with its time and source; source: only that program's (xpu2_text)."""
     from .terminal import PACKET_PREFIX
     lines = []
-    for _serial, when, kind, source, text in entries:
+    for _serial, when, kind, said_by, text in entries:
         text = str(text)
         if text.startswith(PACKET_PREFIX) or ' ' + PACKET_PREFIX in text[:40]:
             continue
+        if source is not None and said_by != source:
+            continue
         stamp = datetime.datetime.fromtimestamp(when).strftime('%H:%M:%S') if when else ''
-        lines.append('%s %-6s %s: %s' % (stamp, kind, source, text))
-    return '\n'.join(lines[-most:])
+        lines.append('%s %-6s %s: %s' % (stamp, kind, said_by, text))
+    return '\n'.join(tidied(lines)[-most:])
+
+
+# What the Terminal calls XPU2's session (persistent.Session.engine_name).
+XPU2_SOURCE = 'MoonRay XPU2'
+
+
+def xpu2_text(entries, most=80):
+    """XPU2's own last lines in the Terminal: where XPU2 left the scene to MoonRay, what it said before, which MoonRay's
+    lines after it pushed out of the Terminal's last lines."""
+    return terminal_text(entries, most, source=XPU2_SOURCE)
 
 
 def last_lines(text, most=LOG_LINES):
-    lines = str(text or '').splitlines()
-    return '\n'.join(line for line in lines[-most:] if not line.startswith('@@'))
+    return '\n'.join(tidied(str(text or '').splitlines())[-most:])
 
 
 def _nvidia():
@@ -176,9 +239,9 @@ def title_of(reason, engine=''):
     return TITLE_PREFIX + (words if len(words) <= TITLE_MOST else words[:TITLE_MOST - 3].rstrip() + '...')
 
 
-def compose(reason, doing, setup_rows, render_log, terminal, log_lines=LOG_LINES, note=''):
+def compose(reason, doing, setup_rows, render_log, terminal, log_lines=LOG_LINES, note='', xpu2=''):
     """The report in Markdown, with at most log_lines of each log. note: a line at its end (the shortened report's
-    pointer to the full one)."""
+    pointer to the full one). xpu2: XPU2's own last lines (xpu2_text), a section of their own where there are any."""
     def block(text):
         text = last_lines(text, log_lines)
         # A fence the log itself cannot close.
@@ -186,7 +249,10 @@ def compose(reason, doing, setup_rows, render_log, terminal, log_lines=LOG_LINES
     parts = ['### What happened', str(reason or '').strip() or '(no failure recorded: reported by hand)', '',
              '### What I was doing', str(doing or '').strip() or '(not said)', '',
              '### Setup'] + ['- **%s:** %s' % (label, value) for label, value in setup_rows] + [
-             '', '### Render Log (its last lines)', block(render_log), '', '### MoonRay Terminal (its last lines)', block(terminal)]
+             '', '### Render Log (its last lines)', block(render_log)]
+    if str(xpu2 or '').strip():
+        parts += ['', '### XPU2\'s last lines', block(xpu2)]
+    parts += ['', '### MoonRay Terminal (its last lines)', block(terminal)]
     if note:
         parts += ['', note]
     parts += ['', '_Made by MoonRay for Modo\'s Report a Problem window._']
@@ -219,13 +285,13 @@ def fitted(title, text, saved_name=''):
     return issue_url(title, text[:low] + tail), True
 
 
-def issue_link(title, reason, doing, setup_rows, render_log, terminal, saved_name=''):
+def issue_link(title, reason, doing, setup_rows, render_log, terminal, saved_name='', xpu2=''):
     """The new-issue page's address with the report in it, its logs cut to as many last lines as fit in URL_MOST, and
     whether they were cut."""
     note = _pointer(saved_name)
     for lines in (LOG_LINES, 200, 120, 80, 50, 30, 20, 12, 6, 0):
         cut = lines < LOG_LINES
-        url = issue_url(title, compose(reason, doing, setup_rows, render_log, terminal, lines, note if cut else ''))
+        url = issue_url(title, compose(reason, doing, setup_rows, render_log, terminal, lines, note if cut else '', xpu2))
         if len(url) <= URL_MOST:
             return url, cut
     # Still too long (a reason or a description pages long): its beginning, as much as fits.
@@ -280,6 +346,8 @@ def show(panel):
     """The Report a Problem window: the report to read and change, then sent through the browser to GitHub."""
     from PySide2 import QtCore, QtGui, QtWidgets
     reason, rows, render_log, terminal_log = gather(panel)
+    from . import terminal as _terminal
+    xpu2_log = redact(xpu2_text(_terminal.entries()))
     engine = next((value.split(',')[0] for label, value in rows if label == 'Preview'), '')
     dialog = QtWidgets.QDialog(panel)
     dialog.setWindowTitle('Report a Problem')
@@ -309,7 +377,7 @@ def show(panel):
         if held['edited']:
             return
         text.blockSignals(True)
-        text.setPlainText(compose(reason, doing.toPlainText(), rows, render_log, terminal_log))
+        text.setPlainText(compose(reason, doing.toPlainText(), rows, render_log, terminal_log, xpu2=xpu2_log))
         text.blockSignals(False)
     refill()
     doing.textChanged.connect(refill)
@@ -338,7 +406,7 @@ def show(panel):
             # Changed by hand: sent as it is, its beginning where it does not fit.
             url, cut = fitted(named, report, path.name)
         else:
-            url, cut = issue_link(named, reason, redact(doing.toPlainText()), rows, render_log, terminal_log, path.name)
+            url, cut = issue_link(named, reason, redact(doing.toPlainText()), rows, render_log, terminal_log, path.name, xpu2_log)
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromEncoded(url.encode('ascii')))
         said.setText(('GitHub is open in your browser with the report filled in: sign in if asked, then press Submit new issue. '
                       + ('Its logs were shortened to fit: the full report is on the clipboard and saved as %s, to paste into the '
