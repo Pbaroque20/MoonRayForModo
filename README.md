@@ -24,8 +24,8 @@ https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 - **Render Animation:** a progress window you can cancel from (OK once it is done), the camera you choose, the preview's engine, and a question before it overwrites frames already there
 - **The preview window has its own camera**, with camera navigation in the picture, and focus that shows its distance as you hover
 - **Saving pictures:** Save Image as JPEG, or as a PNG with straight or premultiplied alpha; transparent backgrounds without a black halo in Photoshop, and no light rim where depth of field softens an edge
-- **XPU2 takes more:** heavier scenes, as much geometry as the graphics card holds, scenes up to 100 km across, and scenes that name no camera; **MoonRay and XPU2 for AVX2 processors**
-- **A smaller download:** OpenImageIO built without FFmpeg, and the AVX2 runtime's shared files held once; every library of the runtime credited
+- **XPU2 takes more:** heavier scenes, as much geometry as the graphics card holds, scenes up to 100 km across, and scenes that name no camera
+- **MoonRay and XPU2 for AVX2 processors** (System > Preferences > MoonRay > Processor), sharing the AVX build's files; OpenImageIO built without FFmpeg; every library of the runtime credited
 - **Package for Render**, **fur that grows 17 to 29 times faster**, **wheels that blur along their arc**, and **Double Sided as in Modo**
 
 **0.6.3.4.1 brought:**
@@ -203,7 +203,7 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 
 Install the new kit and runtime together, then choose **Compile XPU2 Shaders** once (MoonRay > XPU2): XPU2's graphics card programs changed.
 
-- **A smaller runtime download:** the faster AVX2 build of MoonRay used the same libraries and helper programs as the AVX build, and the runtime ZIP held them twice. It now holds them once, about 160 MB less to download; the kit copies them beside the AVX2 build the first time it renders with it, a second or two, once. Installed, the runtime takes the same room as before.
+- **The AVX2 build shares the AVX build's files:** the libraries and helper programs the two builds have in common are in the runtime once, so the AVX2 build adds about 200 MB to the download rather than about 360 MB; the kit copies them beside the AVX2 build the first time it renders with it, a second or two, once. Installed, the runtime takes the same room as before.
 - **XPU2 renders scenes that name no camera:** a scene that does not say which camera and layer it renders through (as MoonRay's example scenes do not) now renders in XPU2 through its first camera and first layer, as MoonRay chooses them. XPU2 handed such a scene to MoonRay, its log saying "Perspective camera required" though the camera was one. Scenes saved from Modo always name them.
 - **OpenImageIO without FFmpeg:** OpenImageIO, which MoonRay, XPU2 and the kit's image tools read and write pictures and textures with, is now built for the plugin from the same version's source, with FFmpeg and OpenCV left out. It loaded them only to read movie files, which the plugin never reads, and FFmpeg as it was built is under the GNU GPL. The runtime holds 89 fewer libraries (FFmpeg, GStreamer, OpenCV's and their own: audio codecs, network streaming, even a speech recogniser), about 300 MB less installed and some 80 MB less to download, and MoonRay and XPU2 no longer load them each time they start. Every image format reads and writes as before, and textures convert the same; a movie file (.mp4, .mov) can no longer be read as a picture.
 - **The runtime's libraries are credited one by one:** the third-party notices (THIRD_PARTY.txt) now list every open-source library the runtime ships (123 of them, from OpenImageIO, Embree and Open Image Denoise to zlib) with its version, license, home page and files, which of them are under the GNU GPL, and where their sources are published.
