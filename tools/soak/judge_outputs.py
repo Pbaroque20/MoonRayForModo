@@ -16,8 +16,9 @@ judge.py judges the beauty; this the outputs beside it. Per engine and output:
   - sums:      the five first-event light path expressions (suite_outputs.PARTITION) add up to the beauty, cell by cell;
                MoonLightIPR's Diffuse, Glossy, Emission and Environment background add up to its beauty;
   - alpha:     0 between the tiles, 1 on opaque cells; the EXR as MoonRay writes it straight (the sky in its colour where
-               alpha is 0), and as the kit saves it (image_formats.take_out_environment) premultiplied where the switch
-               premultiplied_exr is on (MOONRAY_MODO_PREMULTIPLIED_EXR outside Modo; --premultiplied sets it), else as it was;
+               alpha is 0), and as the kit saves it (image_formats.take_out_environment) with the OpenEXR alpha chosen,
+               --premultiplied on (After Effects, Nuke) or off (Straight, the default), as Render Animation and Export AOVs
+               choose it for each save;
   - Cryptomatte: its header (name, hash, conversion), its manifest the one the kit made of the scene, each cell one matte
                (the furry cell may have its fibres' too) whose ID is the one most of the cell shows, no ID not in the
                manifest; object_id the same IDs; in its own file with Cryptomatte in Its Own File; each category's in its
@@ -52,6 +53,8 @@ SUM = {'moonray': 0.05, 'xpu2': 0.05, 'moonlightipr': 0.02}   # passes against t
 DEEP = 0.05
 SAME = 0.01
 TINY = 1e-4
+# The OpenEXR alpha the kit's save is judged with (--premultiplied): False Straight, True Premultiplied.
+PREMULTIPLIED = [False]
 FILTER_MARGIN = 3          # pixels a tile's edge spreads (the pixel filter), left out of the gaps between tiles
 # Absolute tolerances of the geometry outputs against MoonRay's, on each cell's mean.
 GEOMETRY = {'depth': 0.5, 'position': 0.05, 'normal': 0.05, 'uv': 0.02, 'alpha': 0.03}
@@ -582,15 +585,15 @@ def alpha_kept(j, engine, files, header, cells, opaque, gaps, runtime, out, args
         j.fail('%s alpha straight' % engine, 'the sky is not in the colour where alpha is 0 (%.4f): not MoonRay\'s straight EXR' % lum(raw['gap']))
     saved = out / ('%s__saved.exr' % exr.stem)
     shutil.copyfile(exr, saved)
-    on = native.premultiplied_exr()
+    on = PREMULTIPLIED[0]
     try:
-        changed = image_formats.take_out_environment(runtime, saved)
+        changed = image_formats.take_out_environment(runtime, saved, premultiplied=on)
     except RuntimeError as e:
         j.fail('%s alpha premultiplied' % engine, 'the kit could not save it: %s' % str(e)[-200:])
         return
-    j.note('%s alpha' % engine, switch=on, changed=changed, raw_gap=round(lum(raw['gap']), 4), modo_switch=expect['switches'].get('premultiplied_exr'))
+    j.note('%s alpha' % engine, premultiplied=on, changed=changed, raw_gap=round(lum(raw['gap']), 4))
     if on != changed:
-        j.fail('%s alpha premultiplied' % engine, 'switch %s, yet the file was %s' % ('on' if on else 'off', 'changed' if changed else 'left as it was'))
+        j.fail('%s alpha premultiplied' % engine, '%s chosen, yet the file was %s' % ('premultiplied' if on else 'straight', 'changed' if changed else 'left as it was'))
     if not changed:
         return
     head = exr_header(saved)
@@ -656,7 +659,8 @@ def main(argv=None):
     p.add_argument('--xpu2', type=Path)
     p.add_argument('--engines', default='moonray,xpu2,moonlightipr')
     p.add_argument('--samples', type=int, default=256, help="MoonLightIPR's samples a pixel")
-    p.add_argument('--premultiplied', choices=('on', 'off'), help='the Source Override premultiplied_exr for the kit\'s save (default: as the environment says)')
+    p.add_argument('--premultiplied', choices=('on', 'off'), default='off',
+                   help="the OpenEXR alpha of the kit's save: on Premultiplied, off Straight (the default)")
     p.add_argument('--timeout', type=float, default=900)
     p.add_argument('--fresh', action='store_true')
     a = p.parse_args(argv)
@@ -668,8 +672,7 @@ def main(argv=None):
         p.error('--xpu2 is needed for the xpu2 engine')
     if a.xpu2:
         a.xpu2 = a.xpu2.resolve()
-    if a.premultiplied:
-        os.environ['MOONRAY_MODO_PREMULTIPLIED_EXR'] = '1' if a.premultiplied == 'on' else '0'
+    PREMULTIPLIED[0] = a.premultiplied == 'on'
     os.environ['MOONRAY_MODO_RUNTIME'] = str(a.moonray)
     layout = json.loads((a.capture / 'layout.json').read_text(encoding='utf-8'))
     expect = json.loads((a.capture / 'outputs_expect.json').read_text(encoding='utf-8'))
@@ -787,7 +790,7 @@ def main(argv=None):
     verdict = 'SHIPPABLE' if not j.fails else 'NOT SHIPPABLE'
     summary = {'suite': 'outputs', 'verdict': verdict, 'failures': len(j.fails), 'outputs': len(outputs), 'cells': len(cells),
                'engines': engines, 'seconds': round(time.time() - began), 'times': {k: round(v, 2) for k, v in times.items()},
-               'premultiplied_exr': os.environ.get('MOONRAY_MODO_PREMULTIPLIED_EXR', '1') == '1'}
+               'premultiplied': PREMULTIPLIED[0]}
     (out / 'report.json').write_text(json.dumps({'summary': summary, 'failures': j.fails, 'notes': j.notes, 'outputs': j.table}, indent=1),
                                      encoding='utf-8')
     page(out, summary, j, engines)
@@ -808,10 +811,10 @@ def page(out, summary, j, engines):
         'img{max-width:420px;display:block}figure{margin:0 12px 12px 0}.row{display:flex;flex-wrap:wrap}'
         'table{border-collapse:collapse;margin-bottom:16px}td,th{border:1px solid #ccc;padding:4px}.verdict{font-size:20px;font-weight:bold}'
         '.bad{background:#fdd}</style><p class="verdict">outputs: %s</p><p>%d failures; %d outputs; %d cells; engines %s; %d s; '
-        'premultiplied EXR switch %s</p><h2>Failures</h2><table>%s</table><h2>Outputs</h2><table><tr><th>output</th>%s</tr>%s</table>'
+        'OpenEXR alpha %s</p><h2>Failures</h2><table>%s</table><h2>Outputs</h2><table><tr><th>output</th>%s</tr>%s</table>'
         '<h2>Pictures</h2><div class="row">%s</div>' % (
             summary['verdict'], summary['failures'], summary['outputs'], summary['cells'], ', '.join(engines), summary['seconds'],
-            'on' if summary['premultiplied_exr'] else 'off', rows, ''.join('<th>%s</th>' % html.escape(e) for e in columns), table, pics),
+            'premultiplied' if summary['premultiplied'] else 'straight', rows, ''.join('<th>%s</th>' % html.escape(e) for e in columns), table, pics),
         encoding='utf-8')
 
 

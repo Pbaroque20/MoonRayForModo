@@ -122,7 +122,7 @@ class ExportAOVs(QtWidgets.QDialog):
         self.layers.setChecked(str(settings.value('output/aov_multilayer', 'false')).lower() == 'true')
         form.addRow('', self.layers)
         # How the beauty's alpha is saved in an OpenEXR (output_dialog.alpha_choice), chosen for each export: Straight for
-        # Photoshop, Premultiplied for After Effects and Nuke. Kept for the next export; at first the Source Override's.
+        # Photoshop, Premultiplied for After Effects and Nuke. Kept for the next export; at first Straight.
         from .output_dialog import alpha_choice
         held = settings.value('output/aov_premultiplied', None)
         self.alpha = alpha_choice(None if held in (None, '') else str(held).lower() == 'true')

@@ -2,8 +2,9 @@
 # Copyright 2026 Raphael Tobar
 """The OpenEXR alpha chosen where a render is saved (the user, 2026-12-17: "for after effects or Nuke, we should have an
 option for the user to choose when one exports"): Render Animation and Export AOVs each have an OpenEXR alpha drop-down,
-Straight (Photoshop, Octane) or Premultiplied (After Effects, Nuke), which opens on what was last chosen or else on the
-MoonRay Source Override "Premultiplied OpenEXR alpha", and which every engine's saved frames follow."""
+Straight (Photoshop, Octane) or Premultiplied (After Effects, Nuke), which opens on what was last chosen or else on
+Straight, and which every engine's saved frames follow. The Source Override "Premultiplied OpenEXR alpha" that decided it
+before was removed (the user, 2026-12-20: "now the user can choose how to export via what kind of alpha")."""
 import sys
 import unittest
 from pathlib import Path
@@ -19,22 +20,24 @@ def source(name):
 
 
 class TheChoiceDecides(unittest.TestCase):
-    def _taken_out(self, preference, chosen):
-        with mock.patch.object(native, 'premultiplied_exr', return_value=preference), \
-                mock.patch('moonray_modo.composite_output.channel_layout', return_value=[]) as layout, \
+    def _taken_out(self, chosen):
+        with mock.patch('moonray_modo.composite_output.channel_layout', return_value=[]) as layout, \
                 mock.patch.object(image_formats, 'without_environment', return_value=None):
             image_formats.take_out_environment('runtime', 'render.exr', premultiplied=chosen)
         return layout.called
 
-    def test_premultiplied_chosen_whatever_the_override(self):
-        self.assertTrue(self._taken_out(False, True))
+    def test_premultiplied_chosen(self):
+        self.assertTrue(self._taken_out(True))
 
-    def test_straight_chosen_whatever_the_override(self):
-        self.assertFalse(self._taken_out(True, False))
+    def test_straight_chosen(self):
+        self.assertFalse(self._taken_out(False))
 
-    def test_nothing_chosen_follows_the_override(self):
-        self.assertTrue(self._taken_out(True, None))
-        self.assertFalse(self._taken_out(False, None))
+    def test_nothing_chosen_is_straight(self):
+        self.assertFalse(self._taken_out(None))
+        # And no override is left to say otherwise.
+        self.assertFalse(hasattr(native, 'premultiplied_exr'))
+        self.assertNotIn('premultipliedExr', (ROOT / 'kit/MoonRayForModo/preferences.cfg').read_text(encoding='utf-8'))
+        self.assertNotIn("'premultiplied_exr'", source('preferences.py'))
 
 
 class TheWindows(unittest.TestCase):
@@ -67,7 +70,7 @@ class EveryEngineFollowsIt(unittest.TestCase):
         self.assertEqual(render.count('premultiplied=chosen'), 2)
 
     def test_moonlightipr_frames(self):
-        self.assertIn("premultiplied = behind and (native.premultiplied_exr() if chosen is None else chosen)", source('playblast.py'))
+        self.assertIn("premultiplied = behind and bool(chosen)", source('playblast.py'))
 
     def test_exports_of_a_frame(self):
         tools = source('panel_tools.py')

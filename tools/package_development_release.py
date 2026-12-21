@@ -127,7 +127,8 @@ def main():
         for p in base.iterdir():
             if p.is_file() and any(word in p.name.upper() for word in ('LICENSE','COPYING','NOTICE','THIRD-PARTY')):
                 entries[rprefix+'licenses/upstream/'+key+'/'+p.name]=p
-    for name in ('sources.json','xpu-sources.json','installed-packages.txt'):
+    # oiio-sources.json: OpenImageIO's source and recipe, built here without FFmpeg (tools/build_oiio.py).
+    for name in ('sources.json','xpu-sources.json','oiio-sources.json','installed-packages.txt'):
         entries[rprefix+'provenance/'+name]=ROOT/'patches/native-windows'/name
     entries[rprefix+'THIRD_PARTY.md']=ROOT/'THIRD_PARTY.md'
     # Installed package descriptions retain versions, upstream URLs and license IDs.

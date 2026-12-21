@@ -77,8 +77,7 @@ class OneRun(unittest.TestCase):
         subprocess.run(args + ['-o', str(target)], check=True, capture_output=True, env=env())
         image_formats.convert(RUNTIME, key, target, shown, None, 92, alpha=alpha is not None, background=target)
         if premultiplied:
-            os.environ['MOONRAY_MODO_PREMULTIPLIED_EXR'] = '1'
-            image_formats.take_out_environment(RUNTIME, target)
+            image_formats.take_out_environment(RUNTIME, target, premultiplied=True)
         return target, shown
 
     def new(self, tool, folder, beauty, alpha, sky, premultiplied, key):

@@ -134,14 +134,16 @@ def without_environment(parts, source, target, background=None):
 
 def take_out_environment(runtime, path, background=None, premultiplied=None):
     """A render's OpenEXR saved at path made premultiplied in place (without_environment), where premultiplied says so:
-    the OpenEXR alpha chosen where it is saved (Render Animation, Export AOVs), or else, None, the MoonRay Source Override
-    "Premultiplied OpenEXR alpha". Returns whether it was changed. Raises RuntimeError where the image tool could not;
+    the OpenEXR alpha chosen where it is saved (Render Animation, Export AOVs). None, nothing chosen (the Render button),
+    is Straight, as MoonRay writes it. A Source Override, "Premultiplied OpenEXR alpha", decided it until those windows
+    let each save choose (the user, 2026-12-20: "we need to remove that flag because now the user can choose how to
+    export via what kind of alpha"). Returns whether it was changed. Raises RuntimeError where the image tool could not;
     the file is then left as it was."""
     import subprocess
     import uuid
     from . import native
     from .composite_output import channel_layout
-    if not (native.premultiplied_exr() if premultiplied is None else premultiplied):
+    if not premultiplied:
         return False
     path = Path(path)
     staged = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp.exr')
