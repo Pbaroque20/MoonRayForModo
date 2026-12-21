@@ -96,7 +96,7 @@ def open_window():
     scene_values = panel._animation_scene()
     result['scene values'] = scene_values
     dialog = output_dialog.AnimationDialog(panel.settings, panel, sequence_plan.window_values(panel._settings_values().get('animation_output'), scene_values))
-    result['window opens with'] = {'first': dialog.first.value(), 'last': dialog.last.value(), 'step': dialog.step.value(), 'fps': dialog.fps.value(), 'motion': dialog.motion.isChecked(), 'digits': dialog.digits.value()}
+    result['window opens with'] = {'first': dialog.first.value(), 'last': dialog.last.value(), 'step': dialog.step.value(), 'fps': dialog.fps.value(), 'digits': dialog.digits.value()}
     panel._store(final_motion=True)
     result['motion follows scene'] = panel._animation_scene()['motion']
     # RT on, as an artist has it, then the render.
@@ -119,7 +119,7 @@ def run_sequence(prefix, digits):
             self.digits.setValue(digits)
             self.first.setValue(1)
             self.last.setValue(3)
-            self.motion.setChecked(os.environ.get('MOONRAY_PROBE_MOTION', '1') == '1')
+            # The window has no motion blur switch since 2026-12-16: the scene's Motion Blur decides.
             held['opened with'] = self.kept()
             # gamma's frames denoised, and saved as PNG beside their EXRs.
             self.type.setCurrentIndex(max(0, self.type.findData('png8' if prefix == 'gamma' else None)))

@@ -124,6 +124,88 @@ now (right column).
 
 ![Tiles against Modo](images/parameter-soak/tiles-against-modo.jpg)
 
+## OpenImageIO without FFmpeg, and each OpenEXR alpha under motion blur, for 0.6.4 (2026-12-20)
+
+Two changes were checked across the plugin, in all three engines and inside Modo:
+
+- **OpenImageIO built without FFmpeg.** OpenImageIO, which MoonRay, XPU2 and the kit's image tools read and write
+  pictures and textures with, is built for the plugin from the same version's source, FFmpeg and OpenCV left out
+  (`tools/build_oiio.py`). It loaded them only to read movie files, which the plugin never reads; the runtime holds 89
+  fewer libraries.
+- **The OpenEXR alpha is chosen where a render is saved.** Render Animation and Export AOVs choose Straight or
+  Premultiplied for each save; the Source Override "Premultiplied OpenEXR alpha" is gone, and Render saves Straight.
+
+### The runtime against itself: OpenImageIO as it was and as built now
+
+| Check | Result |
+| --- | --- |
+| Every symbol the runtimes import from OpenImageIO | All exported by the new build (258 + 218 in MoonRay's runtime, 54 + 168 in XPU2's); the only exports gone are FFmpeg's four movie-reader entry points |
+| The 22 image formats the old `oiiotool` writes (EXR, PNG, JPEG, TIFF, HDR, TGA, BMP, WebP, JPEG XL, AVIF, HEIC, JPEG 2000 twice, DPX, SGI, PPM, PFM, FITS, GIF, IFF, RLA, Z-file), read by both | The same pixels |
+| `maketx` textures, from an EXR and from a PNG | The same pixels |
+| MoonRay renders: the coffee maker; scenes with `.tx` textures | The coffee maker the same; the textured scenes within MoonRay's own run-to-run variation (two renders with the old runtime differ as much) |
+| XPU2 renders with `.tx` textures (image maps on the graphics card), on the processor and on both devices | The same pixels |
+| The denoiser (Open Image Denoise) | The same pixels |
+| The compositor's nodes through `oiiotool` (`tools/check_compositor.py`) | 54 checks, all passed |
+| The XPU2 outputs the outputs suite holds against MoonRay (below) | The same, to six figures, with the old OpenImageIO and the new |
+
+### Inside Modo, with the new runtime
+
+Each was run in a test Modo whose runtimes are the staged kit's, file for file.
+
+| What | Done | Result |
+| --- | --- | --- |
+| Motion blur with each OpenEXR alpha (`tools/probe_gui_motion_alpha.py`, `tools/check_motion_alpha.py`) | The Animation suite's moving cells (a ball moving across, a plank turning), with no floor beneath, over the grid's grey environment; frame 10, Blur Length 0.5; Render Animation with each engine and each alpha | 48 checks, all passed: the blur is in the alpha in every engine, the Environment background channels hold (1 - A) x the sky through the trail, Straight keeps the sky where alpha is 0, Premultiplied is 0 there and the Straight colour less the background, no halo, and the kit's premultiplying leaves the alpha as it was |
+| The same on the tyre (Tire.lxo), its own shutter | Frame 10, the wheel turning 91 degrees while the shutter is open | 27 checks, all passed; the three engines blur the wheel along its arc alike |
+| Render Animation's picture types | PNG, JPEG, TIFF and Targa frames, and denoised EXRs | Every frame written and read back |
+| Render Animation and Render | XPU2 and MoonRay sequences, a still saved to a file | Complete; the buttons as they should be after each |
+| MoonLightIPR's Render Animation | EXR with alpha and the Environment background channels, PNG with alpha; with the Denoiser on | Right; the denoised frames written |
+| MoonLightIPR's Render with the Denoiser | Finished, and stopped early, each with Denoised Beauty chosen first and after | Done in each, the denoised picture shown |
+| Textures converted in Modo | The 9Spheres scene (2048-pixel textures) converted from an empty texture cache in Modo's command line (7 conversions for MoonRay, 4 for MoonLightIPR), then rendered in XPU2 and MoonLightIPR | Tiled, mipmapped `.tx` files; the textures as they should be in both engines |
+| UDIM images in the MoonShine graph editor | UDIM sets in an image node, one with no tiles | The first tile shown; "No UDIM tiles found" where there are none |
+| Backplate | A photo in the viewport through the render camera | Shown |
+| Package for Render | The current frame and a range of frames; the runtime packed, `render.bat` run on its own with nothing else on the path | Both packages written; the packed runtime rendered the scene (`output/beauty.exr`) |
+| Environments across sessions | 9Spheres (an HDRI environment) in XPU2 and MoonLightIPR, then a new scene | The environment kept in each |
+| The preview's picture | The dragon scene in XPU2 and in MoonLightIPR | Right |
+| Every output (the outputs suite: each AOV, Cryptomatte, the light path expressions, deep EXR, MoonLightIPR's AOVs), saved Straight | Rendered in all three engines and judged | 4 failures, all XPU2 against MoonRay, the same with the old OpenImageIO (open, below) |
+
+**Motion blur with each alpha: the Animation suite's moving cells.** Each row an engine; in each, the Straight file laid
+over a checker as Photoshop reads it, the Premultiplied file laid over it as After Effects and Nuke read it, and the
+alpha.
+
+![Motion blur with Straight and Premultiplied alpha in MoonRay, XPU2 and MoonLightIPR](images/parameter-soak/motion-alpha-cells.jpg)
+
+**The same on the tyre, frame 10.**
+
+![The tyre's motion blur with Straight and Premultiplied alpha in the three engines](images/parameter-soak/motion-alpha-tyre.jpg)
+
+**Textures converted in Modo with the new build**, rendered by XPU2 and MoonLightIPR.
+
+![9Spheres textures in XPU2 and MoonLightIPR](images/parameter-soak/textures-9spheres.jpg)
+
+### Found along the way
+
+- **Not a fault: the tyre at frame 0.** The tyre's turn is keyed from frame 0, and Modo holds it before its first key:
+  frame 0's shutter has the wheel still for its first half and turning 45.5 degrees in the second. MoonLightIPR, which
+  is given the frame's own pose between the shutter's ends, shows that (half the exposure still); MoonRay and XPU2, given
+  the ends alone, spread the turn over the whole shutter. Where the wheel turns steadily (frame 10) the three agree.
+- **Not a fault: the white tyre.** The scene's sidewall and brake pictures and its HDRIs are on drives this computer
+  did not have mounted (X: and I:); Modo keeps such a clip blank and the sidewall renders white. Relinked to the
+  converted sidewall from an earlier package, it renders as it should.
+- **Fixed in the tests:** the test Modo's MoonRay runtime was the build of 12-12, without the rotation-axis patch, and
+  turned the tyre's rim about its origin ("flying off" its axle); the test profile now holds the staged kit's runtimes.
+  Five GUI probes still set Render Animation's motion blur switch, removed on 12-16; they no longer do.
+
+### Open
+
+- **XPU2 against MoonRay in the outputs suite:** anisotropic indirect glossy (both its outputs, 1.04 of MoonRay's
+  brightness), the glass ball's refractions (1.07) and its `visibility_all` (0.59).
+- **XPU2's camera and layer:** XPU2 takes them only from the scene's `SceneVariables`; a scene naming neither (the
+  example scenes, rendered with `moonray_xpu2 render`) is rendered by MoonRay instead, its log saying "Perspective camera
+  required". Every scene the kit writes names them. To be fixed.
+- **Lights' pictures (`tools/probe_gui_light_texture_transform.py`):** the four textured RectLights it makes are neither
+  seen by the camera nor lighting anything in any engine, with the old OpenImageIO as with the new.
+- **XPU2's first render of Modo's empty start-up scene** came out black in the sessions probe; the next one was right.
+
 ## Environments and dome lights, for 0.6.3.4.1 (2026-12-15)
 
 The lights suite's environment group, new for 0.6.3.4.1, renders each frame in MoonRay, XPU2 and MoonLightIPR and

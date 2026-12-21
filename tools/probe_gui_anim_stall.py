@@ -127,7 +127,7 @@ def start_sequence():
             self.digits.setValue(4)
             self.first.setValue(held['first'])
             self.last.setValue(held['last'])
-            self.motion.setChecked(False)
+            # The window has no motion blur switch since 2026-12-16: the scene's Motion Blur decides.
             # XPU2, as the user rendered it (the window opens with what the scene last asked for).
             self.engine.setCurrentIndex(max(0, self.engine.findData('xpu2')))
             held['engine'] = self.engine.currentData()

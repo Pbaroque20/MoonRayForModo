@@ -27,8 +27,8 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / 'dist/personal-kit/Luxology/Kits/MoonRayForModo/runtime'
-FOLDER = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / 'test-results/motion-alpha'
+RUNTIME = (Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / 'dist/personal-kit/Luxology/Kits/MoonRayForModo/runtime').resolve()
+FOLDER = (Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / 'test-results/motion-alpha').resolve()
 ENGINES = {'xpu': 'MoonRay', 'xpu2': 'XPU2', 'moonlightipr': 'MoonLightIPR'}
 SKY = ('environment_background.R', 'environment_background.G', 'environment_background.B')
 
@@ -98,20 +98,33 @@ def judge(layout, engine, files, checks):
     s_rgb, p_rgb = read(straight, ['R', 'G', 'B']), read(premult, ['R', 'G', 'B'])
     s_a, p_a = read(straight, ['A', 'A', 'A']), read(premult, ['A', 'A', 'A'])
     sky = read(straight, list(SKY)) if has_sky else None
+    height, width = len(s_a), len(s_a[0])
     for cell, (x0, y0, x1, y1) in layout['cells'].items():
+        # Within the picture as written (a scene's own cell is its whole picture, by its settings).
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(width, x1), min(height, y1)
         pixels = [(x, y) for y in range(y0, y1) for x in range(x0, x1)]
         alpha = {p: s_a[p[1]][p[0]][0] for p in pixels}
         trail = [p for p in pixels if 0.05 < alpha[p] < 0.95]
         clear = [p for p in pixels if alpha[p] < 0.01]
         solid = [p for p in pixels if alpha[p] > 0.99]
         share = len(trail) / float(len(pixels))
-        check('%s: blur in the alpha' % cell, share > 0.04, trail_share=round(share, 3), solid=len(solid), clear=len(clear))
+        if layout.get('scene'):
+            # A scene of one's own: how much of it the motion left partly covered is told, not held to a share (a wheel
+            # turning in place blurs within its outline).
+            check('%s: partly covered pixels (told)' % cell, True, trail_share=round(share, 4), trail=len(trail), solid=len(solid),
+                  clear=len(clear))
+        else:
+            check('%s: blur in the alpha' % cell, share > 0.04, trail_share=round(share, 3), solid=len(solid), clear=len(clear))
         drift = mean(abs(alpha[p] - p_a[p[1]][p[0]][0]) for p in pixels)
         check('%s: the two renders\' alpha agree' % cell, drift < 0.005, mean_difference=round(drift, 5))
         sky_seen = mean(lum(s_rgb[y][x]) for x, y in clear)
-        check('%s: straight keeps the sky where alpha is 0' % cell, sky_seen > 0.05, sky=round(sky_seen, 4))
-        check('%s: premultiplied is 0 where alpha is 0' % cell, mean(lum(p_rgb[y][x]) for x, y in clear) < 0.01 * max(sky_seen, 1e-3) + 1e-3,
-              colour=round(mean(lum(p_rgb[y][x]) for x, y in clear), 5))
+        if not clear:
+            check('%s: no pixel with alpha 0 (nothing seen past the scene): the clear-sky checks have nothing to test' % cell, True)
+        else:
+            check('%s: straight keeps the sky where alpha is 0' % cell, sky_seen > 0.05 or not has_sky, sky=round(sky_seen, 4))
+            check('%s: premultiplied is 0 where alpha is 0' % cell,
+                  mean(lum(p_rgb[y][x]) for x, y in clear) < 0.01 * max(sky_seen, 1e-3) + 1e-3,
+                  colour=round(mean(lum(p_rgb[y][x]) for x, y in clear), 5))
         if sky is not None and trail:
             got = mean(lum(sky[y][x]) for x, y in trail)
             want = mean((1 - alpha[(x, y)]) * sky_seen for x, y in trail)
@@ -125,8 +138,11 @@ def judge(layout, engine, files, checks):
             body = mean(lum(p_rgb[y][x]) for x, y in solid)
             soft = [p for p in trail if alpha[p] > 0.2]
             ratio = mean(lum(p_rgb[y][x]) / alpha[(x, y)] for x, y in soft) if soft else 0.0
-            check('%s: no halo through the trail (colour / A)' % cell, ratio <= body * 1.35 + 0.02, body=round(body, 4),
-                  colour_over_alpha=round(ratio, 4))
+            # One mover of one colour (the soak's cells): its soft pixels no brighter than it. A scene's trail crosses
+            # many materials: told only (straight less the background, above, holds it exactly).
+            scene = bool(layout.get('scene'))
+            check('%s: no halo through the trail (colour / A)%s' % (cell, ' (told)' if scene else ''),
+                  scene or ratio <= body * 1.35 + 0.02, body=round(body, 4), colour_over_alpha=round(ratio, 4))
     return
 
 

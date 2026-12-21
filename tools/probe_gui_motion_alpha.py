@@ -11,7 +11,14 @@ engines ... you can use one of the cells for motion blur that was used during th
 
     python tools/launch_gui_probe.py probe_gui_motion_alpha.py --timeout 3600
 
-Writes test-results/motion-alpha/ (frames/<engine>_<alpha>.0010.exr, layout.json, report.json); Modo then quits."""
+Writes test-results/motion-alpha/ (frames/<engine>_<alpha>.0010.exr, layout.json, report.json); Modo then quits.
+
+PROBE_SCENE: a scene of one's own in place of the soak's cells (the user, 2026-12-20: "test the motion blur with alpha
+using the tire scene in all engines. not all the shutters"), opened and rendered at PROBE_FRAME (else its current frame)
+with its own shutter, its camera's Motion Blur switched on where it was off; the whole picture is the one cell. Writes
+test-results/motion-alpha-<PROBE_TAG> (default: the scene's name). PROBE_RELINK: 'clip name=file;...', each image clip
+of the scene whose file is not on this machine (Modo keeps it as a blank clip) given that file instead, for every Image
+Map that used it."""
 import json
 import math
 import os
@@ -27,8 +34,9 @@ import modo  # noqa: E402
 from PySide2 import QtCore  # noqa: E402
 
 ROOT = pathlib.Path(r'C:\Users\Raphael Tobar\MoonRayForModo')
-OUT = ROOT / 'test-results/motion-alpha'
-FRAME = 10
+SCENE = os.environ.get('PROBE_SCENE')
+OUT = ROOT / ('test-results/motion-alpha' + ('-' + (os.environ.get('PROBE_TAG') or pathlib.Path(SCENE).stem.lower()) if SCENE else ''))
+FRAME = int(os.environ['PROBE_FRAME']) if os.environ.get('PROBE_FRAME') else (None if SCENE else 10)
 RUNS = [(engine, alpha) for engine in ('xpu', 'xpu2', 'moonlightipr') for alpha in ('straight', 'premultiplied')]
 shutil.rmtree(str(OUT / 'frames'), ignore_errors=True)
 (OUT / 'frames').mkdir(parents=True, exist_ok=True)
@@ -99,7 +107,64 @@ def set_blur(g, on, length=0.5):
     g.camera.channel('blurOff').set(0.0)
 
 
+def relink(scene):
+    """PROBE_RELINK's clips given their files: a still clip added for each, and set on every Image Map whose clip it was."""
+    done = {}
+    for pair in filter(None, (os.environ.get('PROBE_RELINK') or '').split(';')):
+        name, path = pair.split('=', 1)
+        lx.eval('!clip.addStill {%s}' % path)
+        still = next((c for c in scene.items('videoStill', superType=False)
+                      if os.path.normcase(str(c.channel('filename').get() or '')) == os.path.normcase(path)), None)
+        layers = []
+        for layer in scene.items('imageMap', superType=False):
+            if any(i.name == name for i in layer.itemGraph('shadeLoc').forward()) and still is not None:
+                lx.eval('select.item {%s} set' % layer.id)
+                lx.eval('texture.setIMap {%s}' % still.id)
+                layers.append(layer.name)
+        done[name] = {'file': path, 'clip': still.name if still else None, 'image maps': layers}
+    return done
+
+
+def open_scene():
+    """PROBE_SCENE opened as it is, at PROBE_FRAME or its own current frame, its camera blurring."""
+    global FRAME
+    lx.eval('!scene.open {%s} normal' % SCENE)
+    scene = modo.Scene()
+    result['relinked'] = relink(scene)
+    fps = float(scene.fps)
+    if FRAME is None:
+        FRAME = int(round(float(lx.eval('select.time ?')) * fps))
+    lx.eval('select.time %g' % (FRAME / fps))
+    camera = scene.renderCamera
+    blur = {name: camera.channel(name).get() for name in ('motionBlur', 'blurLen', 'blurOff')}
+    if not blur['motionBlur']:
+        camera.channel('motionBlur').set(1)
+    render = scene.renderItem
+    width, height = int(render.channel('resX').get()), int(render.channel('resY').get())
+    try:
+        scale = float(render.channel('resMult').get())
+    except Exception:
+        scale = 1.0
+    size = (int(round(width * scale)), int(round(height * scale)))
+    moving = []
+    for item in scene.items(superType='locator'):
+        try:
+            if any(channel.isAnimated for channel in item.channels() if channel.name.startswith(('pos.', 'rot.', 'scl.'))):
+                moving.append(item.name)
+        except Exception:
+            pass
+    result.update(scene=SCENE, frame=FRAME, fps=fps, camera=camera.name, shutter_before=blur,
+                  resolution=size, moving=moving[:40])
+    (OUT / 'layout.json').write_text(json.dumps({'resolution': size, 'frame': FRAME, 'cells': {'scene': [0, 0, size[0], size[1]]},
+                                                 'scene': SCENE}, indent=1), encoding='utf-8')
+    lx.eval('moonray.page preview')
+    later(6000, open_panel)
+
+
 def setup():
+    if SCENE:
+        open_scene()
+        return
     import grid
     g = held['grid'] = grid.Grid('motion-alpha', columns=2, cell_pixels=240, out=OUT / 'grid')
     # The soak's move_translate and move_rotate cells, as suite_animation.blur_cells makes them, without their floor tile.

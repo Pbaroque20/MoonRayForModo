@@ -77,7 +77,7 @@ def start():
             self.prefix.setText('cube')
             self.first.setValue(1)
             self.last.setValue(2)
-            self.motion.setChecked(False)
+            # The window has no motion blur switch since 2026-12-16: the scene's Motion Blur decides.
             self.engine.setCurrentIndex(self.engine.findData('moonlightipr'))
             self.type.setCurrentIndex(self.type.findData('png8'))
             result['type'] = self.type.currentText()
