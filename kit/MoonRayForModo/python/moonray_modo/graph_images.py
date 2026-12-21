@@ -60,6 +60,45 @@ def image(settings, key):
     return ('node', node['type'])
 
 
+def _invertible(node):
+    """Whether a graph node has an Invert of its own (an image node's: one less the image)."""
+    if not node:
+        return False
+    try:
+        return 'invert' in nodes.specs(node['type'])
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
+def inverted(settings, key):
+    """The Invert of the node an input reads its image from, as the graph editor shows it (True or False); None where
+    nothing with an Invert is wired to it. The form shows it beside the input's image (the user, 2026-12-21: "show the
+    invert option in the modo properties form reflecting what we have in moonshine")."""
+    graph = settings.get('node_graph')
+    if not graph or graph.get('root') not in graph.get('nodes', {}):
+        return None
+    node = source(graph, key)
+    if not _invertible(node):
+        return None
+    held = (node.get('parameters') or {}).get('invert')
+    if held is None:
+        held = nodes.specs(node['type'])['invert'].get('default_value', False)
+    return bool(held)
+
+
+def set_inverted(settings, key, value):
+    """The graph with the Invert of the node an input reads its image from set to value; None where nothing with an
+    Invert is wired to it."""
+    graph = graph_of(settings)
+    if graph.get('root') not in graph.get('nodes', {}):
+        return None
+    node = source(graph, key)
+    if not _invertible(node):
+        return None
+    node.setdefault('parameters', {})['invert'] = bool(value)
+    return graph
+
+
 def udim_tiles(path):
     """The tile numbers of a UDIM set (a file named with <UDIM>), sorted, as the kit finds them at render time
     (textures.source_tiles); [] where none are found; None for a file that is not a set."""

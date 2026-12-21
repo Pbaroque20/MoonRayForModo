@@ -330,6 +330,40 @@ def register():
                 for item,settings in updates:properties.write(item,settings)
         return Image
 
+    def invert_command(shader,key):
+        """The Invert of the image on one of a material's inputs: the image node's own, as the graph editor shows it, so
+        that ticking it in either place shows in the other (the user, 2026-12-21: "show the invert option in the modo
+        properties form reflecting what we have in moonshine, at all places where invert is available"). Greyed where
+        nothing with an Invert is wired to the input."""
+        class Invert(lxu.command.BasicCommand):
+            def __init__(self):
+                super().__init__()
+                self.dyna_Add('value',lx.symbol.sTYPE_BOOLEAN)
+                self.basic_SetFlags(0,lx.symbol.fCMDARG_QUERY)
+            def cmd_Flags(self):return lx.symbol.fCMD_MODEL|lx.symbol.fCMD_UNDO
+            def held(self,item):
+                try:return graph_images.inverted(properties.peek(item),key)
+                except Exception:return None
+            def basic_Enable(self,msg):
+                items=matching(shader)
+                return bool(items) and all(self.held(item) is not None for item in items)
+            def arg_UIValueHints(self,index):return _same(Hints,WATCHED)
+            def cmd_Query(self,index,query):
+                values=lx.object.ValueArray(query)
+                for item in matching(shader):values.AddInt(int(bool(self.held(item))))
+            def basic_Execute(self,msg,flags):
+                items=matching(shader)
+                if not items:raise ValueError('Select a '+shader+' material')
+                value=bool(self.dyna_Int(0))
+                updates=[]
+                for item in items:
+                    settings=properties.read(item)
+                    if graph_images.inverted(settings,key) in (None,value):continue
+                    graph=graph_images.set_inverted(settings,key,value)
+                    if graph is not None:updates.append((item,material_override.synchronize(settings,graph)))
+                for item,settings in updates:properties.write(item,settings)
+        return Invert
+
     def ramp_command(shader,title,keys):
         """A ramp of the material, opened in the ramp editor: its positions, its colours or values and how each
         blends to the next are the one thing there, and are written back together."""
@@ -380,7 +414,9 @@ def register():
         found=ramps.groups(shader_library.catalog()[shader]['attributes'])
         for j,(key,spec) in enumerate(sorted(shader_library.catalog()[shader]['attributes'].items())):
             if key in found:lx.bless(ramp_command(shader,found[key][0],found[key][1:]),'moonray.material.ramp%d_%d'%(i,j))
-            if key in texturable:lx.bless(image_command(shader,key),'moonray.material.map%d_%d'%(i,j))
+            if key in texturable:
+                lx.bless(image_command(shader,key),'moonray.material.map%d_%d'%(i,j))
+                lx.bless(invert_command(shader,key),'moonray.material.invert%d_%d'%(i,j))
             # Connections to other materials keep the graph editor's named inputs.
             if spec['type']=='SceneObject*':continue
             lx.bless(command(shader,key,spec),'moonray.material.attr%d_%d'%(i,j))

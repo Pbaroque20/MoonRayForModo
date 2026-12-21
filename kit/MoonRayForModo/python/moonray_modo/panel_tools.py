@@ -495,25 +495,120 @@ class Tools:
         QtWidgets.QApplication.clipboard().setImage(self.preview.image)
         self.status.setText('Displayed image copied. Use Render EXR for linear output.')
 
+    # Save Image's types: (the file dialog's entry, the type, its extensions).
+    SAVE_TYPES = (('PNG image (*.png)', 'png8', ('png',)), ('JPEG image (*.jpg *.jpeg)', 'jpg', ('jpg', 'jpeg')))
+    # Save Image's PNG alpha, as asked (_ask_png_alpha) and kept for the next save.
+    PNG_ALPHA = ('straight', 'premultiplied', 'none')
+
     def save_preview(self):
+        """The preview window's Save Image (its right-click menu): the picture as a PNG or a JPEG. A PNG of the beauty or
+        the denoised beauty asks whether its alpha goes in, straight or premultiplied (the user, 2026-12-21: "when saving
+        in png having it ask if the user wants an alpha embedded, if so straight/premult"); without it, and as a JPEG,
+        the picture is saved as the preview shows it."""
         if self.preview.image.isNull():
             self.status.setText('Render a preview first.')
             return
-        path = self._save_path('Save preview', 'png', 'png', 'PNG image (*.png)')
+        path, kind = self._save_preview_path()
         if not path:
             return
-        # A finished MoonRay preview's beauty or denoised beauty is saved from the render itself, with its alpha.
-        frame = self.renderer.buffers.frame
+        if kind == 'jpg':
+            # JPEG holds no alpha: the picture as shown, at the JPEG quality Export AOVs and Render Animation use.
+            quality = max(1, min(100, int(self.settings.value('output/jpeg_quality', 92))))
+            self.status.setText('Saved ' + path if self._save_shown(path, 'JPG', quality) else 'Could not save the preview image.')
+            return
         key = self.buffer.currentData()
-        if self.preview_engine.currentData() != 'moonlightipr' and frame and key in self.WITH_ALPHA and key in (frame.get('files') or {}) \
-                and self._alpha_of(frame, key):
-            try:
-                self.write_buffer(frame, key, Path(path), 'png8')
-                self.status.setText('Saved %s with its alpha' % path)
+        if key in self.WITH_ALPHA and self._preview_has_alpha(key):
+            chosen = self._ask_png_alpha()
+            if chosen is None:
+                self.status.setText('Not saved.')
                 return
-            except (OSError, ValueError, RuntimeError):
-                pass
-        self.status.setText('Saved ' + path if self.preview.image.save(path, 'PNG') else 'Could not save the preview image.')
+            if chosen != 'none':
+                try:
+                    self._save_with_alpha(key, Path(path), chosen == 'premultiplied')
+                    self.status.setText('Saved %s with %s alpha' % (path, chosen))
+                    return
+                except (OSError, ValueError, RuntimeError) as exc:
+                    saved = self._save_shown(path, 'PNG')
+                    self.status.setText(('Saved %s without alpha: %s' % (path, exc)) if saved else 'Could not save the preview image.')
+                    return
+        self.status.setText('Saved ' + path if self._save_shown(path, 'PNG') else 'Could not save the preview image.')
+
+    def _save_shown(self, path, kind, quality=-1):
+        """The picture as the preview shows it, without an alpha channel: MoonLightIPR's come as RGBA, opaque, and a PNG
+        of one had an alpha channel that said nothing."""
+        return self.preview.image.convertToFormat(QtGui.QImage.Format_RGB888).save(path, kind, quality)
+
+    def _save_preview_path(self):
+        """Save Image's file and type, (path, 'png8' or 'jpg'), the type by the extension typed, else by the entry chosen in
+        the dialog, whose extension it is then given. ('', None) where it was cancelled."""
+        entries = {entry: (kind, extensions) for entry, kind, extensions in self.SAVE_TYPES}
+        dialog = QtWidgets.QFileDialog(self, 'Save Image', str(self.settings.value('output/png', '')))
+        dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptSave)
+        dialog.setNameFilters([entry for entry, _, _ in self.SAVE_TYPES])
+        held = str(self.settings.value('output/save_image_type', ''))
+        if held in entries:
+            dialog.selectNameFilter(held)
+        dialog.setDefaultSuffix(entries.get(held, entries[self.SAVE_TYPES[0][0]])[1][0])
+        dialog.filterSelected.connect(lambda entry: dialog.setDefaultSuffix(entries.get(entry, ('', ('png',)))[1][0]))
+        if not dialog.exec_():
+            return '', None
+        path = Path(dialog.selectedFiles()[0])
+        entry = dialog.selectedNameFilter()
+        typed = path.suffix.lower().lstrip('.')
+        kind = next((k for k, extensions in entries.values() if typed in extensions), None)
+        if kind is None:
+            kind, extensions = entries.get(entry, entries[self.SAVE_TYPES[0][0]])
+            path = Path(str(path) + '.' + extensions[0])
+        self.settings.setValue('output/png', str(path.parent))
+        self.settings.setValue('output/save_image_type', next(e for e, k, _ in self.SAVE_TYPES if k == kind))
+        return str(path), kind
+
+    def _preview_has_alpha(self, key):
+        """Whether the picture shown can be saved with its alpha: MoonLightIPR's, once it has rendered (its alpha and
+        Environment background are gathered beside its beauty, moonlightipr_session.aov), or a MoonRay or XPU2 preview's
+        whose render made an alpha, unless it kept the environment in its beauty (_keeps_environment)."""
+        if self.preview_engine.currentData() == 'moonlightipr':
+            return self._moonlightipr_linear(key) is not None and self.renderer.buffers.progressive_scene is not None
+        frame = self.renderer.buffers.frame
+        return bool(frame and key in (frame.get('files') or {}) and not self._keeps_environment(frame) and self._alpha_of(frame, key))
+
+    def _ask_png_alpha(self):
+        """Asks whether Save Image's PNG holds the alpha: 'straight', 'premultiplied' or 'none'; None where cancelled.
+        The answer given last is the one offered first next time."""
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle('Save Image')
+        box.setIcon(QtWidgets.QMessageBox.Question)
+        box.setText('Embed the alpha in the PNG?')
+        box.setInformativeText('Straight: the colour kept whole and the background transparent, with clean edges, as Photoshop '
+                               'and web pages show a PNG.\n\nPremultiplied: the colour multiplied by the alpha, black where '
+                               'nothing was rendered, for compositing applications that expect premultiplied pictures.\n\n'
+                               'No alpha: the picture as the preview shows it, the environment in it.')
+        buttons = {}
+        for name, label in (('straight', 'Straight alpha'), ('premultiplied', 'Premultiplied alpha'), ('none', 'No alpha')):
+            buttons[box.addButton(label, QtWidgets.QMessageBox.AcceptRole)] = name
+        box.addButton(QtWidgets.QMessageBox.Cancel)
+        held = str(self.settings.value('output/png_alpha', 'straight'))
+        box.setDefaultButton(next((b for b, name in buttons.items() if name == held), next(iter(buttons))))
+        box.exec_()
+        chosen = buttons.get(box.clickedButton())
+        if chosen is not None:
+            self.settings.setValue('output/png_alpha', chosen)
+        return chosen
+
+    def _save_with_alpha(self, key, target, premultiplied):
+        """The picture shown saved as a PNG with its alpha (write_buffer): a MoonRay or XPU2 preview's from its render's
+        files; MoonLightIPR's from its own numbers, with its alpha and Environment background, asked of its session
+        (_moonlightipr_fetch) into a folder removed after. Raises where it could not."""
+        import shutil
+        if self.preview_engine.currentData() != 'moonlightipr':
+            return self.write_buffer(self.renderer.buffers.frame, key, target, 'png8', premultiplied=premultiplied)
+        frame, folder = self._moonlightipr_fetch([key, 'alpha', 'environment_background'])
+        try:
+            if key not in frame['files'] or 'alpha' not in frame['files']:
+                raise ValueError('MoonLightIPR did not send its %s' % ('alpha' if key in frame['files'] else 'picture'))
+            return self.write_buffer(frame, key, target, 'png8', premultiplied=premultiplied)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def buffer_names(self, frame):
         """The outputs a finished preview holds, as (key, what it is called), in the buffer list's order."""
@@ -769,9 +864,10 @@ class Tools:
             raise RuntimeError((done.stdout + done.stderr).decode(errors='replace')[-200:])
         return Path(target)
 
-    def write_buffer(self, frame, key, target, kind, quality=92):
+    def write_buffer(self, frame, key, target, kind, quality=92, premultiplied=False):
         """Write one output of a render as a file in a picture type. The beauty and the denoised beauty take the render's
-        alpha with them, in each type that holds one (all but JPEG). Returns the file; raises where it could not."""
+        alpha with them, in each type that holds one (all but JPEG): straight, or premultiplied where asked (Save Image's
+        PNG, image_formats.with_alpha). Returns the file; raises where it could not."""
         from . import image_formats, outputs
         from .display import values as display_values
         source = frame['files'].get(key)
@@ -792,7 +888,7 @@ class Tools:
         if alpha and image_formats.holds_alpha(kind):
             # Straight alpha: the colour divided by it, with the visible environment taken out first, as a render's are.
             args = image_formats.with_alpha(kind, source, target, display, background=self._background_of(frame, source),
-                                            alpha=None if alpha[0] == source and alpha[1] == 'A' else alpha)
+                                            alpha=None if alpha[0] == source and alpha[1] == 'A' else alpha, premultiplied=premultiplied)
         elif alpha and image_formats.find(kind)[2] == 'exr' and alpha[0] != source:
             args = image_formats.exr_with_alpha(kind, source, alpha, target)
         else:

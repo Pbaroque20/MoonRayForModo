@@ -45,6 +45,8 @@ def start_word(active, again, pausing=False):
 
 # What the status says while Modo's thread reads the whole scene, Modo held meanwhile (Render, and realtime alike).
 READING = "Reading Modo's scene graph..."
+# The preview engine last chosen in this run of Modo: a preview window made anew (a workspace switched to) opens on it.
+CHOSEN_ENGINE = [None]
 # Always offered in the buffer list; choosing one adds the output to the scene if it lacks it.
 # Modo's own style draws menu entries hard against the edge.
 MENU_STYLE = 'QMenu::item { padding: 5px 24px 5px 24px; } QMenu::separator { height: 1px; margin: 4px 10px; }'
@@ -337,10 +339,12 @@ class Panel(Tools, QtWidgets.QWidget):
         self.preview_engine.addItem('MoonRay', 'moonray')
         self.preview_engine.addItem('MoonRay LS', 'moonray_ls')
         self.preview_engine.addItem('MoonLightIPR', 'moonlightipr')
-        # The window opens on the engine named in Preferences, MoonRay unless that is changed. The engine it was
-        # last left on is not remembered: a window that opened on a realtime engine would be one that renders
-        # before it is asked to.
-        stored=self.preferences.get('open_engine')
+        # The window opens on the engine named in Preferences, MoonRay unless that is changed; within one run of Modo,
+        # on the engine last chosen (CHOSEN_ENGINE): switching workspaces makes the window anew, and it came back on
+        # MoonRay with MoonLightIPR chosen before (the user, 2026-12-21: "switching workspaces resets the engine to
+        # moonray, when, for example, moonlightIPR, was selected before"). Nothing renders for it: realtime is switched
+        # on with its button alone.
+        stored=CHOSEN_ENGINE[0] or self.preferences.get('open_engine')
         self.preview_engine.setCurrentIndex(max(0,self.preview_engine.findData(stored)))
         self.preview_engine.setToolTip('MoonRay: the full render, once, as an output render would be.\n'
                                        'MoonRay LS (low sample): a quick MoonRay render, once, at fewer samples and a smaller size.\n'
@@ -1356,7 +1360,7 @@ class Panel(Tools, QtWidgets.QWidget):
                     # or the meshes it changed read again (a draft's lines are of their shapes alone, and points pulled
                     # are drawn as they move). One that needs the whole scene read again waits for the button to come
                     # up: what Modo told of is put back to be looked at then.
-                    self.changes.full=self.changes.full or full;self.changes.items.update(items);return
+                    self.changes.put_back(full,items);return
                 # But the first step of a drag often makes something new in the scene (an item's first move gives it
                 # a place of its own), which needs the scene read whole. That is done once in a drag, so that the
                 # rest of it can be followed.
@@ -1934,6 +1938,8 @@ class Panel(Tools, QtWidgets.QWidget):
         return self.preview_engine.currentData()=='moonray_ls'
 
     def _engine_changed(self,index):
+        # The engine chosen, for a window made anew in this run of Modo (a workspace switched to).
+        if not self.disposed:CHOSEN_ENGINE[0]=self.preview_engine.currentData() or CHOSEN_ENGINE[0]
         live=self._live()
         # Whatever was rendering or being followed is stopped: nothing renders for a change of engine. A realtime
         # engine is chosen with realtime off, and is switched on with its button, so that none starts by accident.
@@ -3725,15 +3731,12 @@ class Panel(Tools, QtWidgets.QWidget):
                 # again"): each step's cuts are worked out in a fraction of a second (render_booleans' running sdf_bake),
                 # and MoonLightIPR is sent the changed cut faces alone, not the meshes it holds.
                 self._drag_count('waited: a Render Boolean')
-                self.changes.full=self.changes.full or full;self.changes.items.update(items)
+                self.changes.put_back(full,items)
                 self.release_timer.start();return
             reuse=not full and not changed and bool(items or settling or released) and self._geometry_cache is not None
             if reuse:
                 from .incremental import classify
                 reuse=classify(modo.Scene(),items,self._geometry_cache) if items else True
-            # A material's settings written again with nothing to render anew (a node moved or added unwired in the graph
-            # editor): the picture stands.
-            if reuse=='materials' and not settling and self._materials_as_rendered(items,self.changes.consumed_channels):return
             sky=False
             if held and reuse is True:
                 # A physically based sky is painted again for every place its sun is put, which a drag cannot keep
@@ -3747,8 +3750,14 @@ class Panel(Tools, QtWidgets.QWidget):
                 self._drag_count('waited: '+('the scene read whole' if full else 'settings or time changed' if changed
                                              else 'sky' if sky else 'no reading kept' if self._geometry_cache is None
                                              else 'edit is %s'%(type(reuse).__name__ if isinstance(reuse,dict) else reuse)))
-                self.changes.full=self.changes.full or full;self.changes.items.update(items)
+                self.changes.put_back(full,items)
                 self.release_timer.start();return
+            # A material's settings written again with nothing to render anew (a node moved or added unwired in the graph
+            # editor): the picture stands. Judged once the edit is taken up, not while it waits for the release (above):
+            # judging notes the material's form as rendered (nodes.FORMS), so an edit judged and then held back was, at
+            # the release, the form already noted, and dropped. A graph image node's Invert pressed on a presence with the
+            # mouse button still down was never rendered (the user, 2026-12-21: "sometimes it never updates").
+            if reuse=='materials' and not settling and self._materials_as_rendered(items,self.changes.consumed_channels):return
             if held and reuse not in (True,'transforms','materials') and not sky and not getattr(self,'_live_drag_read',False):
                 # The first step of a drag often makes something new in the scene (an item's first move gives it a
                 # place of its own), which needs the scene read whole. That is done once in a drag, so that the rest
@@ -3762,7 +3771,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 # release (viewport navigation). Of those it reports, only light, transform and
                 # material edits are followed live; reading meshes or the whole scene in the
                 # middle of a tool waits for the release.
-                self.changes.full=self.changes.full or full;self.changes.items.update(items)
+                self.changes.put_back(full,items)
                 self.release_timer.start();return
             # MoonLightIPR with motion blur, or XPU2's realtime: once an edit is let go, the scene is read at both ends of the shutter as well
             # (three readings in all). A material edit, or a move of items (the camera among them) none of whose channels is animated, to a scene
@@ -3916,7 +3925,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 from .incremental import surroundings
                 if self._surroundings is not None and surroundings(scene)!=self._surroundings:
                     self._drag_count('waited: what lights the scene from around it changed')
-                    self.changes.items.update(items);self.release_timer.start();return
+                    self.changes.put_back(False,items);self.release_timer.start();return
             if held and self.preview_engine.currentData()=='moonray_ls':
                 # Host notices already establish a drag edit. Hash once after release, not on every move.
                 self._live_digest_pending=True

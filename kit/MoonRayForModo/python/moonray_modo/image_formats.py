@@ -218,7 +218,7 @@ def background_of(runtime, path):
     return None
 
 
-def with_alpha(key, source, target, display=None, background=None, alpha=None):
+def with_alpha(key, source, target, display=None, background=None, alpha=None, premultiplied=False):
     """The image tool's arguments that write a beauty with its alpha. These types keep colour apart from alpha: the
     render's is divided by it first, in linear, and the view transform then applies to the colour alone. Where the
     alpha is 0 the colour stays as it is. background: a file holding the Environment background, which is taken out
@@ -226,7 +226,13 @@ def with_alpha(key, source, target, display=None, background=None, alpha=None):
     the two made the edge flare; or (file, its three channels). Colour where the alpha is 0 is then black.
 
     alpha: (file, channel) where the alpha is a file of its own, as a preview's outputs are, and the colour is then the
-    first three channels of source; otherwise source's R, G, B and A, as the render's own file has them."""
+    first three channels of source; otherwise source's R, G, B and A, as the render's own file has them.
+
+    premultiplied: the colour as shown multiplied by the alpha after all that (the preview window's Save Image, a PNG
+    with premultiplied alpha): black where nothing was rendered, its edges darkened, as a compositor that takes pictures
+    as premultiplied reads them. Stored as it is: the file is told its alpha is not to be multiplied in again. The colour
+    is held to what the file can show (0 to 1) first: a bright edge over 1 multiplied by its alpha was more than its
+    alpha (a test ball's edges, up to 27 of 255 over), which no premultiplied picture is."""
     key, label, extension, numbers, shown = find(key)
     colour = 'R,G,B' if alpha is None else '0,1,2'
     taken = [str(source), '--ch', 'A'] if alpha is None else [str(alpha[0]), '--ch', str(alpha[1]), '--chnames', 'A']
@@ -241,7 +247,8 @@ def with_alpha(key, source, target, display=None, background=None, alpha=None):
     if shown:
         from .display import arguments as view
         args += view(display or {})
-    return args + taken + ['--chappend', '-d', numbers, '--attrib:type=int', 'oiio:UnassociatedAlpha', '1', '-o', str(target)]
+    return args + taken + ['--chappend'] + (['--clamp:min=0:max=1', '--premult'] if premultiplied else []) + [
+        '-d', numbers, '--attrib:type=int', 'oiio:UnassociatedAlpha', '1', '-o', str(target)]
 
 
 def lines_with_alpha(key, source, colour, target, display=None):

@@ -75,7 +75,8 @@ class Dialog(unittest.TestCase):
         self.assertIn("'output/aov_multilayer'", source)
         tools = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel_tools.py').read_text(encoding='utf-8')
         self.assertIn('self.write_layered(', tools)
-        self.assertIn("self.write_buffer(frame, key, Path(path), 'png8')", tools)
+        # Save Image's PNG with its alpha, straight or premultiplied as asked (tests/test_save_image_types.py).
+        self.assertIn("return self.write_buffer(self.renderer.buffers.frame, key, target, 'png8', premultiplied=premultiplied)", tools)
 
 
 if __name__ == '__main__':

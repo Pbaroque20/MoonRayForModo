@@ -1527,7 +1527,8 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
                 stack = None
             if stack:
                 if effect == 'dissolve':
-                    stack[-1]['invert'] = True
+                    # Presence shown as Dissolve, one less it: the top row's own Invert turned over, not replaced.
+                    stack[-1]['invert'] = not stack[-1].get('invert')
                 if amplitude is not None:
                     for held in stack:
                         held['bump_amplitude'] = amplitude
@@ -1633,7 +1634,13 @@ def graph_layers(source, note, runtime=None, displacement=None, wanted='height',
                 amount = 1.0
             layer['corrections'] = dict(layer.get('corrections') or {}, brightness=float((layer.get('corrections') or {}).get('brightness', 1.0)) * amount)
         if effect == 'dissolve':
-            layer['invert'] = True
+            # Presence shown as Dissolve, one less it: the image node's own Invert (graph_image) turned over, not
+            # replaced. Set outright, an image node on presence with Invert on looked the same in MoonLightIPR as with
+            # it off: pressing Invert sent the scene again and the picture stayed as it was, where MoonRay and XPU2
+            # (nodes.py: one less the image, then the presence) turned it over (the user, 2026-12-21, a library scene's
+            # thermometer icon: its albedo and its presence from one picture, "it's when i apply the invert option
+            # where moonlight has trouble updating").
+            layer['invert'] = not layer.get('invert')
         if amplitude is not None:
             layer['bump_amplitude'] = amplitude
         out.append(layer)
