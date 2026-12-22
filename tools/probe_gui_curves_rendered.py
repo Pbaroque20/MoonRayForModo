@@ -9,9 +9,9 @@ spline, a straight line): Render Curves off; on at 5 cm; 6 pixels; a Radius Grad
 Curve as Polygons with 3 sides; with a Twist Gradient; with 6 sides and a Refinement Angle of 30 degrees. All made as the
 script starts (Modo refused addMesh from a timer, outside a command: "bad result"), one camera seeing them all. Three
 pictures: Modo's renderer (render.animation, one frame), the preview with XPU2, and the preview with MoonRay (XPU2 not
-chosen: native.xpu2 answered False in this Modo alone, no preference written). Writes
-test-results/curves-rendered/{modo,xpu2,moonray}.png, curves_compare.png (the three side by side, each cell named) and
-report.json; Modo then quits."""
+chosen: native.xpu2 answered False in this Modo alone, no preference written), and MoonLightIPR's preview (the user:
+"does moonlightIPR read curves as well?"). Writes test-results/curves-rendered/{modo,xpu2,moonray,moonlightipr}.png,
+curves_compare.png (side by side, each cell named) and report.json; Modo then quits."""
 import json
 import pathlib
 import shutil
@@ -39,7 +39,7 @@ CASES = [
                                                                  rotGrad=[(0.0, 0.0), (3.0, 1.0)])),
     ('poly_6_refine_30', '8 As Polygons, 6 Sides, Refinement 30', dict(curves=1, radius=0.06, polygons=1, sides=6, angle=30.0)),
 ]
-ENGINES = ('modo', 'xpu2', 'moonray')
+ENGINES = ('modo', 'xpu2', 'moonray', 'moonlightipr')
 COLUMNS, ROWS, STEP_X, STEP_Y = 2, 4, 4.2, 1.5
 WIDTH, HEIGHT = 1400, 1000
 ZIGZAG = [(-1.7, -0.3, 0.0), (-1.4, 0.3, 0.1), (-1.1, -0.3, 0.0), (-0.8, 0.3, 0.2), (-0.5, -0.3, 0.0)]
@@ -139,9 +139,11 @@ def next_step():
     p = held.get('panel') or panel()
     if 'panel' not in held:
         held['panel'] = p
-        p.preview_engine.setCurrentIndex(p.preview_engine.findData('moonray'))
         p.renderer.image_object.connect(caught)
         p.renderer.image_ready.connect(caught)
+    wanted = 'moonlightipr' if engine == 'moonlightipr' else 'moonray'
+    if p.preview_engine.currentData() != wanted:
+        p.preview_engine.setCurrentIndex(p.preview_engine.findData(wanted))
     held['last'] = None
     p.start_render()
     later(1000, wait_preview)
@@ -199,7 +201,7 @@ def wait_preview():
 
 def sheet():
     """The three pictures side by side, each cell named as the case it shows."""
-    cw = 700
+    cw = 560
     ch = int(cw * HEIGHT / WIDTH)
     header = 34
     image = QtGui.QImage(cw * len(ENGINES), header + ch, QtGui.QImage.Format_RGB32)
@@ -207,7 +209,8 @@ def sheet():
     painter = QtGui.QPainter(image)
     painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
     font = painter.font()
-    titles = {'modo': "Modo's renderer", 'xpu2': 'MoonRay XPU2 (preview)', 'moonray': 'MoonRay (preview, XPU2 off)'}
+    titles = {'modo': "Modo's renderer", 'xpu2': 'MoonRay XPU2 (preview)', 'moonray': 'MoonRay (preview, XPU2 off)',
+              'moonlightipr': 'MoonLightIPR (preview)'}
     for c, engine in enumerate(ENGINES):
         x = c * cw
         font.setPixelSize(17)
