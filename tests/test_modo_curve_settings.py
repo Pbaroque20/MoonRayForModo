@@ -3,7 +3,12 @@
 """A mesh's curves follow Modo's own Curves settings on the Mesh item where it has no MoonRay object overrides: Render
 Curves (off: none render), Curve Radius in meters or pixels, Radius Gradient, Curve Start and End. A tester, 2026-12-21:
 changing them changed nothing, and the curves rendered with Render Curves off, at 1 mm (tools/probe_cl_modo_curves.py
-found the same in Modo: Modo's defaults are Render Curves off, 5 cm, meters)."""
+found the same in Modo: Modo's defaults are Render Curves off, 5 cm, meters).
+
+Curve Start and End on a line polygon keep whole segments, as Modo does (2026-12-22: the curves rendered beside Modo's own
+render, tools/probe_gui_curves_rendered.py, cut a zigzag elsewhere than Modo did); tests/fixtures/modo_curve_start_end.json
+holds what Modo kept."""
+import json
 import math
 import sys
 import types
@@ -123,6 +128,37 @@ class Shapes(unittest.TestCase):
         self.assertEqual(len(entry['radii']), 5)
         self.assertAlmostEqual(entry['radii'][2], .01 + 2.0 + .5)
         self.assertAlmostEqual(entry['radius'], .01)
+
+
+class LineStartEnd(unittest.TestCase):
+    def test_as_modo_keeps_them(self):
+        data = json.loads((Path(__file__).resolve().parent / 'fixtures/modo_curve_start_end.json').read_text())
+        self.assertGreaterEqual(len(data['cases']), 60)
+        for case in data['cases']:
+            with self.subTest(case=case):
+                strand = [(x, 0.0, 0.0) for x in case['line']]
+                kept = extra_geometry.span(strand, case['start'], case['end'], line=True, polygons=case['polygons'])
+                if case['kept'] is None:
+                    self.assertIsNone(kept)
+                    continue
+                self.assertIsNotNone(kept)
+                self.assertAlmostEqual(kept[0][0], case['kept'][0], places=3)
+                self.assertAlmostEqual(kept[-1][0], case['kept'][1], places=3)
+
+    def test_only_whole_segments(self):
+        kept = extra_geometry.span(LINE, .1, .9, line=True)
+        self.assertEqual(kept, [(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (3.0, 0.0, 0.0), (4.0, 0.0, 0.0)])
+        self.assertEqual(extra_geometry.span(LINE, .1, .9, line=True, polygons=True)[-1], (3.0, 0.0, 0.0))
+
+    def test_a_spline_is_still_cut_where_they_fall(self):
+        kept = extra_geometry.span(LINE, .1, .9)
+        self.assertAlmostEqual(kept[0][0], .4)
+        self.assertAlmostEqual(kept[-1][0], 3.6)
+
+    def test_the_reading_tells_lines_from_splines(self):
+        source = (Path(extra_geometry.__file__)).read_text(encoding='utf-8')
+        self.assertIn('lines_read={id(strand) for strand,_,_ in strands}', source)
+        self.assertIn("line=id(strand) in lines_read,polygons=bool(shape.get('polygons'))", source)
 
 
 class LiveEdits(unittest.TestCase):

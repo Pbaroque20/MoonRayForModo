@@ -246,14 +246,29 @@ def widths(scene,item,shape,warnings):
     return width_at
 
 
-def span(strand,start,end):
+# A vertex of a line polygon lying on Curve Start or End, within this fraction of the line's length, counts as on it.
+SNAP=1e-6
+
+
+def span(strand,start,end,line=False,polygons=False):
     """The part of a strand from start to end (0 to 1 of its length): Modo's Curve Start and End. None where nothing of
-    it is left."""
+    it is left. A spline is cut where Start and End fall. A line polygon (line) keeps whole segments, never part of one,
+    as Modo does (the user, 2026-12-22, "has the curve controls been checked": tools/probe_cl_curve_start_end.py read
+    Modo's tubes, tools/probe_cl_curve_start_end_render.py measured its pictures; tests/fixtures/modo_curve_start_end.json):
+    by each vertex's fraction of the line's length, from the first at or past Start to, round, the first at or past End,
+    and as polygons (Render Curve as Polygons) the last at or before End, one segment at least."""
     if start<=0.0 and end>=1.0:return strand
     lengths=[0.0]
     for a,b in zip(strand,strand[1:]):lengths.append(lengths[-1]+math.dist(a,b))
     total=lengths[-1]
     if total<=0.0 or end<=start:return None
+    if line:
+        fractions=[length/total for length in lengths]
+        first=next((k for k,f in enumerate(fractions) if f>=start-SNAP),None)
+        if first is None:return None
+        if polygons:last=max([k for k,f in enumerate(fractions) if f<=end+SNAP]+[first+1])
+        else:last=next((k for k,f in enumerate(fractions) if f>=end-SNAP),len(strand)-1)
+        return [tuple(p) for p in strand[first:last+1]] if first<last<len(strand) else None
     low,high=max(0.0,start)*total,min(1.0,end)*total
     def at(length):
         for k in range(1,len(lengths)):
@@ -920,11 +935,15 @@ def collect(scene,warnings,controls,tubes=None):
             if id_tag and (len(id_tag)!=4 or not id_tag.isascii()):raise ValueError('Strand ID tag must contain four characters')
             try:
                 strands=polylines(mesh,polygons,points,id_tag,item)
+                # The line polygons' own point lists, which the splines' reading keeps (sampled): Curve Start and End keep
+                # whole segments of these (span).
+                lines_read={id(strand) for strand,_,_ in strands}
                 if splines:strands=sampled(mesh,polygons,shape['samples'],id_tag,item,strands,shape.get('refine'))
             except (LookupError,RuntimeError,TypeError,AttributeError) as exc:
                 raise ValueError('Cannot read evaluated curves for '+item.name+': '+str(exc))
             if shape.get('span'):
-                strands=[(kept,tag,stable) for kept,tag,stable in ((span(points,*shape['span']),tag,stable) for points,tag,stable in strands) if kept]
+                cut=lambda strand:span(strand,*shape['span'],line=id(strand) in lines_read,polygons=bool(shape.get('polygons')))
+                strands=[(kept,tag,stable) for kept,tag,stable in ((cut(strand),tag,stable) for strand,tag,stable in strands) if kept]
             if shape.get('pixels') is not None or shape.get('gradient') is not None:
                 shape=dict(shape,width_at=widths(scene,item,shape,warnings))
             if shape.get('polygons'):
