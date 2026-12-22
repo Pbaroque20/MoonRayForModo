@@ -27,8 +27,11 @@ try:
             polygons.New(lx.symbol.iPTYP_LINE, storage, len(places), 0)
     from moonray_modo import options, properties, host, mesh_reader, scene_setup
     held = options.object_values(properties.read(item))
-    held.update(override=True, curves=True, curve_root_width=20.0, curve_tip_width=20.0)
+    held.update(override=True)
     properties.write(item, options.object_values(held))
+    # Modo's own Curves settings render the curves (since 2026-12-22, object overrides or not): 2 cm wide.
+    item.channel('curves').set(True)
+    item.channel('radius').set(.01)
     report['overrides'] = {k: v for k, v in options.object_values(properties.read(item)).items() if k.startswith(('override', 'curve'))}
     snapshot = host.snapshot()
     report['surfaces_only_before_configure'] = {k: (list(v) if v else v) for k, v in mesh_reader.SURFACES_ONLY.items()}

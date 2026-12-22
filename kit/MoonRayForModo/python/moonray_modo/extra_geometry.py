@@ -282,27 +282,29 @@ def span(strand,start,end,line=False,polygons=False):
 
 
 def curve_shape(item,settings):
-    """How a mesh's curves become tubes: its MoonRay object overrides if it uses them, otherwise Modo's own Curves
-    settings on the mesh item (modo_curves). None where its curves are not to be rendered."""
+    """How a mesh's curves render: as Modo's own Curves settings on the mesh item have them (modo_curves), MoonRay object
+    overrides or not (the user, 2026-12-22: the MoonRay Object tab's Curves section removed, "it's redundant since we can
+    just use modo's curves panel"). With the overrides' Grow Hair from Curves they are guides, and hair is grown from them
+    with the Hair section's strands (its widths, envelope, roundness and UVs); the guides render only with Render Guides
+    Too. None where nothing of its curves is rendered."""
     from . import options,properties
     values=options.object_values(properties.read(item))
-    if not values['override']:
-        own=modo_curves(item)
-        if not own['render']:return None
-        # Round: Modo's curves are tubes, not ribbons that turn to face the camera.
-        shape=dict(root=own['radius'],tip=own['radius'],envelope=1.0,samples=int(settings.get('curve_samples',8)),uv=True,round=True,basis=0)
-        if own['start']>0.0 or own['end']<1.0:shape['span']=(own['start'],own['end'])
-        if own['pixels']:shape.update(pixels=own['radius'],root=.001,tip=.001)
-        if own['gradient'] is not None:shape['gradient']=own['gradient']
-        # Render Curve as Polygons: Modo's tubes of so many sides (tube_meshes), turned by the Twist Gradient, with its UVs.
-        if own['polygons']:shape.update(polygons=own['sides'],twist=own['twist'],u=own['radius'])
-        shape['refine']=own['refine']
-        return shape
-    if not values['curves']:return None
-    shape=dict(root=values['curve_root_width']/2000.0,tip=values['curve_tip_width']/2000.0,envelope=float(values['curve_envelope']),
-               samples=values['curve_samples'],uv=values['curve_uv'],round=values['curve_round'],basis=values['curve_basis'])
-    if values['hair']:
+    own=modo_curves(item)
+    if values['override'] and values['hair']:
+        # A spline guide followed as finely as any curve: the render settings' samples, Modo's Curve Refinement Angle.
+        shape=dict(root=values['curve_root_width']/2000.0,tip=values['curve_tip_width']/2000.0,envelope=float(values['curve_envelope']),
+                   samples=int(settings.get('curve_samples',8)),uv=values['curve_uv'],round=values['curve_round'],basis=0,refine=own['refine'])
         shape['hair']={key[5:]:values[key] for key in values if key.startswith('hair_')}
+        return shape
+    if not own['render']:return None
+    # Round: Modo's curves are tubes, not ribbons that turn to face the camera.
+    shape=dict(root=own['radius'],tip=own['radius'],envelope=1.0,samples=int(settings.get('curve_samples',8)),uv=True,round=True,basis=0)
+    if own['start']>0.0 or own['end']<1.0:shape['span']=(own['start'],own['end'])
+    if own['pixels']:shape.update(pixels=own['radius'],root=.001,tip=.001)
+    if own['gradient'] is not None:shape['gradient']=own['gradient']
+    # Render Curve as Polygons: Modo's tubes of so many sides (tube_meshes), turned by the Twist Gradient, with its UVs.
+    if own['polygons']:shape.update(polygons=own['sides'],twist=own['twist'],u=own['radius'])
+    shape['refine']=own['refine']
     return shape
 
 

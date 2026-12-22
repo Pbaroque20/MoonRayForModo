@@ -82,10 +82,13 @@ class RdlPrimitives(unittest.TestCase):
         self.assertEqual((bezier[0],bezier[-1]),([0,0,0],[3,0,0]))
         # Too few points for MoonRay to draw a B-spline from: they come in as lines.
         self.assertEqual(plan['curves'][0]['kind'],rdl_import.LINE)
-        # With enough, the control points are kept and the item is told what they are.
+        # With enough, the path the curve takes all the same: a mesh's curves render as Modo's Curves settings have them,
+        # the points the line itself (the MoonRay Object tab's Curves section, which could take them as control points,
+        # is gone: the user, 2026-12-22). Two spans of eight steps, and the last point.
         records[2]=dict(records[2],attributes=dict(records[2]['attributes'],curves_vertex_count=[5],radius_list=[.001]))
         kept=rdl_import.plan({'version':1,'objects':records},'example.rdla')['curves'][0]
-        self.assertEqual((kept['kind'],len(kept['lines'][0])),(rdl_import.BSPLINE,5))
+        self.assertEqual((kept['kind'],len(kept['lines'][0])),(rdl_import.LINE,17))
+        self.assertEqual(kept['lines'][0],rdl_import.followed([[0,0,0],[0,1,0],[1,0,0],[1,1,0],[1,2,0]],rdl_import.BSPLINE))
         self.assertAlmostEqual(plan['curves'][0]['root_mm'],2.0)
         self.assertAlmostEqual(plan['curves'][1]['root_mm'],4.0)
         self.assertEqual([(e['name'],e['class'],e['parameters']) for e in plan['entities']],[('key','SphereLight',{'intensity':7.0,'radius':.5})])

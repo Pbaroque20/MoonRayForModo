@@ -444,14 +444,20 @@ class ObjectTab(unittest.TestCase):
             else:
                 self.assertIsNotNone(current, 'a control before the first section: ' + control.get('val'))
                 current[2].append(control.get('val').split()[1].split('.')[-1])
+        # No Curves section: a mesh's curves render as Modo's own Curves settings have them, and what hair takes from it,
+        # its strands, is in the Hair section (the user, 2026-12-22: "it's redundant since we can just use modo's curves
+        # panel", "if they do then they should be part of the hair section").
         self.assertEqual([(label, folded) for label, folded, _ in sections],
                          [('Shadow Catcher', '1'), ('Rounded Edges', '0'), ('Glass', '0'), ('Subdivision and Shading', '0'),
-                          ('Curves', '1'), ('Hair', '1')])
+                          ('Hair', '1')])
         held = {label: keys for label, _, keys in sections}
         self.assertEqual(held['Rounded Edges'], ['round_width', 'round_width_unit', 'round_angle', 'round_same_surface', 'round_highlights'])
         self.assertEqual(held['Glass'], ['dielectric_priority'])
-        self.assertTrue(all(k.startswith('curve') for k in held['Curves']))
-        self.assertTrue(all(k.startswith('hair') for k in held['Hair']))
+        self.assertEqual(held['Hair'], ['hair', 'hair_scalp', 'hair_mode', 'hair_count', 'curve_root_width', 'curve_tip_width',
+                                        'curve_envelope', 'curve_round', 'curve_uv', 'hair_width', 'hair_clump', 'hair_length',
+                                        'hair_seed', 'hair_guides'])
+        for gone in ('curves', 'curve_samples', 'curve_basis'):
+            self.assertNotIn('moonray.object.%s ' % gone, (ROOT / 'kit/MoonRayForModo/layout.cfg').read_text(encoding='utf-8'))
 
 
 class Meshes(unittest.TestCase):

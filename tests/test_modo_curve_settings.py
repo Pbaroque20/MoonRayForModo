@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""A mesh's curves follow Modo's own Curves settings on the Mesh item where it has no MoonRay object overrides: Render
-Curves (off: none render), Curve Radius in meters or pixels, Radius Gradient, Curve Start and End. A tester, 2026-12-21:
+"""A mesh's curves follow Modo's own Curves settings on the Mesh item, MoonRay object overrides or not (the user,
+2026-12-22: the MoonRay Object tab's Curves section removed, "it's redundant since we can just use modo's curves panel";
+hair keeps its strands in the Hair section): Render Curves (off: none render), Curve Radius in meters or pixels, Radius
+Gradient, Curve Start and End. A tester, 2026-12-21:
 changing them changed nothing, and the curves rendered with Render Curves off, at 1 mm (tools/probe_cl_modo_curves.py
 found the same in Modo: Modo's defaults are Render Curves off, 5 cm, meters).
 
@@ -98,6 +100,41 @@ class ModoCurveSettings(unittest.TestCase):
         footprint = extra_geometry.pixel_footprint(self.host.scene)
         self.assertAlmostEqual(footprint((0.0, 0.0, -1.0)), .005)
         self.assertAlmostEqual(footprint((0.0, 0.0, -50.0)), .005)
+
+
+class ObjectOverrides(unittest.TestCase):
+    """Object overrides no longer have curves of their own: what an older scene saved there is passed over; hair keeps
+    its strands."""
+    OLD = dict(override=True, curves=True, curve_root_width=5.0, curve_tip_width=1.0, curve_envelope=2.0, curve_samples=3,
+               curve_uv=False, curve_round=False, curve_basis=1)
+
+    def setUp(self):
+        gradient = patch.object(extra_geometry, '_gradient', lambda item, name, neutral=1.0: None)
+        gradient.start()
+        self.addCleanup(gradient.stop)
+
+    def shape(self, stored, **channels):
+        standing_in(self, host(), stored)
+        return extra_geometry.curve_shape(mesh(**channels), {'curve_samples': 12})
+
+    def test_modo_render_curves_decides_with_overrides(self):
+        self.assertIsNone(self.shape(self.OLD, curves=0))
+        shape = self.shape(self.OLD, curves=1, radius=.02)
+        self.assertEqual((shape['root'], shape['tip'], shape['envelope'], shape['round'], shape['uv'], shape['basis'], shape['samples']),
+                         (.02, .02, 1.0, True, True, 0, 12))
+        self.assertNotIn('hair', shape)
+
+    def test_hair_takes_its_strands(self):
+        shape = self.shape(dict(self.OLD, hair=True, hair_count=40), curves=0)
+        self.assertAlmostEqual(shape['root'], .0025)
+        self.assertAlmostEqual(shape['tip'], .0005)
+        self.assertEqual((shape['envelope'], shape['round'], shape['uv'], shape['basis'], shape['samples']), (2.0, False, False, 0, 12))
+        self.assertEqual(shape['hair']['count'], 40)
+        # Modo's Curve Start, End and Radius are the curves' own, not the hair's.
+        self.assertNotIn('span', self.shape(dict(self.OLD, hair=True), curves=1, start=.5))
+
+    def test_hair_without_overrides_is_not_grown(self):
+        self.assertIsNone(self.shape(dict(self.OLD, override=False, hair=True), curves=0))
 
 
 class Shapes(unittest.TestCase):

@@ -173,16 +173,12 @@ try:
     mesh.channel('curves').set(0)
     case('modo_render_curves_off', mesh)
     from moonray_modo import options, properties
+    # Object overrides on: the curves are still Modo's Curves settings' (the MoonRay Object tab's Curves section was
+    # removed on 2026-12-22).
     values = options.object_values(properties.read(mesh))
-    values.update(curves=False)
+    values.update(override=True)
     properties.write(mesh, options.object_values(values))
-    case('moonray_tubes_off_no_overrides', mesh)
-    values.update(override=True, curves=False)
-    properties.write(mesh, options.object_values(values))
-    case('moonray_tubes_off_overrides', mesh)
-    values.update(override=True, curves=True, curve_root_width=10.0, curve_tip_width=10.0)
-    properties.write(mesh, options.object_values(values))
-    case('moonray_tubes_10mm_overrides', mesh)
+    case('modo_settings_with_overrides', mesh)
     lx.eval('!scene.saveAs {%s} $LXOB false' % (out / 'modo_curves.lxo'))
 except Exception:
     report['error'] = traceback.format_exc()
