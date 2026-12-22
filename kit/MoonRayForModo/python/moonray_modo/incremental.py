@@ -79,6 +79,12 @@ def touches_particles(scene, identities, cache):
     return False
 
 
+def _renders_curves(item):
+    """Whether Modo's Render Curves is on for a mesh item."""
+    try:return bool(item.channel('curves').get())
+    except (LookupError,RuntimeError,AttributeError,TypeError):return False
+
+
 def classify(scene, identities, cache):
     if touches_particles(scene, identities, cache):
         return False
@@ -90,6 +96,9 @@ def classify(scene, identities, cache):
         # an instance's or a replica's among them, is read anew all the same. An interior's edit: 2.5 s to read; a car
         # with channel modifiers and instances read whole at each edit, 28 s.
         evaluated=cache.get('_evaluated_data') is not None
+        # A mesh with Modo's Render Curves on may have curves to render now that it had none (it was just switched on):
+        # read whole, as a scene with curves is.
+        if any(scene.item(identity).type=='mesh' and _renders_curves(scene.item(identity)) for identity in identities):return False
         if not cache.get('extra_geometry') and (own_geometry(scene) if evaluated else True):
             try:
                 if evaluated or (not deformers(scene) and not scene.items('meshInst',superType=False) and not scene.items('replicator',superType=False)):
@@ -561,6 +570,8 @@ def camera_moves_only(scene,snapshot,identities):
     from .host import world_matrix
     identity=(snapshot.get('camera') or {}).get('identity')
     if not identity or not identities:return None
+    # Curves as wide as so many pixels (Modo's Curve Radius in pixels) are as wide as that from where the camera stood.
+    if any(entry.get('screen_radius') for entry in snapshot.get('extra_geometry') or []):return None
     try:
         for held in identities:
             item=scene.item(held)

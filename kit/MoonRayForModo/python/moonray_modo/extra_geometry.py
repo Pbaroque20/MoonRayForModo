@@ -15,14 +15,123 @@ def asset_frame(path,frame):
     # A run of # is a fixed-width frame field (e.g. smoke.####.vdb).
     return re.sub(r'#+',lambda m:('%0*d'%(len(m.group()),int(frame))),str(path))
 
+GRADIENT_SAMPLES=17
+
+
+def _gradient(item,name):
+    """A gradient channel of an item (Modo's Radius Gradient on a mesh: a scale along the curve, from 0 at its start to
+    1 at its end) as GRADIENT_SAMPLES values evenly along it, read as Modo evaluates it now, without writing to the
+    scene; None where it is 1 all along (Modo's default: the radius alone) or cannot be read. Its filter takes the place
+    along the curve first (tools/probe_cl_modo_curves.py: keys of 1 at the start and 0.2 at the end read 1, 0.875, 0.6,
+    0.2 at 0, 1/4, 1/2 and 1)."""
+    import lx
+    try:
+        raw=item._item
+        read=lx.object.ChannelRead(lx.object.Scene(raw.Context()).Channels(None,lx.service.Selection().GetTime()))
+        gradient=lx.object.GradientFilter(read.ValueObj(raw,raw.ChannelLookup(name)))
+        samples=[float(gradient.Evaluate(k/(GRADIENT_SAMPLES-1.0),0.0)) for k in range(GRADIENT_SAMPLES)]
+    except Exception:
+        return None
+    if not all(math.isfinite(v) for v in samples) or all(abs(v-1.0)<1e-9 for v in samples):return None
+    return [max(0.0,v) for v in samples]
+
+
+def modo_curves(item):
+    """A mesh item's own Curves settings in Modo, which decide where it has no MoonRay object overrides, as they do in
+    Modo's renderer: Render Curves (off by default: no curve of the mesh renders), Curve Radius (5 cm) in Meters or in
+    Pixels (as wide on the picture at any distance), Radius Gradient (the radius scaled along each curve), Curve Start and
+    End (the part of each curve that renders, 0 to 1 along it). A tester, 2026-12-21: changing them changed nothing, and
+    the curves rendered with Render Curves off, at 1 mm."""
+    from .host import channel
+    return dict(render=bool(channel(item,'curves',0)),radius=max(0.0,float(channel(item,'radius',.05))),
+                pixels=str(channel(item,'radUnit','meters'))=='pixels',start=float(channel(item,'start',0.0)),
+                end=float(channel(item,'end',1.0)),gradient=_gradient(item,'radGrad'))
+
+
+def along_gradient(samples,along):
+    """A gradient sampled evenly (_gradient) at a place along the curve, 0 to 1, between its samples."""
+    at=min(1.0,max(0.0,float(along)))*(len(samples)-1)
+    low=min(int(at),len(samples)-2)
+    return samples[low]+(samples[low+1]-samples[low])*(at-low)
+
+
+def pixel_footprint(scene):
+    """How Modo's Curve Radius in pixels becomes a width in the scene: a function of a point in the world giving the
+    width one pixel of the picture covers there, as the render camera sees it (by the point's depth in front of a
+    perspective camera; the same everywhere for an orthographic one). None where the camera cannot be read."""
+    from .host import channel,picture_size,rendered_camera,world_matrix
+    from .camera import framing,ortho_width as seen_across
+    from . import properties
+    try:
+        camera=rendered_camera(scene)
+        width,height=picture_size(scene,camera)
+        render=scene.renderItem
+        pixel_aspect=float(channel(render,'pAspect',1))
+        if channel(camera,'resOverride',0):pixel_aspect=float(channel(camera,'pAspect',pixel_aspect))
+        aperture_x,_=framing(width,height,float(channel(camera,'apertureX',.036)),float(channel(camera,'apertureY',.024)),
+                             pixel_aspect,channel(camera,'filmFit','fill'))
+        focal=max(1e-9,float(channel(camera,'focalLen',.05)))
+        if channel(camera,'projType','persp')=='ortho':
+            across=float(properties.read(camera).get('ortho_width',seen_across(aperture_x,channel(camera,'focusDist',4),focal)))
+            return lambda point:across/width
+        matrix=world_matrix(camera)
+    except (LookupError,RuntimeError,TypeError,ValueError,AttributeError):
+        return None
+    eye=matrix[12:15];back=matrix[8:11]
+    # Modo's camera looks down its own -Z: a point's depth is how far in front of it the point stands.
+    return lambda point:max(1e-6,-sum((point[i]-eye[i])*back[i] for i in range(3)))*aperture_x/focal/width
+
+
+def widths(scene,item,shape,warnings):
+    """The width of each point of a mesh's curves by Modo's settings (modo_curves): its Curve Radius in pixels made a
+    width where the point stands (pixel_footprint), and its Radius Gradient along the curve."""
+    from .host import world_matrix
+    from .coordinates import transform
+    gradient,pixels=shape.get('gradient'),shape.get('pixels')
+    footprint=pixel_footprint(scene) if pixels is not None else None
+    if pixels is not None and footprint is None:
+        warnings.append('The Curve Radius of %s is in pixels, and the render camera could not be read to size it: 1 mm.'%item.name)
+    matrix=world_matrix(item)
+    def width_at(point,along):
+        radius=pixels*footprint(transform(point,matrix)) if footprint is not None else shape['root']
+        return radius*along_gradient(gradient,along) if gradient else radius
+    return width_at
+
+
+def span(strand,start,end):
+    """The part of a strand from start to end (0 to 1 of its length): Modo's Curve Start and End. None where nothing of
+    it is left."""
+    if start<=0.0 and end>=1.0:return strand
+    lengths=[0.0]
+    for a,b in zip(strand,strand[1:]):lengths.append(lengths[-1]+math.dist(a,b))
+    total=lengths[-1]
+    if total<=0.0 or end<=start:return None
+    low,high=max(0.0,start)*total,min(1.0,end)*total
+    def at(length):
+        for k in range(1,len(lengths)):
+            if lengths[k]>=length or k==len(lengths)-1:
+                piece=lengths[k]-lengths[k-1]
+                t=0.0 if piece<=0 else min(1.0,max(0.0,(length-lengths[k-1])/piece))
+                return tuple(strand[k-1][i]+(strand[k][i]-strand[k-1][i])*t for i in range(3))
+        return tuple(strand[-1])
+    kept=[at(low)]+[tuple(p) for p,length in zip(strand,lengths) if low<length<high]+[at(high)]
+    return kept if len(kept)>=2 else None
+
+
 def curve_shape(item,settings):
-    """How a mesh's curves become tubes: its object overrides if it uses them, otherwise the
-    scene controls' one radius. None if the object asks for its curves not to be rendered."""
+    """How a mesh's curves become tubes: its MoonRay object overrides if it uses them, otherwise Modo's own Curves
+    settings on the mesh item (modo_curves). None where its curves are not to be rendered."""
     from . import options,properties
     values=options.object_values(properties.read(item))
     if not values['override']:
-        radius=float(settings.get('radius',.001))
-        return dict(root=radius,tip=radius,envelope=1.0,samples=int(settings.get('curve_samples',8)),uv=True,round=False,basis=0)
+        own=modo_curves(item)
+        if not own['render']:return None
+        # Round: Modo's curves are tubes, not ribbons that turn to face the camera.
+        shape=dict(root=own['radius'],tip=own['radius'],envelope=1.0,samples=int(settings.get('curve_samples',8)),uv=True,round=True,basis=0)
+        if own['start']>0.0 or own['end']<1.0:shape['span']=(own['start'],own['end'])
+        if own['pixels']:shape.update(pixels=own['radius'],root=.001,tip=.001)
+        if own['gradient'] is not None:shape['gradient']=own['gradient']
+        return shape
     if not values['curves']:return None
     shape=dict(root=values['curve_root_width']/2000.0,tip=values['curve_tip_width']/2000.0,envelope=float(values['curve_envelope']),
                samples=values['curve_samples'],uv=values['curve_uv'],round=values['curve_round'],basis=values['curve_basis'])
@@ -241,10 +350,12 @@ def batches(identity,name,strands,shape,material,matrix):
     scales=shape.get('scales')
     for index,(strand,tag,stable) in enumerate(strands):
         groups.setdefault(material or tag,[]).append((strand,stable,scales[index] if scales else 1.0))
-    result=[];tapered=abs(shape['root']-shape['tip'])>1e-12 or bool(scales)
+    # A width of each point of its own (width_at: Modo's Curve Radius in pixels, or its Radius Gradient), worked out here.
+    width_at=shape.get('width_at')
+    result=[];tapered=abs(shape['root']-shape['tip'])>1e-12 or bool(scales) or width_at is not None
     for tag,members in groups.items():
         vertices=[];counts=[];radii=[];uvs=[];ids=[]
-        shaped=_shaped_natively(members,shape,tapered) if tapered or shape['uv'] else None
+        shaped=_shaped_natively(members,shape,tapered) if (tapered or shape['uv']) and width_at is None else None
         if shaped is not None:
             # Lengths, radii and UVs for every point by the geometry adapter (curves.cpp); the strands' points as they are.
             radii,uvs,vertices=shaped
@@ -258,12 +369,15 @@ def batches(identity,name,strands,shape,material,matrix):
             lengths=[0.0]
             for a,b in zip(strand,strand[1:]):lengths.append(lengths[-1]+math.dist(a,b))
             total=lengths[-1] or 1.0;across=(index+.5)/len(members)
-            for length in lengths:
+            for length,point in zip(lengths,strand):
                 along=length/total
-                if tapered:radii.append((shape['root']+(shape['tip']-shape['root'])*along**shape['envelope'])*scale)
+                if width_at is not None:radii.append(width_at(point,along)*scale)
+                elif tapered:radii.append((shape['root']+(shape['tip']-shape['root'])*along**shape['envelope'])*scale)
                 if shape['uv']:uvs.append([across,along])
         entry=dict(kind='curves',identity=identity+'|curves|'+tag,source_item=identity,name=name,vertices=vertices,counts=counts,
-                   radius=shape['root'],curve_type=0,material=tag,matrix=matrix)
+                   radius=radii[0] if width_at is not None and radii else shape['root'],curve_type=0,material=tag,matrix=matrix)
+        # Widths of so many pixels hold for where the camera stood: a camera move alone reads them again (incremental).
+        if shape.get('pixels'):entry['screen_radius']=True
         # Lines whose points are the control points of a smooth curve go to MoonRay as that curve, where there are
         # points enough for one: four for a B-spline, four and then three more at a time for a Bezier.
         basis=shape.get('basis',0)
@@ -654,6 +768,10 @@ def collect(scene,warnings,controls):
                 if splines:strands=sampled(mesh,polygons,shape['samples'],id_tag,item,strands)
             except (LookupError,RuntimeError,TypeError,AttributeError) as exc:
                 raise ValueError('Cannot read evaluated curves for '+item.name+': '+str(exc))
+            if shape.get('span'):
+                strands=[(kept,tag,stable) for kept,tag,stable in ((span(points,*shape['span']),tag,stable) for points,tag,stable in strands) if kept]
+            if shape.get('pixels') is not None or shape.get('gradient') is not None:
+                shape=dict(shape,width_at=widths(scene,item,shape,warnings))
             if shape.get('hair'):
                 # A cluster left at no width is sized from its guides, a sixth of their length across; and no strand is so
                 # thick that the strands of a cluster run into one another, which is what made a lock look like one rod.

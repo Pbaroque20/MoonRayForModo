@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""A mesh's curves follow Modo's own Curves settings on the Mesh item where it has no MoonRay object overrides: Render
+Curves (off: none render), Curve Radius in meters or pixels, Radius Gradient, Curve Start and End. A tester, 2026-12-21:
+changing them changed nothing, and the curves rendered with Render Curves off, at 1 mm (tools/probe_cl_modo_curves.py
+found the same in Modo: Modo's defaults are Render Curves off, 5 cm, meters)."""
+import math
+import sys
+import types
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+for name in ('modo', 'lx', 'lxifc', 'lxu'):
+    sys.modules.setdefault(name, types.ModuleType(name))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'kit/MoonRayForModo/python'))
+from moonray_modo import extra_geometry, incremental
+
+LINE = [(float(x), 0.0, 0.0) for x in range(5)]
+IDENTITY = [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]
+
+
+def mesh(**channels):
+    held = dict(curves=0, radius=.05, radUnit='meters', start=0.0, end=1.0)
+    held.update(channels)
+    return SimpleNamespace(id='wires', name='Wires', type='mesh', held=held)
+
+
+def host(camera_matrix=IDENTITY, projection='persp'):
+    """A stand-in for host: channels from the fake items, a camera at the origin looking down -Z."""
+    fake = types.ModuleType('moonray_modo.host')
+    camera = SimpleNamespace(id='cam', held=dict(projType=projection, apertureX=.036, apertureY=.024, focalLen=.036,
+                                                 filmFit='horizontal', resOverride=0, focusDist=4.0))
+    render = SimpleNamespace(id='render', held=dict(pAspect=1.0))
+    fake.channel = lambda item, name, default=None: item.held.get(name, default)
+    fake.rendered_camera = lambda scene: camera
+    fake.picture_size = lambda scene, camera=None: (1000, 500)
+    fake.world_matrix = lambda item: list(camera_matrix if item is camera else IDENTITY)
+    fake.scene = SimpleNamespace(renderItem=render)
+    return fake
+
+
+class ModoCurveSettings(unittest.TestCase):
+    def setUp(self):
+        self.host = host()
+        properties = types.ModuleType('moonray_modo.properties')
+        properties.read = lambda item: {}
+        self.patch = patch.dict(sys.modules, {'moonray_modo.host': self.host, 'moonray_modo.properties': properties})
+        self.patch.start()
+        gradient = patch.object(extra_geometry, '_gradient', lambda item, name: None)
+        gradient.start()
+        self.addCleanup(gradient.stop)
+
+    def tearDown(self):
+        self.patch.stop()
+
+    def test_render_curves_off_renders_none(self):
+        self.assertIsNone(extra_geometry.curve_shape(mesh(curves=0), {}))
+
+    def test_curve_radius_in_meters_is_the_tube(self):
+        shape = extra_geometry.curve_shape(mesh(curves=1, radius=.02), {})
+        self.assertEqual((shape['root'], shape['tip']), (.02, .02))
+        self.assertTrue(shape['round'])
+        self.assertNotIn('pixels', shape)
+        self.assertNotIn('span', shape)
+
+    def test_curve_radius_in_pixels_is_kept_for_the_camera(self):
+        shape = extra_geometry.curve_shape(mesh(curves=1, radius=3.0, radUnit='pixels'), {})
+        self.assertEqual(shape['pixels'], 3.0)
+        self.assertEqual(shape['root'], .001)
+
+    def test_start_and_end_are_kept(self):
+        shape = extra_geometry.curve_shape(mesh(curves=1, start=.25, end=.75), {})
+        self.assertEqual(shape['span'], (.25, .75))
+
+    def test_a_pixel_is_as_wide_as_the_camera_sees_it_at_that_depth(self):
+        footprint = extra_geometry.pixel_footprint(self.host.scene)
+        # 36 mm of film, a 36 mm lens, 1000 pixels: at 10 m in front (-Z), a pixel spans 1 cm.
+        self.assertAlmostEqual(footprint((0.0, 0.0, -10.0)), .01)
+        self.assertAlmostEqual(footprint((3.0, 1.0, -20.0)), .02)
+
+    def test_a_pixel_of_an_orthographic_camera_is_the_same_everywhere(self):
+        self.patch.stop()
+        self.host = host(projection='ortho')
+        properties = types.ModuleType('moonray_modo.properties')
+        properties.read = lambda item: {'ortho_width': 5.0}
+        self.patch = patch.dict(sys.modules, {'moonray_modo.host': self.host, 'moonray_modo.properties': properties})
+        self.patch.start()
+        footprint = extra_geometry.pixel_footprint(self.host.scene)
+        self.assertAlmostEqual(footprint((0.0, 0.0, -1.0)), .005)
+        self.assertAlmostEqual(footprint((0.0, 0.0, -50.0)), .005)
+
+
+class Shapes(unittest.TestCase):
+    def test_span_keeps_the_middle(self):
+        kept = extra_geometry.span(LINE, .25, .75)
+        self.assertEqual(kept[0], (1.0, 0.0, 0.0))
+        self.assertEqual(kept[-1], (3.0, 0.0, 0.0))
+        self.assertAlmostEqual(sum(math.dist(a, b) for a, b in zip(kept, kept[1:])), 2.0)
+
+    def test_span_between_points(self):
+        kept = extra_geometry.span(LINE, .1, .3)
+        self.assertAlmostEqual(kept[0][0], .4)
+        self.assertAlmostEqual(kept[-1][0], 1.2)
+
+    def test_span_whole_and_nothing(self):
+        self.assertIs(extra_geometry.span(LINE, 0.0, 1.0), LINE)
+        self.assertIsNone(extra_geometry.span(LINE, .6, .4))
+
+    def test_gradient_between_samples(self):
+        samples = [1.0, 0.0, 1.0]
+        self.assertAlmostEqual(extra_geometry.along_gradient(samples, .25), .5)
+        self.assertAlmostEqual(extra_geometry.along_gradient(samples, 1.0), 1.0)
+        self.assertAlmostEqual(extra_geometry.along_gradient(samples, -1.0), 1.0)
+
+    def test_each_point_its_own_width(self):
+        shape = dict(root=.001, tip=.001, envelope=1.0, uv=True, width_at=lambda point, along: .01 + point[0] + along)
+        entry = extra_geometry.batches('wires', 'Wires', [(LINE, 'Default', None)], shape, '', IDENTITY)[0]
+        self.assertEqual(len(entry['radii']), 5)
+        self.assertAlmostEqual(entry['radii'][2], .01 + 2.0 + .5)
+        self.assertAlmostEqual(entry['radius'], .01)
+
+
+class LiveEdits(unittest.TestCase):
+    def test_a_camera_move_reads_pixel_wide_curves_again(self):
+        fake = types.ModuleType('moonray_modo.host')
+        fake.world_matrix = lambda item: ['moved']
+        camera = SimpleNamespace(id='cam', type='camera')
+        move = SimpleNamespace(id='move', type='translation', itemGraph=lambda _: SimpleNamespace(forward=lambda: [camera]))
+        scene = SimpleNamespace(item=lambda identity: move if identity == 'move' else camera)
+        with patch.dict(sys.modules, {'moonray_modo.host': fake}):
+            snapshot = {'camera': {'identity': 'cam'}, 'extra_geometry': [{'kind': 'curves'}]}
+            self.assertEqual(incremental.camera_moves_only(scene, snapshot, {'move'}), ['moved'])
+            snapshot['extra_geometry'][0]['screen_radius'] = True
+            self.assertIsNone(incremental.camera_moves_only(scene, snapshot, {'move'}))
+
+    def test_switching_render_curves_on_reads_the_scene_whole(self):
+        on = SimpleNamespace(id='wires', type='mesh', channel=lambda name: SimpleNamespace(get=lambda: 1))
+        scene = SimpleNamespace(item=lambda identity: on)
+        with patch.object(incremental, 'touches_particles', lambda *a: False):
+            self.assertIs(incremental.classify(scene, {'wires'}, {}), False)
+
+
+if __name__ == '__main__':
+    unittest.main()
