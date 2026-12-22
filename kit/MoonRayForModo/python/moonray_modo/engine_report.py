@@ -218,6 +218,9 @@ def engines(panel):
         refused = getattr(session, 'xpu2_refused', None) if session is not None else None
         if refused:
             rows.append(('XPU2 left the scene to MoonRay XPU', str(refused)))
+        # XPU2 started again with safe GPU stacks after one of its GPU programs failed (persistent.py).
+        if native.xpu2_safe_stacks():
+            rows.append(('XPU2 GPU stacks', 'safe (larger), after a GPU program failed in this Modo session'))
     except Exception:
         pass
     return rows

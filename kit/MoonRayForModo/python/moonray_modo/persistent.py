@@ -475,10 +475,26 @@ class Session(QtCore.QObject):
                 self.notice.emit(line[len('@@MODO_XPU2 NOTICE '):].strip())
                 continue
             if line.startswith('@@MODO_XPU2 FALLBACK'):
+                reason=line[len('@@MODO_XPU2 FALLBACK'):].strip() or 'it does not render this scene'
+                # One of XPU2's GPU programs failed (CUDA error 700 to 719), what a GPU stack too small for the card ends in:
+                # XPU2 started again with safe GPU stacks, once in a Modo session (native.use_xpu2_safe_stacks), before MoonRay
+                # takes the preview over. A new process: CUDA's state after the error is the whole process's (a GPU lane made
+                # anew in the same one failed again). A tester's RTX 4090 left two scenes to MoonRay XPU with error 719.
+                failed=native.gpu_program_failed(reason)
+                if failed and not native.xpu2_safe_stacks():
+                    native.use_xpu2_safe_stacks()
+                    said=("XPU2's GPU program failed (%s): XPU2 started again with larger GPU stacks. If it fails again, "
+                          "MoonRay XPU renders this preview."%reason.rstrip('.'))
+                    self.notice.emit(said)
+                    self.status.emit('MoonRay XPU2: '+said)
+                    if not self.closed:self._end_failed_xpu2()
+                    continue
                 # XPU2 does not render this scene: MoonRay is started in its place with the scene, as after a restart.
-                self.xpu2_refused=line[len('@@MODO_XPU2 FALLBACK'):].strip() or 'it does not render this scene'
+                self.xpu2_refused=reason
                 self.status.emit('MoonRay XPU2: %s. MoonRay XPU renders this preview instead.'%self.xpu2_refused)
-                if not self.closed:self.stopping=True
+                if not self.closed:
+                    if failed:self._end_failed_xpu2()
+                    else:self.stopping=True
                 continue
             if not line.startswith('@@MODO_SESSION '):continue
             parts=line.strip().split()
@@ -520,6 +536,14 @@ class Session(QtCore.QObject):
                 self.idle.arm()
                 self.ready.emit(generation)
         self.partial=self.partial[-65536:]
+
+    def _end_failed_xpu2(self):
+        """XPU2 ended at once after one of its GPU programs failed, for the next start (_exit): left to end by itself, it went
+        on for minutes (6.5 on the Hyundai, a stack made too small, 2026-12-21), the preview waiting with it, and nothing in
+        it is of use, CUDA's state being the whole process's."""
+        self.stopping=True
+        try:self.process.kill()
+        except RuntimeError:pass
 
     def _retry_avx(self, code):
         if self.closed or self.stopping or not self.latest or not self.signature:

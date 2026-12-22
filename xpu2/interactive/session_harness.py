@@ -138,6 +138,10 @@ def main():
     if os.environ.get('XPU2_HARNESS_GDB'):
         # Debugging: the session under gdb, its backtrace on a fault in the log.
         args = [os.environ['XPU2_HARNESS_GDB'], '-batch', '-ex', 'set pagination off', '-ex', 'run', '-ex', 'bt 40', '-ex', 'info registers rip', '--args'] + args
+    if os.environ.get('XPU2_HARNESS_WRAP'):
+        # Checking: the session run under another program, a JSON list put before it (NVIDIA's Compute Sanitizer:
+        # ["compute-sanitizer.exe", "--check-optix", "--log-file", "..."]); its words go to its log or into this one.
+        args = [str(part) for part in json.loads(os.environ['XPU2_HARNESS_WRAP'])] + args
     began = time.monotonic()
     proc = subprocess.Popen(args, cwd=session, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             creationflags=subprocess.CREATE_NO_WINDOW)

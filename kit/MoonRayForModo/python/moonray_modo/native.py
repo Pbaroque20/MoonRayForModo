@@ -1130,6 +1130,32 @@ def xpu2_follow_drags():
     return str(_setting('xpu2/follow_drags', 'false')).lower() in ('true', '1')
 
 
+# XPU2's safe GPU stacks (async_gpu.h's GpuLane::safeStacks: each stack half as large again, whole in every scene): on
+# after one of its GPU programs failed (persistent.py's fallback), for the rest of this Modo session, so that every XPU2
+# started after it has them.
+_SAFE_STACKS = False
+
+
+def gpu_program_failed(reason):
+    """Whether XPU2 left a scene because one of its GPU programs failed: CUDA error 700 to 719, as gpu_lane.h's
+    Driver::check says it ("CUDA error 719 (an unspecified launch failure, after XPU2's path tracing)"), what a GPU stack
+    too small for the card ends in. A tester's RTX 4090 left two scenes to MoonRay XPU with error 719 (2026-12-21)."""
+    import re
+    found = re.search(r'CUDA error (\d+)', str(reason or ''))
+    return bool(found) and 700 <= int(found.group(1)) <= 719
+
+
+def xpu2_safe_stacks():
+    """Whether XPU2 starts with safe GPU stacks (use_xpu2_safe_stacks)."""
+    return _SAFE_STACKS
+
+
+def use_xpu2_safe_stacks():
+    """XPU2 started with safe GPU stacks from now on, in this Modo session."""
+    global _SAFE_STACKS
+    _SAFE_STACKS = True
+
+
 def xpu2_environment(runtime):
     """What XPU2's session starts with over environment(runtime): its own libraries and scene classes first, and the
     kit's MoonRay named for what XPU2 leaves to it."""
@@ -1150,7 +1176,9 @@ def xpu2_environment(runtime):
             'XPU2_SESSION_MODE': {'both': '2', 'gpu': '1', 'cpu': '0'}[xpu2_devices()],
             **__import__('moonray_modo.devices', fromlist=['environment']).environment(),
             # XPU2's tessellations kept in the cache folder as the Scene cache says (cache_folder).
-            'XPU2_SESSION_GEOMETRY_CACHE': '1' if __import__('moonray_modo.cache_folder', fromlist=['scene_cache']).scene_cache() else '0'}
+            'XPU2_SESSION_GEOMETRY_CACHE': '1' if __import__('moonray_modo.cache_folder', fromlist=['scene_cache']).scene_cache() else '0',
+            # Safe GPU stacks after a GPU program failed (use_xpu2_safe_stacks).
+            **({'XPU2_SAFE_STACKS': '1'} if _SAFE_STACKS else {})}
 
 
 def xpu2_shaders_log():
