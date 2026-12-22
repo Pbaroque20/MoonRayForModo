@@ -443,7 +443,10 @@ class Session(QtCore.QObject):
             self.stopping = False
             if self.latest and not self.closed: self._launch()
         elif not self.closed:
-            self.failed.emit('MoonLightIPR exited (0x%08X). Refresh to start a new session; see Render Log.' % (code & 0xffffffff))
+            # A session Windows could not start: which DLL it lacked (dll_check), where Windows showed nothing.
+            from .dll_check import explain
+            why = explain(code, self.process.program())
+            self.failed.emit(why or 'MoonLightIPR exited (0x%08X). Refresh to start a new session; see Render Log.' % (code & 0xffffffff))
 
     def view(self, denoised):
         """Say which picture of a denoised scene is looked at: the denoised one, or the beauty as it is rendered.

@@ -28,6 +28,8 @@ _resident = set()  # ids of programs kept running between renders, which do not 
 # The plugin's modules whose subprocess is kept running for the next time it is needed: the preview's display helper.
 RESIDENT_MODULES = {'display_stream'}
 _partial = {}  # id -> text of a line not yet ended
+# id -> the program it ran, for saying why it could not start (dll_check.explain).
+_programs = {}
 sources = set()
 
 
@@ -59,6 +61,7 @@ def command(program, arguments, source, directory=None, line=None):
         ident = next(_ids)
         sources.add(source)
         _running[ident] = (source, time.time())
+        _programs[ident] = str(program)
         _add('command', source, line if line is not None else command_line(program, arguments))
         if directory:
             _add('note', source, 'in ' + str(directory))
@@ -121,6 +124,7 @@ KILLED = 0xF291
 
 def ended(ident, code, crashed=False, known=True, stopped=False):
     with _lock:
+        program = _programs.pop(ident, None)
         rest = _partial.pop(ident, '')
         if ident not in _running:
             return
@@ -137,6 +141,16 @@ def ended(ident, code, crashed=False, known=True, stopped=False):
             _add('fail', source, 'crashed (0x%08X) after %.1f s' % (code & 0xffffffff, seconds))
         else:
             _add('end' if code == 0 else 'fail', source, 'exited %d after %.1f s' % (code, seconds))
+    # A program Windows could not start: which DLL it lacked, said in the Terminal (and so in Report a Problem) where
+    # Windows showed nothing, the program having no window (dll_check). Worked out with the Terminal free.
+    if program and known and not stopped and code:
+        try:
+            from .dll_check import explain
+            said = explain(code, program)
+        except Exception:
+            said = ''
+        if said:
+            _add('note', source, said)
 
 
 def note(source, text):
