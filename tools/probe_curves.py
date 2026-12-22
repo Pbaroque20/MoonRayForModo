@@ -44,15 +44,19 @@ try:
     result['plain'] = [(e['identity'].split('|', 1)[1], len(e['counts']), len(e['vertices']), e['radius'], 'radii' in e, len(e.get('uvs', [])))
                        for e in plain]
     scene.select(mesh)
+    # Since 2026-12-22 a mesh's curves render as Modo's own Curves settings have them, object overrides or not (the
+    # MoonRay Object tab's Curves section removed): a 2 cm Curve Radius with overrides on.
     values = options.object_values(properties.read(mesh))
-    values.update(override=True, curve_root_width=40.0, curve_tip_width=0.0, curve_envelope=2.0, curve_samples=4)
+    values.update(override=True)
     properties.write(mesh, options.object_values(values))
+    mesh.channel('curves').set(True)
+    mesh.channel('radius').set(.02)
     shaped = extra_geometry.collect(scene, [], controls)
     entry = shaped[0]
     result['shaped'] = [(len(e['counts']), len(e['vertices']), len(e.get('radii', [])), len(e.get('uvs', []))) for e in shaped]
     result['first_strand_radii'] = [round(v, 5) for v in entry['radii'][:entry['counts'][0]]]
     result['first_strand_uvs'] = [[round(c, 3) for c in v] for v in entry['uvs'][:entry['counts'][0]]]
-    result['query'] = [lx.eval('moonray.object.curves ?'), lx.eval('moonray.object.curve_root_width ?')]
+    result['query'] = [lx.eval('moonray.object.override ?'), lx.eval('moonray.object.curve_root_width ?')]
     snapshot = {'camera': {'matrix': [1, 0, 0, 0, 0, .9, -.44, 0, 0, .44, .9, 0, 0, 2.6, 4.2, 1], 'focal_mm': 50.0, 'film_mm': 36.0},
                 'materials': {'': {'color': [.7, .5, .3], 'roughness': .5}}, 'meshes': [], 'extra_geometry': shaped,
                 'lights': [{'kind': 'DistantLight', 'identity': 'sun', 'name': 'Sun', 'color': [1, 1, 1], 'intensity': 3.0, 'angle': 2.0,

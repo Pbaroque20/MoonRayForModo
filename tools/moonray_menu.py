@@ -107,38 +107,39 @@ def tidy(text):
     return eol.join(lines)
 
 
-CURVE_ROWS = (
-    ('curves', 'Render Curves as Tubes', 'Requires object overrides. Curves, splines and line polygons of this mesh render as round tubes, '
-     'all of one material as a single curve geometry.'),
-    ('curve_root_width', 'Curve Width at Root (mm)', 'The width of each strand where it starts.'),
-    ('curve_tip_width', 'Curve Width at Tip (mm)', 'The width of each strand where it ends. Zero comes to a point.'),
-    ('curve_envelope', 'Curve Envelope', 'How the width goes from root to tip along the length: 1 is an even taper, higher keeps the root '
+# The mesh form's Curves section is gone: a mesh's curves render as Modo's own Curves settings on the mesh item have them
+# (the user, 2026-12-22: "it's redundant since we can just use modo's curves panel"). What hair takes from it, the strands'
+# widths and look, is part of the Hair section (STRAND_ROWS), under the names the settings were saved by.
+GONE_ROWS = ('curves', 'curve_samples', 'curve_basis')
+GONE_DIVIDER = 'MoonRayObject_curves:control'
+
+
+STRAND_ROWS = (
+    ('curve_root_width', 'Strand Width at Root (mm)', 'The width of each strand where it grows from the scalp, made thinner where needed '
+     'to keep the strands of a cluster apart.'),
+    ('curve_tip_width', 'Strand Width at Tip (mm)', 'The width of each strand at its end. Zero comes to a point.'),
+    ('curve_envelope', 'Strand Envelope', 'How the width goes from root to tip along the length: 1 is an even taper, higher keeps the root '
      'width for longer, lower thins early.'),
-    ('curve_samples', 'Samples per Curve Bend', 'How finely a spline is followed. Line polygons are used as they are.'),
-    ('curve_uv', 'Curve UVs along Length', 'Gives each strand UVs for textures: V runs 0 at the root to 1 at the tip by length, U tells '
+    ('curve_round', 'Round Strands', 'Renders each strand as a true tube, with a tube\'s shading across its width. Off, strands are flat ribbons '
+     'that turn to face the view: quicker, and the same to look at when they are as thin as hair.'),
+    ('curve_uv', 'Strand UVs along Length', 'Gives each strand UVs for textures: V runs 0 at the root to 1 at the tip by length, U tells '
      'the strands apart.'))
 
 
 HAIR_ROWS = (
     ('hair', 'Grow Hair from Curves', 'Requires object overrides. The curves of this mesh become guides: many strands are grown from each when the scene '
-     'is rendered. They take the curve widths above, made thinner where needed to keep the strands of a cluster apart.'),
+     'is rendered, as wide as the strand widths below. The guides themselves render only with Render Guides Too, whatever Modo\'s '
+     'Render Curves says.'),
     ('hair_scalp', 'Hair Scalp', 'The mesh the hair grows on. Every root is held to its surface, so no strand floats above it or starts inside it.'),
     ('hair_mode', 'Hair Grows', 'Around each guide: strands follow that guide and gather toward it, as locks. Between guides: each strand is '
      'shaped by the guides nearest it and fills the space between them, as fur.'),
     ('hair_count', 'Strands per Guide', 'How many strands are grown from each guide.'),
+    *STRAND_ROWS,
     ('hair_width', 'Cluster Width at Root (mm)', 'How far from its guide a strand may start. 0 sizes it from the guides: a sixth of their length.'),
     ('hair_clump', 'Cluster Closes toward Tip', 'Around each guide: 0 keeps the strands as far apart as at the root, 1 brings them to the guide at its tip.'),
     ('hair_length', 'Length Variation', 'How much shorter than its guide a strand may be: 0 for none, 0.3 for up to 30%.'),
     ('hair_seed', 'Hair Seed', 'Another number grows other hair from the same guides. The same number always grows the same hair.'),
     ('hair_guides', 'Render Guides Too', 'Render the guide curves themselves along with the hair grown from them.'))
-
-
-ROUND_ROW = ('curve_round', 'Round Curves', 'Renders each strand as a true tube, with a tube\'s shading across its width. Off, strands are flat ribbons '
-     'that turn to face the view: quicker, and the same to look at when they are as thin as hair.')
-
-
-BASIS_ROW = ('curve_basis', 'Line Points Are', 'The line itself: strands run from point to point. Bezier or B-spline control points: '
-             'MoonRay draws a smooth curve from them, which a B-spline does not pass through. A curve from a MoonRay scene comes in this way.')
 
 
 def rdl_entry(text):
@@ -295,48 +296,42 @@ def rhizome_entry(text):
     after = text.index('</list>', text.index(anchor)) + len('</list>')
     return text[:after] + eol + '      ' + RHIZOME_ROW + text[after:]
 
-def round_control(text):
-    """The mesh form's round-curves and curve-basis controls, after the curve UV control; each unchanged if it is there."""
-    anchor = '<list type="Control" val="cmd moonray.object.curve_uv ?">'
-    eol = '\r\n' if '\r\n' in text else '\n'
-    for row in (BASIS_ROW, ROUND_ROW):
-        if 'cmd moonray.object.%s ?' % row[0] in text or text.count(anchor) != 1:
-            continue
-        end = text.index('</list>', text.index(anchor)) + len('</list>')
-        text = text[:end] + eol + '      <list type="Control" val="cmd moonray.object.%s ?"><atom type="Label">%s</atom><atom type="Tooltip">%s</atom></list>' % row + text[end:]
-    return text
+def row_line(row):
+    return '      <list type="Control" val="cmd moonray.object.%s ?"><atom type="Label">%s</atom><atom type="Tooltip">%s</atom></list>' % row
 
 
 def curve_controls(text):
-    """The mesh form's curve controls, after the last of its subdivision controls; unchanged if they are there."""
-    anchor = '<list type="Control" val="cmd moonray.object.adaptive_error ?">'
-    if 'cmd moonray.object.curves ?' in text or text.count(anchor) != 1:
-        return worded(round_control(hair_controls(text)))
-    end = text.index('</list>', text.index(anchor)) + len('</list>')
+    """The mesh form's hair controls as they now are: no Curves section (an older form's taken out), and the strand
+    controls hair takes its widths from in the Hair section, after Strands per Guide. Unchanged where it is so."""
     eol = '\r\n' if '\r\n' in text else '\n'
-    rows = ''.join(eol + '      <list type="Control" val="cmd moonray.object.%s ?"><atom type="Label">%s</atom><atom type="Tooltip">%s</atom></list>' % row
-                   for row in CURVE_ROWS)
-    return worded(round_control(hair_controls(text[:end] + rows + text[end:])))
+    gone = '|'.join(re.escape(key) for key in GONE_ROWS + tuple(key for key, _, _ in STRAND_ROWS))
+    text = re.sub(r'[ \t]*<list type="Control" val="cmd moonray\.object\.(?:%s) \?">.*?</list>\r?\n' % gone, '', text)
+    text = re.sub(r'[ \t]*<list type="Control" val="div ">(?:(?!</list>).)*?%s(?:(?!</list>).)*</list>\r?\n' % re.escape(GONE_DIVIDER), '', text)
+    text = hair_controls(text)
+    anchor = '<list type="Control" val="cmd moonray.object.hair_count ?">'
+    if text.count(anchor) == 1:
+        end = text.index('</list>', text.index(anchor)) + len('</list>')
+        text = text[:end] + ''.join(eol + row_line(row) for row in STRAND_ROWS) + text[end:]
+    return worded(text)
 
 
 def worded(text):
-    """The curve and hair controls that are already in the form, labelled and explained as they now are here."""
-    for key, label, tip in CURVE_ROWS + HAIR_ROWS:
+    """The hair controls that are already in the form, labelled and explained as they now are here."""
+    for key, label, tip in HAIR_ROWS:
         text = re.sub(r'(<list type="Control" val="cmd moonray\.object\.%s \?">)<atom type="Label">[^<]*</atom><atom type="Tooltip">[^<]*</atom>' % re.escape(key),
                       lambda found: '%s<atom type="Label">%s</atom><atom type="Tooltip">%s</atom>' % (found.group(1), label, tip), text)
     return text
 
 
 def hair_controls(text):
-    """The mesh form's hair controls, after its curve controls; unchanged if they are there."""
-    anchor = '<list type="Control" val="cmd moonray.object.curve_uv ?">'
+    """The mesh form's hair controls (but the strand controls, which curve_controls places), after the last of its
+    subdivision controls; unchanged if they are there."""
+    anchor = '<list type="Control" val="cmd moonray.object.adaptive_error ?">'
     if 'cmd moonray.object.hair ?' in text or text.count(anchor) != 1:
         return text
     end = text.index('</list>', text.index(anchor)) + len('</list>')
     eol = '\r\n' if '\r\n' in text else '\n'
-    rows = ''.join(eol + '      <list type="Control" val="cmd moonray.object.%s ?"><atom type="Label">%s</atom><atom type="Tooltip">%s</atom></list>' % row
-                   for row in HAIR_ROWS)
-    return text[:end] + rows + text[end:]
+    return text[:end] + ''.join(eol + row_line(row) for row in HAIR_ROWS if row not in STRAND_ROWS) + text[end:]
 
 
 if __name__ == '__main__':

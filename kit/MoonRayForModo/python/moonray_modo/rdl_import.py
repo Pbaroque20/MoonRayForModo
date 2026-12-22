@@ -627,8 +627,14 @@ def plan(document, path, recover_instancer_materials=False):
                 for count in counts:
                     closing_lines.append(closing_points[offset:offset + count]); offset += count
         note_motion(record, closing_lines is not None)
-        if not smooth:
-            lines, kind = [followed(line, kind) for line in lines], LINE
+        # Every curve comes in as the path it takes (followed): a mesh's curves render as Modo's Curves settings have them,
+        # its points the line itself (the MoonRay Object tab's Curves section, which could take them as control points,
+        # is gone: the user, 2026-12-22). The shape at shutter close is followed alike, point for point.
+        if kind != LINE:
+            lines = [followed(line, kind) for line in lines]
+            if closing_lines is not None:
+                closing_lines = [followed(line, kind) for line in closing_lines]
+            kind = LINE
         values = carried(record)
         # Curves that differ in what they carry, or in width, are imported as an item each, so that each keeps its own.
         apart = any(len(held) == len(lines) and len(held) > 1 for name_, kind_, held in values) or (len(roots) == len(lines) and (max(roots) - min(roots) > 1e-6 * max(roots) or max(tips) - min(tips) > 1e-6 * max(max(tips), 1e-9)))
@@ -1308,9 +1314,20 @@ def apply(data, alone=True, progress=None):
                 pose(item, record['matrix'], record.get('matrix_close'))
             if record['attributes']:
                 primitive_attributes.write(item, record['attributes'])
-            values = options.object_values(properties.read(item))
-            values.update(override=True, curves=True, curve_root_width=record['root_mm'], curve_tip_width=record['tip_mm'], curve_round=record['round'], curve_basis=record['kind'])
-            properties.write(item, options.object_values(values))
+            # Rendered by Modo's own Curves settings: Render Curves on, the Curve Radius of the wider end, and where the
+            # ends differ a Radius Gradient from the root's share of it to the tip's, keyed along the curve as MoonRay
+            # tapers it (an even taper: Modo eases between two keys).
+            widest = max(record['root_mm'], record['tip_mm'])
+            item.channel('curves').set(True)
+            item.channel('radius').set(widest / 2000.0)
+            if widest > 0 and abs(record['root_mm'] - record['tip_mm']) > 1e-6 * widest:
+                try:
+                    keys = item.channel('radGrad').envelope.keyframes
+                    for step in range(5):
+                        along = step / 4.0
+                        keys.add((record['root_mm'] + (record['tip_mm'] - record['root_mm']) * along) / widest, along)
+                except Exception as exc:
+                    warnings.append('%s: its taper is not kept (%s); its curves are as wide as their wider end' % (record['name'], exc))
         for record in data['entities']:
             try:
                 item = entities.make_item(scene, record['class'], record['name'])

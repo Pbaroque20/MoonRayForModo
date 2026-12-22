@@ -438,7 +438,9 @@ def curves(g, c, width):
     mesh = lines_mesh(g, 'soak_%s_obj' % c.name, wavy_lines())
     place(c, mesh)
     c.items.append(mesh)
-    object_settings(mesh, override=True, curves=True, curve_root_width=width, curve_tip_width=width, curve_round=True)
+    # Rendered as Modo's own Curves settings have them (Render Curves, Curve Radius: half the width, in metres).
+    grid.set_channel(mesh, 'curves', True, c.errors)
+    grid.set_channel(mesh, 'radius', width / 2000.0, c.errors)
     return mesh
 
 
@@ -454,7 +456,7 @@ def hair(g, c, count):
     lines = lines_mesh(g, 'soak_%s_guides' % c.name, guides)
     place(c, lines)
     c.items.append(lines)
-    object_settings(lines, override=True, curves=True, curve_root_width=1.0, curve_tip_width=0.3, hair=True, hair_scalp=scalp.id,
+    object_settings(lines, override=True, curve_root_width=1.0, curve_tip_width=0.3, hair=True, hair_scalp=scalp.id,
                     hair_count=count)
 
 
@@ -477,7 +479,7 @@ def strands(g):
     c = g.cell('curves', frames=(1,), check='renders', group='strands', ball=False, meta={'width_mm': 20})
     guarded(c, lambda: curves(g, c, 20.0))
     # A pixel is about 15 mm across at the grid's 160 pixels a cell.
-    for c, v in series(g, 'curve_width', [10.0, 30.0, 60.0], group='strands', meta={'object': 'curve_root_width'}):
+    for c, v in series(g, 'curve_width', [10.0, 30.0, 60.0], group='strands', meta={'channel': 'radius'}):
         guarded(c, lambda c=c, v=v: curves(g, c, v))
     c = g.cell('hair', frames=(1,), check='renders', group='strands', ball=False)
     guarded(c, lambda: hair(g, c, 60))
