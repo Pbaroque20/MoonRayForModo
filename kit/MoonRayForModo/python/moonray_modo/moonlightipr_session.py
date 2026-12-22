@@ -183,6 +183,9 @@ class Session(QtCore.QObject):
         if application is not None: application.aboutToQuit.connect(self._quitting)
         from .idle_release import IdleRelease
         self.idle = IdleRelease(self, self._release_idle, lambda: self.running() and not self.stopping and self.sent is None and self.latest is None and self.packer is None)
+        # Whether its process may start now: told by the renderer that runs it, so that two of its processes are never on
+        # the graphics card at once (render.Renderer._clear_to_start).
+        self.clear_to_start = lambda: True
 
     def running(self): return self.process.state() != QtCore.QProcess.NotRunning
 
@@ -204,7 +207,11 @@ class Session(QtCore.QObject):
 
     def _launch(self):
         request = self.latest
-        if not request or self.closed: return
+        if not request or self.closed or self.running(): return
+        # The MoonRay or XPU2 of the same renderer still ending (killed as this was chosen) is waited for, this one tried
+        # again a moment later: never two on the graphics card at once.
+        if not self.clear_to_start():
+            self._launch_later(); return
         self.partial = ''; self.sent = None; self.known = set(); self._drop_held(True); self.directory = request['directory']
         self.toon = native.toon_terminator()
         self.glass = native.glass_alpha()
@@ -499,6 +506,21 @@ class Session(QtCore.QObject):
     def _release_idle(self):
         self.release()
         self.status.emit("Idle MoonLightIPR released its GPU memory. Cached images are kept; the next render reloads the scene.")
+
+    def end_now(self):
+        """Ended at once, killed rather than asked to quit (release), and not started again after it: another scene is
+        current in Modo (render.Renderer._scene_switched), or another process of its renderer is to start
+        (Renderer._clear_to_start)."""
+        self.idle.cancel()
+        self.latest = None; self.sent = None; self.current = None; self._drop_held(False); self._abandon()
+        if self.running(): self.stopping = True; self.process.kill()
+
+    def _launch_later(self):
+        def again():
+            try:
+                if not self.closed: self._launch()
+            except RuntimeError: pass   # deleted meanwhile
+        QtCore.QTimer.singleShot(100, again)
 
     def release(self, grace=5000):
         """End the process and free the GPU, for when another renderer takes over or its scene closes: told to quit,

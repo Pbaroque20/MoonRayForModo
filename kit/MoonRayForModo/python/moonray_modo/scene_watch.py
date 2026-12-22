@@ -8,13 +8,20 @@ LISTENERS are called with the key of the scene destroyed (key()), or None where 
 
 ITEM_LISTENERS are called with (ident, scene key) of each item about to be deleted: a graph editor open on a material
 that was deleted went on reading and writing it (its preview, its timers) and Modo crashed, where the editor should
-close (watch_items)."""
+close (watch_items).
+
+identity() tells one scene from every other this Modo has had, open or closed (the user, 2026-12-22: "if a scene is
+different but shares the same name, the scene loaded in the session should have a unique identifier")."""
 import lx
 import lxifc
 
 LISTENERS = []
 ITEM_LISTENERS = []
 _held = {}
+# The identity given each scene object (by key), and the last one given: a scene's is let go of as it is destroyed, or
+# as another scene is made at its address.
+_named = {}
+_made = [0]
 
 
 def key(scene):
@@ -34,8 +41,13 @@ def key_of_item(item):
 
 
 class _Listener(lxifc.SceneItemListener):
+    def sil_SceneCreate(self, scene):
+        # A scene made where one was destroyed is another scene: nothing named at its address is its.
+        _named.pop(key(scene), None)
+
     def sil_SceneDestroy(self, scene):
         told = key(scene)
+        _named.pop(told, None)
         for listener in list(LISTENERS):
             try:
                 listener(told)
@@ -72,6 +84,43 @@ def _hold():
         except (RuntimeError, LookupError):
             return False
     return True
+
+
+def identity(scene=None):
+    """What tells the scene open in Modo (or scene) from every other scene this Modo has had: a number given it the
+    first time it is asked for, kept while it is open, and given no other scene after it. Its name, file and render item
+    do not: every new scene's render item is polyRender010, each new scene is Untitled in turn, and the same file opened
+    again (or reverted) is another scene of the same name and file (tools/probe_cl_scene_switch.py); nor does the
+    address of its scene object alone, which a scene made after another was closed may be given. None where the scene
+    cannot be read."""
+    try:
+        # The listener that lets go of a closed scene's identity (_Listener), added with the first one given.
+        _hold()
+    except Exception:
+        pass
+    try:
+        if scene is None:
+            import modo
+            scene = modo.Scene().scene
+        told = key(scene)
+    except Exception:
+        return None
+    if told is None:
+        return None
+    if told not in _named:
+        _made[0] += 1
+        _named[told] = _made[0]
+    return _named[told]
+
+
+def current():
+    """The scene open in Modo: (identity(), its name), (None, '') where it cannot be read."""
+    try:
+        import modo
+        scene = modo.Scene()
+        return identity(scene.scene), str(scene.name or '')
+    except Exception:
+        return None, ''
 
 
 def watch(listener):

@@ -175,6 +175,8 @@ class Panel(QtWidgets.QWidget):
         self.renderer.image_object.connect(self.keep);self.renderer.image_ready.connect(lambda path:self.keep(QtGui.QImage(path)))
         self.renderer.finished.connect(self.cache);self.renderer.failed.connect(lambda *_:self.idle())
         self.renderer.stopped.connect(self.idle)
+        # Another scene current in Modo: its XPU2 was ended (Renderer._scene_switched), and the next refresh starts one.
+        self.renderer.scene_left.connect(self._scene_left)
         self.timer=QtCore.QTimer(self);self.timer.setSingleShot(True);self.timer.setInterval(650);self.timer.timeout.connect(self.refresh)
         self.live.toggled.connect(self.live_changed)
         self.parts.toggled.connect(lambda *_:self.schedule())
@@ -203,6 +205,10 @@ class Panel(QtWidgets.QWidget):
     def idle(self):
         self.rendering=None
         if not self.closed:self.button.setText('Refresh')
+    def _scene_left(self,*_):
+        # Its XPU2 ended as another scene came up in Modo: a render under way is over, said as a stop by hand is.
+        if self.rendering and not self.closed:self.status.setText('Stopped.')
+        self.idle()
     def keep(self,image):
         if image.isNull():return
         if self.rendering:self.picture=image.copy()

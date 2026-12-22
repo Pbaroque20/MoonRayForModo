@@ -186,6 +186,9 @@ class Session(QtCore.QObject):
         self.partial='';self.stopping=False;self.closed=False;self.view='beauty'
         from .idle_release import IdleRelease
         self.idle=IdleRelease(self,self._release_idle,lambda:self.running() and not self.stopping and self.sent is None)
+        # Whether its process may start now: told by the renderer that runs it, so that two of its processes are never on
+        # the graphics card at once (render.Renderer._clear_to_start). A session of its own (the node previews') starts.
+        self.clear_to_start=lambda:True
 
     def engine_name(self):
         """What the Terminal calls this MoonRay: MoonRay XPU2 where XPU2 renders, else by the execution mode it starts in."""
@@ -320,6 +323,10 @@ class Session(QtCore.QObject):
         request=self.latest
         # Started meanwhile (a newer scene, while the one below was written again): nothing to start.
         if not request or self.closed or self.running():return
+        # Another process of the same renderer still ending (MoonLightIPR told to quit as this was chosen) is ended first,
+        # and this one tried again a moment later: never two on the graphics card at once.
+        if not self.clear_to_start():
+            self._launch_later();return
         # A scene already applied has given up its prepared parts (APPLIED), its text holding its meshes' fingerprints alone:
         # started from that text, MoonRay taking over from XPU2 rendered every mesh empty. Written again first.
         if not request.get('prepared') and request.get('again') and '-- rdlb' in request['text']:
@@ -600,6 +607,19 @@ class Session(QtCore.QObject):
         self.xpu2_refused=None
         self.latest=None;self.sent=None;self.applied=None
         if self.running():self.stopping=True;self.process.kill()
+
+    def end_now(self):
+        """Ended at once, killed rather than asked to quit (release), and not started again after it: another scene is
+        current in Modo (render.Renderer._scene_switched), or another process of its renderer is to start
+        (Renderer._clear_to_start)."""
+        self.stop()
+
+    def _launch_later(self):
+        def again():
+            try:
+                if not self.closed:self._launch()
+            except RuntimeError:pass   # deleted meanwhile
+        QtCore.QTimer.singleShot(100,again)
 
     def pause(self):
         """The preview stopped by hand, the process kept: the frame now going ends with what it has in hand (drain), and

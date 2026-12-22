@@ -75,7 +75,8 @@ class AfterAFallback(unittest.TestCase):
             raise Started  # the launch itself is not what is asked here
 
         state = SimpleNamespace(closed=False, running=lambda: self.running, latest=dict(text=text, prepared=prepared, again=again),
-                                status=SimpleNamespace(emit=lambda *a: None), _release_mappings=started)
+                                status=SimpleNamespace(emit=lambda *a: None), _release_mappings=started,
+                                clear_to_start=lambda: True)
         try:
             Session._launch(state)
         except Started:
