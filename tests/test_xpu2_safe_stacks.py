@@ -9,6 +9,7 @@ import pathlib
 import sys
 import types
 import unittest
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ASYNC = (ROOT / 'xpu2/interactive/async_gpu.h').read_text(encoding='utf-8')
@@ -40,6 +41,19 @@ class KitStartsAgain(unittest.TestCase):
         self.assertFalse(native.xpu2_safe_stacks())
         native.use_xpu2_safe_stacks()
         self.assertTrue(native.xpu2_safe_stacks())
+
+    def test_the_status_line_says_them(self):
+        for name, value in (('_gpu', 'RTX 4090'), ('_cpu', 'Ryzen 9 5950X')):
+            held = patch.object(native, name, lambda value=value: value)
+            held.start()
+            self.addCleanup(held.stop)
+        log = 'MoonRay XPU2 preview session\n'
+        self.assertEqual(native.execution_status(log), 'XPU2 active (RTX 4090 + Ryzen 9 5950X)')
+        native.use_xpu2_safe_stacks()
+        self.assertEqual(native.execution_status(log), 'XPU2 active (RTX 4090 + Ryzen 9 5950X) · larger GPU stacks')
+        self.assertEqual(native.execution_status('@@MODO_XPU2 RHEA 40 1\n'), 'Rhea · 40% of the view known · learning · larger GPU stacks')
+        # MoonRay's own engines are not XPU2's: no word of its stacks.
+        self.assertEqual(native.execution_status('Executing a scalar render\n'), 'Scalar active (Ryzen 9 5950X)')
 
     def test_xpu2_starts_with_them(self):
         self.assertIn("**({'XPU2_SAFE_STACKS': '1'} if _SAFE_STACKS else {})}", NATIVE)
