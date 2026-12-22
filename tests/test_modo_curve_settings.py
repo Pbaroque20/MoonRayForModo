@@ -58,7 +58,7 @@ class ModoCurveSettings(unittest.TestCase):
     def setUp(self):
         self.host = host()
         standing_in(self, self.host, {})
-        gradient = patch.object(extra_geometry, '_gradient', lambda item, name: None)
+        gradient = patch.object(extra_geometry, '_gradient', lambda item, name, neutral=1.0: None)
         gradient.start()
         self.addCleanup(gradient.stop)
 

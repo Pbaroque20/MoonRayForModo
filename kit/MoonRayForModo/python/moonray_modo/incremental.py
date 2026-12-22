@@ -571,7 +571,7 @@ def camera_moves_only(scene,snapshot,identities):
     identity=(snapshot.get('camera') or {}).get('identity')
     if not identity or not identities:return None
     # Curves as wide as so many pixels (Modo's Curve Radius in pixels) are as wide as that from where the camera stood.
-    if any(entry.get('screen_radius') for entry in snapshot.get('extra_geometry') or []):return None
+    if any(entry.get('screen_radius') for entry in list(snapshot.get('extra_geometry') or [])+list(snapshot.get('meshes') or [])):return None
     try:
         for held in identities:
             item=scene.item(held)
