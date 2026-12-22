@@ -79,6 +79,12 @@ def touches_particles(scene, identities, cache):
     return False
 
 
+def _renders_curves(item):
+    """Whether Modo's Render Curves is on for a mesh item."""
+    try:return bool(item.channel('curves').get())
+    except (LookupError,RuntimeError,AttributeError,TypeError):return False
+
+
 def classify(scene, identities, cache):
     if touches_particles(scene, identities, cache):
         return False
@@ -90,6 +96,9 @@ def classify(scene, identities, cache):
         # an instance's or a replica's among them, is read anew all the same. An interior's edit: 2.5 s to read; a car
         # with channel modifiers and instances read whole at each edit, 28 s.
         evaluated=cache.get('_evaluated_data') is not None
+        # A mesh with Modo's Render Curves on may have curves to render now that it had none (it was just switched on):
+        # read whole, as a scene with curves is.
+        if any(scene.item(identity).type=='mesh' and _renders_curves(scene.item(identity)) for identity in identities):return False
         if not cache.get('extra_geometry') and (own_geometry(scene) if evaluated else True):
             try:
                 if evaluated or (not deformers(scene) and not scene.items('meshInst',superType=False) and not scene.items('replicator',superType=False)):
@@ -561,6 +570,8 @@ def camera_moves_only(scene,snapshot,identities):
     from .host import world_matrix
     identity=(snapshot.get('camera') or {}).get('identity')
     if not identity or not identities:return None
+    # Curves as wide as so many pixels (Modo's Curve Radius in pixels) are as wide as that from where the camera stood.
+    if any(entry.get('screen_radius') for entry in list(snapshot.get('extra_geometry') or [])+list(snapshot.get('meshes') or [])):return None
     try:
         for held in identities:
             item=scene.item(held)
@@ -596,6 +607,12 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
             for owner in scene.item(held).itemGraph('xfrmCore').forward():
                 carried.add(owner.id);carried.update(child.id for child in owner.children(recursive=True))
         if identities and not carried:return _refused('what moves cannot be told')
+        # A texture locator moved or turned (an environment picture's rotation, a projected texture's place): what it
+        # places is read anew, not where it stands. The scene records an environment's rotation as numbers, not by the
+        # locator's name, so named_by_place below did not catch it: each step of turning an HDRI went out with the
+        # environment as it was, XPU2 RT redrawing the same light, and the release too, until a value was typed (a
+        # tester, 2026-12-21: "It doesn't pick up the changes when dragging, but when entering values they are used").
+        if any(scene.item(held).type=='txtrLocator' for held in carried):return _refused('a texture locator')
         known=transform_targets(scene,identities) if identities else set()
         targets=carried if known is None else known
         if identity in targets:camera_moved=True

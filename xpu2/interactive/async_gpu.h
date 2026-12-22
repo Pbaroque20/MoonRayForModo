@@ -202,10 +202,10 @@ public:
     }
     ~GpuLane() {
         for (auto& f : followers_) {  // each in its own context
-            f->use();
+            f->useQuietly();
             f.reset();
         }
-        if (driver.context) use();
+        useQuietly();
         cleanup();
     }
     // The multi-device extension (multi_device.h). The lanes of the other graphics cards follow this one: each takes
@@ -221,6 +221,23 @@ public:
     const std::vector<std::shared_ptr<GpuLane>>& followers() const { return followers_; }
     // This lane's context current on the calling thread.
     void use() const { gpu::Driver::check(driver.cuCtxSetCurrent_p(driver.context)); }
+    // The same, saying nothing: a lane let go after a GPU program failed (CUDA error 719) has its context broken, and its
+    // destructor may not throw.
+    void useQuietly() const noexcept {
+        if (driver.context) driver.cuCtxSetCurrent_p(driver.context);
+    }
+    // Safe stacks: every GPU stack half as large again, the hand-set floors doubled, and the continuation stack whole in
+    // every scene (no fitStack). OptiX measures the stacks on the card the programs run on, but it understates the maps
+    // callable's (24 bytes for some 1.1 KB of frames on an RTX 3090) and may another's on another card or driver, where a
+    // stack too small ends a launch in CUDA error 700 to 719: a tester's RTX 4090 (driver 617.42) failed with 719 in two
+    // scenes (2026-12-21). XPU2_SAFE_STACKS=1: the kit starts XPU2 again with it after such a failure, once in a Modo
+    // session (persistent.py): CUDA's state after it is the whole process's, and a GPU lane made anew in the same process
+    // failed again (a stack made too small, XPU2_TEST_STACK_BYTES: error 700 again 385 s later). Each byte a thread costs
+    // some 200 KB of a 4090's memory (the driver keeps a stack for every hardware thread): a few GB more than fitted stacks.
+    static std::atomic<bool>& safeStacks() {
+        static std::atomic<bool> on{std::getenv("XPU2_SAFE_STACKS") != nullptr && std::getenv("XPU2_SAFE_STACKS")[0] == '1'};
+        return on;
+    }
     int card() const { return driver.ordinal; }
     int lane() const { return options_.lane; }
     int node() const { return options_.node; }
@@ -1524,6 +1541,7 @@ public:
             LaunchParams p = baseParams();
             p.mode = 4;
             auto& slot = takeParams(p);
+            gpu::launched("frame start");
             ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt, p.pixels, 1, 1));
             gpu::Driver::check(driver.cuEventRecord_p(scene_.aovInitDone->value, stream_));
             slot.done = scene_.aovInitDone;
@@ -1598,6 +1616,7 @@ public:
             r.ended = std::make_shared<TimingEvent>(driver);
         }
         gpu::Driver::check(driver.cuEventRecord_p(r.begun->value, stream_));
+        gpu::launched("path tracing");
         ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt,
                        options_.launchThreads, 1, 1));
         gpu::Driver::check(driver.cuEventRecord_p(r.ended->value, stream_));
@@ -1986,6 +2005,7 @@ public:
         LaunchParams p = baseParams();
         p.mode = 2;
         auto& slot = takeParams(p);
+        gpu::launched("noise estimate");
         ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt, p.pixels, 1, 1));
         copyOut(scene_.hostErrors, scene_.errors, size_t(p.pixels) * sizeof(float));
         if (countsWithErrors_) {  // to pool them: the film's sums, odd sums and counts, apart from the pictures' copy
@@ -2095,6 +2115,7 @@ public:
             p.firstLooks = reinterpret_cast<void*>(firstLooksDevice_->pointer);
         }
         auto& slot = takeParams(p);
+        gpu::launched("first hits (Rhea)");
         ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt, unsigned(count), 1, 1));
         copyOut(firstHitsHost_, firstHitsDevice_, hitBytes);
         if (firstLooking_) copyOut(firstLooksHost_, firstLooksDevice_, lookBytes);
@@ -2135,6 +2156,7 @@ public:
             p.smoothOut = reinterpret_cast<float*>(to->pointer);
             p.smoothParams = reinterpret_cast<const void*>(smoothSettings_[size_t(k)]->pointer);
             auto& slot = takeParams(p);
+            gpu::launched("Rhea smoothing");
             ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt, unsigned(settings.gw),
                            unsigned(settings.gh), 1));
             // Each pass's slot held until its launch is done (its pinned copy of the parameters is read by the stream).
@@ -2170,6 +2192,7 @@ public:
         p.lineSettings = reinterpret_cast<const void*>(lineSettings_->pointer);
         p.lineOut = reinterpret_cast<float*>(lineOut_->pointer);
         auto& slot = takeParams(p);
+        gpu::launched("Rhea outlines");
         ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt, unsigned(settings.width),
                        unsigned(settings.height), 1));
         copyOut(lineHost_, lineOut_, bytes);
@@ -2414,6 +2437,7 @@ public:
             kernel(chain_.masks, (chain_.args.tiles + 255) / 256, 256, uniform, size);
             kernel(chain_.compact, 1, 1024, pass, size);
             mark();
+            gpu::launched("adaptive pass");
             ox(optixLaunch(program_->pipeline, stream_, chain_.params->pointer + k * sizeof(LaunchParams),
                            sizeof(LaunchParams), &program_->sbt, options_.launchThreads, 1, 1));
             mark();
@@ -2890,7 +2914,8 @@ private:
                     return one.dssDC;
                 };
                 constexpr unsigned mapsAtLeast = 4096, traceAtLeast = 512;
-                const unsigned maps = std::max(own(2), mapsAtLeast);
+                const bool safe = safeStacks().load();
+                const unsigned maps = std::max(own(2), safe ? 2 * mapsAtLeast : mapsAtLeast);
                 const auto ownCC = [&](unsigned k) {
                     OptixStackSizes one{};
                     ox(optixUtilAccumulateStackSizes(groups[CallablesFirst + k], &one));
@@ -2898,15 +2923,39 @@ private:
                 };
                 a = 0;
                 b = std::max({own(0) + std::max({maps, own(12), own(13)}), own(1) + maps, stacks.dssDC});
-                c = stacks.cssRG + stacks.cssCC + std::max({stacks.cssCH, stacks.cssMS, stacks.cssIS + stacks.cssAH, traceAtLeast});
+                c = stacks.cssRG + stacks.cssCC + std::max({stacks.cssCH, stacks.cssMS, stacks.cssIS + stacks.cssAH, safe ? 2 * traceAtLeast : traceAtLeast});
                 stackBase = c - stacks.cssCC;
                 ccVolume = std::max({ownCC(9), ownCC(11), ownCC(18)});
                 ccSubsurface = ownCC(10);
-                fitted = stacks.cssCC == std::max(ccVolume, ccSubsurface);
+                fitted = !safe && stacks.cssCC == std::max(ccVolume, ccSubsurface);
+            }
+            // Safe stacks: half as much again on each (the floors above doubled), on a 16-byte step; whole in every scene.
+            if (safeStacks().load()) {
+                const auto more = [](unsigned v) { return (v + v / 2 + 15u) & ~15u; };
+                a = more(a), b = more(b), c = more(c);
+                fitted = false;
+            }
+            // A test of the session's retry: XPU2_TEST_STACK_BYTES, a continuation stack too small, until safe stacks are on.
+            if (const char* test = std::getenv("XPU2_TEST_STACK_BYTES"); test && !safeStacks().load()) {
+                c = unsigned(std::max(0, std::atoi(test)));
+                fitted = false;
             }
             stackA = a;
             stackB = b;
             stackC = c;
+            // The stacks in the log once, and again when safe stacks come on: what OptiX measured on this card and what XPU2
+            // asks for, so that a problem report from a card that failed says them (Report a Problem's XPU2 lines).
+            {
+                static std::atomic<int> said{-1};
+                const int now = safeStacks().load() ? 1 : 0;
+                if (said.exchange(now) != now) {
+                    std::printf("MoonRay XPU2: GPU stacks%s: continuation %u bytes (%u in a scene without volumes or subsurface), direct "
+                                "callables %u; OptiX's measure on this card: ray generation %u, continuation callables %u, direct callables %u\n",
+                                now ? " (safe: half as large again, whole in every scene)" : "", c, fitted ? stackBase : c, b, stacks.cssRG,
+                                stacks.cssCC, stacks.dssDC);
+                    std::fflush(stdout);
+                }
+            }
             if (std::getenv("XPU2_ASYNC_STACKS")) {
                 for (unsigned i = 0; i < count; ++i) {
                     OptixStackSizes one{};
@@ -2988,6 +3037,7 @@ private:
     template <class... A>
     void kernel(CUfunction f, U32 blocks, U32 threads, A&... extra) {
         void* args[] = {&chain_.args, &extra...};
+        gpu::launched("adaptive pass bookkeeping");
         gpu::Driver::check(driver.cuLaunchKernel_p(f, blocks, 1, 1, threads, 1, 1, 0, stream_, args, nullptr));
     }
     // Reads back what the host needs after a launch, then clears the touch marks.
@@ -3971,6 +4021,7 @@ private:
             p.updates = reinterpret_cast<const TileUpdate*>(deviceList->pointer);
             p.updateCount = U32(updates.size());
             auto& slot = takeParams(p);
+            gpu::launched("texture tiles committed");
             ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt,
                            p.updateCount, 1, 1));
             auto done = std::make_shared<gpu::Event>(driver);

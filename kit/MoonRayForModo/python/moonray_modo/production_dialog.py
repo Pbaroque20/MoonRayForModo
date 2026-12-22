@@ -71,7 +71,8 @@ class Controls(QtWidgets.QDialog):
                 camera.setToolTip('What the camera sees of this emitter. Illumination is retained in every mode, and other surfaces show the emitter in their reflections unless it is shown as a surface only. MoonLightIPR follows it too.')
                 field('light_label','Emitter AOV group','text','');field('light_color','Emitter color (linear RGB)','color',[1,1,1])
                 field('points','Render every mesh vertex as a point','bool',False)
-                field('radius','Strand / point radius (m)','number',.001,.000001)
+                field('radius','Point radius (m)','number',.001,.000001).setToolTip(
+                    "The radius of the points rendered from this mesh's vertices. Its curves take the Mesh item's Curve Radius, as in Modo, or its MoonRay object overrides' widths.")
                 field('curve_samples','Samples per curve bend','int',32,2,256)
                 field('material','Material tag (strands, points, Alembic meshes)','text','')
                 path=field('geometry_file','VDB, Alembic or strand / point JSON file','text','')

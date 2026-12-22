@@ -30,6 +30,12 @@ URL_MOST = 7000
 LOG_LINES = 400
 TITLE_MOST = 120
 TITLE_PREFIX = '[Engine report] '
+# Email Report's address: the plugin's author's (the user, 2026-12-22: the one his site's contact form sends to).
+REPORT_EMAIL = 'contact@tobarmediadesign.com'
+# What most e-mail takes as an attachment (25 MB, less its encoding): a scene package larger is shared by a link.
+EMAIL_MOST = 20 << 20
+# The longest mailto: address opened (mail programs cut or refuse longer ones): the report itself goes as a file.
+MAILTO_MOST = 1800
 
 
 def redact(text, home=None, user=None, computer=None):
@@ -58,23 +64,86 @@ def redact(text, home=None, user=None, computer=None):
     return text
 
 
-def terminal_text(entries, most=LOG_LINES):
+# A line of MoonRay's tile rectangles (x0,y0,x1,y1 ...), as XPU prints them by the thousand: no use in a report. A tester's
+# report (2026-12-21, CUDA error 719) was its Render Log of them and its Terminal of one block of OptiX statistics 28
+# times over, and nothing of what XPU2 said before it left the scene.
+_TILE = re.compile(r'\d+,\d+(?:,\d+,\d+)?')
+# Lines looked at for repeats and tile lists: the report shows the last of them only.
+_LOOKED = 4000
+_STAMP = re.compile(r'^\d\d:\d\d:\d\d ')
+
+
+def tile_list(line):
+    """Whether a line is mostly MoonRay's tile rectangles."""
+    words = line.split()
+    return len(words) >= 6 and sum(1 for word in words if _TILE.fullmatch(word)) >= 0.8 * len(words)
+
+
+def collapse(lines):
+    """Lines with each block repeated in a row kept once, and how many times it came said; their times aside."""
+    keys = [_STAMP.sub('', line) for line in lines]
+    out, i, n = [], 0, len(lines)
+    while i < n:
+        best = None
+        for size in range(1, 41):
+            if i + 2 * size > n:
+                break
+            block = keys[i:i + size]
+            times = 1
+            while i + (times + 1) * size <= n and keys[i + times * size:i + (times + 1) * size] == block:
+                times += 1
+            if (times >= 3 or (times >= 2 and size >= 3)) and (best is None or size * times > best[0] * best[1]):
+                best = (size, times)
+        if best:
+            size, times = best
+            out.extend(lines[i:i + size])
+            out.append('(the %s above, %d times in all)' % ('line' if size == 1 else '%d lines' % size, times))
+            i += size * times
+        else:
+            out.append(lines[i])
+            i += 1
+    return out
+
+
+def tidied(lines):
+    """Lines as a report shows them: the plugin's packets (@@) and MoonRay's tile lists left out, said once; repeats
+    collapsed."""
+    lines = [line for line in lines[-_LOOKED:] if not line.startswith('@@')]
+    # Blank lines in a row are one.
+    lines = [line for k, line in enumerate(lines) if line.strip() or not (k and not lines[k - 1].strip())]
+    tiles = sum(1 for line in lines if tile_list(line))
+    kept = collapse([line for line in lines if not tile_list(line)])
+    return (['(%d line%s of MoonRay\'s tile lists left out)' % (tiles, '' if tiles == 1 else 's')] if tiles else []) + kept
+
+
+def terminal_text(entries, most=LOG_LINES, source=None):
     """The MoonRay Terminal's last lines (terminal.entries: serial, time, kind, source, text), the packets MoonRay prints
-    for the plugin left out, each with its time and source."""
+    for the plugin left out, each with its time and source; source: only that program's (xpu2_text)."""
     from .terminal import PACKET_PREFIX
     lines = []
-    for _serial, when, kind, source, text in entries:
+    for _serial, when, kind, said_by, text in entries:
         text = str(text)
         if text.startswith(PACKET_PREFIX) or ' ' + PACKET_PREFIX in text[:40]:
             continue
+        if source is not None and said_by != source:
+            continue
         stamp = datetime.datetime.fromtimestamp(when).strftime('%H:%M:%S') if when else ''
-        lines.append('%s %-6s %s: %s' % (stamp, kind, source, text))
-    return '\n'.join(lines[-most:])
+        lines.append('%s %-6s %s: %s' % (stamp, kind, said_by, text))
+    return '\n'.join(tidied(lines)[-most:])
+
+
+# What the Terminal calls XPU2's session (persistent.Session.engine_name).
+XPU2_SOURCE = 'MoonRay XPU2'
+
+
+def xpu2_text(entries, most=80):
+    """XPU2's own last lines in the Terminal: where XPU2 left the scene to MoonRay, what it said before, which MoonRay's
+    lines after it pushed out of the Terminal's last lines."""
+    return terminal_text(entries, most, source=XPU2_SOURCE)
 
 
 def last_lines(text, most=LOG_LINES):
-    lines = str(text or '').splitlines()
-    return '\n'.join(line for line in lines[-most:] if not line.startswith('@@'))
+    return '\n'.join(tidied(str(text or '').splitlines())[-most:])
 
 
 def _nvidia():
@@ -155,6 +224,9 @@ def engines(panel):
         refused = getattr(session, 'xpu2_refused', None) if session is not None else None
         if refused:
             rows.append(('XPU2 left the scene to MoonRay XPU', str(refused)))
+        # XPU2 started again with safe GPU stacks after one of its GPU programs failed (persistent.py).
+        if native.xpu2_safe_stacks():
+            rows.append(('XPU2 GPU stacks', 'safe (larger), after a GPU program failed in this Modo session'))
     except Exception:
         pass
     return rows
@@ -176,17 +248,25 @@ def title_of(reason, engine=''):
     return TITLE_PREFIX + (words if len(words) <= TITLE_MOST else words[:TITLE_MOST - 3].rstrip() + '...')
 
 
-def compose(reason, doing, setup_rows, render_log, terminal, log_lines=LOG_LINES, note=''):
+def compose(reason, doing, setup_rows, render_log, terminal, log_lines=LOG_LINES, note='', xpu2='', scene_rows=(), package=''):
     """The report in Markdown, with at most log_lines of each log. note: a line at its end (the shortened report's
-    pointer to the full one)."""
+    pointer to the full one). xpu2: XPU2's own last lines (xpu2_text), a section of their own where there are any.
+    scene_rows: the scene in numbers (scene_summary); package: the scene package made for it (package_words)."""
     def block(text):
         text = last_lines(text, log_lines)
         # A fence the log itself cannot close.
         return '````text\n%s\n````' % (text or '(empty)')
     parts = ['### What happened', str(reason or '').strip() or '(no failure recorded: reported by hand)', '',
              '### What I was doing', str(doing or '').strip() or '(not said)', '',
-             '### Setup'] + ['- **%s:** %s' % (label, value) for label, value in setup_rows] + [
-             '', '### Render Log (its last lines)', block(render_log), '', '### MoonRay Terminal (its last lines)', block(terminal)]
+             '### Setup'] + ['- **%s:** %s' % (label, value) for label, value in setup_rows]
+    if scene_rows:
+        parts += ['', '### Scene'] + ['- **%s:** %s' % (label, value) for label, value in scene_rows]
+    if package:
+        parts += ['', '### Scene package', package]
+    parts += ['', '### Render Log (its last lines)', block(render_log)]
+    if str(xpu2 or '').strip():
+        parts += ['', '### XPU2\'s last lines', block(xpu2)]
+    parts += ['', '### MoonRay Terminal (its last lines)', block(terminal)]
     if note:
         parts += ['', note]
     parts += ['', '_Made by MoonRay for Modo\'s Report a Problem window._']
@@ -219,13 +299,14 @@ def fitted(title, text, saved_name=''):
     return issue_url(title, text[:low] + tail), True
 
 
-def issue_link(title, reason, doing, setup_rows, render_log, terminal, saved_name=''):
+def issue_link(title, reason, doing, setup_rows, render_log, terminal, saved_name='', xpu2='', scene_rows=(), package=''):
     """The new-issue page's address with the report in it, its logs cut to as many last lines as fit in URL_MOST, and
     whether they were cut."""
     note = _pointer(saved_name)
     for lines in (LOG_LINES, 200, 120, 80, 50, 30, 20, 12, 6, 0):
         cut = lines < LOG_LINES
-        url = issue_url(title, compose(reason, doing, setup_rows, render_log, terminal, lines, note if cut else ''))
+        url = issue_url(title, compose(reason, doing, setup_rows, render_log, terminal, lines, note if cut else '', xpu2,
+                                       scene_rows, package))
         if len(url) <= URL_MOST:
             return url, cut
     # Still too long (a reason or a description pages long): its beginning, as much as fits.
@@ -248,6 +329,160 @@ def save(text, folder=None):
     path = folder / ('engine-report-%s.md' % datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
     path.write_text(text, encoding='utf-8')
     return path
+
+
+def _megabytes(count):
+    return '%.1f GB' % (count / float(1 << 30)) if count >= 1 << 30 else '%.1f MB' % (count / float(1 << 20))
+
+
+def scene_summary():
+    """The scene in numbers, as (label, value) pairs for a report's Scene section: what makes it heavy or unusual (its
+    meshes and polygons, materials, texture maps and their files on disk, lights, volumes, the picture's size), no
+    item's name. A tester's two scenes left XPU2 for MoonRay XPU with CUDA error 719, and their reports said nothing of
+    what the scenes held (2026-12-21). [] where Modo cannot be read."""
+    rows = []
+    try:
+        import modo
+        scene = modo.Scene()
+    except Exception:
+        return rows
+    from collections import Counter
+
+    def tried(label, make):
+        try:
+            value = make()
+            if value:
+                rows.append((label, value))
+        except Exception:
+            pass
+    tried('Scene file', lambda: Path(scene.filename).name if getattr(scene, 'filename', None) else '(not saved)')
+    items = list(scene.items())
+    kinds = Counter(item.type for item in items)
+
+    def meshes():
+        polygons = vertices = 0
+        for mesh in scene.items('mesh', superType=False):
+            try:
+                geometry = mesh.geometry
+                polygons += int(geometry.numPolygons)
+                vertices += int(geometry.numVertices)
+            except Exception:
+                pass
+        return '%d (%s polygons, %s vertices), %d mesh instances, %d replicators' % (
+            kinds.get('mesh', 0), format(polygons, ','), format(vertices, ','), kinds.get('meshInst', 0), kinds.get('replicator', 0))
+    tried('Meshes', meshes)
+    tried('Materials', lambda: '%d Modo materials, %d others (MoonRay, MaterialX)' % (
+        kinds.get('advancedMaterial', 0), sum(n for kind, n in kinds.items() if kind.startswith('material.'))))
+
+    def textures():
+        sizes, missing = [], 0
+        for clip in scene.items('videoStill'):
+            try:
+                name = clip.channel('filename').get()
+            except Exception:
+                name = None
+            if name and os.path.isfile(name):
+                sizes.append(os.path.getsize(name))
+            else:
+                missing += 1
+        return '%d image maps; %d image files, %s on disk%s%s' % (
+            kinds.get('imageMap', 0), len(sizes) + missing, _megabytes(sum(sizes)),
+            ', the largest %s' % _megabytes(max(sizes)) if sizes else '', ', %d not found' % missing if missing else '')
+    tried('Textures', textures)
+    lights = Counter(item.type for item in scene.items('light', superType=True))
+    tried('Lights', lambda: ', '.join('%s %d' % (kind, n) for kind, n in lights.most_common()) or 'none')
+    volumes = {kind: n for kind, n in kinds.items() if re.search(r'volume|vdb|fog|cloud|rain|sprite|blob|fur', kind, re.I)}
+    tried('Volumes, fur and particles', lambda: ', '.join('%s %d' % (kind, n) for kind, n in sorted(volumes.items())))
+
+    def picture():
+        render = scene.renderItem
+        return '%d x %d, frames %d to %d' % (int(render.channel('resX').get()), int(render.channel('resY').get()),
+                                              int(round(float(render.channel('first').get()))), int(round(float(render.channel('last').get()))))
+    tried('Picture', picture)
+    tried('Items by kind', lambda: ', '.join('%s %d' % (kind, n) for kind, n in kinds.most_common(14)))
+    return rows
+
+
+def package_words(info):
+    """The scene package as the report says it: its file, its size, and its textures packed or left out."""
+    if not info:
+        return ''
+    said = '`%s`, %s' % (info['name'], _megabytes(info['bytes']))
+    if info.get('textures'):
+        said += (', with its %d texture files' % info['textures'] if info['with_textures'] else
+                 ', its %d texture files (%s) left out' % (info['textures'], _megabytes(info['texture_bytes'])))
+    if info.get('missing'):
+        said += ', %d files the scene names not found on this machine' % info['missing']
+    return said + ('.' if info['bytes'] <= EMAIL_MOST else
+                   '. Too large for most e-mail: share it through a file-sharing service and put its link in the message.')
+
+
+def package_scene(panel, textures=True, progress=None):
+    """The scene as MoonRay and XPU2 render it, packed into a ZIP in the reports folder for the artist to send with a
+    report (Package for Render's own packing, render_package, its runtime left out): its scenes (RDLA and RDLB) and,
+    with textures, every file they name; without, the textures named by empty paths. No path of the artist's machine is
+    left in the scenes (render_package.pack's blank_missing), and their names are taken out of the package's README and
+    manifest (redact). progress(what): told as it goes. Returns (the ZIP's path, info for package_words)."""
+    import shutil
+    import tempfile
+    import zipfile
+    from . import native, render_package, __version__
+    from .preferences import Preferences
+    runtime = native.find_runtime(Preferences().get('runtime') or native.default_runtime())
+    told = progress or (lambda what: None)
+    told('Writing the scene')
+    staged = panel._render_package_stage(None, 'split', lambda done, total: True)
+    work = Path(tempfile.mkdtemp(prefix='moonray-report-scene-'))
+    try:
+        checked = render_package.check(staged)
+        found = [entry for entry in checked['found'] if entry['kind'] == 'Textures']
+        folder = work / 'scene'
+        render_package.pack(staged, checked, folder, runtime, False, 'auto', render_package.switches_now(runtime), __version__,
+                            lambda done, total, what: told(what), leave_out=() if textures else ('Textures',), blank_missing=True)
+        for name in ('README.txt', 'manifest.json'):
+            held = folder / name
+            if held.is_file():
+                held.write_bytes(redact(held.read_bytes().decode('utf-8')).encode('utf-8'))
+        stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+        target = reports_folder() / ('moonray-scene-%s.zip' % stamp)
+        files = sorted(f for f in folder.rglob('*') if f.is_file())
+        with zipfile.ZipFile(str(target), 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+            for number, held in enumerate(files):
+                told('Zipping %d of %d files' % (number + 1, len(files)))
+                archive.write(str(held), (Path('moonray-scene') / held.relative_to(folder)).as_posix())
+    finally:
+        staged.discard()
+        shutil.rmtree(str(work), ignore_errors=True)
+    return target, {'name': target.name, 'bytes': target.stat().st_size, 'textures': len(found),
+                    'texture_bytes': sum(entry['bytes'] for entry in found), 'with_textures': bool(textures),
+                    'missing': len(checked['missing'])}
+
+
+def email_body(reason, setup_rows, report_name, package=None):
+    """A report e-mail's text: what happened, the setup, and the files to attach (the report saved, the scene package);
+    the report itself goes as its file, the address holding only so much (MAILTO_MOST)."""
+    first = (str(reason or '').strip().splitlines() or ['(no failure recorded: reported by hand)'])[0]
+    lines = ['What happened: ' + first, '', 'Setup:'] + ['- %s: %s' % (label, value) for label, value in setup_rows] + [
+        '', 'Attached: the full report, %s (it is on the clipboard too, to paste here).' % report_name]
+    if package:
+        lines.append('Attached: the scene, %s.' % package['name'] if package['bytes'] <= EMAIL_MOST else
+                     'The scene, %s (%s), is too large to attach: its link: ' % (package['name'], _megabytes(package['bytes'])))
+    lines += ['', 'What I was doing: ']
+    body = '\n'.join(lines)
+    return body if len(body) <= 1200 else body[:1197] + '...'
+
+
+def mailto(subject, body, address=REPORT_EMAIL):
+    """The mailto: address opening the artist's e-mail program addressed, its subject and text filled in, as long as
+    fits MAILTO_MOST (the text cut short where it is longer)."""
+    def made(text):
+        return 'mailto:%s?%s' % (urllib.parse.quote(address, safe='@'),
+                                 urllib.parse.urlencode({'subject': subject, 'body': text}, quote_via=urllib.parse.quote))
+    url = made(body)
+    while len(url) > MAILTO_MOST and body:
+        body = body[:max(0, len(body) - 100)]
+        url = made(body + '...')
+    return url
 
 
 def gather(panel):
@@ -280,6 +515,9 @@ def show(panel):
     """The Report a Problem window: the report to read and change, then sent through the browser to GitHub."""
     from PySide2 import QtCore, QtGui, QtWidgets
     reason, rows, render_log, terminal_log = gather(panel)
+    from . import terminal as _terminal
+    xpu2_log = redact(xpu2_text(_terminal.entries()))
+    scene_rows = [(label, redact(value)) for label, value in scene_summary()]
     engine = next((value.split(',')[0] for label, value in rows if label == 'Preview'), '')
     dialog = QtWidgets.QDialog(panel)
     dialog.setWindowTitle('Report a Problem')
@@ -295,21 +533,25 @@ def show(panel):
     form.addRow('What you were doing', doing)
     layout.addLayout(form)
     privacy = QtWidgets.QLabel('Report on GitHub opens a new issue on %s in your browser with this report in it, which becomes '
-                               'public once you submit it. Your user name, computer name and home folder are taken out: read the '
-                               'rest, scene and folder names among it, and change anything you would rather not share first.' % REPOSITORY)
+                               'public once you submit it. Email Report opens your e-mail program addressed to %s instead, for '
+                               'the plugin\'s author alone. Your user name, computer name and home folder are taken out: read the '
+                               'rest, scene and folder names among it, and change anything you would rather not share first. '
+                               'Package the Scene puts your whole scene in a file beside the report, to send with it if you '
+                               'choose: nothing leaves your computer by itself.' % (REPOSITORY, REPORT_EMAIL))
     privacy.setWordWrap(True)
     privacy.setStyleSheet('QLabel{background-color:#f2e3a3;color:#2b2610;border-radius:3px;padding:6px;}')
     layout.addWidget(privacy)
     text = QtWidgets.QPlainTextEdit()
     text.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont))
     layout.addWidget(text, 1)
-    held = {'edited': False, 'saved': None}
+    held = {'edited': False, 'saved': None, 'package': None}
 
     def refill():
         if held['edited']:
             return
         text.blockSignals(True)
-        text.setPlainText(compose(reason, doing.toPlainText(), rows, render_log, terminal_log))
+        text.setPlainText(compose(reason, doing.toPlainText(), rows, render_log, terminal_log, xpu2=xpu2_log, scene_rows=scene_rows,
+                                  package=package_words(held['package'])))
         text.blockSignals(False)
     refill()
     doing.textChanged.connect(refill)
@@ -338,7 +580,8 @@ def show(panel):
             # Changed by hand: sent as it is, its beginning where it does not fit.
             url, cut = fitted(named, report, path.name)
         else:
-            url, cut = issue_link(named, reason, redact(doing.toPlainText()), rows, render_log, terminal_log, path.name)
+            url, cut = issue_link(named, reason, redact(doing.toPlainText()), rows, render_log, terminal_log, path.name, xpu2_log,
+                                  scene_rows, package_words(held['package']))
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromEncoded(url.encode('ascii')))
         said.setText(('GitHub is open in your browser with the report filled in: sign in if asked, then press Submit new issue. '
                       + ('Its logs were shortened to fit: the full report is on the clipboard and saved as %s, to paste into the '
@@ -352,7 +595,71 @@ def show(panel):
         path = saved()
         said.setText('Saved as %s.' % path)
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(path.parent)))
+
+    def email():
+        report = full()
+        path = saved()
+        QtWidgets.QApplication.clipboard().setText(report)
+        named = redact(title.text()) or title_of(reason, engine)
+        url = mailto(named, email_body(reason, rows, path.name, held['package']))
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromEncoded(url.encode('ascii')))
+        # The files to attach, shown in their folder (the report selected) to drag into the message.
+        try:
+            subprocess.Popen(['explorer', '/select,', str(path)])
+        except OSError:
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(path.parent)))
+        package = held['package']
+        said.setText('Your e-mail program is open, addressed to %s. Attach %s from the folder now open%s; the full report is '
+                     'on the clipboard too.' % (REPORT_EMAIL, path.name, (
+                         (' and the scene, %s' % package['name']) if package and package['bytes'] <= EMAIL_MOST else
+                         (' (the scene, %s, is too large for e-mail: share it by a link)' % package['name']) if package else '')))
+
+    def package():
+        if panel is None or not hasattr(panel, '_render_package_stage'):
+            said.setText('Open the preview window (MoonRay > Preview) and Report a Problem from it to package the scene.')
+            return
+        busy = QtWidgets.QProgressDialog('Packaging the scene...', None, 0, 0, dialog)
+        busy.setWindowTitle('Package the Scene')
+        busy.setWindowModality(QtCore.Qt.WindowModal)
+        busy.setMinimumDuration(0)
+        busy.show()
+
+        def progress(what):
+            busy.setLabelText(what if len(what) < 90 else what[:40] + '...' + what[-45:])
+            QtWidgets.QApplication.processEvents()
+        try:
+            target, info = package_scene(panel, textures.isChecked(), progress)
+        except Exception as exc:
+            busy.close()
+            said.setText('The scene could not be packaged: %s' % redact(str(exc)))
+            return
+        busy.close()
+        held['package'] = info
+        refill()
+        said.setText('The scene is packaged: %s (%s). %s' % (target, _megabytes(info['bytes']), (
+            'Email Report attaches it with the report.' if info['bytes'] <= EMAIL_MOST else
+            'It is too large for most e-mail: share it through a file-sharing service and send its link, or package it '
+            'again without textures.')))
+        try:
+            subprocess.Popen(['explorer', '/select,', str(target)])
+        except OSError:
+            pass
+    scene_row = QtWidgets.QHBoxLayout()
+    layout.insertLayout(layout.indexOf(said), scene_row)
+    packing = QtWidgets.QPushButton('Package the Scene...')
+    packing.setToolTip('Put the scene, as MoonRay and XPU2 render it, in a ZIP beside the report, to send with it: what lets '
+                       'the problem be seen again on another machine')
+    packing.clicked.connect(package)
+    scene_row.addWidget(packing)
+    textures = QtWidgets.QCheckBox('With its textures')
+    textures.setChecked(True)
+    textures.setToolTip('Off: the textures left out, for a package small enough for e-mail (they matter where the '
+                        'problem is in them)')
+    scene_row.addWidget(textures)
+    scene_row.addStretch()
     for label, action, tip in (('Report on GitHub...', send, 'Open the new-issue page of %s in your browser, filled in with this report' % REPOSITORY),
+                               ('Email Report...', email, 'Open your e-mail program with a message to %s, and the report saved to '
+                                                          'attach' % REPORT_EMAIL),
                                ('Copy Report', copy, 'Put the report on the clipboard'),
                                ('Save Report', keep, 'Save the report as a file and show its folder')):
         button = QtWidgets.QPushButton(label)

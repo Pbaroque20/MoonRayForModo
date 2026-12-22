@@ -26,7 +26,28 @@
 #include <mutex>
 #include <condition_variable>
 #include <deque>
+#include <atomic>
+#include <string>
 namespace xpu2::interactive::gpu {
+// The GPU program last launched, on any lane: a program that fails (an out-of-bounds read, 700 or 719) is reported at the
+// next wait on the card, not where it was launched, so a CUDA error names it (Driver::check). A tester's report said only
+// "CUDA error 719" (2026-12-21, an RTX 4090), which could not tell which of XPU2's programs had failed.
+inline std::atomic<const char*>& lastLaunch(){static std::atomic<const char*> held{nullptr};return held;}
+inline void launched(const char* what){lastLaunch().store(what,std::memory_order_relaxed);}
+// CUDA's errors in words (CUresult), for the Render Log and Report a Problem.
+inline const char* errorWords(int e){
+ switch(e){
+  case 1:return "an invalid value";case 2:return "out of memory";case 3:return "CUDA not initialized";case 4:return "CUDA shut down";
+  case 100:return "no graphics card";case 101:return "an invalid device";case 200:return "an invalid program image";
+  case 201:return "an invalid context";case 209:return "no program for this graphics card";case 218:return "invalid PTX";
+  case 222:return "PTX newer than the driver";case 400:return "an invalid handle";case 500:return "not found";
+  case 700:return "an illegal memory access";case 701:return "too few resources for a launch";
+  case 702:return "a launch timed out (Windows stopped the card: TDR)";case 709:return "the context was destroyed";
+  case 710:return "an assertion on the card";case 714:return "a misaligned address";case 715:return "an illegal instruction";
+  case 716:return "a hardware stack error";case 717:return "an invalid address space";case 718:return "an invalid program counter";
+  case 719:return "an unspecified launch failure";case 999:return "an unknown error";default:return nullptr;
+ }
+}
 inline void ox(OptixResult e){if(e!=OPTIX_SUCCESS)throw std::runtime_error("OptiX error "+std::to_string(e));}
 using StartClock=std::chrono::steady_clock;
 inline double startLap(StartClock::time_point& tick){auto now=StartClock::now();double v=std::chrono::duration<double>(now-tick).count();tick=now;return v;}
@@ -44,7 +65,18 @@ struct Driver {
  API(cuMemsetD8Async) API(cuMemsetD32Async) API(cuDeviceGetAttribute) API(cuEventElapsedTime) API(cuMemcpyDtoDAsync_v2)
  API(cuModuleLoadData) API(cuModuleGetFunction) API(cuModuleUnload) API(cuLaunchKernel)
 #undef API
- static void check(CUresult e){if(e!=CUDA_SUCCESS)throw std::runtime_error("CUDA error "+std::to_string(e));}
+ // "CUDA error <n>", then what it is in words and, where a program failed (700-719), the one launched last. Out of memory is
+ // said bare ("CUDA error 2"): the session takes that for texture overflow mode (xpu2_session.cc).
+ static void check(CUresult e){
+  if(e==CUDA_SUCCESS)return;
+  std::string said="CUDA error "+std::to_string(e);
+  if(e!=CUDA_ERROR_OUT_OF_MEMORY){
+   const char* words=errorWords(int(e));const char* last=lastLaunch().load(std::memory_order_relaxed);
+   const bool failed=int(e)>=700&&int(e)<=719&&last;
+   if(words||failed){said+=" (";if(words)said+=words;if(failed){if(words)said+=", ";said+="after XPU2's ";said+=last;}said+=")";}
+  }
+  throw std::runtime_error(said);
+ }
  void thread()const{cpu::need(std::this_thread::get_id()==owner,"GPU context requires feeder owner");}
  // ordinal: the graphics card (CUDA's numbering; multi_device.h), the first by default.
  int ordinal=0;
@@ -295,7 +327,7 @@ public:
   driver.thread();cpu::need(!poisoned_&&slot<flights_.size()&&steps>0&&steps<=64,"Invalid resume launch");auto& f=flights_[slot];cpu::need(f.retained&&!f.busy&&!f.migrating&&f.scene,"Unowned resume slot");f.busy=true;
   try{mixed::Params p{reinterpret_cast<const mixed::Config*>(f.scene->config->pointer),reinterpret_cast<const surface::Lambert*>(f.scene->material->pointer),f.scene->top->handle,reinterpret_cast<mixed::Result*>(f.output->pointer),f.job,reinterpret_cast<resume::Batch*>(f.continuation->pointer),steps,reset?1u:0u,reinterpret_cast<const mixed::Geometry*>(f.scene->top->geometry->pointer),f.scene->textureMaps?reinterpret_cast<const tex::Maps*>(f.scene->textureMaps->pointer):nullptr};std::memcpy(f.hostParams->host(),&p,sizeof(p));
    Driver::check(driver.cuMemcpyHtoDAsync_v2_p(f.params->pointer,f.hostParams->host(),sizeof(p),f.upload));Driver::check(driver.cuEventRecord_p(f.uploaded->value,f.upload));Driver::check(driver.cuStreamWaitEvent_p(f.trace,f.uploaded->value,0));
-   ox(optixLaunch(pipeline_,f.trace,f.params->pointer,sizeof(p),&sbt_,mixed::Capacity,1,1));Driver::check(driver.cuEventRecord_p(f.traced->value,f.trace));Driver::check(driver.cuStreamWaitEvent_p(f.download,f.traced->value,0));
+   launched("mixed tracing (processor and card)");ox(optixLaunch(pipeline_,f.trace,f.params->pointer,sizeof(p),&sbt_,mixed::Capacity,1,1));Driver::check(driver.cuEventRecord_p(f.traced->value,f.trace));Driver::check(driver.cuStreamWaitEvent_p(f.download,f.traced->value,0));
    Driver::check(driver.cuMemcpyDtoHAsync_v2_p(f.hostOutput->host(),f.output->pointer,sizeof(mixed::Result),f.download));Driver::check(driver.cuEventRecord_p(f.done->value,f.download));
   }catch(...){poisoned_=true;throw;}
  }
@@ -320,7 +352,7 @@ public:
   for(unsigned i=0;i<flights_.size();++i){auto& f=flights_[i];if(f.busy||f.retained)continue;f.busy=true;f.scene=scene;f.job=job;
    try{mixed::Params p{reinterpret_cast<const mixed::Config*>(scene->config->pointer),reinterpret_cast<const surface::Lambert*>(scene->material->pointer),scene->top->handle,reinterpret_cast<mixed::Result*>(f.output->pointer),job,nullptr,0,0,reinterpret_cast<const mixed::Geometry*>(scene->top->geometry->pointer),nullptr};std::memcpy(f.hostParams->host(),&p,sizeof(p));
     Driver::check(driver.cuMemcpyHtoDAsync_v2_p(f.params->pointer,f.hostParams->host(),sizeof(p),f.upload));Driver::check(driver.cuEventRecord_p(f.uploaded->value,f.upload));Driver::check(driver.cuStreamWaitEvent_p(f.trace,f.uploaded->value,0));
-    ox(optixLaunch(pipeline_,f.trace,f.params->pointer,sizeof(p),&sbt_,mixed::Capacity,1,1));Driver::check(driver.cuEventRecord_p(f.traced->value,f.trace));Driver::check(driver.cuStreamWaitEvent_p(f.download,f.traced->value,0));
+    launched("mixed tracing (processor and card)");ox(optixLaunch(pipeline_,f.trace,f.params->pointer,sizeof(p),&sbt_,mixed::Capacity,1,1));Driver::check(driver.cuEventRecord_p(f.traced->value,f.trace));Driver::check(driver.cuStreamWaitEvent_p(f.download,f.traced->value,0));
     Driver::check(driver.cuMemcpyDtoHAsync_v2_p(f.hostOutput->host(),f.output->pointer,sizeof(mixed::Result),f.download));Driver::check(driver.cuEventRecord_p(f.done->value,f.download));return int(i);
    }catch(...){poisoned_=true;throw;}
   }return -1;

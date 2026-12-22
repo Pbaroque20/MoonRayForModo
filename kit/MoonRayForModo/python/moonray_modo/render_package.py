@@ -267,11 +267,15 @@ def _placed(path, kind):
 
 
 def pack(staged, checked, destination, runtime, include_runtime=False, mode='auto', switches=None, version='',
-         progress=None):
+         progress=None, leave_out=(), blank_missing=False):
     """The package written at destination (a new folder): the files found copied into assets/, the scenes pointing
     there, render.bat, manifest.json and README.txt, and the runtime where asked. switches: the MoonRay Source Overrides
     and XPU scheduling that render.bat starts MoonRay with. progress(done, total, what): told as it goes. Returns
-    the folder."""
+    the folder.
+
+    leave_out: kinds of file (KINDS' names, 'Textures') not copied, each named by an empty path in the scenes, as the kit
+    names a texture it cannot find; blank_missing: the files not found named so too. Report a Problem's scene package
+    (engine_report) leaves no path of the artist's machine in the scenes with both."""
     from . import scene_export
     destination = Path(destination).expanduser().resolve()
     if destination.exists() and any(destination.iterdir()):
@@ -279,6 +283,8 @@ def pack(staged, checked, destination, runtime, include_runtime=False, mode='aut
     if mode not in ('auto', 'xpu', 'vectorized', 'scalar'):
         raise ValueError('Unknown render mode: %s' % mode)
     destination.mkdir(parents=True, exist_ok=True)
+    left = [entry for entry in checked['found'] if entry['kind'] in leave_out]
+    checked = dict(checked, found=[entry for entry in checked['found'] if entry['kind'] not in leave_out])
     steps = len(checked['found']) + len(staged.frames) + (1 if include_runtime else 0)
     done = 0
 
@@ -299,6 +305,8 @@ def pack(staged, checked, destination, runtime, include_runtime=False, mode='aut
                            'bytes': target.stat().st_size, 'sha256': file_hash(target)})
         mapping[entry['path']] = '%s/%s' % (place, Path(entry['path']).name)
         done += 1
+    for entry in left + (checked['missing'] if blank_missing else []):
+        mapping[entry['path']] = ''
     scenes = []
     single = len(staged.frames) == 1 and staged.frames[0]['frame'] is None
     for frame in staged.frames:
@@ -336,11 +344,12 @@ def pack(staged, checked, destination, runtime, include_runtime=False, mode='aut
     _write_lines(destination / 'render.bat', render_bat(scenes, packed_runtime, mode, switches, version))
     manifest = {'format': 1, 'made': time.strftime('%Y-%m-%d %H:%M:%S'), 'kit_version': version, 'scene_format': staged.kind,
                 'render_mode': mode, 'scenes': scenes, 'assets': assets,
-                'missing': [entry['path'] for entry in checked['missing']],
+                'missing': [Path(entry['path']).name if blank_missing else entry['path'] for entry in checked['missing']],
+                'left_out': [{'file': Path(entry['path']).name, 'kind': entry['kind'], 'bytes': entry['bytes']} for entry in left],
                 'runtime': {'packed': bool(include_runtime), 'source': str(runtime) if runtime else None},
                 'switches': switches}
     (destination / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
-    _write_lines(destination / 'README.txt', readme(scenes, checked, packed_runtime, staged.notices, version))
+    _write_lines(destination / 'README.txt', readme(scenes, checked, packed_runtime, staged.notices, version, left))
     told('Done')
     return destination
 
@@ -442,7 +451,7 @@ def render_bat(scenes, packed_runtime, mode, switches, version=''):
 # invalid image, DLL not found, entry point not found, DLL initialisation failed).
 AVX_RETRY_CODES = (0xc000001d, 0xc000007b, 0xc0000135, 0xc0000139, 0xc0000142)
 
-def readme(scenes, checked, packed_runtime, notices, version=''):
+def readme(scenes, checked, packed_runtime, notices, version='', left=()):
     lines = ['Package for Render, made by MoonRay for Modo %s.' % version, '',
              'To render: double-click render.bat (or run it from a command prompt). It renders every scene of this folder',
              'with MoonRay into the output folder, from this folder, as the scenes name their files by paths relative to it.']
@@ -452,7 +461,10 @@ def readme(scenes, checked, packed_runtime, notices, version=''):
     else:
         lines += ['The MoonRay runtime is packed in the runtime folder; render.bat uses it.']
     lines += ['', 'Scenes: %d. Files: %d in assets, %s (manifest.json lists each, its source and its SHA-256).' % (
-        len(scenes), sum(len(e['files']) for e in checked['found']), megabytes(checked['bytes']))]
+        len(scenes), sum(len(e['files']) for e in checked['found']), megabytes(sum(e['bytes'] for e in checked['found'])))]
+    if left:
+        lines += ['', 'Left out (the scenes name them by an empty path): %d %s, %s.' % (
+            len(left), ', '.join(sorted({e['kind'].lower() for e in left})), megabytes(sum(e['bytes'] for e in left)))]
     if checked['missing']:
         lines += ['', 'Missing when it was packed (the scenes render without them):']
         lines += ['  ' + entry['path'] for entry in checked['missing']]

@@ -24,6 +24,9 @@ DRAG_SAMPLES = 1
 # How long after an Alt-click a new MoonLightIPR picture refines rather than holding at its first samples (Hold at first
 # samples): the detail pass comes a second after an edit, and a click in the 3D view may be taken for a move.
 REFINE_KEEP = 2.0
+# How long a session waits for the other session of its renderer, ended as it was chosen, to be gone from the graphics
+# card before it starts all the same (Renderer._clear_to_start).
+WAIT_FOR_END = 10.0
 
 
 COOKIE='A light with a cookie filter'
@@ -153,6 +156,8 @@ class Renderer(QtCore.QObject):
     # MoonLightIPR reads a texture set to On demand finer than it was given: the scene to be read and packed again.
     texture_demand = QtCore.Signal()
     progress = QtCore.Signal(int,str)
+    # Another scene came up in Modo, and the processes kept for the last one were ended (_scene_switched): which.
+    scene_left = QtCore.Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -235,6 +240,18 @@ class Renderer(QtCore.QObject):
         self.progress_timer.timeout.connect(self._progress_tick)
         self.finished.connect(lambda output:self._progress_end(True))
         self.failed.connect(lambda message:self._progress_end(False))
+        # The scene the processes were last given (scene_watch.identity) and its name: another current in Modo, they are
+        # ended (_scene_switched), looked at twice a second while one runs, and as each render is asked for (submit).
+        self.scene=None;self.scene_name=''
+        # Renders to files of its owner's own making (the preview window's Render Animation and playblasts) count as
+        # one: they go on (Panel._output_busy).
+        self.output_elsewhere=lambda:False
+        self.scene_timer=QtCore.QTimer(self);self.scene_timer.setInterval(500)
+        self.scene_timer.timeout.connect(self._look_at_scene);self.scene_timer.start()
+        # Neither session starts its process while the other's is still on the graphics card (_clear_to_start).
+        self._start_waits={}
+        self.session.clear_to_start=lambda:self._clear_to_start(self.session)
+        self.moonlightipr.clear_to_start=lambda:self._clear_to_start(self.moonlightipr)
 
     def _progress_tick(self):
         if self.progress_state:
@@ -277,6 +294,9 @@ class Renderer(QtCore.QObject):
             raise ValueError('Renderer is closed')
         if engine not in ('moonray','moonlightipr'):
             raise ValueError('Unknown preview engine')
+        # Another scene than the one the processes running were given: they are ended before this render begins.
+        from . import scene_watch
+        self._scene_switched(*scene_watch.current())
         runtime = native.find_runtime(runtime)
         moonlightipr = engine=='moonlightipr' and not output and not linear_preview
         # MoonLightIPR denoises when its denoised beauty is the buffer chosen in the window, with its own denoiser.
@@ -537,10 +557,11 @@ class Renderer(QtCore.QObject):
         self.resumable_before=None
         return kept
 
-    def stop(self, keep=False):
+    def stop(self, keep=False, quiet=False):
         """keep: a preview stopped by hand (Stop, RT off, a render kept as it stands): MoonRay or XPU2 is kept loaded and
         idle, its scene and GPU structures held for the next preview (Session.pause), where Keep MoonRay loaded between
-        previews is on; else, and for a failure or a stall, it is ended as before. MoonLightIPR pauses either way."""
+        previews is on; else, and for a failure or a stall, it is ended as before. MoonLightIPR pauses either way.
+        quiet: nothing said on the status line (end_all: the window says what it needs to)."""
         self.settling=False;self.settle_wanted=None;self.gather=None
         self._progress_end(False)
         self.watchdog.stop()
@@ -552,7 +573,7 @@ class Renderer(QtCore.QObject):
         self.canceled = True
         if self.process.state() != QtCore.QProcess.NotRunning:
             self.process.kill()
-        self.status.emit('Stopped')
+        if not quiet:self.status.emit('Stopped')
 
     def kit_note(self, text):
         """An event of the kit's own (a safeguard that stepped in), in the Render Log and the MoonRay Terminal: written
@@ -592,11 +613,79 @@ class Renderer(QtCore.QObject):
         self._kit_head = ''.join(held)
         return self._kit_head
 
-    def release_engines(self):
-        """The renderers kept loaded between previews let go, their memory freed: the scene they hold is closed
-        (Panel._scene_closed). Each is told to quit and ended if it does not (Session.release)."""
-        self.session.release()
-        self.moonlightipr.release()
+    def running_processes(self):
+        """The processes of this renderer running now, by name: the MoonRay or XPU2 kept loaded, MoonLightIPR, and a
+        render (or denoise) of its own."""
+        names=[]
+        if self.session.running():names.append(self.session.engine_name())
+        if self.moonlightipr.running():names.append('MoonLightIPR')
+        if self.process.state()!=QtCore.QProcess.NotRunning:names.append('MoonRay')
+        return names
+
+    def end_all(self):
+        """Every process of this renderer ended at once, killed rather than asked to quit, what it was rendering
+        stopped where it stands (the picture shown so far stays): another scene is current in Modo (_scene_switched),
+        or the scene closed (Panel._scene_closed). Returns the names of those that were running. XPU2's and Rhea's
+        caches on disk are written to a part file renamed into place (cpu_scene.h, rhea_cache.h): a kill loses at most
+        the one being written, and never leaves half of one."""
+        names=self.running_processes()
+        if not names:return []
+        # Nothing is said on the status line (the user, 2026-12-22: "keep the status session indications silent, it's
+        # too verbose"): a render under way is stopped where it stands, and one kept loaded and idle simply ended.
+        if self.pending is not None or self.progress_timer.isActive() or self.process.state()!=QtCore.QProcess.NotRunning:
+            self.stop(quiet=True)
+        else:
+            self.session.stop()
+        self.moonlightipr.end_now()
+        return names
+
+    def _look_at_scene(self):
+        """Twice a second, while a process of this renderer runs: is the scene open in Modo the one it was given?"""
+        if self.closed or not self.running_processes():return
+        try:
+            from .host import command_running
+            if command_running():return   # a scene being opened is looked at once it is open
+            from . import scene_watch
+            self._scene_switched(*scene_watch.current())
+        except Exception:
+            pass
+
+    def _scene_switched(self,now,name=''):
+        """Another scene is current in Modo than the one this renderer's processes were given (one opened, made, or
+        switched to among those open; told apart by scene_watch.identity, not by name): every process is ended now
+        (end_all), so that none still holds the last scene on the graphics card while the next is rendered (the user,
+        2026-12-22: "if the user changes scenes, any session process should get killed", "this is to mitigate gpu
+        issues"). A render to files goes on, its scene looked at again once it is done. Said in one line of the Render
+        Log, not on the status line (the user: "keep the status session indications silent"), and told the window
+        (scene_left)."""
+        if now is None:return
+        if self.scene is None or now==self.scene:
+            self.scene,self.scene_name=now,name;return
+        if self.output_busy() or self.output_elsewhere():return
+        last=self.scene_name
+        self.scene,self.scene_name=now,name
+        ended=self.end_all()
+        if not ended:return
+        words=' and '.join(ended)
+        self.kit_note('Safeguard: another scene is current (%s, after %s): %s ended.'%(name or 'unnamed',last or 'unnamed',words))
+        self.scene_left.emit(words)
+
+    def _clear_to_start(self,starting):
+        """Whether starting (the session or MoonLightIPR) may start its process now: not while the other is still
+        running, on the graphics card beside it (the user, 2026-12-22: "make sessions not overlap"). The other, told to
+        quit as this one was chosen (submit) or still going, is ended outright here, and starting tries again a tenth of
+        a second later (its _launch); not gone in WAIT_FOR_END seconds, starting starts all the same, and the Render Log
+        says so."""
+        others=[other for other in (self.session,self.moonlightipr) if other is not starting and other.running()]
+        if not others:
+            self._start_waits.pop(id(starting),None);return True
+        for other in others:other.end_now()
+        since=self._start_waits.setdefault(id(starting),time.monotonic())
+        if time.monotonic()-since<WAIT_FOR_END:return False
+        self._start_waits.pop(id(starting),None)
+        names=' and '.join('MoonLightIPR' if other is self.moonlightipr else other.engine_name() for other in others)
+        self.kit_note('Safeguard: %s still ran %d s after it was ended; the next renderer starts beside it.'%(names,int(WAIT_FOR_END)))
+        return True
 
     def _begin_pending(self):
         if self.closed or not self.pending:

@@ -300,6 +300,10 @@ class Panel(Tools, QtWidgets.QWidget):
         self.renderer.finished.connect(self._finished)
         self.renderer.stopped.connect(self._stopped_plain)
         self.renderer.kept.connect(self._kept)
+        # Another scene current in Modo: the renderers kept for the last one are ended (Renderer._scene_switched), but
+        # not under an animation or playblast of the window's own, which go on.
+        self.renderer.scene_left.connect(self._scene_left)
+        self.renderer.output_elsewhere=lambda:self.sequence is not None and self.sequence.running
         self.renderer.texture_demand.connect(self._texture_demand)
         self.renderer.settled_clean.connect(self._smart_settled)
         self.renderer.notices.connect(self._engine_notices)
@@ -1363,7 +1367,7 @@ class Panel(Tools, QtWidgets.QWidget):
             # edit touched is read again: where things stand, a material, the meshes named, or all of it.
             import modo
             full,items=self.changes.consume()
-            reuse=not full and not moved and bool(items) and self._geometry_cache is not None and modo.Scene().renderItem.id==self._scene_id
+            reuse=not full and not moved and bool(items) and self._geometry_cache is not None and self._scene_mark()==self._scene_id
             if reuse:
                 from .incremental import classify
                 reuse=classify(modo.Scene(),items,self._geometry_cache)
@@ -1682,8 +1686,7 @@ class Panel(Tools, QtWidgets.QWidget):
             # RT on with nothing rendered yet: switched off all the same, the next scene opened not followed unasked.
             self._rt_off_for_closed()
         try:
-            import modo
-            scene_id=modo.Scene().renderItem.id
+            scene_id=self._scene_mark()
             values=self._settings_values()
         except Exception:return
         opened=scene_id!=self._scene_id
@@ -2378,9 +2381,10 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _capture_read(self,reuse=False,transform_items=None):
         import modo
-        if modo.Scene().renderItem.id != self._scene_id:
+        mark=self._scene_mark()
+        if mark != self._scene_id:
             from .moonlightipr_detail import forget_sea
-            self._scene_id=modo.Scene().renderItem.id;self._geometry_cache=None;forget_sea()
+            self._scene_id=mark;self._geometry_cache=None;forget_sea()
         # The whole scene read (realtime starting, or an edit that is not one mesh, a move or a material), with RT on as
         # with Render: what the wait is said first. A move or a material reads little, and says nothing.
         if not reuse or self._geometry_cache is None:self._reading()
@@ -2882,7 +2886,6 @@ class Panel(Tools, QtWidgets.QWidget):
             # picture MoonLightIPR sends must be the one the list names (a tester saw the denoised picture under Beauty,
             # and choosing Denoised Beauty then changed nothing).
             self.renderer.moonlightipr_wanted=self.buffer.currentData()=='denoised_beauty'
-        self._fresh_engines_for_scene()
         self.renderer.submit(scene, self.runtime_path(), width, height, grid,
                              values['environment'], values['threads'], output, persistent_preview=get('persistent_preview'), engine=engine, resume=resume)
         if resume:self.status.setText('Continuing the stopped render.')
@@ -2921,32 +2924,34 @@ class Panel(Tools, QtWidgets.QWidget):
         except Exception as exc:self._failed(str(exc))
 
     def _scene_key(self):
-        """What tells the scene open in Modo from others: its name, its file and its render item."""
-        try:
-            import modo
-            scene=modo.Scene()
-            return (scene.name,scene.filename,scene.renderItem.id)
-        except Exception:return None
+        """What tells the scene open in Modo from every other it has had (scene_watch.identity): not its name, file and
+        render item, which two scenes may share (every new scene's render item is polyRender010, and the same file
+        opened again is another scene of the same name). None where it cannot be read."""
+        from . import scene_watch
+        return scene_watch.identity()
 
-    def _fresh_engines_for_scene(self):
-        """The renderers kept loaded between previews (MoonRay's and XPU2's session, MoonLightIPR's) started fresh for a
-        scene other than the one they last rendered: another opened or made while that one stays open in Modo, where
-        _scene_closed never comes. A tester (2026-12-15): once a larger scene had been rendered, every scene after it in
-        that Modo, new ones included, rendered without its environment, in MoonRay and MoonLightIPR alike, until Modo was
-        restarted ("it breaks for the whole instance of MODO"). Not reproduced here: whatever a renderer held of one scene
-        is not carried into the next. Said in the Render Log when it steps in (renderer.kit_note). A Save As counts as
-        another scene (its name and file change): the renderers start once more then."""
-        key=self._scene_key()
-        last,self._engines_scene=getattr(self,'_engines_scene',None),key
-        if last is None or key is None or key==last:return
-        renderer=self.renderer
-        loaded=[name for name,session in (('MoonRay',getattr(renderer,'session',None)),('MoonLightIPR',getattr(renderer,'moonlightipr',None)))
-                if session is not None and session.running()]
-        if not loaded or renderer.output_busy():return
-        renderer.release_engines()
-        renderer.kit_note('Safeguard: another scene (%s) is rendered after %s: %s, kept loaded between previews, started fresh '
-                          'for it, so that nothing it held of the last scene is carried into this one.'
-                          %(key[0] or 'unnamed',last[0] or 'unnamed',' and '.join(loaded)))
+    def _scene_mark(self):
+        """The scene open in Modo, as what is read of it is kept for (the geometry read, the sea cut): told apart from
+        every other by scene_watch.identity, with its render item. Its render item's id alone told scenes apart before,
+        and it is polyRender010 in every new scene: switching between two open scenes kept what was read of the one
+        for the other."""
+        import modo
+        from . import scene_watch
+        return (scene_watch.identity(),modo.Scene().renderItem.id)
+
+    def _scene_left(self,ended):
+        """Another scene came up in Modo, and the renderers kept for the last one were ended at once
+        (Renderer._scene_switched, which says so in the Render Log alone): a render under way is over where it stood,
+        its picture left until the next render replaces it, and the status line says Stopped as for a stop by hand;
+        nothing is said of the renderers ended (the user, 2026-12-22: "keep the status session indications silent, it's
+        too verbose"). A tester (2026-12-15) saw every scene after a larger one render without its environment until
+        Modo was restarted; nothing a renderer held of one scene is carried into the next."""
+        if self.disposed:return
+        self._settle_token=None
+        if self.sequence is not None:self.sequence.stop()
+        if self._rendering:
+            self._set_rendering(False)
+            self.status.setText('Stopped.')
 
     def _rt_off_for_closed(self):
         """RT switched off as the scene it followed closes (the button, the mode and the follow alike)."""
@@ -2965,8 +2970,8 @@ class Panel(Tools, QtWidgets.QWidget):
         if self._following:self._follow(False)
         if self.sequence is not None:self.sequence.stop()
         if self._rendering:self.renderer.stop()
-        # The renderers kept loaded between previews hold the closed scene: their memory is freed with it.
-        self.renderer.release_engines()
+        # The renderers kept loaded between previews hold the closed scene: ended at once, their memory freed with it.
+        self.renderer.end_all()
         # And Rhea's radiance cache held in memory by any XPU2 left running (rhea/rhea_cache.h): flushed with the scene. On
         # disk its file stays, for the scene opened again (Clear Radiance Cache removes it).
         try:
@@ -3252,7 +3257,7 @@ class Panel(Tools, QtWidgets.QWidget):
         """What, beside the scene's own contents, a reading of the scene depends on."""
         import modo
         settings={k:v for k,v in self._settings_values().items() if k not in ('display','preview_buffer','aovs','moonlightipr_aovs','recovery','compositor')}
-        return (repr(sorted(settings.items(),key=lambda entry:entry[0])),lx.service.Selection().GetTime(),modo.Scene().renderItem.id,self._engine(),
+        return (repr(sorted(settings.items(),key=lambda entry:entry[0])),lx.service.Selection().GetTime(),self._scene_mark(),self._engine(),
                 self._motion_wanted(),self.runtime_path())
 
     def _materials_as_rendered(self,items,channels):
@@ -3299,7 +3304,7 @@ class Panel(Tools, QtWidgets.QWidget):
         if not self.changes.registered or self.changes.full:return False
         try:
             import modo
-            return modo.Scene().renderItem.id==self._scene_id and self._capture_key()==getattr(self,'_kept_key',None)
+            return self._scene_mark()==self._scene_id and self._capture_key()==getattr(self,'_kept_key',None)
         except Exception:return False
 
     def _followed_reading(self):
@@ -3425,7 +3430,7 @@ class Panel(Tools, QtWidgets.QWidget):
             import modo
             said=[]
             if time!=self._last_time:said.append('time %s to %s'%(self._last_time,time))
-            if modo.Scene().renderItem.id!=self._scene_id:said.append('render item')
+            if self._scene_mark()!=self._scene_id:said.append('scene')
             held=self._live_settings or {}
             said+=[key for key in sorted(set(settings)|set(held)) if settings.get(key)!=held.get(key)][:4]
             return ', '.join(said) or 'nothing found'
@@ -3750,7 +3755,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 self._asset_check_time=now;self._assets_signed(self._asset_scene,False)
             full=full or asset_changed
             settings={k:v for k,v in self._settings_values().items() if k not in ('display','preview_buffer','aovs','moonlightipr_aovs','recovery','denoising','compositor')}
-            changed=settings!=self._live_settings or time!=self._last_time or modo.Scene().renderItem.id!=self._scene_id
+            changed=settings!=self._live_settings or time!=self._last_time or self._scene_mark()!=self._scene_id
             settling=not held and getattr(self,'_live_digest_pending',False)
             # A drag held at its first samples, let go with nothing more told: its scene is sampled to the end all the same.
             released=not held and getattr(self,'_drag_held',False)
@@ -3839,7 +3844,7 @@ class Panel(Tools, QtWidgets.QWidget):
             # cannot be told rigid, was read three times whole at each camera move, 0.45 s, and its meshes then again).
             kept_motion=getattr(self,'_motion_kept',None);self._motion_kept=None
             if not held and self._preview_blurred():
-                still=(time,modo.Scene().renderItem.id,repr(sorted(settings.items(),key=lambda entry:entry[0])))
+                still=(time,self._scene_mark(),repr(sorted(settings.items(),key=lambda entry:entry[0])))
                 # A move cannot make anything move during the shutter without a key (a fur scene's three readings held
                 # Modo 0.8 s for each move).
                 from .incremental import animated,camera_moves_only

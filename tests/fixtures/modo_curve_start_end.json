@@ -1,0 +1,908 @@
+{
+ "about": "Modo 16.1's Curve Start and End on line polygons along X: the X range Modo kept (None: nothing; a round line that keeps a single vertex shows as a dot, counted as nothing). From tools/probe_cl_curve_start_end.py (polygon tubes in the render cache) and tools/probe_cl_curve_start_end_render.py (pictures), 2026-12-22.",
+ "cases": [
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.25,
+   "end": 0.75,
+   "polygons": true,
+   "kept": [
+    0.5,
+    1.5
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.25,
+   "end": 1.0,
+   "polygons": true,
+   "kept": [
+    0.5,
+    2.0
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.0,
+   "end": 0.75,
+   "polygons": true,
+   "kept": [
+    0.0,
+    1.5
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.5,
+   "end": 1.0,
+   "polygons": true,
+   "kept": [
+    1.0,
+    2.0
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.0,
+   "end": 0.5,
+   "polygons": true,
+   "kept": [
+    0.0,
+    1.0
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.1,
+   "end": 0.9,
+   "polygons": true,
+   "kept": [
+    0.5,
+    1.5
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    2.0
+   ],
+   "start": 0.25,
+   "end": 0.75,
+   "polygons": true,
+   "kept": null,
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    2.0
+   ],
+   "start": 0.25,
+   "end": 1.0,
+   "polygons": true,
+   "kept": null,
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    2.0
+   ],
+   "start": 0.0,
+   "end": 0.75,
+   "polygons": true,
+   "kept": [
+    0.0,
+    2.0
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    2.0
+   ],
+   "start": 0.5,
+   "end": 1.0,
+   "polygons": true,
+   "kept": null,
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    2.0
+   ],
+   "start": 0.0,
+   "end": 0.5,
+   "polygons": true,
+   "kept": [
+    0.0,
+    2.0
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    2.0
+   ],
+   "start": 0.1,
+   "end": 0.9,
+   "polygons": true,
+   "kept": null,
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    1.0,
+    2.0
+   ],
+   "start": 0.25,
+   "end": 0.75,
+   "polygons": true,
+   "kept": [
+    1.0,
+    2.0
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    1.0,
+    2.0
+   ],
+   "start": 0.25,
+   "end": 1.0,
+   "polygons": true,
+   "kept": [
+    1.0,
+    2.0
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    1.0,
+    2.0
+   ],
+   "start": 0.0,
+   "end": 0.75,
+   "polygons": true,
+   "kept": [
+    0.0,
+    1.0
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    1.0,
+    2.0
+   ],
+   "start": 0.5,
+   "end": 1.0,
+   "polygons": true,
+   "kept": [
+    1.0,
+    2.0
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    1.0,
+    2.0
+   ],
+   "start": 0.0,
+   "end": 0.5,
+   "polygons": true,
+   "kept": [
+    0.0,
+    1.0
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    1.0,
+    2.0
+   ],
+   "start": 0.1,
+   "end": 0.9,
+   "polygons": true,
+   "kept": [
+    1.0,
+    2.0
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.25,
+   "end": 0.75,
+   "polygons": true,
+   "kept": null,
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.25,
+   "end": 1.0,
+   "polygons": true,
+   "kept": null,
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.0,
+   "end": 0.75,
+   "polygons": true,
+   "kept": [
+    0.0,
+    0.2
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.5,
+   "end": 1.0,
+   "polygons": true,
+   "kept": null,
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.0,
+   "end": 0.5,
+   "polygons": true,
+   "kept": [
+    0.0,
+    0.2
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.1,
+   "end": 0.9,
+   "polygons": true,
+   "kept": [
+    0.2,
+    2.0
+   ],
+   "from": "render cache"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.1,
+   "end": 0.9,
+   "polygons": false,
+   "kept": [
+    0.5,
+    2.0
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.1,
+   "end": 0.9,
+   "polygons": true,
+   "kept": [
+    0.5,
+    1.5
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.2,
+   "end": 1.0,
+   "polygons": false,
+   "kept": [
+    0.5,
+    2.0
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.2,
+   "end": 1.0,
+   "polygons": true,
+   "kept": [
+    0.5,
+    2.0
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.25,
+   "end": 0.75,
+   "polygons": false,
+   "kept": [
+    0.5,
+    1.5
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.25,
+   "end": 0.75,
+   "polygons": true,
+   "kept": [
+    0.5,
+    1.5
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.3,
+   "end": 0.7,
+   "polygons": false,
+   "kept": [
+    1.0,
+    1.5
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.3,
+   "end": 0.7,
+   "polygons": true,
+   "kept": [
+    1.0,
+    1.5
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.45,
+   "end": 0.55,
+   "polygons": false,
+   "kept": [
+    1.0,
+    1.5
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.45,
+   "end": 0.55,
+   "polygons": true,
+   "kept": [
+    1.0,
+    1.5
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.6,
+   "end": 1.0,
+   "polygons": false,
+   "kept": [
+    1.5,
+    2.0
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0
+   ],
+   "start": 0.6,
+   "end": 1.0,
+   "polygons": true,
+   "kept": [
+    1.5,
+    2.0
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.1,
+   "end": 0.9,
+   "polygons": false,
+   "kept": [
+    0.2,
+    2.0
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.1,
+   "end": 0.9,
+   "polygons": true,
+   "kept": [
+    0.2,
+    2.0
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.2,
+   "end": 1.0,
+   "polygons": false,
+   "kept": null,
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.2,
+   "end": 1.0,
+   "polygons": true,
+   "kept": null,
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.25,
+   "end": 0.75,
+   "polygons": false,
+   "kept": null,
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.25,
+   "end": 0.75,
+   "polygons": true,
+   "kept": null,
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.3,
+   "end": 0.7,
+   "polygons": false,
+   "kept": null,
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.3,
+   "end": 0.7,
+   "polygons": true,
+   "kept": null,
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.45,
+   "end": 0.55,
+   "polygons": false,
+   "kept": null,
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.45,
+   "end": 0.55,
+   "polygons": true,
+   "kept": null,
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.6,
+   "end": 1.0,
+   "polygons": false,
+   "kept": null,
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.2,
+    2.0
+   ],
+   "start": 0.6,
+   "end": 1.0,
+   "polygons": true,
+   "kept": null,
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.492,
+    0.984,
+    1.492,
+    2.0
+   ],
+   "start": 0.1,
+   "end": 0.9,
+   "polygons": false,
+   "kept": [
+    0.492,
+    2.0
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.492,
+    0.984,
+    1.492,
+    2.0
+   ],
+   "start": 0.1,
+   "end": 0.9,
+   "polygons": true,
+   "kept": [
+    0.492,
+    1.492
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.492,
+    0.984,
+    1.492,
+    2.0
+   ],
+   "start": 0.2,
+   "end": 1.0,
+   "polygons": false,
+   "kept": [
+    0.492,
+    2.0
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.492,
+    0.984,
+    1.492,
+    2.0
+   ],
+   "start": 0.2,
+   "end": 1.0,
+   "polygons": true,
+   "kept": [
+    0.492,
+    2.0
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.492,
+    0.984,
+    1.492,
+    2.0
+   ],
+   "start": 0.25,
+   "end": 0.75,
+   "polygons": false,
+   "kept": [
+    0.984,
+    2.0
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.492,
+    0.984,
+    1.492,
+    2.0
+   ],
+   "start": 0.25,
+   "end": 0.75,
+   "polygons": true,
+   "kept": [
+    0.984,
+    1.492
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.492,
+    0.984,
+    1.492,
+    2.0
+   ],
+   "start": 0.3,
+   "end": 0.7,
+   "polygons": false,
+   "kept": [
+    0.984,
+    1.492
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.492,
+    0.984,
+    1.492,
+    2.0
+   ],
+   "start": 0.3,
+   "end": 0.7,
+   "polygons": true,
+   "kept": [
+    0.984,
+    1.492
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.492,
+    0.984,
+    1.492,
+    2.0
+   ],
+   "start": 0.45,
+   "end": 0.55,
+   "polygons": false,
+   "kept": [
+    0.984,
+    1.492
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.492,
+    0.984,
+    1.492,
+    2.0
+   ],
+   "start": 0.45,
+   "end": 0.55,
+   "polygons": true,
+   "kept": [
+    0.984,
+    1.492
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.492,
+    0.984,
+    1.492,
+    2.0
+   ],
+   "start": 0.6,
+   "end": 1.0,
+   "polygons": false,
+   "kept": [
+    1.492,
+    2.0
+   ],
+   "from": "picture"
+  },
+  {
+   "line": [
+    0.0,
+    0.492,
+    0.984,
+    1.492,
+    2.0
+   ],
+   "start": 0.6,
+   "end": 1.0,
+   "polygons": true,
+   "kept": [
+    1.492,
+    2.0
+   ],
+   "from": "picture"
+  }
+ ]
+}

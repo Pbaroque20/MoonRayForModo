@@ -15,14 +15,289 @@ def asset_frame(path,frame):
     # A run of # is a fixed-width frame field (e.g. smoke.####.vdb).
     return re.sub(r'#+',lambda m:('%0*d'%(len(m.group()),int(frame))),str(path))
 
+GRADIENT_SAMPLES=17
+
+
+def _gradient(item,name,neutral=1.0):
+    """A gradient channel of an item (Modo's Radius Gradient on a mesh: a scale along the curve, from 0 at its start to
+    1 at its end) as GRADIENT_SAMPLES values evenly along it, read as Modo evaluates it now, without writing to the
+    scene; None where it is 1 all along (Modo's default: the radius alone) or cannot be read. Its filter takes the place
+    along the curve first (tools/probe_cl_modo_curves.py: keys of 1 at the start and 0.2 at the end read 1, 0.875, 0.6,
+    0.2 at 0, 1/4, 1/2 and 1)."""
+    import lx
+    try:
+        raw=item._item
+        read=lx.object.ChannelRead(lx.object.Scene(raw.Context()).Channels(None,lx.service.Selection().GetTime()))
+        gradient=lx.object.GradientFilter(read.ValueObj(raw,raw.ChannelLookup(name)))
+        samples=[float(gradient.Evaluate(k/(GRADIENT_SAMPLES-1.0),0.0)) for k in range(GRADIENT_SAMPLES)]
+    except Exception:
+        return None
+    if not all(math.isfinite(v) for v in samples) or all(abs(v-neutral)<1e-9 for v in samples):return None
+    return [max(0.0,v) for v in samples] if neutral==1.0 else samples
+
+
+def modo_curves(item):
+    """A mesh item's own Curves settings in Modo, which decide where it has no MoonRay object overrides, as they do in
+    Modo's renderer: Render Curves (off by default: no curve of the mesh renders), Curve Radius (5 cm) in Meters or in
+    Pixels (as wide on the picture at any distance), Radius Gradient (the radius scaled along each curve), Curve Start and
+    End (the part of each curve that renders, 0 to 1 along it). A tester, 2026-12-21: changing them changed nothing, and
+    the curves rendered with Render Curves off, at 1 mm."""
+    from .host import channel
+    render=bool(channel(item,'curves',0))
+    return dict(render=render,radius=max(0.0,float(channel(item,'radius',.05))),
+                pixels=str(channel(item,'radUnit','meters'))=='pixels',start=float(channel(item,'start',0.0)),
+                end=float(channel(item,'end',1.0)),gradient=_gradient(item,'radGrad'),
+                polygons=bool(channel(item,'polygons',0)),sides=max(3,int(channel(item,'sides',8))),
+                twist=_gradient(item,'rotGrad',0.0) if render else None,refine=refinement(item) if render else REFINE_DEGREES)
+
+
+# Modo's Curve Refinement Angle (Properties > Curves) when it cannot be read: as a mesh never given one reads (UNSET_ANGLE).
+REFINE_DEGREES=4.99999985454646
+
+
+def refinement(item):
+    """A mesh's Curve Refinement Angle, in degrees: how far a spline may turn between the points it is drawn through.
+    It is the mesh's, set by mesh.curveAngle on the selected mesh; read here through the layer service's queries, which
+    select nothing (tools/probe_cl_curve_angle.py: 5 by default, a mesh set otherwise read as set)."""
+    import lx
+    try:
+        index=lx.eval('query layerservice layer.index ? {%s}'%item.id)
+        value=float(lx.eval('query layerservice layer.curveAngle ? %s'%index))
+        return value if math.isfinite(value) and value>0 else REFINE_DEGREES
+    except Exception:
+        return REFINE_DEGREES
+
+
+def spans_refined(curve,degrees):
+    """A spline drawn as Modo draws it by its Curve Refinement Angle (tools/probe_cl_curve_refinement.py): each span between
+    its points cut evenly into refine_pieces(degrees) pieces, whatever its shape. curve: Modo's (lx.object.Curve), its
+    parameter even along each span."""
+    def at(param):
+        curve.SetParam(min(1.0,max(0.0,param)));return list(curve.Position())
+    # Its spans: its spline pieces (SplineCount; BendCount counts twice as many on a curve, 8 for 5 points).
+    try:spans=int(curve.SplineCount())
+    except Exception:spans=int(curve.BendCount())
+    spans=max(1,spans);pieces=refine_pieces(degrees)
+    return [at((span+j/float(pieces))/spans) for span in range(spans) for j in range(pieces)]+[at(1.0)]
+
+
+# What a mesh never given a Curve Refinement Angle reads (5 degrees as Modo keeps it, in single precision): Modo cuts
+# its splines 29 pieces a span then, where one set to 5 is cut 36 (tools/probe_cl_curve_refinement.py).
+UNSET_ANGLE=4.99999985454646
+
+
+def refine_pieces(degrees):
+    """The pieces Modo cuts each span of a spline into for a Curve Refinement Angle (degrees): as many times as it goes
+    into 180, at least 3 (2 -> 90, 5 -> 36, 7 -> 25, 40 -> 4, 89 -> 3, measured on three splines alike); a mesh's angle
+    never set, 29."""
+    if degrees is None or abs(float(degrees)-UNSET_ANGLE)<1e-9:return 29
+    return max(3,int(180.0/max(1e-6,float(degrees))+1e-9))
+
+
+def _minus(a,b):return (a[0]-b[0],a[1]-b[1],a[2]-b[2])
+def _dot(a,b):return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
+def _cross(a,b):return (a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0])
+def _unit(v):
+    n=math.sqrt(_dot(v,v))
+    return (v[0]/n,v[1]/n,v[2]/n) if n>1e-12 else None
+
+
+def _turned(v,axis,angle):
+    """v turned about a unit axis by angle (Rodrigues)."""
+    c,s=math.cos(angle),math.sin(angle);d=_dot(axis,v)*(1.0-c);x=_cross(axis,v)
+    return (v[0]*c+x[0]*s+axis[0]*d,v[1]*c+x[1]*s+axis[1]*d,v[2]*c+x[2]*s+axis[2]*d)
+
+
+def first_normal(tangent):
+    """The direction of a tube's first ring's first point, as Modo takes it: world X made square to the curve, or Y where
+    the curve runs along X (tools/probe_cl_curve_tube_shape.py: +Y along X, +X along Y, Z and the diagonal)."""
+    for axis in ((1.0,0.0,0.0),(0.0,1.0,0.0)):
+        d=_dot(axis,tangent)
+        if abs(d)<0.999999:
+            made=_unit((axis[0]-d*tangent[0],axis[1]-d*tangent[1],axis[2]-d*tangent[2]))
+            if made is not None:return made
+    return (0.0,0.0,1.0)
+
+
+def tube(points,sides,radius_at,twist_at,u):
+    """A strand as Modo's Render Curve as Polygons makes it (tools/probe_cl_curve_tube_shape.py, its render cache): a
+    ring of sides+1 points at each point of the strand (the last on the first, for the UVs' seam), its first point's
+    direction first_normal at the start and carried along without turning, a ring at a bend in the plane halfway between
+    the two directions and widened to keep the tube's width, turned by the Twist Gradient (radians, from that direction
+    toward tangent x it); a fan at each end around a point on the first point of its ring. Normals each point's own, out
+    from the strand (the ends' fan points' along it); UVs (Modo's: the radius, then the length along, 0 to 1).
+    radius_at(point, along), twist_at(along). Returns (vertices, faces, normals, uvs), the last two a point each; None
+    where the strand has no length."""
+    kept=[tuple(points[0])]
+    for p in points[1:]:
+        if _unit(_minus(p,kept[-1])) is not None:kept.append(tuple(p))
+    if len(kept)<2:return None
+    tangents=[_unit(_minus(b,a)) for a,b in zip(kept,kept[1:])]
+    normals_of=[first_normal(tangents[0])]
+    for before,after in zip(tangents,tangents[1:]):
+        axis=_unit(_cross(before,after))
+        angle=math.acos(max(-1.0,min(1.0,_dot(before,after))))
+        normals_of.append(_turned(normals_of[-1],axis,angle) if axis is not None else normals_of[-1])
+    lengths=[0.0]
+    for a,b in zip(kept,kept[1:]):lengths.append(lengths[-1]+math.dist(a,b))
+    total=lengths[-1] or 1.0
+    vertices,normals,uvs,faces,rings=[],[],[],[],[]
+    last=len(kept)-1
+    for i,point in enumerate(kept):
+        along=lengths[i]/total
+        j=min(i,last-1) if i in (0,last) else i-1
+        t,n=tangents[j],normals_of[j]
+        b=_cross(t,n)
+        miter=_unit((t[0]+tangents[i][0],t[1]+tangents[i][1],t[2]+tangents[i][2])) if 0<i<last else None
+        radius=radius_at(point,along);phi=twist_at(along)
+        rings.append(len(vertices))
+        for k in range(sides+1):
+            a=phi-2.0*math.pi*(k%sides)/sides
+            d=(n[0]*math.cos(a)+b[0]*math.sin(a),n[1]*math.cos(a)+b[1]*math.sin(a),n[2]*math.cos(a)+b[2]*math.sin(a))
+            if miter is not None and abs(_dot(t,miter))>1e-9:
+                s=_dot(d,miter)/_dot(t,miter);d=(d[0]-t[0]*s,d[1]-t[1]*s,d[2]-t[2]*s)
+            offset=(d[0]*radius,d[1]*radius,d[2]*radius)
+            vertices.append((point[0]+offset[0],point[1]+offset[1],point[2]+offset[2]))
+            normals.append(_unit(offset) or n);uvs.append((u,along))
+        if i==0:
+            start=len(vertices);vertices.append(vertices[rings[0]]);normals.append((-t[0],-t[1],-t[2]));uvs.append((u,0.0))
+    end=len(vertices);vertices.append(vertices[rings[-1]]);normals.append(tangents[-1]);uvs.append((u,1.0))
+    for a,b in zip(rings,rings[1:]):
+        for k in range(sides):faces+=[[a+k+1,a+k,b+k],[a+k+1,b+k,b+k+1]]
+    for k in reversed(range(sides)):faces.append([rings[0]+k,rings[0]+k+1,start])
+    for k in reversed(range(sides)):faces.append([rings[-1]+k+1,rings[-1]+k,end])
+    return vertices,faces,normals,uvs
+
+
+def tube_meshes(item,strands,shape,matrix):
+    """A mesh's strands as Modo's polygon tubes (tube), one mesh of the kit's a material (as host reads one), its
+    normals and UVs a face corner each."""
+    sides=int(shape['polygons']);width_at=shape.get('width_at') or (lambda point,along:shape['root'])
+    twist=shape.get('twist')
+    twist_at=(lambda along:along_gradient(twist,along)) if twist else (lambda along:0.0)
+    groups={}
+    for points,tag,_ in strands:
+        made=tube(points,sides,width_at,twist_at,shape.get('u',shape['root']))
+        if made is None:continue
+        group=groups.setdefault(tag,{'vertices':[],'faces':[],'normals':[],'uvs':[]})
+        base=len(group['vertices'])
+        group['vertices']+=made[0];group['faces']+=[[base+v for v in face] for face in made[1]]
+        group['normals']+=made[2];group['uvs']+=made[3]
+    result=[]
+    for tag,group in groups.items():
+        corners=[v for face in group['faces'] for v in face]
+        mesh={'name':item.name,'identity':item.id+'|tube|'+tag,'source_item':item.id,'vertices':[list(v) for v in group['vertices']],
+              'faces':group['faces'],'matrix':matrix,'material':tag,'normals':[list(group['normals'][v]) for v in corners],
+              'uvs':[list(group['uvs'][v]) for v in corners],'uv_sets':{},'smooth':True,'subdivision':False,'subdivision_level':1,
+              'object_override':False,'geometry_settings':{}}
+        # Widths of so many pixels hold for where the camera stood: a camera move alone reads them again (incremental).
+        if shape.get('pixels'):mesh['screen_radius']=True
+        result.append(mesh)
+    return result
+
+
+def along_gradient(samples,along):
+    """A gradient sampled evenly (_gradient) at a place along the curve, 0 to 1, between its samples."""
+    at=min(1.0,max(0.0,float(along)))*(len(samples)-1)
+    low=min(int(at),len(samples)-2)
+    return samples[low]+(samples[low+1]-samples[low])*(at-low)
+
+
+def pixel_footprint(scene):
+    """How Modo's Curve Radius in pixels becomes a width in the scene: a function of a point in the world giving the
+    width one pixel of the picture covers there, as the render camera sees it (by the point's depth in front of a
+    perspective camera; the same everywhere for an orthographic one). None where the camera cannot be read."""
+    from .host import channel,picture_size,rendered_camera,world_matrix
+    from .camera import framing,ortho_width as seen_across
+    from . import properties
+    try:
+        camera=rendered_camera(scene)
+        width,height=picture_size(scene,camera)
+        render=scene.renderItem
+        pixel_aspect=float(channel(render,'pAspect',1))
+        if channel(camera,'resOverride',0):pixel_aspect=float(channel(camera,'pAspect',pixel_aspect))
+        aperture_x,_=framing(width,height,float(channel(camera,'apertureX',.036)),float(channel(camera,'apertureY',.024)),
+                             pixel_aspect,channel(camera,'filmFit','fill'))
+        focal=max(1e-9,float(channel(camera,'focalLen',.05)))
+        if channel(camera,'projType','persp')=='ortho':
+            across=float(properties.read(camera).get('ortho_width',seen_across(aperture_x,channel(camera,'focusDist',4),focal)))
+            return lambda point:across/width
+        matrix=world_matrix(camera)
+    except (LookupError,RuntimeError,TypeError,ValueError,AttributeError):
+        return None
+    eye=matrix[12:15];back=matrix[8:11]
+    # Modo's camera looks down its own -Z: a point's depth is how far in front of it the point stands.
+    return lambda point:max(1e-6,-sum((point[i]-eye[i])*back[i] for i in range(3)))*aperture_x/focal/width
+
+
+def widths(scene,item,shape,warnings):
+    """The width of each point of a mesh's curves by Modo's settings (modo_curves): its Curve Radius in pixels made a
+    width where the point stands (pixel_footprint), and its Radius Gradient along the curve."""
+    from .host import world_matrix
+    from .coordinates import transform
+    gradient,pixels=shape.get('gradient'),shape.get('pixels')
+    footprint=pixel_footprint(scene) if pixels is not None else None
+    if pixels is not None and footprint is None:
+        warnings.append('The Curve Radius of %s is in pixels, and the render camera could not be read to size it: 1 mm.'%item.name)
+    matrix=world_matrix(item)
+    def width_at(point,along):
+        radius=pixels*footprint(transform(point,matrix)) if footprint is not None else shape['root']
+        return radius*along_gradient(gradient,along) if gradient else radius
+    return width_at
+
+
+# A vertex of a line polygon lying on Curve Start or End, within this fraction of the line's length, counts as on it.
+SNAP=1e-6
+
+
+def span(strand,start,end,line=False,polygons=False):
+    """The part of a strand from start to end (0 to 1 of its length): Modo's Curve Start and End. None where nothing of
+    it is left. A spline is cut where Start and End fall. A line polygon (line) keeps whole segments, never part of one,
+    as Modo does (the user, 2026-12-22, "has the curve controls been checked": tools/probe_cl_curve_start_end.py read
+    Modo's tubes, tools/probe_cl_curve_start_end_render.py measured its pictures; tests/fixtures/modo_curve_start_end.json):
+    by each vertex's fraction of the line's length, from the first at or past Start to, round, the first at or past End,
+    and as polygons (Render Curve as Polygons) the last at or before End, one segment at least."""
+    if start<=0.0 and end>=1.0:return strand
+    lengths=[0.0]
+    for a,b in zip(strand,strand[1:]):lengths.append(lengths[-1]+math.dist(a,b))
+    total=lengths[-1]
+    if total<=0.0 or end<=start:return None
+    if line:
+        fractions=[length/total for length in lengths]
+        first=next((k for k,f in enumerate(fractions) if f>=start-SNAP),None)
+        if first is None:return None
+        if polygons:last=max([k for k,f in enumerate(fractions) if f<=end+SNAP]+[first+1])
+        else:last=next((k for k,f in enumerate(fractions) if f>=end-SNAP),len(strand)-1)
+        return [tuple(p) for p in strand[first:last+1]] if first<last<len(strand) else None
+    low,high=max(0.0,start)*total,min(1.0,end)*total
+    def at(length):
+        for k in range(1,len(lengths)):
+            if lengths[k]>=length or k==len(lengths)-1:
+                piece=lengths[k]-lengths[k-1]
+                t=0.0 if piece<=0 else min(1.0,max(0.0,(length-lengths[k-1])/piece))
+                return tuple(strand[k-1][i]+(strand[k][i]-strand[k-1][i])*t for i in range(3))
+        return tuple(strand[-1])
+    kept=[at(low)]+[tuple(p) for p,length in zip(strand,lengths) if low<length<high]+[at(high)]
+    return kept if len(kept)>=2 else None
+
+
 def curve_shape(item,settings):
-    """How a mesh's curves become tubes: its object overrides if it uses them, otherwise the
-    scene controls' one radius. None if the object asks for its curves not to be rendered."""
+    """How a mesh's curves become tubes: its MoonRay object overrides if it uses them, otherwise Modo's own Curves
+    settings on the mesh item (modo_curves). None where its curves are not to be rendered."""
     from . import options,properties
     values=options.object_values(properties.read(item))
     if not values['override']:
-        radius=float(settings.get('radius',.001))
-        return dict(root=radius,tip=radius,envelope=1.0,samples=int(settings.get('curve_samples',8)),uv=True,round=False,basis=0)
+        own=modo_curves(item)
+        if not own['render']:return None
+        # Round: Modo's curves are tubes, not ribbons that turn to face the camera.
+        shape=dict(root=own['radius'],tip=own['radius'],envelope=1.0,samples=int(settings.get('curve_samples',8)),uv=True,round=True,basis=0)
+        if own['start']>0.0 or own['end']<1.0:shape['span']=(own['start'],own['end'])
+        if own['pixels']:shape.update(pixels=own['radius'],root=.001,tip=.001)
+        if own['gradient'] is not None:shape['gradient']=own['gradient']
+        # Render Curve as Polygons: Modo's tubes of so many sides (tube_meshes), turned by the Twist Gradient, with its UVs.
+        if own['polygons']:shape.update(polygons=own['sides'],twist=own['twist'],u=own['radius'])
+        shape['refine']=own['refine']
+        return shape
     if not values['curves']:return None
     shape=dict(root=values['curve_root_width']/2000.0,tip=values['curve_tip_width']/2000.0,envelope=float(values['curve_envelope']),
                samples=values['curve_samples'],uv=values['curve_uv'],round=values['curve_round'],basis=values['curve_basis'])
@@ -197,9 +472,10 @@ def polylines(mesh,polygons,points,id_tag,item):
     return found
 
 
-def sampled(mesh,polygons,samples,id_tag,item,lines):
+def sampled(mesh,polygons,samples,id_tag,item,lines,refine=None):
     """Strands drawn as splines, read off Modo's own evaluation of each curve. Modo lists the
-    line polygons among its curves too; those keep the points they have."""
+    line polygons among its curves too; those keep the points they have. refine: Modo's Curve Refinement Angle (degrees),
+    the splines sampled finely and drawn through the points where they turn by more than it (refined)."""
     import lx,lxu.utils
     kinds=[]
     for i in range(mesh.PolygonCount()):
@@ -212,9 +488,12 @@ def sampled(mesh,polygons,samples,id_tag,item,lines):
     for i in range(group.Count()):
         if ordered and kinds[i]=='LINE':
             found.append(next(ready));continue
-        curve=lx.object.Curve(group.ByIndex(i));count=max(2,min(4096,int(samples)*max(1,curve.BendCount())))
-        strand=[]
-        for j in range(count+1):curve.SetParam(j/count);strand.append(list(curve.Position()))
+        curve=lx.object.Curve(group.ByIndex(i))
+        if refine:strand=spans_refined(curve,refine)
+        else:
+            count=max(2,min(4096,int(samples)*max(1,curve.BendCount())))
+            strand=[]
+            for j in range(count+1):curve.SetParam(j/count);strand.append(list(curve.Position()))
         tags=lx.object.StringTag(curve)
         found.append((strand,strand_tag(tags,lx.symbol.i_POLYTAG_MATERIAL),strand_id(tags,code,item)))
     return found
@@ -241,10 +520,12 @@ def batches(identity,name,strands,shape,material,matrix):
     scales=shape.get('scales')
     for index,(strand,tag,stable) in enumerate(strands):
         groups.setdefault(material or tag,[]).append((strand,stable,scales[index] if scales else 1.0))
-    result=[];tapered=abs(shape['root']-shape['tip'])>1e-12 or bool(scales)
+    # A width of each point of its own (width_at: Modo's Curve Radius in pixels, or its Radius Gradient), worked out here.
+    width_at=shape.get('width_at')
+    result=[];tapered=abs(shape['root']-shape['tip'])>1e-12 or bool(scales) or width_at is not None
     for tag,members in groups.items():
         vertices=[];counts=[];radii=[];uvs=[];ids=[]
-        shaped=_shaped_natively(members,shape,tapered) if tapered or shape['uv'] else None
+        shaped=_shaped_natively(members,shape,tapered) if (tapered or shape['uv']) and width_at is None else None
         if shaped is not None:
             # Lengths, radii and UVs for every point by the geometry adapter (curves.cpp); the strands' points as they are.
             radii,uvs,vertices=shaped
@@ -258,12 +539,15 @@ def batches(identity,name,strands,shape,material,matrix):
             lengths=[0.0]
             for a,b in zip(strand,strand[1:]):lengths.append(lengths[-1]+math.dist(a,b))
             total=lengths[-1] or 1.0;across=(index+.5)/len(members)
-            for length in lengths:
+            for length,point in zip(lengths,strand):
                 along=length/total
-                if tapered:radii.append((shape['root']+(shape['tip']-shape['root'])*along**shape['envelope'])*scale)
+                if width_at is not None:radii.append(width_at(point,along)*scale)
+                elif tapered:radii.append((shape['root']+(shape['tip']-shape['root'])*along**shape['envelope'])*scale)
                 if shape['uv']:uvs.append([across,along])
         entry=dict(kind='curves',identity=identity+'|curves|'+tag,source_item=identity,name=name,vertices=vertices,counts=counts,
-                   radius=shape['root'],curve_type=0,material=tag,matrix=matrix)
+                   radius=radii[0] if width_at is not None and radii else shape['root'],curve_type=0,material=tag,matrix=matrix)
+        # Widths of so many pixels hold for where the camera stood: a camera move alone reads them again (incremental).
+        if shape.get('pixels'):entry['screen_radius']=True
         # Lines whose points are the control points of a smooth curve go to MoonRay as that curve, where there are
         # points enough for one: four for a B-spline, four and then three more at a time for a Bezier.
         basis=shape.get('basis',0)
@@ -622,7 +906,7 @@ def furs(scene,warnings,meshes):
 WALK_LIMIT=20000
 
 
-def collect(scene,warnings,controls):
+def collect(scene,warnings,controls,tubes=None):
     import lx,modo,lxu.utils
     from .host import render_visible,world_matrix,first_map
     objects=controls.get('objects',{});result=[]
@@ -651,9 +935,23 @@ def collect(scene,warnings,controls):
             if id_tag and (len(id_tag)!=4 or not id_tag.isascii()):raise ValueError('Strand ID tag must contain four characters')
             try:
                 strands=polylines(mesh,polygons,points,id_tag,item)
-                if splines:strands=sampled(mesh,polygons,shape['samples'],id_tag,item,strands)
+                # The line polygons' own point lists, which the splines' reading keeps (sampled): Curve Start and End keep
+                # whole segments of these (span).
+                lines_read={id(strand) for strand,_,_ in strands}
+                if splines:strands=sampled(mesh,polygons,shape['samples'],id_tag,item,strands,shape.get('refine'))
             except (LookupError,RuntimeError,TypeError,AttributeError) as exc:
                 raise ValueError('Cannot read evaluated curves for '+item.name+': '+str(exc))
+            if shape.get('span'):
+                cut=lambda strand:span(strand,*shape['span'],line=id(strand) in lines_read,polygons=bool(shape.get('polygons')))
+                strands=[(kept,tag,stable) for kept,tag,stable in ((cut(strand),tag,stable) for strand,tag,stable in strands) if kept]
+            if shape.get('pixels') is not None or shape.get('gradient') is not None:
+                shape=dict(shape,width_at=widths(scene,item,shape,warnings))
+            if shape.get('polygons'):
+                # Render Curve as Polygons: Modo's own tubes, as meshes (tubes: the reading's meshes, read as written). Read
+                # as Modo evaluates the scene, its render cache gives them already (tools/probe_cl_curve_polygons.py), and
+                # the curves were there twice: nothing more is made of them here then.
+                if tubes is not None:tubes.extend(tube_meshes(item,strands,shape,world_matrix(item)))
+                continue
             if shape.get('hair'):
                 # A cluster left at no width is sized from its guides, a sixth of their length across; and no strand is so
                 # thick that the strands of a cluster run into one another, which is what made a lock look like one rod.

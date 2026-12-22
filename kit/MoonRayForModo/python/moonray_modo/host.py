@@ -1848,7 +1848,11 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                         % ', '.join(environment['name'] for environment in lit))
     solar_discs(result)
     from .extra_geometry import collect as collect_extra,furs as furs_extra
-    result['extra_geometry']=reuse_geometry.get('extra_geometry',[]) if reuse_geometry is not None and not dirty_meshes and not (evaluated_geometry and refresh_materials) else evaluated_extras(result.get('extra_geometry',[])+furs_extra(scene,warnings,result['meshes']),scene,warnings) if evaluated_geometry else collect_extra(scene,warnings,properties.scene_settings().get('production',{}))
+    # Render Curve as Polygons' tubes (extra_geometry.tube_meshes) are made again with the curves, read as written: those
+    # a reading kept from the last let go first.
+    reusing=reuse_geometry is not None and not dirty_meshes and not (evaluated_geometry and refresh_materials)
+    if not evaluated_geometry and not reusing:result['meshes']=[m for m in result['meshes'] if '|tube|' not in str(m.get('identity',''))]
+    result['extra_geometry']=reuse_geometry.get('extra_geometry',[]) if reuse_geometry is not None and not dirty_meshes and not (evaluated_geometry and refresh_materials) else evaluated_extras(result.get('extra_geometry',[])+furs_extra(scene,warnings,result['meshes']),scene,warnings) if evaluated_geometry else collect_extra(scene,warnings,properties.scene_settings().get('production',{}),tubes=result['meshes'])
     from .extra_geometry import without_fur_bases
     # A Fur material that grows nothing is most often on a mesh that is hidden or set not to render: said, since
     # nothing else does.

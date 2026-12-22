@@ -118,7 +118,7 @@ class RheaCache(unittest.TestCase):
         text = (SOURCE / 'panel.py').read_text(encoding='utf-8')
         closed = text[text.index('    def _scene_closed(self):'):]
         closed = closed[:closed.index('\n    def ', 10)]
-        self.assertIn('self.renderer.release_engines()', closed)
+        self.assertIn('self.renderer.end_all()', closed)
         self.assertIn("cache_folder.rhea_flush('memory')", closed)
 
 

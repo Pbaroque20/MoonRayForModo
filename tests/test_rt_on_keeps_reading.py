@@ -50,7 +50,7 @@ class Stand(unittest.TestCase):
             _following=True, _geometry_cache={'meshes': []}, _kept_followed=True, _scene_id='render', _kept_key='key',
             _capture_key=lambda: 'key', changes=SimpleNamespace(registered=True, full=False, items=set()),
             _capture=lambda reuse=False, items=None: self.reads.append((reuse, items)) or {'read': reuse},
-            _unchanged_scene=lambda: None)
+            _unchanged_scene=lambda: None, _scene_mark=lambda: 'render')
         for name in ('_kept_in_step', '_followed_reading', '_scene_now'):
             setattr(self.panel, name, getattr(self, 'bound')(name))
 

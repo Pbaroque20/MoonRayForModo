@@ -79,40 +79,12 @@ def method(path, name):
 
 
 class FreshEnginesForAnotherScene(unittest.TestCase):
-    def panel(self, key, running=True):
-        notes, released = [], []
-        session = SimpleNamespace(running=lambda: running)
-        renderer = SimpleNamespace(session=session, moonlightipr=SimpleNamespace(running=lambda: False),
-                                   output_busy=lambda: False, release_engines=lambda: released.append(1),
-                                   kit_note=notes.append)
-        panel = SimpleNamespace(renderer=renderer, _scene_key=lambda: key[0])
-        return panel, notes, released
-
-    def test_released_for_another_scene_and_said(self):
-        fresh, _ = method(PANEL, '_fresh_engines_for_scene')
-        key = [('kitchen', 'C:/k.lxo', 'polyRender001')]
-        panel, notes, released = self.panel(key)
-        fresh(panel)                                           # the first scene: nothing to compare with
-        fresh(panel)                                           # the same scene again
-        self.assertEqual(released, [])
-        key[0] = ('Untitled2', '', 'polyRender001')            # a new scene, the kitchen left open
-        fresh(panel)
-        self.assertEqual(released, [1])
-        self.assertIn('started fresh', notes[0])
-        self.assertIn('Untitled2', notes[0])
-
-    def test_nothing_loaded_nothing_said(self):
-        fresh, _ = method(PANEL, '_fresh_engines_for_scene')
-        key = [('a', '', 'r')]
-        panel, notes, released = self.panel(key, running=False)
-        fresh(panel)
-        key[0] = ('b', '', 'r')
-        fresh(panel)
-        self.assertEqual((released, notes), ([], []))
-
-    def test_asked_before_every_render(self):
-        _, source = method(PANEL, '_submit')
-        self.assertLess(source.index('self._fresh_engines_for_scene()'), source.index('self.renderer.submit(scene, self.runtime_path()'))
+    """The renderers kept for one scene are ended as soon as another is current in Modo, and not carried into it
+    (render.Renderer._scene_switched; tests/test_scene_sessions.py)."""
+    def test_said_in_the_render_log(self):
+        _, source = method(RENDER, '_scene_switched')
+        self.assertIn("self.kit_note('Safeguard: another scene", source)
+        self.assertIn('self.end_all()', source)
 
 
 class RenderLog(unittest.TestCase):
