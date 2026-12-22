@@ -15,6 +15,7 @@ from unittest.mock import patch
 for name in ('modo', 'lx', 'lxifc', 'lxu'):
     sys.modules.setdefault(name, types.ModuleType(name))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'kit/MoonRayForModo/python'))
+import moonray_modo
 from moonray_modo import extra_geometry, incremental
 
 LINE = [(float(x), 0.0, 0.0) for x in range(5)]
@@ -41,19 +42,25 @@ def host(camera_matrix=IDENTITY, projection='persp'):
     return fake
 
 
+def standing_in(case, fake_host, stored):
+    """host and properties replaced for a test: in sys.modules, and on the package, where `from . import properties`
+    finds a module already imported by another test."""
+    properties = types.ModuleType('moonray_modo.properties')
+    properties.read = lambda item: dict(stored)
+    for held in (patch.dict(sys.modules, {'moonray_modo.host': fake_host, 'moonray_modo.properties': properties}),
+                 patch.object(moonray_modo, 'host', fake_host, create=True),
+                 patch.object(moonray_modo, 'properties', properties, create=True)):
+        held.start()
+        case.addCleanup(held.stop)
+
+
 class ModoCurveSettings(unittest.TestCase):
     def setUp(self):
         self.host = host()
-        properties = types.ModuleType('moonray_modo.properties')
-        properties.read = lambda item: {}
-        self.patch = patch.dict(sys.modules, {'moonray_modo.host': self.host, 'moonray_modo.properties': properties})
-        self.patch.start()
+        standing_in(self, self.host, {})
         gradient = patch.object(extra_geometry, '_gradient', lambda item, name: None)
         gradient.start()
         self.addCleanup(gradient.stop)
-
-    def tearDown(self):
-        self.patch.stop()
 
     def test_render_curves_off_renders_none(self):
         self.assertIsNone(extra_geometry.curve_shape(mesh(curves=0), {}))
@@ -81,12 +88,8 @@ class ModoCurveSettings(unittest.TestCase):
         self.assertAlmostEqual(footprint((3.0, 1.0, -20.0)), .02)
 
     def test_a_pixel_of_an_orthographic_camera_is_the_same_everywhere(self):
-        self.patch.stop()
         self.host = host(projection='ortho')
-        properties = types.ModuleType('moonray_modo.properties')
-        properties.read = lambda item: {'ortho_width': 5.0}
-        self.patch = patch.dict(sys.modules, {'moonray_modo.host': self.host, 'moonray_modo.properties': properties})
-        self.patch.start()
+        standing_in(self, self.host, {'ortho_width': 5.0})
         footprint = extra_geometry.pixel_footprint(self.host.scene)
         self.assertAlmostEqual(footprint((0.0, 0.0, -1.0)), .005)
         self.assertAlmostEqual(footprint((0.0, 0.0, -50.0)), .005)
@@ -129,7 +132,7 @@ class LiveEdits(unittest.TestCase):
         camera = SimpleNamespace(id='cam', type='camera')
         move = SimpleNamespace(id='move', type='translation', itemGraph=lambda _: SimpleNamespace(forward=lambda: [camera]))
         scene = SimpleNamespace(item=lambda identity: move if identity == 'move' else camera)
-        with patch.dict(sys.modules, {'moonray_modo.host': fake}):
+        with patch.dict(sys.modules, {'moonray_modo.host': fake}), patch.object(moonray_modo, 'host', fake, create=True):
             snapshot = {'camera': {'identity': 'cam'}, 'extra_geometry': [{'kind': 'curves'}]}
             self.assertEqual(incremental.camera_moves_only(scene, snapshot, {'move'}), ['moved'])
             snapshot['extra_geometry'][0]['screen_radius'] = True
