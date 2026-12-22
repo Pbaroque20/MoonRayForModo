@@ -2031,7 +2031,10 @@ class Compiler:
         result = subprocess.run([str(tool)] + args, env=native.environment(runtime), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         if result.returncode:
-            raise ValueError('Texture conversion failed for %s: %s' % (name, result.stdout[-600:]))
+            # An oiiotool Windows could not start prints nothing: which DLL it lacked, in its place (dll_check).
+            from .dll_check import explain
+            why = explain(result.returncode, tool, native.environment(runtime).get('PATH'))
+            raise ValueError('Texture conversion failed for %s: %s' % (name, why or result.stdout[-600:]))
         return result.stdout
 
     def convert(self, source, target, hdr, resample=None, encode=False, side=None, ops=()):

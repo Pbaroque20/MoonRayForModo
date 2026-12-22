@@ -323,7 +323,10 @@ def _convert(args, staged, target, source, runtime):
             stderr=subprocess.STDOUT, text=True, timeout=600,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         if result.returncode or not staged.is_file():
-            raise ValueError('Texture conversion failed for %s: %s' % (source.name, result.stdout[-1200:]))
+            # A maketx Windows could not start prints nothing: which DLL it lacked, in its place (dll_check).
+            from .dll_check import explain
+            why = explain(result.returncode, args[0], native.environment(runtime).get('PATH')) if result.returncode else ''
+            raise ValueError('Texture conversion failed for %s: %s' % (source.name, why or result.stdout[-1200:]))
         staged.replace(target)
     finally:
         if staged.exists():

@@ -229,6 +229,19 @@ def engines(panel):
             rows.append(('XPU2 GPU stacks', 'safe (larger), after a GPU program failed in this Modo session'))
     except Exception:
         pass
+    # Whether Windows would start the runtime's programs: a tester's maketx could not (an older libOpenImageIO left by an
+    # update asked for FFmpeg's DLLs, gone from 0.6.4), and the report said nothing of why (dll_check).
+    try:
+        from . import dll_check, native
+        programs = []
+        for name in ('moonray.exe', 'maketx.exe', 'oiiotool.exe'):
+            try:
+                programs.append(native.tool(name))
+            except ValueError:
+                programs.append(name)
+        rows.append(('Runtime', dll_check.runtime_check(programs) or 'complete: every DLL moonray.exe, maketx.exe and oiiotool.exe need is there'))
+    except Exception:
+        pass
     return rows
 
 
