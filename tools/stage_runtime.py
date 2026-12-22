@@ -90,6 +90,8 @@ for name in ('modo_abc_reader.exe', 'modo_fur_grow.exe', 'modo_hair_grow.exe', '
         pending.append(helper)
 if (build/'bin/modo_rdl_import.exe').is_file(): pending.append(build/'bin/modo_rdl_import.exe')
 if (build/'bin/modo_display_stream.exe').is_file(): pending.append(build/'bin/modo_display_stream.exe')
+# MoonRay's display filters over pictures already made (native-port/modo_display_filters.cpp).
+if (build/'bin/modo_display_filters.exe').is_file(): pending.append(build/'bin/modo_display_filters.exe')
 if (build/'bin/denoise.exe').is_file(): pending.append(build/'bin/denoise.exe')
 pending.append(oiio / 'maketx.exe')
 pending.append(oiio / 'oiiotool.exe')

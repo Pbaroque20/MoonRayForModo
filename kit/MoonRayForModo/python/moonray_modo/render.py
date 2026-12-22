@@ -983,6 +983,14 @@ class Renderer(QtCore.QObject):
                 self.post_jobs=denoising.jobs(request['runtime'],self.image_path if request['output'] else self.buffer_path,self.current_base,denoising.settings(snapshot['denoising'])['engine'],snapshot['_denoise_guides'],denoising.settings(snapshot['denoising'])['detail'],
                                             alpha=bool(request['output'] and 'alpha' in (snapshot.get('aovs') or [])))
                 self.denoise_result=self.post_jobs[-1][2]
+                from . import entities
+                if request['output'] and entities.display_filters(snapshot):
+                    # A render saved to a file: its display filters' pictures made again over the denoised beauty, in
+                    # the denoised file (denoised_filters). The preview's are made in its buffers, once the pass is kept.
+                    from . import denoised_filters
+                    self.post_jobs+=denoised_filters.saved_steps(request['runtime'],snapshot,request['width'],request['height'],self.denoise_result,
+                                                                 rdla.filter_inputs_file(self.image_path),self.current_base,self.image_path)
+                    self.denoise_result=self.post_jobs[-1][2]
             if mode=='xpu' and not native.supports_xpu(request['runtime']):
                 raise ValueError('The selected runtime has no XPU GPU program/CUDA runtime. Choose the XPU runtime or CPU mode.')
             snapshot.pop('_deep_file',None);self.deep_path=None
@@ -1389,6 +1397,8 @@ class Renderer(QtCore.QObject):
             else:
                 self.resumable=getattr(self,'resumable_before',None)
                 self.canceled=True;self._progress_end(False);self.status.emit('Stopped');self.stopped.emit();return
+        if (code != 0 or exit_status != QtCore.QProcess.NormalExit) and self._post_fallen_back():
+            code,exit_status=0,QtCore.QProcess.NormalExit
         if code != 0 or exit_status != QtCore.QProcess.NormalExit:
             if self._retry_avx(code):
                 return
@@ -1401,7 +1411,7 @@ class Renderer(QtCore.QObject):
             self.failed.emit(message)
             return
         if self.phase=='denoise':
-            if not self.post_expected.is_file() or self.post_expected.stat().st_size<16:
+            if (not self.post_expected.is_file() or self.post_expected.stat().st_size<16) and not self._post_fallen_back():
                 self.failed.emit('Denoising did not produce an output; original render preserved.');return
             if self.post_jobs: self._next_post();return
             self.phase='postdone'
@@ -1434,7 +1444,7 @@ class Renderer(QtCore.QObject):
                 files=dict(self.preview_files,beauty=self.buffer_path,**{'denoise_'+k:v for k,v in self.denoise_guides.items()})
                 if self.phase=='postdone' and self.denoise_result:
                     files['denoised_beauty']=self.denoise_result
-                self.buffers.publish(files,self.active['runtime'],self.active['snapshot'],self.backend_status)
+                self.buffers.publish(files,self.active['runtime'],self.active['snapshot'],self.backend_status,filter_inputs=self._filter_inputs())
                 if self.phase=='postdone':self.buffers.frame['denoise_engine']=denoising.settings(self.active['snapshot']['denoising'])['engine']
             except Exception as exc:
                 if self.active['snapshot'].get('_realtime') and 'missing rendered buffer' in str(exc).lower():
@@ -1559,8 +1569,29 @@ class Renderer(QtCore.QObject):
             finally:
                 if staged.exists(): staged.unlink()
 
+    def _filter_inputs(self):
+        """The file MoonRay wrote what the preview's display filters take in to (rdla.display_filter_lines), or None."""
+        try:
+            from .entities import FILTER_PREFIX
+            first=next((path for key,path in getattr(self,'preview_files',{}).items() if key.startswith(FILTER_PREFIX)),None)
+            return rdla.filter_inputs_file(first) if first else None
+        except Exception:return None
+
+    def _post_fallen_back(self):
+        """A step after the denoiser that may fail without the denoised picture failing (the display filters made again
+        over it, denoised_filters) has: the denoised picture made before it is the result, and the steps after it are
+        dropped. False where the step was not one that may."""
+        fallback=getattr(self,'post_fallback',None)
+        if self.phase!='denoise' or fallback is None or not Path(fallback).is_file():return False
+        self.post_jobs=[];self.post_fallback=None;self.post_expected=Path(fallback);self.denoise_result=Path(fallback)
+        self.status.emit('The display filters were not made over the denoised beauty; it is saved without them. Open Render Log for details.')
+        return True
+
     def _next_post(self):
-        program,args,self.post_expected=self.post_jobs.pop(0)
+        job=self.post_jobs.pop(0)
+        program,args,self.post_expected=job[:3]
+        # What stands for the result should this step fail: a step that may (denoised_filters.saved_steps), or None.
+        self.post_fallback=job[3] if len(job)>3 else None
         self.phase='denoise';self.process.setProgram(str(program));self.process.setArguments(args)
         self.status.emit('Denoising linear beauty...');self.process.start()
 

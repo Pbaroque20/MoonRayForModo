@@ -122,6 +122,8 @@ class CachedDenoise(QtCore.QObject):
                 self.cache.notice.emit('Denoised Beauty ready')
                 # A composite that takes the denoised picture can be made now.
                 self.cache.compositor.again()
+                # And the display filters' buffers, over it (denoised_filters).
+                self.cache.films.again()
             except OSError as exc:self.cache.notice.emit('Cannot retain denoised beauty: '+str(exc))
         repeat=self.cache.frame is not frame or self.requested not in (engine,'auto')
         self.cleanup()

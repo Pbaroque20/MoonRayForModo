@@ -66,6 +66,9 @@ class BufferCache(QtCore.QObject):
         self.denoiser=CachedDenoise(self)
         from .cached_composite import CachedComposite
         self.compositor=CachedComposite(self)
+        # The display filters' buffers made again over the denoised beauty, once there is one (denoised_filters).
+        from .cached_filters import CachedFilters
+        self.films=CachedFilters(self)
         self.key='beauty';self.display={};self.serial=0;self.closed=False;self.log=''
         # A realtime preview's (render.submit): its picture comes on as it renders, so there is nothing to say while no
         # pass has finished yet ("Buffers will be available..." stood in the status line all through MoonRay's realtime).
@@ -103,6 +106,7 @@ class BufferCache(QtCore.QObject):
         self.progressive=None;self.progressive_frames.clear();self.progressive_scene=None
         self.serial+=1;self._request();self._prune()
         self.compositor.again()
+        self.films.again()
         return True
 
     def busy(self):
@@ -148,7 +152,10 @@ class BufferCache(QtCore.QObject):
             self.progressive_frames.pop(next(iter(self.progressive_frames)))
         self.serial+=1;self._request();self._prune()
 
-    def publish(self,files,runtime,snapshot,backend,partial=False):
+    def publish(self,files,runtime,snapshot,backend,partial=False,filter_inputs=None):
+        """Keep a render's buffers (files: {key: file}). filter_inputs: the file MoonRay wrote what its display filters
+        take in to (rdla.filter_inputs_file), kept where a filter made again over the denoised beauty also reads
+        another of the render's outputs (denoised_filters)."""
         self.ready_shown=False
         if partial and (self.worker is not None or (self.job and self.process.state()!=QtCore.QProcess.NotRunning)):return
         folder=self.root/uuid.uuid4().hex;folder.mkdir();copied={}
@@ -161,6 +168,12 @@ class BufferCache(QtCore.QObject):
         except Exception:
             shutil.rmtree(folder);raise
         frame={'folder':folder,'files':copied,'runtime':Path(runtime),'snapshot':snapshot,'backend':backend,'partial':partial}
+        if filter_inputs and not partial and Path(filter_inputs).is_file():
+            try:
+                from .denoised_filters import reads_others
+                if reads_others(snapshot):
+                    frame['filter_inputs']=folder/'filter-inputs.exr';shutil.copyfile(str(filter_inputs),str(frame['filter_inputs']))
+            except (OSError,KeyError,ValueError):frame.pop('filter_inputs',None)
         if partial:
             if self.progressive_scene is not snapshot:self.progressive_frames.clear()
             self.progressive_scene=snapshot;self.progressive=frame
@@ -171,7 +184,7 @@ class BufferCache(QtCore.QObject):
                 frame['linear']={'denoised_beauty':carried['linear']['denoised_beauty']}
             self.frame=frame;self.progressive=None;self.progressive_frames.clear();self.progressive_scene=None
         self.serial+=1;self._request();self._prune()
-        if not partial:self.compositor.again()
+        if not partial:self.compositor.again();self.films.again()
 
     def _request(self):
         if self.closed or self.ready_shown:return
@@ -203,6 +216,8 @@ class BufferCache(QtCore.QObject):
                              else 'Selected output will be available after a preview with these outputs completes.');return
         # A buffer made after the render is another picture whenever it is made anew.
         made=frame.get('denoise_engine') if key=='denoised_beauty' else frame.get('composite_signature') if key=='composite' else None
+        # A display filter's buffer made again over the denoised beauty is another picture than the render's.
+        if key in frame.get('rendered_filters',{}):made=['denoised',frame.get('denoised_filters')]
         signature=hashlib.sha256(json.dumps([key,self.display,made],sort_keys=True).encode('utf-8')).hexdigest()
         destination=frame['folder']/(signature+'.png')
         self.job=dict(frame=frame,key=key,serial=self.serial,destination=destination)
@@ -351,7 +366,7 @@ class BufferCache(QtCore.QObject):
 
     def close(self):
         if self.closed:return
-        self.closed=True;self.worker_poll.stop();self.denoiser.close();self.compositor.close()
+        self.closed=True;self.worker_poll.stop();self.denoiser.close();self.compositor.close();self.films.close()
         if self.stream is not None:self.stream.stop()
         retired=False
         if self.worker is not None:
