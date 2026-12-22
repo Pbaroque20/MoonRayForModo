@@ -18,7 +18,17 @@ The plugin includes CPU, XPU and XPU2 rendering, a dockable live preview with a 
 https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 <p align="right"><i>Also by Pixelwerk: the Mustangs in flight, an animation rendered in MoonLightIPR</i></p><br>
 
-**Current version: 0.6.4 — pre-production release.**
+**Current version: 0.6.4.1 — pre-production hotfix.**
+
+- **XPU2 tries again after a graphics card error,** with larger GPU stacks (LGS on the status line), rather than leave the scene to MoonRay XPU
+- **Another scene ends the last scene's renderers at once,** so that two scenes never share the graphics card
+- **Curves follow everything in Modo's Curves panel:** Render Curves, Curve Radius in meters or pixels, its gradients, Start and End, Render Curve as Polygons and the Refinement Angle
+- **Turning an environment picture by dragging lands** in XPU2 RT and MoonLightIPR, as a typed value does
+- **Report a Problem sends the scene too,** and says where XPU2 failed
+- **A runtime program that cannot start names the DLL it lacks,** and says when a file was left from an older runtime
+- **The MoonRay Object tab has no Curves section:** curves follow Modo's Curves panel, overrides or not; hair keeps its strand settings in the Hair section
+
+**0.6.4 brought:**
 
 - **Atmospherics:** fog and clouds with glories and coronas (dwFogVolume), ice clouds with halos, sundogs and arcs (dwIceCloud), iridescent clouds (dwIridescentCloud), haze of dust or smoke, and moonbows by moonlight, each with presets
 - **Render Animation:** a progress window you can cancel from (OK once it is done), the camera you choose, the preview's engine, and a question before it overwrites frames already there
@@ -143,7 +153,7 @@ More in [What's new in 0.6](docs/WHATS_NEW_06.md#new-in-063).
 
   Install the new runtime with it.
 
-· [Download 0.6.4: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6.4)
+· [Download 0.6.4.1: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6.4.1)
 
 · [Installation instructions](docs/INSTALLATION.md) 
 
@@ -198,6 +208,19 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 | **The graph editor**, with a MoonRay material | **Modo's Fur material** rendered by MoonRay |
 | ![The compositor](docs/images/compositor-editor.png) | ![Modern Hall, imported from MoonRay's scene files](docs/images/rdl-modern_hall.jpg) |
 | **The compositor**: the beauty graded, vignetted and sharpened | **An imported MoonRay scene**: its own render (left), after the trip through Modo (right). Modern Hall by NewSee2l035, CC BY |
+
+## New in 0.6.4.1
+
+Install the new kit and runtime together. XPU2's graphics card programs are the same as 0.6.4's: no need to compile XPU2 Shaders again.
+
+- **The MoonRay Object tab has no Curves section:** a mesh's curves, splines and line polygons render as Modo's own Curves settings on the Mesh item have them, with MoonRay object overrides on or off. Before, turning the overrides on switched a mesh's curves to the tab's own Curves section, which rendered them as 2 mm tubes whatever Modo's Render Curves said. A scene that rendered its curves that way: turn on Render Curves in the mesh's Curves settings and set its Curve Radius. Hair grown from curves keeps the settings of its strands, now in the Hair section and kept as a saved scene has them: Strand Width at Root and at Tip, Strand Envelope, Round Strands and Strand UVs along Length. The guides render only with Render Guides Too. An imported MoonRay scene's curves now turn on Render Curves, as wide as they were (a taper becomes a Radius Gradient), and a Bezier or B-spline curve comes in as the path it takes.
+- **A runtime program that cannot start says which DLL it lacks:** where MoonRay, maketx, oiiotool or MoonLightIPR could not start for a DLL, the preview said only "Texture conversion failed for ...:" or "exited (0xC0000135)", Windows showing nothing for a program with no window. Now the message, the MoonRay Terminal and Report a Problem name the DLLs not found and the file that needs them, and say when that file is left from an older runtime: a tester's update to 0.6.4, made while Modo was open, kept 0.6.3's OpenImageIO, which asks for FFmpeg's DLLs, gone from 0.6.4, and no texture could be converted. Report a Problem also has a Runtime row: whether MoonRay, maketx and oiiotool would start, and any file the runtime's build lists that is not there. Close Modo before installing a runtime.
+- **Another scene ends the renderers of the last one:** opening, making or switching to another scene in Modo now ends at once every renderer the preview kept loaded for the scene before (MoonRay, XPU2 and Rhea, MoonLightIPR, and the Graph Editor's material preview), so that the last scene is never left on the graphics card while the next one renders. Before, the renderer of the last scene stayed loaded until the next render, and was then given up to 10 seconds to quit. A render to files and Render Animation go on, as before. The preview also never has two of its renderers on the graphics card at once: switching between MoonLightIPR and MoonRay waits for the one before to be gone. Scenes are now told apart by a number of their own rather than by their name and render item, which every new scene shares: switching between two open scenes could keep what was read of the one for the other. The Render Log says each time it steps in.
+- **Report a Problem sends the scene too:** a report now has a Scene section, the scene in numbers (meshes and polygons, materials, texture maps and their files' size on disk, lights, volumes, the picture's size; no item's name). Package the Scene puts the scene, as MoonRay and XPU2 render it, in a ZIP beside the report, with its textures or without them for a smaller file, with no path of your computer left in it. Email Report opens your e-mail program with a message to the plugin's author, the report saved and its folder open to attach it and the scene (one too large for e-mail is shared by a link). Nothing leaves your computer unless you send it.
+- **XPU2 tries again after a graphics card error:** where one of XPU2's GPU programs fails (CUDA error 700 to 719; a tester's RTX 4090 left two scenes to MoonRay XPU with error 719), XPU2 starts again with larger GPU stacks, which it keeps for the rest of the Modo session, before it leaves the scene to MoonRay XPU, and a notice says so. Its log gives the GPU stack sizes it uses on the card, and Report a Problem says when the larger ones are on.
+- **Curves follow Modo's own Curves settings:** a mesh's curves, splines and line polygons render as Modo renders them, by everything in the Mesh item's Curves panel: Render Curves, Curve Radius (in meters, or in pixels: as wide on the picture near or far), Radius Gradient, Twist Gradient, Curve Start and End, Render Curve as Polygons with its Sides (Modo's own tubes, with its UVs and ends), and the Curve Refinement Angle (how finely splines are drawn), in MoonRay, XPU, XPU2 and MoonLightIPR. On a line polygon, Curve Start and End keep whole segments, as Modo does, rather than cutting partway along one; a spline is cut where they fall. A tester found that changing them changed nothing: the curves rendered even with Render Curves off, always 1 mm wide. A scene whose curves rendered without Render Curves needs it switched on.
+- **Problem reports that say where XPU2 failed:** when XPU2 leaves a scene to MoonRay XPU because of a graphics card error, it now says which error in words and which of its programs ran last (for example "CUDA error 719 (an unspecified launch failure, after XPU2's path tracing)"). Report a Problem keeps XPU2's own last lines in a section of their own, and leaves out MoonRay's tile lists and repeated blocks that filled the logs before.
+- **Turning an environment picture by dragging lands:** dragging an environment picture's rotation (its Texture Locator's Rotation, with the Properties slider or the Transform tool) in XPU2 RT or MoonLightIPR redrew the preview but kept the old rotation, even after letting go; only a typed value turned it. The new rotation now shows once you let go, as a typed one does.
 
 ## New in 0.6.4
 
@@ -1184,7 +1207,7 @@ In each pair, MoonRay's render of the scene from its own files is on the left; o
 - Render outputs: configurable AOVs, Cryptomatte surface categories, buffer switching, deep EXR, texture baking, a compositor over the finished buffers, and denoising (OptiX or Open Image Denoise) that survives a stopped render.
 - Workflow tools: ACES/sRGB/OCIO view transforms and LUTs, animation output and recovery controls, an asset library with MoonRay's example scenes, and RDL scene import.
 
-## Known issues in 0.6.4
+## Known issues in 0.6.4.1
 
 The ones you are most likely to meet:
 
@@ -1322,7 +1345,7 @@ Comparison audit between Modo 16.1v9 and the current plugin: what of a Modo scen
 | Instances and replicators | ![yes](docs/images/feature-yes.svg) | Replicators through Modo's evaluated geometry. New in 0.5.5: a replicator's hidden prototype stays hidden, and replicators no longer stop MoonLightIPR's preview with a motion blur error; a camera move among moving replicators no longer reads the scene again; XPU2 renders displaced copies that change shape, each as MoonRay shows it, at the shutter's close; copies over particles blur along their own particle when particles are born or die during the shutter |
 | Deformed and animated meshes | ![yes](docs/images/feature-yes.svg) | Through Modo's evaluated geometry |
 | Alembic | ![yes](docs/images/feature-yes.svg) | Loaded as Modo meshes with streaming deformers, or as Alembic Streaming Meshes, moving over time with motion blur; read from the file itself, so fluids whose faces change render and blur along their velocities; Alembic Curves and Point Clouds untested |
-| Curves, hair and Modo's Fur material | ![partly](docs/images/feature-partly.svg) | Fur follows its guides (Direction, Direction + Length, Shape, Range and Clump, with Guide Range and Guide Length), its vector map and its width map; a guide's Blend Amount and Modo's Hair Material are not read |
+| Curves, hair and Modo's Fur material | ![partly](docs/images/feature-partly.svg) | New in 0.6.4.1: a mesh's curves follow everything in its Curves panel as in Modo, MoonRay object overrides or not (Render Curves, Curve Radius in meters or pixels, Radius Gradient, Twist Gradient, Curve Start and End, Render Curve as Polygons with its Sides, Curve Refinement Angle); a Twist Gradient on a polygon tube that bends turns a little differently at its bends; hair grown from curves keeps its strand settings in the MoonRay Object tab's Hair section. Fur follows its guides (Direction, Direction + Length, Shape, Range and Clump, with Guide Range and Guide Length), its vector map and its width map; a guide's Blend Amount and Modo's Hair Material are not read |
 | Weight and colour vertex maps | ![partly](docs/images/feature-partly.svg) | As values MoonRay's materials read, and the Shader Tree's Weight Map Texture layer, with weight maps; not in a scene with replicators or masks by item, Part or Selection Set. A notice names a weight map lost that way. New in 0.5.6: only the maps a material reads are sent, so a rig's bone weights no longer slow MoonRay down. |
 | Modo's volume items | ![partly](docs/images/feature-partly.svg) | Rendered from a VDB file attached in the MoonRay controls |
 | Blobs and particles | ![partly](docs/images/feature-partly.svg) | A mesh's loose points render as points. New in 0.5.6.3: Blob items as smooth surfaces around their particles and Sprite items as soft puffs of fog, in every engine, with motion blur; a few of their settings are left out with a notice; a Blob lit like a mesh, or unlit as Modo renders it (Light Links, Emitters and Volumes). |
