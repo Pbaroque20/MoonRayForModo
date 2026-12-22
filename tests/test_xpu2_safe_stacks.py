@@ -50,8 +50,8 @@ class KitStartsAgain(unittest.TestCase):
         log = 'MoonRay XPU2 preview session\n'
         self.assertEqual(native.execution_status(log), 'XPU2 active (RTX 4090 + Ryzen 9 5950X)')
         native.use_xpu2_safe_stacks()
-        self.assertEqual(native.execution_status(log), 'XPU2 active (RTX 4090 + Ryzen 9 5950X) · larger GPU stacks')
-        self.assertEqual(native.execution_status('@@MODO_XPU2 RHEA 40 1\n'), 'Rhea · 40% of the view known · learning · larger GPU stacks')
+        self.assertEqual(native.execution_status(log), 'XPU2 active (RTX 4090 + Ryzen 9 5950X) · LGS')
+        self.assertEqual(native.execution_status('@@MODO_XPU2 RHEA 40 1\n'), 'Rhea · 40% of the view known · learning · LGS')
         # MoonRay's own engines are not XPU2's: no word of its stacks.
         self.assertEqual(native.execution_status('Executing a scalar render\n'), 'Scalar active (Ryzen 9 5950X)')
 

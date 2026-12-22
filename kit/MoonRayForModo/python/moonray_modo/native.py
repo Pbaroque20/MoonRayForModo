@@ -430,9 +430,10 @@ def execution_status(log):
             except (IndexError,ValueError):continue
             result='Rhea · %d%% of the view known%s'%(known,' · learning' if learning else '')
     # XPU2 with safe GPU stacks (use_xpu2_safe_stacks, after a GPU program failed), said for as long as it renders with
-    # them: the notice of the failure went with its frame (the user, 2026-12-22: "add it to the status line").
+    # them: the notice of the failure went with its frame (the user, 2026-12-22: "add it to the status line"), as LGS,
+    # larger GPU stacks ("you can make the larger gpu stacks shorter by writing out LGS").
     if result and _SAFE_STACKS and result.startswith(('XPU2', 'Rhea')):
-        result+=' · larger GPU stacks'
+        result+=' · LGS'
     return result
 
 
