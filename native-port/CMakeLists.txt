@@ -158,7 +158,7 @@ if(BUILD_SCENE_RDL2)
     # MoonRay's display filters over pictures already made: the film's grain over the denoised picture, and the display
     # filters of MoonLightIPR's pictures (modo_display_filters.cpp).
     add_executable(modo_display_filters modo_display_filters.cpp)
-    target_link_libraries(modo_display_filters PRIVATE SceneRdl2::scene_rdl2 Moonray::rendering_displayfilter OpenImageIO::OpenImageIO)
+    target_link_libraries(modo_display_filters PRIVATE SceneRdl2::scene_rdl2 Moonray::rendering_displayfilter OpenImageIO::OpenImageIO shell32)
     add_dependencies(moonray modo_display modo_display_stream modo_rdl_import modo_display_filters)
     target_include_directories(moonray PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(rendering_shading PRIVATE ispc_runtime)

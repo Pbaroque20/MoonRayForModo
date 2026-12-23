@@ -17,6 +17,77 @@ VintageFilter_get(const uniform DisplayFilter * uniform obj) {
     return DISPLAYFILTER_GET_ISPC_CPTR(VintageFilter,obj);
 }
 
+// The halation's sums over a row of the picture, for the eight columns of a tile: a Gaussian's square of neighbours is a
+// row's sum taken over rows, and a tile's eight rows share nearly all of theirs. Each thread has its own (VintageFilter.cc).
+// They hold for one pass over one tile alone: the driver takes a tile's rows in order, one after another, on one thread,
+// so a row that does not follow the last one served begins them again (another tile, or the same one of a newer picture).
+#define HALO_ROWS 2048
+struct HaloRows {
+    int64 filter,input;         // whose sums they are
+    int x0,next;                // the tile's first column, and the row that may follow
+    int base,stamp;             // the picture's row that is row 0 here, and this pass
+    int made[HALO_ROWS];        // the pass a row was summed in
+    float sums[HALO_ROWS*8];
+};
+static void haloClear(uniform HaloRows * uniform rows) {
+    rows->stamp=0;
+    for(uniform int i=0;i<HALO_ROWS;++i)rows->made[i]=0;
+}
+// Exported so that VintageFilter_ispc_stubs.h has HaloRows, whose memory VintageFilter.cc holds.
+export void VintageFilter_haloClear(uniform HaloRows * uniform rows) { haloClear(rows); }
+extern "C" uniform HaloRows * uniform VintageFilter_haloRows();
+
+static inline float highlight(const uniform VintageFilter * uniform p,Color v) {
+    return max(0.f,(.55f*v.r+.35f*v.g+.10f*v.b)*p->gain-.35f);
+}
+
+static inline uniform int reach(const uniform VintageFilter * uniform p,uniform int i) {
+    return i<0?-p->offsets[-i]:p->offsets[i];
+}
+
+// A pixel's halation from its tile's row sums, or false where they cannot be kept (a kernel taller than HALO_ROWS, a row
+// of pixels that is no tile's): the square is then summed whole.
+static uniform bool haloFromRows(const uniform VintageFilter * uniform p,const uniform InputBuffer * uniform input,
+                                 const varying DisplayFilterState * const uniform state,varying float * uniform halo) {
+    uniform int x0=(uniform int)extract(state->mOutputPixelX,0),y=(uniform int)extract(state->mOutputPixelY,0);
+    uniform int width=(uniform int)extract(state->mImageWidth,0),height=(uniform int)extract(state->mImageHeight,0);
+    int column=(int)state->mOutputPixelX-x0;
+    if(!all(column>=0 && column<8 && (int)state->mOutputPixelY==y))return false;
+    uniform int taps=p->tapCount;
+    uniform int radius=p->offsets[taps];
+    uniform int base=max(0,y-radius),last=min(height-1,(y|7)+radius);
+    if(last-base>=HALO_ROWS)return false;
+    uniform HaloRows * uniform rows=VintageFilter_haloRows();
+    uniform int64 filter=(uniform int64)p,from=(uniform int64)input;
+    if(rows->filter!=filter || rows->input!=from || rows->x0!=x0 || rows->next!=y || (y&7)==0) {
+        if(rows->stamp==0x7fffffff)haloClear(rows);
+        ++rows->stamp;
+        rows->filter=filter;rows->input=from;rows->x0=x0;rows->base=base;
+    }
+    rows->next=y+1;
+    float sum=0.f;
+    for(uniform int j=-taps;j<=taps;++j) {
+        uniform int row=clamp(y+reach(p,j),0,height-1);
+        uniform int kept=row-rows->base;
+        uniform float * uniform sums=rows->sums+8*kept;
+        if(rows->made[kept]!=rows->stamp) {
+            rows->made[kept]=rows->stamp;
+            foreach(c=0 ... 8) {
+                float across=0.f;
+                for(uniform int i=-taps;i<=taps;++i) {
+                    int xx=clamp(x0+c+reach(p,i),0,width-1);
+                    across+=p->weights[abs(i)]*highlight(p,InputBuffer_getPixel(input,(unsigned int)xx,(varying unsigned int)row));
+                }
+                sums[c]=across;
+            }
+        }
+        #pragma ignore warning(perf)
+        sum+=p->weights[abs(j)]*sums[column];
+    }
+    *halo=sum;
+    return true;
+}
+
 static inline float noise(unsigned int key) {
     key^=key>>16; key*=0x7feb352du; key^=key>>15; key*=0x846ca68bu; key^=key>>16;
     return (float)(key>>8)*(1.f/16777216.f);
@@ -79,15 +150,14 @@ static void develop(const uniform DisplayFilter * uniform obj,
         // Gaussian return from the backing, applied before the stock curve.
         // The driver supplies the halo of pixels around each tile.
         float halo=0.f;
-        uniform int taps=p->tapCount;
-        for(uniform int j=-taps;j<=taps;++j)for(uniform int i=-taps;i<=taps;++i) {
-            uniform float k=p->weights[abs(i)]*p->weights[abs(j)];
-            uniform int ox=i<0?-p->offsets[-i]:p->offsets[i];
-            uniform int oy=j<0?-p->offsets[-j]:p->offsets[j];
-            int xx=clamp((int)x+ox,0,(int)state->mImageWidth-1);
-            int yy=clamp((int)y+oy,0,(int)state->mImageHeight-1);
-            Color v=InputBuffer_getPixel(inputs[0],(unsigned int)xx,(unsigned int)yy);
-            halo+=k*max(0.f,(.55f*v.r+.35f*v.g+.10f*v.b)*p->gain-.35f);
+        if(!haloFromRows(p,inputs[0],state,&halo)) {
+            uniform int taps=p->tapCount;
+            for(uniform int j=-taps;j<=taps;++j)for(uniform int i=-taps;i<=taps;++i) {
+                uniform float k=p->weights[abs(i)]*p->weights[abs(j)];
+                int xx=clamp((int)x+reach(p,i),0,(int)state->mImageWidth-1);
+                int yy=clamp((int)y+reach(p,j),0,(int)state->mImageHeight-1);
+                halo+=k*highlight(p,InputBuffer_getPixel(inputs[0],(unsigned int)xx,(unsigned int)yy));
+            }
         }
         latent=latent+Color_ctor(1.f,.24f,.06f)*(p->halation*halo);
     }

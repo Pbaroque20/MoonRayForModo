@@ -3,11 +3,22 @@
 #include <moonray/rendering/displayfilter/InputBuffer.h>
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include "VintageAttributes.cc"
 #include "VintageFilter_ispc_stubs.h"
 #include "VintageStocks.h"
 
 using namespace moonray;
+// Each thread's halation sums (VintageFilter.ispc, HaloRows). Plain memory, with nothing to run when a thread ends: this
+// library may have been let go by then. ISPC is told that all memory is aligned (--opt=force-aligned-memory), so that its
+// rows of floats have to start on 64 bytes: placed so by hand, as Windows 10 aligns a thread's memory to 16 whatever
+// alignas asks for (a crash at some sizes of picture and not at others).
+extern "C" ispc::HaloRows* VintageFilter_haloRows() {
+    static thread_local char block[sizeof(ispc::HaloRows) + 64];
+    const uintptr_t sums = (reinterpret_cast<uintptr_t>(block) + offsetof(ispc::HaloRows, sums) + 63) & ~uintptr_t(63);
+    return reinterpret_cast<ispc::HaloRows*>(sums - offsetof(ispc::HaloRows, sums));
+}
 RDL2_DSO_CLASS_BEGIN(VintageFilter, DisplayFilter)
 public:
     VintageFilter(const SceneClass& cls,const std::string& name) : Parent(cls,name) {
