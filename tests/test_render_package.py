@@ -162,6 +162,7 @@ class Packing(Folder):
         # The user, 2026-12-19: "package for render should have the fallback". Stand-ins built here: the AVX2 MoonRay
         # stops with an illegal instruction (0xC000001D), the AVX one writes the picture; each says it ran.
         import subprocess
+        import time
         gcc = ROOT / 'toolchain/msys64/ucrt64/bin/gcc.exe'
         env = dict(os.environ, PATH=str(gcc.parent) + os.pathsep + os.environ.get('PATH', ''))
         source = self.folder / 'stand_in.c'
@@ -174,9 +175,21 @@ class Packing(Folder):
         (package / 'runtime/avx2').mkdir(parents=True)
         (package / 'output').mkdir()
         def build(target, name, code):
-            done = subprocess.run([str(gcc), '-O1', '-DNAME="%s"' % name, '-DCODE=%s' % code, str(source), '-o', str(target)],
+            # Linked beside it, then put in its place, tried for a few seconds: Windows can still hold a program that has
+            # just run, and the linker could not write over it (one run in five, 2026-12-23).
+            fresh = target.with_suffix('.new')
+            done = subprocess.run([str(gcc), '-O1', '-DNAME="%s"' % name, '-DCODE=%s' % code, str(source), '-o', str(fresh)],
                                   env=env, capture_output=True)
             self.assertEqual(done.returncode, 0, done.stderr[-500:])
+            until = time.monotonic() + 15
+            while True:
+                try:
+                    os.replace(fresh, target)
+                    return
+                except PermissionError:
+                    if time.monotonic() > until:
+                        raise
+                    time.sleep(0.1)
         build(package / 'runtime/moonray.exe', 'avx', '0')
         build(package / 'runtime/avx2/moonray.exe', 'avx2', '0xC000001Du')
         (package / 'runtime/avx2/modo-avx2.json').write_text('{"isa": "avx2", "xpu": false}')
