@@ -2338,12 +2338,11 @@ public:
             fillNodes(g, op.fillDepth, op.objectEdges);
             fillSeconds += since(t);
         };
-        // Two surface nodes on one object and no crease between them (op.objectEdges; else always).
+        // Two surface nodes on one object and no crease between them (op.objectEdges and the light alone; else always: there
+        // a paint against the rubber beside it, of its depth and darkness, had teeth two pixels deep along the whole gap,
+        // and a wheel's spokes, of one mesh with its rim, were blocks between the grid's nodes).
         auto oneSurface = [&](const Node* a, const Node* b) {
-            // (The light alone: two objects never. A paint against the rubber beside it, of about its depth and darkness, was
-            // drawn between the grid's nodes: teeth two pixels deep along the whole gap.)
-            if (op.light && a->kind == 1 && b->kind == 1 && a->obj != b->obj) return false;
-            if (!op.objectEdges || a->kind != 1 || b->kind != 1) return true;
+            if (!(op.objectEdges || op.light) || a->kind != 1 || b->kind != 1) return true;
             if (a->obj != b->obj) return false;
             const double c = double(a->n[0]) * b->n[0] + double(a->n[1]) * b->n[1] + double(a->n[2]) * b->n[2];
             const double la = std::sqrt(double(a->n[0]) * a->n[0] + double(a->n[1]) * a->n[1] + double(a->n[2]) * a->n[2]);

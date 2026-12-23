@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Raphael Tobar
 // What a surface does with light, read from its own material at a hit (rhea/DESIGN.md 50; ObjectWarp::Options::light): the
 // share its diffuse lobes scatter, what it glows, what it mirrors (its sharp and its broad reflections apart, a clear coat
 // over a metallic paint's flakes) and what it lets through, and the ways those go. The material as XPU2 shades it on the
