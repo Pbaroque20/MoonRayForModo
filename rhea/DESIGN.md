@@ -2031,13 +2031,14 @@ the same for both devices (`rhea_light_core.h`, `matter.h`):
 - **What is its reflections alone** (a metal, a paint) has a ray sent for them however faint, behind glass too: the mirror
   hanging over the scuttle shows in it again.
 - **Two objects in one cell of the grid** are never drawn between its nodes, even of one depth and brightness: paint against
-  rubber had teeth two pixels deep along the whole gap.
+  rubber had teeth two pixels deep along the whole gap. Nor is one object that faces two ways there (`creaseCos`): a wheel's
+  spokes, one mesh with its rim and a hand before it, came out as blocks four pixels wide. 1 to 2 ms a step.
 
 **Numbers** (i7-4930K, RTX 3090; the user's view of the Cobra, 1080 x 608; the middle of a drag's steps). A step: 487 ms on
-the processor, 134 on the card at first, 60 before the colours were put right, 65 after: of the 5, half are the paint's own
+the processor, 134 on the card at first, 60 before the colours were put right, 66 after: of the 5, half are the paint's own
 samples, half the rays for faint reflections; read only where they matter they cost the same, for it is the bonnet and what
 lies behind the windscreen that need them. A drag's last step against XPU2's finished picture of its camera (relMSE): .89,
-.43 with the paint's own samples, .13 now. Section 50's drags: car .078 to .077, behind it .101 to .065, dragon .305 to .256,
+.43 with the paint's own samples, .13 now. Section 50's drags: car .078 to .076, behind it .101 to .066, dragon .305 to .259,
 machine .132 to .093; the usual look as it was. In Modo a drag of four seconds showed one picture, and another none; it shows
 27 and 39, 137 to 168 ms behind the hand. In the usual look 14 steps a second, each drawn twice, 70 to 77 ms behind (it was 7
 pictures a second), MoonLightIPR at the same view 8 pictures a second, 269 ms behind.
