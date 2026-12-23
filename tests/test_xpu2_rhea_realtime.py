@@ -168,8 +168,10 @@ class Session(unittest.TestCase):
         self.assertIn('#include "../../rhea/rhea_realtime.h"', text)
         self.assertIn('else if (rheaNow)', text)
         # An edit forgets Rhea's picture; the camera alone whose plan was made again (geometry tessellated for the camera)
-        # keeps it all, the last picture kept to move.
-        self.assertIn('if (rheaWanted && fresh && !scene.cameraFrom) {', text)
+        # keeps it all, the last picture kept to move. So does an edit of materials alone, but for the cells of the objects
+        # that wear them (rheaKeeps).
+        self.assertIn('if (rheaWanted && fresh && !scene.cameraFrom && !rheaKeeps) {', text)
+        self.assertIn('rheaView.materialsEdited(scene.materialsGone, rheaKeptWeight);', text)
         self.assertIn('if (!scene.cameraEdit) {', text)
         # (Its store set aside under the scene's key first: Rhea's radiance cache, rhea/rhea_cache.h, test_rhea_cache.)
         self.assertIn('rheaCache.park(rheaView.store);\n                        rheaView.reset();', text)

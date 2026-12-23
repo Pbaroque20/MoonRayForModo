@@ -98,7 +98,7 @@ class CoarseRenders(unittest.TestCase):
         self.assertIn('if (firstOptions.mode == 2) firstOptions.mode = 1;', session)
         self.assertIn('firstOptions.cutShortOnCancel = true;', session)
         render = (XPU2 / 'async_render.h').read_text(encoding='utf-8')
-        self.assertIn('if (cancelled && failure.empty() && o.cutShortOnCancel && useGpu && !o.abandonOnCancel) {', render)
+        self.assertIn('if (cancelled && failure.empty() && useGpu && (o.abandonOnCancel ? o.cutOnAbandon : o.cutShortOnCancel)) {', render)
         self.assertIn('gpu_->ready() && !(o.cutShortOnCancel && gpu_->inFlight())', render)
         gpu = (XPU2 / 'async_gpu.h').read_text(encoding='utf-8')
         self.assertIn('void cutShort() {', gpu)

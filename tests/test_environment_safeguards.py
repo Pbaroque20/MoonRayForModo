@@ -110,7 +110,8 @@ class RenderLog(unittest.TestCase):
             if kept is not None:
                 sys.modules['moonray_modo.terminal'] = kept
         render_text = RENDER.read_text(encoding='utf-8')
-        self.assertEqual(render_text.count('self._held_notes()'), 2)
+        # A render begun, MoonLightIPR's, and a step of a camera drag (Renderer.step): each begins its log anew.
+        self.assertEqual(render_text.count('self._held_notes()'), 3)
 
     def test_notes_kept_as_the_log_is_trimmed(self):
         # XPU2 writes 64 KB of the log in seconds: a note at its top was gone before the render ended.

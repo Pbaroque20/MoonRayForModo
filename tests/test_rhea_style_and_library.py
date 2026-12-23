@@ -37,8 +37,9 @@ class RheaStyle(unittest.TestCase):
         self.assertIn('rheaView.objectWarp.op.hybrid = style == "hybrid";', session)
         warp = (ROOT / 'rhea/object_warp.h').read_text(encoding='utf-8')
         self.assertIn('if (a > 0 && span > 0 && !op.vector && outDepth[i] > near)', warp)
-        # The hybrid look: no lines, and each node the store's light as far as the store knows it.
-        self.assertIn('if (op.draft && !op.hybrid) findLines(nv, scene, w, h, threads);', warp)
+        # The hybrid look: no lines, and each node the store's light as far as the store knows it. None in the look whose
+        # cells keep the light alone (Options::light) either.
+        self.assertIn('if (op.draft && !op.hybrid && !op.light) findLines(nv, scene, w, h, threads);', warp)
         self.assertIn('if (last && op.draft && !op.hybrid && lines.size() == n) {', warp)
         self.assertIn('const float mix = std::max(std::clamp(op.vectorMix, 0.0f, 1.0f), hybridShare(o));', warp)
 
@@ -47,7 +48,8 @@ class RheaStyle(unittest.TestCase):
         # radiance cache would just get blurred/fade into the vector gradient". The store's light wherever it has any; none
         # where it has nothing; eased toward the gradient near what it has not seen, over hybridFade pixels of its object.
         warp = (ROOT / 'rhea/object_warp.h').read_text(encoding='utf-8')
-        self.assertIn('static bool hybridSeen(const Node& o) { return o.kind == 1 && !o.fill && (o.known || o.weight > 0); }', warp)
+        self.assertIn('static bool hybridSeen(const Node& o) { return o.light ? o.seen : o.kind == 1 && !o.fill && (o.known || o.weight > 0); }',
+                      warp)
         self.assertIn('return o.share >= 0 ? o.share : 1.0f;', warp)
         self.assertIn('if (op.hybrid) hybridFadeGrid(g, threads);', warp)
         self.assertIn('if (c.kind != 1 || c.obj != o.obj || std::fabs(c.w - o.w) > 0.1 * o.w) continue;', warp)
