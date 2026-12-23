@@ -1818,3 +1818,87 @@ there a fine cell's few samples are the light's own detail (a contact shadow, a 
 At one sample everything moves about 1%, the car and behind it better, the dragon worse. **Off by default**; a smoothing
 that tells noise from detail (each cell's variance, not its count) is what would be worth having on.
 
+
+## 50. The cache keeps the light alone; reflections and glass belong to the view (2026-12-23)
+
+The user: "can you look into Rhea and see where we can decouple reflections/specular on mirrors/glass so that they don't
+get baked into the albedo/diffuse. and second, is there a way so that the radiance cache can look non-blotchy but
+interpolated, almost in a gaussian, except for textures?", then "in some instances Rhea previews can look jaggy" and "the
+environmental reflections were diminished because there were some specular artifacting as well, like pink/red artifacts
+that wouldn't go away" (the quarter strength of 2026-12-18).
+
+**Where reflections got into the cells.** A cell held the surface's whole colour. Section 49 made its specular light
+again for each view, but: (a) on glass the ratio passed `specMax`, and the colour as seen was kept; (b) so was a cell's
+under `specShare` of whose weight knew its reflection; (c) the "reflected" light was the environment's alone, by nothing
+blocked, so a surface that had reflected a red panel learned "I am reddish" for good: the pink, red and blue marks on
+metal (about 700 a picture on the machine, with every texture in place); (d) the slopes and the finer cells worked on
+that colour; (e) MoonRay's `albedo` output counts specular lobes in.
+
+**Now** (`XPU2_SESSION_RHEA_LIGHT`, off): a cell holds the diffuse light over the surface's own diffuse colour
+(`Realtime::lightOf`: the `/rhea_diffuse` output's new samples over the colour read from the material, `matter.h`). Each
+view makes its colours itself (`ObjectWarp::lightNode`): the diffuse colour at the hit times the light, the glow, what the
+mirror direction meets (`meets`), what lies behind glass, and the lamps. Textures and reflections never go through the
+cells, so the cells can be smooth.
+
+**The light smooth** (`ObjectStore::publish`): a cell's difference from the coarser light around it counts by Wiener's
+rule, signal / (signal + noise), the noise its samples' own (`lightNoise`), over its 27 neighbours by a Gaussian. Slopes
+go the same way, so a lookup is one gradient; a shadow's edge stands out of the noise and stays.
+
+**Broad reflections** (rougher than `MatterBroad`, 0.25). Car paint, brushed metal and most plastic have little or no
+diffuse light: what they show is a broad reflection, and one ray along the mirror direction misses the small bright lamps
+a wide lobe gathers. `RoughSky` holds the environment blurred once a roughness by GGX's shape (Karis 2013); `spread` sends
+a few rays over the lobe for what stands in the way; `glints` takes the lamps by multiple importance sampling. A node's
+rays are one of sixteen phases (`phaseOf`), and `wideGrid` smooths the light found (not the surface's colour) as far as
+its mirror directions part by the lobe's own width. At 0.15 polished metal was taken for broad, and a chrome shaft broke
+into steps.
+
+**Surfaces no picture has shown** (a reflection's floor beside a car): their object's mean light was that of the strip in
+the car's shadow, and doors were black. `guessLight` works it out from the environment past shadow rays and the lamps;
+`guessAt` keeps it by place (a patch some eight pixels wide, blended over the eight about a hit). A ray a hit was a grain
+on everything dark; kept by place it went, and the car's picture took 0.44 s in place of 0.98.
+
+**Tried and dropped: a learned correction.** Cells of "what XPU2 found over what a view would guess" for broad
+reflections, to hold them to the truth. Whole drags were better without: the car 0.059 against 0.065, the machine 0.325
+against 0.380.
+
+**The view's own first hits** no picture has shown (a backdrop just uncovered as the camera turns) took a flat grey. They
+take the same estimate now (`lightFirst`, `XPU2_SESSION_RHEA_LIGHT_FIRST`, 1), eased into the light learned beside them
+(`guessBeside`, over the fade's nodes), the material's own colour and texture on it, so that what is not learned yet is
+lit about right in place of grey.
+
+**Outlines** (`XPU2_SESSION_RHEA_EDGE_RAYS`, 0): pixels on an outline take that many more rays for what they meet alone,
+each with the colour of the nearest pixel of that surface, in the place of FXAA.
+
+**Measured** in the kit's hybrid look, whole drags at 640 x 360 (relMSE to XPU2's finished picture: all, plain
+surfaces, edges, grazing; blotch: how far neighbouring points of one surface part, fine and broad; marks: pixels of a
+colour the reference has not):
+
+| | all | surfaces | edges | grazing | blotch fine / broad | marks |
+|---|---|---|---|---|---|---|
+| car, before | 0.577 | 0.550 | 1.22 | 0.50 | 0.164 / 0.315 | 96 |
+| car, now | **0.078** | 0.049 | 0.87 | 0.12 | 0.060 / 0.069 | 0 |
+| behind the car, before | 0.944 | 0.872 | 3.66 | 1.37 | 0.153 / 0.311 | 71 |
+| behind the car, now | **0.101** | 0.079 | 0.62 | 0.12 | 0.066 / 0.072 | 0 |
+| dragon, before | 0.752 | 0.758 | 1.67 | 1.30 | 0.216 / 0.206 | 1 |
+| dragon, now | **0.305** | 0.532 | 0.66 | 0.29 | 0.194 / 0.173 | 12 |
+| machine, before | 0.356 | 0.328 | 0.84 | 0.44 | 0.174 / 0.298 | 706 |
+| machine, now | **0.132** | 0.114 | 0.37 | 0.27 | 0.128 / 0.188 | 286 |
+
+Reflections at full strength without this (`SPEC_STRENGTH=1` on the old cells) gave the car 2.58 and the machine 0.50:
+the quarter strength of 2026-12-18 was the better half of a bad pair, for the marks were in the cells and not in the
+reflection.
+
+**What it costs, and where it goes next.** On this processor phase one takes 0.3 s on the car and 1.0 s on the machine, in
+place of 0.09 (one session at a time). The graphics card shades 33 and 7
+million surface points a second in these scenes against some 0.2 million here, so its place is there: the light nodes
+made by a program of their own (`async_rhea.cu`), this version kept for when there is none. `sample_stream.h`'s own
+`fminf`/`fmaxf` (Windows' are calls) took 29% off all shading here, bit for bit the same.
+
+**Left over.** White specks on bumpy plastic seen at a steep angle: the bump's grain is finer than a pixel, and one ray a
+pixel takes one facet's mirror direction and Fresnel. Bump finer than a pixel should count as roughness (Toksvig 2005);
+that wants the surfaces made first and the reflections after, as the card's version will do. Rings of brushed metal and
+thin ribs keep some noise.
+
+**Switches** (`XPU2_SESSION_RHEA_`): `LIGHT` 0, `LIGHT_NOISE` 2, `LIGHT_STRENGTH` 1, `LIGHT_BOUNCES` 1, `LIGHT_PANES` 5,
+`LIGHT_NARROW` 0.25, `LIGHT_LOBES` 6, `LIGHT_GLINTS` 1, `LIGHT_SPREAD` 4, `LIGHT_GLINT` 0.08, `LIGHT_WIDE` 4,
+`LIGHT_PLAIN` 0.35, `LIGHT_CONTRAST` 0.12, `LIGHT_GUESS` 32, `LIGHT_FIRST` 1, `LIGHT_SHOW`; `EDGE_RAYS` 0 (4 measured).

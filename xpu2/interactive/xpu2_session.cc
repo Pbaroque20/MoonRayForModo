@@ -2883,6 +2883,13 @@ int session(const Args& args, const fs::path& directory) {
     // Rhea's radiance cache (rhea/rhea_cache.h): what the store learned of a scene kept for realtime turned on again on it,
     // in memory or on disk (XPU2_SESSION_RHEA_CACHE), flushed by the kit (flush.stamp).
     rhea::StoreCache rheaCache;
+    // How its cells are made, known before the first scene: a kept store is taken back (StoreCache::restore) before a
+    // realtime frame has read its options, and one made another way is not read (ObjectStore::shapeFlags: a cache on disk
+    // was never taken back by a session's first scene).
+    rheaView.op.light = envOn("XPU2_SESSION_RHEA_LIGHT", false);
+    rheaView.op.storeObjects = envOn("XPU2_SESSION_RHEA_STORE_OBJECTS", true), rheaView.op.storeAlbedo = envOn("XPU2_SESSION_RHEA_STORE_ALBEDO", false);
+    if (const char* v = std::getenv("XPU2_SESSION_RHEA_STORE_SCALE")) rheaView.op.storeScale = std::max(0.5, std::atof(v));
+    if (const char* v = std::getenv("XPU2_SESSION_RHEA_GRAZING")) rheaView.op.storeGrazing = std::max(1.0, std::atof(v));
     bool rheaCacheSaid = false;
     std::string rheaRefused = "-";  // why the last realtime scene was XPU2's ("": Rhea's), said when it changes
     // A drag (rheaFrames): when the last camera move came.
@@ -3117,7 +3124,7 @@ int session(const Args& args, const fs::path& directory) {
                 const auto& grads = rheaView.store.cardGrads();
                 const bool whole = rheaView.store.cardChanges(rheaCardPages);
                 rheaCardSent = gpu->rheaStoreSync(slots.data(), extras.size() == slots.size() ? extras.data() : nullptr, slots.size(), whole, rheaCardPages,
-                                                  rheaView.store.op.sparse && grads.size() == slots.size() ? grads.data() : nullptr);
+                                                  (rheaView.store.op.sparse || rheaView.store.op.lightOnly) && grads.size() == slots.size() ? grads.data() : nullptr);
                 const bool ok = gpu->rheaStoreView(v);
                 rheaCardSyncSeconds = std::chrono::duration<double>(Clock::now() - began).count();
                 return ok;
@@ -3500,8 +3507,10 @@ int session(const Args& args, const fs::path& directory) {
                     ow.ringPictureSeconds * 1e3, ow.fxaaSeconds * 1e3, ow.stageSeconds * 1e3, ow.interpolated, ow.adaptSeconds * 1e3);
         // What of the view the store knew (the radiance cache's measure, rhea/rhea_cache.h): its own colours, the first look's
         // (the store empty), and none.
-        std::printf("MoonRay XPU2: Rhea: phase one's view: %.1f%% from the store, %.1f%% first look, %.1f%% unknown (%zu cells)\n",
-                    std::max(0.0, 1.0 - ow.unknown - ow.firstLooks) * 100.0, ow.firstLooks * 100.0, ow.unknown * 100.0, rheaView.store.cells());
+        std::printf("MoonRay XPU2: Rhea: phase one's view: %.1f%% from the store, %.1f%% first look, %.1f%% unknown (%zu cells; "
+                    "%.1f%% of lookups found only coarse cells, %.1f sizes up)\n",
+                    std::max(0.0, 1.0 - ow.unknown - ow.firstLooks) * 100.0, ow.firstLooks * 100.0, ow.unknown * 100.0, rheaView.store.cells(),
+                    ow.coarseOnly * 100.0, ow.coarseUp);
         // (Short, the harness keeps 400 characters a line.)
         std::printf("MoonRay XPU2: Rhea: phase one %.1f ms: coarse picture %.1f ms, %zu rays, %zu fine nodes interpolated (chosen in %.1f ms), "
                     "shaded %.1f ms, fills %.1f ms, finished picture %.1f ms, FXAA %.1f ms, shown %.1f ms\n",
@@ -4561,6 +4570,12 @@ int session(const Args& args, const fs::path& directory) {
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPEC_SHARE")) rheaView.op.specShare = std::clamp(std::atof(v), 0.0, 1.0);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPEC_BLUR")) rheaView.op.specBlur = std::clamp(std::atof(v), 0.0, 3.0);
                     rheaView.op.specTrace = envOn("XPU2_SESSION_RHEA_SPEC_TRACE", false);
+                    // The specular light seen never shown as it was: the rest of the light plus the reflection made for this view.
+                    rheaView.op.specDecouple = envOn("XPU2_SESSION_RHEA_SPEC_DECOUPLE", false);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPEC_STRENGTH")) rheaView.op.specStrength = std::clamp(std::atof(v), 0.0, 1.0);
+                    // The scene's lights' highlights made again for each view (ObjectWarp::Options::specLights).
+                    rheaView.op.specLights = envOn("XPU2_SESSION_RHEA_SPEC_LIGHTS", false);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPEC_LIGHT_PICK")) rheaView.op.specLightPick = std::clamp(std::atoi(v), 1, 64);
                     // A first look lit by the scene's lights, shadows by a shadow ray a sample (ObjectWarp::Options::firstLight).
                     rheaView.op.firstLight = envOn("XPU2_SESSION_RHEA_FIRST_LIGHT", false);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_FIRST_LIGHT_SAMPLES")) rheaView.op.firstLightSamples = std::clamp(std::atoi(v), 1, 16);
@@ -4570,6 +4585,30 @@ int session(const Args& args, const fs::path& directory) {
                     rheaView.op.storeObjects = envOn("XPU2_SESSION_RHEA_STORE_OBJECTS", true);
                     // The cache smoothed by what it has learned: the samples a size must hold about a point to keep its weight.
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_CACHE_SMOOTH")) rheaView.op.storeSmoothSamples = std::clamp(std::atof(v), 0.0, 1e6);
+                    // Partly present surfaces learned (a texture's presence under 1): ObjectStore::Options::learnPartial.
+                    rheaView.op.storeLearnPartial = envOn("XPU2_SESSION_RHEA_LEARN_PARTIAL", false);
+                    // The light alone in the store, a view's colours made from the materials and what they reflect (rhea/DESIGN.md
+                    // 50): how much of its noise a cell's difference must pass to be kept, the reflections' strength, their
+                    // bounces and the surfaces of glass gone through, the lights in the broad ones.
+                    rheaView.op.light = envOn("XPU2_SESSION_RHEA_LIGHT", false);
+                    rheaView.op.learning = envOn("XPU2_SESSION_RHEA_LEARN", true);
+                    // Its outlines smoothed by this many more rays a pixel, for what they meet alone (0: FXAA).
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_EDGE_RAYS")) rheaView.objectWarp.op.edgeRays = std::clamp(std::atoi(v), 0, 16);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_NOISE")) rheaView.op.lightNoise = std::clamp(std::atof(v), 0.0, 100.0);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_STRENGTH")) rheaView.op.lightStrength = std::clamp(std::atof(v), 0.0, 1.0);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_BOUNCES")) rheaView.objectWarp.op.lightBounces = std::clamp(std::atoi(v), 0, 4);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_PANES")) rheaView.objectWarp.op.lightPanes = std::clamp(std::atoi(v), 0, 12);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_NARROW")) rheaView.objectWarp.op.lightNarrow = std::clamp(std::atof(v), 0.0, 1.0);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_LOBES")) rheaView.objectWarp.op.lightLobes = std::clamp(std::atoi(v), 1, 16);
+                    rheaView.objectWarp.op.lightGlints = envOn("XPU2_SESSION_RHEA_LIGHT_GLINTS", true);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_SPREAD")) rheaView.objectWarp.op.lightSpread = std::clamp(std::atoi(v), 0, 16);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_CONTRAST")) rheaView.objectWarp.op.lightContrast = std::clamp(std::atof(v), 0.0, 1.0);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_GUESS")) rheaView.objectWarp.op.lightGuess = std::clamp(std::atoi(v), 0, 256);
+                    rheaView.objectWarp.op.lightFirst = envOn("XPU2_SESSION_RHEA_LIGHT_FIRST", rheaView.objectWarp.op.lightFirst);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_PLAIN")) rheaView.objectWarp.op.lightPlain = std::clamp(std::atof(v), 0.0, 2.0);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_WIDE")) rheaView.objectWarp.op.lightWide = std::clamp(std::atoi(v), 0, 6);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_GLINT")) rheaView.objectWarp.op.lightGlint = std::clamp(std::atof(v), 0.0, 1.0);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_SHOW")) rheaView.objectWarp.op.lightShow = std::clamp(std::atoi(v), 0, 3);
                     rheaView.op.storeSparse = envOn("XPU2_SESSION_RHEA_SPARSE", true);  // on by default (the user, 2026-11-28: it works, Rhea faster)
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPARSE_TOLERANCE")) rheaView.op.storeSparseTolerance = std::clamp(std::atof(v), 0.0, 10.0);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPARSE_MIN")) rheaView.op.storeSparseMinWeight = std::clamp(std::atof(v), 0.0, 1000.0);
