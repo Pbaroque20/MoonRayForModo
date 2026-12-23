@@ -50,6 +50,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -309,6 +310,8 @@ public:
         const std::vector<PixelLight>* pixels = nullptr;
         // Each pixel's weight scaled by this (a pixel each; none: 1): the sample filter's (DESIGN.md 40), less for noisier pixels.
         const std::vector<float>* scale = nullptr;
+        // Asked while the pixels go in, every few rows: true (the user's next command waits) leaves the rest for finish.
+        const std::function<bool()>* stop = nullptr;
     };
     // A lookup's parts (lookup's parts): the diffuse light, the emission, and where the cells hold it, the specular light
     // and the light reflected toward the camera that saw it, with the share of the cells' weight that had it.
@@ -323,11 +326,48 @@ public:
     size_t added = 0;  // pixels the last picture added
 
     void clear() {
-        light.clear(), fine.clear(), shown.clear(), noise.clear(), facings.clear();
+        light.clear(), fine.clear(), shown.clear(), noise.clear(), facings.clear(), coming.clear();
         sky.assign(SkyW * SkyH * 4, 0.0f), skyFilled.clear();
         generation = freshGeneration();
     }
     bool empty() const { return light.used == 0 && skyFilled.empty(); }
+    // After an edit of materials alone (Realtime::materialsEdited): the cells of the objects that wear them let go (gone: a
+    // flag each, by the object's number plus one), and the others' weight held to `most` a cell, so that light the edit
+    // changed on them, what it bounces there, gives way to the next pictures' soon. The light alone (op.lightOnly) has
+    // nothing of an object's own material in it: only its cells of its colour as seen go (SeenAs).
+    void forget(const std::vector<std::uint8_t>& gone, double most) {
+        auto goes = [&](std::uint32_t obj) {
+            const std::uint32_t k = obj & ~SeenAs;
+            return k < gone.size() && gone[k] && (!op.lightOnly || (obj & SeenAs));
+        };
+        for (Table* t : {&light, &fine}) {
+            if (t->slots.empty()) continue;
+            for (size_t i = 0; i < t->slots.size(); ++i) {
+                Table::Entry& e = t->slots[i];
+                if (!e.full) continue;
+                if (goes(e.obj)) {
+                    e.full = 0, --t->used;
+                    continue;
+                }
+                const double w = e.v[VW];
+                if (!(w > most) || !(most > 0)) continue;
+                const float by = float(most / w);
+                // The variance beside the light alone is its weight's square's (publish): scaled as such.
+                for (int q = 0; q < NB; ++q) e.v[q] *= op.lightOnly && q == 3 ? by * by : by;
+                if (t->extras.size() == t->slots.size())
+                    for (float& v : t->extras[i].v) v *= by;
+                if (t->grads.size() == t->slots.size())
+                    for (float& v : t->grads[i].s) v *= by;
+            }
+            t->grow(t->slots.size());  // every cell where a search finds it again
+        }
+        for (auto it = facings.begin(); it != facings.end();) it = goes(it->first) ? facings.erase(it) : std::next(it);
+        for (Coming& c : coming)
+            for (auto& row : c.rows) row.erase(std::remove_if(row.begin(), row.end(), [&](const Add& e) { return goes(e.obj); }), row.end());
+        shown.clear(), noise.clear();
+        generation = freshGeneration();
+        if (op.lightOnly) publish();
+    }
     size_t cells() const { return light.used + fine.used; }
     // A place's own number, all 64 bits of it mixed (guessAt).
     static std::uint64_t placeKey(long long x, long long y, long long z, int level, int bin, std::uint32_t obj) {
@@ -503,16 +543,11 @@ public:
         const std::vector<PixelLight>* pixels = op.lightOnly && outs.pixels && outs.pixels->size() == n ? outs.pixels : nullptr;
         // Every pixel at a large picture would cost more than it adds: a stride keeps it under a third of a million.
         const unsigned stride = unsigned(std::max(1.0, std::floor(std::sqrt(double(n) / 330000.0))));
-        struct Add {
-            surface::V3 p;
-            int level;
-            std::uint8_t bins[2];
-            std::uint32_t obj;
-            float v[NV], weight;  // as a cell's sums (Table::Entry::v), v[VW] unused
-            float n[3];           // its surface's normal, facing the camera (op.lightOnly)
-        };
         const unsigned rows = (h + stride - 1) / stride;
-        std::vector<std::vector<Add>> perRow(rows);
+        coming.emplace_back();
+        coming.back().diffuse = diffuse, coming.back().parts = parts;
+        std::vector<std::vector<Add>>& perRow = coming.back().rows;
+        perRow.resize(rows);
         std::vector<std::vector<std::array<float, 6>>> skyRow(rows);
         auto at = [&](unsigned x, unsigned y, surface::V3& p) { return depth[size_t(y) * w + x] > 0 && view.pointAt(x + 0.5, y + 0.5, depth[size_t(y) * w + x], p); };
         parallel(std::max(1u, op.threads), rows, [&](size_t r) {
@@ -597,9 +632,60 @@ public:
                 perRow[r].push_back(e);
             }
         });
+        bool skyAdded = false;
+        for (auto& row : skyRow)
+            for (const auto& s : row) {
+                const int k = skyCell(D3{s[0], s[1], s[2]});
+                if (k < 0) continue;
+                float* m = &sky[size_t(k) * 4];
+                m[0] += s[3], m[1] += s[4], m[2] += s[5], m[3] += 1.0f;
+                skyAdded = true;
+            }
+        if (skyAdded) fillSky();
+        finish(outs.stop);
+        addSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    }
+    // The pixels still to go in (add's, where its stop said so), in the order they came. Going in, one thread's work, was
+    // most of a learning pass (0.1 s on the user's Hyundai), and a move that came meanwhile waited for the end of it.
+    // False: stopped again, some still to go.
+    bool finish(const std::function<bool()>* stop = nullptr) {
+        if (coming.empty()) return true;
+        generation = freshGeneration();
+        // (Never more than two pictures' of them kept: 40 MB each at the most.)
+        while (!coming.empty()) {
+            if (!goIn(coming.front(), coming.size() > 2 ? nullptr : stop)) return false;
+            coming.pop_front();
+        }
+        if (op.lightOnly) {
+            publish();
+            generation = freshGeneration();
+        }
+        return true;
+    }
+
+private:
+    // A pixel on its way into the cells.
+    struct Add {
+        surface::V3 p;
+        int level;
+        std::uint8_t bins[2];
+        std::uint32_t obj;
+        float v[xpu2::interactive::rheastore::NV], weight;  // as a cell's sums (Table::Entry::v), v[VW] unused
+        float n[3];           // its surface's normal, facing the camera (op.lightOnly)
+    };
+    struct Coming {
+        std::vector<std::vector<Add>> rows;
+        size_t at = 0;  // the next row
+        bool diffuse = false, parts = false;
+    };
+    std::deque<Coming> coming;
+    bool goIn(Coming& c, const std::function<bool()>* stop) {
+        const bool diffuse = c.diffuse, parts = c.parts;
         Facing* facing = nullptr;
         std::uint32_t facingOf = ~0u;
-        for (auto& row : perRow)
+        for (; c.at < c.rows.size(); ++c.at) {
+            if (stop && *stop && c.at % 8 == 0 && (*stop)()) return false;
+            const std::vector<Add>& row = c.rows[c.at];
             for (const Add& e : row) {
                 if (op.lightOnly) {
                     if (e.obj != facingOf) facing = &facings[e.obj], facingOf = e.obj;
@@ -682,22 +768,11 @@ public:
                 }
                 ++added;
             }
-        bool skyAdded = false;
-        for (auto& row : skyRow)
-            for (const auto& s : row) {
-                const int k = skyCell(D3{s[0], s[1], s[2]});
-                if (k < 0) continue;
-                float* m = &sky[size_t(k) * 4];
-                m[0] += s[3], m[1] += s[4], m[2] += s[5], m[3] += 1.0f;
-                skyAdded = true;
-            }
-        if (skyAdded) fillSky();
-        if (op.lightOnly) {
-            publish();
-            generation = freshGeneration();
         }
-        addSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        return true;
     }
+
+public:
 
     // The colour at a surface's point (trace space; n its normal facing the camera, dir the ray to it, foot a pixel's
     // width there): true where the store holds it (confidence: the share of the neighbouring cells it has, at the finest
@@ -831,6 +906,12 @@ public:
         sent.regrown = false;
         std::fill(sent.dirty.begin(), sent.dirty.end(), std::uint8_t(0));
         return whole;
+    }
+    // Slots cardChanges gave that did not go after all: they go with the next sending.
+    void cardAgain(const std::vector<std::pair<size_t, size_t>>& left) {
+        Table& sent = op.lightOnly ? shown : light;
+        for (const auto& [from, to] : left)
+            for (size_t k = from / Table::PageSlots; k * Table::PageSlots < to && k < sent.dirty.size(); ++k) sent.dirty[k] = 1;
     }
     // The lookups' view for the card (its options' part).
     void cardView(xpu2::interactive::rheastore::View& v) const {

@@ -73,6 +73,9 @@ struct RenderOptions {
     // stopped frame (Rhea: the next camera move's picture comes from the CPU's scene, ahead of the GPU) and drains the lane
     // before the GPU takes anything new (GpuLane::inFlight, poll). On the user's car the launches out took 0.25 to 1.3 s.
     bool abandonOnCancel = false;
+    // With it: those launches cut short too (GpuLane::cutShort), so that the card is soon the next command's; the samples
+    // they finish are whole, and still in the film for whoever takes it from the card.
+    bool cutOnAbandon = false;
     // A stop cuts the GPU's launches out short (GpuLane::cutShort): their remaining samples are not rendered, and the stop
     // waits for the samples in hand alone. For a frame whose film nobody takes once it is cancelled (the session's coarse
     // first pass, its pictures already shown).
@@ -107,6 +110,9 @@ struct RenderOptions {
 // pixel the mean of the samples it got), and a picture of it now and then.
 struct Watch {
     std::function<bool()> stop, drain;
+    // Whether to hold: nothing new begun, neither work nor pictures, until it says no more (the kit reads an edit, which
+    // makes this frame out of date, and Modo's thread needs the processor for it).
+    std::function<bool()> hold;
     double previewSeconds = 0.1;
     // The picture so far (RGB, the film's pixel order) and the share of the frame's samples in it.
     std::function<void(const std::vector<float>& rgb, U32 width, U32 height, double fraction)> preview;
@@ -631,10 +637,14 @@ public:
                 return;
             }
             if (previewState == PreviewCopying && !gpu_->previewReady()) return;
+            // A stop asked for meanwhile: this picture, a quarter of a second's work with its outputs, is not made.
+            if (!checkpointNow && o.abandonOnCancel && watch && watch->stop && watch->stop()) return;
             if (previewOfAov || checkpointNow) {
                 if (useGpu) addCardAovs(film);
                 RenderResult sofar;
-                const U64 seen = snapshotResult(film, sofar, adaptive, useGpu ? gpu_ : nullptr, checkpointNow);
+                const U64 seen = snapshotResult(film, sofar, adaptive, useGpu ? gpu_ : nullptr, checkpointNow,
+                                                !checkpointNow && o.abandonOnCancel && watch && watch->stop ? &watch->stop : nullptr);
+                if (!checkpointNow && o.abandonOnCancel && watch && watch->stop && watch->stop()) return;
                 if (previewOfAov) {
                     pictured_.store(passPicture ? passesPictured : NotPictured, std::memory_order_release);
                     watch->previewResult(sofar, std::min(1.0, double(seen) / plannedSamples));
@@ -806,7 +816,9 @@ public:
                     break;
                 }
             }
-            preview();
+            const bool held = watch && watch->hold && !draining && watch->hold();
+            cpuLane.hold(held);
+            if (!held) preview();
             if (useGpu) {
                 Completion c;
                 while (gpu_->poll(c)) {
@@ -875,7 +887,7 @@ public:
                 }
                 // A frame cut short on a stop holds one launch out, not two: a launch queued behind the running one begins
                 // before the cut's write reaches its counters (cutShort), its threads each with a sample in hand.
-                while (failure.empty() && gpu_->ready() && !(o.cutShortOnCancel && gpu_->inFlight())) {
+                while (!held && failure.empty() && gpu_->ready() && !(o.cutShortOnCancel && gpu_->inFlight())) {
                     const double claimStart = at();
                     // Provisional samples whose tiles have landed go back to the GPU first; with no chunk left and
                     // nothing in flight, any (their tiles are asked for again), so the frame never waits on the CPU.
@@ -981,7 +993,7 @@ public:
                     result.parkedRun += c.parkedRun;
                     ++result.cardLaunches;
                 }
-                while (failure.empty() && g.ready()) {
+                while (!held && failure.empty() && g.ready()) {
                     const double realtimeItems = sparseStart(*plan_) && adaptive && state.retired < 2 ? (state.retired == 0 ? 16.0 : 48.0) : 0.0;
                     const U32 want = std::min(launchSize(o, grid, card.rate, cpuLane, card.queued, start, realtimeItems, &g), g.chunkRoom(0));
                     claim.resize(want);
@@ -1031,7 +1043,7 @@ public:
                     failure = std::string("CPU sample failure") + where + "; whole epoch must use fallback";
                 }
             }
-            if (adaptive && !draining) {
+            if (adaptive && !draining && !held) {
                 const U64 before = useGpu ? gpu_->launchCount() : 0;
                 state.advance(grid, film, useGpu ? gpu_ : nullptr, *pool_);
                 if (useGpu) landed();
@@ -1067,13 +1079,13 @@ public:
                 break;
             }
             // The feeder polls: on its own core it never sleeps; otherwise a short sleep.
-            if (useGpu && (o.reserveFeederCore || !useCpu)) std::this_thread::yield();
+            if (useGpu && (o.reserveFeederCore || !useCpu) && !held) std::this_thread::yield();
             else Sleep(1);
         }
         // Stopped or drained: no more work is handed out; the workers' chunks in hand and the GPU's queued
         // launches finish (their parked samples are dropped).
         const double stopBegan = at();
-        if (cancelled && failure.empty() && o.cutShortOnCancel && useGpu && !o.abandonOnCancel) {
+        if (cancelled && failure.empty() && useGpu && (o.abandonOnCancel ? o.cutOnAbandon : o.cutShortOnCancel)) {
             gpu_->cutShort();
             for (Card& card : cards) {
                 card.lane->use();
@@ -1229,11 +1241,15 @@ private:
     // The frame so far, as its end would make it: the mean of each pixel's samples, the host's and the GPU's films
     // merged and their AOVs resolved. The samples in it.
     // crypto: Cryptomatte's fragments too (a checkpoint's), the host's and the GPU's, finalized.
-    U64 snapshotResult(HostFilm& film, RenderResult& r, bool adaptive, const GpuLane* gpu, bool crypto = false) const {
+    // stop: asked as it goes (0.13 s with Rhea's outputs at 976x549, which a camera move waited out); once it says so the
+    // result is left part way, for a caller that asks too.
+    U64 snapshotResult(HostFilm& film, RenderResult& r, bool adaptive, const GpuLane* gpu, bool crypto = false,
+                       const std::function<bool()>* stop = nullptr) const {
         std::vector<double> sums, odd, aov, heat;
         std::vector<U32> counts;
         std::vector<float> depths;
-        film.snapshot(sums, counts, odd, aov, depths, heat);
+        film.snapshot(sums, counts, odd, aov, depths, heat, stop);
+        if (stop && (*stop)()) return 0;
         const size_t pixels = size_t(plan_->width) * plan_->height;
         r.rgba.assign(pixels * 4, 0.0f);
         r.counts.resize(pixels);
@@ -1249,8 +1265,9 @@ private:
                 r.odd[i * 4 + c] = float(odd[i * 4 + c] / count);
             }
         }
+        if (stop && (*stop)()) return 0;
         resolveAovValues(film.aovTables(), aov.data(), depths.data(), gpu ? gpu->aovs() : nullptr, gpu ? gpu->aovDepths() : nullptr,
-                         r.counts, adaptive, r.aov);
+                         r.counts, adaptive, r.aov, nullptr, stop);
         if (!heat.empty()) {
             r.heat.resize(pixels);
             for (size_t p = 0; p < pixels; ++p) r.heat[p] = float(heat[p] + (gpu && gpu->heat() ? gpu->heat()[p] : 0.0));
@@ -1266,7 +1283,7 @@ private:
     // The AOV accumulators (the host's, and the GPU's merged in) resolved as MoonRay's snapshots resolve them.
     void resolveAovValues(const aov::Tables& t, const double* hostAov, const float* hostDepths, const float* gpuAovs,
                           const float* gpuDepths, const std::vector<U32>& counts, bool adaptive, std::vector<float>& out,
-                          RenderResult* raw = nullptr) const {
+                          RenderResult* raw = nullptr, const std::function<bool()>* stop = nullptr) const {
         const size_t pixels = size_t(plan_->width) * plan_->height;
         if (!t.channels) return;
         out.assign(pixels * t.channels, 0.0f);
@@ -1278,6 +1295,7 @@ private:
         std::vector<double> merged(t.channels);
         std::vector<float> depths(std::max<U32>(t.closestCount, 1));
         for (size_t p = band_.first; p < band_.second; ++p) {
+            if (stop && p % 8192 == 0 && (*stop)()) return;
             const double* a = hostAov + p * t.channels;
             const float* d = hostDepths + p * t.closestCount;
             if (gpuAovs) {

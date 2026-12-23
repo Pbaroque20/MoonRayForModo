@@ -109,6 +109,59 @@ int main() {
     rejects([&]{edgeLimit.prepare(edgeLimit.acquire(), {
         edit("a",Kind::Material,Field::Shading,{1},{{"b","c"}}),
         edit("b",Kind::Texture,Field::Pixels,{2}),edit("c",Kind::Texture,Field::Pixels,{3})}, {}, encode);});
+    // A scene's first index made in one go is the one the steps of an edit make, and refuses what they refuse.
+    {
+        auto scene = [&](unsigned objects) {
+            std::vector<Edit> out;
+            const Kind kinds[] = {Kind::Geometry, Kind::Material, Kind::Texture, Kind::Light, Kind::Auxiliary};
+            for (unsigned i = objects; i-- > 0;) {  // out of order
+                const std::string name = "o:" + std::to_string(i * 7919 % 100003);
+                std::set<std::string> needs;
+                for (unsigned a = 0; a < 3 + i % 4; ++a) {
+                    const std::string id = "a:" + name + ":" + std::to_string(a);
+                    out.push_back(edit(id, Kind::Attribute, a % 2 ? Field::Parameters : Field::Positions, Bytes(a + i % 5, uint8_t(i))));
+                    needs.insert(id);
+                }
+                if (i) needs.insert("o:" + std::to_string((i / 2) * 7919 % 100003));  // one object many others stand on
+                out.push_back(edit(name, kinds[i % 5], Field::Parameters, Bytes{uint8_t(i)}, needs));
+            }
+            return out;
+        };
+        const Prepare same(&SceneIndex::same);
+        SceneIndex once, steps;
+        steps.firstAtOnce = false;
+        const auto a = once.prepare(once.acquire(), scene(600), {}, same).view(), b = steps.prepare(steps.acquire(), scene(600), {}, same).view();
+        check(a->revision == b->revision && a->residentBytes == b->residentBytes && a->edgeCount == b->edgeCount, "First index: counts");
+        check(a->changes.direct == b->changes.direct && a->changes.affected == b->changes.affected && a->changes.removed == b->changes.removed &&
+                  a->changes.preparedBuffers == b->changes.preparedBuffers && a->changes.preparedBytes == b->changes.preparedBytes,
+              "First index: what changed");
+        check(a->entities.size() == b->entities.size() && a->consumers.size() == b->consumers.size() && a->kinds.size() == b->kinds.size(),
+              "First index: sizes");
+        bool alike = true;
+        for (const auto& [id, e] : b->entities) {
+            const auto& o = *a->entities.at(id);
+            alike = alike && o.kind == e->kind && o.revision == e->revision && o.dependencies == e->dependencies && o.buffers.size() == e->buffers.size();
+            for (const auto& [field, buffer] : e->buffers) {
+                const auto& p = *o.buffers.at(field);
+                alike = alike && p.revision == buffer->revision && p.source == buffer->source && p.prepared == buffer->prepared && p.same == buffer->same;
+            }
+        }
+        for (const auto& [id, ids] : b->consumers) alike = alike && a->consumers.at(id) == ids;
+        for (const auto& [kind, ids] : b->kinds) alike = alike && a->kinds.at(kind) == ids;
+        check(alike, "First index: entities");
+        for (SceneIndex* index : {&once, &steps}) {
+            auto twice = scene(5);
+            twice.push_back(twice.front());
+            rejects([&] { index->prepare(index->acquire(), twice, {}, same); });
+            auto missing = scene(5);
+            missing.back().dependencies->insert("nowhere");
+            rejects([&] { index->prepare(index->acquire(), missing, {}, same); });
+        }
+        SceneIndex few({4, 100, 1000}), narrow({1000, 4, 100000}), small({1000, 1000, 20});
+        rejects([&] { few.prepare(few.acquire(), scene(5), {}, same); });
+        rejects([&] { narrow.prepare(narrow.acquire(), scene(5), {}, same); });
+        rejects([&] { small.prepare(small.acquire(), scene(5), {}, same); });
+    }
     // Structural sharing over a larger synthetic index. No renderer speed claim.
     SceneIndex many;
     std::vector<Edit> objects;

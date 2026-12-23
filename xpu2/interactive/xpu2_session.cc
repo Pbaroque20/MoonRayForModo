@@ -25,6 +25,7 @@
 // samples not yet rendered again in full (the kit fills them orange and blue until they are).
 // Winsock before windows.h (Rhizome, rhizome_session.inc).
 #include <thread>
+#include <future>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #undef near  // windows.h's, which the integrator's names would meet
@@ -795,6 +796,11 @@ struct Scene {
     // camera move (phase one from the store, ahead of the GPU), the user, 2026-11-29: Rhea "sluggish" for mesh transforms
     // against camera moves. Set by prepare, each command.
     bool placementEdit = false;
+    // What prepare() found of an edit of materials and their maps alone, the geometry and the lights as they were: the
+    // objects that wear a changed one, a flag each by the mesh's number plus one (Rhea's cells are numbered so). Empty: any
+    // other edit.
+    std::vector<std::uint8_t> materialsGone;
+    bool materialsOnly = false;  // the edit applied is of materials and maps alone (apply)
     // A placement-only edit's moved volumes whose baked grids are to be made again (cpu::placeVolume, deferred): made on
     // a worker while the frame renders with the old grids moved along, then swapped in (the render loop).
     std::vector<unsigned> pendingBakes;
@@ -886,9 +892,10 @@ struct Scene {
         instancePlaces.clear();
         placementCamera = outputsRenamed = false;
         const rdl::SceneObject* camera = xpu2::interactive::cpu::sceneCamera(*source);
+        const rdl::SceneObject* dicing = idleDicingCamera();
         for (auto it = source->beginSceneObject(); it != source->endSceneObject(); ++it) {
             const rdl::SceneObject* o = it->second;
-            if (!o->isDirty()) continue;
+            if (!o->isDirty() || o == dicing) continue;
             if (o == camera) {
                 placementCamera = true;
                 continue;
@@ -1001,6 +1008,18 @@ struct Scene {
             return false;
         }
     }
+    // The scene's dicing camera where no mesh of the plan was cut by it (null: none, or one is). It shapes adaptive
+    // tessellation alone, so its move changes nothing drawn then. A realtime preview names it anew when it is turned on and
+    // when the view has moved far: the user's Hyundai, which has nothing cut by the view, was prepared whole for it each time
+    // realtime was turned off and on again (0.9 s, 2026-12-23). It stays edited until a full preparation takes it.
+    const rdl::SceneObject* idleDicingCamera() const {
+        if (!plan || plan->dicedByCamera) return nullptr;
+        try {
+            return source->getSceneVariables().get<rdl::SceneObject*>("dicing_camera");
+        } catch (...) {
+            return nullptr;
+        }
+    }
     // Whether every object edited since the last full preparation is the camera the scene renders through (the source's
     // objects stay dirty until a full preparation has taken them into the canonical copy and commits them).
     // Render outputs may be edited too (outputsRenamed): the kit names each preview's files anew, so every edit of a
@@ -1009,11 +1028,12 @@ struct Scene {
     // says changed: that is since its last update(), which nothing here calls, so every attribute ever set.
     bool onlyCameraDirty() {
         const rdl::SceneObject* camera = xpu2::interactive::cpu::sceneCamera(*source);
+        const rdl::SceneObject* dicing = idleDicingCamera();
         bool cameraDirty = false;
         outputsRenamed = false;
         for (auto it = source->beginSceneObject(); it != source->endSceneObject(); ++it) {
             if (!it->second->isDirty()) continue;
-            if (it->second == camera) {
+            if (it->second == camera || it->second == dicing) {
                 cameraDirty = true;
                 continue;
             }
@@ -1025,6 +1045,44 @@ struct Scene {
         }
         // Outputs renamed alone (a preview sent again as it was) are taken the same way.
         return cameraDirty || outputsRenamed;
+    }
+    // Whether the edit is of materials and their maps alone. (Outputs too: the session's own, Rhea's among them, stay
+    // dirty, and none changes the scene's light. Nor does a camera, which stays dirty from its quick moves until the next
+    // whole preparation: the store holds the light of places, not of the view.)
+    bool onlyMaterialsDirty() const {
+        const rdl::SceneObject* dicing = idleDicingCamera();
+        bool any = false;
+        for (auto it = source->beginSceneObject(); it != source->endSceneObject(); ++it) {
+            const rdl::SceneObject& o = *it->second;
+            if (!o.isDirty() || &o == dicing || o.isA<rdl::RenderOutput>() || o.isA<rdl::Camera>()) continue;
+            if (!o.isA<rdl::Material>() && !o.isA<rdl::Map>() && !o.isA<rdl::NormalMap>()) {
+                std::printf("MoonRay XPU2: not materials alone: %s changed\n", o.getName().c_str());
+                return false;
+            }
+            any = true;
+        }
+        return any;
+    }
+    // The meshes that wear a material the edit changed, itself or through its maps (materialsGone); none where it changed a
+    // light too, or the meshes are not the ones before.
+    void findMaterialsGone(const cpu::PlanView& before) {
+        materialsGone.clear();
+        if (!before || !plan || !plan->source || !plan->source->routing || !plan->source->routing->scene ||
+            !async::CpuScene::sameGeometry(*before, *plan))
+            return;
+        const auto& scene = *plan->source->routing->scene;
+        for (const std::string& id : scene.changes.affected) {
+            const auto it = scene.entities.find(id);
+            if (it == scene.entities.end()) continue;
+            const ix::Kind kind = it->second->kind;
+            if (kind == ix::Kind::Light || kind == ix::Kind::Environment || kind == ix::Kind::Volume) return;
+        }
+        std::vector<std::uint8_t> changedMaterial(plan->materialNames.size(), 0);
+        for (size_t i = 0; i < changedMaterial.size(); ++i)
+            changedMaterial[i] = scene.changes.affected.count(ri::objectId(plan->materialNames[i])) ? 1 : 0;
+        materialsGone.assign(plan->meshes.size() + 1, 0);
+        for (size_t i = 0; i < plan->meshes.size(); ++i)
+            if (plan->meshes[i].material < changedMaterial.size()) materialsGone[i + 1] = changedMaterial[plan->meshes[i].material];
     }
     // Two outputs the same but for the files they go to and the scene objects they came from.
     static bool sameOutput(const aov::Output& a, const aov::Output& b) {
@@ -1110,11 +1168,16 @@ struct Scene {
         changed = true;
         cameraOnly = plan && onlyCameraDirty();
         placementOnly = !cameraOnly && basePlan && !coarse && onlyPlacementsDirty();
+        materialsOnly = !cameraOnly && !placementOnly && plan && !coarse && onlyMaterialsDirty();
     }
     // The plan for the scene as it stands; refusals throw cpu::Unsupported.
     void prepare() {
         placementEdit = false;
+        materialsGone.clear();
         if (!changed) return;
+        const cpu::PlanView before = plan;
+        const bool materialsAlone = materialsOnly;
+        materialsOnly = false;
         cameraEdit = cameraOnly;
         cameraFrom.reset();
         placedFrom.reset();
@@ -1329,6 +1392,7 @@ struct Scene {
         if (!lastFolder.empty()) fs::remove_all(lastFolder, ignored);
         lastFolder = folder;
         changed = false;
+        if (materialsAlone) findMaterialsGone(before);
         cameraGeometryStale = false;  // tessellated for the camera as it now is
         if (!coarse) keepBase(plan);
         else basePlan.reset();
@@ -2267,10 +2331,12 @@ public:
     ~FadingShared() {
         stop = true;
         if (ticker.joinable()) ticker.join();
+        if (waiter.joinable()) waiter.join();
     }
     bool ready() { return image.ready(); }
     template <class Sample>
     bool publish(const std::string& generation, const std::string& key, unsigned width, unsigned height, Sample sample) {
+        late.have = false;  // a newer picture than the one that waits (publishSoon)
         if (f.active && (key != f.key || width != f.w || height != f.h)) f.active = false;
         const double s = f.active ? weight() : 1.0;
         const bool ended = f.active && s >= 1.0;
@@ -2300,6 +2366,25 @@ public:
         if (ok) lastKey = key, lastW = width, lastH = height, lastAt = std::chrono::steady_clock::now();
         if (ended) said("the session's next picture as it is");
         return ok;
+    }
+    // A picture not to be lost where the kit has not taken the last one yet (it takes one at a time, and Modo's thread is
+    // held by Modo's own drawing after a camera move: 0.3 s on the user's Hyundai, 2026-12-23, where the move's finished
+    // picture was dropped and the screen waited for XPU2's first samples): published now, else kept, the newest alone, and
+    // published within 2 ms of there being room. Any picture published meanwhile takes its place.
+    template <class Sample>
+    bool publishSoon(const std::string& generation, const std::string& key, unsigned width, unsigned height, Sample sample, std::mutex& lock) {
+        if (publish(generation, key, width, height, sample)) return true;
+        if (f.active) return false;  // the fade's ticker publishes it
+        const size_t n = size_t(width) * height;
+        late.rgb.resize(n * 3);
+        for (size_t i = 0; i < n; ++i) sample(i, &late.rgb[i * 3]);
+        late.generation = generation, late.key = key, late.w = width, late.h = height, late.have = true;
+        if (!waiting) {
+            if (waiter.joinable()) waiter.join();  // gone by itself (its last act, under the lock: waiting cleared)
+            waiting = true;
+            waiter = std::thread([this, &lock] { wait(lock); });
+        }
+        return false;
     }
     // The fade begun from the picture on screen (the last handed over, of this key and size), over seconds. False:
     // nothing of that key and size on screen, or no fade (seconds 0).
@@ -2392,12 +2477,32 @@ private:
         double seconds = 0;
         unsigned pictures = 0, ticks = 0;
     } f;
+    // The picture that waits for room (publishSoon).
+    struct Late {
+        bool have = false;
+        std::string key, generation;
+        unsigned w = 0, h = 0;
+        std::vector<float> rgb;
+    } late;
     std::string lastKey;
     unsigned lastW = 0, lastH = 0;
     std::chrono::steady_clock::time_point lastAt;
-    std::thread ticker;
+    std::thread ticker, waiter;
     std::atomic<bool> stop{false};
-    bool running = false;  // under the lock
+    bool running = false, waiting = false;  // under the lock
+    void wait(std::mutex& lock) {
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            std::lock_guard<std::mutex> hold(lock);
+            if (!stop && late.have && !image.ready()) continue;
+            if (!stop && late.have) {
+                const std::vector<float> rgb = std::move(late.rgb);
+                publish(late.generation, late.key, late.w, late.h, [&](size_t i, float* px) { std::copy_n(&rgb[i * 3], 3, px); });
+            }
+            waiting = false;
+            return;
+        }
+    }
     void said(const char* how) const {
         std::printf("MoonRay XPU2: Rhea: faded in over %.3f s (%u pictures of the session's blended, %u again by the fade; %s)\n",
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - f.began).count(), f.pictures, f.ticks, how);
@@ -2811,6 +2916,10 @@ int session(const Args& args, const fs::path& directory) {
     const fs::path mailbox = directory / "command.txt";
     ModoSceneCommand command(std::getenv("MOONRAY_MODO_COMMAND"));
     auto waiting = [&] { return command.enabled() ? command.ready() : fs::exists(mailbox); };
+    // The kit reads an edit in Modo (from when Modo tells of it until the scene is sent): XPU2's workers wait (Watch::hold).
+    // The picture is about to be out of date, and beside them Modo's thread read the user's Hyundai in 0.50 s in place of
+    // 0.28 (2026-12-23). XPU2_SESSION_HOLD=0: never.
+    const bool holds = envOn("XPU2_SESSION_HOLD", true);
     auto event = [](const char* kind, const std::string& id) { modoProtocolLine(std::string("@@MODO_SESSION ") + kind + " " + id); };
     std::string id = std::getenv("MOONRAY_MODO_GENERATION") ? std::getenv("MOONRAY_MODO_GENERATION") : "0";
     const bool useShared = std::getenv("MOONRAY_MODO_SHARED") != nullptr;
@@ -2883,6 +2992,17 @@ int session(const Args& args, const fs::path& directory) {
     // Rhea's radiance cache (rhea/rhea_cache.h): what the store learned of a scene kept for realtime turned on again on it,
     // in memory or on disk (XPU2_SESSION_RHEA_CACHE), flushed by the kit (flush.stamp).
     rhea::StoreCache rheaCache;
+    // The live store's scene's key while a thread makes it (behind the first picture), and its taking: before the scene it
+    // reads is edited, and before anything asks for the key.
+    std::future<std::string> rheaKeyJob;
+    auto rheaKeyed = [&] {
+        if (!rheaKeyJob.valid()) return;
+        try {
+            rheaCache.liveKey = rheaKeyJob.get();
+        } catch (const std::exception&) {
+            rheaCache.liveKey.clear();  // the store is not set aside, no more
+        }
+    };
     // How its cells are made, known before the first scene: a kept store is taken back (StoreCache::restore) before a
     // realtime frame has read its options, and one made another way is not read (ObjectStore::shapeFlags: a cache on disk
     // was never taken back by a session's first scene).
@@ -2960,6 +3080,10 @@ int session(const Args& args, const fs::path& directory) {
     // drag's step, and every fill step's samples were thrown away.
     cpu::PlanView rheaHarvestPlan;
     size_t rheaHarvested = 0;  // pixels learned from harvests, since the session began
+    const bool rheaHarvestNew = envOn("XPU2_SESSION_RHEA_HARVEST_NEW", true);
+    // What a learning pass asks as it goes: the kit's next command waits, and the pass makes way for its picture
+    // (Realtime::learn). XPU2_SESSION_RHEA_LEARN_STOPS=0: each pass to its end first, as before 2026-12-23.
+    const std::function<bool()> rheaStops = envOn("XPU2_SESSION_RHEA_LEARN_STOPS", true) ? std::function<bool()>(waiting) : std::function<bool()>();
     auto rheaHarvest = [&]() -> size_t {
         const cpu::PlanView hp = std::move(rheaHarvestPlan);
         rheaHarvestPlan.reset();
@@ -3002,8 +3126,10 @@ int session(const Args& args, const fs::path& directory) {
             }
         }
         if (!any) return 0;
-        rheaView.learnBegin();
-        const size_t learned = rheaView.learn(*hp, h, scene.cpuScene.get());
+        // What its pictures had not taught the store already (learn counts each pixel's samples since the frame began): begun
+        // anew, every sample of the frame went in twice. XPU2_SESSION_RHEA_HARVEST_NEW=0: so, as before 2026-12-23.
+        if (!rheaHarvestNew) rheaView.learnBegin();
+        const size_t learned = rheaView.learn(*hp, h, scene.cpuScene.get(), 0, 0, rheaStops, false);
         rheaHarvested += learned;
         return learned;
     };
@@ -3087,12 +3213,46 @@ int session(const Args& args, const fs::path& directory) {
         return changed;
     };
     // Phase one given the card (on, where it may), or not (its view done): its three ways in (rhea::ObjectWarp).
+    // The store's copy on the card brought up to date: the pages of cells written since the last sending, or the whole after
+    // it grew. Its bytes.
+    // stop: asked as it goes; what has not gone then goes with the next sending.
+    std::vector<std::pair<size_t, size_t>> rheaCardLeft;
+    auto rheaSendStore = [&](const std::function<bool()>* stop = nullptr) -> size_t {
+        gpu->use();
+        const auto& slots = rheaView.store.cardSlots();
+        const auto& extras = rheaView.store.cardExtras();
+        const auto& grads = rheaView.store.cardGrads();
+        const bool whole = rheaView.store.cardChanges(rheaCardPages);
+        const size_t sent = gpu->rheaStoreSync(slots.data(), extras.size() == slots.size() ? extras.data() : nullptr, slots.size(), whole, rheaCardPages,
+                                               (rheaView.store.op.sparse || rheaView.store.op.lightOnly) && grads.size() == slots.size() ? grads.data() : nullptr,
+                                               stop, &rheaCardLeft);
+        rheaView.store.cardAgain(rheaCardLeft);
+        return sent;
+    };
+    // Sent as it learns, for the next camera move to find it there: a picture's learning writes to most of its pages, and
+    // 46 to 92 MB of them went ahead of the move's first picture (81 to 152 ms on the user's Hyundai, 2026-12-23).
+    // XPU2_SESSION_RHEA_SEND_AHEAD=0: at the move, as before.
+    const bool rheaSendAhead = envOn("XPU2_SESSION_RHEA_SEND_AHEAD", true);
+    auto rheaStoreAhead = [&] {
+        if (rheaSendAhead && rheaCardStore && rheaCardHits && gpu && gpuUsable && gpuPlan && !rheaView.store.empty()) rheaSendStore(&rheaStops);
+    };
+    // The card still at the stopped frame's launches (each of their 65,536 threads ends the path it has in hand, up to 0.4 s
+    // on the user's Hyundai, 2026-12-23): the picture by the CPU, which draws one in about the card's time, and does not
+    // wait. XPU2_SESSION_RHEA_BUSY_CPU=0: by the card, behind them.
+    const bool rheaBusyCpu = envOn("XPU2_SESSION_RHEA_BUSY_CPU", true);
+    // A camera move's pictures kept for the kit where it is not ready for one (FadingShared::publishSoon).
+    // XPU2_SESSION_RHEA_SHOW_LATE=0: the finished one waited 50 ms and was dropped, as before.
+    const bool rheaShowLate = envOn("XPU2_SESSION_RHEA_SHOW_LATE", true);
     auto rheaUseCard = [&](bool on) {
         rhea::ObjectWarp& ow = rheaView.objectWarp;
         ow.cardTrace = nullptr, ow.cardBegin = nullptr, ow.cardEnd = nullptr, ow.cardStore = nullptr, ow.cardSmooth = nullptr, ow.cardLines = nullptr;
         if (!on || !rheaCardHits || !gpu || !gpuUsable || !gpuPlan || !scene.plan || !scene.cpuScene || scene.plan->cpuOnlyMeshes != 0 ||
             sceneHasCpuAloneObjects || !async::CpuScene::sameGeometry(*gpuPlan, *scene.plan))
             return;
+        if (rheaBusyCpu) {
+            gpu->use();
+            if (gpu->rendering()) return;
+        }
         ow.cardTrace = [&](const surface::Ray* rays, size_t count, resume::Hit* hits, rheastore::Look* looks) {
             gpu->use();
             return gpu->firstHits(rays, count, hits, looks);
@@ -3118,13 +3278,7 @@ int session(const Args& args, const fs::path& directory) {
         if (rheaCardStore)
             ow.cardStore = [&](const rheastore::View& v) {
                 const auto began = Clock::now();
-                gpu->use();
-                const auto& slots = rheaView.store.cardSlots();
-                const auto& extras = rheaView.store.cardExtras();
-                const auto& grads = rheaView.store.cardGrads();
-                const bool whole = rheaView.store.cardChanges(rheaCardPages);
-                rheaCardSent = gpu->rheaStoreSync(slots.data(), extras.size() == slots.size() ? extras.data() : nullptr, slots.size(), whole, rheaCardPages,
-                                                  (rheaView.store.op.sparse || rheaView.store.op.lightOnly) && grads.size() == slots.size() ? grads.data() : nullptr);
+                rheaCardSent = rheaSendStore();
                 const bool ok = gpu->rheaStoreView(v);
                 rheaCardSyncSeconds = std::chrono::duration<double>(Clock::now() - began).count();
                 return ok;
@@ -3363,6 +3517,11 @@ int session(const Args& args, const fs::path& directory) {
     }();
     size_t rheaDragLearned = 0;
     unsigned rheaDragBursts = 0;
+    // The most weight a cell keeps through an edit of materials (ObjectStore::forget): a pixel of 64 samples weighs 1.
+    const double rheaKeptWeight = [] {
+        const char* v = std::getenv("XPU2_SESSION_RHEA_KEPT_WEIGHT");
+        return v ? std::clamp(std::atof(v), 0.0, 1e6) : 0.25;
+    }();
     // Items moved by their transforms in this command (Scene::placementEdit), drawn as a camera move is: phase one from the
     // store through the CPU's scene as it now stands, ahead of the GPU, and XPU2 held through a drag. The warp alone would
     // leave the item where it was (it moves the last picture for the camera). XPU2_SESSION_RHEA_ITEM_MOVES=0: an edit, as
@@ -3411,7 +3570,7 @@ int session(const Args& args, const fs::path& directory) {
         }
         if (!x.failed) {
             rheaView.learnBegin();
-            rheaDragLearned += rheaView.learn(*p, x, learnScene.get(), rheaAheadDespeckle, rheaAheadCoarser);
+            rheaDragLearned += rheaView.learn(*p, x, learnScene.get(), rheaAheadDespeckle, rheaAheadCoarser, rheaStops, false);
         }
         scene.cpuScene = std::make_unique<async::CpuScene>(scene.plan, std::move(*learnScene));
         if (card && !rheaAheadCard) gpu->updateCamera(gpuPlan);
@@ -3449,11 +3608,13 @@ int session(const Args& args, const fs::path& directory) {
                 if (shared.begin(key, w, h, rheaFadeSeconds, sharedMutex))
                     std::printf("MoonRay XPU2: Rhea: phase one fades in over the picture on screen (%.2f s)\n", rheaFadeSeconds);
             }
-            shared.publish(id, key, w, h, [&](size_t i, float* px) {
+            auto sample = [&](size_t i, float* px) {
                 px[0] = rgb[i * 3];
                 px[1] = rgb[i * 3 + 1];
                 px[2] = rgb[i * 3 + 2];
-            });
+            };
+            if (rheaShowLate) shared.publishSoon(id, key, w, h, sample, sharedMutex);
+            else shared.publish(id, key, w, h, sample);
         };
         auto ready = [&] {
             std::lock_guard<std::mutex> lock(sharedMutex);
@@ -3484,7 +3645,7 @@ int session(const Args& args, const fs::path& directory) {
         rheaView.onStage = nullptr, rheaView.traceScene = nullptr;
         rheaUseCard(false);
         if (!first) return false;
-        if (shownStage) {
+        if (shownStage && !rheaShowLate) {
             const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
             while (!ready() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
@@ -3730,6 +3891,7 @@ int session(const Args& args, const fs::path& directory) {
         });
         try {
             gpu = gpuLane(p, {}, cards[0]);
+            if (rheaWanted) gpu->besideReady();  // Rhea's launches beside XPU2's (async_gpu.h Beside), made ready ahead
             for (size_t k = 1; k < cards.size(); ++k) {
                 try {
                     gpu->follow(gpuLane(p, {}, cards[k], int(k)));
@@ -3801,6 +3963,7 @@ int session(const Args& args, const fs::path& directory) {
                             laneFailed = std::current_exception();
                         }
                     };
+                rheaKeyed();
                 scene.prepare();
                 scene.alongside = nullptr;
                 // XPU2 RT (Rhea): an edit other than the camera alone forgets what Rhea holds (its meshes or light may differ).
@@ -3810,7 +3973,30 @@ int session(const Args& args, const fs::path& directory) {
                 // set aside under its scene's key, and a realtime scene's store taken back where its key was kept.
                 if (rheaWanted && rheaCache.on() && rheaCache.flushAsked(rheaView.store))
                     std::printf("MoonRay XPU2: Rhea: radiance cache flushed\n");
-                if (rheaWanted && fresh && !scene.cameraFrom) {
+                // Materials alone edited: the light the store holds is still the scene's but where those materials are, so all
+                // the rest is kept, and phase one draws the edit from it at once, ahead of the card's new scene; XPU2's samples
+                // follow over it. (The user, 2026-12-23: "near immediate feedback like MoonLightIPR". The store was let go
+                // with every edit, and an edit's first picture was XPU2's, over a second later.) XPU2_SESSION_RHEA_KEEP_LIGHT=0:
+                // as any other edit.
+                const bool rheaKeeps = rheaWanted && fresh && !scene.cameraFrom && !scene.cameraEdit && !scene.materialsGone.empty() &&
+                                       !rheaView.store.empty() && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_KEEP_LIGHT", true);
+                bool rheaKeyLater = rheaKeeps;
+                // Realtime turned on again where it stood (the kit lets go of the dicing camera, nothing the picture shows): drawn
+                // from the store at once, as a store taken back is; XPU2's first samples took half a second to come.
+                const bool rheaAgain = rheaWanted && fresh && scene.cameraFrom && !rheaDragStep && !rheaWasDragging && !rheaView.store.empty() &&
+                                       scene.plan && scene.plan->realtime && !rheaView.movedSince(*scene.plan);
+                if (rheaAgain) rheaView.forgetSeen();
+                if (rheaKeeps) {
+                    const auto keepBegan = Clock::now();
+                    const size_t cellsBefore = rheaView.store.cells();
+                    rheaView.materialsEdited(scene.materialsGone, rheaKeptWeight);
+                    rheaCache.liveKey.clear();  // its scene's key is made after the first picture (below)
+                    size_t objects = 0;
+                    for (const std::uint8_t g : scene.materialsGone) objects += g;
+                    std::printf("MoonRay XPU2: Rhea: materials alone changed, on %zu objects: %zu of the store's %zu cells kept, in %.1f ms\n", objects,
+                                rheaView.store.cells(), cellsBefore, std::chrono::duration<double>(Clock::now() - keepBegan).count() * 1000.0);
+                }
+                if (rheaWanted && fresh && !scene.cameraFrom && !rheaKeeps) {
                     if (!scene.cameraEdit) {
                         rheaCache.park(rheaView.store);
                         rheaView.reset();
@@ -3822,6 +4008,12 @@ int session(const Args& args, const fs::path& directory) {
                             std::printf("MoonRay XPU2: Rhea: radiance cache %s%s%s\n", rheaCache.modeName(), rheaCache.mode == rhea::StoreCache::Disk ? " in " : "",
                                         rheaCache.mode == rhea::StoreCache::Disk ? rheaCache.folder.u8string().c_str() : "");
                         }
+                        // Nothing kept that it could name: made behind the first picture (rheaKeyLater), which waited 0.15 s for it
+                        // on the user's Hyundai.
+                        rheaKeyLater = rheaCache.mode != rhea::StoreCache::Disk && !rheaCache.keptStores() && envOn("XPU2_SESSION_RHEA_KEY_LATER", true);
+                    }
+                    if (rheaKeyLater) rheaView.storeOptions();
+                    else if (rheaCache.on() && scene.plan && scene.plan->realtime && scene.plan->source && scene.plan->source->routing) {
                         const auto keyBegan = Clock::now();
                         const double hashedBefore = rheaCache.keys.hashedBytes;
                         // The canonical copy as last published, and the objects the fast paths edited since read from the scene.
@@ -3854,7 +4046,7 @@ int session(const Args& args, const fs::path& directory) {
                     rheaFadeIn = true, rheaFadeSeconds = rheaDragFadeIn;
                 } else if (rheaDragStep) {
                     // A drag's later step: its first step's fade goes on (it ends by itself within rheaDragFadeIn).
-                } else if (fresh && (scene.cameraFrom || scene.cameraEdit)) {
+                } else if (fresh && (scene.cameraFrom || scene.cameraEdit) && !rheaAgain) {
                     std::lock_guard<std::mutex> lock(sharedMutex);
                     shared.end();
                 } else if (fresh && rheaWanted && rheaCacheFade > 0) {
@@ -3864,6 +4056,12 @@ int session(const Args& args, const fs::path& directory) {
                     (rheaView.movedSince(*scene.plan) || rheaItemMoves()) &&
                     rhea::unsupported(*scene.plan).empty())
                     rheaEarlyDone = rheaEarlyPhaseOne();
+                // The live store's scene, for it to be set aside under and taken back (rhea_cache.h), on a thread beside XPU2's
+                // frame: joined before anything edits the scene it reads, or asks for the key (rheaKeyed).
+                if (rheaKeyLater && rheaCache.on() && scene.plan && scene.plan->source && scene.plan->source->routing)
+                    rheaKeyJob = std::async(std::launch::async, [&rheaCache, index = scene.plan->source->routing->scene, source = scene.source.get()] {
+                        return rheaCache.keys.of(index, source);
+                    });
                 drainGpu();
                 // The stopped frame's samples the card finished behind it, into the store (rheaHarvest): after this
                 // command's first picture, before the card takes anything new.
@@ -3910,6 +4108,7 @@ int session(const Args& args, const fs::path& directory) {
                     }
                     if (!gpu || !gpuUsable || gpuPlan == scene.plan) {
                         const auto held = Clock::now();
+                        rheaView.store.finish(&rheaStops);
                         rheaLearnDrag();  // the card's idle time: XPU2's samples of this view into the store (once a step)
                         while (!waiting() && std::chrono::duration<double>(Clock::now() - held).count() < rheaDragWait)
                             std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -4016,6 +4215,7 @@ int session(const Args& args, const fs::path& directory) {
                 bool held = false;
                 async::Watch watch;
                 watch.stop = waiting;
+                watch.hold = [&] { return holds && command.held(); };
                 watch.drain = [&] {
                     if (asked("drain.txt", nullptr)) {
                         fs::remove(directory / "drain.txt", ignored);
@@ -5246,14 +5446,17 @@ int session(const Args& args, const fs::path& directory) {
                     // at each pass between XPU2's launches. XPU2_SESSION_RHEA_LEARN_DURING=1: at each pass, as before.
                     const bool learnDuring = envOn("XPU2_SESSION_RHEA_LEARN_DURING", !rheaWhole);
                     rest.previewResult = [&](const async::RenderResult& sofar, double fraction) {
+                        if (rheaHarvestNew && waiting()) return;  // the kit's next command first; these samples are harvested after it
                         lastFraction = fraction;
                         if (rheaView.op.learnRaw && learnDuring) {
                             const U32 retired = renderer->retiredPasses();
                             if (retired > learnedPasses || std::chrono::duration<double>(Clock::now() - lastLearn).count() > 0.5) {
                                 learnedPasses = retired, lastLearn = Clock::now();
-                                learnedPixels += rheaView.learn(*scene.plan, sofar, scene.cpuScene.get());
+                                learnedPixels += rheaView.learn(*scene.plan, sofar, scene.cpuScene.get(), 0, 0, rheaStops);
+                                if (!waiting()) rheaStoreAhead();
                             }
                         }
+                        if (waiting()) return;  // the kit's next command: this picture is not made
                         if (passMode) {
                             // Only pictures of whole passes, the seed's first (every region of it in): XPU2's grid whole.
                             const U32 passes = renderer->picturedPasses();
@@ -5276,9 +5479,11 @@ int session(const Args& args, const fs::path& directory) {
                             // The regions finished, with phase one's head start; the store's source without it.
                             async::RenderResult withStart;
                             started = rheaView.headStart(sofar, withStart);
+                            if (waiting()) return;
                             if (started) {
                                 ++headStarted;
                                 rheaView.completeWarp(withStart, fade.alpha, merged);
+                                if (waiting()) return;
                                 coverage = rheaView.completeWarp(sofar, fade.alpha, source);
                             } else
                                 coverage = rheaView.completeWarp(sofar, fade.alpha, merged);  // the share wholly XPU2's
@@ -5343,13 +5548,19 @@ int session(const Args& args, const fs::path& directory) {
                     }
                     // A stop leaves the GPU's launches out behind it: the next move's phase one comes first (drainGpu after).
                     o.abandonOnCancel = envOn("XPU2_SESSION_RHEA_EARLY", true);
+                    // And cut short, for the card to trace that phase one's rays at once (XPU2_SESSION_RHEA_CUT=0: they run on).
+                    o.cutOnAbandon = envOn("XPU2_SESSION_RHEA_CUT", true);
                     rheaStatus(rheaKnown, true);  // XPU2 teaching the store
                     const async::RenderResult x = renderer->render(o);
                     const size_t pixels = size_t(width) * height;
-                    // What XPU2 rendered, to its end or its stop (a drag's next step: whatever its samples reached).
-                    if (rheaView.op.learnRaw && !x.failed) learnedPixels += rheaView.learn(*scene.plan, x, scene.cpuScene.get());
                     // Stopped with its GPU launches left out: their samples harvested by the next command (rheaHarvest).
                     if (x.cancelled && o.abandonOnCancel && lane && envOn("XPU2_SESSION_RHEA_HARVEST", true)) rheaHarvestPlan = scene.plan;
+                    // What XPU2 rendered, to its end or its stop (a drag's next step: whatever its samples reached): learned now, or
+                    // with the harvest, behind the next command's first picture.
+                    if (rheaView.op.learnRaw && !x.failed && !(rheaHarvestPlan && rheaHarvestNew)) {
+                        learnedPixels += rheaView.learn(*scene.plan, x, scene.cpuScene.get(), 0, 0, rheaStops, false);
+                        if (!waiting()) rheaStoreAhead();
+                    }
                     if (!x.cancelled && !x.failed) {
                         size_t reached = 0;
                         for (size_t i = 0; i < x.counts.size(); ++i) reached += x.counts[i] > 0;
@@ -5731,7 +5942,7 @@ int session(const Args& args, const fs::path& directory) {
         shared.sayHashes(id);
         event(complete ? "DONE" : "CANCELED", id);
         // Rhea's radiance cache on disk: the store written as a realtime frame ends, at most every 30 s while it learns.
-        if (complete && rheaWanted) rheaCache.saveLive(rheaView.store, 30.0);
+        if (complete && rheaWanted) rheaKeyed(), rheaCache.saveLive(rheaView.store, 30.0);
         // The camera at rest, the frame ended: views about it learned ahead (rheaLearnAhead) while no command waits.
         if (complete && rheaWanted && !standalone().on) rheaLearnAhead();
         // A render on its own ends with its frame.
@@ -5767,6 +5978,7 @@ int session(const Args& args, const fs::path& directory) {
         if (mode_ == "quit") {
             // Rhea's radiance cache: a flush the kit asked for first (Clear Radiance Cache leaves nothing to write), then
             // on disk what is not written yet (rhea/rhea_cache.h).
+            rheaKeyed();
             if (rheaWanted && rheaCache.on()) {
                 if (rheaCache.flushAsked(rheaView.store)) std::printf("MoonRay XPU2: Rhea: radiance cache flushed\n");
                 rheaCache.saveAll(rheaView.store);
@@ -5775,6 +5987,7 @@ int session(const Args& args, const fs::path& directory) {
             return 0;
         }
         try {
+            rheaKeyed();  // its thread reads the scene
             if (mode_ == "full") {
                 std::vector<std::string> list;
                 for (size_t at = 0;;) {

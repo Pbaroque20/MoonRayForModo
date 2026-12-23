@@ -48,5 +48,17 @@ public:
         if(std::find(views.begin(),views.end(),view)!=views.end())return measure(views);
         views.push_back(view);auto usage=measure(views);retained_.push_back(view);return usage;
     }
+    // As admit, without the count where the versions fit even if they shared nothing (each one's own bytes): buffer by
+    // buffer, 62,201 entities took 50 ms of every edit (the user's Hyundai, 2026-12-23).
+    void take(const indexed::View& view){
+        if(!view)throw std::invalid_argument("Missing candidate snapshot");
+        auto views=live();
+        if(std::find(views.begin(),views.end(),view)!=views.end())return;
+        views.push_back(view);
+        bool fits=views.size()<=limits_.versions;size_t left=limits_.bytes;
+        for(const auto& each:views){fits=fits&&each->residentBytes<=left;if(fits)left-=each->residentBytes;}
+        if(!fits)measure(views);
+        retained_.push_back(view);
+    }
 };
 }

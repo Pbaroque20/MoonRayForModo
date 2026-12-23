@@ -1505,6 +1505,7 @@ public:
     void begin(U32 samplesPerChunk, bool adaptive = false, bool partial = false) {
         if (!followers_.empty()) forwardOrDrop([&](GpuLane& f) { f.begin(samplesPerChunk, adaptive, partial); });
         cpu::need(plan_ && inFlight_.empty(), "GPU frame overlap");
+        rheaOutgrown_.clear();  // nothing out: freed at once
         cpu::need(!adaptive || single_ || programs_[1].pipeline, "No adaptive GPU program");
         program_ = &programs_[adaptive && !single_ ? 1 : 0];
         // A scene with volumes whose maps the card runs: the program with the mapped volume module, made the first time.
@@ -1558,6 +1559,12 @@ public:
     // Whether another launch may be queued now (at most two in flight).
     bool ready() const { return inFlight_.size() < 2 && paramsFree(); }
     unsigned inFlight() const { return unsigned(inFlight_.size()); }
+    // Whether a frame's launch still runs on the card, or is queued to: anything sent to it now waits for those.
+    bool rendering() const {
+        for (const Flight& f : inFlight_)
+            if (f.readback && f.readback->ended && driver.cuEventQuery_p(f.readback->ended->value) == CUDA_ERROR_NOT_READY) return true;
+        return false;
+    }
     U64 parkedOutstanding() const { return parkedTail_ - parkedIssued_; }
     U64 maxChunksPerLaunch() const { return options_.maxChunksPerLaunch; }
 
@@ -1627,6 +1634,7 @@ public:
         flight.refines = refineCount;
         flight.mayRefine = mayRefine;
         flight.samples = samples;
+        flight.params = static_cast<LaunchParams*>(slot.host->host());
         inFlight_.push_back(flight);
         published_ += count;
         parkedIssued_ = parkedEnd;
@@ -1653,6 +1661,13 @@ public:
         for (const Flight& f : inFlight_) {
             if (f.chain || !f.readback || !f.readback->begun) continue;
             const size_t slot = size_t(f.launch % Slots) * sizeof(U32);
+            // One not begun: its parameters, which the card copies from pinned memory only as it comes to them, name nothing
+            // to run. (Its counters pushed past alone, its threads each had a sample in hand by the time the write came.)
+            if (f.params && driver.cuEventQuery_p(f.readback->begun->value) == CUDA_ERROR_NOT_READY) {
+                f.params->itemEnd = f.params->itemBegin;
+                f.params->parkedEnd = f.params->parkedBegin;
+                f.params->refineInCount = 0;
+            }
             gpu::Driver::check(driver.cuStreamWaitEvent_p(cutStream_, f.readback->begun->value, 0));
             for (const size_t at : {offsetof(DeviceState, refineClaimed), offsetof(DeviceState, unparked), offsetof(DeviceState, claimed)})
                 gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(state_->pointer + at + slot, cutPast_->host(), sizeof(U32), cutStream_));
@@ -2026,9 +2041,60 @@ public:
             errorsPooled_ = false;
         }
     }
+    // Rhea's launches beside a frame's: while one stands, what Rhea asks of the card (its first hits, its store's copies, its
+    // smoothing and lines) goes to a stream, parameter slots and a pipeline of their own, so that it neither waits for
+    // XPU2's launches nor is refused by them. At a move of the camera at rest the stopped frame's two launches are still out
+    // (0.4 to 1 s on the user's Hyundai, 65,536 threads each with a path in hand): phase one was traced and looked up on the
+    // CPU instead, 0.6 to 0.8 s where the card takes hundredths. OptiX runs two launches at once only on separate pipelines
+    // (optixLaunch): this one is the same ray generation, miss and hit programs without the callables, which those modes
+    // never call, linked anew from the programs compiled, nothing compiled for it. XPU2_RHEA_BESIDE=0: none (the lane's own,
+    // with nothing of a frame's out, as before).
+    struct Beside {
+        GpuLane& lane;
+        const bool on;
+        explicit Beside(GpuLane& l) : lane(l), on(l.besideReady()) {
+            if (on) swap();
+        }
+        ~Beside() {
+            if (on) swap();
+        }
+        Beside(const Beside&) = delete;
+        Beside& operator=(const Beside&) = delete;
+        void swap() const {
+            std::swap(lane.stream_, lane.besideStream_);
+            std::swap(lane.params_, lane.besideParams_);
+        }
+        bool free() const { return on || lane.inFlight_.empty(); }
+        OptixPipeline pipeline() const { return on ? lane.programs_[0].beside : lane.program_->pipeline; }
+        const OptixShaderBindingTable* sbt() const { return on ? &lane.programs_[0].sbt : &lane.program_->sbt; }
+    };
+    // Its pipeline, stream and slots, made once (false: none, or it could not be made). Called ahead by a realtime session.
+    bool besideReady() {
+        if (besideTried_) return besideStream_ != nullptr;
+        besideTried_ = true;
+        if (const char* v = std::getenv("XPU2_RHEA_BESIDE"); v && *v == '0') return false;
+        const auto began = std::chrono::steady_clock::now();
+        try {
+            programs_[0].createBeside(*this);
+            for (auto& p : besideParams_) {
+                p.host = pinned(sizeof(LaunchParams));
+                p.device = device(sizeof(LaunchParams));
+                p.done = std::make_shared<gpu::Event>(driver);
+            }
+            gpu::Driver::check(driver.cuStreamCreate_p(&besideStream_, CU_STREAM_NON_BLOCKING));
+        } catch (const std::exception& e) {
+            std::printf("MoonRay XPU2: Rhea: no launches beside XPU2's: %s\n", e.what());
+            for (auto& p : besideParams_) p = {};
+            return false;
+        }
+        std::printf("MoonRay XPU2: Rhea: its launches go beside XPU2's (a pipeline of its own, %u bytes of stack, made in %.3f s)\n",
+                    programs_[0].besideStack, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
+        std::fflush(stdout);
+        return true;
+    }
     // Rhea's phase one (rhea/object_warp.h, realtime alone): the first hits of count rays on this card at once, each as the
     // path tracer's own (GpuBackend::trace, launch mode 5), the card's traversal flat in the scene's size where the CPU's
-    // grows with it. Only with nothing of a frame's out (inFlight() 0: a drag's steps, XPU2 held to the release) and a frame
+    // grows with it. Beside a frame's launches (Beside), or only with none out where it has no pipeline of its own; and a frame
     // begun on this scene before (its buffers made); false otherwise, the caller's CPU tracing them.
     // looks: each hit's lookup in Rhea's store on the card (rheaStoreSync, rheaStoreView; rhea/DESIGN.md 37), or none.
     bool firstHits(const surface::Ray* rays, size_t count, resume::Hit* out, rheastore::Look* looks = nullptr) {
@@ -2040,39 +2106,64 @@ public:
     // extras: each slot's view-dependent sums (rheastore::Extra), or none. (Pageable host memory: each copy is staged
     // before it returns, so the store may change after.)
     // grads: each slot's slope sums (rheastore::Grad: the sparse cache, rhea/DESIGN.md 43), or none.
+    // stop: asked between pieces of it (the kit's next command waits); the slots not sent then are put in left, for a later
+    // sending (none where the whole was to go: the next sends it whole).
     size_t rheaStoreSync(const rheastore::Entry* slots, const rheastore::Extra* extras, size_t count, bool whole,
-                         const std::vector<std::pair<size_t, size_t>>& ranges, const rheastore::Grad* grads = nullptr) {
+                         const std::vector<std::pair<size_t, size_t>>& ranges, const rheastore::Grad* grads = nullptr,
+                         const std::function<bool()>* stop = nullptr, std::vector<std::pair<size_t, size_t>>* left = nullptr) {
+        if (left) left->clear();
         if (!count) {
             rheaStoreSlots_ = 0, rheaViewReady_ = false;
             return 0;
         }
+        const Beside beside(*this);
         size_t sent = 0;
         const bool all = whole || !rheaStoreDevice_ || rheaStoreSlots_ != count || (extras != nullptr) != rheaStoreExtras_ ||
                          (grads != nullptr) != rheaStoreGrads_;
-        auto send = [&](B& buffer, const void* host, size_t size) {
-            const size_t bytes = count * size;
-            if (all) {
-                if (!buffer || buffer->bytes < bytes) buffer = device(bytes);
-                copyIn(buffer, host, bytes);
-                sent += bytes;
-                return;
-            }
-            for (const auto& [from, to] : ranges) {
-                const size_t b = (to - from) * size;
-                gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(buffer->pointer + from * size, static_cast<const char*>(host) + from * size, b, stream_));
-                sent += b;
-            }
+        struct Part {
+            B& buffer;
+            const char* host;
+            size_t size;
         };
-        send(rheaStoreDevice_, slots, sizeof(rheastore::Entry));
-        if (extras) send(rheaExtrasDevice_, extras, sizeof(rheastore::Extra));
-        if (grads) send(rheaGradsDevice_, grads, sizeof(rheastore::Grad));
+        std::vector<Part> parts{{rheaStoreDevice_, reinterpret_cast<const char*>(slots), sizeof(rheastore::Entry)}};
+        if (extras) parts.push_back({rheaExtrasDevice_, reinterpret_cast<const char*>(extras), sizeof(rheastore::Extra)});
+        if (grads) parts.push_back({rheaGradsDevice_, reinterpret_cast<const char*>(grads), sizeof(rheastore::Grad)});
+        if (all)
+            for (Part& p : parts) {
+                // Room for the store to double in (64 MB at most), and the buffer it outgrew kept till the next frame begins:
+                // CUDA's freeing of memory waits for every launch out, here before a camera move's first picture.
+                const size_t bytes = count * p.size;
+                if (p.buffer && p.buffer->bytes >= bytes) continue;
+                if (p.buffer) rheaOutgrown_.push_back(std::move(p.buffer));
+                p.buffer = device(bytes + std::min<size_t>(bytes, size_t(64) << 20));
+            }
         rheaStoreSlots_ = count, rheaStoreExtras_ = extras != nullptr, rheaStoreGrads_ = grads != nullptr;
+        const std::vector<std::pair<size_t, size_t>> everything{{0, count}};
+        const std::vector<std::pair<size_t, size_t>>& going = all ? everything : ranges;
+        constexpr size_t Piece = 16384;
+        for (size_t k = 0; k < going.size(); ++k)
+            for (size_t from = going[k].first; from < going[k].second; from += Piece) {
+                if (stop && *stop && (*stop)()) {
+                    if (all) rheaStoreSlots_ = 0, rheaViewReady_ = false;
+                    else if (left) {
+                        left->emplace_back(from, going[k].second);
+                        left->insert(left->end(), going.begin() + std::ptrdiff_t(k) + 1, going.end());
+                    }
+                    return sent;
+                }
+                const size_t many = std::min(going[k].second - from, Piece);
+                for (const Part& p : parts) {
+                    gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(p.buffer->pointer + from * p.size, p.host + from * p.size, many * p.size, stream_));
+                    sent += many * p.size;
+                }
+            }
         return sent;
     }
     // A view's lookup settings (the slots and mask filled in here); false where no store is on the card.
     bool rheaStoreView(const rheastore::View& v) {
         rheaViewReady_ = false;
         if (!rheaStoreDevice_ || !rheaStoreSlots_ || (rheaStoreSlots_ & (rheaStoreSlots_ - 1))) return false;
+        const Beside beside(*this);
         rheaViewHost_ = v;
         rheaViewHost_.slots = reinterpret_cast<const rheastore::Entry*>(rheaStoreDevice_->pointer);
         rheaViewHost_.mask = rheaStoreSlots_ - 1;
@@ -2087,7 +2178,8 @@ public:
     // none queued). Between them the caller works on (Rhea's coarse picture while the card traces the fine grid).
     bool firstHitsBegin(const surface::Ray* rays, size_t count, bool looks = false) {
         if (!count || firstPending_) return false;
-        if (!inFlight_.empty() || !paramsFree() || !program_ || !plan_ || !scene_.config || !scene_.materials || !scene_.aovTables || !scene_.geometry ||
+        const Beside beside(*this);
+        if (!beside.free() || !paramsFree() || !program_ || !plan_ || !scene_.config || !scene_.materials || !scene_.aovTables || !scene_.geometry ||
             !ring_ || !state_ || !parked_ || !lowFlags_ || !refines_ || !scene_.provSums || !scene_.provCounts || !scene_.sums ||
             !scene_.counts || !scene_.odd || count > 0xffffffffull)
             return false;
@@ -2116,7 +2208,7 @@ public:
         }
         auto& slot = takeParams(p);
         gpu::launched("first hits (Rhea)");
-        ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt, unsigned(count), 1, 1));
+        ox(optixLaunch(beside.pipeline(), stream_, slot.device->pointer, sizeof(LaunchParams), beside.sbt(), unsigned(count), 1, 1));
         copyOut(firstHitsHost_, firstHitsDevice_, hitBytes);
         if (firstLooking_) copyOut(firstLooksHost_, firstLooksDevice_, lookBytes);
         gpu::Driver::check(driver.cuEventRecord_p(firstHitsDone_->value, stream_));
@@ -2131,7 +2223,8 @@ public:
     // otherwise (the caller smooths on the CPU).
     bool rheaSmooth(const rheastore::SmoothNode* nodes, float* light, const rheastore::SmoothParams& settings, int passes) {
         const size_t count = size_t(settings.gw) * size_t(settings.gh);
-        if (!count || passes <= 0 || firstPending_ || !inFlight_.empty() || !paramsFree() || !program_ || !plan_ || !scene_.config) return false;
+        const Beside beside(*this);
+        if (!count || passes <= 0 || firstPending_ || !beside.free() || !paramsFree() || !program_ || !plan_ || !scene_.config) return false;
         const size_t nodeBytes = count * sizeof(rheastore::SmoothNode), lightBytes = count * 3 * sizeof(float);
         if (!smoothNodes_ || smoothNodes_->bytes < nodeBytes) smoothNodes_ = device(nodeBytes);
         for (B* b : {&smoothA_, &smoothB_})
@@ -2157,7 +2250,7 @@ public:
             p.smoothParams = reinterpret_cast<const void*>(smoothSettings_[size_t(k)]->pointer);
             auto& slot = takeParams(p);
             gpu::launched("Rhea smoothing");
-            ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt, unsigned(settings.gw),
+            ox(optixLaunch(beside.pipeline(), stream_, slot.device->pointer, sizeof(LaunchParams), beside.sbt(), unsigned(settings.gw),
                            unsigned(settings.gh), 1));
             // Each pass's slot held until its launch is done (its pinned copy of the parameters is read by the stream).
             if (smoothEvents_.size() < size_t(passes)) smoothEvents_.resize(size_t(passes));
@@ -2174,7 +2267,8 @@ public:
     // floats). Only with nothing of a frame's out, as firstHits; false otherwise (the caller finds them on the CPU).
     bool rheaLines(const surface::Camera& camera, const rheastore::LineSettings& settings, float* out) {
         const size_t count = size_t(settings.width) * size_t(settings.height);
-        if (!count || firstPending_ || !inFlight_.empty() || !paramsFree() || !program_ || !plan_ || !scene_.config) return false;
+        const Beside beside(*this);
+        if (!count || firstPending_ || !beside.free() || !paramsFree() || !program_ || !plan_ || !scene_.config) return false;
         const size_t bytes = count * sizeof(float);
         if (!lineCamera_) lineCamera_ = device(sizeof(surface::Camera));
         if (!lineSettings_) lineSettings_ = device(sizeof(rheastore::LineSettings));
@@ -2193,7 +2287,7 @@ public:
         p.lineOut = reinterpret_cast<float*>(lineOut_->pointer);
         auto& slot = takeParams(p);
         gpu::launched("Rhea outlines");
-        ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt, unsigned(settings.width),
+        ox(optixLaunch(beside.pipeline(), stream_, slot.device->pointer, sizeof(LaunchParams), beside.sbt(), unsigned(settings.width),
                        unsigned(settings.height), 1));
         copyOut(lineHost_, lineOut_, bytes);
         gpu::Driver::check(driver.cuEventRecord_p(lineDone_->value, stream_));
@@ -2809,6 +2903,8 @@ private:
         OptixModule modules[ModuleCount]{};
         OptixProgramGroup groups[32]{};  // five, and the callables (async_gpu_device.h's MaterialCall)
         OptixPipeline pipeline = nullptr;
+        OptixPipeline beside = nullptr;  // Rhea's launches beside a frame's (GpuLane::Beside)
+        unsigned besideStack = 0;
         B records;
         // The stack sizes (create) and the continuation stack's parts: the raygen's and a trace's, the volume module's
         // volume callables', its subsurface callable's; stackC as set (fitStack).
@@ -2998,7 +3094,22 @@ private:
             if (std::getenv("XPU2_ASYNC_STACKS")) std::fprintf(stderr, "continuation stack %u for the scene (volumes %d, subsurface %d)\n", c, int(volumes), int(subsurface));
             stackC = c;
         }
+        void createBeside(GpuLane& lane) {
+            const OptixPipelineCompileOptions po = pipelineOptions();
+            OptixPipelineLinkOptions link{};
+            link.maxTraceDepth = 1;
+            link.debugLevel = OPTIX_COMPILE_DEBUG_LEVEL_NONE;
+            char log[8192];
+            size_t length = sizeof(log);
+            ox(optixPipelineCreate(lane.optix_, &po, &link, groups, CallablesFirst, log, &length, &beside));
+            OptixStackSizes stacks{};
+            for (unsigned i = 0; i < CallablesFirst; ++i) ox(optixUtilAccumulateStackSizes(groups[i], &stacks));
+            besideStack = (stacks.cssRG + std::max({stacks.cssCH, stacks.cssMS, stacks.cssIS + stacks.cssAH, 512u}) + 15u) & ~15u;
+            ox(optixPipelineSetStackSize(beside, 0, 0, besideStack, 2));
+        }
         void destroy() noexcept {
+            if (beside) optixPipelineDestroy(beside);
+            beside = nullptr;
             if (pipeline) optixPipelineDestroy(pipeline);
             for (auto& g : groups)
                 if (g) optixProgramGroupDestroy(g);
@@ -3022,6 +3133,7 @@ private:
         bool chain = false;
         U64 refines = 0, mayRefine = 0;  // provisional samples it renders again; the most it may make
         U64 samples = 0;                 // its chunks' samples
+        LaunchParams* params = nullptr;  // its parameters as the card will copy them (pinned: cutShort)
     };
     // The pass chain's kernels and buffers (beginChain).
     struct Chain {
@@ -3963,7 +4075,7 @@ private:
             } else if (tex::widePage(texels)) {
                 const U32 count = source.bytes / tex::texelBytes(source.mip->format);
                 const size_t bytes = size_t(count) * tex::texelBytes(tex::wideFormat(source.mip->format));
-                auto own = pinned(bytes);
+                auto own = spare(bytes, true);
                 std::memcpy(own->host(), tex::pageAddress(texels), bytes);
                 fine_.wide.push_back(device(bytes));
                 gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(fine_.wide.back()->pointer, own->host(), bytes, stream_));
@@ -3994,7 +4106,7 @@ private:
         std::sort(copies.begin(), copies.end(), [](const Copy& a, const Copy& b) { return a.to < b.to; });
         size_t staged = 0;
         for (const Copy& c : copies) staged += c.size;
-        auto staging = pinned(std::max<size_t>(staged, 16));
+        auto staging = spare(std::max<size_t>(staged, 16), true);
         char* const host = static_cast<char*>(staging->host());
         for (size_t i = 0, at = 0; i < copies.size();) {
             const size_t from = at;
@@ -4012,10 +4124,11 @@ private:
         fine_.pending = std::move(deferred);
         fine_.pending.insert(fine_.pending.end(), later.begin(), later.end());
         if (!updates.empty()) {
-            auto list = pinned(updates.size() * sizeof(TileUpdate));
-            std::memcpy(list->host(), updates.data(), updates.size() * sizeof(TileUpdate));
-            auto deviceList = device(updates.size() * sizeof(TileUpdate));
-            copyIn(deviceList, list->host(), list->bytes);
+            const size_t listBytes = updates.size() * sizeof(TileUpdate);
+            auto list = spare(listBytes, true);
+            std::memcpy(list->host(), updates.data(), listBytes);
+            auto deviceList = spare(listBytes, false);
+            copyIn(deviceList, list->host(), listBytes);
             LaunchParams p = baseParams();
             p.mode = 1;
             p.updates = reinterpret_cast<const TileUpdate*>(deviceList->pointer);
@@ -4030,7 +4143,38 @@ private:
             extra.insert(extra.end(), {staging, list, deviceList});
             retire_.push_back({done, std::move(extra)});
         }
-        while (!retire_.empty() && retire_.front().first->ready()) retire_.pop_front();
+        while (!retire_.empty() && retire_.front().first->ready()) {
+            for (B& b : retire_.front().second) keepSpare(std::move(b));
+            retire_.pop_front();
+        }
+    }
+    // The commits' buffers (each one's staging, its list and the list's copy on the card), kept and used again. CUDA's
+    // freeing of memory waits for every launch on the card, and each commit freed the last one's: the thread that feeds the
+    // card, and looks for the kit's next command, stood still for as long as the launches out took (up to 0.4 s at a time on
+    // the user's Hyundai: a camera moved there was taken that much late, 2026-12-23). The smallest kept that is large enough
+    // and not many times too large; at most SpareBytes of each kind and 24 buffers, those over let go as before.
+    static constexpr size_t SpareBytes = size_t(96) << 20;
+    B spare(size_t bytes, bool host) {
+        auto& held = spares_[host ? 1 : 0];
+        size_t best = held.size();
+        for (size_t k = 0; k < held.size(); ++k)
+            if (held[k]->bytes >= bytes && (best == held.size() || held[k]->bytes < held[best]->bytes)) best = k;
+        if (best < held.size() && held[best]->bytes <= std::max<size_t>(bytes * 8, size_t(4) << 20)) {
+            B b = std::move(held[best]);
+            held.erase(held.begin() + std::ptrdiff_t(best));
+            return b;
+        }
+        size_t size = size_t(64) << 10;
+        while (size < bytes) size *= 2;
+        if (size > SpareBytes) size = bytes;  // too large to be kept: as much as it takes
+        return host ? pinned(size) : device(size);
+    }
+    void keepSpare(B b) {
+        if (!b) return;
+        auto& held = spares_[b->pinned ? 1 : 0];
+        size_t all = b->bytes;
+        for (const B& h : held) all += h->bytes;
+        if (all <= SpareBytes && held.size() < 24) held.push_back(std::move(b));
     }
 
     LaunchParams baseParams() const {
@@ -4226,6 +4370,7 @@ private:
         }
         inFlight_.clear();
         retire_.clear();
+        for (auto& held : spares_) held.clear();
         uploads_.clear();
         for (int k = 0; k < 2; ++k) uploadStaging_[k].reset(), uploadLanded_[k].reset(), uploadPending_[k] = false;
         scene_ = {};
@@ -4248,6 +4393,9 @@ private:
         cutPast_.reset();
         if (cutStream_) driver.cuStreamDestroy_v2_p(cutStream_);
         cutStream_ = nullptr;
+        for (auto& p : besideParams_) p = {};
+        if (besideStream_) driver.cuStreamDestroy_v2_p(besideStream_);
+        besideStream_ = nullptr;
         if (chain_.module) driver.cuModuleUnload_p(chain_.module);
         chain_ = {};
         mapped_.destroy();
@@ -4291,6 +4439,7 @@ private:
     size_t firstPending_ = 0;  // the rays of a firstHitsBegin not yet ended
     // Rhea's store on the card (rheaStoreSync, rheaStoreView) and its lookups each way (firstHits' looks).
     B rheaStoreDevice_, rheaExtrasDevice_, rheaGradsDevice_, rheaViewDevice_, firstLooksHost_, firstLooksDevice_;
+    std::vector<B> rheaOutgrown_;  // the store's buffers it outgrew, let go as the next frame begins (rheaStoreSync)
     size_t rheaStoreSlots_ = 0;
     bool rheaStoreExtras_ = false, rheaStoreGrads_ = false;
     // Rhea's smoothing on the card (rheaSmooth): the nodes, the light each way, each pass's settings.
@@ -4310,6 +4459,10 @@ private:
     std::vector<Refine> refinesOut_;
     std::array<B, Slots> refineIn_;
     std::array<ParamSlot, 8> params_;
+    // Rhea's own (Beside): its stream and parameter slots, and whether they were asked for.
+    CUstream besideStream_ = nullptr;
+    std::array<ParamSlot, 8> besideParams_;
+    bool besideTried_ = false;
     std::array<Readback, 4> readbacks_;
     std::array<B, 4> staging_;
     std::vector<B> uploads_;
@@ -4319,6 +4472,7 @@ private:
     bool uploadPending_[2] = {false, false};
     int uploadNext_ = 0;
     std::deque<std::pair<std::shared_ptr<gpu::Event>, std::vector<B>>> retire_;
+    std::vector<B> spares_[2];  // the commits' buffers kept to be used again (spare): the card's, and pinned
     std::deque<Flight> inFlight_;
     cpu::PlanView plan_;
     Scene scene_;

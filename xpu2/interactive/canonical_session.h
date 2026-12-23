@@ -87,7 +87,7 @@ public:
         // Backpressure before touching the native replica or writing any files.
         // Candidate construction is separately bounded by SceneIndex limits.
         const auto admitBegan=clock::now();
-        budget_.admit(candidate.view());
+        budget_.take(candidate.view());
         admitSeconds_=std::chrono::duration<double>(clock::now()-admitBegan).count();
         if(!fs::create_directory(folder))throw std::invalid_argument("Fresh staging directory required");
         try {

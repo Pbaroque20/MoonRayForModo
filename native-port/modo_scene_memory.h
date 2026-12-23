@@ -40,10 +40,14 @@ class ModoSceneCommand {
  ~ModoSceneCommand(){if(data)UnmapViewOfFile(data);if(mapping)CloseHandle(mapping);if(event)CloseHandle(event);}
  bool enabled() const{return event!=nullptr;}
  bool ready() const{return event && WaitForSingleObject(event,0)==WAIT_OBJECT_0;}
+ // Whether the kit asks for the work on the frame at rest to wait: it reads an edit, which puts the picture out of date
+ // (session_channel.Channel.hold). Until a time by Windows' own clock, in the mapping's last eight bytes, which no command
+ // reaches; a kit that never writes it never holds.
+ bool held() const{uint64_t until=0;if(data)memcpy(&until,data+65528,sizeof until);return until && GetTickCount64()<until;}
  std::string receive(){
   if(!ready())throw std::runtime_error("Scene command not ready");
   uint32_t size;memcpy(&size,data,4);
-  if(!size || size>65532)throw std::runtime_error("Invalid scene command size");
+  if(!size || size>65524)throw std::runtime_error("Invalid scene command size");
   std::string text(data+4,size);ResetEvent(event);return text;
  }
 };

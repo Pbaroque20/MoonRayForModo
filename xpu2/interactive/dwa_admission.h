@@ -377,8 +377,11 @@ inline unsigned glitterTables(std::vector<float>& pool, int seed, float randomne
 // The plan's lobe light sets being gathered (cpu_scene.h sets it as a plan is prepared): a material's light set's
 // index among them, ~0u for none.
 inline thread_local std::vector<const rdl::SceneObject*>* lobeLightSetTable = nullptr;
+// Whether a material asked for one since last cleared: its record then holds a number of this plan's own table.
+inline thread_local bool lobeLightSetAsked = false;
 inline unsigned lobeLightSetIndex(const rdl::SceneObject* s, const std::string& owner) {
     if (!s) return ~0u;
+    lobeLightSetAsked = true;
     need(lobeLightSetTable != nullptr && s->getSceneClass().getName() == "LightSet", owner + ": a lobe light set that is not a LightSet");
     auto& t = *lobeLightSetTable;
     for (size_t i = 0; i < t.size(); ++i)

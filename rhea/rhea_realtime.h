@@ -183,6 +183,14 @@ public:
         store.clear();
         objectWarp.guessStale = true;
     }
+    // Materials alone edited (gone: ObjectStore::forget): the store kept but for the objects that wear them, the pictures
+    // of them let go, and the next frame drawn by phase one from it, as one of a store taken back is.
+    void materialsEdited(const std::vector<std::uint8_t>& gone, double most) {
+        last = Shown{}, warped = Warped{}, lastKind = 0;
+        mesh.clear();
+        store.forget(gone, most);
+        forgetSeen();
+    }
     // XPU2 at rest (DESIGN.md 24): Rhea draws the camera's moves, XPU2 the camera at rest. Whether the plan's camera, or
     // the picture's size, is another than the one last seen (see): a camera move.
     bool movedSince(const cpu::Plan& b) const {
@@ -748,8 +756,10 @@ public:
     // brightest of its eight neighbours' median luminance (one sample's fireflies on a glossy car were thousands of times
     // the surface's light, and a cell kept them).
     // coarser: into cells so many sizes coarser than the pixels' (ObjectStore::Outputs::coarser).
+    // stop: whether the kit's next command waits, asked as it goes: the pixels not in the cells yet go in at a later learn (or
+    // store.finish), and where the film stays to be learned from again (kept), it leaves off before it has begun with them.
     size_t learn(const cpu::Plan& b, const async::RenderResult& film, const async::CpuScene* scene = nullptr, double despeckle = 0,
-                 int coarser = 0) {
+                 int coarser = 0, const std::function<bool()>& stop = {}, bool kept = true) {
         const size_t n = size_t(b.width) * b.height;
         if (!op.objectSpace || !op.warp || film.rgba.size() != n * 4 || film.counts.size() != n) return 0;
         const RealtimeOutputs o = outputsOf(b);
@@ -782,6 +792,18 @@ public:
         ObjectStore::Outputs outs;
         outs.aov = &film.aov, outs.stride = stride, outs.albedo = o.albedo, outs.emission = o.emission, outs.diffuse = o.diffuse;
         outs.coarser = coarser;
+        outs.stop = stop ? &stop : nullptr;
+        // Left off (stop): these samples as new as they were.
+        std::atomic<bool> leave{false};
+        auto left = [&](size_t y) {
+            if (stop && kept && y % 8 == 0 && !leave.load(std::memory_order_relaxed) && stop()) leave = true;
+            return leave.load(std::memory_order_relaxed);
+        };
+        auto unlearn = [&] {
+            for (size_t i = 0; i < n; ++i) learned[i] -= learnCounts[i];
+            learnSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+            return size_t(0);
+        };
         // Each learned pixel's own first hit (the chief ray's): its object, and the light reflected toward it now.
         const bool wantSpecular = !lightOnly && (op.specular || op.learnSpecular) && o.diffuse >= 0 && o.albedo >= 0;
         if (lightOnly) {
@@ -793,6 +815,7 @@ public:
             const double angle = ObjectStore::pixelAngle(v);
             std::atomic<size_t> reflections{0}, missed{0};
             parallel(std::max(1u, op.threads), b.height, [&](size_t y) {
+                if (left(y)) return;
                 async::CpuBackend backend{*scene};
                 size_t here = 0, misses = 0;
                 for (unsigned x = 0; x < b.width; ++x) {
@@ -830,6 +853,7 @@ public:
             learnTraceSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - traced).count();
             learnReflections += reflections.load(), learnMisses += missed.load();
         }
+        if (left(0)) return unlearn();
         const std::vector<float>* colours = &film.rgba;
         if (lightOnly) {
             lightOf(b, film, o, stride);

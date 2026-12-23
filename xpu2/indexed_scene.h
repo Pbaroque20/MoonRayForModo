@@ -15,7 +15,9 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -105,6 +107,8 @@ public:
         const bool identity = target && *target == &SceneIndex::same;
         if (base->revision == std::numeric_limits<uint64_t>::max())
             throw std::overflow_error("Scene revision exhausted");
+        if (firstAtOnce && identity && base->entities.empty() && removed.empty() && !edits.empty())
+            return Candidate(owner_, base, first(*base, edits));
         // Do not copy the previous transaction's potentially scene-sized change sets.
         auto next = std::make_shared<Snapshot>(Snapshot{base->revision + 1,
             base->entities, base->consumers, base->kinds, {}, base->residentBytes, base->edgeCount});
@@ -275,6 +279,8 @@ public:
         next->residentBytes = bytes;
         return Candidate(owner_, base, std::move(next));
     }
+    // A scene's first index made in one go (first), not by the steps an edit takes; false: by those (the test's).
+    bool firstAtOnce = true;
     bool commit(const Candidate& candidate) {
         checkThread();
         if (candidate.owner != owner_ || candidate.base != active_ || !candidate.next) return false;
@@ -282,6 +288,71 @@ public:
         return true;
     }
 private:
+    // A scene's first index, its resources kept as they came: every edit makes an entity, so the lists of what changed are
+    // the edits' ids in order, all of them, and nothing is followed from one entity to the next. The same snapshot, or the
+    // same refusal, as prepare's steps make (indexed_scene_test.cc), which look each of a scene's ids up a dozen times: 0.8 s
+    // of the user's Hyundai's load (62,201 entities), 2026-12-23.
+    View first(const Snapshot& base, std::vector<Edit>& edits) const {
+        const size_t count = edits.size();
+        if (count > limits_.entities || count > std::numeric_limits<uint32_t>::max()) throw std::length_error("Entity budget exceeded");
+        std::vector<uint32_t> order(count);
+        for (size_t i = 0; i < count; ++i) order[i] = uint32_t(i);
+        std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return edits[a].id < edits[b].id; });
+        for (size_t k = 0; k < count; ++k) {
+            const Edit& edit = edits[order[k]];
+            if (edit.id.empty() || !valid(edit.kind) || (k && edits[order[k - 1]].id == edit.id))
+                throw std::invalid_argument("Invalid/duplicate entity edit");
+            for (const auto& pair : edit.fields)
+                if (!valid(pair.first) || edit.erase.count(pair.first) || pair.second.size() > limits_.bytes)
+                    throw std::invalid_argument("Invalid resource patch");
+            for (auto field : edit.erase)
+                if (!valid(field)) throw std::invalid_argument("Invalid erased field");
+        }
+        auto next = std::make_shared<Snapshot>(Snapshot{base.revision + 1, {}, {}, {}, {}, base.residentBytes, base.edgeCount});
+        std::unordered_map<std::string_view, uint32_t> place;  // an id's place in the order
+        place.reserve(count);
+        for (size_t k = 0; k < count; ++k) place.emplace(edits[order[k]].id, uint32_t(k));
+        // Each entity's consumers, by place: ascending, as the entities are gone through in order.
+        std::vector<std::vector<uint32_t>> consumers(count);
+        std::vector<std::pair<std::string, std::shared_ptr<const Entity>>> entities;
+        entities.reserve(count);
+        std::map<Kind, std::set<std::string>> kinds;
+        for (size_t k = 0; k < count; ++k) {
+            Edit& edit = edits[order[k]];
+            auto entity = std::make_shared<Entity>(Entity{edit.kind, next->revision, {}, {}});
+            if (edit.dependencies) entity->dependencies = std::move(*edit.dependencies);
+            for (const auto& dependency : entity->dependencies) {
+                const auto at = place.find(dependency);
+                if (dependency.empty() || at == place.end()) throw std::invalid_argument("Missing dependency for " + edit.id);
+                consumers[at->second].push_back(uint32_t(k));
+                ++next->edgeCount;
+            }
+            for (auto& [field, bytes] : edit.fields) {
+                addBudget(next->residentBytes, bytes.size(), limits_.bytes);
+                entity->buffers.emplace_hint(entity->buffers.end(), field,
+                                             std::make_shared<const Buffer>(Buffer{next->revision, std::move(bytes), {}, true}));
+                ++next->changes.preparedBuffers;
+            }
+            next->changes.direct.emplace_hint(next->changes.direct.end(), edit.id);
+            auto& kind = kinds[edit.kind];
+            kind.emplace_hint(kind.end(), edit.id);
+            entities.emplace_back(edit.id, std::move(entity));
+        }
+        if (next->edgeCount > limits_.edges) throw std::length_error("Dependency budget exceeded");
+        next->entities.assignSorted(std::move(entities));
+        for (auto& [kind, ids] : kinds) next->kinds.set(kind, std::move(ids));
+        std::vector<std::pair<std::string, std::set<std::string>>> made;
+        made.reserve(count);
+        for (size_t k = 0; k < count; ++k) {
+            if (consumers[k].empty()) continue;
+            std::set<std::string> ids;
+            for (const uint32_t c : consumers[k]) ids.emplace_hint(ids.end(), edits[order[c]].id);
+            made.emplace_back(edits[order[k]].id, std::move(ids));
+        }
+        next->consumers.assignSorted(std::move(made));
+        next->changes.affected = next->changes.direct;
+        return next;
+    }
     static void addBudget(size_t& total, size_t amount, size_t limit) {
         if (total > limit || amount > limit - total) throw std::length_error("Scene resource budget exceeded");
         total += amount;
