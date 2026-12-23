@@ -44,8 +44,10 @@ def extent(mesh):
     held = _EXTENT.get(key)
     if held is not None:
         return held
-    lows, highs = [], []
-    for axis in range(3):
+    from .rows import bounds
+    found = bounds(vertices)
+    lows, highs = found if found is not None else ([], [])
+    for axis in range(3) if found is None else ():
         values = _flat(vertices, axis)
         lows.append(min(values))
         highs.append(max(values))

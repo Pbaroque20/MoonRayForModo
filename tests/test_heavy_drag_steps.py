@@ -55,17 +55,18 @@ class CameraItemAlone(unittest.TestCase):
     """A step that moved the camera item and nothing else (every other part of the scene the same object as the scene
     sent last) goes as the camera's place alone (rdla.camera_delta), as a viewport navigated through the camera does."""
     @staticmethod
-    def alone(kept, fast):
-        return (fast.get('camera') is not kept.get('camera') and
-                all(fast.get(part) is kept.get(part) for part in set(fast) | set(kept) if part != 'camera'))
+    def alone(kept, fast, record=lambda fast, kept: False):
+        # Every other part the same, but the entities where only the rendered-through MoonRay camera's own record moved
+        # (panel._camera_record_alone; the user's preview through a dwPerspectiveCamera, 2026-12-18).
+        text = PANEL.read_text(encoding='utf-8')
+        node = next(n for n in ast.parse(text).body if isinstance(n, ast.FunctionDef) and n.name == '_camera_alone')
+        namespace = {'_camera_record_alone': record}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(PANEL), 'exec'), namespace)
+        return namespace['_camera_alone'](fast, kept)
 
     def test_the_check_in_the_tick(self):
         source = live_tick_source()
-        self.assertIn("if fast is not None and not camera_alone and xdrag:", source)
-        # Every other part the same, but the entities where only the rendered-through MoonRay camera's own record moved
-        # (panel._camera_record_alone; the user's preview through a dwPerspectiveCamera, 2026-12-18).
-        self.assertIn("all(fast.get(part) is kept.get(part) or (part=='entities' and _camera_record_alone(fast,kept))", source)
-        self.assertIn("for part in set(fast)|set(kept) if part!='camera'))", source)
+        self.assertIn("if fast is not None and not camera_alone and xdrag:camera_alone=_camera_alone(fast,self._kept_capture)", source)
         # Before the step is marked and its delta made.
         self.assertLess(source.index('if fast is not None and not camera_alone and xdrag:'), source.index('delta=rdla.camera_delta(scene)'))
 
@@ -83,6 +84,7 @@ class CameraItemAlone(unittest.TestCase):
         kept = {'camera': {'matrix': [1]}, 'entities': [{'identity': 'cam'}]}
         fast = dict(kept, camera={'matrix': [2]}, entities=[{'identity': 'cam', 'matrix': [2]}])
         self.assertFalse(self.alone(kept, fast))
+        self.assertTrue(self.alone(kept, fast, lambda fast, kept: True))    # the one rendered through
 
     def test_nothing_moved(self):
         kept = {'camera': {'matrix': [1]}}

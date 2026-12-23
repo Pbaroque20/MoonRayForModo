@@ -447,7 +447,8 @@ def lets_light_through(mesh, materials):
     ray of a hit from one point, which for such a mesh stays on the surface, where the light that goes in starts
     (round_core.h's 'through' line). Moved off it to clear the hard corner, as an opaque mesh's is, a ray that refracts
     in met the surface again before it went in."""
-    for name in set(mesh.get('face_materials') or []) | {mesh.get('material', '')}:
+    from .face_tags import worn
+    for name in worn(mesh) | {mesh.get('material', '')}:
         material = materials.get(name) or {}
         for key in ('transmission', 'subsurface_amount'):
             try:

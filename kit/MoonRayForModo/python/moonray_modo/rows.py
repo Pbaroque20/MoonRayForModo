@@ -46,6 +46,16 @@ def adapter(library):
         library.MR_least.restype = ctypes.c_longlong
     except AttributeError:
         pass
+    # A mesh's bounds, and its faces by material (MR_bounds, MR_kinds), in newer adapters still: Python's walks without.
+    try:
+        library.MR_bounds.argtypes = [ctypes.c_void_p, ctypes.c_longlong, ctypes.c_longlong, ctypes.c_void_p]
+        library.MR_bounds.restype = ctypes.c_int
+        library.MR_kinds.argtypes = [ctypes.c_void_p, ctypes.c_longlong, ctypes.c_void_p, ctypes.c_longlong] + [ctypes.c_void_p] * 4
+        library.MR_kinds.restype = ctypes.c_longlong
+        library.MR_mark.argtypes = [ctypes.c_void_p, ctypes.c_longlong, ctypes.c_void_p]
+        library.MR_mark.restype = None
+    except AttributeError:
+        pass
     NATIVE = library
 
 
@@ -165,6 +175,50 @@ def iota(count):
     out = array('I', bytes(4 * count))
     native.MR_iota(_address(out), count)
     return out
+
+
+def mark(held):
+    """What a run of bytes or numbers holds, in 32 characters, equal for equal runs: the adapter's mark (run_mark.h), as
+    its mesh reader gives its own, else BLAKE2b's, ten times as long to make."""
+    native = _native()
+    if not hasattr(native, 'MR_mark') or not len(held):
+        return blake2b(memoryview(held), digest_size=16).hexdigest()
+    out = (ctypes.c_ulonglong * 2)()
+    native.MR_mark(held if isinstance(held, bytes) else _address(held), len(held) * getattr(held, 'itemsize', 1), ctypes.addressof(out))
+    return '%016x%016x' % (out[0], out[1])
+
+
+def bounds(value, width=3):
+    """The least and the most of each of the rows' numbers, over the run they came in, by the adapter: (lows, highs), as
+    Python's min and max give them. None where it cannot (a list, no rows, an older adapter)."""
+    held, native = numbers(value, width), _native()
+    if held is None or not len(held) or not hasattr(native, 'MR_bounds'):
+        return None
+    out = (ctypes.c_double * (2 * width))()
+    if native.MR_bounds(_address(held), len(held) // width, width, ctypes.addressof(out)):
+        return None
+    return list(out[:width]), list(out[width:])
+
+
+def kinds(values, count, table=None, sort=False):
+    """Faces by kind (values: each face's, an array of 32-bit whole numbers under count; table: what each kind counts as),
+    by the adapter: (the kinds that occur, in the order they first come, each face's place in that order as an array, and
+    with sort where each kind's faces start in the last, an array of all the faces, one kind's after another). None where
+    it cannot."""
+    native = _native()
+    if not hasattr(native, 'MR_kinds') or not isinstance(values, array) or values.itemsize != 4 or not len(values):
+        return None
+    held = array('I', table) if table is not None else None
+    if held is not None and len(held) != count:
+        return None
+    out, order = array('I', bytes(4 * len(values))), array('I', bytes(4 * count))
+    starts = array('I', bytes(4 * (count + 1))) if sort else None
+    faces = array('I', bytes(4 * len(values))) if sort else None
+    found = native.MR_kinds(_address(values), len(values), _address(held) if held is not None else None, count, _address(out),
+                            _address(order), _address(starts) if sort else None, _address(faces) if sort else None)
+    if found < 0:
+        return None
+    return order[:found], out, starts[:found + 1] if sort else None, faces
 
 
 def finite(values):
@@ -386,7 +440,7 @@ def uv_transform(values, matrix):
     numbers_in = (ctypes.c_double * 10)(*matrix)
     if NATIVE.MR_uv_transform(_address(held), _address(out), len(held) // 2, ctypes.addressof(numbers_in)):
         return None
-    return Rows(out, 2, 'uv:' + blake2b(memoryview(out), digest_size=16).hexdigest())
+    return Rows(out, 2, 'uv:' + mark(out))
 
 
 def zigzag4(held):
@@ -446,7 +500,7 @@ def smooth_normals(vertices, faces, limits=None, threshold=-1.0):
                                _address(held) if held is not None and len(held) else None, float(threshold),
                                _address(out), ctypes.addressof(bend), 0):
         return None
-    return Rows(out, 3, 'smooth:' + blake2b(memoryview(out), digest_size=16).hexdigest()), bend.value
+    return Rows(out, 3, 'smooth:' + mark(out)), bend.value
 
 
 def joined_normals(vertices, faces):
@@ -492,7 +546,7 @@ def mask_corners(values, width, counts, keep):
     out = array('f', bytes(len(held) * 4))
     if function(_address(held), width, _address(sizes), len(sizes), keep, _address(out), len(held) // width):
         return None
-    return Rows(out, width, 'masked:' + blake2b(memoryview(out), digest_size=16).hexdigest())
+    return Rows(out, width, 'masked:' + mark(out))
 
 
 # repaired_normals' answers, by the very lists they were made from (held, so that no other list can take their place):
@@ -579,4 +633,4 @@ def _repaired_normals(values, faces, vertices):
             length = (nx * nx + ny * ny + nz * nz) ** 0.5
             normal = (nx / length, ny / length, nz / length) if length > 0 and length == length else (0.0, 1.0, 0.0)
         fixed[3 * k], fixed[3 * k + 1], fixed[3 * k + 2] = normal
-    return Rows(fixed, 3, 'repaired:' + blake2b(memoryview(fixed), digest_size=16).hexdigest())
+    return Rows(fixed, 3, 'repaired:' + mark(fixed))

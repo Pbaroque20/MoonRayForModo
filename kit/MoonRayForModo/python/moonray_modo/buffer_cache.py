@@ -202,6 +202,25 @@ class BufferCache(QtCore.QObject):
             return
         self._start()
 
+    def _display_of(self,snapshot):
+        """How a render's pictures are shown: the display chosen, with the colours the scene is rendered in."""
+        display=dict(self.display,working_space=snapshot.get('asset_settings',{}).get('working_space','rec709'))
+        if display['working_space']=='acescg' and display.get('view')=='ocio' and display.get('source')=='Linear Rec.709 (sRGB)':display['source']='ACEScg'
+        return display
+
+    def expect(self,runtime,snapshot):
+        """A render begins: the display converter its first picture goes through, started while the renderer reads the scene
+        (display_async.Stream.expect). What it cannot be started for, the picture says when it comes."""
+        if self.closed or self.worker is not None or (self.stream is not None and self.stream.running()):return
+        try:
+            from .display_stream import available
+            kind=outputs.display_kind(snapshot,self.key)
+            if kind=='cryptomatte' or not available(runtime):return
+            from .display_async import Stream
+            if self.stream is None:self.stream=Stream(self)
+            self.stream.expect(kind,self._display_of(snapshot),runtime)
+        except Exception:pass
+
     def _start(self):
         from . import drag_timing
         started=drag_timing.now()
@@ -231,8 +250,7 @@ class BufferCache(QtCore.QObject):
         if frame.get('arrived') is not None:frame.setdefault('starts',[]).append((started,'chosen'))
         if destination.is_file():self._show();self.job=None;self._prune();return
         try:
-            display=dict(self.display,working_space=frame['snapshot'].get('asset_settings',{}).get('working_space','rec709'))
-            if display['working_space']=='acescg' and display.get('view')=='ocio' and display.get('source')=='Linear Rec.709 (sRGB)':display['source']='ACEScg'
+            display=self._display_of(frame['snapshot'])
             kind=outputs.display_kind(frame['snapshot'],key)
             from .display_stream import available
             if kind=='cryptomatte' and not available(frame['runtime']):

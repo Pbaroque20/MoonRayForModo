@@ -406,7 +406,8 @@ def clipped(mesh, materials):
     """Whether Render Booleans cut a mesh: its materials' Enable Surface Clipping (Modo's Clipping section, on by
     default; the topmost of a tag's stacked materials decides, as for rounded edges). True where any material it wears
     allows it (a cutter cuts whole meshes: one wearing both is cut, and the warning says so)."""
-    tags = set(mesh.get('face_materials') or []) or {mesh.get('material', '')}
+    from .face_tags import worn
+    tags = worn(mesh)
     allowed = []
     for tag in tags:
         material = materials.get(tag) if tag in materials else materials.get('')

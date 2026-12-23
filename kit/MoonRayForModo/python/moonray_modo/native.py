@@ -1029,12 +1029,18 @@ def supports_bump_step(directory):
 
 def supports_crypto_categories(directory):
     root=Path(directory).resolve()
-    try:signature=tuple((p.stat().st_size,p.stat().st_mtime_ns) for p in [root/'modo-crypto-categories.json']+[root/n for n in _CRYPTO_LIBS])
+    named=[root/'modo-crypto-categories.json']+[root/n for n in _CRYPTO_LIBS]
+    try:signature=tuple((p.stat().st_size,p.stat().st_mtime_ns) for p in named)
     except OSError:return False
     return _crypto_capability(str(root),signature)
 
 @lru_cache(maxsize=8)
 def _crypto_capability(directory,signature):
+    # Hashed once for the files as they stand, not once in every Modo, on its own thread, as RT came on (1.35 s).
+    from . import kept_answers
+    return bool(kept_answers.ask('crypto categories '+directory,kept_answers.stamp([],signature),lambda:_crypto_hashed(directory)))
+
+def _crypto_hashed(directory):
     import hashlib
     root=Path(directory)
     try:
@@ -1194,13 +1200,37 @@ def xpu2_shaders_log():
 _shaders_asked = [0.0, None]
 
 
+def _xpu2_shaders_stamp():
+    """What the answer of moonray_xpu2 --shaders-compiled hangs on (xpu2_session.cc's shaderStamp), as text: the program and its
+    GPU programs, the graphics driver, the marks Compile XPU2 Shaders left, and the settings that name other ones. A card of
+    another kind put in under the same driver is not among them: the session itself says so as it starts (makeLane)."""
+    from . import kept_answers
+    root = xpu2_runtime()
+    marks = os.environ.get('XPU2_SHADER_MARKS')
+    marks = Path(marks) if marks else Path(os.environ.get('LOCALAPPDATA', tempfile.gettempdir())) / 'MoonRayForModo' / 'xpu2-shaders'
+    driver = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32' / 'nvcuda.dll'
+    named = sorted((key, value) for key, value in os.environ.items() if key.startswith(('XPU2_', 'OPTIX_')))
+    return kept_answers.stamp([root / 'moonray_xpu2.exe'] + sorted(root.glob('*.ptx')) + sorted(root.glob('*/*.ptx')) + [driver] +
+                              sorted(marks.glob('*.compiled')), named, xpu2_devices())
+
+
 def xpu2_shaders_state():
     """Where XPU2's shaders stand by its runtime's marks (moonray_xpu2 --shaders-compiled), asked at most every few seconds:
     ('current', ''), ('stale', why they are out of date, which may be '') or ('none', ''). Only current ones render (persistent),
-    and otherwise the preview says where to compile them."""
-    import subprocess, time
+    and otherwise the preview says where to compile them. That they are current is kept from one Modo to the next while the files
+    it hangs on stand as they were (kept_answers): asking starts a program, which held Modo about half a second as RT came on."""
+    import time
     if time.monotonic() - _shaders_asked[0] < 5 and _shaders_asked[1] is not None:
         return _shaders_asked[1]
+    from . import kept_answers
+    result = tuple(kept_answers.ask('xpu2 shaders ' + str(xpu2_runtime()), _xpu2_shaders_stamp(), _xpu2_shaders_asked,
+                                    lambda answer: answer[0] == 'current'))
+    _shaders_asked[0], _shaders_asked[1] = time.monotonic(), result
+    return result
+
+
+def _xpu2_shaders_asked():
+    import subprocess
     exe = xpu2_runtime() / 'moonray_xpu2.exe'
     env = dict(os.environ)
     env.update(xpu2_environment(default_runtime()))
@@ -1210,11 +1240,9 @@ def xpu2_shaders_state():
         done = subprocess.run([str(exe), '--shaders-compiled'], cwd=str(exe.parent), env=env, capture_output=True,
                               timeout=30, creationflags=0x08000000)
         said = done.stdout.decode('utf-8', 'replace')
-        result = ('current', '') if done.returncode == 0 else ('stale', said.partition('out of date')[2].strip(' :\r\n')) if done.returncode == 4 else ('none', '')
+        return ('current', '') if done.returncode == 0 else ('stale', said.partition('out of date')[2].strip(' :\r\n')) if done.returncode == 4 else ('none', '')
     except (OSError, subprocess.SubprocessError):
-        result = ('none', '')
-    _shaders_asked[0], _shaders_asked[1] = time.monotonic(), result
-    return result
+        return ('none', '')
 
 
 def xpu2_shaders_compiled():

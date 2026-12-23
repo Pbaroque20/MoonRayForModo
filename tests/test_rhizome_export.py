@@ -58,6 +58,9 @@ class Record:
     def bytes(self):
         return self.data
 
+    def pieces(self):
+        return [self.data]
+
 
 class ExportJob(unittest.TestCase):
     def setUp(self):

@@ -1054,13 +1054,13 @@ def snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fals
     """The scene as MoonRay is to be given it. The Shader Tree's order and its layer masks are found once for the
     reading (layers.held_tree), not again for each material's stack."""
     from .layers import held_tree
-    from . import environment_diagnosis as diagnosis
+    from . import environment_diagnosis as diagnosis, mesh_reader
     # What one reading holds, found still held from an earlier one, said and let go of (environment_diagnosis).
     try:diagnosis.stale_caches()
     except Exception:pass
     diagnosis.READINGS[0]+=1
     try:
-        with held_tree(), held_channels():
+        with held_tree(), held_channels(), mesh_reader.threads():
             result=_snapshot(evaluated_geometry,reuse_geometry,refresh_materials,dirty_meshes,shading_kept)
     finally:
         diagnosis.READINGS[0]-=1
@@ -1382,6 +1382,8 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         # realtime and the machine to a crawl.
         wanted_maps = painted_wanted(result)
         # Fresh read-only evaluated meshes; never change selection, time or scene geometry.
+        from . import ahead
+        known_materials = frozenset(result['materials']) | {''}
         for item in ([] if evaluated_geometry or (reuse_geometry is not None and not dirty_meshes) else scene.items('mesh', superType=False)):
             if dirty_meshes and item.id not in dirty_meshes:continue
             if not render_visible(item) and item.id not in instances:
@@ -1546,7 +1548,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                         return None
                     normal = source.normal_values is not None and source.normal_valid.count(1) == len(source.counts)
                     ordinals[(bool(source.subdivided[0]), uv_name)] = ordinal
-                    return (faces_of, [source.tags[i] for i in source.tag_indices], drawn if uv_name else (source.uv_values[which] if complete else []),
+                    return (faces_of, face_tags.listed(source.tags, source.tag_indices), drawn if uv_name else (source.uv_values[which] if complete else []),
                             source.normal_values if normal else [], sets)
                 made = {}
                 if plain and len(names) == 1:
@@ -1663,7 +1665,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                                          'uv_sets': whole_sets,
                                          # Faces as the adapter handed them over stay the run they came in (rows.Faces).
                                          'faces': faces if isinstance(faces, Faces) else list(faces), 'matrix': transform, 'material': '',
-                                         'face_materials': list(face_materials),
+                                         'face_materials': face_materials if isinstance(face_materials, list) else list(face_materials),
                                          'uvs': whole_uvs,
                                          'normals': whole_normals,
                                          'geometry_settings': object_settings, 'object_override': object_settings['override'],
@@ -1678,7 +1680,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                     if corners:
                         result['meshes'][-1]['corners'] = corners
                 declared = {}
-                for face_tag in set(face_materials):
+                for face_tag in face_tags.worn(result['meshes'][-1]):
                     # Polygons no material is set on wear the scene's base material.
                     worn = result['materials'].get(face_tag) or result['materials'].get('', {})
                     said = next((layer.get('smoothing_angle') for layer in reversed(worn.get('material_stack', [worn])) if layer.get('smoothing_angle') is not None), None)
@@ -1722,6 +1724,8 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                     held = [own_attributes if identity == item.id else instance_attributes.get(identity, []) for identity,value in instance_records]
                     if any(held):
                         result['meshes'][-1]['instance_attributes'] = held
+                # Its normals, size and faces by material worked out meanwhile, for the writing (ahead.py).
+                ahead.take(result['meshes'][-1], known_materials)
         # World/locator projections cannot share baked UVs across transforms.
         # Keep ordinary UV instances shared; expand only affected prototypes.
         expanded = []

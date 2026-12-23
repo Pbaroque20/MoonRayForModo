@@ -37,12 +37,12 @@ class KeptWithoutDragMarks(unittest.TestCase):
 
     def test_every_mark_left_out(self):
         text = PANEL.read_text(encoding='utf-8')
-        self.assertIn("DRAG_MARKS=('_drag','_xpu2_drag','_camera_delta')", text)
+        self.assertIn("DRAG_MARKS=('_drag','_xpu2_drag','_camera_delta','_moved_alone')", text)
         body, _ = source(PANEL, '_submit')
         self.assertIn('self._kept_capture={key:value for key,value in scene.items() if key not in DRAG_MARKS} if any(mark in scene for mark in DRAG_MARKS) else scene', body)
 
     def test_a_moonlightipr_step_kept_unmarked(self):
-        marks = ('_drag', '_xpu2_drag', '_camera_delta')
+        marks = ('_drag', '_xpu2_drag', '_camera_delta', '_moved_alone')
         step = {'camera': {'matrix': [1]}, 'meshes': [], '_drag': True}
         kept = {key: value for key, value in step.items() if key not in marks} if any(mark in step for mark in marks) else step
         self.assertNotIn('_drag', kept)

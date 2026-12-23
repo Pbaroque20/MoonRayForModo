@@ -132,7 +132,8 @@ class Drags(unittest.TestCase):
         # Sent as it is (absolute), no whole scene written beside it; the step marked so in the kit.
         persistent = (SOURCE / 'persistent.py').read_text(encoding='utf-8')
         self.assertIn("absolute=bool(prepared and prepared.get('absolute') and self.applied)", persistent)
-        self.assertIn("full='none' if absolute else self._write_scene(", persistent)
+        self.assertIn("alone=absolute or (delta is not None and bool(getattr(self,'xpu2_active',False)))", persistent)
+        self.assertIn("full='none' if alone else self._write_scene(", persistent)
         render = (SOURCE / 'render.py').read_text(encoding='utf-8')
         self.assertIn("snapshot.get('_camera_delta') and applied and getattr(self.session,'xpu2_active',False)", render)
 

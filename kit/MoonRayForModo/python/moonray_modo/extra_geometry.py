@@ -856,12 +856,13 @@ def without_fur_bases(meshes,extras,warnings):
     for entry in extras or []:
         if 'fur_only' in entry:bare.setdefault(entry.get('source_item'),set()).add(entry['fur_only'])
     if not bare:return meshes
+    from . import face_tags
     kept=[];said=set()
     for mesh in meshes:
         source=str(mesh.get('identity','')).split('|')[0]
         tags=bare.get(source)
         if tags is None:kept.append(mesh);continue
-        worn=set(mesh.get('face_materials') or [mesh.get('material','')])
+        worn=face_tags.worn(mesh)
         if '' in tags or worn<=tags:continue
         kept.append(mesh)
         if worn&tags and source not in said:

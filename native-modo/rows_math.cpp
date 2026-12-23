@@ -4,6 +4,8 @@
 // operations in the same order as its own code, on whole rows at once, so that the numbers come out the same.
 #include <cmath>
 #include <cstdint>
+#include <vector>
+#include "run_mark.h"
 
 // coordinates.transform_uv: each corner's UV through a texture layer's UV matrix (a..f), rotation and scale, worked
 // in doubles as Python works them and kept as 32-bit floats as the scene file keeps them. m: a, b, c, d, e, f,
@@ -176,4 +178,53 @@ extern "C" __declspec(dllexport) int MR_world_triangles(const float* points, lon
     *made=written;
     *area=sum;
     return at==total?0:-1;
+}
+
+// A run's mark (run_mark.h), as the mesh reader gives its own.
+extern "C" __declspec(dllexport) void MR_mark(const void* data, long long bytes, unsigned long long* mark) {
+    markOf(data,size_t(bytes),mark);
+}
+
+// The least and the most of each of a row's width numbers over all rows (out: width of the one, then width of the other),
+// as Python's min and max give them. moonlightipr_detail.extent's walk over a car's points took 0.3 s. -1 without rows.
+extern "C" __declspec(dllexport) int MR_bounds(const float* in, long long rows, long long width, double* out) {
+    if(rows<1 || width<1) return -1;
+    for(long long k=0;k<width;++k) {
+        float least=in[k], most=in[k];
+        for(long long i=1;i<rows;++i) {
+            const float v=in[i*width+k];
+            if(v<least) least=v;
+            if(v>most) most=v;
+        }
+        out[k]=double(least); out[width+k]=double(most);
+    }
+    return 0;
+}
+
+// Faces by kind (their material's place among the mesh's tags; count of them, each under kinds): table (null for none)
+// says which kind each counts as. Gives the kinds that occur in the order they first come (order, room for kinds), each
+// face's place in that order (out), and where starts and faces are given (room for kinds + 1, and count), the faces of
+// the first kind, then of the second...: starts says where each begins. Returns how many kinds occur, or -1 where a
+// number is out of range. Python's walks over the names of a car's 1.5 million faces took half a second of each writing.
+extern "C" __declspec(dllexport) long long MR_kinds(const uint32_t* in, long long count, const uint32_t* table, long long kinds,
+                                                    uint32_t* out, uint32_t* order, uint32_t* starts, uint32_t* faces) {
+    const uint32_t none=0xffffffffu;
+    std::vector<uint32_t> place(size_t(kinds>0?kinds:0),none), sizes;
+    for(long long i=0;i<count;++i) {
+        uint32_t k=in[i];
+        if((long long)k>=kinds) return -1;
+        if(table) { k=table[k]; if((long long)k>=kinds) return -1; }
+        uint32_t& at=place[k];
+        if(at==none) { at=uint32_t(sizes.size()); order[at]=k; sizes.push_back(0); }
+        ++sizes[at];
+        out[i]=at;
+    }
+    if(starts && faces) {
+        uint32_t sum=0;
+        std::vector<uint32_t> next(sizes.size());
+        for(size_t k=0;k<sizes.size();++k) { starts[k]=next[k]=sum; sum+=sizes[k]; }
+        starts[sizes.size()]=sum;
+        for(long long i=0;i<count;++i) faces[next[out[i]]++]=uint32_t(i);
+    }
+    return (long long)sizes.size();
 }

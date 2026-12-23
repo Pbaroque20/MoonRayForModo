@@ -18,6 +18,7 @@ from . import display_stream, native
 
 
 SHARED = b'modo-display-shared-v1'
+SMALL = 16
 
 
 @lru_cache(maxsize=4)
@@ -63,6 +64,21 @@ class Stream(QtCore.QObject):
         # 172 ms a picture during the user's drags, 2026-12-16), where a copy into memory takes a millisecond.
         self.shared = None
         self.counter = 0
+        self.unasked = 0         # answers still to come to pictures nobody waits for (expect)
+
+    def running(self):
+        return self.process is not None and self.process.state() != QtCore.QProcess.NotRunning
+
+    def expect(self, kind, settings, runtime):
+        """The processor started before there is a picture, a small one sent through it: its start and its first conversion
+        (its libraries, its colour transform: 0.16 s, 0.5 s beside a renderer reading its scene) are over by the time the
+        first picture comes."""
+        if self.pending is not None or self.running():
+            return
+        args, signature = display_stream.command(kind, settings, runtime)
+        self._start(args, signature, runtime)
+        self.unasked = 1
+        self.process.write(struct.pack('<III', SMALL, SMALL, 0) + bytes(SMALL * SMALL * 12))
 
     def _start(self, args, signature, runtime):
         self.stop()
@@ -92,7 +108,8 @@ class Stream(QtCore.QObject):
         if self.process is None or signature != self.signature or self.process.state() == QtCore.QProcess.NotRunning:
             self._start(args, signature, runtime)
         self.pending = (job, done)
-        self.received = bytearray()
+        if not self.unasked:
+            self.received = bytearray()
         if shares(runtime):
             names = self._mappings(width, height)
             self.shared[2][:len(pixels)] = pixels
@@ -139,6 +156,14 @@ class Stream(QtCore.QObject):
         if process is None:
             return
         self.received += process.readAllStandardOutput().data()
+        while self.unasked and len(self.received) >= 12:
+            # A picture nobody waits for (expect): its answer, or its error, passed over.
+            status, width, height = struct.unpack('<III', bytes(self.received[:12]))
+            size = 12 + (width * height * 4 if status == 1 else 0 if status else width)
+            if len(self.received) < size:
+                return
+            del self.received[:size]
+            self.unasked -= 1
         if self.pending is None or len(self.received) < 12:
             return
         status, width, height = struct.unpack('<III', bytes(self.received[:12]))
@@ -186,4 +211,5 @@ class Stream(QtCore.QObject):
                 process.waitForFinished(2000)
             process.deleteLater()
         self.received = bytearray()
+        self.unasked = 0
         self._unmap()

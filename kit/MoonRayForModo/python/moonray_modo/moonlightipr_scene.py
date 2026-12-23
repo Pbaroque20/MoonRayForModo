@@ -765,7 +765,7 @@ def cage_payload(mesh, material_index, slots, warnings):
     material_ids = array('I')
     if face_materials is not None:
         default = material_index['']
-        material_ids = array('I', [material_index.get(tag, default) for tag in face_materials])
+        material_ids = face_tags.each(face_materials, lambda tag: material_index.get(tag, default), 'I')
     uvs, slot_map = [], [-1] * UV_SLOTS
     for slot, values in sets:
         if len(values) != len(corners):
@@ -1309,7 +1309,7 @@ def mesh_payload(mesh, material_index, slots, simplified=None, rest=False):
     material_ids = array('I')
     if face_materials is not None:
         default = material_index['']
-        per_face = array('I', [material_index.get(tag, default) for tag in face_materials])
+        per_face = face_tags.each(face_materials, lambda tag: material_index.get(tag, default), 'I')
         by_triangle = None
         if cut is not None:
             faces_of = array('I')
@@ -1985,7 +1985,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         for index, (placement, later, number) in enumerate(zip(opening, ending, variation)):
             boolean_names.setdefault(mesh.get('identity'), []).append('i%d' % len(instances))
             linked.append((len(instances), mesh.get('source_item') or str(mesh.get('identity', '')).split('|')[0],
-                           mesh.get('face_materials') or [mesh.get('material', '')]))
+                           face_tags.run(mesh['face_materials'])[0] if mesh.get('face_materials') else [mesh.get('material', '')]))
             instances.append(struct.pack(INSTANCE, order[key], material, light, seen, float(number), *transform(placement))
                              + (struct.pack('<12f', *transform(later)) + at_frame(placement, later, framing[index] if framing else None)
                                 if motion else b''))

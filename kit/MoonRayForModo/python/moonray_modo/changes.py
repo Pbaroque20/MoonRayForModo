@@ -41,6 +41,9 @@ def watch_hiding():
 
 
 class Changes(lxifc.SceneItemListener):
+    # Called at the first edit Modo tells of since the panel last looked (_hear): panel._edit_heard.
+    heard=None
+    _told=False
     def __init__(self):
         self.full=True;self.items=set();self.service=lx.service.Listener();self.registered=False
         _LIVE.add(self);watch_hiding()
@@ -161,6 +164,13 @@ class Changes(lxifc.SceneItemListener):
         for item in (source,target):
             identity=self._place(item)
             if identity is not None:self.items.add(identity)
+    def _hear(self):
+        """An edit said at once, the first since the panel last looked (consume): its timer comes to it only once Modo has drawn
+        its own views."""
+        if self.heard is None or self._told:return
+        self._told=True
+        try:self.heard()
+        except Exception:pass
     def tagged(self,item,*args):
         """A tag set on an item: on a material, its MoonRay settings and graph (properties.TAG), which the graph editor and
         the Properties panel write at every change. That is the material's edit like a channel's, told as one (the edit is
@@ -170,7 +180,7 @@ class Changes(lxifc.SceneItemListener):
             item=lx.object.Item(item)
             kind=lx.service.Scene().ItemTypeName(item.Type())
             from .incremental import MATERIALS
-            if kind in MATERIALS or kind.startswith('material.'):self.items.add(item.Ident())
+            if kind in MATERIALS or kind.startswith('material.'):self.items.add(item.Ident());self._hear()
             elif not self._beside(item):self.full=True
         except (RuntimeError,LookupError,TypeError):self.full=True
     def sil_ChannelValue(self,action,item,index):
@@ -180,10 +190,10 @@ class Changes(lxifc.SceneItemListener):
             if self._schematic(item):return
             if item.ChannelName(index) in ('enable','render','visible','ptag','ptyp','effect','opacity'):
                 self.full=True
-            self.items.add(item.Ident());self.channel_items.add(item.Ident())
+            self.items.add(item.Ident());self.channel_items.add(item.Ident());self._hear()
         except (RuntimeError,LookupError):self.full=True
     def consume(self):
-        result=(self.full or not self.registered,set(self.items));self.full=False;self.items.clear()
+        result=(self.full or not self.registered,set(self.items));self.full=False;self.items.clear();self._told=False
         self.consumed_channels=set(self.channel_items);self.channel_items.clear();return result
     def put_back(self,full,items):
         """What consume handed out, put back to be looked at later (a drag's release): the items with the mark of those

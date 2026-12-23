@@ -114,11 +114,35 @@ class SceneObject:
         header = _HEADERS.get((kind, attribute))
         if header is None:
             header = _HEADERS[(kind, attribute)] = vl(kind) + b'\x00' + text(attribute) + b'\x00\x00'
-        self.parts.append(header + encoded)
+        # The list as it is kept, not copied beside its header (Pieces).
+        self.parts += (header, encoded)
+
+    def pieces(self):
+        body = [text(self.klass) + text(self.name)] + self.parts + [vl(0) + b'\x00']   # end of values, of bindings
+        return [struct.pack('<Q', 8 + sum(map(len, body)))] + body
 
     def bytes(self):
-        body = text(self.klass) + text(self.name) + b''.join(self.parts) + vl(0) + b'\x00'   # end of values, of bindings
-        return struct.pack('<Q', 8 + len(body)) + body
+        return b''.join(self.pieces())
+
+
+class Pieces:
+    """The binary file as the pieces it is made of, the scene's lists as they are kept: copied once, to where it goes. Put
+    together first, a car's 122 MB were copied three times at every write of its text, a move of the camera among them
+    (0.3 s), and a fourth time into the memory XPU2 reads."""
+
+    def __init__(self, parts):
+        self.parts = parts
+        self.size = sum(map(len, parts))
+
+    def __len__(self):
+        return self.size
+
+    def __bytes__(self):
+        return b''.join(self.parts)
+
+    def write_to(self, out):
+        for part in self.parts:
+            out.write(part)
 
 
 class Sink:
@@ -142,16 +166,19 @@ class Sink:
             held = self.objects[name] = SceneObject(klass, name)
         return held
 
-    def payload(self):
-        records = [o.bytes() for o in self.objects.values()]
-        manifest_body = vl(len(records)) + b''.join(vl(SCENE_OBJECT_2) + vl(len(r)) for r in records)
+    def pieces(self):
+        records = [o.pieces() for o in self.objects.values()]
+        sizes = [sum(map(len, record)) for record in records]
+        manifest_body = vl(len(records)) + b''.join(vl(SCENE_OBJECT_2) + vl(size) for size in sizes)
         manifest = struct.pack('<Q', 8 + len(manifest_body)) + manifest_body
-        payload = b''.join(records)
-        return struct.pack('>QQ', len(manifest), len(payload)) + manifest + payload
+        return Pieces([struct.pack('>QQ', len(manifest), sum(sizes)) + manifest] + [piece for record in records for piece in record])
+
+    def payload(self):
+        return bytes(self.pieces())
 
     def write(self, path):
         with open(path, 'wb') as out:
-            out.write(self.payload())
+            self.pieces().write_to(out)
 
 
 _SINK = None
@@ -197,7 +224,6 @@ def heavy(klass, name, attribute, kind, source, label, encode, owner=None, writt
         _SINK.texts[(owner, attribute)] = written
     # Kept apart from the encodings, which a heavy scene's fill their cache with (serialization.small).
     from .serialization import small
-    return small('rdlb-fingerprint-' + label, source, lambda: _blake2b(encoded, digest_size=12).hexdigest())
+    return small('rdlb-fingerprint-' + label, source, lambda: rows.mark(encoded)[:24])
 
 
-from hashlib import blake2b as _blake2b

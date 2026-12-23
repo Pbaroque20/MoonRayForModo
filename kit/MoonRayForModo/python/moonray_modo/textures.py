@@ -52,11 +52,23 @@ def register(path):
     if files is not None:files.append(str(path))
     return str(path)
 
+# Where a full path leads (asset_path), for RESOLVED_FRESH seconds: Windows is asked about each folder of it, and a car's
+# textures were asked at every edit of a material, some 40 ms of Modo's thread.
+_ABSOLUTE={}
+
 def asset_path(source):
+    import time
     source=Path(source)
+    held=_ABSOLUTE.get(source)
+    if held is not None and time.monotonic()-held[0]<RESOLVED_FRESH:return held[1]
     # Windows Python 3.9 rejects the UDIM token as an actual file name.
     # Resolve its directory (including short-path aliases), retaining the pattern.
-    return source.parent.resolve()/source.name if '<UDIM>' in source.name else source.resolve()
+    found=source.parent.resolve()/source.name if '<UDIM>' in source.name else source.resolve()
+    # (A path from the current folder leads elsewhere once that changes.)
+    if source.is_absolute():
+        if len(_ABSOLUTE)>=4096:_ABSOLUTE.clear()
+        _ABSOLUTE[source]=(time.monotonic(),found)
+    return found
 
 
 def color_rule(source):

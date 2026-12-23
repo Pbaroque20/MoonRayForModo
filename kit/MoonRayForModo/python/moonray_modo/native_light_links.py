@@ -99,6 +99,7 @@ def allowed(links,owner,tag,light_ids):
 def emit(scene,meshes,refs,environment_refs,lines):
     from .rdla import string,array
     from .lighting import owner
+    from . import face_tags
     links=scene.get('native_light_links',{})
     lines.append('local nativeLightSets = {}')
     if not any(links.values()):return
@@ -107,7 +108,7 @@ def emit(scene,meshes,refs,environment_refs,lines):
     ambient=[ref for ref in environment_refs if ref not in owned]
     pairs=set()
     for mesh in list(meshes)+scene.get('extra_geometry',[]):
-        for tag in set(mesh.get('face_materials',[]) or [mesh.get('material','')]):pairs.add((owner(mesh),tag))
+        for tag in face_tags.worn(mesh):pairs.add((owner(mesh),tag))
     shared={}
     # Filed under the material each part renders with, as the scene's assignments look them up (rdla): a polygon tag
     # with no material of its own renders with the base one, ''.

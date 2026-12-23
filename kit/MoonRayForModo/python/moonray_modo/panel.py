@@ -82,8 +82,9 @@ DRAFT_MOST=4500000
 # How long Modo's thread is left alone after an update of a followed scene, in lengths of that update.
 LIVE_REST=2.0
 # What marks a scene sent as a step of a drag (MoonLightIPR's _drag, XPU2 RT's _xpu2_drag and _camera_delta): left out of
-# the scene kept as the one sent (_kept_capture), from which later scenes are made.
-DRAG_MARKS=('_drag','_xpu2_drag','_camera_delta')
+# the scene kept as the one sent (_kept_capture), from which later scenes are made. So is _moved_alone's: the camera alone
+# moved, at rest (camera_text).
+DRAG_MARKS=('_drag','_xpu2_drag','_camera_delta','_moved_alone')
 # (Kept at twice an update for XPU2 RT's camera steps too, and the ticks at 60 ms through a drag: on the Christmas Tree,
 # 2026-12-14, a rest of one update sent steps 0.1 s apart, not 0.13, but Modo's thread, which draws the pictures, showed
 # half as many; ticks every 16 ms showed no more pictures than every 60.)
@@ -178,6 +179,13 @@ def _camera_record_alone(fast, kept):
     return all(a is b or (a.get('identity') == identity and b.get('identity') == identity) for a, b in zip(new, old))
 
 
+def _camera_alone(fast, kept):
+    """Whether a drag's step (incremental.move_only) differs from the scene sent last by where the camera stands alone."""
+    return (fast.get('camera') is not kept.get('camera') and
+            all(fast.get(part) is kept.get(part) or (part == 'entities' and _camera_record_alone(fast, kept))
+                for part in set(fast) | set(kept) if part != 'camera'))
+
+
 # The preview windows open, each added as it is made and taken out as it is put away (dispose). Asked for in place of
 # QApplication.allWidgets(): looking through every widget gave each of Modo's a Python wrapper, and Modo then crashed as
 # it quit (0xC0000005 in its Python plug-in's clean-up, tools/probe_quit_preview.py 'allwidgets').
@@ -200,7 +208,7 @@ class Panel(Tools, QtWidgets.QWidget):
         self.settings = self.preferences.store
         self.renderer = Renderer(self)
         from .changes import Changes
-        self.changes=Changes();self._geometry_cache=None;self._last_time=None;self._live_settings=None;self._asset_signature=[];self._asset_scene={};self._last_full_capture=0
+        self.changes=Changes();self.changes.heard=self._edit_heard;self._geometry_cache=None;self._last_time=None;self._live_settings=None;self._asset_signature=[];self._asset_scene={};self._last_full_capture=0
         self.last_digest = None
         self._rendered_scene=None
         self._pending_preview=False
@@ -325,6 +333,9 @@ class Panel(Tools, QtWidgets.QWidget):
         # says to render on opening. A realtime engine is switched on with its button, never by being chosen.
         if self.preferences.get('render_on_open'):QtCore.QTimer.singleShot(800,lambda:None if self.disposed or self._rendering or self._following else self.start_render())
         self._set_rendering(self._rendering)
+        # What the first preview asks of the machine, asked now, away from Modo's thread.
+        from . import first_start
+        first_start.ahead(self.runtime_path())
 
     # The window's own controls
 
@@ -2464,7 +2475,7 @@ class Panel(Tools, QtWidgets.QWidget):
         Modo's, a textured scene's walk and its files' stats were a small hang at each edit and once a second while
         realtime rested. The finding waits in _asset_results for the live tick, which takes it only for the scene it
         was found of: baseline, what that scene's files are; otherwise a look to compare with it."""
-        import threading
+        import _thread
         from .assets import signature
         if not baseline:self._asset_busy=True
         results=self.__dict__.setdefault('_asset_results',[])
@@ -2473,7 +2484,8 @@ class Panel(Tools, QtWidgets.QWidget):
             except Exception:pass
             finally:
                 if not baseline:self._asset_busy=False
-        threading.Thread(target=work,name='MoonRay asset check',daemon=True).start()
+        # (threading.Thread.start waits until the new thread runs, some milliseconds of Modo's at each edit.)
+        _thread.start_new_thread(work,())
 
     def _standing(self,document,scene):
         from .incremental import standing
@@ -2985,6 +2997,25 @@ class Panel(Tools, QtWidgets.QWidget):
         self.preview.clear();self.image_info.setText('');self._whole=None;self._part=None
         self.renderer.buffers.forget()
         self.status.setText('The scene was closed: its render is cleared.')
+
+    def _digest_later(self):
+        """The digest of a scene sent without one (a drag's release, a move of the camera alone), taken once the view rests:
+        without it the next thing Modo tells of, though it change nothing, had the same scene rendered from the start."""
+        timer=getattr(self,'_digest_timer',None)
+        if timer is None:
+            timer=self._digest_timer=QtCore.QTimer(self);timer.setSingleShot(True);timer.setInterval(1200)
+            timer.timeout.connect(self._out_of_commands(self._digest_rested))
+        self._digest_wanted=self.last_digest
+        timer.start()
+
+    def _digest_rested(self):
+        wanted=getattr(self,'_digest_wanted',None)
+        scene=getattr(self,'_kept_capture',None)
+        if self.disposed or not self._following or wanted is None or self.last_digest is not wanted or scene is None:return
+        from .interaction import dragging
+        if dragging():self._digest_timer.start();return
+        try:self.last_digest=self._digest(scene,timeless=self._engine()=='moonlightipr')
+        except Exception:pass
 
     def _digest(self, scene, timeless=False):
         """What a render of the scene depends on, hashed. timeless leaves out the frame the scene was read at, for
@@ -3660,6 +3691,12 @@ class Panel(Tools, QtWidgets.QWidget):
                 except Exception:pass
         return False
 
+    def _edit_heard(self):
+        """Modo tells of an edit (changes.Changes.heard) while the preview follows the scene: XPU2's picture is out of date with
+        it, and its workers leave the processor to Modo until the edit is sent (Renderer.hold_work): beside them a car was
+        read in 0.50 s in place of 0.28, and written as much slower (2026-12-23)."""
+        if self._following and not self.disposed:self.renderer.hold_work(True)
+
     def _live_tick(self):
         if self.disposed or not self._following:return
         from .interaction import dragging
@@ -3904,11 +3941,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 # with it: the same step, its place alone. Written whole, a step of the Christmas Tree (1.1 million
                 # polygons) took longer than the next came, each abandoned the one before, and none reached XPU2 during
                 # the drag (2026-12-14).
-                if fast is not None and not camera_alone and xdrag:
-                    kept=self._kept_capture
-                    camera_alone=(fast.get('camera') is not kept.get('camera') and
-                                  all(fast.get(part) is kept.get(part) or (part=='entities' and _camera_record_alone(fast,kept))
-                                      for part in set(fast)|set(kept) if part!='camera'))
+                if fast is not None and not camera_alone and xdrag:camera_alone=_camera_alone(fast,self._kept_capture)
                 if fast is not None:moved.update(told);self._moves_only=getattr(self,'_moves_only',0)+1;self._drag_count('moves only')
                 else:
                     from .incremental import REFUSED
@@ -3937,6 +3970,17 @@ class Panel(Tools, QtWidgets.QWidget):
                 else:
                     from .incremental import REFUSED
                     self._drag_count('released, read the usual way: '+(REFUSED[0] if REFUSED else '?'))
+            # At rest under XPU2's realtime, the camera alone moved (a viewport navigated through it and let go, its place typed):
+            # its place made new in the scene sent last, nothing else read, and sent as that alone (camera_text). Read and
+            # written the usual way, a car's took 0.07 s of Modo's thread and 0.8 s more before XPU2 was told.
+            if (fast is None and not held and not blurred and not full and not changed and reuse is True and items and not ocean_plane
+                    and self._engine()=='moonray' and getattr(self,'_kept_followed',False) and getattr(self,'_kept_capture',None) is not None
+                    and self._xpu2_previews()):
+                from .incremental import move_only
+                from .camera_text import alone
+                step=move_only(modo.Scene(),self._kept_capture,list(items),loose=(self._geometry_cache or {}).get('_loose_items') or ())
+                if step is not None and alone(self._kept_capture,step):
+                    fast=dict(step,_moved_alone=True);release_move=True
             if fast is not None:scene=fast
             elif not blurred:
                 scene = self._capture(reuse,items if reuse=='transforms' else None)
@@ -3974,6 +4018,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 self._drag_count('sent at the release')
                 self._drag_scene=None
                 self._submit(scene,digest=('live-drag',object()))
+                self._digest_later()
             elif fast is not None and xdrag:
                 # XPU2 RT: a step of the drag rendered as it comes (Rhea's frames), not held at a first sample; the drag's
                 # end is read the usual way once the mouse is let go (its moved items, below).
@@ -4022,6 +4067,9 @@ class Panel(Tools, QtWidgets.QWidget):
         except Exception as exc:
             self.changes.invalidate();self._failed(str(exc))
         finally:
+            # Looked at: nothing of the edit is on its way, or its sending ends the hold (_edit_heard).
+            hold=getattr(self.renderer,'hold_work',None)
+            if hold is not None:hold(False)
             # Following is done on Modo's own thread, which cannot move the view while it is at it. After each
             # update the thread is left to Modo for twice as long as the update took, so that a drag stays Modo's.
             done=clock.perf_counter()

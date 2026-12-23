@@ -8,11 +8,13 @@ polygon meshes the scene text gives MoonRay's realtime previews. Where the adapt
 simplified."""
 import ctypes
 import os
+import threading
 from array import array
 from itertools import chain
 from pathlib import Path
 
 _LIBRARY = False
+_LOADING = threading.Lock()
 # Simplified meshes kept by what they were made from and how far: a mesh read again unchanged is not simplified again.
 _KEPT = {}
 # And polygon_mesh's whole result, its lists, by the same: the newest MESHES_KEPT, the oldest let go first.
@@ -25,26 +27,32 @@ def library():
     """The adapter with MR_simplify, or None: the one the plugin loads (rows.NATIVE), else the kit's own."""
     global _LIBRARY
     if _LIBRARY is False:
-        _LIBRARY = None
-        from . import rows
-        held = rows.NATIVE
-        if held is None:
-            path = Path(os.environ.get('MOONRAY_MODO_GEOMETRY', '') or Path(__file__).resolve().parents[2] / 'bin/MoonRayGeometry.lx')
-            try:
-                held = ctypes.CDLL(str(path))
-            except OSError:
-                held = None
-        try:
-            if held is not None:
-                held.MR_simplify.restype = ctypes.c_int
-                held.MR_simplify.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p,
-                                             ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32, ctypes.c_float,
-                                             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
-                                             ctypes.c_void_p, ctypes.c_void_p]
-                _LIBRARY = held
-        except AttributeError:
-            _LIBRARY = None
+        # One thread loads it, the others wait: told there was none meanwhile, a mesh worked on ahead (ahead.py) was
+        # smoothed in Python.
+        with _LOADING:
+            if _LIBRARY is False:
+                _LIBRARY = _load()
     return _LIBRARY
+
+
+def _load():
+    from . import rows
+    held = rows.NATIVE
+    if held is None:
+        path = Path(os.environ.get('MOONRAY_MODO_GEOMETRY', '') or Path(__file__).resolve().parents[2] / 'bin/MoonRayGeometry.lx')
+        try:
+            held = ctypes.CDLL(str(path))
+        except OSError:
+            return None
+    try:
+        held.MR_simplify.restype = ctypes.c_int
+        held.MR_simplify.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p,
+                                     ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32, ctypes.c_float,
+                                     ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                     ctypes.c_void_p, ctypes.c_void_p]
+    except AttributeError:
+        return None
+    return held
 
 
 def _address(held):
@@ -195,14 +203,18 @@ def polygon_mesh(mesh, triangles, error):
         normal_values = None
     names, materials = [], None
     if tags is not None:
-        names = sorted(set(tags))
+        from . import face_tags
+        names = sorted(face_tags.worn({'face_materials': tags}))
         place = {tag: i for i, tag in enumerate(names)}
+        placed = face_tags.each(tags, place.__getitem__, 'I')
         if cut is not None:
             faces_of = array('I')
             faces_of.frombytes(cut[1].tobytes())
-            materials = _gather(array('I', (place[tag] for tag in tags)), 1, faces_of)
+            materials = _gather(placed, 1, faces_of)
+        elif whole:
+            materials = placed
         else:
-            materials = array('I', (place[tag] for tag, n in zip(tags, size_list) for _ in range(n - 2)))
+            materials = array('I', (at for at, n in zip(placed, size_list) for _ in range(n - 2)))
     made = arrays(positions, indices, normal_values, None, uvs, materials, bool(mesh.get('smooth', True)), triangles, error, key)
     if made is None:
         return None
@@ -222,7 +234,7 @@ def polygon_mesh(mesh, triangles, error):
     if named:
         result['uv_sets'] = {name: Rows(out_uvs[at + i], 2, 'simplified-u%d:%x' % (i, hash(key))) for i, (name, _) in enumerate(named)}
     if tags is not None:
-        result['face_materials'] = [names[m] for m in out_materials]
+        result['face_materials'] = face_tags.listed(names, out_materials)
     _MESHES[key] = {name: result[name] for name in ('vertices', 'faces', 'normals', 'uvs', 'uv_sets', 'face_materials') if name in result}
     while len(_MESHES) > MESHES_KEPT:
         _MESHES.popitem(last=False)

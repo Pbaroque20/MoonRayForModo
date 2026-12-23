@@ -10,6 +10,7 @@ import hashlib
 import json
 import marshal
 import threading
+from . import face_tags
 from .rows import Rows
 
 # Per-mesh lists that scale with polygon count, and with instances, strands or particles: each hashed once by the list
@@ -46,8 +47,10 @@ def content(value):
         held = (value.data, value.digest) if isinstance(value, Rows) and value.digest else flat(value)
         # A list made from a row handed over is known by that row's bytes, which were hashed as they came: the
         # numbers of a large scene's meshes are not walked again. Else marshal walks nested lists of numbers and
-        # strings in C; version 2 writes floats exactly.
-        entry = (value, held[1] if held is not None else hashlib.blake2b(marshal.dumps(value, 2), digest_size=16).hexdigest())
+        # strings in C; version 2 writes floats exactly. A mesh's list of its faces' tags is known by its run (face_tags).
+        named = held is None and isinstance(value, list) and value and type(value[0]) is str
+        entry = (value, held[1] if held is not None else (face_tags.digest(value) if named else None)
+                 or hashlib.blake2b(marshal.dumps(value, 2), digest_size=16).hexdigest())
         with _lock:
             if len(_remembered) > 8192:
                 _remembered.clear()     # only digest() prunes; bound callers that never use it
@@ -93,6 +96,7 @@ def digest(scene, *extra):
     with _lock:
         for stale in [key for key in _remembered if key not in used]:
             del _remembered[stale]
+    face_tags.prune(used)
     # Rows anywhere else (a vertex map's values, say) by their digest too.
     encoded = json.dumps([compact, list(extra)], sort_keys=True, separators=(',', ':'),
                          default=lambda value: content(value) if isinstance(value, Rows) else _unknown(value))

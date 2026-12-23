@@ -13,6 +13,7 @@ Before Device Management, Preferences > MoonRay > XPU2 > Devices chose the proce
 choice of one of them is taken over until a device is switched here."""
 import os
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -21,6 +22,7 @@ CARD_SLOTS = 8
 GROUP_SLOTS = 4
 
 _listed = [0.0, None]
+_listing = threading.Lock()
 
 
 def _store():
@@ -62,9 +64,18 @@ def parse(text):
 
 def listed(again=False):
     """(groups, cards) as XPU2's runtime finds them, asked once a Modo session (again: asked now). Without a runtime:
-    one group of this machine's processors, and no cards."""
+    one group of this machine's processors, and no cards. Asked by two threads at once (first_start), one asks and the
+    other waits for its answer."""
     if _listed[1] is not None and not again:
         return _listed[1]
+    with _listing:
+        if _listed[1] is None or again:
+            _listed[1] = _ask()
+            _listed[0] = time.monotonic()
+        return _listed[1]
+
+
+def _ask():
     from . import native
     exe = native.xpu2_runtime() / 'moonray_xpu2.exe'
     found = ([], [])
@@ -79,7 +90,6 @@ def listed(again=False):
             pass
     if not found[0]:
         found = ([{'number': 0, 'processors': os.cpu_count() or 1, 'name': 'Processor'}], found[1])
-    _listed[0], _listed[1] = time.monotonic(), found
     return found
 
 

@@ -6,11 +6,11 @@ import os
 import re
 from functools import lru_cache
 from . import options, textures, outputs, __version__
-from . import rdlb, primitive_attributes, rows
+from . import face_tags, rdlb, primitive_attributes, rows
 from .scene_delta import CUT_FACE
 from .serialization import array as _kept
 from array import array as numbers
-from itertools import chain
+from itertools import chain, groupby
 
 # Whether the last realtime preview's scene had a mesh cut coarser than at rest (moonlightipr_detail): the preview
 # window then sends it again with fine detail once it is left alone.
@@ -268,14 +268,20 @@ def instanced_resolution(mesh, scene, width, held, detail, error):
 
 def _parts_of(face_materials, materials):
     """{material tag: [its faces]}, a face whose tag names no material under ''."""
-    known = tuple(sorted(tag for tag in set(face_materials) if tag in materials))
+    known = tuple(sorted(tag for tag in face_tags.worn({'face_materials': face_materials}) if tag in materials)) if face_materials else ()
     key = (id(face_materials), known)
     held = _PARTS.get(key)
     if held is not None and held[0] is face_materials:
         return held[1]
-    parts, chosen = {}, set(known)
-    for face_index, face_tag in enumerate(face_materials):
-        parts.setdefault(face_tag if face_tag in chosen else '', []).append(face_index)
+    parts = face_tags.parts(face_materials, set(known))
+    if parts is None:
+        # A run of faces of one material at a time: Modo's polygons mostly come so, and a run is counted and numbered
+        # without a step of Python for each face.
+        parts, chosen, face_index = {}, set(known), 0
+        for face_tag, run in groupby(face_materials):
+            limit = face_index + len(list(run))
+            parts.setdefault(face_tag if face_tag in chosen else '', []).extend(range(face_index, limit))
+            face_index = limit
     if len(_PARTS) >= 4096:
         _PARTS.clear()
     _PARTS[key] = (face_materials, parts)
@@ -313,7 +319,9 @@ def _heavy_line(name, attribute, kind, source, written, klass='RdlMeshGeometry',
     elif kind == 'string':
         encode, value_type = (lambda: rdlb.string_list(str(v[0]) for v in source)), rdlb.STRING_VECTOR
     elif kind == 'part_faces':
-        encode, value_type = (lambda: rdlb.int_list(numbers('l', (f for v in source.values() for f in v)))), rdlb.INT_VECTOR
+        # The faces as one run where the adapter sorted them (face_tags.Parts).
+        encode, value_type = (lambda: rdlb.int_list(source.run if isinstance(source, face_tags.Parts)
+                                                    else numbers('l', chain.from_iterable(source.values())))), rdlb.INT_VECTOR
     else:
         raise ValueError('Unknown heavy list ' + kind)
     # The list's text for a later change (scene_delta), from this list itself: the caller's `written` reads its loop's
@@ -379,7 +387,7 @@ def sidedness_followed(scene):
 def single_sided(mesh, materials):
     """Whether a mesh renders single-sided (MoonRay's side_type 1, tools/port_sidedness.py: its back faces unseen by the
     camera, their shadows cast): none of the materials it wears is Double Sided. A fog's mesh never is."""
-    tags = set(mesh.get('face_materials') or [mesh.get('material', '')])
+    tags = face_tags.worn(mesh)
     found = [materials.get(tag) for tag in tags]
     if any(isinstance(m, dict) and (m.get('volume_only') or m.get('moonray_volume')) for m in found):
         return False
@@ -396,8 +404,8 @@ def apart(meshes, filled):
     result = []
     for mesh in meshes:
         tags = mesh.get('face_materials')
-        inside = sorted({tag for tag in tags if tag in filled}) if tags else []
-        if not inside or len(set(tags)) < 2 or len(tags) != len(mesh['faces']):
+        inside = sorted(tag for tag in face_tags.worn(mesh) if tag in filled) if tags else []
+        if not inside or len(face_tags.worn(mesh)) < 2 or len(tags) != len(mesh['faces']):
             result.append(mesh)
             continue
         key = (id(mesh['faces']), id(tags), id(mesh['vertices']), tuple(inside))
@@ -846,7 +854,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     def mixed(mesh):
         if not followed:
             return False
-        tags = set(mesh.get('face_materials') or [])
+        tags = face_tags.worn(mesh) if mesh.get('face_materials') else frozenset()
         return bool(tags & doubles) and bool(tags - doubles)
     render_meshes = [piece for mesh in render_meshes for piece in (apart([mesh], doubles) if mixed(mesh) else [mesh])]
     from . import reference_points
@@ -904,7 +912,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         from .ocean import ocean_tags as _sea_tags, wears_ocean as _wears_ocean
         _seas = _sea_tags(scene.get('materials'))
         cuts, LAST_REFINABLE = moonlightipr_detail.plan(render_meshes, scene.get('dicing_camera') or scene['camera'], width, detail,
-            lambda held: bool(({held.get('material', '')} | set(held.get('face_materials') or [])) & displacement_tags),
+            lambda held: bool((face_tags.worn(held) | {held.get('material', '')}) & displacement_tags),
             lambda held: _wears_ocean(held, scene.get('materials'), _seas))
     # The seas' materials (ocean.ocean_tags): an instanced sea's reference is diced for its nearest placement
     # (instanced_resolution); any other instancer as before, at its level's.
@@ -917,7 +925,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     from . import displacement_budget
     min_edge = float(scene.get('displacement_min_edge') or 0.0)
     shared_resolution = displacement_budget.shared_resolution(
-        render_meshes, lambda held: bool(({held.get('material', '')} | set(held.get('face_materials') or [])) & displacement_tags),
+        render_meshes, lambda held: bool((face_tags.worn(held) | {held.get('material', '')}) & displacement_tags),
         lambda held: wears_ocean(held, scene.get('materials'), sea_tags)) if held_render['displacement_tessellation'] else None
     by_view = False  # a mesh diced by the screen (LAST_CUT_BY_VIEW)
     for index, mesh in enumerate(render_meshes):

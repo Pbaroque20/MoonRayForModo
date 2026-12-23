@@ -78,6 +78,22 @@ class NativeNormals(unittest.TestCase):
             with self.subTest(angle=angle):
                 self.assertTrue(close([list(n) for n in made], expected))
 
+    def test_odd_polygons(self):
+        # Three polygons on one edge, two in one place, one turned over, one that passes a point twice, one with a point
+        # twice in a row and one all of one point: joined, or not, as Python joins them.
+        vertices = [[0, 0, 0], [1, 0, 0.1], [2, 0, 0], [0, 1, 0.2], [1, 1, 0], [2, 1, 0.3], [0, 2, 0], [1, 2, 0.1], [2, 2, 0], [1, 0.5, 1]]
+        sheet = [[0, 1, 4, 3], [1, 2, 5, 4], [3, 4, 7, 6], [4, 5, 8, 7]]
+        for name, faces in (('three on an edge', sheet + [[1, 4, 9]]), ('two in one place', sheet + [sheet[3]]),
+                            ('turned over', sheet[:3] + [sheet[3][::-1]]), ('a point twice', sheet[:3] + [[4, 5, 8, 4, 7]]),
+                            ('twice in a row', sheet[:3] + [[4, 5, 5, 8, 7]]), ('one point', sheet + [[4, 4, 4]])):
+            for angle in (10.0, 60.0, 180.0):
+                mesh = {'vertices': vertices, 'faces': faces, 'material': '',
+                        'geometry_settings': {'override': True, 'normal_override': True, 'smooth': True, 'smoothing_angle': angle}}
+                expected = by_python(dict(mesh))['normals']
+                made = geometry.prepare(dict(mesh))['normals']
+                with self.subTest(name, angle=angle):
+                    self.assertTrue(close([list(n) for n in made], expected))
+
     def test_flat_runs_as_modo_hands_them(self):
         # Points and faces as the adapter hands them over (rows.Rows, rows.Faces): taken as they are.
         from array import array

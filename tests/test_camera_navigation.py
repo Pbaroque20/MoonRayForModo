@@ -186,7 +186,7 @@ class NavigationThroughAMoonRayCamera(unittest.TestCase):
 
     def test_the_step_is_the_cameras_place_alone(self):
         panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
-        self.assertIn("all(fast.get(part) is kept.get(part) or (part=='entities' and _camera_record_alone(fast,kept))", panel)
+        self.assertIn("all(fast.get(part) is kept.get(part) or (part == 'entities' and _camera_record_alone(fast, kept))", panel)
 
 
 class RheaStepsLight(unittest.TestCase):

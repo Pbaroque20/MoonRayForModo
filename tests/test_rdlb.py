@@ -94,7 +94,7 @@ class RdlbTests(unittest.TestCase):
         self.assertIn('RdlMeshGeometry("/modo/mesh/0")', split)
         held = sink.objects['/modo/mesh/0']
         self.assertEqual(held.klass, 'RdlMeshGeometry')
-        names = [read_text(part, read_vl(part, 0)[1] + 1)[0] for part in held.parts]
+        names = [read_text(part, read_vl(part, 0)[1] + 1)[0] for part in held.parts[::2]]    # a header and its list each
         self.assertEqual(sorted(names), sorted(['vertex_list_0', 'vertices_by_index', 'face_vertex_count', 'uv_list']))
         self.assertIsNone(rdlb.active())
 

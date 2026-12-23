@@ -7,8 +7,10 @@ uses; where it cannot be asked, or there is none, nothing is said of it.
 """
 import re
 import subprocess
+import threading
 
 _held = {}
+_asking = threading.Lock()
 
 
 def short(name):
@@ -20,8 +22,13 @@ def short(name):
 
 
 def gpu():
-    """The first NVIDIA graphics card's name, shortened, or '' where there is none to ask."""
-    if 'gpu' not in _held:
+    """The first NVIDIA graphics card's name, shortened, or '' where there is none to ask. Asked by two threads at once
+    (first_start), one asks and the other waits for its answer."""
+    if 'gpu' in _held:
+        return _held['gpu']
+    with _asking:
+        if 'gpu' in _held:
+            return _held['gpu']
         found = ''
         try:
             done = subprocess.run(['nvidia-smi', '--query-gpu=name', '--format=csv,noheader', '-i', '0'], stdout=subprocess.PIPE,

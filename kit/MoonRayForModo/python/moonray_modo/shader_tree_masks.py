@@ -242,6 +242,7 @@ def apply(snapshot, warnings, covered=None):
     specs = wanted(snapshot.get('materials'))
     if not specs:
         return
+    from . import face_tags as worn_tags    # (face_tags here is this module's own function)
     covered = covered or {}
     told = set()
     # Which materials read each mask: only the meshes that wear one of them carry its number.
@@ -251,7 +252,7 @@ def apply(snapshot, warnings, covered=None):
         if not mesh.get('vertices') or not faces:
             continue
         item = str(mesh.get('identity') or mesh.get('name') or '').split('|')[0]
-        worn = set(mesh.get('face_materials') or ()) | {mesh.get('material', '')}
+        worn = worn_tags.worn(mesh) | {mesh.get('material', '')}
         for name, spec in specs.items():
             if not worn & readers[name]:
                 continue

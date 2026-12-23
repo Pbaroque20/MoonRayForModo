@@ -3,20 +3,32 @@
 """A heavy mesh read out of Modo in one call.
 
 Asking Modo for a mesh a polygon at a time from Python costs tens of microseconds for each polygon, which is minutes
-for a scene of millions. The plugin's native geometry adapter (bin/MoonRayGeometry.lx) reads the whole mesh at once
-and hands it over as a file of numbers; this module asks it to and lays the numbers out as the scene reader wants
-them. Where the adapter is missing or older than this, read() returns None and the mesh is read the slow way."""
+for a scene of millions. The plugin's native geometry adapter (bin/MoonRayGeometry.lx) reads the whole mesh at once, a
+heavy one with every core, and hands its numbers over in memory (MR_mesh_read; an older adapter in a file, MR_mesh_file);
+this module asks it to and lays the numbers out as the scene reader wants them. Where the adapter is missing or older
+than this, read() returns None and the mesh is read the slow way."""
 import ctypes
 import os
 import struct
 import tempfile
 from array import array
+from contextlib import contextmanager
 from pathlib import Path
 
 # Below this many polygons a mesh is read a polygon at a time, through Modo's own accessors. Every mesh is read by the
 # adapter since 0.5.3.1: the small meshes of a car (22,000 polygons in all) were a second of each reading the slow way.
 THRESHOLD = 1
 _bridge = False
+
+
+class _Run(ctypes.Structure):
+    """One run of numbers in the adapter's memory (mesh_reader.cpp MeshRun)."""
+    _fields_ = [('data', ctypes.c_void_p), ('bytes', ctypes.c_longlong), ('mark', ctypes.c_ulonglong * 2)]
+
+
+class _Read(ctypes.Structure):
+    """A mesh in the adapter's memory (mesh_reader.cpp MeshRead)."""
+    _fields_ = [('counts', ctypes.c_int32 * 8), ('run_count', ctypes.c_int32), ('runs', ctypes.POINTER(_Run))]
 
 
 def bridge():
@@ -28,47 +40,102 @@ def bridge():
             library = ctypes.CDLL(str(path))
             library.MR_mesh_file.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
             library.MR_mesh_file.restype = ctypes.c_char_p
+            if hasattr(library, 'MR_mesh_read'):
+                library.MR_mesh_read.argtypes = [ctypes.c_void_p, ctypes.c_int]
+                library.MR_mesh_read.restype = ctypes.POINTER(_Read)
+                # (A free takes no time: Python's lock is kept through it. Let go, Modo's thread waited for it up to 5 ms at
+                # every mesh, for whichever thread had taken it.)
+                library.free_mesh = ctypes.PYFUNCTYPE(None, ctypes.POINTER(_Read))(('MR_mesh_free', library))
             _bridge = library
         except (OSError, AttributeError):
             pass
     return _bridge
 
 
-class Mesh:
-    """What the adapter read: points, and for each surface polygon its corners, material tag and kind, with the UV
-    and normal values of every corner."""
+class _Memory:
+    """A mesh the adapter holds in memory: its runs of numbers, taken in turn, each with the mark the adapter gave it."""
+    checked = True      # the adapter has left out the normals Mesh would
+
+    def __init__(self, read):
+        self.counts, self.runs, self.at = tuple(read.counts), read.runs[:read.run_count], 0
+
+    def _next(self):
+        run = self.runs[self.at]
+        self.at += 1
+        return (ctypes.c_char * run.bytes).from_address(run.data), run
+
+    def numbers(self, kind, count):
+        values = array(kind)
+        data, run = self._next()
+        if run.bytes != values.itemsize * count:
+            raise ValueError('The geometry adapter gave other numbers than it said')
+        values.frombytes(data)
+        return values, '%016x%016x' % tuple(run.mark)
+
+    def text(self):
+        return self._next()[0].raw.decode('utf-8', errors='replace')
+
+
+class _File:
+    """The same out of an older adapter's file."""
+    checked = False
 
     def __init__(self, data):
         if data[:4] != b'MRM1':
             raise ValueError('Not a mesh from the geometry adapter')
-        points, faces, corners, uv_count, has_normal, tag_count, self.lines, self.small = struct.unpack_from('<8i', data, 4)
-        self.offset, self.data = 36, data
+        self.counts, self.data, self.at = struct.unpack_from('<8i', data, 4), data, 36
+
+    def numbers(self, kind, count):
+        values = array(kind)
+        size = values.itemsize * count
+        values.frombytes(self.data[self.at:self.at + size])
+        if len(values) != count:
+            raise ValueError('The geometry adapter wrote less than it said')
+        self.at += size
+        return values, None
+
+    def text(self):
+        size, = struct.unpack_from('<i', self.data, self.at)
+        self.at += 4 + size
+        return self.data[self.at - size:self.at].decode('utf-8', errors='replace')
+
+
+class Mesh:
+    """What the adapter read: points, and for each surface polygon its corners, material tag and kind, with the UV
+    and normal values of every corner."""
+
+    def __init__(self, held):
+        held = held if isinstance(held, _Memory) else _File(held)
+        points, faces, corners, uv_count, has_normal, tag_count, self.lines, self.small = held.counts
         # Points, UVs and normals kept as the runs of numbers they came in, read as lists only where something walks
         # them (rows.Rows): made into lists here, a car's 1.5 million polygons took 5 s of every reading.
-        self.vertices = self.rows(self.numbers('f', points * 3), 3)
-        self.counts = self.numbers('i', faces)
-        self.tag_indices = self.numbers('i', faces)
-        self.subdivided = self.numbers('B', faces)
-        self.indices = self.numbers('i', corners)
+        self.vertices = self.rows(*held.numbers('f', points * 3), size=3)
+        self.counts, counted = held.numbers('i', faces)
+        self.tag_indices, _ = held.numbers('i', faces)
+        self.subdivided, _ = held.numbers('B', faces)
+        self.indices, cornered = held.numbers('i', corners)
+        self.face_mark = cornered + counted if counted else None
         self.uv_names, self.uv_valid, self.uv_values = [], [], []
         for _ in range(uv_count):
-            self.uv_names.append(self.text())
-            self.uv_valid.append(self.numbers('B', faces))
-            self.uv_values.append(self.rows(self.numbers('f', corners * 2), 2))
+            self.uv_names.append(held.text())
+            self.uv_valid.append(held.numbers('B', faces)[0])
+            self.uv_values.append(self.rows(*held.numbers('f', corners * 2), size=2))
         self.normal_valid, self.normal_values = None, None
         if has_normal:
-            self.normal_valid = self.numbers('B', faces)
-            flat = self.numbers('f', corners * 3)
-            self.normal_values = self.rows(flat, 3)
+            self.normal_valid, _ = held.numbers('B', faces)
+            flat, mark = held.numbers('f', corners * 3)
+            self.normal_values = self.rows(flat, mark, size=3)
+        if has_normal and not held.checked:
+            # (An older adapter's normals; a newer one leaves these out itself.)
             # A normal of no length is no normal: a vertex normal map left all zero (a tester's screw had two) is no map,
             # and a face with any zero normal has none; it is smoothed as any mesh without a map is. Handed on, MoonRay
             # passed over them and XPU2 left the scene to MoonRay XPU ("invalid normal").
-            held = flat.tobytes()
-            if not held.strip(b'\x00'):
+            raw = flat.tobytes()
+            if not raw.strip(b'\x00'):
                 self.normal_valid, self.normal_values = None, None
             else:
                 empty = bytes(12)
-                at = held.find(empty)
+                at = raw.find(empty)
                 if at >= 0:
                     from bisect import bisect_right
                     from itertools import accumulate
@@ -76,9 +143,9 @@ class Mesh:
                     while at >= 0:
                         if at % 12 == 0:
                             self.normal_valid[bisect_right(starts, at // 12) - 1] = 0
-                            at = held.find(empty, at + 12)
+                            at = raw.find(empty, at + 12)
                         else:
-                            at = held.find(empty, at + 1)
+                            at = raw.find(empty, at + 1)
             # Nor is a normal that is not a number: a degenerate polygon's (a tester's car interior, intPictoMeter_geo,
             # until Modo's Mesh Cleanup) sent XPU2 to MoonRay XPU ("invalid normal"). Its face is smoothed as one
             # without a map. Asked of the adapter all at once; looked for only where it says there is one.
@@ -93,15 +160,16 @@ class Mesh:
                         x, y, z = flat[3 * corner], flat[3 * corner + 1], flat[3 * corner + 2]
                         if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
                             self.normal_valid[bisect_right(starts, corner) - 1] = 0
-        self.tags = [self.text() for _ in range(tag_count)]
-        del self.data
+        self.tags = [held.text() for _ in range(tag_count)]
 
     @staticmethod
-    def rows(flat, size):
-        """A run of numbers as rows of size, kept as the run (rows.Rows)."""
-        from hashlib import blake2b
+    def rows(flat, mark=None, size=3):
+        """A run of numbers as rows of size, kept as the run (rows.Rows). mark: the adapter's own for it, or worked out."""
         from .rows import Rows
-        return Rows(flat, size, 'mesh:%d:%s' % (size, blake2b(memoryview(flat), digest_size=16).hexdigest()))
+        if mark is None:
+            from hashlib import blake2b
+            mark = blake2b(memoryview(flat), digest_size=16).hexdigest()
+        return Rows(flat, size, 'mesh:%d:%s' % (size, mark))
 
     @staticmethod
     def grouped(flat, size):
@@ -114,25 +182,13 @@ class Mesh:
         if not len(counts):
             return []
         # The corners and the counts kept as they came (rows.Faces), cut into lists only where something walks them.
-        from hashlib import blake2b
         from .rows import Faces
-        mark = blake2b(memoryview(indices), digest_size=16)
-        mark.update(memoryview(counts))
-        return Faces(indices, counts, 'mesh-faces:' + mark.hexdigest())
-
-    def numbers(self, kind, count):
-        values = array(kind)
-        size = values.itemsize * count
-        values.frombytes(self.data[self.offset:self.offset + size])
-        if len(values) != count:
-            raise ValueError('The geometry adapter wrote less than it said')
-        self.offset += size
-        return values
-
-    def text(self):
-        size, = struct.unpack_from('<i', self.data, self.offset)
-        self.offset += 4 + size
-        return self.data[self.offset - size:self.offset].decode('utf-8', errors='replace')
+        if self.face_mark is None:
+            from hashlib import blake2b
+            mark = blake2b(memoryview(indices), digest_size=16)
+            mark.update(memoryview(counts))
+            self.face_mark = mark.hexdigest()
+        return Faces(indices, counts, 'mesh-faces:' + self.face_mark)
 
     def uv_map(self, name):
         """Which of the mesh's UV maps a name means, as the slow reader chooses: none named is the first by name,
@@ -142,6 +198,31 @@ class Mesh:
             index = int(str(name).split(':', 1)[1]) if name else 0
             return order[index] if index < len(order) else None
         return self.uv_names.index(name) if name in self.uv_names else None
+
+
+# In a reading of the scene (threads): whether the adapter was asked to keep its threads. None outside one.
+_KEPT = [None]
+
+
+def _keep(on):
+    """The adapter asked to keep the threads it reads meshes with, or to let them go, where it has any."""
+    keep = getattr(bridge(), 'MR_mesh_threads', None)
+    if keep is not None:
+        keep.argtypes, keep.restype = [ctypes.c_int], None
+        keep(int(on))
+
+
+@contextmanager
+def threads():
+    """Around a reading of the scene: the adapter keeps the threads it reads meshes with from the first mesh (read) to the
+    end of it. A reading with no mesh to read, as at a material's edit, makes none."""
+    before, _KEPT[0] = _KEPT[0], False
+    try:
+        yield
+    finally:
+        kept, _KEPT[0] = _KEPT[0], before
+        if kept:
+            _keep(0)
 
 
 # Meshes the adapter read whole and found to hold nothing but surface polygons, by item: the search for curves and
@@ -158,6 +239,19 @@ def read(mesh):
         address = mesh.__peekobj__()
     except AttributeError:
         return None
+    if hasattr(library, 'MR_mesh_read'):
+        if _KEPT[0] is False:
+            _KEPT[0] = True
+            _keep(1)
+        held = library.MR_mesh_read(ctypes.c_void_p(address), 0)
+        if not held:
+            return None
+        try:
+            return Mesh(_Memory(held.contents))
+        except (ValueError, IndexError):
+            return None
+        finally:
+            library.free_mesh(held)
     handle, name = tempfile.mkstemp(prefix='MoonRay-mesh-', suffix='.bin')
     os.close(handle)
     try:
@@ -200,10 +294,10 @@ class Part:
         self.subdivided = pick(mesh.subdivided, 1, picked)
         self.uv_names = mesh.uv_names
         self.uv_valid = [pick(valid, 1, picked) for valid in mesh.uv_valid]
-        self.uv_values = [self._rows(pick(values.data, 8), 2) for values in mesh.uv_values]
+        self.uv_values = [self._rows(pick(values.data, 8), size=2) for values in mesh.uv_values]
         self.normal_valid = pick(mesh.normal_valid, 1, picked) if mesh.normal_valid is not None else None
-        self.normal_values = self._rows(pick(mesh.normal_values.data, 12), 3) if mesh.normal_values is not None else None
-        self.faces_of = picked
+        self.normal_values = self._rows(pick(mesh.normal_values.data, 12), size=3) if mesh.normal_values is not None else None
+        self.faces_of, self.face_mark = picked, None
 
     _rows = staticmethod(Mesh.rows)
     faces = Mesh.faces

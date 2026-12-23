@@ -139,7 +139,8 @@ def entries(geometry,category='object',scene=None,instances=False):
 def labels(geometry,category='object',scene=None,instances=False):
     if instances:return [name(geometry,category,scene,str(identity)) for identity in geometry.get('instance_ids',[])]
     if category=='material' and geometry.get('face_materials'):
-        known={tag:material_name(tag,scene) for tag in set(geometry['face_materials'])}
+        from .face_tags import worn
+        known={tag:material_name(tag,scene) for tag in worn(geometry)}
         return [known[tag] for tag in geometry['face_materials']]
     return [name(geometry,category,scene)]
 
@@ -155,14 +156,15 @@ def ids(geometry,category='object',scene=None,instances=False):
     floats. A mesh's faces' material IDs are made from its few materials and kept by its list of them: made a face at a
     time at every write, with each face's name, they took seconds of a car's writes."""
     from array import array as packed
+    from . import face_tags
     tags=geometry.get('face_materials') if category=='material' and not instances else None
     fog=not geometry.get('material') and (geometry.get('kind')=='vdb' or geometry.get('volume'))
     if tags and not fog:
-        table={tag:as_float(value(material_name(tag,scene),'material',scene,tag)) for tag in dict.fromkeys(tags)}
+        table={tag:as_float(value(material_name(tag,scene),'material',scene,tag)) for tag in face_tags.run(tags)[0]}
         key=(id(tags),tuple(sorted(table.items())))
         held=_IDS.get(key)
         if held is not None and held[0] is tags:return held[1]
-        made=packed('f',map(table.__getitem__,tags))
+        made=face_tags.each(tags,table.__getitem__)
         if len(_IDS)>=4096:_IDS.clear()
         _IDS[key]=(tags,made)
         return made
@@ -207,7 +209,8 @@ def distinct(geometry,category,scene,instances):
     if category=='material' and not instances and geometry.get('face_materials'):
         fog=not geometry.get('material') and (geometry.get('kind')=='vdb' or geometry.get('volume'))
         if not fog:
-            return [(material_name(tag,scene),value(material_name(tag,scene),'material',scene,tag),tag) for tag in dict.fromkeys(geometry['face_materials'])]
+            from .face_tags import run
+            return [(material_name(tag,scene),value(material_name(tag,scene),'material',scene,tag),tag) for tag in run(geometry['face_materials'])[0]]
     return entries(geometry,category,scene,instances)
 
 

@@ -199,7 +199,7 @@ class StaleCaches(unittest.TestCase):
     def test_the_reading_asks_first_and_explains_after(self):
         text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/host.py').read_text(encoding='utf-8')
         body = text[text.index('def snapshot('):text.index('def _snapshot(')]
-        self.assertLess(body.index('diagnosis.stale_caches()'), body.index('with held_tree(), held_channels():'))
+        self.assertLess(body.index('diagnosis.stale_caches()'), body.index('with held_tree(), held_channels(), '))
         self.assertIn('diagnosis.explain(modo.Scene(),result)', body)
         self.assertIn('held_channels._depth = max(0, held_channels._depth - 1)', text)
 

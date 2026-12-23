@@ -15,6 +15,7 @@ import struct
 import subprocess
 from pathlib import Path
 
+from . import face_tags
 from .gradients import in_graph
 
 PREFIX = '__modo_occlusion'
@@ -207,7 +208,7 @@ def apply(snapshot, warnings, runtime=None):
     for name, (rays, distance, spread) in found.items():
         tags = holders.get(name, set())
         for mesh in meshes:
-            worn = set(mesh.get('face_materials') or []) | {mesh.get('material', '')}
+            worn = face_tags.worn(mesh) | {mesh.get('material', '')}
             if not worn & tags:
                 continue
             matrix = placements(mesh)[0]

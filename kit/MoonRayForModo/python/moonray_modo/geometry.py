@@ -56,9 +56,13 @@ def prepare(mesh):
     # go); else here, a corner at a time.
     from . import rows
     if by_material:
-        tags=mesh.get('face_materials') or [mesh.get('material','')]*len(mesh['faces'])
-        cosines={tag:math.cos(math.radians(declared.get(tag,180.0))) for tag in set(tags)}
-        native_limits=[cosines[tag] for tag in tags]
+        tags=mesh.get('face_materials')
+        limit=lambda tag:math.cos(math.radians(declared.get(tag,180.0)))
+        if tags:
+            from . import face_tags
+            native_limits=face_tags.each(tags,limit)
+        else:
+            native_limits=[limit(mesh.get('material',''))]*len(mesh['faces'])
     else:
         native_limits=None
     made=rows.smooth_normals(mesh['vertices'],mesh['faces'],native_limits,math.cos(math.radians(settings['smoothing_angle'])))
@@ -123,6 +127,8 @@ def prepare(mesh):
 
 def render_meshes(meshes, expand_instances=False):
     """Expand only explicit opt-outs and camera-adaptive subdivision instances."""
+    from . import ahead
+    ahead.wait()    # the meshes still being made ready behind the reading (prepare finds their normals kept)
     for mesh in meshes:
         settings=options.object_values(mesh.get('geometry_settings',{}))
         dynamic=settings['override'] and settings['dynamic_tessellation'] and mesh.get('subdivision') and not mesh.get('evaluated_geometry')

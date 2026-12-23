@@ -83,13 +83,20 @@ def deep_beside(path):
     path=Path(path);return path.with_name(path.stem+'.deep.exr')
 
 
+# How long after a move of the camera sent alone the whole scene is looked over (Renderer._check_moved), in milliseconds.
+CHECK_MOVED=1500
+
+
 class SceneWriter(QtCore.QThread):
     """A snapshot written as MoonRay's scene text away from Modo's own thread, for a scene that is being followed.
     The snapshot is plain data and writing it asks Modo nothing, so Modo is free to move its view meanwhile."""
 
-    def __init__(self, arguments, path, context, generation, parent=None, applied=None):
+    def __init__(self, arguments, path, context, generation, parent=None, applied=None, moved=False, check=False):
         super().__init__(parent)
         self.arguments, self.path, self.context, self.generation = arguments, path, context, generation
+        # moved: the camera alone may have moved since the scene applied (camera_text tells). check: the text alone, to compare
+        # with the one a move was sent as (Renderer._check_moved).
+        self.moved, self.check = moved, check
         self.outcome = None
         self.applied, self.prepared = applied, None
         # Set when something newer was asked for before this was written.
@@ -99,6 +106,20 @@ class SceneWriter(QtCore.QThread):
     def run(self):
         try:
             from .scene_delta import difference
+            if self.check:
+                from . import rdlb
+                with rdlb.collecting():
+                    self.outcome = (rdla.scene_text(*self.arguments), '')
+                return
+            if self.moved:
+                from . import camera_text
+                text = camera_text.moved(self.applied, self.arguments)
+                delta = difference(self.applied['text'], text) if text is not None else None
+                if delta is not None:
+                    self.prepared = dict(base=self.applied, delta=delta, delta_bytes=delta.encode('utf-8'), full_bytes=text.encode('utf-8'),
+                                         heavy=None, binary=None, again=self.arguments, moved=True)
+                    self.outcome = (text, '')
+                    return
             if native.binary_geometry() and self.context and binary_sessions(self.context[0].get('runtime')):
                 # The loaded MoonRay takes a scene as its text and a binary file of its geometry's lists (rdlb.py),
                 # when it is started and when it reloads: the text in the binary file's place holds each list's
@@ -108,7 +129,7 @@ class SceneWriter(QtCore.QThread):
                     text = rdla.scene_text(*self.arguments)
                 # Render Booleans' changes let through, marked (scene_delta.LIVE): the session decides (persistent._dispatch).
                 delta = difference(self.applied['text'], text, sink.text_of, booleans=True) if self.applied else None
-                binary = sink.payload() if sink.objects else None
+                binary = sink.pieces() if sink.objects else None
                 # The lists as text (the binary file's), kept with the delta: a delta made again against a newer scene
                 # (persistent._dispatch) carries a changed list as this one does, rather than loading the scene again.
                 heavy = sink.text_of
@@ -127,7 +148,7 @@ class SceneWriter(QtCore.QThread):
                 with rdlb.collecting() as sink:
                     split = rdla.scene_text(*self.arguments)
                 if sink.objects:
-                    self.prepared['split'] = (split.encode('utf-8'), sink.payload())
+                    self.prepared['split'] = (split.encode('utf-8'), sink.pieces())
             self.path.write_bytes(self.prepared['full_bytes'])
             self.outcome = (text, '')
         except Exception as exc:
@@ -254,6 +275,11 @@ class Renderer(QtCore.QObject):
         self.output_elsewhere=lambda:False
         self.scene_timer=QtCore.QTimer(self);self.scene_timer.setInterval(500)
         self.scene_timer.timeout.connect(self._look_at_scene);self.scene_timer.start()
+        # A move of the camera sent alone (camera_text), looked over once the view rests (_check_moved); and whether something
+        # else of the scene was found to follow its camera.
+        self.moved_held=None;self.checker=None;self.follows_camera=False
+        self.moved_timer=QtCore.QTimer(self);self.moved_timer.setSingleShot(True);self.moved_timer.setInterval(CHECK_MOVED)
+        self.moved_timer.timeout.connect(self._check_moved)
         # Neither session starts its process while the other's is still on the graphics card (_clear_to_start).
         self._start_waits={}
         self.session.clear_to_start=lambda:self._clear_to_start(self.session)
@@ -328,6 +354,7 @@ class Renderer(QtCore.QObject):
             if not (chosen==self.buffers.key and dict(shown)==self.buffers.display):
                 self.buffers.select(chosen,shown)
             else:self._select_view(chosen)
+            self.buffers.expect(runtime,snapshot)
             if moonlightipr:self._moonlightipr_display_table(snapshot,shown)
         self.buckets.emit(None)
         self.bucket_partial = ''
@@ -1102,7 +1129,22 @@ class Renderer(QtCore.QObject):
             if self.using_session:
                 # A render by the MoonRay kept loaded, which is what follows a scene: its text is written on a
                 # thread of its own, and the pass goes on from _written when that is done.
-                self.writer = SceneWriter(arguments, scene, (request, snapshot, scene, mode), generation, self, applied=self.session.applied)
+                # A move of the camera alone at rest (the panel's _moved_alone) under XPU2: from the text applied, where it can be.
+                moved=bool(snapshot.get('_moved_alone') and applied and not self.follows_camera and getattr(self.session,'xpu2_active',False)
+                           and self.session.running() and not request['output'])
+                from . import camera_text
+                if moved and len(applied.get('text') or '')<=camera_text.AT_ONCE:
+                    # Sent here, in a few milliseconds: written on a thread, it waited for Modo to have drawn its own view at
+                    # the new place before it could go (0.36 s on a car).
+                    step=camera_text.step(applied,arguments)
+                    if step is not None:
+                        text,delta=step
+                        self._hold_moved(request,arguments,text)
+                        self._pass_ready(request,snapshot,scene,mode,text,prepared=dict(
+                            base=applied,delta=delta,delta_bytes=delta.encode('utf-8'),full_bytes=text.encode('utf-8'),heavy=None,binary=None,
+                            again=arguments,moved=True))
+                        return
+                self.writer = SceneWriter(arguments, scene, (request, snapshot, scene, mode), generation, self, applied=self.session.applied, moved=moved)
                 self.writer.finished.connect(self._written)
                 self.writer.start()
                 return
@@ -1122,11 +1164,52 @@ class Renderer(QtCore.QObject):
             self.failed.emit(str(exc));return
         self._pass_ready(request, snapshot, scene, mode, text)
 
+    def hold_work(self,on):
+        """An edit told of by Modo (on), or looked at with nothing of it to send (off): the preview session's work at rest waits
+        meanwhile (persistent.Session.hold_work). An edit still being written keeps the hold until it is sent."""
+        if on or (getattr(self,'writer',None) is None and not self.pending):self.session.hold_work(on)
+
     def _quitting(self):
-        worker = getattr(self, 'writer', None)
-        if worker is not None:
-            worker.abandoned = True
-            worker.wait(5000)
+        for worker in (getattr(self, 'writer', None), getattr(self, 'checker', None)):
+            if worker is not None:
+                worker.abandoned = True
+                worker.wait(5000)
+
+    def _hold_moved(self,request,arguments,text):
+        """A move of the camera alone was sent as this text: looked over once the view rests (_check_moved)."""
+        self.moved_held=dict(request=request,arguments=arguments,text=text);self.moved_timer.start()
+
+    def _check_moved(self):
+        """After a move of the camera sent alone (camera_text), the view at rest: the whole scene written on a thread of its own
+        and compared with the text sent. Where they differ something else of the scene follows its camera (a texture projected
+        through it): the scene is rendered again as written whole, and its later moves are written whole too, until
+        something else of it is edited."""
+        held=self.moved_held
+        if held is None or self.closed or self.canceled or self.pending or self.active is not held['request']:return
+        if getattr(self,'writer',None) is not None or self.checker is not None:
+            self.moved_timer.start();return
+        checker=self.checker=SceneWriter(held['arguments'],None,None,None,self,check=True)
+        checker.finished.connect(self._moved_checked)
+        checker.start(QtCore.QThread.LowPriority)
+
+    def _moved_checked(self):
+        checker=self.checker
+        if checker is None:return
+        if not checker.wait(0):
+            QtCore.QTimer.singleShot(5,self._moved_checked);return
+        self.checker=None
+        text,error=checker.outcome or (None,'')
+        arguments=checker.arguments;checker.deleteLater()
+        held=self.moved_held
+        if held is None or held['arguments'] is not arguments:return  # moved again since: looked over in its turn
+        self.moved_held=None
+        if self.closed or text is None or text==held['text']:return
+        self.follows_camera=True
+        if self.canceled or self.pending or getattr(self,'writer',None) is not None or self.active is not held['request']:return
+        self.kit_note('Something in this scene follows its camera: the scene is written whole after a move.')
+        self.generation+=1
+        self.pending=dict(held['request'],generation=self.generation)
+        self._begin_pending()
 
     def _written(self):
         worker = getattr(self, 'writer', None)
@@ -1144,9 +1227,15 @@ class Renderer(QtCore.QObject):
             # Something newer was asked for meanwhile, or the render was stopped: what was asked for takes its turn.
             if self.pending and self.process.state() == QtCore.QProcess.NotRunning:
                 self._begin_pending()
+            else:self.hold_work(False)
             return
         if error:
-            self.failed.emit(error);return
+            self.hold_work(False);self.failed.emit(error);return
+        if (worker.prepared or {}).get('moved'):self._hold_moved(worker.context[0],worker.arguments,text)
+        else:
+            self.moved_held=None;self.moved_timer.stop()
+            # An edit of something else: what followed the camera may be gone with it.
+            if not worker.context[1].get('_moved_alone'):self.follows_camera=False
         self._pass_ready(*worker.context, text, prepared=worker.prepared)
 
     def _pass_ready(self, request, snapshot, scene, mode, text, prepared=None):
@@ -1665,8 +1754,10 @@ class Renderer(QtCore.QObject):
         self.closed = True
         # Kept, so that the session is let quit of itself below (Session.close), not killed first.
         self.stop(keep=True)
-        if getattr(self, 'writer', None) is not None:
-            self.writer.abandoned = True;self.writer.wait(5000)
+        self.moved_timer.stop()
+        for worker in (getattr(self, 'writer', None), self.checker):
+            if worker is not None:
+                worker.abandoned = True;worker.wait(5000)
         self.session.close()
         self.moonlightipr.close()
         self.live_filters.close()

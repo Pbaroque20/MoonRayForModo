@@ -81,9 +81,23 @@ class _Rewrite(QtCore.QThread):
             with rdlb.collecting() as sink:
                 text=rdla.scene_text(*self.request['again'])
             self.prepared=dict(base=None,delta=None,delta_bytes=None,text=text,full_bytes=text.encode('utf-8'),heavy=sink.text_of,
-                               binary=sink.payload() if sink.objects else None,again=self.request['again'])
+                               binary=sink.pieces() if sink.objects else None,again=self.request['again'])
         except Exception as exc:
             self.failure=str(exc) or type(exc).__name__
+
+
+def _complete(request):
+    """Whether a request holds the whole of its scene: a text naming lists of the geometry's binary file ('-- rdlb') does only
+    with that file. Not once it was applied (its prepared parts are let go then), nor where it was made for a move of the
+    camera alone (render.SceneWriter, camera_text; a drag's step)."""
+    prepared=request.get('prepared') or {}
+    return bool(prepared.get('binary') or prepared.get('split')) or '-- rdlb' not in request['text']
+
+
+def _put(payload,out):
+    """A scene's binary file (rdlb.Pieces, or its bytes) into a file, or into the memory XPU2 reads."""
+    if hasattr(payload,'write_to'):payload.write_to(out)
+    else:out.write(payload)
 
 
 class _Rediff(QtCore.QThread):
@@ -238,6 +252,14 @@ class Session(QtCore.QObject):
         held for the whole session, its cause passed or not, until a preference changed."""
         if getattr(self,'xpu2_refused',None):self._retry_xpu2=True
 
+    def hold_work(self,on):
+        """XPU2's work on its frame at rest held while an edit is read and written in Modo (session_channel.Channel.hold), or let
+        go on. The edit's own sending ends the hold; so does time, should nothing be sent."""
+        channel=self.command_channel
+        if channel is None or not getattr(self,'xpu2_active',False):return
+        try:channel.hold(on)
+        except (OSError,ValueError):pass
+
     def submit(self,text,runtime,threads,mode,generation,bucket_size=0,prepared=None,important=False,moonray_mode=None,drag=False):
         """moonray_mode: the mode MoonRay starts in where XPU2 does not render the scene (left to MoonRay, or not chosen),
         in place of mode: scalar for a scene that XPU2 draws rightly and this build of MoonRay only in scalar (a cookie).
@@ -311,11 +333,21 @@ class Session(QtCore.QObject):
         if memory and payload:
             name='Local\\MoonRayForModoScene_%d_%s'%(os.getpid(),uuid.uuid4().hex)
             mapping=mmap.mmap(-1,len(payload),tagname=name,access=mmap.ACCESS_WRITE)
-            mapping.write(payload)
+            _put(payload,mapping)
             self.mappings.setdefault(request['id'],[]).append(mapping)
             return 'modo-memory-rdlb:%d:%s'%(len(payload),name)
-        binary=self.root/('%d.full.rdlb'%request['id']);binary.write_bytes(payload)
+        binary=self.root/('%d.full.rdlb'%request['id'])
+        with open(str(binary),'wb') as out:_put(payload,out)
         return binary
+
+    def _write_again(self,request):
+        """A request's scene written again whole on a thread of its own, its binary file with it, then started or sent."""
+        writing=getattr(self,'_rewrite',None)
+        if writing is not None and writing.isRunning():return  # its end takes the latest request up
+        self._rewrite=_Rewrite(request,self)
+        self._rewrite.finished.connect(lambda rewrite=self._rewrite:None if self.closed else self._rewritten(rewrite))
+        self.status.emit('Preparing the scene again')
+        self._rewrite.start()
 
     def _rewritten(self,rewrite):
         prepared,rewrite.prepared=rewrite.prepared,None  # the thread keeps none of the scene: gigabytes on a heavy one
@@ -325,7 +357,8 @@ class Session(QtCore.QObject):
             self.failed.emit('The scene could not be written again: '+rewrite.failure);return
         rewrite.request['text']=prepared.pop('text')
         rewrite.request['prepared']=prepared
-        self._launch()
+        if self.running() and not self.stopping:self._dispatch()
+        else:self._launch()
 
     def _release_mappings(self):
         for mappings in self.mappings.values():
@@ -349,14 +382,9 @@ class Session(QtCore.QObject):
             self.status.emit('MoonRay XPU2: %s. MoonRay XPU renders this preview instead.'%VINTAGE_OPTICS)
         # A scene already applied has given up its prepared parts (APPLIED), its text holding its meshes' fingerprints alone:
         # started from that text, MoonRay taking over from XPU2 rendered every mesh empty. Written again first.
-        if not request.get('prepared') and request.get('again') and '-- rdlb' in request['text']:
-            writing=getattr(self,'_rewrite',None)
-            if writing is not None and writing.isRunning():return  # its end launches the latest request
-            self._rewrite=_Rewrite(request,self)
-            self._rewrite.finished.connect(lambda rewrite=self._rewrite:None if self.closed else self._rewritten(rewrite))
-            self.status.emit('Preparing the scene again')
-            self._rewrite.start()
-            return
+        # Nor does one made for a move of the camera alone hold them.
+        if request.get('again') and not _complete(request):
+            self._write_again(request);return
         self._release_mappings()
         for path in self.root.iterdir():
             if path.is_file():path.unlink()
@@ -450,6 +478,9 @@ class Session(QtCore.QObject):
         # (scene_delta.LIVE).
         if delta is not None and not absolute and live(delta) and not getattr(self,'xpu2_active',False):
             delta=delta_bytes=None
+        if delta is None and self.applied and request.get('again') and not _complete(request):
+            # The whole scene must go, and the request was made for a move of the camera alone.
+            self._write_again(request);return
         if delta is None and self.applied:
             # The whole scene goes: why, in the Render Log, found on a thread of its own (a drag of the camera should
             # only ever update the scene; one that reloads says what changed besides).
@@ -459,9 +490,11 @@ class Session(QtCore.QObject):
             # Every one kept until it ends (an earlier one may still run when the next reload comes): close() sees them all.
             telling=self.__dict__.setdefault('_telling',[]);telling[:]=[t for t in telling if t.isRunning()];telling.append(told)
             self._told=told;told.start()
-        # (An absolute edit: no whole scene written; XPU2's session reads it only for a 'full' command.)
-        full='none' if absolute else self._write_scene(request,'full',request['text'],(prepared or {}).get('full_bytes'))
-        if (prepared or {}).get('binary') and not absolute:
+        # No whole scene is written beside a change for XPU2's session, which reads it only for a 'full' command (a car's 122 MB
+        # were copied into shared memory, on Modo's thread, at every edit). MoonRay's does where it could not prepare a change.
+        alone=absolute or (delta is not None and bool(getattr(self,'xpu2_active',False)))
+        full='none' if alone else self._write_scene(request,'full',request['text'],(prepared or {}).get('full_bytes'))
+        if (prepared or {}).get('binary') and not alone:
             # Its geometry's binary file, read after the text when MoonRay reloads (rdlb.py).
             binary=self._write_binary(request,prepared['binary'],getattr(self,'xpu2_active',False))
             full='%s|%s'%(full,binary)
@@ -471,7 +504,8 @@ class Session(QtCore.QObject):
         command='%d\n%s\n%s\n%s\n'%(request['id'],mode,str(path).replace('\\','/') if not self.scene_memory else str(path),str(full).replace('\\','/') if not self.scene_memory else str(full))
         # A drag's step XPU2 follows: a fifth line XPU2's session reads (MoonRay's reads four lines; it is never sent there).
         if request.get('drag') and getattr(self,'xpu2_active',False) and mode=='delta':command+='drag\n'
-        if self.command_channel:self.command_channel.send(command)
+        # Sent: what waited for the edit (hold_work) is given up for it, and the next frame is not held.
+        if self.command_channel:self.command_channel.send(command);self.command_channel.hold(False)
         else:
             staged.write_text(command,encoding='utf-8');swap_in(staged,self.root/'command.txt')
         self.sent=request

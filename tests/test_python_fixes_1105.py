@@ -18,7 +18,7 @@ class FacePartsKept(unittest.TestCase):
         tags = ['a', 'b', 'a', 'gone']
         materials = {'a': {}, 'b': {}, '': {}}
         first = rdla._parts_of(tags, materials)
-        self.assertEqual(first, {'a': [0, 2], 'b': [1], '': [3]})
+        self.assertEqual({tag: list(faces) for tag, faces in first.items()}, {'a': [0, 2], 'b': [1], '': [3]})
         self.assertIs(rdla._parts_of(tags, materials), first)
         self.assertIsNot(rdla._parts_of(list(tags), materials), first)
 
@@ -50,10 +50,12 @@ class CryptomatteByMaterial(unittest.TestCase):
 
 class BinaryObjectsOnce(unittest.TestCase):
     def test_an_attribute_written_once(self):
-        thing = rdlb.SceneObject('UserData', '/modo/crypto/x')
+        thing, once = rdlb.SceneObject('UserData', '/modo/crypto/x'), rdlb.SceneObject('UserData', '/modo/crypto/x')
         thing.add(rdlb.FLOAT_VECTOR, 'float_values_0', b'1')
         thing.add(rdlb.FLOAT_VECTOR, 'float_values_0', b'1')
-        self.assertEqual(len(thing.parts), 1)
+        once.add(rdlb.FLOAT_VECTOR, 'float_values_0', b'1')
+        self.assertEqual(thing.bytes(), once.bytes())
+        self.assertEqual(thing.bytes().count(b'float_values_0'), 1)
 
 
 class DigestByList(unittest.TestCase):

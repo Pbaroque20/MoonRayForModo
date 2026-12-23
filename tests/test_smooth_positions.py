@@ -30,6 +30,15 @@ def radius(point):
 
 
 class SmoothPositions(unittest.TestCase):
+    def setUp(self):
+        # The plugin's own Python, whether an adapter is built here or not (Native, below, is the adapter's).
+        from unittest import mock
+        from moonray_modo import rows
+        for name, value in (('_native', lambda: None), ('NATIVE', None)):
+            held = mock.patch.object(rows, name, value)
+            held.start()
+            self.addCleanup(held.stop)
+
     def test_as_modo_cuts_it(self):
         made = smooth_positions.refine(column(), 8)
         # Mid-side of every side, at any height: Modo's 0.99907; the flat side's 0.98079.
