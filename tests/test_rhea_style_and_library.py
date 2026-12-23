@@ -40,7 +40,7 @@ class RheaStyle(unittest.TestCase):
         # The hybrid look: no lines, and each node the store's light as far as the store knows it. None in the look whose
         # cells keep the light alone (Options::light) either.
         self.assertIn('if (op.draft && !op.hybrid && !op.light) findLines(nv, scene, w, h, threads);', warp)
-        self.assertIn('if (last && op.draft && !op.hybrid && lines.size() == n) {', warp)
+        self.assertIn('if (last && op.draft && !op.hybrid && !op.light && lines.size() == n) {', warp)
         self.assertIn('const float mix = std::max(std::clamp(op.vectorMix, 0.0f, 1.0f), hybridShare(o));', warp)
 
     def test_hybrid_is_the_cache_where_seen_fading_at_its_border(self):
@@ -52,7 +52,10 @@ class RheaStyle(unittest.TestCase):
                       warp)
         self.assertIn('return o.share >= 0 ? o.share : 1.0f;', warp)
         self.assertIn('if (op.hybrid) hybridFadeGrid(g, threads);', warp)
-        self.assertIn('if (c.kind != 1 || c.obj != o.obj || std::fabs(c.w - o.w) > 0.1 * o.w) continue;', warp)
+        # Over its own object alone, at about its depth (what a node is told by, 8 bytes in place of 330; no surface: no object).
+        self.assertIn('fadeFrom_[k] = {o.kind == 1 ? o.obj : 0u, float(o.w)};', warp)
+        self.assertIn('const float near = 0.1f * o.w;', warp)
+        self.assertIn('if (c.obj != o.obj || std::fabs(c.w - o.w) > near) continue;', warp)
         self.assertIn('const float u = std::clamp((fadeValue_[k] - 0.5f) / 0.5f, 0.0f, 1.0f);', warp)
         self.assertIn('float hybridFade = 32.0f;', warp)
         self.assertNotIn('hybridLearned', warp)
