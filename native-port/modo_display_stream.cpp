@@ -36,7 +36,13 @@ template<class F> static void parallelRange(size_t n,F f){
  for(unsigned k=0;k<t;++k){const size_t a=k*chunk,b=std::min(n,a+chunk);if(a>=b)break;threads.emplace_back([=]{f(a,b);});}
  for(auto& thread:threads)thread.join();
 }
+// Ends the image library's threads before the program ends, on every way out of main. Windows stops a program's threads
+// where they stand and only then takes its libraries down, and this library can wait there for ever for one of them (its
+// documentation of OIIO::shutdown): about one run in three stayed behind once its pipe had closed. The kit ends the
+// program itself, but a Modo that has crashed does not.
+struct ImageLibraryThreads{~ImageLibraryThreads(){OIIO::shutdown();}};
 int main(int argc,char** argv){
+ ImageLibraryThreads last;  // before all that uses the library, so that it goes after it
  _setmode(_fileno(stdin),_O_BINARY);_setmode(_fileno(stdout),_O_BINARY);
  if(argc!=12)return 2;
  const std::string kind=argv[1],view=argv[2],space=argv[4],lut=argv[5],placement=argv[6];

@@ -560,9 +560,9 @@ std::vector<std::string> arguments() {
     return args;
 }
 
-// Ends the program where it stands, its files written and closed: the image libraries' threads are not waited for as
-// Windows takes the libraries down, which can wait for ever (modo_display_stream.exe does, more often than not), and a
-// render saved to a file waits for this program's end.
+// Ends the program where it stands, its files written and closed. Nothing is waited for as Windows takes the libraries
+// down, which can last for ever where it stopped one of their threads first (the documentation of OIIO::shutdown; about
+// one run in three of modo_display_stream.exe, until it called it), and a render saved to a file waits for this end.
 [[noreturn]] void end(int code) {
     std::cout.flush();
     std::cerr.flush();
