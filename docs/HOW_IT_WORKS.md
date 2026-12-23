@@ -108,6 +108,11 @@ GPU and processor renderer, which falls back to MoonRay's XPU when a scene needs
 (`moonlightipr_session.exe`, a small OptiX path tracer for previews). Each is a separate process; none runs inside
 Modo's own memory, so a renderer that fails does not take Modo with it.
 
+**Following a drag.** While the camera is dragged with XPU2 RT, each step sends the camera's place and nothing else. A step
+XPU2 has not taken yet is written over by the next, so that it always goes on from where the mouse is. Every step's picture
+is shown, unless a newer one came first, and XPU2 draws it through a table of the display's colours itself, so that Modo
+only puts it on the screen. The scene stays as it was loaded: letting go sends the camera once more, not the scene.
+
 ## 3. The C++ adapter (`MoonRayGeometry.lx`)
 
 Python is fine for a scene's structure, and too slow for its geometry: reading a 200,000-polygon mesh a polygon at a

@@ -62,7 +62,8 @@ class DisplayTable(unittest.TestCase):
         self.assertIn('if self.closed or self.ready_shown:return', cache)
         # An empty table is said too: a display filter looked at takes a drag's steps as numbers (live_filters).
         self.assertIn("if table is not None: self.process.write(('display 0 %s\\n' % table).encode('utf-8'))", read(KIT / 'moonlightipr_session.py'))
-        self.assertIn("self.moonlightipr.display_table='' if self._filtering(self.buffers.key) else", render)
+        self.assertIn("ready='' if self._filtering(self.buffers.key) else", render)
+        self.assertIn('else:self.moonlightipr.display_table=ready', render)
 
 
 class StepWork(unittest.TestCase):

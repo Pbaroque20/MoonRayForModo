@@ -62,18 +62,32 @@ def alone(before, after):
 AT_ONCE = 8_000_000
 
 
+def source(applied):
+    """The arguments the text a session holds was written from (rdla.scene_text's): a drag's steps send the camera's place
+    alone and keep the text there was before the drag (render.Renderer._begin_pass, persistent: written)."""
+    return (applied or {}).get('written') or (applied or {}).get('again')
+
+
+def with_place(delta, snapshot):
+    """A move's change with the camera's place in it even where the two texts have it in the same place: after a drag's steps
+    the session's camera is not where its text says, and let go where the drag began it would stay at the last step."""
+    from . import rdla
+    placed = rdla.camera_delta(snapshot)
+    return delta if delta is None or placed.split('\n')[0] in delta else delta + placed
+
+
 def step(applied, arguments):
     """A move of the camera alone, ready to send: the scene's text and the change to it, which is what scene_delta.difference
-    finds between the two texts; None as moved. The blocks a move touches are compared alone: the camera's, and those that
-    name this render's files."""
+    finds between the two texts (with_place); None as moved. The blocks a move touches are compared alone: the camera's, and
+    those that name this render's files."""
     text = moved(applied, arguments)
     if text is None:
         return None
     from . import rdla
     from .scene_delta import difference
     owner = rdla.camera_delta(arguments[0]).split('\n')[0]
-    was, now = _touched(applied['text'], base(applied['again'][0]), owner), _touched(text, base(arguments[0]), owner)
-    delta = difference(was, now) if was is not None and now is not None else None
+    was, now = _touched(applied['text'], base(source(applied)[0]), owner), _touched(text, base(arguments[0]), owner)
+    delta = with_place(difference(was, now), arguments[0]) if was is not None and now is not None else None
     return (text, delta) if delta is not None else None
 
 
@@ -115,7 +129,7 @@ def _touched(text, name, owner):
 def moved(applied, arguments):
     """The scene's text for these arguments (rdla.scene_text's) where they differ from those the session's scene (applied) was
     written from in the camera's place alone; None where anything else may differ, or the text is not as expected."""
-    before = (applied or {}).get('again')
+    before = source(applied)
     text = (applied or {}).get('text')
     if not before or not text or tuple(before[1:]) != tuple(arguments[1:]):
         return None

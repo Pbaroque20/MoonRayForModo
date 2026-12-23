@@ -2740,7 +2740,24 @@ class Panel(Tools, QtWidgets.QWidget):
         if paused:self.start.setText('Pausing');self.start.setToolTip('The render is pausing, saved where it stands.')
         else:self.start.setText('Stopping');self.start.setToolTip('The render is stopping, keeping what is rendered.')
 
+    def _step_on(self,scene):
+        """A drag's next step of the camera alone (XPU2 RT), handed over as the one before it was (render.Renderer.step).
+        Nothing _submit looks up changes while the camera is dragged: an edit, a setting or the time that does is seen by
+        _live_tick, whose reading goes to _submit. False where no such step went before it, or it cannot be gone on from."""
+        before,self._step_before=getattr(self,'_step_before',None),None
+        if before is None or not self.renderer.step(scene,before):return False
+        self._step_before=scene
+        self.refine_timer.stop();self.detail_timer.start()
+        self._kept_capture={key:value for key,value in scene.items() if key not in DRAG_MARKS}
+        self._readings=getattr(self,'_readings',0)+1;self._kept_reading=self._readings
+        self._ipr_refine_scene=scene
+        self._detail_kept=self._detail_fine=self._detail_recut=self._held=False
+        self._set_rendering(True)
+        self.last_digest=('live-drag',object())
+        return True
+
     def _submit(self, scene, output=None, refining=False, digest=None):
+        self._step_before=None      # (what a drag's step goes on from: _step_on)
         # MoonLightIPR denoises when its denoised beauty is the buffer chosen, as of now (said again below, once the list
         # is settled for this render).
         self.renderer.moonlightipr_wanted=self.buffer.currentData()=='denoised_beauty'
@@ -3967,6 +3984,10 @@ class Panel(Tools, QtWidgets.QWidget):
                 if fast is not None:
                     release_move=True;self._drag_count('released as a move alone')
                     if reuse is not True:moved.update(items)
+                    # The camera alone: sent as that (camera_text), not the whole scene written for it (0.4 s on a car), after
+                    # which XPU2 began its frame anew 0.7 s into the view at rest.
+                    from .camera_text import alone
+                    if self._engine()=='moonray' and self._xpu2_previews() and alone(self._kept_capture,fast):fast=dict(fast,_moved_alone=True)
                 else:
                     from .incremental import REFUSED
                     self._drag_count('released, read the usual way: '+(REFUSED[0] if REFUSED else '?'))
@@ -4039,7 +4060,9 @@ class Panel(Tools, QtWidgets.QWidget):
                     if delta:step['_camera_delta']=delta;self._drag_count('camera alone')
                 drag_timing.add('step',drag_timing.now()-stepping)
                 sending=drag_timing.now()
-                self._submit(step,digest=('live-drag',object()))
+                if not (step.get('_camera_delta') and self._step_on(step)):
+                    self._submit(step,digest=('live-drag',object()))
+                    if step.get('_camera_delta'):self._step_before=step
                 drag_timing.add('send',drag_timing.now()-sending)
             elif fast is not None:
                 self._drag_count('sent')

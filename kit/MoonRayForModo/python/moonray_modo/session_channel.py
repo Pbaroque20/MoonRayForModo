@@ -13,6 +13,10 @@ class Channel:
   self.api.SetEvent.argtypes=[wintypes.HANDLE];self.api.SetEvent.restype=wintypes.BOOL
   self.api.CloseHandle.argtypes=[wintypes.HANDLE]
   self.api.GetTickCount64.argtypes=[];self.api.GetTickCount64.restype=ctypes.c_uint64
+  self.api.OpenMutexW.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.LPCWSTR];self.api.OpenMutexW.restype=wintypes.HANDLE
+  self.api.ReleaseMutex.argtypes=[wintypes.HANDLE]
+  self.api.WaitForSingleObject.argtypes=[wintypes.HANDLE,wintypes.DWORD];self.api.WaitForSingleObject.restype=wintypes.DWORD
+  self.lock=None
   self.event=self.api.CreateEventW(None,True,False,self.name+'_ready')
   if not self.event:self.memory.close();raise OSError('Cannot create scene command event')
  def send(self,text):
@@ -21,6 +25,19 @@ class Channel:
   self.memory.seek(4);self.memory.write(payload)
   self.memory.seek(0);self.memory.write(struct.pack('<I',len(payload)))
   if not self.api.SetEvent(self.event):raise OSError('Cannot publish scene command')
+ def replace(self,text):
+  """A newer command in the place of the last one, where the session has not taken that yet; False where it has, or where it is
+  a session that knows of no such thing (it makes the lock: modo_scene_memory.h, ModoSceneCommand)."""
+  payload=text.encode('utf-8')
+  if not 0<len(payload)<=self.HELD-4:return False
+  if not self.lock:self.lock=self.api.OpenMutexW(0x00100001,False,self.name+'_lock')  # SYNCHRONIZE, MUTEX_MODIFY_STATE
+  if not self.lock or self.api.WaitForSingleObject(self.lock,5) not in (0,0x80):return False  # (0x80: left by a session that ended)
+  try:
+   if self.api.WaitForSingleObject(self.event,0)!=0:return False
+   self.memory.seek(4);self.memory.write(payload)
+   self.memory.seek(0);self.memory.write(struct.pack('<I',len(payload)))
+   return True
+  finally:self.api.ReleaseMutex(self.lock)
  # The mapping's last eight bytes, which no command reaches: until when, by Windows' own clock, the session is held.
  HELD=65528
  def hold(self,on,seconds=2.5):
@@ -30,5 +47,6 @@ class Channel:
   until=self.api.GetTickCount64()+int(1000*seconds) if on else 0
   self.memory[self.HELD:self.HELD+8]=struct.pack('<Q',until)
  def close(self):
+  if self.lock:self.api.CloseHandle(self.lock);self.lock=None
   if self.event:self.api.CloseHandle(self.event);self.event=None
   self.memory.close()

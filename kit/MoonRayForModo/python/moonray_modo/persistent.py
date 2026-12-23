@@ -21,7 +21,7 @@ from .session_files import swap_in
 _WRITTEN = {}
 
 
-def _write_small(root, name, text):
+def _write_small(root, name, text, encoding='ascii'):
     """A small file the session reads as a whole (name, in its folder root), staged and swapped in, only where its text is
     not what was last written there (or the file is gone: a session started again in the same folder)."""
     target = Path(root) / name
@@ -29,7 +29,7 @@ def _write_small(root, name, text):
     if _WRITTEN.get(key) == text and target.is_file():
         return
     staged = target.with_suffix('.tmp')
-    staged.write_text(text, encoding='ascii')
+    staged.write_text(text, encoding=encoding)
     swap_in(staged, target)
     _WRITTEN[key] = text
 
@@ -271,8 +271,13 @@ class Session(QtCore.QObject):
             _write_small(self.root,'important.txt','1' if important else '0')
         except (OSError,AttributeError):pass
         write_outlines(getattr(self,'root',None))
+        # written: what the text was written from, where that is not what the request is for: a drag's steps send the camera's
+        # place alone and keep the text there was before the drag (render.Renderer._begin_pass; camera_text).
         request=dict(text=text,runtime=Path(runtime),threads=threads,mode=mode,id=generation,bucket_size=bucket_size,prepared=prepared,
-                     again=(prepared or {}).get('again'),moonray_mode=moonray_mode,drag=bool(drag))
+                     again=(prepared or {}).get('again'),written=(prepared or {}).get('written'),moonray_mode=moonray_mode,drag=bool(drag))
+        # The drag's steps, whose pictures are handed on though a newer step was sent since (Renderer._picture_snapshot).
+        steps=self.__dict__.setdefault('steps',[])
+        if drag:steps.append(generation);del steps[:-32]
         # A change of the toon preference is read by MoonRay only as it starts: it starts again.
         # An animation asking for XPU2 by name (output_xpu2) where MoonRay XPU renders the preview, or the preview after
         # it, starts it again with the other; where XPU2 renders the preview, nothing changes.
@@ -308,6 +313,36 @@ class Session(QtCore.QObject):
             sending=drag_timing.now()
             self._dispatch()
             drag_timing.add('dispatch',drag_timing.now()-sending)
+
+    def step(self,generation,prepared):
+        """A drag's next step (submit, drag): the request of the step before it with another place for the camera (prepared), what
+        the process was started with not compared again. False where there is no such request to go on from."""
+        latest=self.latest
+        if self.closed or self.stopping or not latest or not latest.get('drag') or not self.running():return False
+        self.idle.cancel()
+        self.latest=dict(latest,id=generation,prepared=prepared,again=prepared['again'],written=prepared['written'])
+        steps=self.__dict__.setdefault('steps',[]);steps.append(generation);del steps[:-32]
+        from . import drag_timing
+        sending=drag_timing.now()
+        if self.sent is None:self._dispatch()
+        elif self.sent.get('drag') and (self.sent.get('prepared') or {}).get('absolute') and self.command_channel and self.scene_memory:
+            # The step before it is not taken yet: this one in its place (each holds the whole of what it sets, the camera's
+            # place), so that XPU2 goes on from where the mouse is. Queued behind it, a step was one of XPU2's own old when
+            # its turn came (0.1 s on a car). Taken meanwhile, this one is sent as that is applied (_read).
+            request=self.latest
+            path=self._write_scene(request,'delta',prepared['delta'])
+            if self.command_channel.replace('%d\ndelta\n%s\nnone\ndrag\n'%(generation,path)):self.sent=request
+        drag_timing.add('dispatch',drag_timing.now()-sending)
+        return True
+
+    def show_through(self,table):
+        """The display transform as a table (display_table: its file; '': none), for XPU2 to draw a drag's pictures through and
+        hand them over ready to be shown (display.txt in its folder)."""
+        self.display_table=str(table or '')
+        root=getattr(self,'root',None)
+        if root is None:return
+        try:_write_small(root,'display.txt',self.display_table,'utf-8')
+        except (OSError,AttributeError,TypeError):pass
 
     def _write_scene(self,request,suffix,text,payload=None):
         if self.scene_memory:
@@ -390,6 +425,7 @@ class Session(QtCore.QObject):
             if path.is_file():path.unlink()
         self.select_view(self.view)
         self.partial='';self.applied=None;self.sent=request
+        self.steps=[request['id']] if request.get('drag') else []  # (none of the process before it: submit)
         self.signature=(str(request['runtime']),request['threads'],request['mode'],request['bucket_size'],request.get('moonray_mode'))+native.source_switches()+(xpu2_chosen(self),)
         metadata=json.loads((request['runtime']/'modo-session.json').read_text(encoding='utf-8'))
         self.scene_memory=metadata.get('scene_memory',False)
@@ -429,6 +465,7 @@ class Session(QtCore.QObject):
             self.sent=None;self.failed.emit(native.xpu2_shaders_unavailable());return
         # The view again, now that it is known whose: Denoised Beauty is XPU2's own (realtime), the beauty MoonRay's.
         self.select_view(self.view)
+        self.show_through(getattr(self,'display_table',''))      # (the folder was emptied above)
         if self.xpu2_active:
             self.xpu2_isa=native.cpu_instruction_set()
             program=native.xpu2_program()
@@ -525,7 +562,7 @@ class Session(QtCore.QObject):
                     reading=drag_timing.now()
                     packet=receive(line,self.process.processId())
                     drag_timing.add('read',drag_timing.now()-reading)
-                    if not self.stopping and not self.closed and self.latest and packet[0]==self.latest['id']:self.memory_image.emit(packet)
+                    if not self.stopping and not self.closed and self.latest and (packet[0]==self.latest['id'] or packet[0] in self.__dict__.get('steps',())):self.memory_image.emit(packet)
                 except (ValueError,OSError) as exc:
                     # A frame already taken back (shared_image.Withdrawn) is passed over without a word: newer ones follow.
                     from .shared_image import Withdrawn

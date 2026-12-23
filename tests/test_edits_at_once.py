@@ -228,10 +228,34 @@ class CameraAlone(unittest.TestCase):
             for scene in scenes[1:]:
                 text, delta = camera_text.step(held, (scene, 640, 360))
                 self.assertEqual(text, self.written(scene))
-                self.assertEqual(delta, difference(held['text'], text))
+                self.assertEqual(delta, camera_text.with_place(difference(held['text'], text), scene))
                 held = {'id': 2, 'text': text, 'again': (scene, 640, 360)}
-        self.assertNotIn('["node_xform"]', camera_text.step(self.applied(snapshot(1.0)), (snapshot(1.0, 'bbbb2222'), 640, 360))[1])
         self.assertIsNone(camera_text.step(self.applied(snapshot(0.0)), (snapshot(1.0, preview_buffer='normal'), 640, 360)))
+
+    def test_the_change_always_holds_the_cameras_place(self):
+        # Where the text already has the camera there too: the session's camera may be at a drag's last step (with_place).
+        text, delta = camera_text.step(self.applied(snapshot(1.0)), (snapshot(1.0, 'bbbb2222'), 640, 360))
+        self.assertEqual(text, self.written(snapshot(1.0, 'bbbb2222')))
+        self.assertEqual(delta.count('["node_xform"]'), 1)
+        self.assertIn(rdla.camera_delta(snapshot(1.0)), delta)
+        self.assertEqual(camera_text.step(self.applied(snapshot(0.0)), (snapshot(1.0, 'bbbb2222'), 640, 360))[1].count('["node_xform"]'), 1)
+        self.assertIsNone(camera_text.with_place(None, snapshot(1.0)))
+
+    def test_let_go_after_a_drag(self):
+        # A drag's steps keep the text there was before the drag, and what it was written from (written): the release is made
+        # from that, with this render's file names, and holds the camera's place though let go where the drag began.
+        before = self.applied(snapshot(0.0))
+        steps = dict(before, id=5, again=(snapshot(7.5, 'cccc3333', _xpu2_drag=True), 640, 360), written=before['again'], drag=True)
+        self.assertIs(camera_text.source(steps), before['again'])
+        for x in (0.0, 2.5):
+            after = snapshot(x, 'dddd4444', _moved_alone=True)
+            text, delta = camera_text.step(steps, (after, 640, 360))
+            self.assertEqual(text, self.written(snapshot(x, 'dddd4444')))
+            self.assertEqual(delta.count('["node_xform"]'), 1)
+            self.assertIn('dddd4444.beauty.exr', delta)
+        edited = snapshot(2.5, 'dddd4444')
+        edited['camera']['focal_mm'] = 85
+        self.assertIsNone(camera_text.step(steps, (edited, 640, 360)))
 
     def test_a_name_outside_the_blocks_goes_whole(self):
         # A text not as the scene writes it: nothing is guessed.
@@ -593,6 +617,304 @@ class FacesByMaterial(unittest.TestCase):
             parts = rdla._parts_of(tags, frozenset('abc') | {''})
             self.assertEqual({tag: list(faces) for tag, faces in parts.items()}, expected)
             self.assertEqual(list(parts), list(expected))    # and in the same order
+
+
+class DragPictures(unittest.TestCase):
+    """A drag's pictures are shown though the next step was sent before they came (Renderer._picture_snapshot)."""
+
+    def renderer(self, serial, snapshot, **more):
+        """A renderer whose pass of this serial is under way, the steps before it 5, 6 and 7."""
+        shown = []
+        steps = {k: {'_xpu2_drag': True, 'step': k} for k in (5, 6, 7)}
+        r = types.SimpleNamespace(closed=False, canceled=False, using_session=True, session_serial=serial, writer=None, gather=None, passes=[],
+                                  phase='render', smart=None, backend_status='', drag_steps=steps, _picture_seen=lambda *a: None,
+                                  active={'runtime': 'r', 'snapshot': snapshot, 'width': 64, 'height': 36},
+                                  buffers=types.SimpleNamespace(publish_memory=lambda key, w, h, p, runtime, scene, said: shown.append(scene)),
+                                  status=types.SimpleNamespace(emit=self.fail))
+        r.__dict__.update(more)
+        r._picture_snapshot = types.MethodType(_function('render.py', '_picture_snapshot'), r)
+        take = types.MethodType(_function('render.py', '_persistent_memory'), r)
+        return r, shown, lambda k, size=(64, 36): take((k, 'beauty') + size + (b'',))
+
+    def test_a_step_late_by_two(self):
+        step = {'_xpu2_drag': True, 'step': 8}
+        r, shown, take = self.renderer(8, step, writer=object())     # the next step even being written
+        r.drag_steps[8] = step
+        for k in (5, 7, 6, 7, 8, 7):
+            take(k)
+        # Each with its own camera; none once a newer one was shown.
+        self.assertEqual([s['step'] for s in shown], [5, 7, 7, 8])
+        self.assertEqual(sorted(r.drag_steps), [8])
+
+    def test_the_last_steps_after_the_mouse_is_let_go(self):
+        rest = {'rest': True}
+        r, shown, take = self.renderer(9, rest)
+        take(7)
+        take(7, (32, 18))        # another size than the render's under way
+        take(9)
+        take(7)
+        self.assertEqual(shown, [{'_xpu2_drag': True, 'step': 7}, rest])
+
+    def test_other_renders_as_before(self):
+        rest = {'rest': True}
+        r, shown, take = self.renderer(9, rest)
+        take(8)                  # no step: the render that 9 replaces
+        self.assertEqual(shown, [])
+        for name, value in (('writer', object()), ('closed', True), ('canceled', True), ('using_session', False)):
+            r, shown, take = self.renderer(9, rest, **{name: value})
+            take(9)
+            self.assertEqual(shown, [], name)
+
+    def test_the_session_hands_them_on(self):
+        source = (PACKAGE / 'persistent.py').read_text(encoding='utf-8')
+        read = source[source.index('    def _read(self):'):source.index('    def _end_failed_xpu2')]
+        self.assertIn("(packet[0]==self.latest['id'] or packet[0] in self.__dict__.get('steps',()))", read)
+        submit = source[source.index('    def submit(self'):source.index('    def _write_scene')]
+        self.assertIn('if drag:steps.append(generation);del steps[:-32]', submit)
+        # A process started anew hands on nothing the one before it was sent.
+        self.assertIn("self.steps=[request['id']] if request.get('drag') else []", source[source.index('    def _launch(self'):source.index('    def _dispatch')])
+
+    def test_none_of_them_once_something_else_is_sent(self):
+        source = (PACKAGE / 'render.py').read_text(encoding='utf-8')
+        begun = source[source.index('    def _pass_ready(self'):source.index('    def _picture_snapshot')]
+        kept = next(line for line in begun.splitlines() if 'elif not (snapshot.get(' in line)
+        for snapshot, prepared, dropped in (({}, None, True), ({}, {'moved': False}, True), ({'_moved_alone': True}, None, False), ({}, {'moved': True}, False)):
+            self.assertEqual(eval(kept.strip()[len('elif '):-1], {'snapshot': snapshot, 'prepared': prepared}), dropped, (snapshot, prepared))
+        # The scene opened next: its first picture alone, though one of the drag before comes late.
+        r, shown, take = self.renderer(9, {'another': True})
+        r.__dict__.pop('drag_steps')
+        take(7)
+        self.assertEqual(shown, [])
+        take(9)
+        self.assertEqual(shown, [{'another': True}])
+
+    def test_whether_the_release_goes_as_it_is(self):
+        after = _function('render.py', '_after_steps')
+        step, edit = {'drag': True}, {'drag': False}
+        for sent, applied, expected in ((step, edit, True), (step, step, True), (None, step, True), (edit, step, False), (None, edit, False), (None, None, False)):
+            self.assertEqual(after(types.SimpleNamespace(session=types.SimpleNamespace(sent=sent, applied=applied))), expected, (sent, applied))
+
+
+class StepsHandedOn(unittest.TestCase):
+    """A drag's further steps go by the short way (panel._step_on, render.Renderer.step, persistent.Session.step): 20 ms of
+    Modo's own thread each before, after which the kit rests twice as long (the user's Cobra, 2026-12-23)."""
+
+    def renderer(self, **more):
+        """A renderer whose drag's step 7 was handed over; its session takes whatever it is given."""
+        camera, meshes = {'at': 1}, [quad('a')]
+        before = {'camera': camera, 'meshes': meshes, '_camera_delta': 'one', '_xpu2_drag': True}
+        last = dict(before, preview_buffer_files={'beauty': 'C:/Temp/Kit-1/aaaa.exr'})
+        handed = []
+        arguments = (last, 640, 360, 'rest')
+        session = SimpleNamespace(applied={'id': 6, 'written': ('before the drag',)}, latest={'id': 7, 'again': arguments}, xpu2_active=True,
+                                  step=lambda serial, prepared: handed.append((serial, prepared)) or True)
+        r = SimpleNamespace(closed=False, canceled=False, pending=None, using_session=True, phase='render', writer=None, gather=None, session=session,
+                            session_serial=7, generation=20, active={'snapshot': last, 'width': 640, 'generation': 20}, drag_steps={7: last},
+                            process=SimpleNamespace(state=lambda: 0), progress_state=None, session_files={}, current_base='base', begun=[],
+                            _held_notes=lambda: 'notes')
+        r._started = lambda: r.begun.append(True)
+        r.__dict__.update(more)
+        step = _function('render.py', 'step', QtCore=SimpleNamespace(QProcess=SimpleNamespace(NotRunning=0)))
+        return r, before, handed, lambda scene: step(r, scene, before)
+
+    def test_the_camera_where_it_now_is(self):
+        r, before, handed, step = self.renderer()
+        scene = dict(before, camera={'at': 2}, _camera_delta='two')
+        self.assertTrue(step(scene))
+        serial, prepared = handed[0]
+        self.assertEqual((serial, prepared['delta'], prepared['absolute'], prepared['written']), (8, 'two', True, ('before the drag',)))
+        # What a whole writing of it would take: the step's own scene, the pass's files and all else as they were.
+        written = prepared['again'][0]
+        self.assertEqual((written['camera'], written['preview_buffer_files'], prepared['again'][1:]), ({'at': 2}, {'beauty': 'C:/Temp/Kit-1/aaaa.exr'}, (640, 360, 'rest')))
+        self.assertIs(written['meshes'], before['meshes'])
+        self.assertEqual((r.session_serial, r.generation, r.active['generation'], r.begun), (8, 21, 21, [True]))
+        self.assertIs(r.drag_steps[8], written)
+        self.assertEqual(r.active['snapshot']['camera'], {'at': 2})
+        self.assertEqual(before['camera'], {'at': 1})
+
+    def test_submitted_where_there_is_no_step_to_go_on_from(self):
+        running = SimpleNamespace(state=lambda: 2)
+        for name, value in (('closed', True), ('canceled', True), ('pending', {}), ('pending', {'another': 1}), ('active', None), ('using_session', False),
+                            ('phase', 'denoise'), ('writer', object()), ('gather', {'want': ['beauty']}), ('process', running), ('drag_steps', {}),
+                            ('drag_steps', {7: {'an item': 'moved'}})):
+            r, before, handed, step = self.renderer(**{name: value})
+            taken = step(dict(before, camera={'at': 2}, _camera_delta='two'))
+            self.assertEqual((taken, len(handed)), (name == 'pending' and not value, 1 if name == 'pending' and not value else 0), (name, value))
+        for marks in ({'_camera_delta': None}, {'_xpu2_drag': False}):
+            r, before, handed, step = self.renderer()
+            self.assertFalse(step(dict(before, **marks)))
+        for name, value in (('xpu2_active', False), ('applied', None), ('latest', {'id': 7, 'prepared': {}, 'again': None})):
+            r, before, handed, step = self.renderer()
+            setattr(r.session, name, value)
+            self.assertFalse(step(dict(before, _camera_delta='two')), name)
+            self.assertEqual((handed, r.session_serial), ([], 7))
+
+    def test_the_session_refuses_it(self):
+        r, before, handed, step = self.renderer()
+        r.session.step = lambda serial, prepared: False
+        self.assertFalse(step(dict(before, camera={'at': 2}, _camera_delta='two')))
+        self.assertEqual((r.session_serial, r.generation, sorted(r.drag_steps), r.begun), (7, 20, [7], []))
+
+    def test_the_panel_goes_on_from_the_step_before(self):
+        marks = {'_camera_delta', '_xpu2_drag'}
+        step_on = _function('panel.py', '_step_on', DRAG_MARKS=marks)
+        timer = lambda: SimpleNamespace(start=Mock(), stop=Mock())
+        taken = []
+        panel = SimpleNamespace(renderer=SimpleNamespace(step=lambda scene, before: taken.append((scene, before)) or scene.get('goes', True)),
+                                refine_timer=timer(), detail_timer=timer(), _set_rendering=Mock())
+        first, second, third = ({'camera': k, '_camera_delta': 'd'} for k in range(3))
+        self.assertFalse(step_on(panel, first))       # none before it: submitted
+        self.assertEqual(taken, [])
+        panel._step_before = first
+        self.assertTrue(step_on(panel, second))
+        self.assertTrue(step_on(panel, third))
+        self.assertEqual([(a['camera'], b['camera']) for a, b in taken], [(1, 0), (2, 1)])
+        self.assertEqual(panel._kept_capture, {'camera': 2})
+        self.assertFalse(step_on(panel, dict(third, goes=False)))
+        self.assertIsNone(panel._step_before)         # what it was refused for is found by the submitting
+        # Submitting begins by forgetting it; the drag's step submitted is what the next goes on from.
+        source = (PACKAGE / 'panel.py').read_text(encoding='utf-8')
+        self.assertIn("digest=None):\n        self._step_before=None", source)
+        self.assertIn("if step.get('_camera_delta'):self._step_before=step", source)
+
+
+class NewestCamera(unittest.TestCase):
+    """A drag's step XPU2 has not taken yet gives its place to the next: a picture is of where the mouse is, not of where it was
+    when the step before was begun."""
+
+    def session(self, sent, taken=False, **more):
+        Session = persistent_session()
+        log = SimpleNamespace(replaced=[], dispatched=[], wrote=[])
+
+        def replace(text):
+            if not taken:
+                log.replaced.append(text)
+            return not taken
+        state = SimpleNamespace(closed=False, stopping=False, running=lambda: True, idle=Mock(), latest={'id': 7, 'drag': True, 'text': 't'}, sent=sent,
+                                command_channel=SimpleNamespace(replace=replace), scene_memory=True, applied={'id': 6})
+        state._dispatch = lambda: log.dispatched.append(state.latest['id'])
+        state._write_scene = lambda request, suffix, text: log.wrote.append((request['id'], suffix, text)) or 'modo-memory:3:x'
+        state.__dict__.update(more)
+        prepared = {'delta': 'here', 'again': ('scene',), 'written': ('whole',), 'absolute': True}
+        return state, log, lambda: Session.step(state, 8, prepared)
+
+    def test_in_the_place_of_the_one_before(self):
+        state, log, step = self.session({'id': 7, 'drag': True, 'prepared': {'absolute': True}})
+        self.assertTrue(step())
+        self.assertEqual(log.replaced, ['8\ndelta\nmodo-memory:3:x\nnone\ndrag\n'])
+        self.assertEqual((state.sent, state.sent['id'], log.wrote, log.dispatched), (state.latest, 8, [(8, 'delta', 'here')], []))
+        # As _dispatch sends a drag's step: the same five lines.
+        source = (PACKAGE / 'persistent.py').read_text(encoding='utf-8')
+        self.assertIn("command='%d\\n%s\\n%s\\n%s\\n'%(request['id'],mode,", source)
+        self.assertIn("mode=='delta':command+='drag\\n'", source)
+
+    def test_behind_it_where_it_was_taken_or_holds_more(self):
+        step_before = {'id': 7, 'drag': True, 'prepared': {'absolute': True}}
+        for sent, taken in ((step_before, True), (dict(step_before, prepared={'base': {}, 'delta': 'an item'}), False), (dict(step_before, prepared=None), False),
+                            (dict(step_before, drag=False), False)):
+            state, log, step = self.session(sent, taken)
+            self.assertTrue(step())
+            self.assertEqual((log.replaced, log.dispatched, state.latest['id']), ([], [], 8))
+            self.assertIs(state.sent, sent)           # the next goes as this one is applied
+
+    def test_at_once_where_nothing_waits(self):
+        state, log, step = self.session(None)
+        self.assertTrue(step())
+        self.assertEqual((log.dispatched, log.replaced, state.steps), ([8], [], [8]))
+        self.assertEqual((state.latest['again'], state.latest['written'], state.latest['text']), (('scene',), ('whole',), 't'))
+
+    def test_no_step_to_go_on_from(self):
+        for more in ({'closed': True}, {'stopping': True}, {'latest': None}, {'latest': {'id': 7, 'drag': False}}, {'running': lambda: False}):
+            state, log, step = self.session(None, **more)
+            self.assertFalse(step(), more)
+            self.assertEqual((log.dispatched, log.replaced), ([], []))
+
+    @unittest.skipUnless(sys.platform == 'win32', 'a Windows mapping')
+    def test_the_command_itself(self):
+        import ctypes
+        from moonray_modo.session_channel import Channel
+        channel = Channel()
+        self.addCleanup(channel.close)
+        api = channel.api
+        api.ResetEvent.argtypes = [ctypes.c_void_p]
+        command = lambda: channel.memory[4:4 + struct.unpack('<I', channel.memory[:4])[0]]
+        channel.send('the first')
+        # A session that knows of no such thing (it made no lock): never.
+        self.assertFalse(channel.replace('the second'))
+        self.assertEqual(command(), b'the first')
+        api.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+        api.CreateMutexW.restype = ctypes.c_void_p
+        lock = api.CreateMutexW(None, False, channel.name + '_lock')
+        self.addCleanup(api.CloseHandle, lock)
+        self.assertTrue(channel.replace('the second, longer'))
+        self.assertEqual((command(), api.WaitForSingleObject(channel.event, 0)), (b'the second, longer', 0))
+        api.ResetEvent(channel.event)                 # taken
+        self.assertFalse(channel.replace('the third'))
+        self.assertEqual((command(), api.WaitForSingleObject(channel.event, 0)), (b'the second, longer', 0x102))
+        # Being read (the lock held by another thread, as by the session): not touched, and not waited for long.
+        channel.send('the fourth')
+        held, done = threading.Event(), threading.Event()
+
+        def reading():
+            api.WaitForSingleObject(lock, 1000)
+            held.set()
+            done.wait(5)
+            api.ReleaseMutex(lock)
+        reader = threading.Thread(target=reading)
+        reader.start()
+        held.wait(5)
+        self.assertFalse(channel.replace('the fifth'))
+        done.set()
+        reader.join()
+        self.assertEqual(command(), b'the fourth')
+        self.assertTrue(channel.replace('the fifth'))
+        self.assertFalse(channel.replace('x' * channel.HELD))
+
+
+class DrawnByXpu2(unittest.TestCase):
+    """A drag's pictures drawn by XPU2 through the display's table come ready to be shown (Session.show_through, display.txt)."""
+
+    def test_shown_as_they_come(self):
+        shown, converted = [], []
+        buffers = SimpleNamespace(show_ready=lambda *a: shown.append(a), publish_memory=lambda *a: converted.append(a))
+        r = SimpleNamespace(_picture_snapshot=lambda *a: {}, _picture_seen=lambda *a: None, gather=None, buffers=buffers, frames_shown=2, drag_steps={}, passes=[],
+                            phase='render', smart=None, backend_status='', active={'runtime': 'r'}, status=Mock())
+        take = _function('render.py', '_persistent_memory')
+        take(r, (7, 'display8_beauty', 2, 1, b'12345678'))
+        self.assertEqual((shown, converted, r.frames_shown), ([(2, 1, b'12345678')], [], 3))
+        take(r, (8, 'beauty', 2, 1, b''))
+        self.assertEqual((len(shown), converted[0][0]), (1, 'beauty'))
+        r.gather = {'want': ['beauty'], 'got': {}}      # being stopped: neither shown nor taken for what was asked for
+        take(r, (9, 'display8_beauty', 2, 1, b'12345678'))
+        self.assertEqual((len(shown), r.gather), (1, {'want': ['beauty'], 'got': {}}))
+
+    def test_the_table_is_said_in_the_sessions_folder(self):
+        Session = persistent_session()
+        with tempfile.TemporaryDirectory() as folder:
+            state = SimpleNamespace(root=Path(folder))
+            Session.show_through(state, Path('C:/Users/Zoë/table.mlt'))
+            said = Path(folder) / 'display.txt'
+            self.assertEqual(Path(said.read_text(encoding='utf-8')), Path('C:/Users/Zoë/table.mlt'))
+            Session.show_through(state, '')
+            self.assertEqual(said.read_text(encoding='utf-8'), '')
+            Session.show_through(state, None)
+            self.assertEqual(state.display_table, '')
+        Session.show_through(SimpleNamespace(root=None), 'C:/table.mlt')       # no folder yet: said once there is one
+        source = (PACKAGE / 'persistent.py').read_text(encoding='utf-8')
+        self.assertIn("self.show_through(getattr(self,'display_table',''))", source[source.index('    def _launch(self'):source.index('    def _dispatch')])
+
+    def test_which_table(self):
+        made = []
+        look = _function('render.py', '_moonlightipr_display_table')
+        with patch('moonray_modo.display_table.table', lambda display, runtime, folder: made.append((display['view'], runtime)) or Path('C:/%s.mlt' % display['view'])):
+            r = SimpleNamespace(session=SimpleNamespace(show_through=Mock()), moonlightipr=None, active=None, buffers=SimpleNamespace(key='beauty'), _filtering=lambda key: False)
+            for view in ('aces', 'aces', 'srgb'):
+                look(r, {}, {'view': view}, 'the runtime')
+            self.assertEqual([Path(c.args[0]).name for c in r.session.show_through.call_args_list], ['aces.mlt', 'aces.mlt', 'srgb.mlt'])
+            self.assertEqual(made, [('aces', 'the runtime'), ('srgb', 'the runtime')])     # each once
+            r._filtering = lambda key: True            # a display filter looked at takes the numbers
+            look(r, {}, {'view': 'aces'}, 'the runtime')
+            self.assertEqual(r.session.show_through.call_args.args, ('',))
 
 
 class LookedOverAtRest(unittest.TestCase):

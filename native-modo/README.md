@@ -7,7 +7,9 @@ the same order of operations as the plugin's own Python (built with `-ffp-contra
 byte for byte. `render_cache.cpp` reads evaluated geometry from Modo's render cache.
 `mesh_reader.cpp`, added in 0.3.50.1, hands a whole mesh to the plugin in one call
 (`MR_mesh_file`), which is how meshes of 5,000 polygons or more are read; the plugin falls back
-to reading a polygon at a time where the adapter is missing or older. Build it with
+to reading a polygon at a time where the adapter is missing or older. A mesh of 3,000 points or more is read by several
+threads (`MR_mesh_read`, `MR_mesh_threads`), each with accessors of its own and made known to Modo by the SDK's thread
+service (`InitThread`, `CleanupThread`), kept through a reading of the whole scene. Build it with
 `tools/build_modo_bridge.py`; the script uses the project's GCC toolchain and writes
 `MoonRayGeometry.lx` with source-version and binary hashes into `build/modo-bridge`, or the
 folder given with `--output-dir` (the 0.3.50.1 release used `build/modo-geometry-fast`).

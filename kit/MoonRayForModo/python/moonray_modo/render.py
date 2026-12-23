@@ -114,7 +114,7 @@ class SceneWriter(QtCore.QThread):
             if self.moved:
                 from . import camera_text
                 text = camera_text.moved(self.applied, self.arguments)
-                delta = difference(self.applied['text'], text) if text is not None else None
+                delta = camera_text.with_place(difference(self.applied['text'], text), self.arguments[0]) if text is not None else None
                 if delta is not None:
                     self.prepared = dict(base=self.applied, delta=delta, delta_bytes=delta.encode('utf-8'), full_bytes=text.encode('utf-8'),
                                          heavy=None, binary=None, again=self.arguments, moved=True)
@@ -356,6 +356,7 @@ class Renderer(QtCore.QObject):
             else:self._select_view(chosen)
             self.buffers.expect(runtime,snapshot)
             if moonlightipr:self._moonlightipr_display_table(snapshot,shown)
+            elif snapshot.get('_realtime') and native.xpu2_renders(snapshot.get('execution_mode','auto')):self._moonlightipr_display_table(snapshot,shown,runtime)
         self.buckets.emit(None)
         self.bucket_partial = ''
         self.generation += 1
@@ -382,6 +383,40 @@ class Renderer(QtCore.QObject):
             self.process.kill()
         else:
             self._begin_pending()
+
+    def step(self,snapshot,before):
+        """The next step of a drag of the camera alone under XPU2 RT, handed over as the one before it was (before: the scene
+        that one was submitted with): that step's pass with the camera where it now is, nothing else of it looked at again.
+        False where there is no such pass to go on from: the step is submitted, as any render is.
+
+        Submitted, each had all that a render is begun with worked out anew (the settings five times over, the runtime's files,
+        the buffers, a process's environment): 20 ms of Modo's own thread, which the panel leaves to Modo for twice as long
+        after it (LIVE_REST), so that a step went at every second look alone, eight a second (the user's Cobra, 2026-12-23)."""
+        active,session=self.active,self.session
+        last=(self.__dict__.get('drag_steps') or {}).get(self.session_serial)
+        applied=getattr(session,'applied',None)
+        if (self.closed or self.canceled or self.pending or not active or not self.using_session or self.phase!='render' or not applied
+                or last is None or not last.get('_camera_delta') or not snapshot.get('_camera_delta') or not snapshot.get('_xpu2_drag')
+                or getattr(self,'writer',None) is not None or getattr(self,'gather',None) is not None
+                or self.process.state()!=QtCore.QProcess.NotRunning or not getattr(session,'xpu2_active',False)):
+            return False
+        again=(getattr(session,'latest',None) or {}).get('again')      # (what it was prepared as is let go once it is applied)
+        if not again:return False
+        # What the two scenes differ in (each made from the one before it, all else the same objects): the camera.
+        moved={key:value for key,value in snapshot.items() if before.get(key) is not value}
+        scene=dict(last,**moved)
+        prepared=dict(base=applied,delta=snapshot['_camera_delta'],delta_bytes=None,full_bytes=None,heavy=None,binary=None,
+                      again=(scene,)+tuple(again[1:]),absolute=True,written=applied.get('written') or applied.get('again'))
+        if not session.step(self.session_serial+1,prepared):return False
+        self.session_serial+=1;self.generation+=1
+        self.active=dict(active,snapshot=dict(active['snapshot'],**moved),generation=self.generation)
+        self.log=self._held_notes();self.backend_log='';self.bucket_partial=''
+        if self.progress_state:self.progress_state.generation=self.session_serial
+        self.session_files[self.session_serial]=self.current_base
+        steps=self.drag_steps;steps[self.session_serial]=scene
+        for old in sorted(steps)[:-16]:del steps[old]
+        self._started()
+        return True
 
     def resume_denoise(self,output,runtime,settings,alpha=False):
         from .postprocess import recover
@@ -873,16 +908,16 @@ class Renderer(QtCore.QObject):
         return (not self.closed and not self.canceled and self.using_moonlightipr
                 and getattr(self,'moonlightipr_newest',0)<=packet[0]<=self.moonlightipr_serial)
 
-    def _moonlightipr_display_table(self,snapshot,shown):
-        """The display table MoonLightIPR draws a followed drag's pictures through (display_table), for the display as the
-        preview converts its pictures: made once for each display setting."""
+    def _moonlightipr_display_table(self,snapshot,shown,xpu2=None):
+        """The display table MoonLightIPR, or XPU2 RT (xpu2: the runtime), draws a followed drag's pictures through
+        (display_table), for the display as the preview converts its pictures: made once for each display setting."""
         try:
             from .display_table import table
             from .moonlightipr_materials import cache_folder
             display=dict(shown,working_space=snapshot.get('asset_settings',{}).get('working_space','rec709'))
             if display['working_space']=='acescg' and display.get('view')=='ocio' and display.get('source')=='Linear Rec.709 (sRGB)':display['source']='ACEScg'
-            runtime=self.active['runtime'] if getattr(self,'active',None) else None
-            if runtime is None or self.moonlightipr is None:return
+            runtime=xpu2 or (self.active['runtime'] if getattr(self,'active',None) else None)
+            if runtime is None or (self.moonlightipr is None and not xpu2):return
             # Looked up once for each display and runtime, not at each step of a drag (5 ms a step: the processor's
             # command and its files read again).
             import json
@@ -893,7 +928,9 @@ class Renderer(QtCore.QObject):
                 known[key]=table(display,runtime,cache_folder())
             made=known[key]
             # None while a display filter is looked at: a drag's steps then come as numbers, for the filter, not drawn.
-            self.moonlightipr.display_table='' if self._filtering(self.buffers.key) else str(made) if made else None
+            ready='' if self._filtering(self.buffers.key) else str(made) if made else None
+            if xpu2:self.session.show_through(ready)
+            else:self.moonlightipr.display_table=ready
         except Exception:pass
 
     def _moonlightipr_memory(self,packet):
@@ -1123,7 +1160,7 @@ class Renderer(QtCore.QObject):
                 # last (the user, 2026-11-22: "it's not drag fast in modo"). The scene text kept as the one applied: the
                 # release, written whole, brings it up to date (and anything that follows the camera, a dicing camera).
                 prepared=dict(base=applied,delta=snapshot['_camera_delta'],delta_bytes=None,full_bytes=None,heavy=None,binary=None,
-                              again=arguments,absolute=True)
+                              again=arguments,absolute=True,written=applied.get('written') or applied.get('again'))
                 self._pass_ready(request,snapshot,scene,mode,applied['text'],prepared=prepared)
                 return
             if self.using_session:
@@ -1142,7 +1179,7 @@ class Renderer(QtCore.QObject):
                         self._hold_moved(request,arguments,text)
                         self._pass_ready(request,snapshot,scene,mode,text,prepared=dict(
                             base=applied,delta=delta,delta_bytes=delta.encode('utf-8'),full_bytes=text.encode('utf-8'),heavy=None,binary=None,
-                            again=arguments,moved=True))
+                            again=arguments,moved=True,absolute=self._after_steps()))
                         return
                 self.writer = SceneWriter(arguments, scene, (request, snapshot, scene, mode), generation, self, applied=self.session.applied, moved=moved)
                 self.writer.finished.connect(self._written)
@@ -1174,6 +1211,13 @@ class Renderer(QtCore.QObject):
             if worker is not None:
                 worker.abandoned = True
                 worker.wait(5000)
+
+    def _after_steps(self):
+        """Whether a move at rest follows a drag's steps alone, the one XPU2 stands at or one still on its way to it: the move's
+        change, which holds the camera's place (camera_text.with_place), is then right whichever step XPU2 has reached, and goes
+        as it is (persistent._dispatch: absolute). Not where anything else is on its way: compared again with what was applied."""
+        sent,applied=getattr(self.session,'sent',None),getattr(self.session,'applied',None)
+        return bool(sent.get('drag')) if sent else bool(applied and applied.get('drag'))
 
     def _hold_moved(self,request,arguments,text):
         """A move of the camera alone was sent as this text: looked over once the view rests (_check_moved)."""
@@ -1231,7 +1275,9 @@ class Renderer(QtCore.QObject):
             return
         if error:
             self.hold_work(False);self.failed.emit(error);return
-        if (worker.prepared or {}).get('moved'):self._hold_moved(worker.context[0],worker.arguments,text)
+        if (worker.prepared or {}).get('moved'):
+            worker.prepared['absolute']=self._after_steps()
+            self._hold_moved(worker.context[0],worker.arguments,text)
         else:
             self.moved_held=None;self.moved_timer.stop()
             # An edit of something else: what followed the camera may be gone with it.
@@ -1281,6 +1327,13 @@ class Renderer(QtCore.QObject):
                 # Only this render's own progress lines count towards its estimate.
                 if self.progress_state:self.progress_state.generation=self.session_serial
                 self.session_files[self.session_serial]=self.current_base
+                if snapshot.get('_xpu2_drag'):
+                    # A drag's step: its picture is shown with its own camera, whenever it comes (_picture_snapshot).
+                    steps=self.__dict__.setdefault('drag_steps',{});steps[self.session_serial]=snapshot
+                    for old in sorted(steps)[:-16]:del steps[old]
+                elif not (snapshot.get('_moved_alone') or (prepared or {}).get('moved')):
+                    # Anything but the camera's rest after it (an edit, another scene): no step's picture is shown any more.
+                    self.__dict__.pop('drag_steps',None)
                 self._started()
                 self.session.submit(text,request['runtime'],request['threads'],mode,self.session_serial,bucket_size,prepared=prepared,
                                     important=bool(options.render_values(snapshot.get('render_settings',{}))['important_first']),
@@ -1449,13 +1502,36 @@ class Renderer(QtCore.QObject):
             if changed:self.picture_memory.emit(said)
         except Exception:pass
 
+    def _picture_snapshot(self,serial,width,height):
+        """The scene a picture of the loaded renderer is shown as; None: not shown.
+
+        The render under way alone, and not while a pass's scene is being written: what the loaded MoonRay reports then is of
+        the render that pass replaces (the pass has its files named already and has not been handed over yet). But a step of a
+        drag XPU2 follows (_xpu2_drag) is shown whenever its picture comes, unless a newer one was: the same scene, a little
+        behind the mouse. Left out as soon as the next step was sent, half of a drag's pictures were never seen, and where one
+        took longer than the steps are apart (0.12 s) none was, the view standing still until well after the mouse was let go
+        (the user's Cobra, 2026-12-23: "it's rather choppy on camera drag, it doesn't even rotate")."""
+        if self.closed or self.canceled or not self.using_session or not self.active:return None
+        step=self.__dict__.get('drag_steps',{}).get(serial)
+        if (step is not None and serial>=getattr(self,'shown_serial',0) and self.gather is None and
+                (self.active['snapshot'].get('_xpu2_drag') or (width,height)==(self.active.get('width'),self.active.get('height')))):return step
+        if serial!=self.session_serial or getattr(self,'writer',None) is not None:return None
+        return self.active['snapshot']
+
     def _persistent_memory(self,packet):
         serial,key,width,height,pixels=packet
-        # While a pass's scene is being written, what the loaded MoonRay reports is of the render that pass replaces:
-        # the pass has its files named already and has not been handed over yet.
-        if self.closed or self.canceled or not self.using_session or serial!=self.session_serial or getattr(self,'writer',None) is not None:return
+        snapshot=self._picture_snapshot(serial,width,height)
+        if snapshot is None:return
+        self.shown_serial=serial
+        for other in [k for k in self.__dict__.get('drag_steps',{}) if k<serial]:del self.drag_steps[other]
         self._picture_seen(('session',serial),width,height)
         gather=self.gather
+        if key.startswith('display8_'):
+            # A drag's step XPU2 drew through the display's table (Session.show_through): shown at once, not converted.
+            if gather is None:
+                self.buffers.show_ready(width,height,pixels)
+                self.frames_shown=getattr(self,'frames_shown',0)+1
+            return
         if gather is not None:
             # Being stopped: the pictures asked for are taken as they come, one after another, and not shown.
             if key==gather['want'][0]:
@@ -1463,7 +1539,7 @@ class Renderer(QtCore.QObject):
                 if gather['want'] and gather['want'][0]!=key and not gather.get('held'):self.session.select_view(gather['want'][0])
                 if not gather['want']:self._gathered(gather,True)
             return
-        try:self.buffers.publish_memory(key,width,height,pixels,self.active['runtime'],self.active['snapshot'],self.backend_status)
+        try:self.buffers.publish_memory(key,width,height,pixels,self.active['runtime'],snapshot,self.backend_status)
         except (ValueError,OSError) as exc:self.status.emit('Progressive display skipped: '+str(exc))
         # Smart Render: is the beauty clean enough yet? Only while the render is under way.
         smart=getattr(self,'smart',None)
