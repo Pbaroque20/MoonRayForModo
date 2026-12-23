@@ -441,6 +441,7 @@ against MoonRay renders (section 15). MoonRay XPU is also the fallback for scene
 | `async_dwa.cu` | DwaBase resolve: a tree's layers blended |
 | `async_dwalobes.cu` | A resolved DwaBase material's lobes, glitter |
 | `async_extras.cu` | The camera, AOVs |
+| `async_rhea.cu` | Rhea's light alone (`rhea_light_core.h`; rhea/DESIGN.md 52): a program and a pipeline of its own, `rhea/async_rhea.ptx`, compiled apart from the others and not in their mark |
 
 `async_adaptive.cu` holds the adaptive pass chain's CUDA kernels (section 9). It is a CUDA program, not an OptiX
 module.

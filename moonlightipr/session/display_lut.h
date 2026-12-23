@@ -17,6 +17,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef __SSE4_1__
+#include <smmintrin.h>
+#endif
 
 class DisplayTable {
     uint32_t n = 0;
@@ -33,11 +36,17 @@ public:
     bool ready() const { return n >= 2; }
     void clear() { n = 0; rgba.clear(); loaded.clear(); }
 
+    bool holds(const std::string& path) const { return ready() && path == loaded; }
+
     // Loads the table at path; false (and none loaded) where it cannot be read.
     bool load(const std::string& path) {
         if (ready() && path == loaded) return true;
-        clear();
         std::ifstream in(path, std::ios::binary);
+        return read(in, path);
+    }
+    // The table of a file already opened, path its name.
+    bool read(std::istream& in, const std::string& path) {
+        clear();
         char tag[4];
         uint32_t size = 0;
         float shaperK = 0, top = 0;
@@ -54,6 +63,71 @@ public:
         scale = 1.0f / std::log2(1.0f + shaperK * top);
         return true;
     }
+
+    // One row, for a caller with threads of its own (XPU2's session): the first three of every stride floats, to RGBA bytes.
+    // As apply, but its logarithm a polynomial (the library's is a call for each channel, most of the time a picture takes).
+    void row(const float* px, size_t stride, unsigned width, uint8_t* to) const {
+        const float most = float(n - 1), step = scale * most;
+        const size_t up = size_t(n) * 4, deep = up * n;
+#ifdef __SSE4_1__
+        const __m128 one = _mm_set1_ps(1.0f), ks = _mm_set1_ps(k), steps = _mm_set1_ps(step), mosts = _mm_set1_ps(most), half = _mm_set1_ps(0.5f);
+        const __m128i lasts = _mm_set1_epi32(int(n - 2)), bias = _mm_set1_epi32(127), low = _mm_set1_epi32(0x7fffff);
+        const __m128i sizes = _mm_set_epi32(0, int(deep), int(up), 4);
+        auto colour = [](const uint8_t* q) {
+            int four;
+            std::memcpy(&four, q, 4);
+            return _mm_cvtepi32_ps(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(four)));
+        };
+        auto between = [](__m128 a, __m128 b, __m128 f) { return _mm_add_ps(a, _mm_mul_ps(_mm_sub_ps(b, a), f)); };
+        for (unsigned x = 0; x < width; ++x, px += stride, to += 4) {
+            // (Negatives and NaN: black, the maximum's second value where one is no number.)
+            const __m128 v = _mm_add_ps(one, _mm_mul_ps(ks, _mm_max_ps(_mm_set_ps(0.0f, px[2], px[1], px[0]), _mm_setzero_ps())));
+            const __m128i bits = _mm_castps_si128(v);
+            const __m128 m = _mm_or_ps(_mm_castsi128_ps(_mm_and_si128(bits, low)), one);
+            __m128 p = _mm_set1_ps(Log[5]);
+            for (int d = 4; d >= 0; --d) p = _mm_add_ps(_mm_mul_ps(p, m), _mm_set1_ps(Log[d]));
+            const __m128 log = _mm_add_ps(_mm_cvtepi32_ps(_mm_sub_epi32(_mm_srli_epi32(bits, 23), bias)), _mm_mul_ps(p, _mm_sub_ps(m, one)));
+            const __m128 s = _mm_max_ps(_mm_min_ps(_mm_mul_ps(log, steps), mosts), _mm_setzero_ps());
+            const __m128i at = _mm_min_epi32(_mm_cvttps_epi32(s), lasts), places = _mm_mullo_epi32(at, sizes);
+            const __m128 part = _mm_sub_ps(s, _mm_cvtepi32_ps(at));
+            const __m128i pairs = _mm_add_epi32(places, _mm_shuffle_epi32(places, 0x4e));
+            const uint8_t* from = &rgba[size_t(_mm_cvtsi128_si32(_mm_add_epi32(pairs, _mm_shuffle_epi32(pairs, 0xb1))))];
+            const __m128 fr = _mm_shuffle_ps(part, part, 0x00), fg = _mm_shuffle_ps(part, part, 0x55), fb = _mm_shuffle_ps(part, part, 0xaa);
+            auto along = [&](const uint8_t* q) { return between(colour(q), colour(q + 4), fr); };
+            const __m128 all = between(between(along(from), along(from + up), fg), between(along(from + deep), along(from + deep + up), fg), fb);
+            const __m128i whole = _mm_cvttps_epi32(_mm_add_ps(all, half));
+            const int four = _mm_cvtsi128_si32(_mm_packus_epi16(_mm_packus_epi32(whole, whole), whole));
+            std::memcpy(to, &four, 4);
+            to[3] = 255;
+        }
+#else
+        for (unsigned x = 0; x < width; ++x, px += stride, to += 4) {
+            unsigned at[3];
+            float part[3];
+            for (int c = 0; c < 3; ++c) {
+                const float v = px[c] > 0 ? 1.0f + k * px[c] : 1.0f;    // negatives and NaN: black
+                uint32_t bits, mantissa;
+                std::memcpy(&bits, &v, 4);
+                mantissa = (bits & 0x7fffffu) | 0x3f800000u;
+                float m, p = Log[5];
+                std::memcpy(&m, &mantissa, 4);
+                for (int d = 4; d >= 0; --d) p = p * m + Log[d];
+                const float s = std::max(0.0f, std::min((float(int(bits >> 23) - 127) + p * (m - 1.0f)) * step, most));
+                at[c] = std::min(unsigned(s), n - 2), part[c] = s - float(at[c]);
+            }
+            const uint8_t* from = &rgba[at[2] * deep + at[1] * up + size_t(at[0]) * 4];
+            for (int c = 0; c < 3; ++c) {
+                auto along = [&](const uint8_t* q) { return float(q[c]) + (float(q[c + 4]) - float(q[c])) * part[0]; };
+                const float c00 = along(from), c10 = along(from + up), c01 = along(from + deep), c11 = along(from + deep + up);
+                const float c0 = c00 + (c10 - c00) * part[1], c1 = c01 + (c11 - c01) * part[1];
+                to[c] = uint8_t(c0 + (c1 - c0) * part[2] + 0.5f);
+            }
+            to[3] = 255;
+        }
+#endif
+    }
+    // log2(m) / (m - 1) for m of 1 to 2, to 4e-6.
+    static constexpr float Log[6] = {3.1157899f, -3.3241990f, 2.5988452f, -1.2315303f, 3.1821337e-1f, -3.4436006e-2f};
 
     // rgb (floats, rows bottom to top as the renderer reads them) to out (RGBA bytes, rows top to bottom), on every core.
     void apply(const float* rgb, unsigned width, unsigned height, uint8_t* out) const {

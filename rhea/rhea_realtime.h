@@ -13,10 +13,12 @@
 #include "mesh_warp.h"
 #include "object_warp.h"
 #include "async_render.h"
+#include <atomic>
 #include <cstdio>
 #include <thread>
 #include <numeric>
 #include <string>
+#include <utility>
 
 namespace rhea {
 
@@ -74,13 +76,23 @@ struct RealtimeOptions {
     bool learnSpecular = false;
     double specMax = 1.5, specShare = 0.3, specBlur = 0.15;
     bool specTrace = false;
+    bool specDecouple = false;  // ObjectWarp::Options::specDecouple
+    double specStrength = 0.25;  // ObjectWarp::Options::specStrength (a quarter: the user, 2026-12-18)
+    bool specLights = false;    // ObjectWarp::Options::specLights
+    int specLightPick = 4;
     // A first look lit by the scene's lights (ObjectWarp::Options::firstLight).
     bool firstLight = false;
     double storeSmoothSamples = 0;  // ObjectStore::Options::smoothSamples (XPU2_SESSION_RHEA_CACHE_SMOOTH)
+    bool storeLearnPartial = false;  // ObjectStore::Options::learnPartial (XPU2_SESSION_RHEA_LEARN_PARTIAL)
     int firstLightSamples = 1, firstLightPick = 4;
     // Edges by object and crease (DESIGN.md 38): ObjectWarp::Options::objectEdges, and cells of one object each
     // (ObjectStore::Options::byObject; learning traces each pixel's first hit for its object).
     bool objectEdges = false, storeObjects = false;
+    // The light alone in the store (DESIGN.md 50; XPU2_SESSION_RHEA_LIGHT; ObjectStore::Options::lightOnly,
+    // ObjectWarp::Options::light): needs the /rhea_diffuse output. lightNoise: ObjectStore::Options'.
+    bool light = false;
+    bool learning = true;  // false: the store as it was taken back, nothing more (tests; XPU2_SESSION_RHEA_LEARN)
+    double lightNoise = 2.0, lightStrength = 1.0;
     // The sparse radiance cache (DESIGN.md 43): cells with their light's slope, fine ones only where the light changes.
     bool storeSparse = true;
     double storeSparseTolerance = 0.08, storeSparseMinWeight = 2.0;
@@ -171,6 +183,16 @@ public:
         last = Shown{}, warped = Warped{}, lastKind = 0;
         mesh.clear();
         store.clear();
+        objectWarp.guessStale = objectWarp.plainStale = true;
+    }
+    // Materials alone edited (gone: ObjectStore::forget): the store kept but for the objects that wear them, the pictures
+    // of them let go, and the next frame drawn by phase one from it, as one of a store taken back is.
+    void materialsEdited(const std::vector<std::uint8_t>& gone, double most) {
+        last = Shown{}, warped = Warped{}, lastKind = 0;
+        mesh.clear();
+        store.forget(gone, most);
+        objectWarp.plainStale = true;
+        forgetSeen();
     }
     // XPU2 at rest (DESIGN.md 24): Rhea draws the camera's moves, XPU2 the camera at rest. Whether the plan's camera, or
     // the picture's size, is another than the one last seen (see): a camera move.
@@ -194,7 +216,11 @@ public:
     const async::RenderResult* warpTo(const cpu::Plan& b) { return warpInto(b, warpPicture) ? &warpPicture : nullptr; }
     bool warpInto(const cpu::Plan& b, async::RenderResult& out) {
         warped.valid = false, objectDrawn = false;
-        if (&out == &warpPicture) objectLaid = false;  // written below by another warp, unless objectInto lays it again
+        // The warp's picture is another warp's from here on, unless objectInto lays it again: laidBefore, its outputs still
+        // the last such picture's (zeroed at every step before, the flag cleared here and read below).
+        laidBefore = objectLaid && &out == &warpPicture;
+        if (&out == &warpPicture) objectLaid = depthsDue = false;
+        else layDepths();
         warped.screen.rgba.clear(), warped.screen.aov.clear(), warped.screen.counts.clear();
         // No picture kept yet (realtime's first frame): the surfaces' colours (store) or, the store empty, the first look.
         if (op.warp && !last.valid && op.objectSpace && op.objectFirstLook && traceScene) {
@@ -322,8 +348,12 @@ public:
         std::fwrite(warped.state.data(), 1, n, f);
         std::fclose(f);
         std::printf("MoonRay XPU2: Rhea: phase one dumped %s (cube store: %zu cells, %.1f MB, last add %.1f ms; specular made again at %zu nodes; "
-                    "learning traced %.1f ms in all, %zu reflections, %zu off their depth)\n", path.c_str(),
-                    store.cells(), store.bytes() / 1048576.0, store.addSeconds * 1e3, objectWarp.specularRebuilt, learnTraceSeconds * 1e3, learnReflections, learnMisses);
+                    "learning traced %.1f ms in all, %zu reflections, %zu off their depth; the light alone: %d, its cells shown in %.1f ms, taken apart in %.1f ms in all; outlines %zu pixels in %.1f ms, %zu rays shaded)\n", path.c_str(),
+                    store.cells(), store.bytes() / 1048576.0, store.addSeconds * 1e3, objectWarp.specularRebuilt, learnTraceSeconds * 1e3, learnReflections, learnMisses,
+                    int(store.op.lightOnly), store.publishSeconds * 1e3, lightSeconds * 1e3, objectWarp.covered, objectWarp.coverSeconds * 1e3, objectWarp.coverShaded);
+        std::printf("MoonRay XPU2: Rhea: threads' time: materials %.0f ms (every one's shading, reflections' too: %.0f ms), reflections %.0f ms (%lld rays), lights in broad ones %.0f ms (%lld rays); the environment blurred %zu times, in %.1f ms; broad light smoothed in %.1f ms\n",
+                    double(objectWarp.matterNs.load()) * 1e-6, double(matterShadeNs().exchange(0)) * 1e-6, double(objectWarp.meetsNs.load()) * 1e-6, objectWarp.meetsRays.load(),
+                    double(objectWarp.glintsNs.load()) * 1e-6, objectWarp.glintsRays.load(), objectWarp.roughSky.made, objectWarp.roughSky.seconds * 1e3, objectWarp.wideSeconds * 1e3);
         std::fflush(stdout);
     }
     // A move's picture from the colours on the surfaces (objectSpace, object_warp.h): the CPU scene's first hits through
@@ -339,17 +369,21 @@ public:
         wo.rings = op.objectRings, wo.antialias = op.objectAntialias, wo.packets = op.objectPackets, wo.firstLook = op.objectFirstLook;
         wo.lookupUp = op.objectLookupUp, wo.fillDepth = op.objectFillDepth;
         wo.adaptive = op.objectAdaptive, wo.adaptColour = op.objectAdaptColour;
-        wo.specular = op.specular && o.diffuse >= 0, wo.specMax = op.specMax, wo.specShare = op.specShare, wo.specBlur = op.specBlur, wo.specTrace = op.specTrace;
+        wo.specular = op.specular && o.diffuse >= 0, wo.specMax = op.specMax, wo.specShare = op.specShare, wo.specBlur = op.specBlur, wo.specTrace = op.specTrace, wo.specDecouple = op.specDecouple, wo.specStrength = op.specStrength, wo.specLights = op.specLights, wo.specLightPick = op.specLightPick;
         wo.firstLight = op.firstLight, wo.firstLightSamples = op.firstLightSamples, wo.firstLightPick = op.firstLightPick;
         wo.objectEdges = op.objectEdges, wo.creaseCos = op.creaseCos;
         wo.smooth = op.smooth, wo.smoothPasses = op.smoothPasses, wo.smoothDepth = op.smoothDepth, wo.smoothNormal = op.smoothNormal,
         wo.smoothLight = op.smoothLight;
         wo.threads = std::max(threads, std::thread::hardware_concurrency());
+        wo.light = lightAlone(o), wo.lightStrength = op.lightStrength;
         out.cancelled = out.drained = out.failed = false;
         // Its outputs are none but the depths (written below each time): zeroed only where something else wrote them since
         // the last such picture (18 MB a step at 640 x 360).
-        if (!objectLaid || out.aov.size() != n * stride) out.aov.assign(n * stride, 0.0f);
-        out.rgba.resize(n * 4), out.counts.assign(n, 1u);
+        const auto laying = std::chrono::steady_clock::now();
+        out.rgba.resize(n * 4);
+        if (!laidBefore || out.aov.size() != n * stride || out.counts.size() != n || warped.from.size() != n)
+            out.aov.assign(n * stride, 0.0f), out.counts.assign(n, 1u), warped.from.assign(n, -1);
+        convertSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - laying).count();
         // The picture from the drawing: its colour and alpha; its depth outputs once it is finished (a ring's picture is on
         // screen for a moment, as the beauty: writing them was half its cost, strided through 18 MB).
         auto fill = [&](bool outputs) {
@@ -366,7 +400,6 @@ public:
             });
         };
         warped.stride = stride, warped.view = nv, warped.outputs = o, warped.meshed = false;
-        warped.from.assign(n, -1);
         std::function<bool()> stage;
         if (onStage) stage = [&] {
             fill(false);
@@ -375,13 +408,37 @@ public:
         if (!objectWarp.draw(nv, *traceScene, store, w, h, warped.color, warped.w, warped.depth, warped.state, warped.doubt, stage)) return false;
         objectDrawn = true;
         if (!op.phaseOneDump.empty()) dumpPhaseOne(w, h);
-        fill(true);
+        const auto converting = std::chrono::steady_clock::now();
         objectLaid = &out == &warpPicture;
-        size_t landed = 0;
-        for (size_t i = 0; i < n; ++i) landed += warped.state[i] == 1;
+        depthsDue = depthsLater && objectLaid;
+        fill(!depthsDue);
+        std::atomic<size_t> landed{0};
+        parallel(threads, h, [&](size_t y) {
+            size_t here = 0;
+            for (size_t i = y * w; i < (y + 1) * w; ++i) here += warped.state[i] == 1;
+            landed.fetch_add(here, std::memory_order_relaxed);
+        });
+        convertSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - converting).count();
         warped.valid = true;
-        warpShare = n ? double(landed) / double(n) : 0;
+        warpShare = n ? double(landed.load()) / double(n) : 0;
         return true;
+    }
+    // A drag's step shows the beauty alone: its picture's depth outputs, a pixel's outputs apart from the next one's (each
+    // its own piece of memory: 5 ms at 1080 x 608), are written once something reads them (depthsLater: put off, layDepths).
+    bool depthsLater = false, depthsDue = false;
+    double convertSeconds = 0;  // the last picture laid out and copied from the drawing
+    void layDepths() {
+        if (!std::exchange(depthsDue, false)) return;
+        const RealtimeOutputs& o = warped.outputs;
+        const size_t stride = warped.stride, n = warped.depth.size();
+        if (!stride || warpPicture.aov.size() != n * stride) return;
+        const size_t rows = 64, each = (n + rows - 1) / rows;
+        parallel(std::max(1u, op.threads), rows, [&](size_t r) {
+            for (size_t i = r * each; i < std::min(n, (r + 1) * each); ++i) {
+                if (o.depthMin >= 0) warpPicture.aov[i * stride + size_t(o.depthMin)] = warped.depth[i];
+                if (o.depthMax >= 0) warpPicture.aov[i * stride + size_t(o.depthMax)] = warped.depth[i];
+            }
+        });
     }
     // XPU2's picture of the camera's move (x, fraction: how far its frame has come) with the warp folded in: where its
     // samples' depths hold the warped point (the nearest within the reach), the warp counts as warpWeight samples (a
@@ -714,14 +771,17 @@ public:
     // screen at the next move, and not at all where XPU2 covered less than 95% of it (keepShown), as a drag's frames
     // never do; phase one's own colours went in with it (now never: an unsampled pixel adds nothing). learnBegin at each
     // frame's start. Returns the pixels learned from.
-    void learnBegin() { learned.clear(); }
+    void learnBegin() { learned.clear(), lightMatter.clear(); }
+    // Whether the store keeps the light alone (op.light), which the plan's outputs must allow.
+    bool lightAlone(const RealtimeOutputs& o) const { return op.light && o.diffuse >= 0; }
     // The store's options as learning sets them (the radiance cache reads a kept store only where they agree).
     void storeOptions() {
         store.op.scale = op.storeScale, store.op.jump = op.warpJump, store.op.threads = std::max(1u, op.threads);
         store.op.grazing = op.storeGrazing, store.op.albedo = op.storeAlbedo;
         store.op.byObject = op.storeObjects;
+        store.op.lightOnly = op.light, store.op.lightNoise = op.lightNoise;  // (op.light without its output: learn undoes it)
         store.op.sparse = op.storeSparse, store.op.sparseTolerance = op.storeSparseTolerance, store.op.sparseMinWeight = op.storeSparseMinWeight;
-        store.op.smoothSamples = op.storeSmoothSamples;
+        store.op.smoothSamples = op.storeSmoothSamples, store.op.learnPartial = op.storeLearnPartial;
     }
     // scene: the CPU lane's scene, for each learned pixel's own first hit (its object, the light reflected toward it:
     // op.storeObjects, op.specular); none: neither.
@@ -729,8 +789,10 @@ public:
     // brightest of its eight neighbours' median luminance (one sample's fireflies on a glossy car were thousands of times
     // the surface's light, and a cell kept them).
     // coarser: into cells so many sizes coarser than the pixels' (ObjectStore::Outputs::coarser).
+    // stop: whether the kit's next command waits, asked as it goes: the pixels not in the cells yet go in at a later learn (or
+    // store.finish), and where the film stays to be learned from again (kept), it leaves off before it has begun with them.
     size_t learn(const cpu::Plan& b, const async::RenderResult& film, const async::CpuScene* scene = nullptr, double despeckle = 0,
-                 int coarser = 0) {
+                 int coarser = 0, const std::function<bool()>& stop = {}, bool kept = true) {
         const size_t n = size_t(b.width) * b.height;
         if (!op.objectSpace || !op.warp || film.rgba.size() != n * 4 || film.counts.size() != n) return 0;
         const RealtimeOutputs o = outputsOf(b);
@@ -755,19 +817,38 @@ public:
             }
             fresh.fetch_add(here, std::memory_order_relaxed);
         });
-        if (!fresh.load()) return 0;
+        if (!fresh.load() || !op.learning) return 0;
         storeOptions();
+        const bool lightOnly = lightAlone(o) && scene && scene->plan;
+        if (lightOnly != store.op.lightOnly) store.clear();
+        store.op.lightOnly = lightOnly, store.op.lightNoise = op.lightNoise;
         ObjectStore::Outputs outs;
         outs.aov = &film.aov, outs.stride = stride, outs.albedo = o.albedo, outs.emission = o.emission, outs.diffuse = o.diffuse;
         outs.coarser = coarser;
+        outs.stop = stop ? &stop : nullptr;
+        // Left off (stop): these samples as new as they were.
+        std::atomic<bool> leave{false};
+        auto left = [&](size_t y) {
+            if (stop && kept && y % 8 == 0 && !leave.load(std::memory_order_relaxed) && stop()) leave = true;
+            return leave.load(std::memory_order_relaxed);
+        };
+        auto unlearn = [&] {
+            for (size_t i = 0; i < n; ++i) learned[i] -= learnCounts[i];
+            learnSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+            return size_t(0);
+        };
         // Each learned pixel's own first hit (the chief ray's): its object, and the light reflected toward it now.
-        const bool wantSpecular = (op.specular || op.learnSpecular) && o.diffuse >= 0 && o.albedo >= 0;
-        if (scene && scene->plan && (wantSpecular || op.storeObjects)) {
+        const bool wantSpecular = !lightOnly && (op.specular || op.learnSpecular) && o.diffuse >= 0 && o.albedo >= 0;
+        if (lightOnly) {
+            lightMatterOf(b, *scene, v);
+            outs.extra = &learnExtra;
+        } else if (scene && scene->plan && (wantSpecular || op.storeObjects)) {
             const auto traced = std::chrono::steady_clock::now();
             learnExtra.assign(n, ObjectStore::PixelExtra{});
             const double angle = ObjectStore::pixelAngle(v);
             std::atomic<size_t> reflections{0}, missed{0};
             parallel(std::max(1u, op.threads), b.height, [&](size_t y) {
+                if (left(y)) return;
                 async::CpuBackend backend{*scene};
                 size_t here = 0, misses = 0;
                 for (unsigned x = 0; x < b.width; ++x) {
@@ -805,8 +886,12 @@ public:
             learnTraceSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - traced).count();
             learnReflections += reflections.load(), learnMisses += missed.load();
         }
+        if (left(0)) return unlearn();
         const std::vector<float>* colours = &film.rgba;
-        if (despeckle > 0) {
+        if (lightOnly) {
+            lightOf(b, film, o, stride);
+            outs.pixels = &learnLight;
+        } else if (despeckle > 0) {
             learnRgba = film.rgba;
             const unsigned w = b.width, h = b.height;
             auto lum = [&](size_t i) {
@@ -846,7 +931,7 @@ public:
             });
             colours = &learnRgba;
         }
-        if (op.sampleFilter) {
+        if (op.sampleFilter && !lightOnly) {
             filterSamples(b, film, *colours, outs.extra);
             colours = &filterRgba, outs.scale = &filterScale;
         }
@@ -855,6 +940,172 @@ public:
         ++learnings;
         return fresh.load();
     }
+    // What each pixel's samples, those new since it was last learned from, say of the light its surface gets (op.light,
+    // DESIGN.md 50): its diffuse light over its diffuse colour (lightMatterOf's), so that a texture's colour goes out of it. A surface with diffuse light but no diffuse colour (hair, skin): its colour as it is, in cells of its own.
+    // Its noise from how its light differs from the mean of the two pixels beside it on its surface, across and down, the
+    // median over tiles of LightTile pixels a side as a sample's variance over the light squared (an edge or a texture is
+    // the lesser part of a tile, and a median does not see it); and a pixel far brighter than its neighbours' second
+    // brightest by that noise (a firefly) held to it.
+    static constexpr unsigned LightTile = 16;
+    std::vector<ObjectStore::PixelLight> learnLight;
+    // Each pixel's own first hit and what it is made of (the chief ray's: matterOf, as a view asks it), once a frame, the
+    // camera standing still while it is learned from: its object, and its diffuse colour as much as it is there (presence).
+    // known 2: a surface at its samples' depth; 1: none there, or another surface than most of its samples met (an edge).
+    struct LightMatter {
+        float diffuse[3] = {0, 0, 0};
+        std::uint32_t obj = 0;
+        std::uint8_t known = 0;
+    };
+    std::vector<LightMatter> lightMatter;
+    void lightMatterOf(const cpu::Plan& b, const async::CpuScene& scene, const View& v) {
+        const auto began = std::chrono::steady_clock::now();
+        const size_t n = size_t(b.width) * b.height;
+        if (lightMatter.size() != n) lightMatter.assign(n, LightMatter{});
+        learnExtra.assign(n, ObjectStore::PixelExtra{});
+        parallel(std::max(1u, op.threads), b.height, [&](size_t y) {
+            async::CpuBackend backend{scene};
+            for (unsigned x = 0; x < b.width; ++x) {
+                const size_t i = y * b.width + x;
+                if (!learnCounts[i] || !(learnDepth[i] > 0)) continue;
+                LightMatter& m = lightMatter[i];
+                if (!m.known) {
+                    m.known = 1;
+                    surface::Ray ray;
+                    if (!v.ray(x + 0.5, y + 0.5, ray)) continue;
+                    ray.mask = 1u;
+                    const resume::Hit hit = backend.trace(ray);
+                    if (hit.geom == ~0u) continue;
+                    m.obj = hit.geom + 1;
+                    const double d = v.depthOf(v.camera(hit.point));
+                    if (!(std::fabs(d - learnDepth[i]) <= op.warpJump * learnDepth[i])) continue;
+                    Matter made;
+                    matterOf(backend, ray, hit, made);
+                    for (int c = 0; c < 3; ++c) m.diffuse[c] = float(made.diffuse[c] * made.presence);
+                    m.known = 2;
+                }
+                learnExtra[i].obj = m.obj;
+            }
+        });
+        learnTraceSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    }
+    std::vector<float> lightHad;                 // each pixel's diffuse light, its samples' mean, when it was last learned from
+    std::vector<float> lightTiles;               // a tile's noise
+    double lightSeconds = 0;
+    void lightOf(const cpu::Plan& b, const async::RenderResult& film, const RealtimeOutputs& o, size_t stride) {
+        const auto began = std::chrono::steady_clock::now();
+        const unsigned w = b.width, h = b.height, threads = std::max(1u, op.threads);
+        const size_t n = size_t(w) * h;
+        learnLight.assign(n, ObjectStore::PixelLight{});
+        if (lightHad.size() != n * 3) lightHad.assign(n * 3, 0.0f);
+        const bool objects = learnExtra.size() == n;
+        auto lum = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+        parallel(threads, h, [&](size_t y) {
+            for (size_t i = y * w; i < (y + 1) * w; ++i) {
+                const double now = film.counts[i], fresh = learnCounts[i];
+                if (!(fresh > 0)) continue;
+                const float* av = &film.aov[i * stride];
+                float light[3], albedo[3];
+                for (int c = 0; c < 3; ++c) {
+                    const float mean = av[o.diffuse + c];
+                    const double all = std::isfinite(mean) ? std::max(0.0f, mean) : 0.0;
+                    light[c] = float(std::max(0.0, (all * now - double(lightHad[i * 3 + c]) * (now - fresh)) / fresh));
+                    lightHad[i * 3 + c] = float(all);
+                    albedo[c] = lightMatter[i].diffuse[c];
+                }
+                if (!(learnDepth[i] > 0) || lightMatter[i].known != 2) continue;
+                ObjectStore::PixelLight& q = learnLight[i];
+                const float most = std::max({albedo[0], albedo[1], albedo[2]}), weight = float(std::min(fresh, 64.0) / 64.0);
+                if (most > float(MatterDiffuse)) {
+                    // A channel it all but lacks takes the others' light (their brightest's).
+                    float have = 0;
+                    for (int c = 0; c < 3; ++c)
+                        if (albedo[c] > 0.02f * most) q.light[c] = light[c] / albedo[c], have = std::max(have, q.light[c]);
+                    for (int c = 0; c < 3; ++c)
+                        if (!(albedo[c] > 0.02f * most)) q.light[c] = have;
+                    q.weight = weight * std::clamp(most / 0.05f, 0.0f, 1.0f);
+                } else if (lum(&lightHad[i * 3]) > 0.002f) {
+                    for (int c = 0; c < 3; ++c) q.light[c] = light[c];
+                    q.weight = weight, q.seen = ObjectStore::SeenAs;
+                }
+            }
+        });
+        auto beside = [&](size_t i, unsigned x, unsigned y, int dx, int dy) -> long long {
+            const int xx = int(x) + dx, yy = int(y) + dy;
+            if (xx < 0 || yy < 0 || xx >= int(w) || yy >= int(h)) return -1;
+            const size_t j = size_t(yy) * w + size_t(xx);
+            if (!(learnLight[j].weight > 0) || learnLight[j].seen != learnLight[i].seen) return -1;
+            if (std::fabs(learnDepth[j] - learnDepth[i]) > op.warpJump * learnDepth[i]) return -1;
+            if (objects && learnExtra[j].obj != learnExtra[i].obj) return -1;
+            return (long long)j;
+        };
+        const unsigned tw = (w + LightTile - 1) / LightTile, th = (h + LightTile - 1) / LightTile;
+        lightTiles.assign(size_t(tw) * th, -1.0f);
+        parallel(threads, th, [&](size_t ty) {
+            std::vector<float> all;
+            for (unsigned tx = 0; tx < tw; ++tx) {
+                all.clear();
+                for (unsigned y = unsigned(ty) * LightTile; y < std::min(h, unsigned(ty + 1) * LightTile); ++y)
+                    for (unsigned x = tx * LightTile; x < std::min(w, (tx + 1) * LightTile); ++x) {
+                        const size_t i = size_t(y) * w + x;
+                        if (!(learnLight[i].weight > 0)) continue;
+                        const double l = lum(learnLight[i].light);
+                        for (int down = 0; down < 2; ++down) {
+                            const long long j = beside(i, x, y, down ? 0 : -1, down ? -1 : 0), k = beside(i, x, y, down ? 0 : 1, down ? 1 : 0);
+                            if (j < 0 || k < 0) continue;
+                            const double lj = lum(learnLight[size_t(j)].light), lk = lum(learnLight[size_t(k)].light), off = l - 0.5 * (lj + lk);
+                            const double part = 1.0 / learnCounts[i] + 0.25 / learnCounts[size_t(j)] + 0.25 / learnCounts[size_t(k)];
+                            const double mean = (l + lj + lk) / 3.0;
+                            if (mean > 1e-5) all.push_back(float(off * off / (part * mean * mean)));
+                        }
+                    }
+                if (all.size() < 12) continue;
+                std::nth_element(all.begin(), all.begin() + std::ptrdiff_t(all.size() / 2), all.end());
+                lightTiles[ty * tw + tx] = all[all.size() / 2] / 0.455f;  // (a normal's square: its median 0.455 of its mean)
+            }
+        });
+        std::vector<float> known;
+        for (const float t : lightTiles)
+            if (t >= 0) known.push_back(t);
+        float common = 1.0f;
+        if (!known.empty()) {
+            std::nth_element(known.begin(), known.begin() + std::ptrdiff_t(known.size() / 2), known.end());
+            common = known[known.size() / 2];
+        }
+        lightHeld.assign(n, 1.0f);
+        parallel(threads, h, [&](size_t y) {
+            for (unsigned x = 0; x < w; ++x) {
+                const size_t i = y * w + x;
+                ObjectStore::PixelLight& q = learnLight[i];
+                if (!(q.weight > 0)) continue;
+                float around[8];
+                int k = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        if (!dx && !dy) continue;
+                        const long long j = beside(i, x, unsigned(y), dx, dy);
+                        if (j >= 0) around[k++] = lum(learnLight[size_t(j)].light);
+                    }
+                const float l = lum(q.light);
+                float mean = l;
+                if (k >= 3) {
+                    std::sort(around, around + k);
+                    mean = around[k / 2];
+                }
+                const float t = lightTiles[(y / LightTile) * tw + x / LightTile];
+                const float variance = std::max(0.0f, (t >= 0 ? t : common)) * mean * mean / float(learnCounts[i]) + 1e-8f;
+                if (k >= 3) {
+                    const float most = around[k - 2] + 4.0f * std::sqrt(variance) + 0.02f * mean;
+                    if (l > most && l > 0) lightHeld[i] = most / l;
+                }
+                q.variance = variance;
+            }
+        });
+        for (size_t i = 0; i < n; ++i)
+            if (lightHeld[i] < 1.0f)
+                for (int c = 0; c < 3; ++c) learnLight[i].light[c] *= lightHeld[i];
+        lightSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    }
+    std::vector<float> lightHeld;  // a pixel's light held to its neighbours' (a firefly's): by how much
     std::vector<ObjectStore::PixelExtra> learnExtra;
     std::vector<float> learnRgba;  // a despeckled picture's colours (learn's despeckle)
     // The sample filter (op.sampleFilter, DESIGN.md 40): the learned picture's colours merged by inverse variance over each
@@ -952,6 +1203,7 @@ public:
             lastKind = 0;
             return;
         }
+        if (&from == &warpPicture) layDepths();
         last.result.rgba.swap(from.rgba), last.result.counts.swap(from.counts), last.result.aov.swap(from.aov);
         if (&from == &warpPicture) objectLaid = false;  // the old source's outputs swapped into it
         lastKind = 0;
@@ -969,7 +1221,7 @@ public:
     }
     // The last picture published as what is on screen (a frame stopped): the warp's, or the last other one.
     void keepScreenPublished(const cpu::Plan& b) {
-        if (lastKind == 1) keepScreen(b, warpPicture);
+        if (lastKind == 1) layDepths(), keepScreen(b, warpPicture);
         else if (lastKind == 2) keepScreen(b, shownCopy);
     }
     // The kept screen as this frame's warp, where it is of this camera and size: true where it is.
@@ -978,6 +1230,7 @@ public:
         if (!keptScreen.valid || keptScreen.w != b.width || keptScreen.h != b.height || !sameCamera(keptScreen.camera, b.camera) || keptScreen.picture.rgba.size() != n * 4) return false;
         View nv;
         if (!nv.init(b.camera, b.width, b.height)) return false;
+        layDepths();  // (from the warp this one takes the place of)
         W = b.width, H = b.height, N = n;
         const RealtimeOutputs o = outputsOf(b);
         const size_t stride = keptScreen.picture.aov.size() / n;
@@ -1139,6 +1392,7 @@ public:
     std::function<bool(const async::RenderResult&)> onStage;
     bool objectDrawn = false;  // the last warp was drawn from the store
     bool objectLaid = false;   // warpPicture's outputs are an objectInto's (zero but the depths)
+    bool laidBefore = false;   // they were when this warp began
     struct KeptScreen {
         async::RenderResult picture;
         surface::Camera camera{};

@@ -501,6 +501,17 @@ Follow-ups (2026-11-26, test files test-results/xpu2-followups):
   detail at its first picture, 2.0 s from the start (6.5 s with the coarse pass, visibility first included); the frame
   at rest 15.1 s instead of 18.0 s. GPU-only final pictures (XPU2_SESSION_MODE=1) the same to the bit as the staged
   runtime's, with the gate off, and cold.
+- **And where nearly every mesh is there** (2026-12-23, the AC Cobra: 112 of its 114 tessellated meshes in the cache).
+  One mesh missing had the whole scene prepared three times: coarse, visible first, full. Two causes. An instance that
+  shares another's mesh was counted as made coarse, and marked what the cache held at full detail a stand-in (`sharedHit`
+  now left out). And a missing mesh that is light is tessellated at full detail in the coarse plan itself, up to 2,000,000
+  triangles a plan (`XPU2_SESSION_COARSE_LIGHT`, 0: none), estimated from its control faces and resolution, a displaced
+  mesh's counted four times. The log says how many: "coarse first pass left out: its 114 meshes are at full detail (2 made
+  now, the others from the tessellation cache)".
+- **The outputs' order goes with the plan** (`aov::Plan::order`). The refine job makes the full plan on its own thread,
+  which did not know the order the session's outputs were asked for in: its plan listed them in another, the next camera
+  move read "not the camera alone: the outputs changed besides their files", and the whole scene was prepared again, once,
+  at the first release after loading. Rhea's surface cache was dropped with it.
 - **Abandoned on quit.** The refine job's preparation ends before its next geometry once the job is let go
   (`cpu::Limits::cancel`, `cpu::Cancelled`; set by `~RefineJob`: the session's quit, a scene loaded anew, a texture
   overflow's new start), never inside a tessellation, so xpu2_geom's thread is never left in a MoonRay call. Quitting a

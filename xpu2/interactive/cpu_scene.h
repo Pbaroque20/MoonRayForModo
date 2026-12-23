@@ -221,6 +221,7 @@ struct Plan {
     surface::Filter filter=surface::Filter::Box;float filterWidth=1;
     Domain domain=Domain::Planar;unsigned surfaceLimit=1;
     std::vector<surface::Lambert> materials;std::map<unsigned,texture::Binding> diffuseMaps,emissionMaps;std::vector<Mesh> meshes;V3 sky{};
+    std::vector<std::string> materialNames;  // each material's object in the scene (Mesh::material's index); the host's alone
     size_t bytes=0,reusedMeshes=0,preparedMeshes=0;
  // The tessellation handler's routing (routeMeshes): the geometry the GPU holds, and the meshes left to the CPU lane.
  size_t gpuBytes=0;unsigned cpuOnlyMeshes=0;
@@ -243,6 +244,8 @@ struct Plan {
     bool realtime=false;
     // Whether a mesh follows the camera (adaptive tessellation, by the dicing camera): no camera-only fast path then.
     bool cameraDependent=false;
+    // Whether a mesh was cut by a dicing camera of its own (adaptive tessellation): none, and that camera's move is nothing.
+    bool dicedByCamera=false;
     // MoonRay's path tracer (PATH_TRACER.md), admitted only where the caller
     // renders it (the asynchronous renderer): its lights, each mesh's light set
     // as a mask over them, and the integrator's settings.
@@ -268,6 +271,16 @@ struct Plan {
     unsigned wireframePresence=1;  // MOONRAY_MODO_WIREFRAME_PRESENCE
     // The path tracer's materials (shade_material.h): one record per material, parameters in a pool.
     std::vector<shade::MaterialRecord> materialRecords;std::vector<float> materialPool;
+    // Each material as it was admitted, by name, with what it alone asked of the plan. The next plan takes those the edit
+    // reached neither itself nor through its maps (ix::Changes::affected), their parameters at their place in the pool,
+    // which then begins as this one: poolWhole is the pool's size when it was last made from nothing, which bounds its
+    // growth. One that read what no edit of its own objects tells of (TextureContext::outside) is not among them.
+    struct KeptMaterial{std::string cls;surface::Lambert plain{};shade::MaterialRecord record;std::vector<unsigned> textures;
+     unsigned slots=0,registers=0;bool glitter=false,randomWalk=false,subsurface=false;};
+    std::map<std::string,std::shared_ptr<const KeptMaterial>> keptMaterials;size_t poolWhole=0;
+    // By their place in materialRecords, the paints of flakes (glitter) with no picture on them: Rhea sees their flakes as
+    // from afar, one smooth sheen (rhea/matter.h).
+    std::vector<unsigned char> flaked;
     // World to MoonRay's render space: the camera's space at its first motion step (3x4 rows).
     float worldToRender[12]={1,0,0,0,0,1,0,0,0,0,1,0};
     // The volumes bound to meshes (volume_core.h), and MoonRay's volume scene variables.
@@ -411,8 +424,10 @@ struct State {bool isDefault,stationary;};
 template<class T>inline bool equal(const T& a,const T& b){return a==b;}
 inline bool equal(const rdl::SceneObjectIndexable& a,const rdl::SceneObjectIndexable& b){return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin());}
 template<class T>inline State state(const rdl::SceneObject& o,const rdl::Attribute& a){
- const auto& begin=o.get<T>(a.getName(),rdl::TIMESTEP_BEGIN);
- const auto& end=o.get<T>(a.getName(),a.isBlurrable()?rdl::TIMESTEP_END:rdl::TIMESTEP_BEGIN);
+ // By the attribute itself: by its name, it was looked up twice more for each attribute of each object at every edit.
+ const rdl::AttributeKey<T> key(a);
+ const auto& begin=o.get(key,rdl::TIMESTEP_BEGIN);
+ const auto& end=o.get(key,a.isBlurrable()?rdl::TIMESTEP_END:rdl::TIMESTEP_BEGIN);
  // Exact value comparisons, with no temporary serialization or padding reads.
  // Object pointers are compared only within this one canonical replica.
  const auto& defaults=a.getDefaultValue<T>();
@@ -434,13 +449,16 @@ inline State state(const rdl::SceneObject& o,const rdl::Attribute& a){
 inline void attributes(const rdl::SceneObject& obj,const std::set<std::string>& changed,const std::set<std::string>& bindings={},
                        const std::set<std::string>& moving={}){
  for(auto i=obj.getSceneClass().beginAttributes();i!=obj.getSceneClass().endAttributes();++i){auto& a=**i;
+  const std::string& name=a.getName();
   // A material's or a geometry's label names it in the AOVs and light path expressions alone (aov_plan.h reads it).
-  if(a.getName()=="label"&&(obj.isA<rdl::Material>()||obj.isA<rdl::Geometry>()))continue;
-  if(a.getName()=="extra_aovs"&&obj.isA<rdl::Material>())continue;
-  std::string why=obj.getName()+" / "+a.getName();
-  need(!a.isBindable()||!obj.getBinding(a)||bindings.count(a.getName()),why+": map binding unsupported");
-  auto s=state(obj,a);need(s.stationary||moving.count(a.getName()),why+": animated value unsupported");
-  need(s.isDefault||changed.count(a.getName()),why+": nondefault setting unsupported");
+  if(name=="label"&&(obj.isA<rdl::Material>()||obj.isA<rdl::Geometry>()))continue;
+  if(name=="extra_aovs"&&obj.isA<rdl::Material>())continue;
+  // Put into words where something is refused alone: seven strings were made for each attribute of each object, at every
+  // edit, most of the materials' time (the user's Hyundai, 2026-12-23).
+  auto refuse=[&](const char* why){need(false,obj.getName()+" / "+name+why);};
+  if(a.isBindable()&&obj.getBinding(a)&&!bindings.count(name))refuse(": map binding unsupported");
+  const State s=state(obj,a);if(!s.stationary&&!moving.count(name))refuse(": animated value unsupported");
+  if(!s.isDefault&&!changed.count(name))refuse(": nondefault setting unsupported");
  }
 }
 inline bool zero(rdl::Rgb c){return c.r==0&&c.g==0&&c.b==0;}
@@ -3732,6 +3750,37 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
  struct MappedVolume{unsigned volume;size_t mesh;const rdl::SceneObject* shader;rdl::Mat4d nodeXform;bool polygons;const rdl::SceneObject* vdb=nullptr;};
  std::vector<MappedVolume> mappedVolumes;
  TextureContext textureContext{assetRoot,&texSystem,&plan->textures,&plan->mapRegisters,previous?&previous->textures:nullptr};
+ // The materials an edit left as they were are taken from the plan before it (Plan::KeptMaterial): every edit, a light
+ // moved as much as one material's colour, made each of a car's 60 anew, 0.17 s of the 0.25 its plan took.
+ // XPU2_SESSION_KEEP_MATERIALS=0: as then.
+ const ix::Changes* edited=nullptr;bool sameScene=false;
+ if(paths&&previous&&previous->paths&&!previous->keptMaterials.empty()&&previous->materialPool.size()<=2*previous->poolWhole+65536&&
+    frame->routing&&frame->routing->scene&&previous->source&&previous->source->routing&&previous->source->routing->scene){
+  static const bool keeps=[]{const char* v=std::getenv("XPU2_SESSION_KEEP_MATERIALS");return !(v&&v[0]=='0');}();
+  const auto& now=frame->routing->scene;const auto& then=previous->source->routing->scene;sameScene=now==then;
+  if(keeps&&(sameScene||(now->revision==then->revision+1&&now->changes.removed.empty())))edited=&now->changes;}
+ if(edited){plan->materialPool=previous->materialPool;plan->poolWhole=previous->poolWhole;plan->textures=previous->textures;
+  if(!plan->textures.empty())texSystem=plan->textures.front()->system;}
+ size_t materialsMade=0,materialsKept=0;
+ // Takes a material as the plan before has it; false where the edit reached it, or it was not kept.
+ auto takeMaterial=[&](const rdl::SceneObject& o,const std::string& cls){
+  const auto was=previous->keptMaterials.find(o.getName());
+  if(was==previous->keptMaterials.end()||was->second->cls!=cls||(!sameScene&&edited->affected.count(ri::objectId(o.getName()))))return false;
+  const Plan::KeptMaterial& k=*was->second;for(unsigned t:k.textures)textureContext.use(t);
+  plan->dwaSlots=std::max(plan->dwaSlots,k.slots);plan->mapRegisters=std::max(plan->mapRegisters,k.registers);
+  plan->glitter|=k.glitter;plan->randomWalk|=k.randomWalk;plan->subsurface|=k.subsurface;
+  shade::MaterialRecord rec=k.record;labelTable(o,rec);
+  materialIds[o.getName()]=unsigned(plan->materials.size());plan->materials.push_back(k.plain);plan->materialRecords.push_back(rec);
+  plan->keptMaterials.insert(*was);++materialsKept;return true;};
+ // One material being admitted: what it alone adds to the plan's totals, to be kept with it.
+ struct Admitting{Plan& p;TextureContext& t;unsigned slots,registers;bool glitter,randomWalk,subsurface;
+  Admitting(Plan& plan,TextureContext& textures):p(plan),t(textures),slots(p.dwaSlots),registers(p.mapRegisters),glitter(p.glitter),randomWalk(p.randomWalk),subsurface(p.subsurface){
+   p.dwaSlots=p.mapRegisters=0;p.glitter=p.randomWalk=p.subsurface=false;t.touched.clear();t.outside=false;lobeLightSetAsked=false;}
+  void done(const std::string& name,const std::string& cls,const surface::Lambert& plain,const shade::MaterialRecord& record){
+   if(!t.outside&&!lobeLightSetAsked){auto k=std::make_shared<Plan::KeptMaterial>();k->cls=cls;k->plain=plain;k->record=record;
+    std::sort(t.touched.begin(),t.touched.end());t.touched.erase(std::unique(t.touched.begin(),t.touched.end()),t.touched.end());k->textures=t.touched;
+    k->slots=p.dwaSlots;k->registers=p.mapRegisters;k->glitter=p.glitter;k->randomWalk=p.randomWalk;k->subsurface=p.subsurface;p.keptMaterials[name]=std::move(k);}
+   p.dwaSlots=std::max(p.dwaSlots,slots);p.mapRegisters=std::max(p.mapRegisters,registers);p.glitter|=glitter;p.randomWalk|=randomWalk;p.subsurface|=subsurface;}};
  for(auto& pair:sorted){auto& o=*pair.second;if(paths||o.getSceneClass().getName()!="ImageMap")continue;
   need(!spatial||domain==Domain::SurfaceTextures,"Spatial map derivatives not implemented; use reference");
   need(!assetRoot.empty()&&maps.size()<8,"Textured preparation requires frozen asset admission; at most 8 maps");
@@ -3774,7 +3823,9 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   if(paths&&(o.isA<rdl::Map>()||o.isA<rdl::NormalMap>()))continue;
   // A displacement is admitted with the assignment that binds it (admitDisplacement).
   if(paths&&o.isA<rdl::Displacement>())continue;
+  if(edited&&o.isA<rdl::Material>()&&takeMaterial(o,cls))continue;
   if(cls=="UsdPreviewSurface"&&paths){
+   Admitting own(*plan,textureContext);++materialsMade;
    // The whole material (shade_material.h); maps on its diffuse and emissive colours.
    attributes(o,{"diffuseColor","emissiveColor","useSpecularWorkflow","specularColor","metallic","roughness","clearcoat","clearcoatRoughness","opacity","opacityThreshold","ior","normal","displacement","occlusion",
                  "modo_shadow_catcher","modo_shadow_strength","modo_shadow_matte"},  // the shadow catcher: read with the material records below
@@ -3797,6 +3848,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
     rec.bindings=unsigned(plan->materialPool.size());rec.bindingCount=unsigned(bindings.size());
     for(auto& b:bindings){const float* bf=reinterpret_cast<const float*>(&b);plan->materialPool.insert(plan->materialPool.end(),bf,bf+sizeof(b)/sizeof(float));}
     rec.maps=program.finish();if(program.polyVertices)rec.flags|=shade::MatPolyVertices;}
+   own.done(o.getName(),cls,{q.diffuseColor,q.emissiveColor},rec);
    labelTable(o,rec);
    materialIds[o.getName()]=unsigned(plan->materials.size());plan->materials.push_back({q.diffuseColor,q.emissiveColor});plan->materialRecords.push_back(rec);
   }else if(paths&&(cls=="SwitchMaterial"||cls=="RaySwitchMaterial")){
@@ -3806,8 +3858,11 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   }else if(paths&&(dwaClass(cls)||dwaCombinator(cls)||hairCombinator(cls))){
    // The DwaBase family and its combinators (shade_dwabase.h, shade_dwalayer.h, dwa_admission.h): each material its
    // own tree, its inputs' trees inside it.
+   PrepPart timed{"materials"};
+   Admitting own(*plan,textureContext);++materialsMade;
    shade::MaterialRecord rec=admitDwaTree(o,plan->materialPool,plan->dwaSlots,textureContext,&plan->glitter,&plan->randomWalk);
    {shade::DwaTree tree;std::memcpy(&tree,plan->materialPool.data()+rec.offset,sizeof tree);if(tree.up.subsurface!=shade::SubsurfaceNone)plan->subsurface=true;}
+   own.done(o.getName(),cls,{V3{0,0,0},V3{0,0,0}},rec);
    labelTable(o,rec);
    materialIds[o.getName()]=unsigned(plan->materials.size());plan->materials.push_back({V3{0,0,0},V3{0,0,0}});plan->materialRecords.push_back(rec);
   }else if(cls=="UsdPreviewSurface"){
@@ -3817,10 +3872,12 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
    materialIds[o.getName()]=unsigned(plan->materials.size());plan->materials.push_back({color(get<rdl::Rgb>(o,"diffuseColor")),color(get<rdl::Rgb>(o,"emissiveColor"))});
    for(auto name:{"diffuseColor","emissiveColor"}){auto* binding=o.getBinding(*o.getSceneClass().getAttribute(name));if(binding){need(maps.count(binding),"Unsupported material map");(std::string(name)=="diffuseColor"?plan->diffuseMaps:plan->emissionMaps).emplace(materialIds.at(o.getName()),maps.at(binding));}}
   }else if(paths&&cls=="MeshLight"){
+   PrepPart timed{"mesh lights"};
    lights::Light l;if(layerLights.count(&o)&&admitMeshLight(o,get<rdl::Float>(sv,"scene_scale"),layer,sv,frame,l,plan->meshLightTables,previous?&previous->meshLightTables:nullptr,plan.get())){
     l.rayTerminator=get<rdl::Bool>(o,"ray_termination")?1u:0u;
     if(plan->aovs)l.lpeLabel=plan->aovs->lpeLabel(aov::attribute<rdl::String>(o,"label",""));need(plan->lights.size()<65536,"At most 65536 lights");lightIds[&o]=unsigned(plan->lights.size());plan->lights.push_back(l);plan->lightNames.push_back(o.getName());}
   }else if(paths&&isLight(cls)){
+   PrepPart timed{"lights"};
    lights::Light l;if(layerLights.count(&o)&&admitLight(o,get<rdl::Float>(sv,"scene_scale"),l,sv,plan->lightImages,previous?&previous->lightImages:nullptr)){
     if(plan->aovs)l.lpeLabel=plan->aovs->lpeLabel(aov::attribute<rdl::String>(o,"label",""));need(plan->lights.size()<65536,"At most 65536 lights");lightIds[&o]=unsigned(plan->lights.size());plan->lights.push_back(l);plan->lightNames.push_back(o.getName());
     if(plan->motion.on&&get<rdl::Bool>(o,"mb")){
@@ -3895,8 +3952,11 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
     for(auto* light:ls->asA<rdl::LightSet>()->getLights()){auto it=lightIds.find(light);if(it!=lightIds.end())bits[it->second>>5]|=1u<<(it->second&31);}
     plan->lobeLightSetBits.insert(plan->lobeLightSetBits.end(),bits.begin(),bits.end());}}
   for(size_t k=0;k<plan->lights.size();++k)plan->lights[k].index=unsigned(k);}
+ if(edited)std::printf("XPU2: materials: %zu made, %zu as before the edit\n",materialsMade,materialsKept);
  // The kit's MoonRay source switches (MoonRay Source Overrides), read from the environment as MoonRay reads them (on
  // unless 0): every material record carries the shading ones, a DwaToonMaterial's its smooth shadow origins.
+ plan->materialNames.assign(plan->materials.size(),std::string());
+ for(const auto& [name,index]:materialIds)plan->materialNames[index]=name;
  {auto on=[](const char* n){return modoSourceOverride(n);};
   const unsigned global=(on("MOONRAY_MODO_TOON_TERMINATOR")?unsigned(shade::MatModoToonTerminator):0u)|
                         (on("MOONRAY_MODO_TRANSMISSION_ROUGHNESS")?unsigned(shade::MatModoTransmissionRoughness):0u)|
@@ -3904,6 +3964,9 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   for(const auto& [name,index]:materialIds){auto& rec=plan->materialRecords[index];rec.flags|=global;
    const auto found=sorted.find(name);
    if(found!=sorted.end()&&found->second->getSceneClass().getName()=="DwaToonMaterial"&&on("MOONRAY_MODO_TOON_TERMINATOR"))rec.flags|=shade::MatModoToonMaterial;}
+  plan->flaked.assign(plan->materials.size(),0);
+  for(const auto& [name,index]:materialIds){const auto kept=plan->keptMaterials.find(name);
+   if(kept!=plan->keptMaterials.end()&&kept->second->glitter&&kept->second->textures.empty())plan->flaked[index]=1;}
   plan->modoSwitches=(on("MOONRAY_MODO_TOON_ALBEDO")?1u:0u)|(on("MOONRAY_MODO_FOG_ALPHA")?2u:0u)|(on("MOONRAY_MODO_CRYPTO_VOLUMES")?4u:0u)|(on("MOONRAY_MODO_CAMERA_LIGHT_LPE")?8u:0u)|(on("MOONRAY_MODO_MIRRORED_MESHES")?16u:0u)|
                      (on("MOONRAY_MODO_GLASS_ALPHA")?32u:0u);}  // glass in alpha (tools/port_glass_alpha.py)
  // Overlapping dielectrics (dielectric_core.h): every Material's priority (rdl2 Material "priority", which the kit sets
@@ -3975,6 +4038,13 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
  // The coarse first pass gated on the tessellation cache (coarseCacheGate): a coarse plan's meshes whose full plan's
  // tessellation came from the cache (kept at full detail, not made lighter), and how many it tessellated coarse.
  std::set<const MeshData*> fullFromCache;unsigned coarseMade=0;
+ // What a coarse plan tessellates at full detail at once, not in the cache but light: a stand-in of it, then the full one,
+ // had the scene prepared twice more and its frame begun anew (the AC Cobra: 112 of its 114 tessellated meshes from the
+ // cache, the last two 1.2 M triangles; "the car shouldn't be reconstructed after its first load", the user, 2026-12-23).
+ // lightMost: the most triangles so made in a plan (XPU2_SESSION_COARSE_LIGHT, 2,000,000 by default; 0: none), told from
+ // their control faces and resolution, a displaced mesh's counted four times (a shading a vertex).
+ static const double lightMost=[]{const char* v=std::getenv("XPU2_SESSION_COARSE_LIGHT");const double n=v?std::atof(v):2e6;return n>0?n:0.0;}();
+ double lightMade=0;unsigned lightWhole=0;
  std::map<const rdl::SceneObject*,bool> seeThroughCache;  // seeThroughMaterial by material
  for(const RenderItem& item:items){auto& o=*item.geom;
   if(limits.cancel&&limits.cancel->load())throw Cancelled{};
@@ -3982,6 +4052,14 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   if(limits.coarse)coarseTessellation()=!(limits.fullDetail&&limits.fullDetail->count(o.getName()));
   auto* geom=o.asA<rdl::Geometry>();
   const auto pieces=[&]{PrepPart t{"geometries' pieces"};return meshPieces(o,*geom,layer);}();need(!pieces.empty(),o.getName()+": no assignment in the layer");
+  double wholeCost=0;
+  if(limits.coarse&&!limits.fullDetail&&lightMost>0&&paths&&o.getSceneClass().getName()=="RdlMeshGeometry"){
+   bool displaced=false;if(get<rdl::Bool>(sv,"enable_displacement"))for(const auto& p:pieces)displaced=displaced||layer.lookupDisplacement(p.id);
+   if(displaced||get<rdl::Bool>(o,"is_subd")){
+    const auto& fc=o.get<rdl::IntVector>("face_vertex_count");double control=0;for(int n:fc)control+=n>=3?n-2:0;
+    const double r=std::max(1.0,double(get<rdl::Float>(o,"mesh_resolution")));wholeCost=control*r*r*(displaced?4.0:1.0);
+    if(lightMade+wholeCost<=lightMost)coarseTessellation()=false;else wholeCost=0;}}
+  const bool wholeNow=wholeCost>0;
   for(const auto& piece:pieces){const int id=piece.id;need(id>=0,o.getName()+": no assignment in the layer");
   // Where a render item's time goes (the plan's parts): a kept mesh's and a made one's, and their lookups.
   const long long pieceBegan=nowNs();
@@ -4118,7 +4196,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   auto sig=signature(o,frame);std::shared_ptr<const MeshData> data;bool reusedData=false,sharedHit=false;launched.reset();
   // On a worker (TessellationJob): a still, single-part mesh of its own, no volume's bound nor the bake camera's.
   const bool onWorker=paths&&!item.instancer&&!item.moves&&!meshHasMotion(o)&&pieces.size()==1&&volumeIndex<0&&&o!=bakeGeometry&&
-   o.getSceneClass().getName()=="RdlMeshGeometry"&&tessellationJobs()>1&&!limits.fullDetail;
+   o.getSceneClass().getName()=="RdlMeshGeometry"&&tessellationJobs()>1&&!limits.fullDetail&&!(limits.coarse&&lightMost>0);
   if(shareInstance){auto it=sharedMeshes.find(sharedKey);if(it!=sharedMeshes.end()){data=it->second;sharedHit=true;}}
   // Adaptive tessellation (a subdivision surface, or a displaced polygon mesh MoonRay's PolyMesh tessellates) follows the
   // dicing camera: the render camera's move tessellates it again. A dicing camera of its own (the scene's, or the mesh's;
@@ -4127,6 +4205,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   const bool adaptiveMesh=o.getSceneClass().getName()=="RdlMeshGeometry"&&(get<rdl::Bool>(o,"is_subd")||polyGeometry)&&get<rdl::Float>(o,"adaptive_error")>0.0f;
   const rdl::SceneObject* dicingCamera=get<rdl::SceneObject*>(sv,"dicing_camera");if(!dicingCamera)dicingCamera=get<rdl::SceneObject*>(o,"dicing_camera");
   if(adaptiveMesh&&!dicingCamera)plan->cameraDependent=true;
+  if(adaptiveMesh&&dicingCamera)plan->dicedByCamera=true;
   if(adaptiveMesh&&dicingCamera)for(auto& b:deepSignature(*dicingCamera,frame))sig.push_back(b);
   // A displaced mesh MoonRay tessellates (subdivision, PolyMesh) is kept while nothing that shapes it has changed: the
   // mesh, each part's displacement and its maps through and through (deepSignature), which displacement is whose, and
@@ -4568,7 +4647,12 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   if(!sharedHit)plan->bytes+=data->positions.size()*sizeof(V3)+data->triangles.size()*sizeof(Tri)+data->curvePoints.size()*sizeof(float)+data->curveSpans.size()*sizeof(unsigned);
   // Over the budget already: said now, not after the rest of the scene is prepared.
   // Tessellated for the coarse first pass: marked, so that no later plan takes it over.
-  if(coarseTessellation()&&data&&!reusedData&&!cacheHit&&(subdGeometry||polyGeometry)){const_cast<MeshData&>(*data).coarse=true;++coarseMade;}
+  // (Not by an instance that shares another's, sharedHit: what the cache held at full detail was marked a stand-in by its
+  // second instance and made again twice, the Cobra's wheels.)
+  if(coarseTessellation()&&data&&!reusedData&&!cacheHit&&!sharedHit&&(subdGeometry||polyGeometry)){const_cast<MeshData&>(*data).coarse=true;++coarseMade;}
+  // Made whole in a coarse plan (lightMost): never made lighter below, and the full plan takes it over as it is.
+  else if(wholeNow&&data&&(subdGeometry||polyGeometry)){fullFromCache.insert(data.get());
+   if(!reusedData&&!cacheHit&&!sharedHit){lightMade+=wholeCost;wholeCost=0;++lightWhole;}}
   need(plan->bytes<=limits.bytes,geometryBudgetText(plan->bytes,limits.bytes));plan->meshes.push_back({data,mat?materialIds.at(mat->getName()):~0u,volumeIndex,
    paths?(geometryVisibility(o)&(item.instancer?geometryVisibility(*item.instancer):0xffu)):0xffu,
    paths&&volumeIndex<0&&get<rdl::Int>(o,"side_type")==1,
@@ -4607,12 +4691,6 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   plan->meshes[job->mesh].data=made;if(!job->cacheKey.empty())saveGeometry(job->cacheKey,made);}
  tessellations.clear();
  prepLaps().lap("render items (meshes, tessellation, materials)");
- if(gpuTextures(domain)){uint64_t total=0;std::set<texture::File*> files;
-  for(auto* set:{&plan->diffuseMaps,&plan->emissionMaps})for(auto& pair:*set){auto& file=*pair.second.file;if(!files.insert(&file).second)continue;total+=file.decodedBytes;need(total<=texture::sceneTextureBudget(),"Aggregate host texture budget");if(!file.pyramid)file.pyramid=std::make_shared<texture::Pyramid>(file.name.string());}
-  for(auto& f:plan->textures){auto& file=*f;if(files.insert(&file).second){total+=file.decodedBytes;need(total<=texture::sceneTextureBudget(),"Aggregate host texture budget");}if(!file.pyramid)file.pyramid=std::make_shared<texture::Pyramid>(file.name.string(),file.alpha);plan->textureImages.push_back(&file.pyramid->image);}
- }
- prepLaps().lap("texture pyramids");
- if(plan->paths&&plan->randomWalk)plan->walkSequences=walkSequences();
  // Extra AOVs (RenderContext's material extensions): a material's extra_aovs, a ListMap of ExtraAovMaps, each with a
  // label an expression reads ('U:' and its label); its colour, times its bound map's result, at each hit, before or after
  // the scattering (post_scatter). A program of their own for each material, run once the material is shaded. MoonRay
@@ -4642,6 +4720,18 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   auto& rec=plan->materialRecords.at(index);rec.extras=unsigned(plan->materialPool.size());
   {float f;std::memcpy(&f,&prog,sizeof f);plan->materialPool.push_back(f);std::memcpy(&f,&count,sizeof f);plan->materialPool.push_back(f);}
   plan->materialPool.insert(plan->materialPool.end(),entries.begin(),entries.end());}
+ // A texture nothing reads since the edit is let go of: its number stands for the smallest of those that are read (each file
+ // is decoded, counted and given to the card once, however many numbers name it), for the others' numbers to hold.
+ if(edited){auto& all=plan->textures;auto& used=textureContext.used;used.resize(all.size(),0);std::shared_ptr<texture::File> least;
+  for(size_t i=0;i<all.size();++i)if(used[i]&&(!least||all[i]->decodedBytes<least->decodedBytes))least=all[i];
+  if(!least)all.clear();
+  else for(size_t i=0;i<all.size();++i)if(!used[i])all[i]=least;}
+ if(gpuTextures(domain)){uint64_t total=0;std::set<texture::File*> files;
+  for(auto* set:{&plan->diffuseMaps,&plan->emissionMaps})for(auto& pair:*set){auto& file=*pair.second.file;if(!files.insert(&file).second)continue;total+=file.decodedBytes;need(total<=texture::sceneTextureBudget(),"Aggregate host texture budget");if(!file.pyramid)file.pyramid=std::make_shared<texture::Pyramid>(file.name.string());}
+  for(auto& f:plan->textures){auto& file=*f;if(files.insert(&file).second){total+=file.decodedBytes;need(total<=texture::sceneTextureBudget(),"Aggregate host texture budget");}if(!file.pyramid)file.pyramid=std::make_shared<texture::Pyramid>(file.name.string(),file.alpha);plan->textureImages.push_back(&file.pyramid->image);}
+ }
+ prepLaps().lap("texture pyramids");
+ if(plan->paths&&plan->randomWalk)plan->walkSequences=walkSequences();
  // MoonRay's bake camera bakes a mesh the scene renders (its procedural).
  need(!bakeGeometry||plan->cameraMap,camera->getName()+": the bake camera's mesh is not in the layer");
  // Render booleans (the kit's UserData "/modo/render_booleans", render_booleans.py): its cutters, and each mesh's role by
@@ -4782,7 +4872,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
  // plan is the full plan, nothing made lighter, and the session renders no coarse pass (coarsened 0). With a warm cache
  // the coarse pass made "everything at full detail" later than the full plan alone did.
  const bool cachedWhole=limits.coarse&&!limits.fullDetail&&coarseCacheGate()&&coarseMade==0&&!fullFromCache.empty();
- if(cachedWhole)std::printf("MoonRay XPU2: coarse first pass left out: the tessellation cache holds its %zu meshes at full detail\n",fullFromCache.size());
+ if(cachedWhole)std::printf("MoonRay XPU2: coarse first pass left out: its %zu meshes are at full detail (%u made now, the others from the tessellation cache)\n",fullFromCache.size(),lightWhole);
  if(limits.coarse&&!cachedWhole){const float angle=pixelAngle(plan->camera,plan->width,plan->height);
   const V3 eye=surface::transformPoint(plan->camera.cameraToRender,plan->camera.focalPoint);
   std::map<const MeshData*,std::shared_ptr<const MeshData>> lighter;
@@ -4796,6 +4886,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
  if(plan->realtime){size_t capped=0;
   for(size_t i=0;i<plan->textureImages.size();++i){const auto& view=plan->textures[i]->pyramid->view(true);capped+=&view!=plan->textureImages[i];plan->textureImages[i]=&view;}
   if(capped)std::printf("XPU2: realtime textures at most %u pixels a side (%zu of %zu made smaller)\n",texture::Pyramid::realtimeSide(),capped,plan->textureImages.size());}
+ if(!edited)plan->poolWhole=plan->materialPool.size();
  prepLaps().lap("light trees, filters, the rest");return plan;
 }
 X2_SPLIT_INLINE PlanView prepare(CanonicalSession& session,const CanonicalView& frame,PlanView previous,Limits limits,const fs::path& assetRoot,Domain domain,bool allowAdaptive,bool paths){

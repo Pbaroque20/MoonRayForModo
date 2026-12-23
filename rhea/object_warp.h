@@ -32,7 +32,10 @@
 #include "virtual_surface.h"
 #include "async_cpu.h"
 #include "rhea_store_core.h"
+#include "rhea_light_core.h"
 #include "posterized.h"
+#include "matter.h"
+#include "rough_sky.h"
 
 // The vector look's posterized textures (Options::poster), compiled out: nothing of them runs, no bake, no lookups
 // (the user, 2026-12-03: nothing posterized showed in the vector view; "comment out the posterized code ... so that
@@ -48,9 +51,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -245,6 +251,12 @@ public:
         // wide its albedo alone; a hit's colour is the fine albedo times the cell's light (its colour less emission over
         // its albedo), its emission added back. Off: the colour as it was.
         bool albedo = false;
+        // A surface partly present (its presence under 1: the user's machine scene's GroundPlane, a texture fading it)
+        // learned too, where its pixel has the same surface all round it (a silhouette's partial pixel has the
+        // environment or another depth on a side). Its colour is what the picture shows there, what is behind it in it.
+        // Without it the floor was never learned: every view filled it from around it, flat, in patches, and its light
+        // came onto the machine's dark edges as white dots (2026-12-16). XPU2_SESSION_RHEA_LEARN_PARTIAL.
+        bool learnPartial = false;
         size_t maxCells = size_t(1) << 22;  // past this the store starts again from the next picture
         unsigned threads = 8;
         // Cells of one object each (DESIGN.md 38; XPU2_SESSION_RHEA_STORE_OBJECTS): a pixel's object from its first hit, so
@@ -258,6 +270,14 @@ public:
         // light changes (shadows' edges, highlights), coarse ones where it is smooth. Cells there already keep learning.
         bool sparse = false;
         double smoothSamples = 0;  // the cache smoothed by what it has learned (means); 0: off
+        // The light alone (DESIGN.md 50; XPU2_SESSION_RHEA_LIGHT): a cell keeps the light its surface gets, a pixel's diffuse
+        // light over its own diffuse colour (Outputs::pixels), and nothing of its colour, its texture or what it reflects:
+        // those a view reads from the material (Matter). Every size is kept (lightLevels of them), and what a lookup reads
+        // is each cell smoothed by what is known of its noise (publish): where a finer cell says no more than its noise
+        // would, the coarser cells' light about it, else its own.
+        bool lightOnly = false;
+        int lightLevels = 5;
+        double lightNoise = 2.0;  // how many times its noise a cell's difference must be to count whole (0: no smoothing)
         double sparseTolerance = 0.08, sparseMinWeight = 2.0;
     };
     // What a learning picture's pixel adds besides its outputs (Realtime::learn, from its own first hit): its object, and
@@ -268,6 +288,15 @@ public:
         std::uint32_t obj = 0;
         bool reflectedKnown = false;
     };
+    // What a pixel teaches of the light alone (Options::lightOnly): its light, how much it counts (0: nothing), its variance
+    // (its luminance's). seen: a surface that is not taken apart (hair, skin under its surface): its colour as it was seen,
+    // in cells of its own (SeenAs).
+    struct PixelLight {
+        float light[3] = {0, 0, 0};
+        float weight = 0, variance = 0;
+        std::uint32_t seen = 0;
+    };
+    static constexpr std::uint32_t SeenAs = 0x80000000u;  // an object's cells of its colour as seen (PixelLight::seen)
     // A picture's outputs for the composite: its AOV values, a pixel's count of them, and where the first hit's albedo,
     // the light emitted at it and the light reflected diffusely there are among them (-1: none).
     struct Outputs {
@@ -278,8 +307,12 @@ public:
         // Into cells this many sizes coarser than its pixels' (a picture of a sample or two a pixel: rheaLearnAhead's;
         // its noise averaged over more of them).
         int coarser = 0;
+        // The light alone (Options::lightOnly): each pixel's (Realtime::lightOf).
+        const std::vector<PixelLight>* pixels = nullptr;
         // Each pixel's weight scaled by this (a pixel each; none: 1): the sample filter's (DESIGN.md 40), less for noisier pixels.
         const std::vector<float>* scale = nullptr;
+        // Asked while the pixels go in, every few rows: true (the user's next command waits) leaves the rest for finish.
+        const std::function<bool()>* stop = nullptr;
     };
     // A lookup's parts (lookup's parts): the diffuse light, the emission, and where the cells hold it, the specular light
     // and the light reflected toward the camera that saw it, with the share of the cells' weight that had it.
@@ -290,18 +323,65 @@ public:
     };
     Options op;
     double addSeconds = 0;
+    double publishSeconds = 0;  // of it: the light cells made as lookups read them (publish)
     size_t added = 0;  // pixels the last picture added
 
     void clear() {
-        light.clear(), fine.clear();
+        light.clear(), fine.clear(), shown.clear(), noise.clear(), facings.clear(), coming.clear();
         sky.assign(SkyW * SkyH * 4, 0.0f), skyFilled.clear();
         generation = freshGeneration();
     }
     bool empty() const { return light.used == 0 && skyFilled.empty(); }
+    // After an edit of materials alone (Realtime::materialsEdited): the cells of the objects that wear them let go (gone: a
+    // flag each, by the object's number plus one), and the others' weight held to `most` a cell, so that light the edit
+    // changed on them, what it bounces there, gives way to the next pictures' soon. The light alone (op.lightOnly) has
+    // nothing of an object's own material in it: only its cells of its colour as seen go (SeenAs).
+    void forget(const std::vector<std::uint8_t>& gone, double most) {
+        auto goes = [&](std::uint32_t obj) {
+            const std::uint32_t k = obj & ~SeenAs;
+            return k < gone.size() && gone[k] && (!op.lightOnly || (obj & SeenAs));
+        };
+        for (Table* t : {&light, &fine}) {
+            if (t->slots.empty()) continue;
+            for (size_t i = 0; i < t->slots.size(); ++i) {
+                Table::Entry& e = t->slots[i];
+                if (!e.full) continue;
+                if (goes(e.obj)) {
+                    e.full = 0, --t->used;
+                    continue;
+                }
+                const double w = e.v[VW];
+                if (!(w > most) || !(most > 0)) continue;
+                const float by = float(most / w);
+                // The variance beside the light alone is its weight's square's (publish): scaled as such.
+                for (int q = 0; q < NB; ++q) e.v[q] *= op.lightOnly && q == 3 ? by * by : by;
+                if (t->extras.size() == t->slots.size())
+                    for (float& v : t->extras[i].v) v *= by;
+                if (t->grads.size() == t->slots.size())
+                    for (float& v : t->grads[i].s) v *= by;
+            }
+            t->grow(t->slots.size());  // every cell where a search finds it again
+        }
+        for (auto it = facings.begin(); it != facings.end();) it = goes(it->first) ? facings.erase(it) : std::next(it);
+        for (Coming& c : coming)
+            for (auto& row : c.rows) row.erase(std::remove_if(row.begin(), row.end(), [&](const Add& e) { return goes(e.obj); }), row.end());
+        shown.clear(), noise.clear();
+        generation = freshGeneration();
+        if (op.lightOnly) publish();
+    }
     size_t cells() const { return light.used + fine.used; }
+    // A place's own number, all 64 bits of it mixed (guessAt).
+    static std::uint64_t placeKey(long long x, long long y, long long z, int level, int bin, std::uint32_t obj) {
+        std::uint64_t k = 0x9e3779b97f4a7c15ull;
+        for (std::uint64_t v : {std::uint64_t(x), std::uint64_t(y), std::uint64_t(z), std::uint64_t(level) << 32 | std::uint32_t(bin), std::uint64_t(obj)}) {
+            k ^= v, k *= 0xbf58476d1ce4e5b9ull, k ^= k >> 29, k *= 0x94d049bb133111ebull, k ^= k >> 32;
+        }
+        return k;
+    }
     // What the store holds in memory, in bytes (its tables' slots and the environment's).
     size_t bytes() const {
         return (light.slots.size() + fine.slots.size()) * sizeof(Table::Entry) + light.extras.size() * sizeof(Table::Extra) + light.grads.size() * sizeof(Table::Grad) +
+               shown.slots.size() * sizeof(Table::Entry) + shown.grads.size() * sizeof(Table::Grad) + noise.size() * sizeof(Noise) +
                (sky.size() + skyFilled.size()) * sizeof(float);
     }
     // A store taken in from elsewhere (rhea_cache.h: kept between realtime's runs, or read from a file): the lookups'
@@ -318,7 +398,7 @@ public:
         auto put = [&](const void* p, size_t n) { return n == 0 || std::fwrite(p, 1, n, f) == n; };
         const std::uint32_t form = FileForm, entry = sizeof(Table::Entry);
         const double shape[3] = {op.scale, op.grazing, op.jump};
-        const std::int32_t levels = op.levels, albedo = (op.albedo ? 1 : 0) | (op.byObject ? 2 : 0);
+        const std::int32_t levels = op.levels, albedo = shapeFlags();
         bool ok = put("RHEASTOR", 8) && put(&form, 4) && put(&entry, 4) && put(shape, sizeof shape) && put(&levels, 4) && put(&albedo, 4);
         for (const Table* t : {&light, &fine}) {
             const std::uint64_t used = t->used;
@@ -337,6 +417,12 @@ public:
             const std::uint64_t n = v->size();
             ok = ok && put(&n, 8) && put(v->data(), v->size() * sizeof(float));
         }
+        // The light alone (Options::lightOnly, in shapeFlags): each object's light over the way it faces.
+        if (op.lightOnly) {
+            const std::uint64_t n = facings.size(), one = sizeof(Facing);
+            ok = ok && put(&n, 8) && put(&one, 8);
+            for (const auto& [obj, f] : facings) ok = ok && put(&obj, 4) && put(&f, sizeof f);
+        }
         return ok;
     }
     bool load(std::FILE* f) {
@@ -348,7 +434,7 @@ public:
         if (!get(magic, 8) || std::memcmp(magic, "RHEASTOR", 8) != 0 || !get(&form, 4) || (form != FileForm && form != 2) || !get(&entry, 4) ||
             entry != sizeof(Table::Entry) || !get(shape, sizeof shape) || !get(&levels, 4) || !get(&albedo, 4))
             return false;
-        if (shape[0] != op.scale || shape[1] != op.grazing || shape[2] != op.jump || levels != op.levels || albedo != ((op.albedo ? 1 : 0) | (op.byObject ? 2 : 0))) return false;
+        if (shape[0] != op.scale || shape[1] != op.grazing || shape[2] != op.jump || levels != op.levels || albedo != shapeFlags()) return false;
         Table tables[2];
         for (Table& t : tables) {
             std::uint64_t used = 0;
@@ -384,12 +470,30 @@ public:
             v.resize(size_t(n));
             if (!get(v.data(), v.size() * sizeof(float))) return false;
         }
+        std::unordered_map<std::uint32_t, Facing> faces;
+        if (op.lightOnly) {
+            std::uint64_t n = 0, one = 0;
+            if (!get(&n, 8) || !get(&one, 8) || one != sizeof(Facing) || n > (1u << 24)) return false;
+            for (std::uint64_t k = 0; k < n; ++k) {
+                std::uint32_t obj = 0;
+                Facing f;
+                if (!get(&obj, 4) || !get(&f, sizeof f)) return false;
+                faces[obj] = f;
+            }
+        }
+        facings = std::move(faces);
         light = std::move(tables[0]), fine = std::move(tables[1]);
         light.regrown = fine.regrown = true;
         sky = std::move(held[0]), skyFilled = std::move(held[1]);
         renewed();
+        if (op.lightOnly) {
+            shown.clear(), noise.clear();
+            publish();
+        }
         return true;
     }
+    // What the cells hold, for a store kept on disk: one made another way is not read.
+    std::int32_t shapeFlags() const { return (op.albedo ? 1 : 0) | (op.byObject ? 2 : 0) | (op.lightOnly ? 4 : 0); }
 
     // A picture's pixel size at depth 1 (perspective and directional: a pixel's footprint is this times its depth;
     // orthographic: this, at every depth).
@@ -437,17 +541,14 @@ public:
                            size_t(outs.albedo) + 3 <= outs.stride && (outs.emission < 0 || size_t(outs.emission) + 3 <= outs.stride);
         const bool diffuse = parts && outs.diffuse >= 0 && size_t(outs.diffuse) + 3 <= outs.stride;
         const std::vector<PixelExtra>* extra = outs.extra && outs.extra->size() == n ? outs.extra : nullptr;
+        const std::vector<PixelLight>* pixels = op.lightOnly && outs.pixels && outs.pixels->size() == n ? outs.pixels : nullptr;
         // Every pixel at a large picture would cost more than it adds: a stride keeps it under a third of a million.
         const unsigned stride = unsigned(std::max(1.0, std::floor(std::sqrt(double(n) / 330000.0))));
-        struct Add {
-            surface::V3 p;
-            int level;
-            std::uint8_t bins[2];
-            std::uint32_t obj;
-            float v[NV], weight;  // as a cell's sums (Table::Entry::v), v[VW] unused
-        };
         const unsigned rows = (h + stride - 1) / stride;
-        std::vector<std::vector<Add>> perRow(rows);
+        coming.emplace_back();
+        coming.back().diffuse = diffuse, coming.back().parts = parts;
+        std::vector<std::vector<Add>>& perRow = coming.back().rows;
+        perRow.resize(rows);
         std::vector<std::vector<std::array<float, 6>>> skyRow(rows);
         auto at = [&](unsigned x, unsigned y, surface::V3& p) { return depth[size_t(y) * w + x] > 0 && view.pointAt(x + 0.5, y + 0.5, depth[size_t(y) * w + x], p); };
         parallel(std::max(1u, op.threads), rows, [&](size_t r) {
@@ -467,8 +568,11 @@ public:
                     skyRow[r].push_back({ray.direction.x, ray.direction.y, ray.direction.z, c[0], c[1], c[2]});
                     continue;
                 }
-                // A silhouette's pixel (the environment in it, or two depths a jump apart) adds nothing.
-                if (c[3] < 0.98f) continue;
+                if (op.lightOnly && !(pixels && (*pixels)[i].weight > 0)) continue;  // nothing of the light alone in it
+                // A silhouette's pixel (the environment in it, or two depths a jump apart) adds nothing; a partly present
+                // surface's (op.learnPartial), only with its surface all round it (below).
+                const bool partial = c[3] < 0.98f;
+                if (partial && (!op.learnPartial || c[3] < 0.05f)) continue;
                 if (depthFar.size() == n && depthFar[i] > 0 && (depthFar[i] - d) > op.jump * d) continue;
                 surface::V3 p, px0, px1, py0, py1;
                 if (!view.pointAt(x + 0.5, y + 0.5, d, p)) continue;
@@ -481,6 +585,7 @@ public:
                 };
                 const bool l = near(-1, 0, px0), rr = near(1, 0, px1), u = near(0, -1, py0), dn = near(0, 1, py1);
                 if (!(l || rr) || !(u || dn)) continue;
+                if (partial && !(l && rr && u && dn)) continue;
                 const surface::V3 a0 = l ? px0 : p, a1 = rr ? px1 : p, b0 = u ? py0 : p, b1 = dn ? py1 : p;
                 const D3 ex{double(a1.x) - a0.x, double(a1.y) - a0.y, double(a1.z) - a0.z}, ey{double(b1.x) - b0.x, double(b1.y) - b0.y, double(b1.z) - b0.z};
                 D3 nn{ex.y * ey.z - ex.z * ey.y, ex.z * ey.x - ex.x * ey.z, ex.x * ey.y - ex.y * ey.x};
@@ -494,6 +599,16 @@ public:
                 for (int k = 0; k < NV; ++k) e.v[k] = 0;
                 for (int k = 0; k < 3; ++k) e.v[k] = c[k];
                 e.obj = op.byObject && extra ? (*extra)[i].obj : 0u;
+                if (op.lightOnly) {
+                    // Its light alone, and its variance (as a part of the sum's: times its weight once more in the cell).
+                    e.n[0] = float(nn.x), e.n[1] = float(nn.y), e.n[2] = float(nn.z);
+                    const PixelLight& q = (*pixels)[i];
+                    for (int k = 0; k < 3; ++k) e.v[k] = q.light[k];
+                    e.v[3] = q.variance * q.weight;
+                    e.weight = q.weight, e.obj |= q.seen;
+                    perRow[r].push_back(e);
+                    continue;
+                }
                 if (parts) {
                     const float* o = &(*outs.aov)[i * outs.stride];
                     for (int k = 0; k < 3; ++k) {
@@ -518,19 +633,76 @@ public:
                 perRow[r].push_back(e);
             }
         });
-        for (auto& row : perRow)
+        bool skyAdded = false;
+        for (auto& row : skyRow)
+            for (const auto& s : row) {
+                const int k = skyCell(D3{s[0], s[1], s[2]});
+                if (k < 0) continue;
+                float* m = &sky[size_t(k) * 4];
+                m[0] += s[3], m[1] += s[4], m[2] += s[5], m[3] += 1.0f;
+                skyAdded = true;
+            }
+        if (skyAdded) fillSky();
+        finish(outs.stop);
+        addSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    }
+    // The pixels still to go in (add's, where its stop said so), in the order they came. Going in, one thread's work, was
+    // most of a learning pass (0.1 s on the user's Hyundai), and a move that came meanwhile waited for the end of it.
+    // False: stopped again, some still to go.
+    bool finish(const std::function<bool()>* stop = nullptr) {
+        if (coming.empty()) return true;
+        generation = freshGeneration();
+        // (Never more than two pictures' of them kept: 40 MB each at the most.)
+        while (!coming.empty()) {
+            if (!goIn(coming.front(), coming.size() > 2 ? nullptr : stop)) return false;
+            coming.pop_front();
+        }
+        if (op.lightOnly) {
+            publish();
+            generation = freshGeneration();
+        }
+        return true;
+    }
+
+private:
+    // A pixel on its way into the cells.
+    struct Add {
+        surface::V3 p;
+        int level;
+        std::uint8_t bins[2];
+        std::uint32_t obj;
+        float v[xpu2::interactive::rheastore::NV], weight;  // as a cell's sums (Table::Entry::v), v[VW] unused
+        float n[3];           // its surface's normal, facing the camera (op.lightOnly)
+    };
+    struct Coming {
+        std::vector<std::vector<Add>> rows;
+        size_t at = 0;  // the next row
+        bool diffuse = false, parts = false;
+    };
+    std::deque<Coming> coming;
+    bool goIn(Coming& c, const std::function<bool()>* stop) {
+        const bool diffuse = c.diffuse, parts = c.parts;
+        Facing* facing = nullptr;
+        std::uint32_t facingOf = ~0u;
+        for (; c.at < c.rows.size(); ++c.at) {
+            if (stop && *stop && c.at % 8 == 0 && (*stop)()) return false;
+            const std::vector<Add>& row = c.rows[c.at];
             for (const Add& e : row) {
+                if (op.lightOnly) {
+                    if (e.obj != facingOf) facing = &facings[e.obj], facingOf = e.obj;
+                    facing->add(e.n, e.v, e.weight);
+                }
                 for (int b = 0; b < 2; ++b) {
                     if (e.bins[b] == NoBin) continue;
                     auto into = [&](Table::Entry& t, size_t idx, int level) {
                         for (int q = 0; q < NB; ++q) t.v[q] += e.v[q] * e.weight;
                         t.v[VW] += e.weight;
                         // The view-dependent sums beside it, where this store learns them (a diffuse output).
-                        if (diffuse) {
+                        if (diffuse && !op.lightOnly) {
                             Table::Extra& x = light.more(idx);
                             for (int q = NB; q < NV; ++q) x.v[q - NB] += e.v[q] * e.weight;
                         }
-                        if (op.sparse) {
+                        if (op.sparse || op.lightOnly) {
                             // Its slope's sums (cellColour).
                             Table::Grad& g = light.slope(idx);
                             double d[3];
@@ -543,7 +715,13 @@ public:
                                 for (int i = 0; i < 3; ++i) g.s[9 + c * 3 + i] += float(wgt * d[i] * e.v[c]);
                         }
                     };
-                    if (!op.sparse) {
+                    if (op.lightOnly) {
+                        for (int k = 0; k < op.lightLevels; ++k) {
+                            Table::Entry& t = light.slot(e.p, e.level + k, e.bins[b], e.obj);
+                            into(t, light.last, e.level + k);
+                            light.changed[light.last] = 1;
+                        }
+                    } else if (!op.sparse) {
                         for (int k = 0; k < op.levels; ++k) {
                             Table::Entry& t = light.slot(e.p, e.level + k, e.bins[b], e.obj);
                             into(t, light.last, e.level + k);
@@ -591,18 +769,11 @@ public:
                 }
                 ++added;
             }
-        bool skyAdded = false;
-        for (auto& row : skyRow)
-            for (const auto& s : row) {
-                const int k = skyCell(D3{s[0], s[1], s[2]});
-                if (k < 0) continue;
-                float* m = &sky[size_t(k) * 4];
-                m[0] += s[3], m[1] += s[4], m[2] += s[5], m[3] += 1.0f;
-                skyAdded = true;
-            }
-        if (skyAdded) fillSky();
-        addSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        }
+        return true;
     }
+
+public:
 
     // The colour at a surface's point (trace space; n its normal facing the camera, dir the ray to it, foot a pixel's
     // width there): true where the store holds it (confidence: the share of the neighbouring cells it has, at the finest
@@ -624,8 +795,9 @@ public:
         double m[NV];
         int sizesUp = 0;
         const int levels = maxUp >= 0 ? std::min(op.levels + 6, maxUp + 1) : op.levels + 6;
-        const bool more = parts && !light.extras.empty();
-        if (!means(light, p, bins, obj, first, levels, m, confidence, &sizesUp, more ? NV : NB, learned)) return false;
+        const Table& cells = read();
+        const bool more = parts && !cells.extras.empty();
+        if (!means(cells, p, bins, obj, first, levels, m, confidence, &sizesUp, more ? NV : NB, learned)) return false;
         if (up) *up = sizesUp;
         for (int ch = 0; ch < 3; ++ch) rgb[ch] = float(std::max(0.0, m[ch]));
         if (parts && !more) *parts = Parts{}, parts->colour[0] = rgb[0], parts->colour[1] = rgb[1], parts->colour[2] = rgb[2];
@@ -650,6 +822,47 @@ public:
         }
         return true;
     }
+    // How far the cells found at p tell of it, 0 to 1 (rhea_light_core.h toldAt, the same).
+    float toldAt(const surface::V3& p, const D3& n, const D3& dir, double foot, std::uint32_t obj) const {
+        const double side = foot * stretch(n, dir, op.grazing) * op.scale;
+        if (!light.used || !(side > 0)) return light.used ? 1.0f : 0.0f;
+        if (!op.byObject) obj = 0;
+        std::uint8_t bins[2];
+        binsOf(n, bins);
+        const Table& t = read();
+        const int first = levelOf(side);
+        const float past = float(std::log2(side) - double(first)) + 3.5f;
+        float have = 0;
+        for (int k = 0; k < 5 && past > float(k); ++k) {
+            const double size = std::ldexp(1.0, first + k), fx = p.x / size - 0.5, fy = p.y / size - 0.5, fz = p.z / size - 0.5;
+            const long long x0 = (long long)std::floor(fx), y0 = (long long)std::floor(fy), z0 = (long long)std::floor(fz);
+            const float tx = float(fx - double(x0)), ty = float(fy - double(y0)), tz = float(fz - double(z0));
+            float there = 0;
+            for (int corner = 0; corner < 8; ++corner) {
+                const int dx = corner & 1, dy = corner >> 1 & 1, dz = corner >> 2 & 1;
+                const Table::Entry* e = t.find(x0 + dx, y0 + dy, z0 + dz, first + k, bins[0], obj);
+                if (!e && bins[1] != NoBin) e = t.find(x0 + dx, y0 + dy, z0 + dz, first + k, bins[1], obj);
+                if (e && e->v[VW] > 0) there += (dx ? tx : 1 - tx) * (dy ? ty : 1 - ty) * (dz ? tz : 1 - tz);
+            }
+            have += (1.0f - have) * std::clamp(past - float(k), 0.0f, 1.0f) * std::clamp(2.0f * there, 0.0f, 1.0f);
+            if (have > 0.999f) return 1.0f;
+        }
+        return have;
+    }
+    // The light an object's surface gets by the way it faces (op.lightOnly): a straight fit (a constant and three slopes over
+    // the normal, a channel each) of every pixel learned of it, held within the light it was seen with. What a surface no
+    // picture has shown yet takes for its light: one gradient, no cells in it. obj 0: every object's together.
+    bool facingLight(std::uint32_t obj, const D3& n, float out[3]) const {
+        auto it = facings.find(obj);
+        if (it == facings.end() || !it->second.made) it = facings.find(0);
+        if (it == facings.end() || !it->second.made) return false;
+        it->second.at(n, out);
+        return true;
+    }
+    // Whether an object has cells of this kind (SeenAs in it).
+    bool has(std::uint32_t obj) const { return facings.count(obj) != 0; }
+    // Every object's (the table shadePoint reads, ObjectWarp::lightJob).
+    const auto& allFacings() const { return facings; }
     // The scene's environment lights' radiance in a direction (trace space), as a ray leaving the scene there meets them.
     static bool environment(const cpu::Plan& plan, const surface::V3& p, const surface::V3& dir, float rgb[3], double blur = 0) {
         namespace L = xpu2::interactive::lights;
@@ -666,6 +879,41 @@ public:
             any = true;
         }
         return any;
+    }
+    // A ray's own width, log2 of its angle (async_integrator.h, dirFootprint).
+    static float widthOf(const surface::Ray& ray) {
+        const surface::V3 back = surface::mul(ray.direction, -1.0f), dx = surface::add(ray.dx, back), dy = surface::add(ray.dy, back);
+        return 0.25f * std::log2(surface::dot(dx, dx) * surface::dot(dy, dy));
+    }
+    // What a ray of the camera that meets nothing sees: the light of the lights the camera sees, as XPU2 shows them (its
+    // paths::visibleLightRadiance takes one of those the ray meets by chance, times their number: here their sum), at the
+    // level of their textures a pixel is wide. An environment's without its share of the sampling (evalShape's pdf).
+    static void beyond(const cpu::Plan& plan, const surface::Ray& ray, float rgb[3]) {
+        namespace L = xpu2::interactive::lights;
+        rgb[0] = rgb[1] = rgb[2] = 0.0f;
+        const float footprint = widthOf(ray);
+        for (const L::Light& l : plan.lights) {
+            if (!l.visibleInCamera) continue;
+            L::Hit h{};
+            if (!L::intersect(l, ray.origin, nullptr, ray.direction, 3.4028234663852886e+38f, h, true, true)) continue;
+            float pdf = 0;
+            surface::V3 c;
+            if (l.type == L::Env && l.image) {
+                const surface::V3 t = L::imageEval(*l.image, h.data0, h.data1, footprint - l.log2TexelAngle, l.filter);
+                c = surface::V3{l.radiance.x * t.x, l.radiance.y * t.y, l.radiance.z * t.z};
+            } else
+                c = L::eval(l, ray.origin, ray.direction, h, pdf, footprint, true);
+            if (std::isfinite(c.x + c.y + c.z)) rgb[0] += c.x, rgb[1] += c.y, rgb[2] += c.z;
+        }
+    }
+    // Whether that is what XPU2 shows there: no rain before them, no lens that blurs them by more than three pixels, and few
+    // enough to ask at every pixel. (Volumes: Veils.)
+    static bool seesBeyond(const cpu::Plan& plan, const surface::Camera& lens, double angle) {
+        if (!plan.rainOverlays.empty()) return false;
+        if (lens.dof && !(lens.focusDistance > 0 && 2.0 * lens.lensRadius / lens.focusDistance <= 3.0 * angle)) return false;
+        size_t seen = 0;
+        for (const auto& l : plan.lights) seen += l.visibleInCamera ? 1 : 0;
+        return seen <= 8;
     }
     // The light reflected toward a ray's first hit along its mirror direction (the shading normal's): the store's colour
     // where the reflected ray meets a surface (at cells a few times the hit's footprint), the environment lights' where it
@@ -701,27 +949,34 @@ public:
     }
     // The colour table for the graphics card's copy (rhea_store_core.h, DESIGN.md 37): its slots, and what changed since
     // the last sending (cardChanges: whole, or the dirty pages of PageSlots slots each; then forgotten).
-    const std::vector<xpu2::interactive::rheastore::Entry>& cardSlots() const { return light.slots; }
-    const std::vector<xpu2::interactive::rheastore::Extra>& cardExtras() const { return light.extras; }
+    const std::vector<xpu2::interactive::rheastore::Entry>& cardSlots() const { return read().slots; }
+    const std::vector<xpu2::interactive::rheastore::Extra>& cardExtras() const { return read().extras; }
     // Whether its cells keep the diffuse light (a picture with the /rhea_diffuse output learned): lookup's parts have it.
-    bool viewDependent() const { return !light.extras.empty(); }
+    bool viewDependent() const { return !read().extras.empty(); }
     // The slope sums the card's lookups read (op.sparse; none otherwise).
-    const std::vector<xpu2::interactive::rheastore::Grad>& cardGrads() const { return light.grads; }
+    const std::vector<xpu2::interactive::rheastore::Grad>& cardGrads() const { return read().grads; }
     bool cardChanges(std::vector<std::pair<size_t, size_t>>& pages) {
         pages.clear();
-        const bool whole = light.regrown;
+        Table& sent = op.lightOnly ? shown : light;
+        const bool whole = sent.regrown;
         if (!whole)
-            for (size_t k = 0; k < light.dirty.size(); ++k)
-                if (light.dirty[k]) {
-                    const size_t from = k * Table::PageSlots, to = std::min(light.slots.size(), from + Table::PageSlots);
+            for (size_t k = 0; k < sent.dirty.size(); ++k)
+                if (sent.dirty[k]) {
+                    const size_t from = k * Table::PageSlots, to = std::min(sent.slots.size(), from + Table::PageSlots);
                     if (from < to) {
                         if (!pages.empty() && pages.back().second == from) pages.back().second = to;
                         else pages.emplace_back(from, to);
                     }
                 }
-        light.regrown = false;
-        std::fill(light.dirty.begin(), light.dirty.end(), std::uint8_t(0));
+        sent.regrown = false;
+        std::fill(sent.dirty.begin(), sent.dirty.end(), std::uint8_t(0));
         return whole;
+    }
+    // Slots cardChanges gave that did not go after all: they go with the next sending.
+    void cardAgain(const std::vector<std::pair<size_t, size_t>>& left) {
+        Table& sent = op.lightOnly ? shown : light;
+        for (const auto& [from, to] : left)
+            for (size_t k = from / Table::PageSlots; k * Table::PageSlots < to && k < sent.dirty.size(); ++k) sent.dirty[k] = 1;
     }
     // The lookups' view for the card (its options' part).
     void cardView(xpu2::interactive::rheastore::View& v) const {
@@ -750,6 +1005,7 @@ public:
         return true;
     }
 
+
     // rhea/tools/store_cache_test.cc: the store written and read back, cell by cell.
     friend struct StoreTest;
 
@@ -777,6 +1033,7 @@ private:
         std::vector<Entry> slots;
         std::vector<Extra> extras;  // a slot's view-dependent sums each (more()), or none
         std::vector<Grad> grads;    // a slot's slope sums each (slope()), or none
+        std::vector<std::uint8_t> changed;  // a slot each: added to since it was last published (ObjectStore::publish)
         size_t used = 0;
         size_t last = 0;  // the slot slot() last gave
         // The view-dependent sums, made for every slot where first asked for.
@@ -802,7 +1059,7 @@ private:
             if (page >= dirty.size()) dirty.resize(slots.size() / PageSlots + 1, 0);
             dirty[page] = 1;
         }
-        void clear() { slots.clear(), extras.clear(), grads.clear(), used = 0, dirty.clear(), regrown = true; }
+        void clear() { slots.clear(), extras.clear(), grads.clear(), changed.clear(), used = 0, dirty.clear(), regrown = true; }
         static std::uint64_t hashOf(long long x, long long y, long long z, int level, int bin, std::uint32_t obj) {
             return xpu2::interactive::rheastore::hashOf(x, y, z, level, bin, obj);
         }
@@ -845,6 +1102,7 @@ private:
             std::vector<Grad> oldGrads;
             old.swap(slots), oldMore.swap(extras), oldGrads.swap(grads);
             slots.assign(size, Entry{});
+            changed.assign(size, 1);  // (every cell in another place: all of them published again)
             if (!oldMore.empty()) extras.assign(size, Extra{});
             if (!oldGrads.empty()) grads.assign(size, Grad{});
             regrown = true, dirty.assign(size / PageSlots + 1, 0);
@@ -861,6 +1119,233 @@ private:
         }
     };
     Table light, fine;  // the colours (with albedo and emission), and the albedo in cells half as wide (op.albedo)
+    // The light alone (op.lightOnly): the cells as lookups read them (publish), slot for slot as light's sums are; and each
+    // slot's difference from the coarser cells' light there, squared, and its mean's variance (their luminance's).
+    struct Noise {
+        float off = 0, own = 0;
+    };
+    Table shown;
+    std::vector<Noise> noise;
+    const Table& read() const { return op.lightOnly ? shown : light; }
+    // An object's light over the way its surface faces (facingLight): the sums of its pixels' (1, n) (1, n)' and light (1, n),
+    // and the straight fit of them.
+    struct Facing {
+        double w = 0, m[4][4] = {}, l[3][4] = {}, y = 0, yy = 0;
+        float c[3][4] = {}, lo = 0, hi = 0;
+        bool made = false;
+        void add(const float n[3], const float v[3], double weight) {
+            const double q[4] = {1, n[0], n[1], n[2]};
+            const double lum = 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+            w += weight, y += weight * lum, yy += weight * lum * lum;
+            for (int i = 0; i < 4; ++i) {
+                for (int j = 0; j < 4; ++j) m[i][j] += weight * q[i] * q[j];
+                for (int ch = 0; ch < 3; ++ch) l[ch][i] += weight * q[i] * v[ch];
+            }
+        }
+        void join(const Facing& o) {
+            w += o.w, y += o.y, yy += o.yy;
+            for (int i = 0; i < 4; ++i) {
+                for (int j = 0; j < 4; ++j) m[i][j] += o.m[i][j];
+                for (int ch = 0; ch < 3; ++ch) l[ch][i] += o.l[ch][i];
+            }
+        }
+        void make() {
+            made = false;
+            if (!(w > 0)) return;
+            // The slopes held back a little: an object seen from one side alone says nothing of the others.
+            double a[4][7];
+            for (int i = 0; i < 4; ++i) {
+                for (int j = 0; j < 4; ++j) a[i][j] = m[i][j] / w + (i == j && i > 0 ? 0.05 : 0.0);
+                for (int ch = 0; ch < 3; ++ch) a[i][4 + ch] = l[ch][i] / w;
+            }
+            for (int k = 0; k < 4; ++k) {
+                int most = k;
+                for (int i = k + 1; i < 4; ++i)
+                    if (std::fabs(a[i][k]) > std::fabs(a[most][k])) most = i;
+                if (!(std::fabs(a[most][k]) > 1e-12)) return;
+                if (most != k)
+                    for (int j = 0; j < 7; ++j) std::swap(a[k][j], a[most][j]);
+                for (int i = 0; i < 4; ++i) {
+                    if (i == k) continue;
+                    const double f = a[i][k] / a[k][k];
+                    for (int j = k; j < 7; ++j) a[i][j] -= f * a[k][j];
+                }
+            }
+            for (int ch = 0; ch < 3; ++ch)
+                for (int i = 0; i < 4; ++i) c[ch][i] = float(a[i][4 + ch] / a[i][i]);
+            const double mean = y / w, spread = std::sqrt(std::max(0.0, yy / w - mean * mean));
+            lo = float(std::max(0.3 * mean, mean - 1.5 * spread)), hi = float(mean + 1.5 * spread);
+            made = true;
+        }
+        void at(const D3& n, float out[3]) const {
+            for (int ch = 0; ch < 3; ++ch) out[ch] = std::max(0.0f, float(c[ch][0] + c[ch][1] * n.x + c[ch][2] * n.y + c[ch][3] * n.z));
+            const float lum = 0.2126f * out[0] + 0.7152f * out[1] + 0.0722f * out[2], held = std::clamp(lum, lo, std::max(lo, hi));
+            if (lum > 1e-6f)
+                for (int ch = 0; ch < 3; ++ch) out[ch] *= held / lum;
+            else
+                for (int ch = 0; ch < 3; ++ch) out[ch] = held;
+        }
+    };
+    std::unordered_map<std::uint32_t, Facing> facings;  // by object plus one (SeenAs: its colour as seen); 0: all but those
+    // The light the shown cells of one size give at a point (trilinear, each by its slope), and its slope there (a cell of
+    // that size each way); the share of the eight cells about the point that hold any.
+    double shownAt(const double p[3], int level, int bin, std::uint32_t obj, double out[3], double slope[9]) const {
+        const double size = std::ldexp(1.0, level);
+        const double f[3] = {p[0] / size - 0.5, p[1] / size - 0.5, p[2] / size - 0.5};
+        const long long at[3] = {(long long)std::floor(f[0]), (long long)std::floor(f[1]), (long long)std::floor(f[2])};
+        const double t[3] = {f[0] - at[0], f[1] - at[1], f[2] - at[2]};
+        double share = 0;
+        for (int c = 0; c < 3; ++c) out[c] = 0;
+        for (int c = 0; c < 9; ++c) slope[c] = 0;
+        for (int corner = 0; corner < 8; ++corner) {
+            const int d[3] = {corner & 1, corner >> 1 & 1, corner >> 2 & 1};
+            const double w = (d[0] ? t[0] : 1 - t[0]) * (d[1] ? t[1] : 1 - t[1]) * (d[2] ? t[2] : 1 - t[2]);
+            if (!(w > 0)) continue;
+            const Table::Entry* e = shown.find(at[0] + d[0], at[1] + d[1], at[2] + d[2], level, bin, obj);
+            if (!e || !(e->v[VW] > 0)) continue;
+            const float* g = shown.grads[size_t(e - shown.slots.data())].s;
+            for (int c = 0; c < 3; ++c) {
+                double v = e->v[c];
+                for (int i = 0; i < 3; ++i) v += g[9 + c * 3 + i] * (t[i] - d[i]), slope[c * 3 + i] += w * g[9 + c * 3 + i] / e->v[VW];
+                out[c] += w * v / e->v[VW];
+            }
+            share += w;
+        }
+        if (share > 0) {
+            for (int c = 0; c < 3; ++c) out[c] = std::max(0.0, out[c] / share);
+            for (int c = 0; c < 9; ++c) slope[c] /= share;
+        }
+        return share;
+    }
+    // The changed cells as lookups read them, the coarsest first: each cell's own light where it stands out of its noise,
+    // the coarser cells' smooth light where it does not (the user, 2026-12-22: "non-blotchy but interpolated, almost in a
+    // gaussian"). A cell's difference from the coarser light is weighed with its neighbours' (27 cells, a Gaussian), and so
+    // is its noise: what a difference is over that noise is signal, and it counts by signal / (signal + lightNoise x noise),
+    // Wiener's filter. A shadow's edge stands far out of it and stays; a blotch does not. The slopes go the same way, so the
+    // lookups' blend of cells is one gradient.
+    void publish() {
+        const auto began = std::chrono::steady_clock::now();
+        const size_t size = light.slots.size();
+        if (!size) {
+            shown.clear(), noise.clear();
+            return;
+        }
+        if (light.changed.size() != size) light.changed.assign(size, 1);
+        if (light.grads.size() != size) light.grads.assign(size, Table::Grad{});
+        if (shown.slots.size() != size || light.regrown) {
+            shown.slots.assign(size, Table::Entry{}), shown.grads.assign(size, Table::Grad{}), noise.assign(size, Noise{});
+            shown.dirty.assign(size / Table::PageSlots + 1, 0), shown.regrown = true;
+            light.changed.assign(size, 1), light.regrown = false;
+        }
+        std::map<int, std::vector<std::uint32_t>, std::greater<int>> sizes;
+        for (size_t i = 0; i < size; ++i) {
+            if (!light.changed[i]) continue;
+            light.changed[i] = 0;
+            const Table::Entry& e = light.slots[i];
+            if (!e.full) continue;
+            // Its key first, every changed cell's: a search of the shown cells walks past each other's places.
+            Table::Entry& o = shown.slots[i];
+            if (!o.full) o = e, std::fill(o.v, o.v + NB, 0.0f);
+            shown.touch(i);
+            if (e.v[VW] > 0) sizes[e.level].push_back(std::uint32_t(i));
+        }
+        shown.used = light.used;
+        struct Made {
+            float value[3], slope[9], own[3], ownSlope[9], from[3];
+        };
+        std::vector<Made> made;
+        const unsigned threads = std::max(1u, op.threads);
+        constexpr size_t Run = 256;
+        for (auto& [level, list] : sizes) {
+            made.resize(list.size());
+            const double side = std::ldexp(1.0, level);
+            parallel(threads, (list.size() + Run - 1) / Run, [&, level = level, &list = list](size_t run) {
+                for (size_t k = run * Run; k < std::min(list.size(), (run + 1) * Run); ++k) {
+                    const size_t i = list[k];
+                    const Table::Entry& e = light.slots[i];
+                    const float* gs = light.grads[i].s;
+                    Made& m = made[k];
+                    const double W = e.v[VW];
+                    double mean[3], slope[9], from[3];
+                    for (int c = 0; c < 3; ++c) mean[c] = e.v[c] / W, from[c] = gs[c] / W;
+                    slopeOf(gs, W, mean, from, slope);
+                    const double p[3] = {(double(e.x) + 0.5 + from[0]) * side, (double(e.y) + 0.5 + from[1]) * side, (double(e.z) + 0.5 + from[2]) * side};
+                    double about[3], aboutSlope[9];
+                    const double share = shownAt(p, level + 1, e.bin, e.obj, about, aboutSlope);
+                    if (!(share > 0.05))
+                        for (int c = 0; c < 9; ++c) aboutSlope[c] = 2 * slope[c];
+                    if (!(share > 0.05))
+                        for (int c = 0; c < 3; ++c) about[c] = mean[c];
+                    for (int c = 0; c < 3; ++c) m.own[c] = float(mean[c]), m.value[c] = float(about[c]), m.from[c] = float(from[c]);
+                    for (int c = 0; c < 9; ++c) m.ownSlope[c] = float(slope[c]), m.slope[c] = float(0.5 * aboutSlope[c]);
+                    const double off = 0.2126 * (mean[0] - about[0]) + 0.7152 * (mean[1] - about[1]) + 0.0722 * (mean[2] - about[2]);
+                    noise[i].off = float(off * off), noise[i].own = float(std::max(0.0, double(e.v[3])) / (W * W));
+                }
+            });
+            parallel(threads, (list.size() + Run - 1) / Run, [&, level = level, &list = list](size_t run) {
+                for (size_t k = run * Run; k < std::min(list.size(), (run + 1) * Run); ++k) {
+                    const size_t i = list[k];
+                    const Table::Entry& e = light.slots[i];
+                    const Made& m = made[k];
+                    double off = 0, own = 0;
+                    if (op.lightNoise > 0)
+                        for (int dz = -1; dz <= 1; ++dz)
+                            for (int dy = -1; dy <= 1; ++dy)
+                                for (int dx = -1; dx <= 1; ++dx) {
+                                    const Table::Entry* q = dx || dy || dz ? light.find(e.x + dx, e.y + dy, e.z + dz, level, e.bin, e.obj) : &e;
+                                    if (!q || !(q->v[VW] > 0)) continue;
+                                    const Noise& a = noise[size_t(q - light.slots.data())];
+                                    const double w = (dx ? 0.6 : 1.0) * (dy ? 0.6 : 1.0) * (dz ? 0.6 : 1.0);
+                                    off += w * a.off, own += w * a.own;
+                                }
+                    const double signal = std::max(0.0, off - own);
+                    const double keep = op.lightNoise > 0 && own > 0 ? (signal > 0 ? signal / (signal + op.lightNoise * own) : 0.0) : 1.0;
+                    const float W = e.v[VW];
+                    Table::Entry& o = shown.slots[i];
+                    Table::Grad& g = shown.grads[i];
+                    std::fill(g.s, g.s + 18, 0.0f);
+                    // As cellColour reads them: no way from the middle, a spread of one each way (its 0.01 added there).
+                    g.s[3] = g.s[4] = g.s[5] = 0.99f * W;
+                    for (int c = 0; c < 3; ++c) {
+                        double v = m.value[c] + keep * (m.own[c] - m.value[c]);
+                        for (int q = 0; q < 3; ++q) {
+                            const double by = m.slope[c * 3 + q] + keep * (m.ownSlope[c * 3 + q] - m.slope[c * 3 + q]);
+                            g.s[9 + c * 3 + q] = float(by * W);
+                            v -= by * m.from[q];
+                        }
+                        o.v[c] = float(std::max(0.0, v) * W);
+                    }
+                    o.v[VW] = W;
+                }
+            });
+        }
+        Facing all;
+        for (auto& [obj, f] : facings) {
+            if (!obj) continue;
+            f.make();
+            if (!(obj & SeenAs)) all.join(f);
+        }
+        all.make();
+        facings[0] = all;
+        publishSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    }
+    // A cell's least-squares slope from its sums, a channel's three (a cell unit each way), as cellColour works it out.
+    static void slopeOf(const float* gs, double W, const double mean[3], const double pc[3], double out[9]) {
+        double C[3][3];
+        const int ia[6] = {0, 1, 2, 0, 0, 1}, ib[6] = {0, 1, 2, 1, 2, 2};
+        for (int k = 0; k < 6; ++k) C[ia[k]][ib[k]] = C[ib[k]][ia[k]] = gs[3 + k] / W - pc[ia[k]] * pc[ib[k]];
+        for (int i = 0; i < 3; ++i) C[i][i] += 0.01;
+        const double det = C[0][0] * (C[1][1] * C[2][2] - C[1][2] * C[2][1]) - C[0][1] * (C[1][0] * C[2][2] - C[1][2] * C[2][0]) +
+                           C[0][2] * (C[1][0] * C[2][1] - C[1][1] * C[2][0]);
+        for (int k = 0; k < 9; ++k) out[k] = 0;
+        if (!(std::fabs(det) > 1e-12)) return;
+        const double inv[3][3] = {{(C[1][1] * C[2][2] - C[1][2] * C[2][1]) / det, (C[0][2] * C[2][1] - C[0][1] * C[2][2]) / det, (C[0][1] * C[1][2] - C[0][2] * C[1][1]) / det},
+                                  {(C[1][2] * C[2][0] - C[1][0] * C[2][2]) / det, (C[0][0] * C[2][2] - C[0][2] * C[2][0]) / det, (C[0][2] * C[1][0] - C[0][0] * C[1][2]) / det},
+                                  {(C[1][0] * C[2][1] - C[1][1] * C[2][0]) / det, (C[0][1] * C[2][0] - C[0][0] * C[2][1]) / det, (C[0][0] * C[1][1] - C[0][1] * C[1][0]) / det}};
+        for (int c = 0; c < 3; ++c)
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j) out[c * 3 + i] += inv[i][j] * (gs[9 + c * 3 + j] / W - pc[j] * mean[c]);
+    }
     // Changed with the cells (add, clear, renewed): the lookups' memo holds for one generation. Drawn from one count for
     // every store, so that a store moved into another's place (rhea_cache.h) never meets the memo of the one before.
     std::uint64_t generation = freshGeneration();
@@ -932,7 +1417,7 @@ private:
                 if (tri <= 0) continue;
                 const double k = tri / e->v[VW];
                 const size_t at = size_t(e - t.slots.data());
-                if (op.sparse && &t == &light && t.grads.size() == t.slots.size()) {
+                if ((&t == &shown || (op.sparse && &t == &light)) && t.grads.size() == t.slots.size()) {
                     // Its colour at the point by its slope (cellColour), the rest by its means.
                     const double d[3] = {p.x / size - (double(x0 + dx) + 0.5), p.y / size - (double(y0 + dy) + 0.5), p.z / size - (double(z0 + dz) + 0.5)};
                     double col[3];
@@ -1136,6 +1621,21 @@ public:
         bool specular = false;
         double specMax = 1.5, specShare = 0.3;
         bool specTrace = false;  // the reflected ray traced (a surface in the way: its colour), else the environment alone
+        bool specDecouple = false;  // the specular light seen never shown as it was (XPU2_SESSION_RHEA_SPEC_DECOUPLE)
+        // The reflection made again at this share of its strength (XPU2_SESSION_RHEA_SPEC_STRENGTH; the user, 2026-12-16: "the
+        // car looks muddy and confused ... reflections shouldn't be at 100 percent"): each cell's own reflectance times the
+        // environment, at full strength, drew a mostly reflective car as blocks of sky. Half measured best (relMSE against
+        // XPU2's converged frames, 2026-12-16: the car 0.307 -> 0.272, behind it 0.462 -> 0.431, a machine 1.267 ->
+        // 0.989; a quarter was better on the machine alone, and a lower specMax helped the car but not behind it). A quarter
+        // since the user, 2026-12-18: "for rhea, we should make environment opacity 25%".
+        double specStrength = 0.25;
+        // The scene's lights' highlights made again for this view (XPU2_SESSION_RHEA_SPEC_LIGHTS; the user's machine,
+        // 2026-12-16: its glossy floor's sheen and its metal's highlights, the rect lights' reflections, came out flat:
+        // the environment alone is reflected again, and the cells' view-averaged highlights were left out): the hit
+        // shaded as XPU2 shades it (CpuBackend::shade), each light (specLightPick of them, a sample each, a shadow ray)
+        // through its glossy lobes. Added to the light the cells hold less their own highlights.
+        bool specLights = false;
+        int specLightPick = 4;
         // A first look lit as the scene lights it (XPU2_SESSION_RHEA_FIRST_LIGHT, the user, 2026-12-16: "shadows done
         // cheaper"): a surface the store does not know, which was its albedo lit from the camera, takes each light's
         // light (the environment's too: it is one of the plan's lights) with one shadow ray a sample, firstLightSamples
@@ -1143,6 +1643,64 @@ public:
         bool firstLight = false;
         int firstLightSamples = 1, firstLightPick = 4;
         double specBlur = 0.15;  // the reflection's blur (radians): the environment's filtered over it, a surface's cells as wide
+        // The outlines smoothed by what covers them (XPU2_SESSION_RHEA_EDGE_RAYS; the user, 2026-12-23: "in some instances
+        // Rhea previews can look jaggy"): a pixel beside another object, another depth or a crease is traced edgeRays times
+        // more, for what each ray meets alone, and each takes the colour of the pixel about it that shows the same surface
+        // there: an outline is as smooth as so many samples a pixel, no colour made for it but where a ray meets what no
+        // pixel shows (a wire). In the place of FXAA, which guesses at outlines from the colours. 0: FXAA.
+        int edgeRays = 0;
+        double edgeCrease = 0.9;  // normals parted by more (cosine) are a crease
+        // Not where the colours about the pixel part by no more than this (their square roots): an outline nobody sees.
+        double edgeContrast = 0.04;
+        // A drag's step (DESIGN.md 51; XPU2_SESSION_RHEA_STEP_HALF): of the pixels traced each (outlines, details), every
+        // second one is shaded, a checkerboard; the others take the mean of those beside them that show the same surface,
+        // where two of them do and their colours agree (within stepAgree, of their square roots), and are shaded as well
+        // where they do not: what is sharp stays sharp, what is even costs half. 0: every one shaded.
+        int stepHalf = 0;
+        double stepAgree = 0.12;
+        // The store keeps the light alone (ObjectStore::Options::lightOnly, DESIGN.md 50; XPU2_SESSION_RHEA_LIGHT): a hit's
+        // colour is made here, from its own material (Matter): its diffuse colour times the store's light, its glow, what
+        // its mirror direction meets and what a ray bent through it meets, traced for this view (meets), the scene's lights
+        // in its broad reflections (glints). lightStrength: of the reflections; lightBounces: the reflections in a
+        // reflection followed; lightPanes: the surfaces of glass a ray goes through; lightNarrow: the roughest reflection that
+        // shows a light's own shape, a rougher one's lights sampled over its lobe (lightLobes directions).
+        bool light = false;
+        // Its points by the source the graphics card runs (rhea_light_core.h), on the CPU: to check the one by the other.
+        bool lightCore = false;
+        // And the fine grid's every node in one call of them, not coarse to fine (draw, wholeFine).
+        bool lightWhole = true;
+        // The light alone's background: the lights the camera sees looked up at each pixel (ObjectStore::beyond), in place of
+        // the 256 by 128 map learned of the pictures shown (a photograph behind a car was a blur until the mouse was let go).
+        // The map still where a volume lies before them (veils_).
+        bool backdrop = true;
+        double lightStrength = 1.0, lightNarrow = MatterBroad;
+        int lightBounces = 1, lightPanes = 5, lightLobes = 6;
+        int lightShow = 0;  // a part alone, to look at (XPU2_SESSION_RHEA_LIGHT_SHOW): 1 the store's light, 2 that on the diffuse colours, 3 the rest
+        // A broad reflection (rougher than lightNarrow): the environment blurred by its own shape (RoughSky), as much of it
+        // as stands open to this many rays over the lobe, and what the others meet (XPU2_SESSION_RHEA_LIGHT_SPREAD).
+        int lightSpread = 4;
+        // That light smoothed over the surface by this many a-trous passes (wideGrid), each node's rays then at a phase of
+        // their own among sixteen (phaseOf); 0: every node's rays the same, nothing smoothed. An outline's pixels take it
+        // from the grid beside them. The fine grid's coarser nodes (every second, every fourth) take two and four times
+        // the rays: what they find is interpolated over the cells between them, and its noise with it.
+        int lightWide = 4;
+        // What those rays meet by its mesh's mean colours, the first hits' of a view (plainOf), not by a material of its own
+        // at each: for reflections at least this rough (0: all of them; over 1: none).
+        double lightPlain = 0.35;
+        // A cell of the fine grid whose corners' colours part by more than this (their square roots, the broad reflections
+        // left out: a texture, a narrow highlight) takes a ray a pixel, as across an outline. 0: by surfaces alone.
+        double lightContrast = 0.12;
+        // A surface met in a reflection that no picture has shown yet: its light worked out there by this many rays toward
+        // the environment, and one to each lamp's middle (guessLight), once a patch of it (guessAt). 0: its object's light
+        // by the way it faces (a floor known by its shadow alone was dark all over).
+        int lightGuess = 32;
+        // And a view's own first hits the store has nothing for lit by it too, eased into what it has (lightGrid): a surface
+        // the drag uncovers, or a scene's first picture. Off: by their object's mean light.
+        bool lightFirst = true;
+        // The area lights in reflections rougher than this by directions over the lobe (glints); in smoother ones by the
+        // mirror direction alone, there or not (lightsAlong).
+        double lightGlint = 0.08;
+        bool lightGlints = true;
         // Edges by object and crease (DESIGN.md 38; XPU2_SESSION_RHEA_OBJECT_EDGES): grid corners of different objects, or
         // whose normals part by more than creaseCos, are no smooth surface (their pixels traced each); the fills take a
         // node's colour from its own object; a ray's lookups from its object's cells (ObjectStore::Options::byObject).
@@ -1230,12 +1788,39 @@ public:
     size_t rays = 0, edgeRays = 0;
     unsigned stride = 0, stages = 0;
     double seconds = 0, firstSeconds = 0, unknown = 0;  // the view's time, its first picture's, the rays the store had nothing for
+    // Of the rays' lookups: those that found colour only in cells too coarse to trust (o.known's rule), and their mean
+    // number of sizes up (the log's why for unknown; the user's machine floor, 2026-12-16).
+    double coarseOnly = 0, coarseUp = 0;
     // The rays given the first look (the store empty: the material's colour lit from the camera, or the environment's grey):
     // the store knew 1 - unknown - firstLooks of the view (rhea_cache.h's measure of a store taken back).
     double firstLooks = 0;
     bool coarseSkipped = false;  // the last view's coarse picture not shown (op.skipCoarseKnown)
     // Where the time went (seconds): the coarse grid's rays, its picture (sampled, blurred, written), the rings' grid rays,
     // their pictures (the edges' own rays among them), FXAA, and the stages shown (stage(): the session's part).
+    // The light alone's parts (lightNode), one node in 16 timed: the material read, its reflections and what lies behind it
+    // followed, the lights in its broad reflections; every thread's time together. And the rays its reflections took.
+    RoughSky roughSky;  // the environment as rough surfaces see it (skyAlong)
+    // Which of sixteen phases a raster place's rays over a lobe take: an ordered pattern of four by four, over the pixels
+    // and over every coarser grid of them alike.
+    static unsigned phaseOf(double x, double y) {
+        static constexpr std::uint8_t Order[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+        unsigned a = unsigned(std::max(0.0, x)), b = unsigned(std::max(0.0, y));
+        for (int k = 0; k < 4 && !((a | b) & 1u); ++k) a >>= 1, b >>= 1;
+        return Order[(b & 3u) * 4 + (a & 3u)];
+    }
+    static unsigned foldOf(double x, double y) {
+        const unsigned both = unsigned(std::max(0.0, x)) | unsigned(std::max(0.0, y));
+        unsigned k = 0;
+        while (k < 8 && !((both >> k) & 1u)) ++k;
+        return k;
+    }
+    double wideSeconds = 0;  // the broad reflections' light smoothed (wideGrid)
+    mutable std::atomic<long long> matterNs{0}, meetsNs{0}, glintsNs{0}, meetsRays{0}, glintsRays{0};
+    double coverSeconds = 0;  // the outlines' own rays (Options::edgeRays), the pixels smoothed and the rays that found no colour
+    double coverFindSeconds = 0, coverTraceSeconds = 0;  // of it, finding those pixels, and their rays
+    size_t covered = 0, coverShaded = 0;
+    size_t stepShaded = 0, stepTaken = 0;  // the pixels traced each: those shaded, and those given their neighbours' colour (Options::stepHalf)
+    double lightGridSeconds = 0, edgeShadeSeconds = 0;  // the grids' light put together (lightGrid), those pixels' shading
     double coarseRaySeconds = 0, coarsePictureSeconds = 0, ringRaySeconds = 0, ringPictureSeconds = 0, fxaaSeconds = 0, stageSeconds = 0;
     bool packetsUsed = false;
     // The graphics card's first hits (the session's, XPU2's launch mode 5): count rays at once into hits, each as the path
@@ -1261,6 +1846,22 @@ public:
     // Rhea Draft's lines on the card (launch mode 7): the chief rays' camera, the settings, a float a pixel out; false where
     // it does not take them (the CPU finds them).
     std::function<bool(const surface::Camera&, const xpu2::interactive::rheastore::LineSettings&, float*)> cardLines;
+    // The light alone's points shaded on the card (Options::light, DESIGN.md 52; launch of its own, async_rhea.cu): a view's
+    // settings and tables, raster places asked for; each one's parts, there until the next call; null where it does not take
+    // them now (a frame's launches out, its program not made yet), the CPU shading them (lightNode). What is given last is
+    // done by the calling thread while the card is at them. Empty: the CPU alone.
+    std::function<const xpu2::interactive::rhealight::Lit*(const xpu2::interactive::rhealight::Job&, const xpu2::interactive::rhealight::Ask*, size_t,
+                                                           const std::function<void()>&)>
+        cardLight;
+    // What rays through raster places meet and no more, by the same program (the outlines'): there until the next call of
+    // either; null: not taken.
+    std::function<const xpu2::interactive::rhealight::Met*(const xpu2::interactive::rhealight::Job&, const xpu2::interactive::rhealight::Ask*, size_t)> cardMet;
+    // The last view's: the points it shaded, its calls and their time.
+    size_t lightPoints = 0, lightCalls = 0;
+    std::uint64_t lightRays = 0, lightMatters = 0;  // what the points took in all, and the most rays of one in each call added up
+    unsigned lightLongest = 0;
+    double lightSeconds = 0;
+    double chosenSeconds = 0, besideSeconds = 0;  // its detail pixels chosen, and the rest of the picture made while they are shaded
     double lineSeconds = 0;  // the last view's lines, and whether the card found them
     bool linesOnCard = false;
     std::vector<float> lines;  // the last view's line coverage, a pixel each (op.draft)
@@ -1289,8 +1890,15 @@ public:
         auto since = [](Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); };
         const size_t n = size_t(w) * h;
         rays = edgeRays = 0, stages = 0, unknown = 0, firstSeconds = 0, firstLooks = 0;
-        coarseRaySeconds = coarsePictureSeconds = ringRaySeconds = ringPictureSeconds = fxaaSeconds = stageSeconds = 0;
+        coarseRaySeconds = coarsePictureSeconds = ringRaySeconds = ringPictureSeconds = fxaaSeconds = stageSeconds = coverSeconds = 0;
+        covered = coverShaded = stepShaded = stepTaken = 0, lightGridSeconds = edgeShadeSeconds = 0;
+        if (op.light && scene.plan) roughSky.update(*scene.plan, std::max(1u, op.threads));
+        if (op.light && (plainStale || plains_ != scene.plan->meshes.size())) plainFresh(scene.plan->meshes.size()), plainStale = false, ++plainMade_;
+        if (op.light && op.lightGuess > 0) guessFresh(*scene.plan, store);
+        matterNs = 0, meetsNs = 0, glintsNs = 0, meetsRays = 0, glintsRays = 0, wideSeconds = 0, softFrom_ = nullptr;
         cardRays = 0, cardSeconds = 0, rowsSeconds = shadeSeconds = fillSeconds = 0, interpolated = 0, adaptSeconds = 0;
+        lightPoints = lightCalls = 0, lightSeconds = 0, lightRays = lightMatters = 0, lightLongest = 0;
+        coverFindSeconds = coverTraceSeconds = chosenSeconds = besideSeconds = 0;
         if (!w || !h) return false;
         const double angle = ObjectStore::pixelAngle(nv);
         if (!(angle > 0)) return false;
@@ -1298,15 +1906,16 @@ public:
         const double cx = 0.5 * w, cy = 0.5 * h, half = std::sqrt(cx * cx + cy * cy);
         stride = unsigned(std::max(1.0, std::ceil(std::sqrt(double(n) / double(std::max<size_t>(op.rays, 1000))))));
         const unsigned S = stride * 4;
-        color.assign(n * 3, 0.0f), outW.assign(n, -1.0), outDepth.assign(n, 0.0f), state.assign(n, 2), doubt.assign(n, 1.0f);
+        strideFold_ = int(foldOf(stride, stride));
+        shownReady_ = false;
         // Packets where every mesh is triangles: the curves' and points' own intersectors take one ray at a time.
         packetsUsed = op.packets && trianglesAlone(scene);
-        std::atomic<size_t> traced{0}, empty{0}, edge{0}, looked{0}, specularMade{0};
+        std::atomic<size_t> traced{0}, empty{0}, edge{0}, looked{0}, specularMade{0}, coarseFound{0}, coarseUps{0};
         // A hit's colour from the store (or the environment's), into a node: trusted where the store's cells about it hold
         // it (op.trust, op.trustUp), else weighed little in the interpolation. The store empty (realtime's first frame):
         // the first look, the hit's material colour lit from the camera.
-        const bool firstLook = op.firstLook && store.empty();
-        if (op.draft && !op.hybrid) findLines(nv, scene, w, h, threads);
+        const bool firstLook = op.firstLook && store.empty() && !op.light;
+        if (op.draft && !op.hybrid && !op.light) findLines(nv, scene, w, h, threads);
         else lines.clear();
         // The card's copy of the store, where it answers this view's lookups (not the albedo composite's finer table).
         bool cardLooks = false;
@@ -1314,19 +1923,51 @@ public:
         if (cardStore && cardTrace && !store.op.albedo && !store.empty()) {
             xpu2::interactive::rheastore::View sv;
             store.cardView(sv);
-            sv.lookupUp = op.lookupUp, sv.angle = angle, sv.kind = int(nv.kind), sv.parts = op.specular || op.vector ? 1 : 0;
+            sv.lookupUp = op.lookupUp, sv.angle = angle, sv.kind = int(nv.kind), sv.parts = !op.light && (op.specular || op.vector) ? 1 : 0;
             for (int i = 0; i < 4; ++i)
                 for (int j = 0; j < 4; ++j) sv.toCamera[i][j] = nv.toCamera[i][j];
             const D3 f = nv.focal();
             sv.fp[0] = f.x, sv.fp[1] = f.y, sv.fp[2] = f.z;
             cardLooks = cardStore(sv);
         }
+        // The light alone's points shaded together (cardLight, or the card's source on the CPU).
+        lightTogether_ = op.light && scene.plan && (op.lightCore || (cardLight && (cardLooks || store.empty())));
+        if (lightTogether_) lightJob(nv, scene, store, angle);
+        backdrop_ = op.light && op.backdrop && scene.plan && ObjectStore::seesBeyond(*scene.plan, nv.lens(), angle);
+        skyPlaces_.of = nullptr;
+        if (backdrop_) veils_.of(scene.volumes);
+        // Coarse to fine (op.adaptive) where the fine grid is drawn as one ring (a drag's step): its nodes chosen as the
+        // blocks ask, so its rays are not sent ahead.
+        const bool oneRing = op.adaptive && std::max(1u, op.rings) == 1 && S == 4 * stride;
+        // The light alone's points shaded together: every node of the fine grid in one call, its every fourth the coarse
+        // grid's. A call lasts as long as its longest point's rays one after another, so the coarse grid's 2,700 points and
+        // the three rounds of nodes asked for after it took most of what the whole grid's 41,000 do (DESIGN.md 52).
+        const bool wholeFine = oneRing && lightTogether_ && op.lightWhole;
+        wholeFine_ = wholeFine;
+        if (wholeFine) color.resize(n * 3), outW.resize(n), outDepth.resize(n), state.resize(n), doubt.resize(n);  // (each pixel is written below)
+        else color.assign(n * 3, 0.0f), outW.assign(n, -1.0), outDepth.assign(n, 0.0f), state.assign(n, 2), doubt.assign(n, 1.0f);
         std::atomic<size_t> lookedOnCard{0};
         using Look = xpu2::interactive::rheastore::Look;
+        // Where a hit lies: its object, its depth, its normal toward the camera; no colour yet.
+        auto place = [&](const resume::Hit& hit, Node& o) {
+            if (hit.geom == ~0u) {
+                o.kind = 2;
+                return;
+            }
+            o.kind = 1;
+            o.obj = hit.geom + 1;
+            const double d = nv.depthOf(nv.camera(hit.point));
+            o.depth = float(d), o.w = nv.wOf(d);
+            const D3 nn = nv.toward(D3{hit.normal.x, hit.normal.y, hit.normal.z}, hit.point);
+            o.n[0] = float(nn.x), o.n[1] = float(nn.y), o.n[2] = float(nn.z);
+        };
         auto shade = [&](const async::CpuBackend& backend, const surface::Ray& ray, const resume::Hit& hit, Node& o, const Look* look = nullptr) {
             if (hit.geom == ~0u) {
                 o.kind = 2;
-                o.known = store.skyAt(D3{ray.direction.x, ray.direction.y, ray.direction.z}, o.rgb);
+                if (backdrop_ && !veils_.before(ray)) ObjectStore::beyond(*scene.plan, ray, o.rgb), o.known = true;
+                else o.known = store.skyAt(D3{ray.direction.x, ray.direction.y, ray.direction.z}, o.rgb);
+                // (The light alone: what no picture has shown of the environment, its lights' own.)
+                if (!o.known && op.light && scene.plan) o.known = ObjectStore::environment(*scene.plan, ray.origin, ray.direction, o.rgb);
                 o.conf = o.known ? 1.0f : 0.0f, o.weight = o.known ? 1.0f : 0.0f;
                 if (!o.known && firstLook) o.rgb[0] = o.rgb[1] = o.rgb[2] = 0.5f, o.known = true, o.weight = 1.0f, looked.fetch_add(1, std::memory_order_relaxed);
                 return;
@@ -1354,7 +1995,12 @@ public:
             } else
                 found = store.lookup(hit.point, nn, D3{ray.direction.x, ray.direction.y, ray.direction.z}, foot, o.rgb, o.conf, &up, op.lookupUp,
                                      o.obj, op.specular || op.smooth || op.draft || op.vector ? &parts : nullptr, &o.learned);
+            if (op.light) {
+                lightNode(scene, backend, store, ray, hit, nn, foot, found, o);
+                return;
+            }
             o.known = found && (up <= 1 || (up <= op.trustUp && o.conf >= op.trust));
+            if (found && !o.known) coarseFound.fetch_add(1, std::memory_order_relaxed), coarseUps.fetch_add(size_t(up), std::memory_order_relaxed);
             if (found)
                 for (int ch = 0; ch < 3; ++ch) o.a[ch] = parts.albedo[ch];
             // The vector look's albedo: the material's own diffuse one, as a fill takes below. The store's is the render's
@@ -1366,17 +2012,47 @@ public:
                 o.a[0] = l.albedo.x, o.a[1] = l.albedo.y, o.a[2] = l.albedo.z;
             }
             // The specular light made again for this view: the reflectance the cells saw times the light reflected now.
-            if (found && op.specular && parts.share >= op.specShare && scene.plan) {
+            // Decoupled (op.specDecouple, the user 2026-12-16: "some of the reflection/specular is baked into it, which needs
+            // to be decoupled as well"): the specular light the cells saw is never shown as it was; the rest of their light,
+            // plus the reflectance (held to specMax) times the light reflected now, or no specular light where that is not
+            // known. Coupled, a cell that knew too little of its reflection, or whose reflectance passed specMax (a
+            // metallic paint's flakes, a highlight's fireflies), kept the colour as seen: the Cobra's paint sparkled with
+            // highlights of other views.
+            if (found && op.specular && op.specDecouple && store.viewDependent() && scene.plan) {
+                float now[3];
+                const bool known = store.reflectedAt(backend, *scene.plan, ray, hit, foot, op.specBlur, op.specTrace, now);
+                // The base: the cells' diffuse light and emission (the /rhea_diffuse output's), clean of every highlight seen,
+                // whether its reflection was known or not; the colour less the specular light where there is none.
+                const bool clean = parts.diffuse[0] >= 0 && parts.diffuse[1] >= 0 && parts.diffuse[2] >= 0;
+                for (int ch = 0; ch < 3; ++ch) {
+                    const double rest = clean ? double(parts.diffuse[ch]) + parts.emission[ch]
+                                              : std::max(0.0, double(parts.colour[ch]) - parts.specular[ch]);
+                    const double k = reflectance(parts, ch, op.specMax);
+                    o.rgb[ch] = float(rest + (known ? op.specStrength * k * now[ch] : 0.0));
+                }
+                double lit[3];
+                if (op.specLights && litSpecular(scene, backend, ray, hit, lit))
+                    for (int ch = 0; ch < 3; ++ch) o.rgb[ch] += float(lit[ch]);
+                specularMade.fetch_add(1, std::memory_order_relaxed);
+            } else if (found && op.specular && parts.share >= op.specShare && scene.plan) {
                 const double spec = parts.specular[0] + parts.specular[1] + parts.specular[2];
                 const double all = parts.colour[0] + parts.colour[1] + parts.colour[2];
                 float now[3];
                 if (spec > 0.02 * all + 1e-4 && store.reflectedAt(backend, *scene.plan, ray, hit, foot, op.specBlur, op.specTrace, now)) {
                     for (int ch = 0; ch < 3; ++ch) {
                         // A reflectance past specMax is no mirror's (light through glass, a rough lobe): kept as seen.
-                        const double was = parts.reflected[ch], k = was > 1e-4 ? parts.specular[ch] / was : -1.0;
+                        const double k = parts.reflected[0] + parts.reflected[1] + parts.reflected[2] > 3e-4 ? reflectance(parts, ch, 1e30) : -1.0;
                         const double rest = std::max(0.0, double(parts.colour[ch]) - parts.specular[ch]);
-                        o.rgb[ch] = float(k >= 0 && k <= op.specMax ? rest + k * now[ch] : parts.colour[ch]);
+                        o.rgb[ch] = float(k >= 0 && k <= op.specMax ? rest + op.specStrength * k * now[ch] : parts.colour[ch]);
                     }
+                    // The lights' highlights for this view (specLights), where the cells' own were taken out.
+                    double lit[3];
+                    if (op.specLights && litSpecular(scene, backend, ray, hit, lit))
+                        for (int ch = 0; ch < 3; ++ch) {
+                            const double was = parts.reflected[ch], k = parts.reflected[0] + parts.reflected[1] + parts.reflected[2] > 3e-4 ? reflectance(parts, ch, 1e30) : -1.0;
+                            if (k >= 0 && k <= op.specMax) o.rgb[ch] += float(lit[ch]);
+                            (void)was;
+                        }
                     specularMade.fetch_add(1, std::memory_order_relaxed);
                 }
             }
@@ -1529,8 +2205,54 @@ public:
             shadeHits(rowsOf, cardRays_, cardHits_, rowAt_, cardLooks ? &cardLooks_ : nullptr);
             return true;
         };
+        // A node from its point shaded together; what met nothing, the environment's as ever, and what the card does not
+        // read, by the CPU. False: the camera has no ray there.
+        auto fromLit = [&](const async::CpuBackend& backend, const xpu2::interactive::rhealight::Lit& l, Node& o) -> bool {
+            if (l.geom == xpu2::interactive::rhealight::NoRay) {
+                o.kind = 3;
+                return false;
+            }
+            surface::Ray ray;
+            if (l.geom != ~0u && !(l.flags & xpu2::interactive::rhealight::Undone)) takeLit(nv, l, o);
+            else if (nv.ray(o.at[0], o.at[1], ray)) {
+                ray.mask = 1u;
+                shade(backend, ray, l.geom == ~0u ? resume::Hit{} : backend.trace(ray), o, nullptr);
+            }
+            return true;
+        };
+        // The light alone's points traced and shaded in one call (shadeTogether).
+        auto shadeLight = [&](std::vector<Batch>& rowsOf) -> bool {
+            if (!lightTogether_) return false;
+            const xpu2::interactive::rhealight::Lit* lits = nullptr;
+            if (!shadeTogether(scene, rowsOf, threads, lits)) {
+                lightTogether_ = false;  // (this view's others neither)
+                return false;
+            }
+            const auto t = Clock::now();
+            Tally tally;
+            parallel(threads, rowsOf.size(), [&](size_t r) {
+                async::CpuBackend backend{scene};
+                size_t made = 0, unknownHere = 0;
+                Tally::Row row;
+                for (size_t k = 0; k < rowsOf[r].to.size(); ++k) {
+                    Node& o = *rowsOf[r].to[k];
+                    const xpu2::interactive::rhealight::Lit& l = lits[askPlace(r, k)];
+                    row.add(l);
+                    if (!fromLit(backend, l, o)) continue;
+                    ++made;
+                    if (!o.known) ++unknownHere;
+                }
+                tally.add(row);
+                traced.fetch_add(made, std::memory_order_relaxed);
+                empty.fetch_add(unknownHere, std::memory_order_relaxed);
+            });
+            tallied(tally);
+            shadeSeconds += since(t);
+            return true;
+        };
         // Each row's rays traced and shaded: on the card where it takes them, else on the CPU a row a thread.
         auto shadeRows = [&](std::vector<Batch>& rowsOf) {
+            if (shadeLight(rowsOf)) return;
             if (shadeOnCard(rowsOf)) return;
             const auto t = Clock::now();
             parallel(threads, rowsOf.size(), [&](size_t r) { shadeAll(rowsOf[r]); });
@@ -1573,7 +2295,7 @@ public:
         } waitForCard{[&] { return fineEnd(); }};
         auto sendFine = [&] {
             if (!cardBegin || !cardEnd) return;
-            layGrid(fine, stride, w, h);
+            layGrid(fine, stride, w, h, threads);
             ringRows(fine, 0.0, 1e30, fineRows_);
             const size_t count = makeRays(fineRows_, fineRays_, fineRowAt_);
             if (!count) return;
@@ -1618,12 +2340,36 @@ public:
         };
         // Two surface nodes on one object and no crease between them (op.objectEdges; else always).
         auto oneSurface = [&](const Node* a, const Node* b) {
+            // (The light alone: two objects never. A paint against the rubber beside it, of about its depth and darkness, was
+            // drawn between the grid's nodes: teeth two pixels deep along the whole gap.)
+            if (op.light && a->kind == 1 && b->kind == 1 && a->obj != b->obj) return false;
             if (!op.objectEdges || a->kind != 1 || b->kind != 1) return true;
             if (a->obj != b->obj) return false;
             const double c = double(a->n[0]) * b->n[0] + double(a->n[1]) * b->n[1] + double(a->n[2]) * b->n[2];
             const double la = std::sqrt(double(a->n[0]) * a->n[0] + double(a->n[1]) * a->n[1] + double(a->n[2]) * a->n[2]);
             const double lb = std::sqrt(double(b->n[0]) * b->n[0] + double(b->n[1]) * b->n[1] + double(b->n[2]) * b->n[2]);
             return !(la > 0 && lb > 0) || c >= op.creaseCos * la * lb;
+        };
+        // Whether a cell's four corners are one smooth surface (or the environment).
+        auto smoothCell = [&](const std::array<const Node*, 4>& c) {
+            bool ok = true;
+            for (int k = 0; k < 4 && ok; ++k) ok = c[k]->kind == c[0]->kind && (c[k]->kind == 1 || c[k]->kind == 2);
+            if (ok && c[0]->kind == 1) {
+                double lo = c[0]->w, hi = c[0]->w;
+                for (int k = 1; k < 4; ++k) lo = std::min(lo, c[k]->w), hi = std::max(hi, c[k]->w);
+                ok = lo > 0 && (hi - lo) <= op.jump * hi;
+                for (int k = 1; k < 4 && ok; ++k) ok = oneSurface(c[0], c[k]);
+                if (ok && op.light && op.lightContrast > 0)
+                    for (int ch = 0; ch < 3 && ok; ++ch) {
+                        double least = 1, most = 0;
+                        for (int k = 0; k < 4; ++k) {
+                            const double v = std::sqrt(std::clamp(double(c[k]->rgb[ch]) - double(c[k]->tint[ch]) * c[k]->soft[ch], 0.0, 1.0));
+                            least = std::min(least, v), most = std::max(most, v);
+                        }
+                        ok = most - least <= op.lightContrast;
+                    }
+            }
+            return ok;
         };
         // Each pixel's colour from a grid: bilinear between its cell's corners; smooth: they are one smooth surface.
         auto sample = [&](const Grid& g, unsigned x, unsigned y, Pixel& p, bool* smoothOut) {
@@ -1651,17 +2397,12 @@ public:
 #endif
             p.w = best >= 0 && c[best]->kind == 1 ? c[best]->w : -1.0;
             p.depth = best >= 0 && c[best]->kind == 1 ? c[best]->depth : 0.0f;
-            if (smoothOut) {
-                bool ok = true;
-                for (int k = 0; k < 4 && ok; ++k) ok = c[k]->kind == c[0]->kind && (c[k]->kind == 1 || c[k]->kind == 2);
-                if (ok && c[0]->kind == 1) {
-                    double lo = c[0]->w, hi = c[0]->w;
-                    for (int k = 1; k < 4; ++k) lo = std::min(lo, c[k]->w), hi = std::max(hi, c[k]->w);
-                    ok = lo > 0 && (hi - lo) <= op.jump * hi;
-                    for (int k = 1; k < 4 && ok; ++k) ok = oneSurface(c[0], c[k]);
-                }
-                *smoothOut = ok;
+            if (backdrop_ && c[0]->kind == 2 && c[1]->kind == 2 && c[2]->kind == 2 && c[3]->kind == 2) {
+                const bool placed = skyPlaces_.of == &g && skyPlaces_.between(size_t(c[0] - g.nodes.data()), g.gw, wt, p.rgb);
+                surface::Ray past;
+                if (!placed && nv.ray(x + 0.5, y + 0.5, past) && !veils_.before(past)) ObjectStore::beyond(*scene.plan, past, p.rgb);
             }
+            if (smoothOut) *smoothOut = smoothCell(c);
         };
         auto write = [&](size_t i, const Pixel& p) {
             for (int ch = 0; ch < 3; ++ch) color[i * 3 + ch] = p.rgb[ch];
@@ -1682,16 +2423,35 @@ public:
 #endif
         // The coarse grid over the whole picture: the first picture.
         auto t0 = Clock::now();
-        layGrid(coarse, S, w, h);
-        trace(coarse, 0.0, 1e30);
-        if (op.vector) vectorGrid(coarse, threads);
+        layGrid(coarse, S, w, h, threads);
+        if (wholeFine) {
+            layGrid(fine, stride, w, h, threads);
+            trace(fine, 0.0, 1e30);
+            for (unsigned cj = 0; cj < coarse.gh; ++cj)
+                for (unsigned ci = 0; ci < coarse.gw; ++ci)
+                    coarse.nodes[size_t(cj) * coarse.gw + ci] = fine.nodes[size_t(std::min(4 * cj, fine.gh - 1)) * fine.gw + std::min(4 * ci, fine.gw - 1)];
+        } else {
+            trace(coarse, 0.0, 1e30);
+            if (op.light) lightGrid(coarse, nv, scene, store, angle, threads);
+            else if (op.vector) vectorGrid(coarse, threads);
+        }
         coarseRaySeconds = since(t0);
+        // A view the store knows: no coarse picture (op.skipCoarseKnown), the fine one shown as the first; not made then
+        // either where the fine grid is one ring (a drag's step), which takes nothing of it.
+        size_t seenNodes = 0, knownNodes = 0;
+        for (const Node& o : coarse.nodes) {
+            if (o.kind != 1 && o.kind != 2) continue;
+            ++seenNodes;
+            if (o.known && !o.fill && o.conf >= 0.5f) ++knownNodes;
+        }
+        coarseSkipped = wholeFine || (op.skipCoarseKnown > 0 && seenNodes > 0 && double(knownNodes) >= op.skipCoarseKnown * double(seenNodes));
+        const bool coarseMade = !coarseSkipped || std::max(1u, op.rings) > 1;
         t0 = Clock::now();
-        outside.resize(n);
+        if (coarseMade) outside.resize(n);
         // Each pixel a cubic B-spline over the 4 x 4 coarse nodes about it (the user, 2026-11-22: the pictures were most of a
         // drag's step): smooth, with no grid steps along silhouettes, in one pass. It was bilinear then blurred over about a
         // step by two box passes each way at the picture's size, 5 ms of the car's 34. Its depth the nearest surface corner's.
-        parallel(threads, h, [&](size_t yy) {
+        if (coarseMade) parallel(threads, h, [&](size_t yy) {
             const unsigned y = unsigned(yy);
             const unsigned gw = coarse.gw, gh = coarse.gh;
             const unsigned j = std::min(y / S, gh - 2);
@@ -1736,29 +2496,21 @@ public:
             edgeRays = edge.load();
             rays = traced.load();
             unknown = rays ? double(empty.load()) / double(rays) : 0.0;
+            coarseOnly = rays ? double(coarseFound.load()) / double(rays) : 0.0;
+            coarseUp = coarseFound.load() ? double(coarseUps.load()) / double(coarseFound.load()) : 0.0;
             firstLooks = rays ? double(looked.load()) / double(rays) : 0.0;
             specularRebuilt = specularMade.load();
             cardLooked = lookedOnCard.load();
             seconds = since(began);
         };
-        // A view the store knows: no coarse picture (op.skipCoarseKnown), the fine one shown as the first.
-        size_t seenNodes = 0, knownNodes = 0;
-        for (const Node& o : coarse.nodes) {
-            if (o.kind != 1 && o.kind != 2) continue;
-            ++seenNodes;
-            if (o.known && !o.fill && o.conf >= 0.5f) ++knownNodes;
-        }
-        coarseSkipped = op.skipCoarseKnown > 0 && seenNodes > 0 && double(knownNodes) >= op.skipCoarseKnown * double(seenNodes);
         if (!coarseSkipped && !showStage()) {
             finish();
             return true;
         }
-        // Coarse to fine (op.adaptive) where the fine grid is drawn as one ring (a drag's step): its nodes chosen as the
-        // blocks ask, so its rays are not sent ahead.
-        const bool adaptiveNow = op.adaptive && std::max(1u, op.rings) == 1 && S == 4 * stride;
+        const bool adaptiveNow = oneRing && !wholeFine;
         // The fine grid's rays, every ring's, to the card in one launch once the first picture is out (sent before it, their
         // making, 3 ms on the user's car, held the first picture back); each ring shaded from their hits.
-        if (!adaptiveNow) sendFine();
+        if (!oneRing && !lightTogether_) sendFine();
         // The fine grid coarse to fine: the coarse grid's nodes are the fine grid's every fourth; a block of 4 x 4 fine cells
         // whose corners are one smooth surface of about one colour interpolated, another split once in four (its middle
         // nodes traced), each part interpolated or traced whole; then the fill (as trace's).
@@ -1788,6 +2540,23 @@ public:
                 if (kind == 1 && !(lo > 0 && (hi - lo) <= op.jump * hi)) return false;
                 for (int k = 1; k < 4; ++k)
                     if (!oneSurface(c[0], c[k])) return false;
+                if (op.light && c[0]->light) {
+                    // By parts: all but the broad reflections as below; those, a few rays' guess smoothed later, more freely.
+                    double least[3] = {1e30, 1e30, 1e30}, most[3] = {-1e30, -1e30, -1e30}, dim = 1e30, bright = -1e30;
+                    for (const Node* o : c) {
+                        double wide = 0;
+                        for (int ch = 0; ch < 3; ++ch) {
+                            const double v = o->mul[ch] * double(o->lit[ch]) + o->add[ch];
+                            least[ch] = std::min(least[ch], v), most[ch] = std::max(most[ch], v);
+                            wide += (ch == 1 ? 0.7152 : ch ? 0.0722 : 0.2126) * o->tint[ch] * o->wide[ch];
+                        }
+                        dim = std::min(dim, wide), bright = std::max(bright, wide);
+                    }
+                    const double allowed = op.adaptColour * std::max(0.02, mean);
+                    for (int ch = 0; ch < 3; ++ch)
+                        if (most[ch] - least[ch] > allowed) return false;
+                    return bright - dim <= (op.lightWide > 0 ? 0.5 : op.adaptColour) * std::max(0.02, mean);
+                }
                 const double tolerance = op.adaptColour * std::max(0.02, mean);
                 for (int ch = 0; ch < 3; ++ch) {
                     float a = c[0]->rgb[ch], b = a;
@@ -1811,6 +2580,8 @@ public:
                         const double tx = i1 > i0 ? double(i - i0) / (i1 - i0) : 0.0, ty = j1 > j0 ? double(j - j0) / (j1 - j0) : 0.0;
                         const double wt[4] = {(1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty};
                         Node o;
+                        // (Its place: for the estimate, guessBeside, and the background's, placeSky.)
+                        o.at[0] = float(std::min<double>(double(i) * fine.step, w - 1) + 0.5), o.at[1] = float(std::min<double>(double(j) * fine.step, h - 1) + 0.5);
                         double w = 0, depth = 0, conf = 0, weight = 0, learned = 0, rgb[3] = {0, 0, 0}, alb[3] = {0, 0, 0};
                         for (int q = 0; q < 4; ++q) {
                             for (int ch = 0; ch < 3; ++ch) rgb[ch] += wt[q] * c[q]->rgb[ch], alb[ch] += wt[q] * c[q]->a[ch];
@@ -1821,7 +2592,19 @@ public:
                         o.w = w, o.depth = float(depth), o.conf = float(conf), o.weight = float(weight), o.learned = float(learned);
                         o.kind = c[0]->kind, o.known = known, o.obj = c[0]->obj;
                         for (int ch = 0; ch < 3; ++ch) o.n[ch] = c[0]->n[ch];
-                        if (op.vector) {
+                        if (op.light && c[0]->light) {
+                            // Its parts between the corners', its light eased in the grid after (lightGrid).
+                            o.light = o.seen = true;
+                            for (int q = 0; q < 4; ++q) {
+                                o.seen = o.seen && c[q]->seen;
+                                for (int ch = 0; ch < 3; ++ch)
+                                    o.lit[ch] += float(wt[q] * c[q]->lit[ch]), o.fit[ch] += float(wt[q] * c[q]->fit[ch]),
+                                    o.mul[ch] += float(wt[q] * c[q]->mul[ch]), o.add[ch] += float(wt[q] * c[q]->add[ch]),
+                                    o.wide[ch] += float(wt[q] * c[q]->wide[ch]), o.tint[ch] += float(wt[q] * c[q]->tint[ch]);
+                                o.rough += float(wt[q] * c[q]->rough);
+                                for (int ch = 0; ch < 3; ++ch) o.back[ch] += float(wt[q] * c[q]->back[ch]);
+                            }
+                        } else if (op.vector) {
                             // The vector look's parts between the corners (its gradient follows the normal: interpolated).
                             double raw[3] = {0, 0, 0}, dif[3] = {0, 0, 0}, nn[3] = {0, 0, 0}, dd[3] = {0, 0, 0};
                             bool difAll = true, fill = false;
@@ -1917,8 +2700,9 @@ public:
             const auto t = Clock::now();
             fillNodes(fine, op.fillDepth, op.objectEdges);
             fillSeconds += since(t);
-            if (op.draft || op.vector) lightFills(fine);  // (the vector look's light of the view: draftLight_)
-            if (op.vector) {
+            if ((op.draft || op.vector) && !op.light) lightFills(fine);  // (the vector look's light of the view: draftLight_)
+            if (op.light) lightGrid(fine, nv, scene, store, angle, threads);
+            else if (op.vector) {
                 vectorGrid(fine, threads);
                 vectorBlurGrid(fine, threads);
             } else if (op.smooth || op.draft) smoothGrid(fine, threads);
@@ -1926,21 +2710,23 @@ public:
         // The fine grid ring by ring, rings of equal area out to the picture's corners: each ring's pixels from the fine
         // grid (a ray a pixel in a cell its corners are not one smooth surface of, those rays a row's together), its outer
         // band going over to the coarse grid's until the next ring comes.
-        if (!fineAhead) layGrid(fine, stride, w, h);  // (laid already where its rays went to the card ahead)
+        if (!fineAhead && !wholeFine) layGrid(fine, stride, w, h, threads);  // (laid already where its rays went to the card ahead)
         const double reach = half + 2.0 * stride;
         const unsigned rings = std::max(1u, op.rings);
         const double band = std::max(4.0 * stride, 0.08 * half);
-        inner.resize(n);
-        have.assign(n, 0);
+        auto ringsLaid = [&] { inner.resize(n), have.assign(n, 0); };
+        if (!wholeFine) ringsLaid();
         double tracedTo = 0, validTo = 0;
         for (unsigned k = 1; k <= rings; ++k) {
             const bool last = k == rings;
             const double to = last ? reach : reach * std::sqrt(double(k) / rings);
             t0 = Clock::now();
             if (adaptiveNow) adaptiveFine();  // one ring: the whole fine grid, coarse to fine
+            else if (wholeFine) lightGrid(fine, nv, scene, store, angle, threads);  // (its nodes are there)
             else {
                 trace(fine, tracedTo, to);
-                if (op.vector) {
+                if (op.light) lightGrid(fine, nv, scene, store, angle, threads);
+                else if (op.vector) {
                     vectorGrid(fine, threads, last);
                     if (last) vectorBlurGrid(fine, threads);
                 }
@@ -1951,43 +2737,20 @@ public:
             // A pixel's fine colour once its cell's corners are all traced: up to a cell and a half inside the ring.
             const double valid = last ? reach : std::max(0.0, to - 1.5 * stride);
             const double from = validTo;
-            // The pixels newly in reach: bilinear from the fine grid; a cell that is not one smooth surface, a ray of the
-            // pixel's own. Those rays found a row at a time, then traced all together (the card's, or a row a CPU thread),
-            // then each row's pixels made.
-            edgeX_.resize(h), edgeNodes_.resize(h), edgeRows_.resize(h);
-            parallel(threads, h, [&](size_t yy) {
-                const unsigned y = unsigned(yy);
-                std::vector<unsigned>& edges = edgeX_[y];
-                edges.clear();
-                for (unsigned x = 0; x < w; ++x) {
-                    const size_t i = size_t(y) * w + x;
-                    const double r = radius(x + 0.5, y + 0.5);
-                    if (r >= valid || have[i] || r < from - 1.0) continue;
-                    bool smooth = false;
-                    sample(fine, x, y, inner[i], &smooth);
-                    if (!smooth) edges.push_back(x);
-                    have[i] = 1;
-                }
-                std::vector<Node>& own = edgeNodes_[y];
-                own.assign(edges.size(), Node{});
-                Batch& b = edgeRows_[y];
-                b.clear();
-                for (size_t e = 0; e < edges.size(); ++e) b.add(edges[e] + 0.5, y + 0.5, &own[e]);
-                edge.fetch_add(edges.size(), std::memory_order_relaxed);
-            });
-            shadeRows(edgeRows_);
-            parallel(threads, h, [&](size_t yy) {
-                const unsigned y = unsigned(yy);
-                const std::vector<unsigned>& edges = edgeX_[y];
-                if (!edges.empty()) {
-                    std::vector<Node>& own = edgeNodes_[y];
-                    for (size_t e = 0; e < edges.size(); ++e) {
-                        const unsigned x = edges[e];
-                        Pixel& p = inner[size_t(y) * w + x];
-                        Node& o = own[e];
-                        if (op.vector) vectorNode(o);
-                        if (o.kind != 1 && o.kind != 2) continue;
-                        if (o.known) {
+            softFrom_ = op.light && op.lightWide > 0 ? &fine : nullptr;
+            // A pixel's own node, shaded, into the picture.
+            auto finishEdge = [&](const async::CpuBackend& backend, unsigned x, unsigned y, Node& o, Pixel& p) {
+                        if (op.light) {
+                            // Its light eased into its object's gradient as the grid's nodes beside it are (lightGrid).
+                            const Node* beside = nullptr;
+                            for (const Node* c : corners(fine, x, y))
+                                if (c->kind == 1 && c->obj == o.obj && (!beside || std::fabs(c->w - o.w) < std::fabs(beside->w - o.w))) beside = c;
+                            o.share = beside && beside->share >= 0 ? (o.seen ? beside->share : 0.0f) : -1.0f;
+                            if (fades(o)) guessBeside(nv, scene, backend, store, angle, o);
+                            lightColour(o);
+                        } else if (op.vector) vectorNode(o);
+                        if (o.kind != 1 && o.kind != 2) return;
+                        if (o.known || op.light) {  // (the light alone: every hit has a colour of its own)
                             for (int ch = 0; ch < 3; ++ch) p.rgb[ch] = o.rgb[ch];
                             p.conf = o.conf;
                         } else {
@@ -2009,11 +2772,162 @@ public:
                             p.conf = 0;
                         }
                         p.w = o.kind == 1 ? o.w : -1.0, p.depth = o.kind == 1 ? o.depth : 0.0f;
+            };
+            // The light alone, one ring: the detail pixels shaded in one call, every pixel's colour from the grid made while
+            // the card is at them. No node is kept for each (330 bytes; the Cobra's step has 113,000).
+            auto ringTogether = [&]() -> bool {
+                namespace rl = xpu2::interactive::rhealight;
+                const auto choosing = Clock::now();
+                const unsigned step = fine.step, cw = fine.gw - 1, ch = fine.gh - 1;
+                cells_.resize(size_t(cw) * ch);  // 0: smooth; 1: its pixels a ray each; 3: and beside what the store has not seen
+                parallel(threads, ch, [&](size_t j) {
+                    for (unsigned i = 0; i < cw; ++i) {
+                        const Node* c = &fine.nodes[j * fine.gw + i];
+                        const std::array<const Node*, 4> four{c, c + 1, c + fine.gw, c + fine.gw + 1};
+                        std::uint8_t& to = cells_[j * cw + i];
+                        if (smoothCell(four)) {
+                            to = 0;
+                            continue;
+                        }
+                        to = 1;
+                        for (const Node* o : four)
+                            if (o->kind == 1 && o->share >= 0 && o->share < 0.999f) to = 3;
                     }
+                });
+                // A cell's pixels one after another, not a row's: the card's threads side by side are then at one surface.
+                auto cellPixels = [&](size_t j, const auto& each) {
+                    const std::uint8_t* cell = &cells_[j * cw];
+                    const unsigned y0 = unsigned(j) * step, y1 = std::min(y0 + step, h);
+                    for (unsigned i = 0; i * step < w; ++i)
+                        if (cell[i])
+                            for (unsigned y = y0; y < y1; ++y)
+                                for (unsigned x = i * step; x < std::min((i + 1) * step, w); ++x) each(x, y, cell[i]);
+                };
+                askAt_.assign(size_t(ch) + 1, 0);
+                parallel(threads, ch, [&](size_t j) {
+                    const std::uint8_t* cell = &cells_[j * cw];
+                    const size_t tall = std::min((unsigned(j) + 1) * step, h) - std::min(unsigned(j) * step, h);
+                    size_t here = 0;
+                    for (unsigned i = 0; i * step < w; ++i)
+                        if (cell[i]) here += tall * (std::min((i + 1) * step, w) - i * step);
+                    askAt_[j + 1] = here;
+                });
+                for (unsigned j = 0; j < ch; ++j) askAt_[j + 1] += askAt_[j];
+                const size_t count = askAt_[ch];
+                asks_.resize(count);
+                parallel(threads, ch, [&](size_t j) {
+                    rl::Ask* to = asks_.data() + askAt_[j];
+                    cellPixels(j, [&](unsigned x, unsigned y, std::uint8_t cell) {
+                        to->x = x + 0.5f, to->y = float(y) + 0.5f;
+                        to->how = (phaseOf(x + 0.5, double(y) + 0.5) & rl::PhaseBits) | 1u << rl::MoreShift | (softFrom_ ? rl::UseSoft : 0u) |
+                                  (softFrom_ && cell == 3 ? rl::WantGuess : 0u);
+                        ++to;
+                    });
+                });
+                softJob(threads);
+                chosenSeconds += since(choosing);
+                bool pictured = false;
+                auto picture = [&] {
+                    const auto began = Clock::now();
+                    pictured = true;
+                    if (op.edgeRays > 0) shownFrom(fine, w, h, threads);
+                    if (backdrop_) placeSky(nv, *scene.plan, fine, threads);
+                    parallel(threads, h, [&](size_t y) {
+                        for (unsigned x = 0; x < w; ++x) {
+                            Pixel p;
+                            sample(fine, x, unsigned(y), p, nullptr);
+                            write(y * w + x, p);
+                        }
+                    });
+                    besideSeconds += since(began);
+                };
+                const auto shading = Clock::now();
+                const rl::Lit* lits = count ? lightNow(scene, asks_.data(), count, threads, picture) : nullptr;
+                if (count && !lits) return lightTogether_ = false;
+                if (!pictured) picture();
+                edge.fetch_add(count, std::memory_order_relaxed);
+                Tally tally;
+                parallel(threads, ch, [&](size_t j) {
+                    if (askAt_[j + 1] == askAt_[j]) return;
+                    async::CpuBackend backend{scene};
+                    size_t made = 0, unknownHere = 0;
+                    Tally::Row row;
+                    const rl::Lit* from = lits + askAt_[j];
+                    cellPixels(j, [&](unsigned x, unsigned y, std::uint8_t) {
+                        const size_t i = size_t(y) * w + x;
+                        const rl::Lit& l = *from++;
+                        row.add(l);
+                        Node o;
+                        o.at[0] = x + 0.5f, o.at[1] = float(y) + 0.5f, o.phase = std::uint8_t(phaseOf(x + 0.5, double(y) + 0.5));
+                        if (fromLit(backend, l, o)) {
+                            ++made;
+                            if (!o.known) ++unknownHere;
+                        }
+                        if (o.kind == 1 || o.kind == 2) {
+                            Pixel p;
+                            finishEdge(backend, x, y, o, p);
+                            write(i, p);
+                        }
+                        if (op.edgeRays > 0) shown_[i] = shownOf(o);
+                    });
+                    tally.add(row);
+                    traced.fetch_add(made, std::memory_order_relaxed);
+                    empty.fetch_add(unknownHere, std::memory_order_relaxed);
+                });
+                tallied(tally);
+                shownReady_ = op.edgeRays > 0;
+                edgeShadeSeconds += since(shading);
+                return true;
+            };
+            // The pixels newly in reach: bilinear from the fine grid; a cell that is not one smooth surface, a ray of the
+            // pixel's own. Those rays found a row at a time, then traced all together (the card's, or a row a CPU thread),
+            // then each row's pixels made.
+            if (!(wholeFine && lightTogether_ && ringTogether())) {
+            if (wholeFine) ringsLaid();
+            if (backdrop_) placeSky(nv, *scene.plan, fine, threads);
+            edgeX_.resize(h), edgeNodes_.resize(h), edgeRows_.resize(h);
+            parallel(threads, h, [&](size_t yy) {
+                const unsigned y = unsigned(yy);
+                std::vector<unsigned>& edges = edgeX_[y];
+                edges.clear();
+                for (unsigned x = 0; x < w; ++x) {
+                    const size_t i = size_t(y) * w + x;
+                    const double r = radius(x + 0.5, y + 0.5);
+                    if (r >= valid || have[i] || r < from - 1.0) continue;
+                    bool smooth = false;
+                    sample(fine, x, y, inner[i], &smooth);
+                    if (!smooth) edges.push_back(x);
+                    have[i] = 1;
                 }
+                std::vector<Node>& own = edgeNodes_[y];
+                own.assign(edges.size(), Node{});
+                Batch& b = edgeRows_[y];
+                b.clear();
+                for (size_t e = 0; e < edges.size(); ++e) b.add(edges[e] + 0.5, y + 0.5, &own[e]);
+                edge.fetch_add(edges.size(), std::memory_order_relaxed);
+            });
+            if (lightTogether_) softJob(threads);
+            auto finishInner = [&](const async::CpuBackend& backend, unsigned x, unsigned y, Node& o) { finishEdge(backend, x, y, o, inner[size_t(y) * w + x]); };
+            const auto shading = Clock::now();
+            if (op.stepHalf > 0 && op.light && last && !lightTogether_) halfEdges(scene, w, h, threads, cardLooks, makeRays, place, shade, finishInner, traced, empty);
+            else {
+                shadeRows(edgeRows_);
+                parallel(threads, h, [&](size_t y) {
+                    if (edgeX_[y].empty()) return;
+                    async::CpuBackend backend{scene};
+                    for (size_t e = 0; e < edgeX_[y].size(); ++e) finishInner(backend, edgeX_[y][e], unsigned(y), edgeNodes_[y][e]);
+                });
+            }
+            edgeShadeSeconds += since(shading);
+            parallel(threads, h, [&](size_t yy) {
+                const unsigned y = unsigned(yy);
                 for (unsigned x = 0; x < w; ++x) {
                     const size_t i = size_t(y) * w + x;
                     if (!have[i]) continue;
+                    if (last) {  // (nothing of the coarse grid's in the last ring)
+                        if (radius(x + 0.5, y + 0.5) < valid) write(i, inner[i]);
+                        continue;
+                    }
                     const double r = radius(x + 0.5, y + 0.5);
                     if (r >= valid) continue;
                     // Over to the coarse grid in this ring's outer band, until the next ring comes (the last: none).
@@ -2028,11 +2942,12 @@ public:
                     write(i, m);
                 }
             });
+            }
             ringPictureSeconds += since(t0);
             validTo = valid;
             ++stages;
             // The finished picture's silhouettes smoothed (the rings before it are on screen for a moment only).
-            if (last && op.draft && !op.hybrid && lines.size() == n) {
+            if (last && op.draft && !op.hybrid && !op.light && lines.size() == n) {
                 // The view's median depth (of the pixels on a surface, every 16th), the lines faded beyond it.
                 float near = 0, span = 0;
                 if (op.lineFade > 1 && outDepth.size() == n) {
@@ -2060,7 +2975,11 @@ public:
                     }
                 });
             }
-            if (last && op.antialias) {
+            if (last && op.edgeRays > 0) {
+                t0 = Clock::now();
+                coverEdges(nv, scene, w, h, threads, color, shade, shadeRows);
+                coverSeconds = since(t0);
+            } else if (last && op.antialias) {
                 t0 = Clock::now();
                 Fxaa{}.apply(color, w, h, threads);
                 fxaaSeconds = since(t0);
@@ -2101,6 +3020,19 @@ private:
         // posterized colours went into Rhea's own picture after the vector view, in dark blocks where the texture's
         // bake missed (the user, 2026-12-03, a Hyundai scene: "applied on the radiance cache itself").
         float pa[3] = {0, 0, 0};
+        // Its colour taken apart (Options::light): the light the store gives it (lit) and its object's gradient's (fit), what
+        // they are multiplied by (mul, its diffuse colour) and what is added (add: glow, reflections, what is seen through
+        // it). seen: lit is the store's own.
+        // guessed: fit is the estimate already (guessAt), nothing to ease into it later.
+        bool light = false, seen = false, guessed = false;
+        float lit[3] = {0, 0, 0}, fit[3] = {0, 0, 0}, mul[3] = {0, 0, 0}, add[3] = {0, 0, 0};
+        // Its broad reflections apart (rough: their roughness, 0: none): the light they gather (wide; soft: smoothed over
+        // the surface, wideGrid) and how much of it they give back (tint). at: its raster place (-1: none), phase: phaseOf.
+        float wide[3] = {0, 0, 0}, soft[3] = {0, 0, 0}, tint[3] = {0, 0, 0}, rough = 0;
+        // fold: how often its place halves evenly (foldOf): a node of a coarser grid by that.
+        // back: its mirror direction about the face itself, no bump's: what the smoothing goes by.
+        float at[2] = {-1, -1}, back[3] = {0, 0, 0};
+        std::uint8_t phase = 0, fold = 0;
     };
     struct Pixel {
         float rgb[3] = {0, 0, 0};
@@ -2118,7 +3050,10 @@ private:
         std::vector<surface::Ray> rays;
         std::vector<Node*> rto;
         void clear() { x.clear(), y.clear(), to.clear(); }
-        void add(double px, double py, Node* o) { x.push_back(px), y.push_back(py), to.push_back(o); }
+        void add(double px, double py, Node* o) {
+            x.push_back(px), y.push_back(py), to.push_back(o);
+            o->at[0] = float(px), o->at[1] = float(py), o->phase = std::uint8_t(phaseOf(px, py)), o->fold = std::uint8_t(foldOf(px, py));
+        }
     };
     // Kept from view to view (a drag's steps): no allocation a step.
     Grid coarse, fine;
@@ -2541,7 +3476,7 @@ private:
     // would just get blurred/fade into the vector gradient"): all of it wherever the store has anything for it (known, or
     // found at any weight), none where it has nothing (a fill, or nothing found); near the part of its object the store
     // has nothing for, eased toward the gradient (Node::share, hybridFadeGrid). 0 outside the hybrid look.
-    static bool hybridSeen(const Node& o) { return o.kind == 1 && !o.fill && (o.known || o.weight > 0); }
+    static bool hybridSeen(const Node& o) { return o.light ? o.seen : o.kind == 1 && !o.fill && (o.known || o.weight > 0); }
     float hybridShare(const Node& o) const {
         if (!op.hybrid || o.kind != 1) return 0.0f;
         if (!hybridSeen(o)) return 0.0f;
@@ -2551,6 +3486,11 @@ private:
     // not seen (0) over the nodes of its object about its depth, hybridFade pixels across; its share 0 at the border
     // (where that is a half) and whole a fade inside it, eased. Another object's nodes take no part: where two objects
     // meet, neither fades.
+    struct FadeFrom {
+        std::uint32_t obj;  // 0: no surface there
+        float w;
+    };
+    std::vector<FadeFrom> fadeFrom_;
     std::vector<float> fadeValue_, fadeTmp_;
     void hybridFadeGrid(Grid& g, unsigned threads) {
         const size_t count = g.nodes.size();
@@ -2559,31 +3499,45 @@ private:
             for (Node& o : g.nodes) o.share = -1;
             return;
         }
+        // Every surface seen: nothing to fade toward.
+        if (std::all_of(g.nodes.begin(), g.nodes.end(), [](const Node& o) { return o.kind != 1 || !o.obj || hybridSeen(o); })) {
+            for (Node& o : g.nodes) o.share = hybridSeen(o) ? 1.0f : 0.0f;
+            return;
+        }
         const double sigma = std::min(across * 0.5, 32.0);
         const int R = std::max(1, int(std::ceil(2.0 * sigma)));
         std::vector<float> wt(size_t(R) + 1);
         for (int k = 0; k <= R; ++k) wt[size_t(k)] = float(std::exp(-0.5 * (k / sigma) * (k / sigma)));
-        fadeValue_.assign(count, 0.0f), fadeTmp_.assign(count, 0.0f);
-        for (size_t k = 0; k < count; ++k) fadeValue_[k] = hybridSeen(g.nodes[k]) ? 1.0f : 0.0f;
+        // (What of a node that reads apart, 8 bytes in place of 330: 49 of them a node and pass.)
+        fadeValue_.resize(count), fadeTmp_.resize(count), fadeFrom_.resize(count);
+        parallel(threads, g.gh, [&](size_t j) {
+            for (size_t k = j * g.gw; k < (j + 1) * g.gw; ++k) {
+                const Node& o = g.nodes[k];
+                fadeValue_[k] = hybridSeen(o) ? 1.0f : 0.0f;
+                fadeFrom_[k] = {o.kind == 1 ? o.obj : 0u, float(o.w)};
+            }
+        });
         auto pass = [&](const std::vector<float>& from, std::vector<float>& to, bool sideways) {
+            const long step = sideways ? 1 : long(g.gw);
             parallel(threads, g.gh, [&](size_t j) {
                 for (unsigned i = 0; i < g.gw; ++i) {
                     const size_t k = j * g.gw + i;
-                    const Node& o = g.nodes[k];
-                    if (o.kind != 1 || !o.obj) {
+                    const FadeFrom o = fadeFrom_[k];
+                    if (!o.obj) {
                         to[k] = from[k];
                         continue;
                     }
-                    double sum = 0, total = 0;
-                    for (int d = -R; d <= R; ++d) {
-                        const long ii = sideways ? long(i) + d : long(i), jj = sideways ? long(j) : long(j) + d;
-                        if (ii < 0 || jj < 0 || ii >= long(g.gw) || jj >= long(g.gh)) continue;
-                        const size_t q = size_t(jj) * g.gw + size_t(ii);
-                        const Node& c = g.nodes[q];
-                        if (c.kind != 1 || c.obj != o.obj || std::fabs(c.w - o.w) > 0.1 * o.w) continue;
-                        sum += wt[size_t(std::abs(d))] * from[q], total += wt[size_t(std::abs(d))];
+                    const long here = sideways ? long(i) : long(j), last = long(sideways ? g.gw : g.gh) - 1;
+                    const float near = 0.1f * o.w;
+                    float sum = 0, total = 0;
+                    for (long d = std::max(-long(R), -here); d <= std::min(long(R), last - here); ++d) {
+                        const size_t q = size_t(long(k) + d * step);
+                        const FadeFrom& c = fadeFrom_[q];
+                        if (c.obj != o.obj || std::fabs(c.w - o.w) > near) continue;
+                        const float weight = wt[size_t(std::abs(d))];
+                        sum += weight * from[q], total += weight;
                     }
-                    to[k] = total > 0 ? float(sum / total) : from[k];
+                    to[k] = total > 0 ? sum / total : from[k];
                 }
             });
         };
@@ -2866,6 +3820,1365 @@ private:
         }
         return std::isfinite(irr[0] + irr[1] + irr[2]);
     }
+    // The scene's lights' glossy highlights at a hit, toward the camera (Options::specLights): the hit shaded as XPU2
+    // shades a camera ray's (its material, maps and lobes), each light (specLightPick of them) sampled once with a shadow
+    // ray, through the glossy lobes alone (the diffuse light the cells hold; a mirror's reflection of a light is the
+    // environment's and the reflected surfaces' look, reflectedAt). Its numbers from the ray's direction, as firstLit's.
+    bool litSpecular(const async::CpuScene& scene, const async::CpuBackend& backend, const surface::Ray& ray, const resume::Hit& hit,
+                     double out[3]) const {
+        namespace xl = xpu2::interactive::lights;
+        namespace sh = xpu2::interactive::shade;
+        out[0] = out[1] = out[2] = 0.0;
+        if (hit.geom == ~0u || !scene.plan) return false;
+        const std::uint32_t count = std::uint32_t(scene.plan->lights.size());
+        if (!count) return false;
+        sh::State st;
+        st.pathType = sh::PathPrimary;
+        float presence = 1.0f;
+        sh::Bsdf& bsdf = backend.bsdf();
+        sh::reset(bsdf);
+        if (backend.shade(hit, ray, st, bsdf, presence) != xpu2::interactive::tex::Ready) return false;
+        const sh::Slice slice{st.Ng, st.wo, sh::AllLobeTypes, false, true, st.entering};
+        std::uint32_t bits[3];
+        std::memcpy(&bits[0], &ray.direction.x, 4), std::memcpy(&bits[1], &ray.direction.y, 4), std::memcpy(&bits[2], &ray.direction.z, 4);
+        std::uint64_t state = (std::uint64_t(bits[0]) * 0x9e3779b97f4a7c15ull) ^ (std::uint64_t(bits[1]) << 21) ^ (std::uint64_t(bits[2]) * 0xbf58476d1ce4e5b9ull) ^ 0x5bd1e995ull;
+        auto next = [&]() {
+            state += 0x9e3779b97f4a7c15ull;
+            std::uint64_t z = state;
+            z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull, z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+            return float((z ^ (z >> 31)) >> 40) * 0x1p-24f;
+        };
+        const std::uint32_t set = backend.lightSet(hit.geom);
+        const std::uint32_t pick = std::uint32_t(std::max(1, op.specLightPick));
+        const std::uint32_t picks = count <= pick ? count : pick;
+        const double weight = double(count) / picks;
+        bool any = false;
+        for (std::uint32_t k = 0; k < picks; ++k) {
+            const std::uint32_t i = picks == count ? k : std::min(count - 1, std::uint32_t(next() * count));
+            if (!backend.inSet(set, i)) continue;
+            const xl::Light& L = backend.light(i);
+            float r[3] = {next(), next(), next()};
+            surface::V3 wi;
+            xl::Hit lh;
+            if (!xl::sample(L, st.P, &st.N, r, wi, lh)) continue;
+            float pdfL = 0.0f;
+            const surface::V3 li = xl::eval(L, st.P, wi, lh, pdfL);
+            if (!(pdfL > 0.0f) || !std::isfinite(pdfL)) continue;
+            const std::uint32_t flags = sh::surfaceFlags(slice, bsdf.spherical, wi);
+            sh::Color f{0, 0, 0};
+            for (std::uint32_t q = 0; q < bsdf.topCount; ++q) {
+                const sh::Lobe& lobe = sh::topLobe(bsdf, q);
+                if (!(lobe.type & sh::Glossy) || !sh::matchesFlags(lobe.type, flags)) continue;
+                float pdf = 0.0f;
+                const sh::Color g = sh::lobeEval(bsdf, bsdf.top[q], slice, wi, pdf);
+                if (!sh::finite3(g)) continue;
+                f += g;
+            }
+            if (!(f.x + f.y + f.z > 0.0f)) continue;
+            float near = std::max(0.0f, L.minShadowDistance), far = std::isfinite(lh.distance) ? xl::HitEpsilonEnd * lh.distance : INFINITY;
+            far = std::max(far - (L.clearRadiusFalloff > 0.0f ? 0.0f : L.clearRadius), near);
+            if (!backend.visible(hit.origin, wi, near, far)) continue;
+            const double w = weight / double(pdfL);
+            out[0] += li.x * f.x * w, out[1] += li.y * f.y * w, out[2] += li.z * f.z * w;
+            any = true;
+        }
+        return any && std::isfinite(out[0] + out[1] + out[2]);
+    }
+    // The outlines smoothed by what covers them (Options::edgeRays). What each pixel shows (its object, 0 the environment, ~0
+    // nothing; its lifted depth; its normal) from its own ray where it had one, else its cell's nearest corner.
+    struct Shown {
+        std::uint32_t obj = ~0u;
+        float w = 0, n[3] = {0, 0, 0};  // the way it faces, one long
+        void faces(float x, float y, float z) {
+            const float l = std::sqrt(x * x + y * y + z * z), k = l > 0 ? 1.0f / l : 0.0f;
+            n[0] = x * k, n[1] = y * k, n[2] = z * k;
+        }
+        float along(const Shown& b) const { return n[0] * b.n[0] + n[1] * b.n[1] + n[2] * b.n[2]; }
+    };
+    std::vector<Shown> shown_, shownNodes_;
+    bool shownReady_ = false;  // shown_ is this picture's already (draw, ringTogether)
+    // What each pixel shows as the grid has it, its nearest node's.
+    void shownFrom(const Grid& g, unsigned w, unsigned h, unsigned threads) {
+        shownNodes_.resize(g.nodes.size()), shown_.resize(size_t(w) * h);
+        parallel(threads, g.gh, [&](size_t j) {
+            for (size_t k = j * g.gw; k < (j + 1) * g.gw; ++k) shownNodes_[k] = shownOf(g.nodes[k]);
+        });
+        parallel(threads, h, [&](size_t y) {
+            const Shown* row = &shownNodes_[(y / g.step + (2 * (y % g.step) >= g.step ? 1 : 0)) * g.gw];
+            for (unsigned x = 0; x < w; ++x) shown_[y * w + x] = row[x / g.step + (2 * (x % g.step) >= g.step ? 1 : 0)];
+        });
+    }
+    std::vector<std::vector<unsigned>> coverX_;
+    std::vector<surface::Ray> coverRays_;
+    std::vector<resume::Hit> coverHits_;
+    std::vector<size_t> coverAt_;
+    std::vector<float> coverColour_;
+    static Shown shownOf(const Node& o) {
+        Shown s;
+        if (o.kind == 2) s.obj = 0;
+        else if (o.kind == 1) s.obj = o.obj, s.w = float(o.w), s.faces(o.n[0], o.n[1], o.n[2]);
+        return s;
+    }
+    static double facing(const float* a, const float* b) {
+        const double l = std::sqrt((double(a[0]) * a[0] + double(a[1]) * a[1] + double(a[2]) * a[2]) * (double(b[0]) * b[0] + double(b[1]) * b[1] + double(b[2]) * b[2]));
+        return l > 0 ? (double(a[0]) * b[0] + double(a[1]) * b[1] + double(a[2]) * b[2]) / l : 1.0;
+    }
+    // Two values further apart than much on the screen (their square roots, held to white).
+    static bool partedBy(float least, float most, double much) {
+        return std::sqrt(std::clamp(double(most), 0.0, 1.0)) - std::sqrt(std::clamp(double(least), 0.0, 1.0)) > much;
+    }
+    // The pixels traced each (edgeRows_), every second one shaded (Options::stepHalf).
+    std::vector<std::int32_t> edgeAt_;     // a pixel's ray of them (-1: none)
+    std::vector<std::uint32_t> edgePix_;   // a ray's pixel
+    std::vector<std::uint8_t> edgeTurn_;   // when it is shaded: 0 first, 1 once those beside it are
+    template <class MakeRays, class Place, class Shade, class Finish>
+    void halfEdges(const async::CpuScene& scene, unsigned w, unsigned h, unsigned threads, bool cardLooks, const MakeRays& makeRays, const Place& place, const Shade& shade,
+                   const Finish& finishEdge, std::atomic<size_t>& traced, std::atomic<size_t>& empty) {
+        const size_t count = makeRays(edgeRows_, cardRays_, rowAt_);
+        if (!count) return;
+        cardHits_.resize(count);
+        if (cardLooks) cardLooks_.resize(count);
+        const auto sent = std::chrono::steady_clock::now();
+        const bool onCard = cardTrace && cardTrace(cardRays_.data(), count, cardHits_.data(), cardLooks ? cardLooks_.data() : nullptr);
+        if (onCard) cardSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - sent).count(), cardRays += count;
+        constexpr size_t Chunk = 32;  // rays a thread takes at a time: a row of the car's pixels was 9 ms of one thread's
+        const size_t chunks = (count + Chunk - 1) / Chunk;
+        edgeAt_.assign(size_t(w) * h, -1), edgePix_.resize(count), edgeTurn_.resize(count);
+        auto nodeOf = [&](size_t k) -> Node& { return *edgeRows_[edgePix_[k] / w].rto[k - rowAt_[edgePix_[k] / w]]; };
+        parallel(threads, h, [&](size_t y) {
+            async::CpuBackend backend{scene};
+            const Batch& b = edgeRows_[y];
+            for (size_t k = rowAt_[y]; k < rowAt_[y + 1]; ++k) {
+                Node& o = *b.rto[k - rowAt_[y]];
+                const unsigned x = edgeX_[y][size_t(&o - edgeNodes_[y].data())];
+                if (!onCard) cardHits_[k] = backend.trace(cardRays_[k]);
+                place(cardHits_[k], o);
+                edgePix_[k] = std::uint32_t(y * w + x), edgeAt_[y * w + x] = std::int32_t(k);
+            }
+        });
+        // The pixels beside one that show its surface and are done before it: the checkerboard's other half, and those the
+        // grid gave their colour. Theirs into to; how many.
+        auto beside = [&](size_t k, size_t to[4]) {
+            const Node& o = nodeOf(k);
+            const int x = int(edgePix_[k] % w), y = int(edgePix_[k] / w);
+            int found = 0;
+            static constexpr int Way[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+            for (const auto& d : Way) {
+                const int xx = x + d[0], yy = y + d[1];
+                if (xx < 0 || yy < 0 || xx >= int(w) || yy >= int(h)) continue;
+                const size_t j = size_t(yy) * w + size_t(xx);
+                const Node* c;
+                if (edgeAt_[j] >= 0) c = &nodeOf(size_t(edgeAt_[j]));
+                else {
+                    const auto four = corners(fine, unsigned(xx), unsigned(yy));
+                    c = four[(2 * (unsigned(xx) % fine.step) >= fine.step ? 1 : 0) + (2 * (unsigned(yy) % fine.step) >= fine.step ? 2 : 0)];
+                }
+                if (c->kind != o.kind) continue;
+                if (o.kind == 1 && (c->obj != o.obj || std::fabs(c->w - o.w) > op.jump * std::max(c->w, o.w) || facing(c->n, o.n) < op.edgeCrease)) continue;
+                to[found++] = j;
+            }
+            return found;
+        };
+        parallel(threads, chunks, [&](size_t c) {
+            for (size_t k = c * Chunk; k < std::min(count, (c + 1) * Chunk); ++k) {
+                const unsigned x = edgePix_[k] % w, y = edgePix_[k] / w;
+                size_t to[4];
+                edgeTurn_[k] = ((x + y) & 1u) && beside(k, to) >= 2 ? 1 : 0;
+            }
+        });
+        std::atomic<size_t> shaded{0}, taken{0};
+        auto shadeOne = [&](async::CpuBackend& backend, size_t k, size_t& unknownHere) {
+            Node& o = nodeOf(k);
+            shade(backend, cardRays_[k], cardHits_[k], o, onCard && cardLooks ? &cardLooks_[k] : nullptr);
+            if (!o.known) ++unknownHere;
+            finishEdge(backend, edgePix_[k] % w, edgePix_[k] / w, o);
+        };
+        const auto began = std::chrono::steady_clock::now();
+        for (int turn = 0; turn < 2; ++turn)
+            parallel(threads, chunks, [&](size_t c) {
+                async::CpuBackend backend{scene};
+                size_t shadedHere = 0, takenHere = 0, unknownHere = 0;
+                for (size_t k = c * Chunk; k < std::min(count, (c + 1) * Chunk); ++k) {
+                    if (edgeTurn_[k] != turn) continue;
+                    if (turn) {
+                        size_t from[4];
+                        const int found = beside(k, from);
+                        float least[3] = {1e30f, 1e30f, 1e30f}, most[3] = {-1e30f, -1e30f, -1e30f}, sum[3] = {0, 0, 0}, conf = 0;
+                        for (int q = 0; q < found; ++q) {
+                            const Pixel& c4 = inner[from[q]];
+                            conf += c4.conf;
+                            for (int ch = 0; ch < 3; ++ch) least[ch] = std::min(least[ch], c4.rgb[ch]), most[ch] = std::max(most[ch], c4.rgb[ch]), sum[ch] += c4.rgb[ch];
+                        }
+                        bool agree = found >= 2;
+                        for (int ch = 0; ch < 3; ++ch) agree = agree && !partedBy(least[ch], most[ch], op.stepAgree);
+                        if (agree) {
+                            const Node& o = nodeOf(k);
+                            Pixel& p = inner[edgePix_[k]];
+                            for (int ch = 0; ch < 3; ++ch) p.rgb[ch] = sum[ch] / float(found);
+                            p.conf = conf / float(found), p.w = o.kind == 1 ? o.w : -1.0, p.depth = o.kind == 1 ? o.depth : 0.0f;
+                            ++takenHere;
+                            continue;
+                        }
+                    }
+                    shadeOne(backend, k, unknownHere), ++shadedHere;
+                }
+                shaded.fetch_add(shadedHere, std::memory_order_relaxed), taken.fetch_add(takenHere, std::memory_order_relaxed);
+                empty.fetch_add(unknownHere, std::memory_order_relaxed);
+            });
+        shadeSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        stepShaded = shaded.load(), stepTaken = taken.load();
+        traced.fetch_add(count, std::memory_order_relaxed);
+    }
+    template <class Shade, class Rows>
+    void coverEdges(const View& nv, const async::CpuScene& scene, unsigned w, unsigned h, unsigned threads, std::vector<float>& color, const Shade& shade,
+                    const Rows&) {
+        const size_t n = size_t(w) * h;
+        auto lap = std::chrono::steady_clock::now();
+        auto since = [&] {
+            const auto now = std::chrono::steady_clock::now();
+            const double s = std::chrono::duration<double>(now - lap).count();
+            lap = now;
+            return s;
+        };
+        coverX_.resize(h);
+        if (!shownReady_) {
+            shownFrom(fine, w, h, threads);
+            parallel(threads, h, [&](size_t y) {
+                for (size_t e = 0; e < edgeX_[y].size(); ++e) shown_[y * w + edgeX_[y][e]] = shownOf(edgeNodes_[y][e]);
+            });
+        }
+        // The pixels on an outline: beside another object, more than a step's depth off the line its neighbours' depths make
+        // (lifted depths are straight over a plane), or across a crease.
+        const float crease = float(op.edgeCrease);
+        parallel(threads, h, [&](size_t yy) {
+            std::vector<unsigned>& list = coverX_[yy];
+            list.clear();
+            for (unsigned x = 0; x < w; ++x) {
+                const size_t i = yy * w + x;
+                const Shown& a = shown_[i];
+                if (a.obj == ~0u) continue;
+                bool edge = false;
+                for (int down = 0; down < 2 && !edge; ++down) {
+                    const bool before = down ? yy > 0 : x > 0, after = down ? yy + 1 < h : x + 1 < w;
+                    const size_t step = down ? w : 1;
+                    const Shown* p = before ? &shown_[i - step] : nullptr;
+                    const Shown* q = after ? &shown_[i + step] : nullptr;
+                    for (const Shown* b : {p, q})
+                        if (b && (b->obj != a.obj || (a.obj && a.along(*b) < crease))) edge = true;
+                    if (!edge && a.obj && p && q && std::fabs(double(p->w) + q->w - 2.0 * a.w) > op.jump * a.w) edge = true;
+                }
+                if (edge && op.edgeContrast > 0) {
+                    float least[3] = {1e30f, 1e30f, 1e30f}, most[3] = {-1e30f, -1e30f, -1e30f};
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            const int xx = int(x) + dx, up = int(yy) + dy;
+                            if (xx < 0 || up < 0 || xx >= int(w) || up >= int(h)) continue;
+                            const float* c = &color[(size_t(up) * w + size_t(xx)) * 3];
+                            for (int ch = 0; ch < 3; ++ch) least[ch] = std::min(least[ch], c[ch]), most[ch] = std::max(most[ch], c[ch]);
+                        }
+                    edge = false;
+                    for (int ch = 0; ch < 3; ++ch) edge = edge || partedBy(least[ch], most[ch], op.edgeContrast);
+                }
+                if (edge) list.push_back(x);
+            }
+        });
+        coverAt_.assign(size_t(h) + 1, 0);
+        for (size_t y = 0; y < h; ++y) coverAt_[y + 1] = coverAt_[y] + coverX_[y].size();
+        covered = coverAt_[h], coverShaded = 0;
+        coverFindSeconds = since();
+        if (!covered) return;
+        const int S = std::clamp(op.edgeRays, 1, 16);
+        coverColour_.resize(covered * 3);
+        // Places over the pixel by a plastic sequence, the same in every pixel.
+        double px[16], py[16];
+        for (int k = 0; k < S; ++k) {
+            px[k] = std::fmod(0.5 + 0.7548776662466927 * (k + 1), 1.0), py[k] = std::fmod(0.5 + 0.5698402909980532 * (k + 1), 1.0);
+        }
+        auto rayAt = [&](unsigned x, size_t y, int k, surface::Ray& r) {
+            r = surface::Ray{};
+            if (!nv.ray(x + px[k], y + py[k], r)) nv.ray(x + 0.5, y + 0.5, r);
+            r.mask = 1u;
+        };
+        // By the light's program where it shades this view (their places sent, what they show back), else as rays and hits.
+        namespace rl = xpu2::interactive::rhealight;
+        const rl::Met* met = nullptr;
+        if (lightTogether_ && !op.lightCore && cardMet) {
+            asks_.resize(covered * S);
+            parallel(threads, h, [&](size_t y) {
+                rl::Ask* to = asks_.data() + coverAt_[y] * S;
+                for (const unsigned x : coverX_[y])
+                    for (int k = 0; k < S; ++k, ++to) to->x = float(x + px[k]), to->y = float(double(y) + py[k]), to->how = 0;
+            });
+            met = cardMet(job_, asks_.data(), asks_.size());
+        }
+        bool onCard = false;
+        if (!met) {
+            coverRays_.resize(covered * S), coverHits_.resize(covered * S);
+            parallel(threads, h, [&](size_t y) {
+                for (size_t e = 0; e < coverX_[y].size(); ++e)
+                    for (int k = 0; k < S; ++k) rayAt(coverX_[y][e], y, k, coverRays_[(coverAt_[y] + e) * S + k]);
+            });
+            onCard = cardTrace && cardTrace(coverRays_.data(), coverRays_.size(), coverHits_.data(), nullptr);
+        }
+        if (onCard || met) cardRays += covered * S;
+        coverTraceSeconds = since();
+        std::atomic<size_t> made{0};
+        parallel(threads, h, [&](size_t y) {
+            async::CpuBackend backend{scene};
+            size_t madeHere = 0;
+            for (size_t e = 0; e < coverX_[y].size(); ++e) {
+                const unsigned x = coverX_[y][e];
+                double sum[3] = {0, 0, 0};
+                for (int k = 0; k < S; ++k) {
+                    const size_t q = (coverAt_[y] + e) * S + k;
+                    Shown s;
+                    if (met) {
+                        s.obj = met[q].obj, s.w = met[q].w;
+                        for (int c = 0; c < 3; ++c) s.n[c] = met[q].n[c];
+                    } else {
+                        if (!onCard) coverHits_[q] = backend.trace(coverRays_[q]);
+                        const resume::Hit& hit = coverHits_[q];
+                        s.obj = hit.geom == ~0u ? 0 : hit.geom + 1;
+                        if (s.obj) {
+                            const D3 nn = nv.toward(D3{hit.normal.x, hit.normal.y, hit.normal.z}, hit.point);
+                            s.w = float(nv.wOf(nv.depthOf(nv.camera(hit.point))));
+                            s.faces(float(nn.x), float(nn.y), float(nn.z));
+                        }
+                    }
+                    // The pixel about it that shows the same surface: its object, at its depth, facing its way, near.
+                    double least = 1e30;
+                    size_t from = 0;
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            const int xx = int(x) + dx, yy = int(y) + dy;
+                            if (xx < 0 || yy < 0 || xx >= int(w) || yy >= int(h)) continue;
+                            const size_t j = size_t(yy) * w + size_t(xx);
+                            const Shown& o = shown_[j];
+                            if (o.obj != s.obj) continue;
+                            const double ax = xx + 0.5 - (x + px[k]), ay = yy + 0.5 - (double(y) + py[k]);
+                            double cost = 0.1 * (ax * ax + ay * ay);
+                            if (s.obj) cost += std::fabs(double(o.w) - s.w) / (op.jump * std::max(1e-12f, s.w)) + 4.0 * (1.0 - o.along(s));
+                            if (cost < least) least = cost, from = j;
+                        }
+                    if (least < 4.0) {
+                        for (int ch = 0; ch < 3; ++ch) sum[ch] += color[from * 3 + ch];
+                        continue;
+                    }
+                    Node own;
+                    own.at[0] = float(x + px[k]), own.at[1] = float(double(y) + py[k]), own.phase = std::uint8_t(k & 15);
+                    if (met) {
+                        surface::Ray ray;
+                        rayAt(x, y, k, ray);
+                        shade(backend, ray, backend.trace(ray), own);
+                    } else
+                        shade(backend, coverRays_[q], coverHits_[q], own);
+                    if (op.vector && !op.light) vectorNode(own);
+                    ++madeHere;
+                    const size_t i = y * w + x;
+                    for (int ch = 0; ch < 3; ++ch) sum[ch] += own.known || own.weight > 0 ? own.rgb[ch] : color[i * 3 + ch];
+                }
+                for (int ch = 0; ch < 3; ++ch) coverColour_[(coverAt_[y] + e) * 3 + ch] = float(sum[ch] / S);
+            }
+            made.fetch_add(madeHere, std::memory_order_relaxed);
+        });
+        coverShaded = made.load();
+        parallel(threads, h, [&](size_t y) {
+            for (size_t e = 0; e < coverX_[y].size(); ++e)
+                for (int ch = 0; ch < 3; ++ch) color[(y * w + coverX_[y][e]) * 3 + ch] = coverColour_[(coverAt_[y] + e) * 3 + ch];
+        });
+    }
+    // --- The light alone (Options::light, DESIGN.md 50) -------------------------------------------------------------------
+    // A node's colour from its parts: its light the store's own as far as share says, its object's gradient for the rest.
+    void lightColour(Node& o) const {
+        if (!o.light) return;
+        const float k = o.seen ? (o.share >= 0 ? o.share : 1.0f) : 0.0f;
+        for (int ch = 0; ch < 3; ++ch) {
+            const float lit = o.fit[ch] + k * (o.lit[ch] - o.fit[ch]), rest = o.add[ch] + o.tint[ch] * o.soft[ch];
+            o.rgb[ch] = op.lightShow == 1 ? lit : op.lightShow == 2 ? o.mul[ch] * lit : op.lightShow == 3 ? rest : o.mul[ch] * lit + rest;
+        }
+    }
+    // The light in a grid's broad reflections (Node::wide) smoothed over their surfaces into Node::soft, a-trous: each node
+    // looked along a few directions of its lobe, those about it along the rest (phaseOf). Over one object, as far as its
+    // normals part by about its lobe's width, not to another roughness or another depth.
+    struct Wide {
+        float c[3];
+    };
+    std::vector<Wide> wideA_, wideB_;
+    // What of a node that goes by: 32 bytes in place of the node's 330, looked at a hundred times.
+    struct WideFrom {
+        float back[3] = {0, 0, 0}, whole = 0;  // its mirror direction, one long (whole 0: it has none)
+        float rough = 0, w = 0, turn = 0;
+        std::uint32_t obj = 0;  // 0: no broad reflection there
+    };
+    std::vector<WideFrom> wideFrom_;
+    // e to the x of x to 0, to 1.4e-4 of it (Windows' own is a call).
+    static float expDown(float x) {
+        if (!(x > -16.0f)) return 0.0f;
+        const float t = std::min(x, 0.0f) * 1.44269504f;
+        const int i = int(t) - 1;
+        const float f = t - float(i);
+        const std::uint32_t bits = std::uint32_t(i + 127) << 23;
+        float whole;
+        std::memcpy(&whole, &bits, sizeof whole);
+        return whole * (1.0f + f * (0.696f + f * (0.224138275f + f * 0.079861725f)));
+    }
+    int strideFold_ = 0;  // the fine grid's step's own (foldOf)
+    const Grid* softFrom_ = nullptr;  // the grid an outline's pixels take that light from (softAt)
+    static float wideTurn(float rough) {  // of 1 - the mirror directions' cosine: exp(-turn * that), at a lobe's width (2 alpha) 1 / e
+        const float alpha = std::clamp(rough * rough, 0.01f, 0.6f);
+        return 0.5f / (alpha * alpha);
+    }
+    void wideGrid(Grid& g, unsigned threads) {
+        const auto began = std::chrono::steady_clock::now();
+        const size_t n = g.nodes.size();
+        wideA_.resize(n), wideFrom_.resize(n);
+        std::atomic<bool> any{false};
+        parallel(threads, g.gh, [&](size_t j) {
+            bool here = false;
+            for (size_t k = j * g.gw; k < (j + 1) * g.gw; ++k) {
+                const Node& o = g.nodes[k];
+                const bool on = o.kind == 1 && o.light && o.rough > 0 && o.obj;
+                wideA_[k] = {{on ? o.wide[0] : 0.0f, on ? o.wide[1] : 0.0f, on ? o.wide[2] : 0.0f}};
+                here = here || on;
+                WideFrom& to = wideFrom_[k];
+                to = WideFrom{};
+                if (!on) continue;
+                const float l = std::sqrt(o.back[0] * o.back[0] + o.back[1] * o.back[1] + o.back[2] * o.back[2]);
+                if (l > 0) to.whole = 1.0f, to.back[0] = o.back[0] / l, to.back[1] = o.back[1] / l, to.back[2] = o.back[2] / l;
+                to.rough = o.rough, to.w = float(o.w), to.turn = wideTurn(o.rough), to.obj = o.obj;
+            }
+            if (here) any.store(true, std::memory_order_relaxed);
+        });
+        if (!any.load()) return;
+        wideB_.resize(n);
+        static constexpr float H[5] = {0.0625f, 0.25f, 0.375f, 0.25f, 0.0625f};
+        for (int pass = 0; pass < std::clamp(op.lightWide, 0, 6); ++pass) {
+            const int step = 1 << pass, gw = int(g.gw), gh = int(g.gh);
+            parallel(threads, g.gh, [&](size_t row) {
+                const int j = int(row);
+                for (int i = 0; i < gw; ++i) {
+                    const size_t k = size_t(j) * gw + i;
+                    wideB_[k] = wideA_[k];
+                    const WideFrom& o = wideFrom_[k];
+                    if (!o.obj) continue;
+                    const float deep = 0.15f * o.w;
+                    float sum[3] = {0, 0, 0}, all = 0;
+                    for (int dy = -2; dy <= 2; ++dy)
+                        for (int dx = -2; dx <= 2; ++dx) {
+                            const int ii = i + dx * step, jj = j + dy * step;
+                            if (ii < 0 || jj < 0 || ii >= gw || jj >= gh) continue;
+                            const size_t q = size_t(jj) * gw + ii;
+                            const WideFrom& p = wideFrom_[q];
+                            if (p.obj != o.obj || std::fabs(p.rough - o.rough) > 0.12f || std::fabs(p.w - o.w) > deep) continue;
+                            // (1 less their directions' cosine; none where one has no direction)
+                            const float apart = p.whole * o.whole - (p.back[0] * o.back[0] + p.back[1] * o.back[1] + p.back[2] * o.back[2]);
+                            const float weight = H[dx + 2] * H[dy + 2] * expDown(-o.turn * apart);
+                            for (int ch = 0; ch < 3; ++ch) sum[ch] += weight * wideA_[q].c[ch];
+                            all += weight;
+                        }
+                    if (all > 0)
+                        for (int ch = 0; ch < 3; ++ch) wideB_[k].c[ch] = sum[ch] / all;
+                }
+            });
+            wideA_.swap(wideB_);
+        }
+        parallel(threads, g.gh, [&](size_t j) {
+            for (size_t k = j * g.gw; k < (j + 1) * g.gw; ++k)
+                if (wideFrom_[k].obj)
+                    for (int ch = 0; ch < 3; ++ch) g.nodes[k].soft[ch] = wideA_[k].c[ch];
+        });
+        wideSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    }
+    // A grid's smoothed light at a raster place, from its nodes of the same surface about it; false: none near.
+    static bool softAt(const Grid& g, const Node& o, float rough, float out[3]) {
+        if (!(o.at[0] >= 0) || g.nodes.empty()) return false;
+        const double step = g.step, x = (o.at[0] - 0.5) / step, y = (o.at[1] - 0.5) / step;
+        const int ci = int(std::floor(x)), cj = int(std::floor(y));
+        const float turn = 0.5f * wideTurn(rough);
+        float sum[3] = {0, 0, 0}, all = 0;
+        for (int j = cj - 1; j <= cj + 2; ++j)
+            for (int i = ci - 1; i <= ci + 2; ++i) {
+                if (i < 0 || j < 0 || i >= int(g.gw) || j >= int(g.gh)) continue;
+                const Node& p = g.nodes[size_t(j) * g.gw + i];
+                if (p.kind != 1 || !p.light || !(p.rough > 0) || p.obj != o.obj || std::fabs(p.rough - rough) > 0.12f || std::fabs(p.w - o.w) > 0.15 * o.w) continue;
+                const float weight = float(std::exp(-0.5 * ((x - i) * (x - i) + (y - j) * (y - j)))) * std::exp(-turn * float(1.0 - facing(p.back, o.back)));
+                for (int ch = 0; ch < 3; ++ch) sum[ch] += weight * p.soft[ch];
+                all += weight;
+            }
+        if (!(all > 0.05f)) return false;
+        for (int ch = 0; ch < 3; ++ch) out[ch] = sum[ch] / all;
+        return true;
+    }
+    void lightGrid(Grid& g, const View& nv, const async::CpuScene& scene, const ObjectStore& store, double angle, unsigned threads) {
+        const auto began = std::chrono::steady_clock::now();
+        struct Lap {
+            const std::chrono::steady_clock::time_point& from;
+            double& into;
+            ~Lap() { into += std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count(); }
+        } lap{began, lightGridSeconds};
+        if (op.lightWide > 0) wideGrid(g, threads);
+        hybridFadeGrid(g, threads);
+        if (lightTogether_) guessTogether(nv, scene, g, threads);
+        parallel(threads, g.gh, [&](size_t j) {
+            async::CpuBackend backend{scene};
+            for (size_t k = j * g.gw; k < (j + 1) * g.gw; ++k) {
+                Node& o = g.nodes[k];
+                if (fades(o)) guessBeside(nv, scene, backend, store, angle, o);
+                lightColour(o);
+            }
+        });
+    }
+    // A node the store has seen, beside what it has not: its light eased into the estimate the others are lit by.
+    bool fades(const Node& o) const {
+        return op.lightGuess > 0 && op.lightFirst && o.light && o.kind == 1 && o.seen && !o.guessed && o.share >= 0 && o.share < 0.999f && lum3(o.mul) > 0.002f;
+    }
+    // --- The same, a batch of points at a time (DESIGN.md 52): on the graphics card, or by its source on the CPU ----------
+    bool lightTogether_ = false, wholeFine_ = false;  // this view's points shaded so, its fine grid whole
+    bool backdrop_ = false;                           // this view's background looked up, not learned
+    // The scene's volumes (their bounds' own Embree scene, and the box about them all): whether a ray of the camera meets one.
+    struct Veils {
+        RTCScene scene = nullptr;
+        float lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
+        void of(RTCScene volumes) {
+            if (!(scene = volumes)) return;
+            RTCBounds b;
+            rtcGetSceneBounds(scene, &b);
+            lo[0] = b.lower_x, lo[1] = b.lower_y, lo[2] = b.lower_z, hi[0] = b.upper_x, hi[1] = b.upper_y, hi[2] = b.upper_z;
+        }
+        bool before(const surface::Ray& r) const {
+            if (!scene) return false;
+            const float o[3] = {r.origin.x, r.origin.y, r.origin.z}, d[3] = {r.direction.x, r.direction.y, r.direction.z};
+            float from = 0, to = 3.4e38f;
+            for (int k = 0; k < 3; ++k) {
+                if (d[k] == 0) {
+                    if (o[k] < lo[k] || o[k] > hi[k]) return false;
+                    continue;
+                }
+                const float a = (lo[k] - o[k]) / d[k], b = (hi[k] - o[k]) / d[k];
+                from = std::max(from, std::min(a, b)), to = std::min(to, std::max(a, b));
+            }
+            if (from > to * 1.0001f) return false;
+            RTCRay ray{};
+            ray.org_x = o[0], ray.org_y = o[1], ray.org_z = o[2], ray.dir_x = d[0], ray.dir_y = d[1], ray.dir_z = d[2];
+            ray.tnear = 0, ray.tfar = INFINITY, ray.mask = 1u;
+            RTCOccludedArguments args;
+            rtcInitOccludedArguments(&args);
+            rtcOccluded1(scene, &ray, &args);
+            return ray.tfar < 0;
+        }
+    } veils_;
+    // Where the camera sees one environment's picture alone: its place in it at each of a grid's nodes, a pixel's between its
+    // cell's corners' and one lookup (ObjectStore::beyond at every pixel: 0.4 us each, 13 ms of a view that is half sky).
+    struct SkyPlaces {
+        struct Place {
+            float u, v, mip;  // mip not a number: no such place (a surface, another light, a volume before it)
+        };
+        const xpu2::interactive::lights::Light* light = nullptr;
+        const Grid* of = nullptr;
+        std::vector<Place> at;
+        bool between(size_t k, size_t row, const double wt[4], float rgb[3]) const {
+            if (!light) return false;
+            const Place *a = &at[k], *b = a + 1, *c = a + row, *d = c + 1;
+            const float all = a->mip + b->mip + c->mip + d->mip;
+            if (!(all == all)) return false;
+            // (Not across the picture's seam, nor about its poles, where a place turns with the way.)
+            if (std::max({a->u, b->u, c->u, d->u}) - std::min({a->u, b->u, c->u, d->u}) > 0.1f) return false;
+            if (std::min({a->v, b->v, c->v, d->v}) < 0.02f || std::max({a->v, b->v, c->v, d->v}) > 0.98f) return false;
+            const float u = float(wt[0] * a->u + wt[1] * b->u + wt[2] * c->u + wt[3] * d->u), v = float(wt[0] * a->v + wt[1] * b->v + wt[2] * c->v + wt[3] * d->v);
+            const surface::V3 t = xpu2::interactive::lights::imageEval(*light->image, u, v, a->mip, light->filter);
+            const float to[3] = {light->radiance.x * t.x, light->radiance.y * t.y, light->radiance.z * t.z};
+            if (!std::isfinite(to[0] + to[1] + to[2])) return false;
+            rgb[0] = to[0], rgb[1] = to[1], rgb[2] = to[2];
+            return true;
+        }
+    } skyPlaces_;
+    void placeSky(const View& nv, const cpu::Plan& plan, const Grid& g, unsigned threads) {
+        namespace L = xpu2::interactive::lights;
+        skyPlaces_.light = nullptr, skyPlaces_.of = &g;
+        const L::Light* one = nullptr;
+        for (const L::Light& l : plan.lights) {
+            if (!l.visibleInCamera) continue;
+            if (one || l.type != L::Env || !l.image) return;
+            one = &l;
+        }
+        if (!one) return;
+        skyPlaces_.light = one;
+        skyPlaces_.at.resize(g.nodes.size());
+        parallel(threads, g.gh, [&](size_t j) {
+            for (size_t k = j * g.gw; k < (j + 1) * g.gw; ++k) {
+                SkyPlaces::Place& p = skyPlaces_.at[k];
+                p = {0, 0, NAN};
+                const Node& o = g.nodes[k];
+                surface::Ray r;
+                L::Hit h{};
+                if (o.kind != 2 || !nv.ray(o.at[0], o.at[1], r) || veils_.before(r) || !L::intersect(*one, r.origin, nullptr, r.direction, 3.4028234663852886e+38f, h, true, true)) continue;
+                p = {h.data0, h.data1, ObjectStore::widthOf(r) - one->log2TexelAngle};
+            }
+        });
+    }
+    std::vector<std::uint8_t> cells_;                 // the fine grid's cells (draw, ringTogether)
+    xpu2::interactive::rhealight::Job job_;
+    std::vector<xpu2::interactive::rhealight::Facing> facingTable_, facingNow_;
+    std::vector<xpu2::interactive::rhealight::Soft> softNodes_;
+    std::vector<xpu2::interactive::rhealight::Ask> asks_;
+    std::vector<xpu2::interactive::rhealight::Lit> lits_;
+    std::vector<size_t> askAt_;  // each row's first point
+    std::vector<xpu2::interactive::rhealight::Plain> corePlain_;
+    std::vector<xpu2::interactive::rhealight::Guess> coreGuess_;
+    unsigned coreGuessed_ = 0;
+    std::uint64_t coreGuessMade_ = 0, guessMade_ = 0, facingsMade_ = 0, tablesMade_ = 0, plainMade_ = 0, corePlainMade_ = 0;
+    // The view's settings and the tables its points are shaded by.
+    void lightJob(const View& nv, const async::CpuScene& scene, const ObjectStore& store, double angle) {
+        namespace rl = xpu2::interactive::rhealight;
+        const cpu::Plan& plan = *scene.plan;
+        rl::Settings& s = job_.s;
+        s = rl::Settings{};
+        xpu2::interactive::rheastore::View& v = s.store;
+        store.cardView(v);
+        v.lookupUp = op.lookupUp, v.angle = angle, v.kind = int(nv.kind), v.parts = 0;
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j) v.toCamera[i][j] = nv.toCamera[i][j];
+        const D3 f = nv.focal();
+        v.fp[0] = f.x, v.fp[1] = f.y, v.fp[2] = f.z;
+        if (!store.cardSlots().empty()) {  // (the card's own copy in their place there: GpuLane::rheaLight)
+            v.slots = store.cardSlots().data(), v.mask = store.cardSlots().size() - 1;
+            if (store.cardGrads().size() == store.cardSlots().size()) v.grads = store.cardGrads().data();
+        }
+        s.flat = float(nv.flatBy());
+        // Each object's light by the way it faces: two an object, its light and its colour as seen.
+        facingNow_.assign((plan.meshes.size() + 1) * 2, rl::Facing{});
+        for (const auto& [obj, one] : store.allFacings()) {
+            const std::uint32_t mesh = obj & ~ObjectStore::SeenAs;
+            if (mesh > plan.meshes.size()) continue;
+            rl::Facing& to = facingNow_[size_t(mesh) * 2 + (obj & ObjectStore::SeenAs ? 1 : 0)];
+            std::memcpy(to.c, one.c, sizeof to.c);
+            to.lo = one.lo, to.hi = one.hi, to.made = one.made ? 1 : 0, to.kept = 1u;
+        }
+        for (size_t i = 0; i < plan.meshes.size(); ++i) facingNow_[(i + 1) * 2].flaked = plan.meshes[i].material < plan.flaked.size() ? plan.flaked[plan.meshes[i].material] : 0;
+        if (facingNow_.size() != facingTable_.size() || std::memcmp(facingNow_.data(), facingTable_.data(), facingNow_.size() * sizeof(rl::Facing)) != 0)
+            facingTable_.swap(facingNow_), ++facingsMade_;
+        s.facings = facingTable_.data(), s.facingObjects = unsigned(plan.meshes.size() + 1), job_.facingsMade = facingsMade_;
+        if (roughSky.any()) {
+            static_assert(RoughSky::Levels == rl::SkyLevels);
+            s.skies = rl::SkyLevels;
+            for (int k = 0; k < rl::SkyLevels; ++k) s.sky[k].rgb = roughSky.texels(k, s.sky[k].w, s.sky[k].h), s.sky[k].rough = RoughSky::Rough[k];
+        }
+        job_.skyMade = roughSky.made;
+        s.strength = float(std::clamp(op.lightStrength, 0.0, 1.0)), s.glint = float(op.lightGlint), s.plainFrom = float(op.lightPlain);
+        s.bounces = op.lightBounces, s.panes = op.lightPanes, s.lobes = op.lightLobes, s.spread = op.lightSpread, s.wide = op.lightWide;
+        s.guessRays = op.lightGuess, s.first = op.lightFirst ? 1 : 0, s.glints = op.lightGlints ? 1 : 0;
+        for (const auto& l : plan.lights) ++(l.type == xpu2::interactive::lights::Env ? s.skiesLit : s.lamps);
+        s.lights = unsigned(plan.lights.size());
+        s.plains = unsigned(plan.meshes.size()), job_.plainMade = plainMade_;
+        s.guesses = op.lightGuess > 0 ? unsigned(Guesses) : 0u, job_.guessMade = guessMade_;
+        job_.camera = &nv.lens();
+        if (op.lightCore) {
+            if (corePlain_.size() != s.plains || corePlainMade_ != plainMade_) corePlain_.assign(s.plains, rl::Plain{}), corePlainMade_ = plainMade_;
+            s.plain = corePlain_.data();
+            if (coreGuess_.size() != Guesses || coreGuessMade_ != guessMade_) coreGuess_.assign(Guesses, rl::Guess{}), coreGuessMade_ = guessMade_;
+            s.guess = coreGuess_.data(), s.guessesUsed = &coreGuessed_;
+        }
+    }
+    // The fine grid's smoothed broad reflections, for the pixels between its nodes (softAt).
+    void softJob(unsigned threads) {
+        namespace rl = xpu2::interactive::rhealight;
+        if (!softFrom_) return;
+        const Grid& g = *softFrom_;
+        softNodes_.resize(g.nodes.size());
+        parallel(threads, g.gh, [&](size_t j) {
+            for (size_t k = j * g.gw; k < (j + 1) * g.gw; ++k) {
+                const Node& o = g.nodes[k];
+                rl::Soft& to = softNodes_[k];
+                to = rl::Soft{};
+                if (o.kind != 1 || !o.light || !(o.rough > 0)) continue;
+                to.w = float(o.w), to.rough = o.rough, to.obj = o.obj;
+                for (int ch = 0; ch < 3; ++ch) to.back[ch] = o.back[ch], to.soft[ch] = o.soft[ch];
+            }
+        });
+        job_.s.soft = softNodes_.data(), job_.s.softW = int(g.gw), job_.s.softH = int(g.gh), job_.s.softStep = float(g.step), job_.softMade = ++tablesMade_;
+    }
+    // What a call's points took (rhea_light_core.h finish), added up a row of them at a time.
+    struct Tally {
+        struct Row {
+            std::uint64_t rays = 0, matters = 0;
+            unsigned longest = 0;
+            void add(const xpu2::interactive::rhealight::Lit& l) {
+                const unsigned n = (l.flags >> xpu2::interactive::rhealight::RaysShift) & 255u;
+                rays += n, matters += (l.flags >> xpu2::interactive::rhealight::MatterShift) & 255u, longest = std::max(longest, n);
+            }
+        };
+        std::mutex lock;
+        Row all;
+        void add(const Row& r) {
+            std::lock_guard<std::mutex> hold(lock);
+            all.rays += r.rays, all.matters += r.matters, all.longest = std::max(all.longest, r.longest);
+        }
+    };
+    void tallied(const Tally& t) { lightRays += t.all.rays, lightMatters += t.all.matters, lightLongest += t.all.longest; }
+    // Points shaded: by the card (its answers where they came back, there until the next call), or on the CPU by the same
+    // source; null: not taken. meanwhile: done while the card is at them (left undone on the CPU).
+    const xpu2::interactive::rhealight::Lit* lightNow(const async::CpuScene& scene, const xpu2::interactive::rhealight::Ask* asks, size_t count, unsigned threads,
+                                                      const std::function<void()>& meanwhile = {}) {
+        namespace rl = xpu2::interactive::rhealight;
+        const auto began = std::chrono::steady_clock::now();
+        const rl::Lit* back = nullptr;
+        if (op.lightCore) {
+            lits_.resize(count);
+            rl::Lit* out = lits_.data();
+            back = out;
+            constexpr size_t Chunk = 32;
+            parallel(threads, (count + Chunk - 1) / Chunk, [&](size_t c) {
+                async::CpuBackend backend{scene};
+                for (size_t k = c * Chunk; k < std::min(count, (c + 1) * Chunk); ++k) {
+                    surface::Ray ray;
+                    out[k] = rl::Lit{};
+                    if (surface::cameraSampleAt(*job_.camera, asks[k].x, asks[k].y, 0.0f, 0.0f, ray) != surface::CameraResult::Made) {
+                        out[k].geom = rl::NoRay;
+                        continue;
+                    }
+                    ray.mask = 1u;
+                    rl::shadePoint(backend, job_.s, ray, asks[k], out[k]);
+                }
+            });
+        } else if (!(back = cardLight(job_, asks, count, meanwhile)))
+            return nullptr;
+        lightSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        lightPoints += count, ++lightCalls;
+        return back;
+    }
+    // Rows of raster places in one call: their points in lits, a row's k-th at askPlace. Rows of one length (a grid whole)
+    // go in blocks of 8 by 4, so that the card's threads side by side are at one surface.
+    size_t askBlocks_ = 0, askRows_ = 0;  // those rows' length (0: a row after another) and count
+    size_t askPlace(size_t r, size_t k) const {
+        if (!askBlocks_) return askAt_[r] + k;
+        const size_t top = r & ~size_t(3), left = k & ~size_t(7);
+        return top * askBlocks_ + std::min<size_t>(4, askRows_ - top) * left + (r - top) * std::min<size_t>(8, askBlocks_ - left) + (k - left);
+    }
+    bool shadeTogether(const async::CpuScene& scene, const std::vector<Batch>& rowsOf, unsigned threads, const xpu2::interactive::rhealight::Lit*& lits) {
+        namespace rl = xpu2::interactive::rhealight;
+        askAt_.assign(rowsOf.size() + 1, 0);
+        for (size_t r = 0; r < rowsOf.size(); ++r) askAt_[r + 1] = askAt_[r] + rowsOf[r].to.size();
+        const size_t count = askAt_.back();
+        if (!count) return true;
+        asks_.resize(count);
+        askRows_ = rowsOf.size(), askBlocks_ = rowsOf[0].to.size();
+        for (const Batch& b : rowsOf)
+            if (b.to.size() != askBlocks_) askBlocks_ = 0;
+        parallel(threads, rowsOf.size(), [&](size_t r) {
+            const Batch& b = rowsOf[r];
+            for (size_t k = 0; k < b.to.size(); ++k) {
+                const Node& o = *b.to[k];
+                rl::Ask& a = asks_[askPlace(r, k)];
+                a.x = o.at[0], a.y = o.at[1], a.how = o.phase & rl::PhaseBits;
+                // (A grid shaded whole: as many rays over a lobe at each node. A coarser grid's nodes, seen alone at first,
+                // take up to four times as many, one after another, and the whole call waited for them.)
+                const int more = op.lightWide > 0 && !softFrom_ && !wholeFine_ ? 1 << std::clamp(int(o.fold) - strideFold_, 0, 2) : 1;
+                a.how |= unsigned(more) << rl::MoreShift;
+                if (!softFrom_) continue;
+                a.how |= rl::UseSoft;
+                // Beside what the store has not seen its light is eased into the estimate (lightGrid's share of the nodes about it).
+                for (const Node* c : corners(*softFrom_, unsigned(o.at[0]), unsigned(o.at[1])))
+                    if (c->kind == 1 && c->share >= 0 && c->share < 0.999f) a.how |= rl::WantGuess;
+            }
+        });
+        lits = lightNow(scene, asks_.data(), count, threads);
+        return lits != nullptr;
+    }
+    // A node from its point's parts, as lightNode leaves it.
+    void takeLit(const View& nv, const xpu2::interactive::rhealight::Lit& l, Node& o) const {
+        namespace rl = xpu2::interactive::rhealight;
+        o.kind = 1, o.obj = l.geom + 1;
+        const surface::V3 p{l.point[0], l.point[1], l.point[2]};
+        const double d = nv.depthOf(nv.camera(p));
+        o.depth = float(d), o.w = nv.wOf(d);
+        const D3 nn = nv.toward(D3{l.normal[0], l.normal[1], l.normal[2]}, p);
+        o.n[0] = float(nn.x), o.n[1] = float(nn.y), o.n[2] = float(nn.z);
+        o.back[0] = l.backX, o.back[1] = l.backY, o.back[2] = l.backZ;
+        o.light = true, o.seen = (l.flags & rl::Seen) != 0, o.guessed = (l.flags & rl::Guessed) != 0;
+        for (int ch = 0; ch < 3; ++ch) {
+            o.lit[ch] = l.lit[ch], o.fit[ch] = l.fit[ch], o.mul[ch] = l.mul[ch], o.add[ch] = l.add[ch], o.a[ch] = l.mul[ch];
+            o.wide[ch] = o.soft[ch] = l.wide[ch], o.tint[ch] = l.tint[ch];
+        }
+        o.rough = l.rough, o.learned = l.learned;
+        o.known = o.seen, o.weight = 1.0f, o.conf = o.seen ? l.conf : 0.0f;
+        lightColour(o);
+        for (int ch = 0; ch < 3; ++ch) o.raw[ch] = o.rgb[ch];
+    }
+    // The estimated light of a grid's nodes that are eased into it (fades), in one call.
+    std::vector<size_t> guessNodes_;
+    void guessTogether(const View&, const async::CpuScene& scene, Grid& g, unsigned threads) {
+        namespace rl = xpu2::interactive::rhealight;
+        guessNodes_.clear();
+        for (size_t k = 0; k < g.nodes.size(); ++k)
+            if (fades(g.nodes[k])) guessNodes_.push_back(k);
+        if (guessNodes_.empty()) return;
+        asks_.resize(guessNodes_.size());
+        for (size_t k = 0; k < guessNodes_.size(); ++k) {
+            const Node& o = g.nodes[guessNodes_[k]];
+            asks_[k].x = o.at[0], asks_[k].y = o.at[1], asks_[k].how = rl::GuessOnly;
+        }
+        const rl::Lit* lits = lightNow(scene, asks_.data(), guessNodes_.size(), threads);
+        if (!lits) return;  // (the CPU's then, a node at a time)
+        for (size_t k = 0; k < guessNodes_.size(); ++k) {
+            Node& o = g.nodes[guessNodes_[k]];
+            const rl::Lit& l = lits[k];
+            o.guessed = true;
+            if (l.geom + 1 != o.obj || l.geom == ~0u) continue;
+            for (int ch = 0; ch < 3; ++ch) o.fit[ch] = l.fit[ch];
+        }
+    }
+    void guessBeside(const View& nv, const async::CpuScene& scene, const async::CpuBackend& backend, const ObjectStore& store, double angle, Node& o) const {
+        surface::Ray ray;
+        if (!nv.ray(o.at[0], o.at[1], ray)) return;
+        ray.mask = 1u;
+        const resume::Hit hit = backend.trace(ray);
+        if (hit.geom == ~0u || hit.geom + 1 != o.obj) return;
+        const double foot = ObjectStore::footprint(nv, angle, nv.depthOf(nv.camera(hit.point)));
+        guessAt(scene, backend, store, hit, ray.direction, foot, foot, o.fit);
+    }
+    // The lights a ray crosses before far (none of the environment's: those where it leaves the scene, meets), as a mirror
+    // shows them.
+    static void lightsAlong(const async::CpuScene& scene, const surface::V3& p, const surface::V3& way, float far, double out[3]) {
+        namespace xl = xpu2::interactive::lights;
+        for (const xl::Light& l : scene.plan->lights) {
+            if (l.type == xl::Env) continue;
+            xl::Hit h{};
+            if (!xl::intersect(l, p, nullptr, way, far, h)) continue;
+            float pdf = 0;
+            const surface::V3 c = xl::eval(l, p, way, h, pdf);
+            if (std::isfinite(c.x + c.y + c.z)) out[0] += c.x, out[1] += c.y, out[2] += c.z;
+        }
+    }
+    // The environment along a way blurred by how wide the ray has spread (cone): by rough surfaces' own shape where it is
+    // wide (RoughSky), eased into it from half its first roughness.
+    bool skyAlong(const async::CpuScene& scene, const surface::V3& p, const surface::V3& way, double cone, double out[3]) const {
+        const double rough = std::sqrt(std::tan(0.5 * std::clamp(cone, 0.0, 1.5))), first = RoughSky::Rough[0];
+        if (rough >= first && roughSky.at(way, rough, out)) return true;
+        float sky[3];
+        const bool any = ObjectStore::environment(*scene.plan, p, way, sky, cone);
+        double wide[3];
+        const double t = rough > 0.5 * first && any && roughSky.at(way, first, wide) ? rough / (0.5 * first) - 1.0 : 0.0;
+        for (int ch = 0; ch < 3; ++ch) out[ch] = sky[ch] + (t > 0 ? t * (wide[ch] - sky[ch]) : 0.0);
+        return any;
+    }
+    // What a ray from a surface comes to: the environment where it leaves the scene (blurred by cone, how wide the
+    // reflection has spread), the lights it crosses where it is narrow, or the surface it meets as this view would show it:
+    // the store's light on its diffuse colour, its glow, its own reflection (traced on while bounces last, where it is
+    // strong) and what lies behind it where it is glass (panes surfaces at most). foot: the ray's width where it starts.
+    // open: told whether it leaves the scene, no light given then (spread's).
+    // A mesh's colours as broad reflections need them (Options::lightPlain): the mean of its first hits', kept until a
+    // material is edited (plainStale). Cleared at every view, each step of a drag read some thousands of materials for it
+    // again, and the means, a few hits' chance, changed from step to step.
+    struct Plain {
+        static constexpr std::uint32_t Least = 48, Busy = 0x80000000u;
+        std::atomic<std::uint32_t> seen{0};
+        float sum[14] = {};
+    };
+    std::unique_ptr<Plain[]> plain_;
+    size_t plains_ = 0;
+    void plainFresh(size_t meshes) {
+        if (plains_ != meshes) plain_ = std::make_unique<Plain[]>(meshes), plains_ = meshes;
+        for (size_t i = 0; i < plains_; ++i) plain_[i].seen.store(0, std::memory_order_relaxed), std::fill(plain_[i].sum, plain_[i].sum + 14, 0.0f);
+    }
+    bool plainOf(const resume::Hit& hit, const surface::V3& way, Matter& m) const {
+        if (hit.geom >= plains_ || plain_[hit.geom].seen.load(std::memory_order_acquire) != Plain::Least) return false;
+        const float* s = plain_[hit.geom].sum;
+        constexpr float Each = 1.0f / Plain::Least;
+        for (int ch = 0; ch < 3; ++ch) m.diffuse[ch] = s[ch] * Each, m.emission[ch] = s[3 + ch] * Each, m.mirror[0].k[ch] = s[6 + ch] * Each, m.mirror[1].k[ch] = s[9 + ch] * Each;
+        m.mirror[0].rough = s[12] * Each, m.mirror[1].rough = s[13] * Each;
+        m.diffused = lum3d(m.diffuse) > MatterDiffuse;
+        const float dot = way.x * hit.normal.x + way.y * hit.normal.y + way.z * hit.normal.z;
+        m.back = surface::V3{way.x - 2 * dot * hit.normal.x, way.y - 2 * dot * hit.normal.y, way.z - 2 * dot * hit.normal.z};
+        return surface::normalize(m.back, m.back);
+    }
+    void plainLearn(std::uint32_t geom, const Matter& m) const {
+        if (geom >= plains_) return;
+        Plain& p = plain_[geom];
+        std::uint32_t at = p.seen.load(std::memory_order_relaxed);
+        if (at >= Plain::Least || !p.seen.compare_exchange_strong(at, at | Plain::Busy, std::memory_order_acquire)) return;  // (known, or another thread at it)
+        for (int ch = 0; ch < 3; ++ch) p.sum[ch] += float(m.diffuse[ch]), p.sum[3 + ch] += float(m.emission[ch]), p.sum[6 + ch] += float(m.mirror[0].k[ch]), p.sum[9 + ch] += float(m.mirror[1].k[ch]);
+        p.sum[12] += float(m.mirror[0].rough), p.sum[13] += float(m.mirror[1].rough);
+        p.seen.store(at + 1, std::memory_order_release);
+    }
+    // The light a surface gets where the store has none for it: the environment by as much of it as stands open, along
+    // count directions spread by the cosine about its normal, and the scene's lamps from their middles, each past a shadow
+    // ray; where something stands in the way, a third of every object's light as that faces (what comes off it, roughly), or,
+    // the sky alone lighting the scene, two fifths of the place's own (rhea_light_core.h guessDone).
+    void guessLight(const async::CpuScene& scene, const async::CpuBackend& backend, const ObjectStore& store, const resume::Hit& hit, const surface::V3& way,
+                    int count, float out[3]) const {
+        namespace xl = xpu2::interactive::lights;
+        surface::V3 n = hit.normal;
+        if (n.x * way.x + n.y * way.y + n.z * way.z > 0) n = surface::V3{-n.x, -n.y, -n.z};
+        double sum[3] = {0, 0, 0};
+        const surface::V3 up = std::fabs(n.y) < 0.9f ? surface::V3{0, 1, 0} : surface::V3{1, 0, 0};
+        surface::V3 a, b;
+        out[0] = out[1] = out[2] = 0;
+        if (!surface::normalize(surface::cross(up, n), a)) return;
+        b = surface::cross(n, a);
+        int blocked = 0;
+        for (int q = 0; q < count; ++q) {
+            const double u = (q + 0.5) / count, s = std::sqrt(u), c = std::sqrt(1.0 - u), f = 2.39996322972865 * q;
+            const surface::V3 to = surface::add(surface::mul(n, float(c)), surface::add(surface::mul(a, float(s * std::cos(f))), surface::mul(b, float(s * std::sin(f)))));
+            if (!backend.visible(hit.origin, to, 0.0f, 3.4e38f)) {
+                ++blocked;
+                continue;
+            }
+            double sky[3];
+            if (roughSky.at(to, 0.5, sky))
+                for (int ch = 0; ch < 3; ++ch) sum[ch] += sky[ch];
+        }
+        for (double& v : sum) v /= std::max(1, count);
+        const std::uint32_t lamps = std::uint32_t(scene.plan->lights.size()), set = backend.lightSet(hit.geom);
+        bool lamp = false;
+        for (std::uint32_t i = 0; i < lamps; ++i) {
+            const xl::Light& L = backend.light(i);
+            lamp = lamp || L.type != xl::Env;
+            if (L.type == xl::Env || !backend.inSet(set, i)) continue;
+            const float r[3] = {0.5f, 0.5f, 0.5f};
+            surface::V3 wi;
+            xl::Hit lh;
+            if (!xl::sample(L, hit.point, &n, r, wi, lh)) continue;
+            float pdf = 0;
+            const surface::V3 li = xl::eval(L, hit.point, wi, lh, pdf);
+            const double cosine = double(n.x) * wi.x + double(n.y) * wi.y + double(n.z) * wi.z;
+            if (!(pdf > 0) || !(cosine > 0) || !std::isfinite(li.x + li.y + li.z)) continue;
+            const double k = cosine / (3.14159265358979 * pdf), c[3] = {li.x * k, li.y * k, li.z * k};
+            if (!(lum3d(c) > 1e-4)) continue;
+            const float near = std::max(0.0f, L.minShadowDistance), far = std::isfinite(lh.distance) ? xl::HitEpsilonEnd * lh.distance : 3.4e38f;
+            if (!backend.visible(hit.origin, wi, near, std::max(near, far))) continue;
+            for (int ch = 0; ch < 3; ++ch) sum[ch] += c[ch];
+        }
+        float mean[3];
+        if (blocked && !lamp)
+            for (double& v : sum) v /= 1.0 - 0.4 * blocked / count;
+        else if (blocked && store.facingLight(0, D3{n.x, n.y, n.z}, mean))
+            for (int ch = 0; ch < 3; ++ch) sum[ch] += 0.33 * mean[ch] * blocked / count;
+        for (int ch = 0; ch < 3; ++ch) out[ch] = float(std::isfinite(sum[ch]) ? sum[ch] : 0.0);
+    }
+    // That light kept by place, a patch of an object at a time (its cube some eight pixels wide, by the side it faces, each
+    // axis against it, along it or neither): worked out where a ray first met it, then blended over the eight cubes about each hit as far as
+    // they have it, so that neither a ray's chance nor a patch's edge shows. Made again for another scene, or once the store
+    // knows twice as much as when it was made (guessFresh: what stands in the way is lit by the store).
+    struct Guess {
+        std::atomic<std::uint64_t> key{0};  // 0: free
+        std::atomic<std::uint32_t> there{0};
+        float light[3] = {0, 0, 0};
+    };
+    static constexpr size_t Guesses = size_t(1) << 17;
+    std::unique_ptr<Guess[]> guess_;
+    mutable std::atomic<size_t> guesses_{0};
+    size_t guessCells_ = 0;
+    std::uint64_t guessScene_ = 0;
+public:
+    bool guessStale = false;  // the scene is another, or edited (Realtime::reset)
+    bool plainStale = true;   // so, or materials were (Realtime::materialsEdited)
+    size_t guessesKept() const { return guesses_.load(); }
+private:
+    void guessFresh(const xpu2::interactive::cpu::Plan& plan, const ObjectStore& store) {
+        std::uint64_t scene = 1469598103934665603ull;
+        auto mix = [&](const void* p, size_t n) {
+            const unsigned char* b = static_cast<const unsigned char*>(p);
+            for (size_t i = 0; i < n; ++i) scene = (scene ^ b[i]) * 1099511628211ull;
+        };
+        for (const xpu2::interactive::lights::Light& l : plan.lights) mix(&l, sizeof l);
+        const size_t meshes = plan.meshes.size(), cells = store.cells();
+        mix(&meshes, sizeof meshes);
+        if (guess_ && !guessStale && scene == guessScene_ && cells >= guessCells_ / 2 && cells <= 2 * guessCells_ + 4096 && guesses_.load() < Guesses / 2) return;
+        if (!guess_) guess_ = std::make_unique<Guess[]>(Guesses);
+        else
+            for (size_t i = 0; i < Guesses; ++i) guess_[i].key.store(0, std::memory_order_relaxed), guess_[i].there.store(0, std::memory_order_relaxed);
+        guesses_ = 0, guessCells_ = cells, guessScene_ = scene, guessStale = false, ++guessMade_;
+    }
+    bool guessAt(const async::CpuScene& scene, const async::CpuBackend& backend, const ObjectStore& store, const resume::Hit& hit, const surface::V3& way,
+                 double foot, double wide, float out[3]) const {
+        surface::V3 n = hit.normal;
+        if (n.x * way.x + n.y * way.y + n.z * way.z > 0) n = surface::V3{-n.x, -n.y, -n.z};
+        const double size = std::max(wide, std::min(8.0 * wide, 8.0 * foot + 0.01 * double(hit.t)));
+        if (!guess_ || !(size > 0) || !std::isfinite(size)) return guessLight(scene, backend, store, hit, way, op.lightGuess, out), true;
+        const int level = int(std::ceil(std::log2(size))), bin = (n.x > 0.35f) - (n.x < -0.35f) + 1 + 3 * ((n.y > 0.35f) - (n.y < -0.35f) + 1) + 9 * ((n.z > 0.35f) - (n.z < -0.35f) + 1);
+        const double cube = std::ldexp(1.0, level), at[3] = {hit.point.x / cube, hit.point.y / cube, hit.point.z / cube};
+        const long long home[3] = {(long long)std::floor(at[0]), (long long)std::floor(at[1]), (long long)std::floor(at[2])};
+        double sum[3] = {0, 0, 0}, weight = 0;
+        // Its own cube first: worked out here if nobody has.
+        for (int q = -1; q < 8; ++q) {
+            long long c[3];
+            double w = 1;
+            for (int i = 0; i < 3; ++i) {
+                const double base = std::floor(at[i] - 0.5), part = at[i] - 0.5 - base;
+                c[i] = q < 0 ? home[i] : (long long)base + ((q >> i) & 1);
+                if (q >= 0) w *= ((q >> i) & 1) ? part : 1.0 - part;
+            }
+            if (q >= 0 && !(w > 1e-4)) continue;
+            const std::uint64_t key = ObjectStore::placeKey(c[0], c[1], c[2], level, bin, hit.geom + 1) | 1u;
+            Guess* g = nullptr;
+            for (size_t i = size_t(key >> 20) & (Guesses - 1), k = 0; k < 64; ++k, i = (i + 1) & (Guesses - 1)) {
+                std::uint64_t had = guess_[i].key.load(std::memory_order_acquire);
+                if (!had) {
+                    if (q >= 0) break;
+                    if (guess_[i].key.compare_exchange_strong(had, key, std::memory_order_acq_rel)) {
+                        guesses_.fetch_add(1, std::memory_order_relaxed);
+                        guessLight(scene, backend, store, hit, way, op.lightGuess, guess_[i].light);
+                        guess_[i].there.store(1, std::memory_order_release);
+                        g = &guess_[i];
+                        break;
+                    }
+                }
+                if (had == key) {
+                    g = &guess_[i];
+                    break;
+                }
+            }
+            if (q < 0) {
+                if (!g) return guessLight(scene, backend, store, hit, way, op.lightGuess, out), true;  // (a full table)
+                // (Another thread's at it: some 100 us; not for ever, whatever became of it.)
+                for (int wait = 0; wait < 4000 && !g->there.load(std::memory_order_acquire); ++wait) std::this_thread::yield();
+                continue;
+            }
+            if (!g || !g->there.load(std::memory_order_acquire)) continue;
+            for (int ch = 0; ch < 3; ++ch) sum[ch] += w * g->light[ch];
+            weight += w;
+        }
+        if (!(weight > 1e-4)) return guessLight(scene, backend, store, hit, way, op.lightGuess, out), true;
+        for (int ch = 0; ch < 3; ++ch) out[ch] = float(sum[ch] / weight);
+        return true;
+    }
+    void meets(const async::CpuScene& scene, const async::CpuBackend& backend, const ObjectStore& store, const surface::V3& from,
+               const surface::V3& way, unsigned mask, double foot, double cone, int bounces, int panes, double out[3], bool* open = nullptr,
+               bool plain = false) const {
+        out[0] = out[1] = out[2] = 0;
+        surface::Ray r{};
+        r.origin = from, r.direction = way, r.nearT = 0.0f, r.farT = 3.4e38f, r.mask = mask;
+        {
+            // Its neighbours' rays, as wide apart as it has spread: the textures it meets are filtered by them.
+            const surface::V3 up = std::fabs(way.y) < 0.9f ? surface::V3{0, 1, 0} : surface::V3{1, 0, 0};
+            surface::V3 a, b;
+            if (!surface::normalize(surface::cross(up, way), a)) return;
+            b = surface::cross(way, a);
+            const float s = float(std::clamp(cone, 1e-4, 0.5)), f = float(foot);
+            if (!surface::normalize(surface::add(way, surface::mul(a, s)), r.dx) || !surface::normalize(surface::add(way, surface::mul(b, s)), r.dy)) return;
+            r.ox = surface::mul(a, f), r.oy = surface::mul(b, f);
+        }
+        const resume::Hit hit = backend.trace(r);
+        static thread_local unsigned rays = 0;
+        if ((++rays & 63u) == 0) meetsRays.fetch_add(64, std::memory_order_relaxed);
+        if (cone <= coneOf(op.lightGlint)) lightsAlong(scene, from, way, hit.geom == ~0u ? 3.4e38f : hit.t, out);
+        if (hit.geom == ~0u) {
+            double sky[3];
+            if (open) *open = true;
+            else if (skyAlong(scene, from, way, cone, sky))
+                for (int ch = 0; ch < 3; ++ch) out[ch] += sky[ch];
+            return;
+        }
+        Matter m;
+        if (!plain || !plainOf(hit, way, m)) {
+            matterOf(backend, r, hit, m);
+            if (plain) plainLearn(hit.geom, m);
+        }
+        const D3 n{hit.normal.x, hit.normal.y, hit.normal.z}, d{way.x, way.y, way.z};
+        const double wide = foot + cone * hit.t;
+        const std::uint32_t obj = hit.geom + 1;
+        double here[3] = {m.emission[0], m.emission[1], m.emission[2]};
+        float e[3], conf = 0;
+        bool lit = false;  // e is the light its diffuse colour gets
+        if (m.diffused) {
+            int up = 0;
+            bool known = store.lookup(hit.point, n, d, wide, e, conf, &up, op.lookupUp, obj);
+            const float told = !known ? 0.0f : up == 0 && conf >= 0.5f ? 1.0f : store.toldAt(hit.point, n, d, wide, obj);
+            float fit[3];
+            if (told < 0.999f && op.lightGuess > 0 && guessAt(scene, backend, store, hit, way, foot, wide, fit)) {
+                for (int ch = 0; ch < 3; ++ch) e[ch] = known ? fit[ch] + told * (e[ch] - fit[ch]) : fit[ch];
+                known = true;
+            }
+            lit = known;
+            if (known || store.facingLight(obj, n, e))
+                for (int ch = 0; ch < 3; ++ch) here[ch] += m.diffuse[ch] * e[ch];
+        } else if (store.has(obj | ObjectStore::SeenAs) && (store.lookup(hit.point, n, d, wide, e, conf, nullptr, op.lookupUp, obj | ObjectStore::SeenAs) ||
+                                         store.facingLight(obj | ObjectStore::SeenAs, n, e)))
+            for (int ch = 0; ch < 3; ++ch) here[ch] += e[ch];
+        double got[3];
+        // (What is its reflections alone has a ray for them however faint: rhea_light_core.h nextParts.)
+        const double least = m.diffused || (m.presence < 0.999f && panes > 0) || lum3d(m.through) > 0.01 ? 0.1 : 0.01;
+        for (const Matter::Mirror& k : m.mirror) {
+            const double much = lum3d(k.k);
+            if (!(much > 0.01)) continue;
+            const double wider = cone + coneOf(k.rough);
+            // Inside glass a ray that cannot leave goes on inside it: a pane's turn, not a bounce's.
+            const bool inside = panes < op.lightPanes && much > 0.5;
+            if (inside && panes > 0) meets(scene, backend, store, hit.origin, m.back, mask, wide, wider, bounces, panes - 1, got);
+            else if (bounces > 0 && much > least) meets(scene, backend, store, hit.origin, m.back, mask, wide, wider, bounces - 1, panes, got);
+            else {
+                if (!skyAlong(scene, hit.point, m.back, wider, got)) continue;
+                // (No ray sent that way: as much of the sky as the place's own light tells of, rhea_light_core.h openAt.)
+                double whole[3];
+                const float turn = n.x * d.x + n.y * d.y + n.z * d.z > 0 ? -1.0f : 1.0f;
+                if (lit && roughSky.at(surface::mul(hit.normal, turn), 1.0, whole) && lum3d(whole) > 1e-6)
+                    for (double& v : got) v *= std::clamp(lum3(e) / lum3d(whole), 0.0, 1.0);
+            }
+            for (int ch = 0; ch < 3; ++ch) here[ch] += k.k[ch] * got[ch];
+        }
+        if (panes > 0 && lum3d(m.through) > 0.01 && (m.on.x != 0 || m.on.y != 0 || m.on.z != 0)) {
+            meets(scene, backend, store, hit.below, m.on, mask, wide, cone + coneOf(m.throughRough), bounces, panes - 1, got);
+            for (int ch = 0; ch < 3; ++ch) here[ch] += m.through[ch] * got[ch];
+        }
+        if (m.presence < 0.999f && panes > 0) {
+            meets(scene, backend, store, hit.below, way, mask, wide, cone, bounces, panes - 1, got);
+            for (int ch = 0; ch < 3; ++ch) here[ch] = m.presence * here[ch] + (1.0 - m.presence) * got[ch];
+        }
+        for (int ch = 0; ch < 3; ++ch)
+            if (std::isfinite(here[ch])) out[ch] += here[ch];
+    }
+    // A broad reflection (Options::lightSpread): the environment by its own shape, as much of it as stands open over the
+    // lobe, and what stands in the way as the rays there meet it. The rays at even shares of GGX's half vectors about the
+    // mirror direction: every sixteenth of them, from the hit's phase on (phaseOf; smoothed over by wideGrid), or all the
+    // same at every hit where nothing is smoothed.
+    void spread(const async::CpuScene& scene, const async::CpuBackend& backend, const ObjectStore& store, const resume::Hit& hit, const surface::V3& back,
+                const D3& face, double rough, unsigned mask, double foot, unsigned phase, int more, double out[3]) const {
+        out[0] = out[1] = out[2] = 0;
+        const int count = std::clamp(op.lightSpread * more, 1, 64);
+        const surface::V3 up = std::fabs(back.y) < 0.9f ? surface::V3{0, 1, 0} : surface::V3{1, 0, 0};
+        surface::V3 a, b;
+        if (!surface::normalize(surface::cross(up, back), a)) return;
+        b = surface::cross(back, a);
+        const double alpha = rough * rough, cone = coneOf(rough) / std::sqrt(double(count));
+        double met[3] = {0, 0, 0};
+        int open = 0;
+        for (int q = 0; q < count; ++q) {
+            const bool phased = op.lightWide > 0;
+            const double at = phased ? q * 16.0 + phase : q;
+            const double u = phased ? (at + 0.5) / (16.0 * count) : count > 1 ? (q + 0.5) / count : 0.0;
+            const double t = std::min(2.0 * std::atan(alpha * std::sqrt(u / (1.0 - u))), 1.5), f = 2.39996322972865 * at;
+            const float s = float(std::sin(t) * std::cos(f)), r = float(std::sin(t) * std::sin(f)), c = float(std::cos(t));
+            surface::V3 way = surface::add(surface::mul(back, c), surface::add(surface::mul(a, s), surface::mul(b, r)));
+            const double under = way.x * face.x + way.y * face.y + way.z * face.z;
+            if (under < 0.02) {  // into the surface: turned back out of it
+                const float g = float(0.04 - 2.0 * std::min(0.0, under));
+                way = surface::add(way, surface::V3{float(face.x) * g, float(face.y) * g, float(face.z) * g});
+                if (!surface::normalize(way, way)) continue;
+            }
+            bool left = false;
+            double got[3];
+            meets(scene, backend, store, hit.origin, way, mask, foot, cone, 0, 0, got, &left, rough >= op.lightPlain);
+            if (left) ++open;
+            else
+                for (int ch = 0; ch < 3; ++ch) met[ch] += got[ch];
+        }
+        double sky[3] = {0, 0, 0};
+        if (open) skyAlong(scene, hit.point, back, coneOf(rough), sky);
+        for (int ch = 0; ch < 3; ++ch) out[ch] = (met[ch] + open * sky[ch]) / count;
+    }
+    // The scene's lights in a hit's broad reflections (rougher than Options::lightGlint; a narrower one meets them as a
+    // mirror does): each light by directions over the lobe and by one toward the light's middle, weighed together
+    // (the balance heuristic), then one shadow ray along the brightest. The same directions at every hit: no noise, and none
+    // that crawls as the view moves.
+    // st: the shading state its lobes, the backend's still, were made with (matterAt). out: the narrower lobes' (Matter's
+    // first mirror), broad: the rest's (not worked out where noBroad).
+    bool glints(const async::CpuScene& scene, const async::CpuBackend& backend, const xpu2::interactive::shade::State& st, const resume::Hit& hit, unsigned phase, int more,
+                bool noBroad, double out[3], double broad[3]) const {
+        namespace xl = xpu2::interactive::lights;
+        namespace sh = xpu2::interactive::shade;
+        out[0] = out[1] = out[2] = broad[0] = broad[1] = broad[2] = 0.0;
+        const std::uint32_t count = std::uint32_t(scene.plan->lights.size());
+        if (hit.geom == ~0u || !count) return false;
+        const sh::Bsdf& bsdf = backend.bsdf();
+        const sh::Slice slice{st.Ng, st.wo, sh::AllLobeTypes, false, true, st.entering};
+        const std::uint32_t set = backend.lightSet(hit.geom);
+        const int over = std::clamp(op.lightLobes * more, 1, 16);
+        struct Way {
+            surface::V3 wi;
+            sh::Color f;
+            float pdf;
+        } ways[16];
+        bool any = false;
+        for (std::uint32_t q = 0; q < bsdf.topCount; ++q) {
+            const std::uint32_t record = bsdf.top[q];
+            const sh::Lobe& lobe = sh::topLobe(bsdf, q);
+            if (!(lobe.type & sh::Glossy) || !(lobe.type & sh::Reflection)) continue;
+            float u = 0, v = 0;
+            sh::lobeRoughness(bsdf, record, u, v);
+            if (!(0.5f * (u + v) > float(op.lightGlint))) continue;
+            const bool wide = 0.5f * (u + v) > float(MatterBroad);
+            if (wide && noBroad) continue;
+            const sh::Color much = sh::lobeAlbedo(bsdf, record, slice);
+            if (!(0.2126f * much.x + 0.7152f * much.y + 0.0722f * much.z > 0.004f)) continue;
+            int made = 0;
+            for (int k = 0; k < over; ++k) {
+                Way& w = ways[made];
+                const bool phased = op.lightWide > 0 && wide;
+                const float at = phased ? k * 16.0f + phase : float(k);
+                const float r1 = (at + 0.5f) / (phased ? 16.0f * over : float(over)), r2 = std::fmod(0.5f + 0.6180339887f * at, 1.0f);
+                sh::lobeSample(bsdf, record, slice, r1, r2, w.wi, w.pdf);
+                if (!(w.pdf > 0) || !std::isfinite(w.pdf)) continue;
+                w.f = sh::lobeEval(bsdf, record, slice, w.wi, w.pdf);
+                if (!(w.pdf > 0) || !sh::finite3(w.f)) continue;
+                ++made;
+            }
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const xl::Light& L = backend.light(i);
+                if (L.type == xl::Env || !backend.inSet(set, i)) continue;
+                double sum[3] = {0, 0, 0}, best = 0;
+                surface::V3 toward{0, 0, 0};
+                float distance = 0;
+                auto take = [&](const surface::V3& wi, const xl::Hit& lh, const surface::V3& li, const sh::Color& f, double weight) {
+                    const double c[3] = {li.x * f.x * weight, li.y * f.y * weight, li.z * f.z * weight};
+                    if (!std::isfinite(c[0] + c[1] + c[2])) return;
+                    for (int ch = 0; ch < 3; ++ch) sum[ch] += c[ch];
+                    if (lum3d(c) > best) best = lum3d(c), toward = wi, distance = lh.distance;
+                };
+                {
+                    const float r[3] = {0.5f, 0.5f, 0.5f};
+                    surface::V3 wi;
+                    xl::Hit lh;
+                    if (xl::sample(L, st.P, &st.N, r, wi, lh)) {
+                        float pdfL = 0, pdf = 0;
+                        const surface::V3 li = xl::eval(L, st.P, wi, lh, pdfL);
+                        const sh::Color f = sh::lobeEval(bsdf, record, slice, wi, pdf);
+                        if (pdfL > 0 && sh::finite3(f)) take(wi, lh, li, f, 1.0 / (double(pdfL) + over * double(std::max(0.0f, pdf))));
+                    }
+                }
+                for (int k = 0; k < made; ++k) {
+                    xl::Hit lh{};
+                    if (!xl::intersect(L, st.P, &st.N, ways[k].wi, 3.4e38f, lh)) continue;
+                    float pdfL = 0;
+                    const surface::V3 li = xl::eval(L, st.P, ways[k].wi, lh, pdfL);
+                    take(ways[k].wi, lh, li, ways[k].f, 1.0 / (std::max(0.0, double(pdfL)) + over * double(ways[k].pdf)));
+                }
+                if (!(best > 1e-4)) continue;
+                float near = std::max(0.0f, L.minShadowDistance), far = std::isfinite(distance) ? xl::HitEpsilonEnd * distance : INFINITY;
+                far = std::max(far - (L.clearRadiusFalloff > 0.0f ? 0.0f : L.clearRadius), near);
+                static thread_local unsigned rays = 0;
+                if ((++rays & 63u) == 0) glintsRays.fetch_add(64, std::memory_order_relaxed);
+                if (!backend.visible(hit.origin, toward, near, far)) continue;
+                for (int ch = 0; ch < 3; ++ch) (wide ? broad : out)[ch] += sum[ch];
+                any = true;
+            }
+        }
+        return any;
+    }
+public:
+    // What a hit shows beside its diffuse light (Options::light): its glow, its reflections and what lies behind it, as this
+    // view has them.
+    struct Rest {
+        double glow[3] = {0, 0, 0}, shown[3] = {0, 0, 0};
+        // Its broad reflections apart: the light they gather, how much of it they give back, how rough they are (0: none).
+        double wide[3] = {0, 0, 0}, tint[3] = {0, 0, 0}, rough = 0;
+    };
+    void restOf(const async::CpuScene& scene, const async::CpuBackend& backend, const ObjectStore& store, const surface::Ray& ray, const resume::Hit& hit,
+                const D3& nn, double foot, const Matter& m, const xpu2::interactive::shade::State& st, unsigned phase, int more, const float* soft, Rest& r) const {
+        // rdl2's visibility: what mirror reflections and mirror transmissions meet.
+        constexpr unsigned Mirrored = 64u, Through = 128u;
+        r = Rest{};
+        double got[3], much[3] = {lum3d(m.mirror[0].k), lum3d(m.mirror[1].k), lum3d(m.through)};
+        const double all = much[0] + much[1] + much[2];
+        for (int ch = 0; ch < 3; ++ch) r.glow[ch] = m.emission[ch];
+        static thread_local unsigned turn = 0;
+        const bool timed = (++turn & 15u) == 0;
+        auto clock = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        auto lap = [&](std::atomic<long long>& into) {
+            if (!timed) return;
+            const auto t = std::chrono::steady_clock::now();
+            into.fetch_add(16 * std::chrono::duration_cast<std::chrono::nanoseconds>(t - clock).count(), std::memory_order_relaxed), clock = t;
+        };
+        // The lights first, from the lobes the material was just read from (the reflections shade other surfaces).
+        // soft: the broad ones' light known already (softAt).
+        const bool broad = (much[0] > 0.004 && m.mirror[0].rough > op.lightGlint) || (much[1] > 0.004 && !soft);
+        if (much[1] > 0.004) {
+            r.rough = std::max(0.01, double(m.mirror[1].rough));
+            for (int ch = 0; ch < 3; ++ch) r.tint[ch] = std::max(double(m.mirror[1].k[ch]), 0.02 * much[1]), r.wide[ch] = soft ? soft[ch] : 0.0;
+        }
+        double wide[3];
+        if (broad && op.lightGlints && m.shaded && glints(scene, backend, st, hit, phase, more, soft != nullptr, got, wide))
+            for (int ch = 0; ch < 3; ++ch) {
+                r.shown[ch] += got[ch];
+                if (r.rough > 0 && !soft) r.wide[ch] += wide[ch] / r.tint[ch];
+            }
+        lap(glintsNs);
+        for (int q = 0; q < 2; ++q) {
+            const Matter::Mirror& k = m.mirror[q];
+            if (!(much[q] > 0.004)) continue;
+            if (q == 1) {
+                if (soft) continue;
+                if (op.lightSpread > 0) spread(scene, backend, store, hit, m.back, nn, k.rough, Mirrored, foot, phase, more, got);
+                else meets(scene, backend, store, hit.origin, m.back, Mirrored, foot, std::max(0.01, coneOf(k.rough)), op.lightBounces, op.lightPanes, got);
+                for (int ch = 0; ch < 3; ++ch) r.wide[ch] += got[ch];
+                continue;
+            }
+            meets(scene, backend, store, hit.origin, m.back, Mirrored, foot, std::max(0.01, coneOf(k.rough)), op.lightBounces, op.lightPanes, got);
+            for (int ch = 0; ch < 3; ++ch) r.shown[ch] += k.k[ch] * got[ch];
+        }
+        if (op.lightPanes > 0 && much[2] > 0.004 && (m.on.x != 0 || m.on.y != 0 || m.on.z != 0)) {
+            meets(scene, backend, store, hit.below, m.on, Through, foot, std::max(0.005, coneOf(m.throughRough)), op.lightBounces, op.lightPanes - 1, got);
+            for (int ch = 0; ch < 3; ++ch) r.shown[ch] += m.through[ch] * got[ch];
+        }
+        lap(meetsNs);
+    }
+
+private:
+    // A hit's node (Options::light): o.rgb is the store's light there where found.
+    void lightNode(const async::CpuScene& scene, const async::CpuBackend& backend, const ObjectStore& store, const surface::Ray& ray,
+                   const resume::Hit& hit, const D3& nn, double foot, bool found, Node& o) const {
+        const D3 way{ray.direction.x, ray.direction.y, ray.direction.z};
+        {
+            const double along = way.x * nn.x + way.y * nn.y + way.z * nn.z;
+            o.back[0] = float(way.x - 2 * along * nn.x), o.back[1] = float(way.y - 2 * along * nn.y), o.back[2] = float(way.z - 2 * along * nn.z);
+        }
+        Matter m;
+        xpu2::interactive::shade::State st;
+        {
+            static thread_local unsigned turn = 0;
+            const bool timed = (++turn & 15u) == 0;
+            const auto began = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+            matterOf(backend, ray, hit, m, &st);
+            if (timed)
+                matterNs.fetch_add(16 * std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - began).count(), std::memory_order_relaxed);
+        }
+        o.light = true, o.seen = found;
+        // Nothing in the store: what light it would get (guessAt); its object's mean by the way it faces where that is off.
+        const bool guessed = !found && m.diffused && op.lightGuess > 0 && op.lightFirst && guessAt(scene, backend, store, hit, ray.direction, foot, foot, o.fit);
+        if (!guessed && !store.facingLight(o.obj, nn, o.fit))
+            for (int ch = 0; ch < 3; ++ch) o.fit[ch] = found ? o.rgb[ch] : 0.5f;
+        for (int ch = 0; ch < 3; ++ch) o.lit[ch] = found ? o.rgb[ch] : o.fit[ch];
+        Rest r;
+        float soft[3];
+        const bool beside = softFrom_ && lum3d(m.mirror[1].k) > 0.004 && softAt(*softFrom_, o, std::max(0.01f, float(m.mirror[1].rough)), soft);
+        const int more = op.lightWide > 0 && !softFrom_ ? 1 << std::clamp(int(o.fold) - strideFold_, 0, 2) : 1;
+        restOf(scene, backend, store, ray, hit, nn, foot, m, st, o.phase, more, beside ? soft : nullptr, r);
+        float e[3], conf = 0;
+        const double strength = std::clamp(op.lightStrength, 0.0, 1.0);
+        double rest[3], got[3];
+        for (int ch = 0; ch < 3; ++ch) rest[ch] = r.glow[ch] + strength * r.shown[ch];
+        if (!m.diffused) {
+            // No diffuse colour of its own (a mirror, glass, black paint): nothing the store does not know of it.
+            if (store.has(o.obj | ObjectStore::SeenAs) &&
+                (store.lookup(hit.point, nn, way, foot, e, conf, nullptr, op.lookupUp, o.obj | ObjectStore::SeenAs) || store.facingLight(o.obj | ObjectStore::SeenAs, nn, e)))
+                for (int ch = 0; ch < 3; ++ch) rest[ch] += e[ch];
+            o.seen = true, o.conf = 1.0f;
+        }
+        const double here = m.presence;
+        if (here < 0.999) {
+            // Partly there: what lies straight behind it shows through.
+            meets(scene, backend, store, hit.below, ray.direction, ray.mask, foot, 0.002, op.lightBounces, op.lightPanes, got);
+            for (int ch = 0; ch < 3; ++ch) rest[ch] = here * rest[ch] + (1.0 - here) * got[ch];
+        }
+        for (int ch = 0; ch < 3; ++ch) {
+            o.mul[ch] = float(m.diffused ? here * m.diffuse[ch] : 0.0), o.add[ch] = float(std::isfinite(rest[ch]) ? std::max(0.0, rest[ch]) : 0.0);
+            o.a[ch] = float(m.diffuse[ch]);
+            o.wide[ch] = o.soft[ch] = float(std::isfinite(r.wide[ch]) ? std::max(0.0, r.wide[ch]) : 0.0), o.tint[ch] = float(strength * here * r.tint[ch]);
+        }
+        o.rough = float(r.rough);
+        lightColour(o);
+        for (int ch = 0; ch < 3; ++ch) o.raw[ch] = o.rgb[ch];
+        o.known = o.seen, o.weight = 1.0f;
+        if (!o.seen) o.conf = 0.0f;
+    }
+    // A cell's reflectance for a channel: its specular light over the brightness of the light it reflected, not over that
+    // channel's own (where one channel of the reflected light was all but none, its ratio went far past the others: purple,
+    // green and blue specks in a machine's reflections, 2026-12-16). The specular light gives the tint, so a coloured
+    // metal keeps its colour. Held to most; none where nothing was reflected.
+    static double reflectance(const ObjectStore::Parts& parts, int ch, double most) {
+        const double lum = 0.2126 * parts.reflected[0] + 0.7152 * parts.reflected[1] + 0.0722 * parts.reflected[2];
+        if (!(lum > 1e-4)) return 0.0;
+        return std::min(most, std::max(0.0, double(parts.specular[ch]) / lum));
+    }
     float draftLight_[3] = {1, 1, 1};
     bool draftLightSet_ = false;
     std::unordered_map<std::uint32_t, std::array<float, 3>> objLight_;
@@ -2963,9 +5276,10 @@ private:
     std::vector<xpu2::interactive::rheastore::SmoothNode> smoothNodes_;
     std::vector<float> smoothLight_, smoothOut_;
     // Nodes at multiples of the step, the last row and column at the picture's edge (the vectors kept, cleared).
-    static void layGrid(Grid& g, unsigned step, unsigned w, unsigned h) {
+    static void layGrid(Grid& g, unsigned step, unsigned w, unsigned h, unsigned threads) {
         g.step = step, g.gw = (w - 1) / step + 2, g.gh = (h - 1) / step + 2;
-        g.nodes.assign(size_t(g.gw) * g.gh, Node{});
+        g.nodes.resize(size_t(g.gw) * g.gh);
+        parallel(threads, g.gh, [&](size_t j) { std::fill_n(&g.nodes[j * g.gw], g.gw, Node{}); });
     }
     // The colours of the nodes the store did not answer for with confidence, interpolated from those it did (pullPush, each
     // node by its weight: whole where trusted, a little where the store's answer came from coarse cells, none where it had

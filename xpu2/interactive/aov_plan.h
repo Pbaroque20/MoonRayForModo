@@ -358,6 +358,7 @@ inline std::string replaceLpeAliases(const std::string& lpe) {
 struct Plan {
     std::vector<File> files;
     std::vector<const Output*> all;  // every output, in MoonRay's entry order
+    std::vector<std::string> order;  // the order they were asked for in (outputOrder), for a plan made of the same scene on another thread
     // The AOV schema.
     std::vector<Entry> entries;
     std::vector<const Output*> entryOutputs;
@@ -888,6 +889,7 @@ inline std::shared_ptr<Plan> buildPlan(const rdl::SceneContext& context) {
     p.checkpoint = p.resume || attribute<rdl::Bool>(sv, "checkpoint_active", false);
     p.checkpointMinutes = attribute<rdl::Float>(sv, "checkpoint_interval", 15.0f);
     std::vector<const rdl::RenderOutput*> renderOutputs(context.getAllRenderOutputs().begin(), context.getAllRenderOutputs().end());
+    p.order = outputOrder();
     if (!outputOrder().empty()) {
         const auto& order = outputOrder();
         auto rank = [&](const rdl::RenderOutput* ro) {

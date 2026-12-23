@@ -1536,8 +1536,9 @@ public:
     }
     // A copy of the film, consistent tile by tile, for a preview of an AOV: sums, counts, odd sums, the AOV
     // accumulators and closest depths, and the seconds each pixel took.
+    // stop: asked as it goes; once it says so the copy is left part way, of no use (its caller asks too).
     void snapshot(std::vector<double>& sums, std::vector<U32>& counts, std::vector<double>& odd, std::vector<double>& aov,
-                  std::vector<float>& depths, std::vector<double>& heat) {
+                  std::vector<float>& depths, std::vector<double>& heat, const std::function<bool()>* stop = nullptr) {
         sums.resize(sums_.size());
         counts.resize(counts_.size());
         odd.resize(odd_.size());
@@ -1546,6 +1547,7 @@ public:
         heat.resize(heat_.size());
         const U32 C = aovTables_.channels, K = aovTables_.closestCount;
         for (U32 tile = 0; tile < locks_.size(); ++tile) {
+            if (stop && tile % 64 == 0 && (*stop)()) return;
             auto& lock = locks_[tile].flag;
             while (lock.test_and_set(std::memory_order_acquire)) std::this_thread::yield();
             for (U32 p = 0; p < TilePixels; ++p) {
@@ -1948,6 +1950,7 @@ public:
             idle_.store(unsigned(workers_.size()), std::memory_order_release);
             closing_.store(false, std::memory_order_release);
             cancelled_.store(false, std::memory_order_release);
+            held_.store(false, std::memory_order_relaxed);
             started_ = std::chrono::steady_clock::now();
             parked_.store(0, std::memory_order_release);
             ++frame_;
@@ -1975,6 +1978,8 @@ public:
         cancelled_.store(true, std::memory_order_release);
         finish();
     }
+    // Held (Watch::hold): the workers finish the chunks they are on and take no more until let go, or the frame is ending.
+    void hold(bool on) { held_.store(on, std::memory_order_relaxed); }
     unsigned idle() const { return idle_.load(std::memory_order_acquire); }
     unsigned threads() const { return unsigned(workers_.size()); }
     // The tile worker w is rendering (~0u: none), for a host's outlines of the work; read from any thread.
@@ -2017,6 +2022,10 @@ private:
             }
         };
         while (!cancelled_.load(std::memory_order_acquire)) {
+            if (held_.load(std::memory_order_relaxed) && !closing_.load(std::memory_order_acquire)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                continue;
+            }
             if (retries.size()) {
                 setIdle(false);
                 if (size_t n = retries.pop(retry, 64)) {
@@ -2149,7 +2158,7 @@ private:
     HandoffTiles* handoff_ = nullptr;
     PassTables* tables_ = nullptr;
     std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
-    std::atomic<bool> closing_{false}, cancelled_{false};
+    std::atomic<bool> closing_{false}, cancelled_{false}, held_{false};
     bool stopMidChunk_ = false;  // begin's: realtime frames' workers stop between two samples
     std::atomic<unsigned> idle_{0}, parked_{0};
 };

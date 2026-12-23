@@ -33,7 +33,7 @@ QMC = ['-DXPU2_OPENQMC=1', '-I' + str(OPENQMC), '-I' + str(NVRTC_STD)]
 
 def build_gpu(source, out, report):
     """XPU2's GPU program as build_async.py makes it, with OpenQMC."""
-    for d in ('adaptive', 'material', 'maps', 'lights', 'lobes', 'volumes', 'volumemaps', 'dwa', 'dwalobes', 'extras'):
+    for d in ('adaptive', 'material', 'maps', 'lights', 'lobes', 'volumes', 'volumemaps', 'dwa', 'dwalobes', 'extras', 'rhea'):
         (out / d).mkdir()
     calls = ['-DXPU2_MATERIAL_MODULE=1', '-DXPU2_LIGHT_MODULE=1', '-DXPU2_LOBE_MODULE=1', '-DXPU2_EXTRAS_MODULE=1']
     rdc = ['--relocatable-device-code=true']
@@ -43,6 +43,7 @@ def build_gpu(source, out, report):
         'ptx_dwa': ('async_dwa.cu', out / 'dwa', FAST_FLAGS + rdc),
         'ptx_dwalobes': ('async_dwalobes.cu', out / 'dwalobes', FAST_FLAGS + rdc),
         'ptx_extras': ('async_extras.cu', out / 'extras', FAST_FLAGS + rdc),
+        'ptx_rhea': ('async_rhea.cu', out / 'rhea', FAST_FLAGS + calls),
         'ptx_maps': ('async_maps.cu', out / 'maps', FAST_FLAGS + rdc),
         'ptx_lights': ('async_lights.cu', out / 'lights', FAST_FLAGS + rdc),
         'ptx_lobes': ('async_lobes.cu', out / 'lobes', FAST_FLAGS + rdc),
@@ -51,7 +52,7 @@ def build_gpu(source, out, report):
         'ptx_chain': ('async_adaptive.cu', out / 'adaptive', FAST_FLAGS),
     }
     with ThreadPoolExecutor(len(jobs)) as pool:
-        futures = {k: pool.submit(compile_ptx, source, d, unit, HEADERS, flags + QMC) for k, (unit, d, flags) in jobs.items()}
+        futures = {k: pool.submit(compile_ptx, source, d, unit, HEADERS + (('rhea_light_core.h',) if k == 'ptx_rhea' else ()), flags + QMC) for k, (unit, d, flags) in jobs.items()}
         for k, f in futures.items():
             ptx, log = f.result()
             report[k] = str(ptx)

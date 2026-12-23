@@ -11,6 +11,7 @@
 #include <cstring>
 #include <algorithm>
 #include <tuple>
+#include <unordered_map>
 #include <numeric>
 #include <scene_rdl2/render/util/Random.h>
 namespace xpu2::interactive::cpu {
@@ -256,6 +257,51 @@ struct TextureContext {
     std::vector<std::shared_ptr<texture::File>>* textures = nullptr;
     unsigned* registers = nullptr;  // the most registers a map program has (the GPU's scratch for them)
     const std::vector<std::shared_ptr<texture::File>>* previous = nullptr;  // the previous plan's, for reuse
+    // The files this plan and the one before it hold, by path and by whether they are read for their alpha. A file held was
+    // admitted when it was opened and is there still, as it was (texture::File's read lease, a remote source): whether it
+    // is a file, and in the asset root, is asked for new ones alone. Asked for every map of every material, its folders
+    // looked at one by one, it took most of what a car's materials took to be read again after an edit of one.
+    std::unordered_map<std::string, std::shared_ptr<texture::File>> held;
+    std::unordered_map<std::string, unsigned> placed;  // where in textures
+    bool heldRead = false;
+    static std::string key(const std::string& path, bool alpha) { return path + (alpha ? "|a" : "|c"); }
+    const std::shared_ptr<texture::File>* find(const std::string& path, bool alpha) {
+        if (!heldRead) {
+            heldRead = true;
+            for (auto* files : {previous, const_cast<const std::vector<std::shared_ptr<texture::File>>*>(textures)})
+                if (files) for (auto& f : *files) held.emplace(key(f->name.string(), f->alpha), f);
+        }
+        const auto at = held.find(key(path, alpha));
+        return at == held.end() ? nullptr : &at->second;
+    }
+    // Which of textures something in this plan reads, and those read since touched was last cleared (one material's:
+    // cpu_scene.h, Plan::KeptMaterial).
+    std::vector<char> used;
+    std::vector<unsigned> touched;
+    unsigned use(unsigned i) {
+        if (used.size() <= i) used.resize(i + 1, 0);
+        used[i] = 1;
+        touched.push_back(i);
+        return i;
+    }
+    // Whether something was read that no edit of the objects a material reaches tells of: the active camera, the scene's
+    // variables, which tiles a folder holds, a file that is not there.
+    bool outside = false;
+};
+// What a class's maps have listed for them (MapProgramBuilder::regBuild), the same for each: made at the first of the class.
+// Forty strings made for every node of every material at each edit were most of what its materials took.
+struct MapClassLists {
+    std::set<std::string> names;
+    std::vector<std::pair<std::string, unsigned>> offsets;
+    unsigned floats = 0;
+    bool made = false;
+    void insert(const char* n) { if (!made) names.insert(n); }
+    void insert(const std::string& n) { if (!made) names.insert(n); }
+    void insert(std::initializer_list<const char*> all) { if (!made) names.insert(all.begin(), all.end()); }
+    MapClassLists& operator=(std::initializer_list<const char*> all) {
+        if (!made) names = std::set<std::string>(all.begin(), all.end());
+        return *this;
+    }
 };
 
 // A material's map program, built as its bound attributes are admitted.
@@ -279,10 +325,11 @@ struct MapProgramBuilder {
         // it has one, else the fatal colour). Refused, the whole scene went to MoonRay XPU ("Cannot lease immutable
         // texture") over one image moved away.
         std::error_code missing;
-        if (!remote::find(path) && !fs::is_regular_file(fs::path(path), missing)) {
+        if (!textures.find(path, alphaLookup) && !remote::find(path) && !fs::is_regular_file(fs::path(path), missing)) {
             std::printf("MoonRay XPU2: %s: cannot open texture \"%s\"; rendered without it, as MoonRay renders it\n",
                         o.getName().c_str(), path.c_str());
             std::fflush(stdout);
+            textures.outside = true;
             return shade::MapNoTexture;
         }
         return fileIndex(o, path);
@@ -294,6 +341,7 @@ struct MapProgramBuilder {
         const size_t at = path.find("<UDIM>");
         if (at == std::string::npos) return {};
         const fs::path pattern(path);
+        textures.outside = true;
         need(pattern.is_absolute(), o.getName() + ": a UDIM pattern must be absolute");
         // Compared by file name: the directory's listing joins with its own separator.
         const std::string file = pattern.filename().string();
@@ -327,25 +375,28 @@ struct MapProgramBuilder {
     unsigned fileIndex(const rdl::SceneObject& o, const std::string& path) {
         readsTextures = true;
         need(!textures.assetRoot.empty() && textures.textures && textures.system, "Textured preparation requires frozen asset admission");
-        texture::admittedPath(fs::path(path), textures.assetRoot);
         auto& table = *textures.textures;
+        const std::string key = TextureContext::key(path, alphaLookup);
+        const auto at = textures.placed.find(key);
+        if (at != textures.placed.end()) return textures.use(at->second);
         for (size_t i = 0; i < table.size(); ++i)
-            if (table[i]->name.string() == path && table[i]->alpha == alphaLookup) return unsigned(i);
+            if (table[i]->alpha == alphaLookup && table[i]->name.string() == path)
+                return textures.use(textures.placed[key] = unsigned(i));
         std::shared_ptr<texture::File> file;
-        if (textures.previous)
-            for (auto& old : *textures.previous)
-                if (old->name.string() == path && old->alpha == alphaLookup) file = old;
-        if (file) {
+        if (const auto* known = textures.find(path, alphaLookup)) {
+            file = *known;
             *textures.system = file->system;
         } else {
             if (!*textures.system) *textures.system = texture::system();
+            // (Its constructor refuses a path outside the asset root.)
             file = std::make_shared<texture::File>(fs::path(path), textures.assetRoot, *textures.system, alphaLookup);
+            textures.held.emplace(key, file);
         }
         // A sanity limit, not a table's size: textures are held one file each, their memory by the texture budgets. It
         // was 256 from XPU2's first texture work, and the user's attic scene (2026-12-11) went over to MoonRay XPU at it.
         need(table.size() < 65536, "At most 65536 textures");
         table.push_back(file);
-        return unsigned(table.size() - 1);
+        return textures.use(textures.placed[key] = unsigned(table.size() - 1));
     }
 
     // The more maps (shade_mapnodes_more.h): the attributes they read beside their lists, refusals, required
@@ -447,6 +498,7 @@ struct MapProgramBuilder {
         case shade::MapWireframe: polyVertices = true; break;
         case shade::MapDeformation: {
             required.push_back(shade::primKey("ref_P", shade::PrimVec3f));
+            textures.outside = true;
             const auto c = get<rdl::Rgb>(m.getSceneClass().getSceneContext()->getSceneVariables(), "fatal_color");
             params.insert(params.end(), {c.r, c.g, c.b});
             break;
@@ -479,6 +531,7 @@ struct MapProgramBuilder {
                 window[2] = get<rdl::Float>(m, "window_x_max");
                 window[3] = get<rdl::Float>(m, "window_y_max");
             }
+            textures.outside = true;
             const rdl::Mat4d r2w = renderToWorld(m);
             const rdl::SceneObject* camObj = get<rdl::SceneObject*>(m, "camera");
             const rdl::SceneObject& cam = camObj ? *camObj : *m.getSceneClass().getSceneContext()->getActiveCameras()[0];
@@ -614,14 +667,22 @@ struct MapProgramBuilder {
         const MapClass* c = mapClass(primvarReader ? std::string("UsdPrimvarReader") : cls);
         need(c != nullptr, m.getName() + ": map class " + cls + " is not shaded yet");
         // Every attribute of the class may hold any value; the shaded ones are read, the rest must be default.
-        std::set<std::string> listed, bound;
-        std::vector<std::pair<std::string, unsigned>> offsets;
-        unsigned floats = 0;
-        for (auto& a : c->attributes) {
-            listed.insert(a.name);
-            offsets.push_back({a.name, floats});
-            floats += mapAttrFloats(a.type);
+        static thread_local std::unordered_map<std::string, MapClassLists> classLists;
+        MapClassLists& listed = classLists[cls];
+        std::set<std::string> bound;
+        if (!listed.made) {
+            listed.names.clear();
+            listed.offsets.clear();
+            listed.floats = 0;
+            for (auto& a : c->attributes) {
+                listed.insert(a.name);
+                listed.offsets.push_back({a.name, listed.floats});
+                listed.floats += mapAttrFloats(a.type);
+            }
         }
+        // (By reference: another node of the class admitted from here, one this one is bound to, finds them made.)
+        const auto& offsets = listed.offsets;
+        const unsigned floats = listed.floats;
         shade::MapNodeHeader h{};
         std::vector<unsigned> udim;
         h.kind = c->kind;
@@ -704,7 +765,7 @@ struct MapProgramBuilder {
                      m.getName() + ": invalid Worley setting");
         }
         if (c->kind == shade::MapSwitchNormal)
-            for (int i = 0; i < 64; ++i) listed.insert("input" + std::to_string(i));
+            for (int i = 0; i < 64 && !listed.made; ++i) listed.insert("input" + std::to_string(i));
         if (c->kind == shade::MapCombineNormal) listed.insert({"input_1", "input_2"});
         if (c->kind == shade::MapProjectTriplanar || c->kind == shade::MapProjectTriplanarNormal || c->kind == shade::MapProjectCamera ||
             c->kind == shade::MapProjectPlanarNormal || c->kind == shade::MapProjectCameraNormal)
@@ -716,8 +777,9 @@ struct MapProgramBuilder {
                 listed.insert(n);
             need(!get<rdl::Bool>(m, "use_reference_space"), m.getName() + ": reference space (ref_P) is not shaded yet");
         }
-        moreListed(c->kind, m, listed);
-        attributes(m, listed, bound);
+        if (!listed.made) moreListed(c->kind, m, listed.names);
+        listed.made = true;
+        attributes(m, listed.names, bound);
         std::vector<float> params(floats, 0.0f);
         if (primvarReader) {
             // UsdPrimvarReader_<type>: varname's special values, else a primitive attribute of the type.
