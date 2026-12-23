@@ -196,7 +196,13 @@ class Renderer(QtCore.QObject):
         self.moonlightipr.output.connect(self._consume_log)
         self.moonlightipr.ready.connect(self._moonlightipr_ready)
         self.moonlightipr.memory_image.connect(self._moonlightipr_memory)
-        self.moonlightipr.warnings.connect(self.notices.emit)
+        self.moonlightipr.warnings.connect(self._moonlightipr_said)
+        # A display filter's buffer while MoonLightIPR renders: its pictures through the filter (live_filters).
+        from .live_filters import LiveFilters
+        from .moonlightipr_aovs import kind as moonlightipr_kind
+        self.live_filters=LiveFilters(self,lambda picture:self.moonlightipr.aov(moonlightipr_kind(picture),picture))
+        self.live_filters.made.connect(self._moonlightipr_filtered)
+        self.live_filters.said.connect(self._moonlightipr_filter_said)
         self.moonlightipr.failed.connect(self.failed.emit)
         self.moonlightipr.status.connect(self.status.emit)
         self.moonlightipr.compiling.connect(self._moonlightipr_compiling)
@@ -306,7 +312,10 @@ class Renderer(QtCore.QObject):
         # gathers that one (moonlightipr_aovs).
         if moonlightipr:
             from .moonlightipr_aovs import AOVS as MOONLIGHTIPR_AOVS
-            if snapshot.get('preview_buffer','beauty') not in MOONLIGHTIPR_AOVS:snapshot=dict(snapshot,preview_buffer='beauty')
+            from .entities import FILTER_PREFIX
+            wanted=snapshot.get('preview_buffer','beauty')
+            # A display filter's buffer stays chosen: it is made here from MoonLightIPR's pictures (live_filters).
+            if wanted not in MOONLIGHTIPR_AOVS and not wanted.startswith(FILTER_PREFIX):snapshot=dict(snapshot,preview_buffer='beauty')
         if not output and not linear_preview:
             # MoonRay's realtime (CPU, XPU or XPU2) shows its picture as it renders: no word on buffers to come.
             self.buffers.quiet=bool(snapshot.get('_realtime') or snapshot.get('_ipr'))
@@ -629,6 +638,7 @@ class Renderer(QtCore.QObject):
         caches on disk are written to a part file renamed into place (cpu_scene.h, rhea_cache.h): a kill loses at most
         the one being written, and never leaves half of one."""
         names=self.running_processes()
+        self.live_filters.end()
         if not names:return []
         # Nothing is said on the status line (the user, 2026-12-22: "keep the status session indications silent, it's
         # too verbose"): a render under way is stopped where it stands, and one kept loaded and idle simply ended.
@@ -754,7 +764,7 @@ class Renderer(QtCore.QObject):
         self.moonlightipr_serial+=1
         # MoonLightIPR denoises when its denoised beauty was the buffer chosen as the render was asked for, and then
         # has both pictures: the denoised one and the beauty as it is rendered. Which is shown is the buffer chosen.
-        self.moonlightipr_denoises=bool(getattr(self,'moonlightipr_wanted',False))
+        self.moonlightipr_denoises=bool(getattr(self,'moonlightipr_wanted',False)) or (self._filtering(self.buffers.key) and self._scene_denoises())
         # Kept for the label beside the picture, which says how many samples a pixel it gathers.
         once=getattr(self,'moonlightipr_once',None)
         # A step of a drag: its first samples alone (DRAG_SAMPLES), flat out, the picture then held until the next step.
@@ -770,16 +780,65 @@ class Renderer(QtCore.QObject):
         # The picture sent: the denoised one where the list names Denoised Beauty (moonlightipr_wanted, said by the panel
         # once its list is settled for this render), else the beauty; an AOV chosen is sent in its place. Not by the
         # buffer chosen here, which is the beauty for both, the denoised picture coming under the beauty's name.
-        self.moonlightipr.view(self.moonlightipr_denoises or self.buffers.key not in ('beauty', 'denoised_beauty'))
-        # And gathers the AOV looked at, where it is one of its own.
-        from .moonlightipr_aovs import kind
-        self.moonlightipr.aov(kind(self.buffers.key),self.buffers.key)
+        if not self._moonlightipr_look(self.buffers.key):
+            self.moonlightipr.view(self.moonlightipr_denoises or self.buffers.key not in ('beauty', 'denoised_beauty'))
+            # And gathers the AOV looked at, where it is one of its own.
+            from .moonlightipr_aovs import kind
+            self.moonlightipr.aov(kind(self.buffers.key),self.buffers.key)
         # A scene read with the shutter's ends for the motion vectors, motion blur off: held at the frame's own moment
         # of the shutter (its ends are frames before and after it), the motion kept for the vectors.
         steps=request['snapshot'].get('motion_steps') or []
         held=len(steps)==2 and not getattr(self,'moonlightipr_blur',False) and not getattr(self,'moonlightipr_samples',None)
         moment=(-float(steps[0])/(float(steps[1])-float(steps[0]))) if held and float(steps[1])>float(steps[0]) else 0.5
         self.moonlightipr.vectors(held,min(1.0,max(0.0,moment)))
+
+    def _filtering(self,key):
+        from .entities import FILTER_PREFIX
+        return str(key).startswith(FILTER_PREFIX)
+
+    def _scene_denoises(self):
+        """Whether the scene names a denoiser (Render Settings > Denoiser)."""
+        try:return denoising.settings(self.active['snapshot'].get('denoising',{}))['engine']!='off'
+        except (AttributeError,KeyError,TypeError,ValueError):return False
+
+    def _moonlightipr_look(self,key,again=False):
+        """The buffer now looked at, where it is a display filter's: MoonLightIPR sends the picture it is made from, the
+        denoised one where the scene names a denoiser (the film's grain goes over the denoised picture, as MoonRay's
+        does: denoised_filters), and that goes through the filter (live_filters). again: where it was another buffer
+        before, the picture there is goes through it now (not at each edit, which says again what is looked at). Returns
+        whether it was a filter's."""
+        if not self._filtering(key) or not self.active:
+            self.live_filters.choose(None)
+            return False
+        again=again and key!=self.live_filters.key
+        self.live_filters.choose(key,self.active['snapshot'],self.active['runtime'])
+        self.moonlightipr.view(self._scene_denoises())
+        from .moonlightipr_aovs import kind
+        picture=self.live_filters.begin()
+        self.moonlightipr.aov(kind(picture),picture)
+        if again:
+            # From the beauty shown last, where there is one, at once: a render stopped has no other to send.
+            held=(self.buffers.progressive_frames.get('beauty') or {}).get('linear',{}).get('beauty')
+            if held and picture=='beauty':self.live_filters.take((self.moonlightipr_serial,'beauty')+tuple(held))
+            self.moonlightipr.again()
+        return True
+
+    def _moonlightipr_filtered(self,packet):
+        """A display filter's picture (live_filters), shown as MoonLightIPR's own are, the beauty it was made from kept with
+        it: what choosing Beauty shows at once, and Export AOVs writes."""
+        if not self._moonlightipr_shown(packet):return
+        self.moonlightipr_frame=packet
+        self._moonlightipr_flush()
+
+    def _moonlightipr_said(self,warnings):
+        self._moonlightipr_warnings=list(warnings)
+        self.notices.emit(list(warnings))
+
+    def _moonlightipr_filter_said(self,text):
+        """Why a display filter shows the beauty, among the scene's notices."""
+        said=getattr(self,'_moonlightipr_warnings',[])
+        self.status.emit(text)
+        if not any(text==held for held in said):self.notices.emit(list(said)+[text])
 
     def _moonlightipr_shown(self,packet):
         """Whether a frame is for showing: of the scene last asked for or, while newer edits wait their turn (a drag), of
@@ -806,7 +865,8 @@ class Renderer(QtCore.QObject):
                 if len(known)>=4:known.clear()
                 known[key]=table(display,runtime,cache_folder())
             made=known[key]
-            self.moonlightipr.display_table=str(made) if made else None
+            # None while a display filter is looked at: a drag's steps then come as numbers, for the filter, not drawn.
+            self.moonlightipr.display_table='' if self._filtering(self.buffers.key) else str(made) if made else None
         except Exception:pass
 
     def _moonlightipr_memory(self,packet):
@@ -818,8 +878,9 @@ class Renderer(QtCore.QObject):
             self.buffers.show_ready(packet[2],packet[3],packet[4])
             self.frames_shown=getattr(self,'frames_shown',0)+1
             return
-        self.moonlightipr_frame=packet
-        self._moonlightipr_flush()
+        if not self.live_filters.take(packet):
+            self.moonlightipr_frame=packet
+            self._moonlightipr_flush()
         self._moonlightipr_hold_first(packet[0])
 
     def _moonlightipr_hold_first(self,serial):
@@ -865,10 +926,11 @@ class Renderer(QtCore.QObject):
         if packet is None or not self._moonlightipr_shown(packet):return
         if self.buffers.busy():return # retried when the conversion in flight reports back
         self.moonlightipr_frame=None
-        serial,key,width,height,pixels=packet
+        serial,key,width,height,pixels=packet[:5]
         self.moonlightipr_newest=serial
         try:
-            self.buffers.publish_memory(key,width,height,pixels,self.active['runtime'],self.active['snapshot'],self.backend_status)
+            self.buffers.publish_memory(key,width,height,pixels,self.active['runtime'],self.active['snapshot'],self.backend_status,
+                                        beside=packet[5] if len(packet)>5 else None)
             self.frames_shown=getattr(self,'frames_shown',0)+1
         except (ValueError,OSError) as exc:self.status.emit('Progressive display skipped: '+str(exc))
 
@@ -889,6 +951,7 @@ class Renderer(QtCore.QObject):
 
     def _moonlightipr_ready(self,serial):
         if self.closed or self.canceled or not self.using_moonlightipr or serial!=self.moonlightipr_serial:return
+        self.live_filters.done(serial)
         self.finished.emit('')
 
     def _begin_pass(self, generation):
@@ -1270,6 +1333,7 @@ class Renderer(QtCore.QObject):
         if getattr(self,'using_moonlightipr',False):
             # MoonLightIPR has its beauty and its denoised picture both: it sends the one now chosen. An AOV of its own
             # it gathers from then on, rendering again from the start (moonlightipr_aovs).
+            if self._moonlightipr_look(key,again=True):return
             from .moonlightipr_aovs import kind
             self.moonlightipr.aov(kind(key),key)
             if not kind(key):self.moonlightipr.view(key!='beauty')
@@ -1605,6 +1669,7 @@ class Renderer(QtCore.QObject):
             self.writer.abandoned = True;self.writer.wait(5000)
         self.session.close()
         self.moonlightipr.close()
+        self.live_filters.close()
         self.buffers.close()
         if self.process.state() != QtCore.QProcess.NotRunning:
             self.process.waitForFinished(2000)

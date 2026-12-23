@@ -64,23 +64,14 @@ def remade(snapshot, others=False):
 
 def variables(snapshot, width, height, output_file=None):
     """The scene's variables as the display filters read them, as the scene MoonRay renders has them (rdla): the frame
-    (a film's grain moving from frame to frame), the image and its overscan windows (the grain's pixels), the scene's
-    scale (the depth of field filter), and the camera's film width, by which a dwVintageFilter sizes its grain (a
-    perspective, tilt-shift or vintage camera's; 36 mm for any other, as for none)."""
-    from .rdla import number, overscan_lines
-    entity = entities.render_camera(snapshot)
-    camera = snapshot.get('camera') or {}
-    if entity is not None:
-        film = entities.value(entity, 'film_width_aperture') if entity['class'] in entities.PERSPECTIVE_CAMERAS else None
-    else:
-        film = camera.get('film_mm', 36.0) if camera.get('projection', 'persp') != 'ortho' else None
-    lines = ['local camera = PerspectiveCamera("/modo/camera") {', '  ["film_width_aperture"] = %s,' % number(float(film)), '}'] if film is not None else []
+    (a film's grain moving from frame to frame), the image and its overscan windows (the grain's pixels) and the scene's
+    scale (the depth of field filter). What filters read off the camera they carry themselves (entities.told_the_camera)."""
+    from .rdla import overscan_lines
     frame = snapshot.get('frame')
-    lines += ['SceneVariables {', *(['  ["camera"] = camera,'] if film is not None else []), '  ["scene_scale"] = 1,',
-              *(['  ["frame"] = %d,' % max(0, int(round(float(frame))))] if frame is not None else []),
-              '  ["image_width"] = %d,' % int(width), '  ["image_height"] = %d,' % int(height),
-              *overscan_lines(snapshot, width, height, output_file), '}']
-    return lines
+    return ['SceneVariables {', '  ["scene_scale"] = 1,',
+            *(['  ["frame"] = %d,' % max(0, int(round(float(frame))))] if frame is not None else []),
+            '  ["image_width"] = %d,' % int(width), '  ["image_height"] = %d,' % int(height),
+            *overscan_lines(snapshot, width, height, output_file), '}']
 
 
 def reads_others(snapshot):

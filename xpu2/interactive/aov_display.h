@@ -7,7 +7,8 @@
 // size, padded with zeros, rows from the bottom, read through a window about each 8 by 8 tile (clamped at the
 // buffer's edges) or whole; another display filter's output, read through its tiles (clamped at the image's edge).
 // Each filter runs a row of a tile at a time, VLEN pixels across (the last repeated past the tile's edge); one with a
-// missing input is the scene's fatal colour.
+// missing input is the scene's fatal colour. Its tiles are spread over the processor's threads, as MoonRay's are: on
+// one, a dwVintageFilter's halation held a 1920 by 1080 picture up for seconds.
 #pragma once
 #include "aov_plan.h"
 #include "aov_write.h"
@@ -16,9 +17,13 @@
 #include <scene_rdl2/common/math/ispc/Typesv.h>
 #include <scene_rdl2/scene/rdl2/DisplayFilter.h>
 #include <scene_rdl2/scene/rdl2/SceneVariables.h>
+#include <algorithm>
+#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <thread>
 
 namespace xpu2::interactive::aov {
 
@@ -58,23 +63,27 @@ public:
     // After a frame: each display filter output's pixels (three floats a pixel, the film's rows from the bottom), in
     // the plan's order of display filter outputs.
     void run(const Plan& plan, const async::RenderResult& r, std::vector<std::vector<float>>& results) {
+        // One at a time: the view's picture and a save under way (Safe Denoising, on a thread of its own) use the same
+        // buffers. Held here too, so that it outlives filters made anew meanwhile.
+        const std::shared_ptr<std::mutex> one = running_;
+        const std::lock_guard<std::mutex> lock(*one);
         const scene_rdl2::math::Color fatal = real_->getSceneVariables().get(rdl::SceneVariables::sFatalColor);
         // The AOV nodes' buffers: the outputs' values as snapshots resolve them.
-        std::vector<float> v(64);
         for (Node& n : dag_) {
             if (n.type != NodeAov) continue;
-            const U32 channels = U32(n.output->channels.size());
-            if (v.size() < channels) v.resize(channels);
+            const size_t channels = std::max<size_t>(64, n.output->channels.size());
             uint8_t* data = n.buffer->getData();
             const size_t pixelBytes = n.buffer->getSizeOfPixel();
             std::fill(data, data + size_t(alignedWidth_) * alignedHeight_ * pixelBytes, uint8_t(0));
-            for (U32 y = 0; y < height_; ++y)
+            spread(height_, 16, [&](unsigned, U32 y) {
+                std::vector<float> v(channels);
                 for (U32 x = 0; x < width_; ++x) {
                     outputValues(plan, *n.output, r, size_t(y) * width_ + x, v.data());
                     // A visibility AOV is read as its ratio (snapshotVisibilityBuffer), the third of a resumable one's.
                     const float* src = n.output->result == ResultVisibilityAov && plan.resumable ? v.data() + 2 : v.data();
                     std::memcpy(data + (size_t(y) * alignedWidth_ + x) * pixelBytes, src, pixelBytes);
                 }
+            });
         }
         // The display filters, each after the filters it reads (prepareFatalBuffers: one with a missing input is the
         // fatal colour throughout).
@@ -86,8 +95,8 @@ public:
                 continue;
             }
             buf.clear(scene_rdl2::math::Vec3f(0.0f));
-            for (U32 ty = 0; ty < alignedHeight_ / 8; ++ty)
-                for (U32 tx = 0; tx < alignedWidth_ / 8; ++tx) runTile(n, tx, ty);
+            const U32 across = alignedWidth_ / 8;
+            spread(across * (alignedHeight_ / 8), 16, [&](unsigned thread, U32 t) { runTile(n, n.inputs[thread], t % across, t / across); });
         }
         results.clear();
         for (rdl::SceneObject* ro : outputs_) {
@@ -118,9 +127,23 @@ private:
         std::shared_ptr<VariablePixelBuffer> buffer;
         std::vector<int> children;                   // a filter's inputs' nodes (-1: missing)
         std::vector<int> windows;                    // their window widths
-        std::vector<std::unique_ptr<df::InputBuffer>> inputs;
+        std::vector<std::vector<std::unique_ptr<df::InputBuffer>>> inputs;  // by thread, then by input
         bool bad = false;                            // an input is missing: the fatal colour
     };
+
+    // f(thread, i) for every i below count, share at a time, over the processor's threads. A tile's rows stay on one
+    // thread, one after another: a filter may keep what they share (vintage/VintageFilter.ispc).
+    template <class F>
+    void spread(U32 count, U32 share, const F& f) const {
+        std::atomic<U32> next{0};
+        std::vector<std::thread> pool;
+        for (unsigned k = 0; k < threads_; ++k)
+            pool.emplace_back([&, k] {
+                for (U32 i; (i = next.fetch_add(share)) < count;)
+                    for (const U32 e = std::min(i + share, count); i < e; ++i) f(k, i);
+            });
+        for (std::thread& t : pool) t.join();
+    }
 
     // A proxy object's copy in the real context (display filters, render outputs; other references are left empty).
     rdl::SceneObject* copy(const rdl::SceneObject& o) {
@@ -246,24 +269,27 @@ private:
             order_.push_back(i);
         };
         for (size_t i = 0; i < dag_.size(); ++i) visit(int(i));
-        // The input buffers (createInputBuffers): a window rounded to whole tiles about the tile, or the whole buffer.
+        // The input buffers (createInputBuffers), each thread's own: a window rounded to whole tiles about the tile, or
+        // the whole buffer.
         for (Node& n : dag_) {
             if (n.type != NodeFilter) continue;
-            for (size_t k = 0; k < n.children.size(); ++k) {
-                n.inputs.emplace_back();
-                if (n.children[k] < 0) continue;
-                const Node& c = dag_[size_t(n.children[k])];
-                auto in = std::make_unique<df::InputBuffer>();
-                if (n.windows[k] == 0) {
-                    in->init(c.buffer);
-                    in->setStartPixel(0, 0);
-                } else {
-                    const int w = n.windows[k] - 1;
-                    const int window = int(std::max(VLEN / 8u, 1u) + 2 * (w / 8 + (w % 8 > 0))) * 8;
-                    in->init(c.buffer->getFormat(), unsigned(window), unsigned(window));
+            n.inputs.resize(threads_);
+            for (auto& mine : n.inputs)
+                for (size_t k = 0; k < n.children.size(); ++k) {
+                    mine.emplace_back();
+                    if (n.children[k] < 0) continue;
+                    const Node& c = dag_[size_t(n.children[k])];
+                    auto in = std::make_unique<df::InputBuffer>();
+                    if (n.windows[k] == 0) {
+                        in->init(c.buffer);
+                        in->setStartPixel(0, 0);
+                    } else {
+                        const int w = n.windows[k] - 1;
+                        const int window = int(std::max(VLEN / 8u, 1u) + 2 * (w / 8 + (w % 8 > 0))) * 8;
+                        in->init(c.buffer->getFormat(), unsigned(window), unsigned(window));
+                    }
+                    mine.back() = std::move(in);
                 }
-                n.inputs.back() = std::move(in);
-            }
         }
     }
     // An output's AOV node (createChildAovNodes): its values, one, two or three floats a pixel.
@@ -286,11 +312,11 @@ private:
 
     // runDisplayFilter for one tile: its inputs gathered (grabAovInput, grabDisplayFilterInput), then filterv a row at
     // a time.
-    void runTile(Node& n, U32 tx, U32 ty) {
+    void runTile(Node& n, std::vector<std::unique_ptr<df::InputBuffer>>& mine, U32 tx, U32 ty) {
         const U32 minX = tx * 8, minY = ty * 8, maxX = std::min(minX + 8, width_), maxY = std::min(minY + 8, height_);
         if (minX >= width_ || minY >= height_) return;
         for (size_t k = 0; k < n.children.size(); ++k) {
-            df::InputBuffer* in = n.inputs[k].get();
+            df::InputBuffer* in = mine[k].get();
             const Node& c = dag_[size_t(n.children[k])];
             if (in->getPixelBuffer() == c.buffer.get()) continue;  // the whole buffer
             const VariablePixelBuffer& src = *c.buffer;
@@ -351,7 +377,7 @@ private:
             }
         }
         std::vector<const df::InputBuffer*> inputs;
-        for (const auto& in : n.inputs) inputs.push_back(in.get());
+        for (const auto& in : mine) inputs.push_back(in.get());
         auto& out = n.buffer->getFloat3Buffer();
         const U32 columns = maxX - minX;
         for (U32 row = 0; row < maxY - minY; ++row) {
@@ -372,6 +398,8 @@ private:
     }
 
     U32 width_ = 0, height_ = 0, alignedWidth_ = 0, alignedHeight_ = 0;
+    unsigned threads_ = std::max(1u, std::min(64u, std::thread::hardware_concurrency()));
+    std::shared_ptr<std::mutex> running_ = std::make_shared<std::mutex>();
     std::unique_ptr<rdl::SceneContext> real_;
     std::map<std::string, rdl::SceneObject*> copies_;
     std::vector<rdl::SceneObject*> outputs_;

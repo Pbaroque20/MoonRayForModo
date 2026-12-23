@@ -330,7 +330,8 @@ class Session(QtCore.QObject):
         # The display table a followed drag's pictures are drawn through (display_table), said before every scene as the
         # AOV is: the session reads it once.
         table = getattr(self, 'display_table', None)
-        if table: self.process.write(('display 0 %s\n' % table).encode('utf-8'))
+        # An empty one lets go of it: a display filter is looked at, and has to have the drag's pictures as numbers.
+        if table is not None: self.process.write(('display 0 %s\n' % table).encode('utf-8'))
         self.process.write(('scene %d %s\n' % (request['id'], path)).encode('utf-8'))
         self.sent = dict(request, keys=keys, path=path, written=drag_timing.now())
         self.current = request['id']
@@ -463,6 +464,11 @@ class Session(QtCore.QObject):
         self.aov_now = now
         if self.running() and not self.stopping and not self.closed:
             self.process.write(('aov %d %s\n' % now).encode('utf-8'))
+
+    def again(self):
+        """Have the picture looked at sent once more, as it stands: a display filter just chosen is made from it."""
+        if self.running() and not self.stopping and not self.closed:
+            self.process.write(('aov %d %s\n' % self.aov_now).encode('utf-8'))
 
     def vectors(self, held, moment=0.5):
         """Hold the scenes that follow at one moment of the shutter (0 its opening, 1 its closing): the motion vectors

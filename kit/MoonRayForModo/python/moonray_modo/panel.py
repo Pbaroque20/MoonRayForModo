@@ -2110,6 +2110,7 @@ class Panel(Tools, QtWidgets.QWidget):
         (moonlightipr_aovs): the list then holds those. It shows the beauty unless another is chosen by hand, and choosing
         the denoised one is what has MoonLightIPR denoise. The other buffers are MoonRay's."""
         from .moonlightipr_aovs import AOVS as MOONLIGHTIPR_AOVS,OWN_KEYS
+        from .entities import FILTER_PREFIX
         only=self._engine()=='moonlightipr'
         self._order_buffers(only)
         denoises=self._moonlightipr_denoises()
@@ -2141,7 +2142,7 @@ class Panel(Tools, QtWidgets.QWidget):
             denoised=key=='denoised_beauty'
             if checking:hidden=key!='pbr_validity'
             elif xpu2_realtime:hidden=True
-            else:hidden=(low or (denoised and not on) or (only and not ((denoises and denoised) or key in MOONLIGHTIPR_AOVS))
+            else:hidden=(low or (denoised and not on) or (only and not ((denoises and denoised) or key in MOONLIGHTIPR_AOVS or str(key).startswith(FILTER_PREFIX)))
                          or (not only and key in OWN_KEYS) or (key=='pbr_validity' and not validity)
                          or ((key in MOONLIGHTIPR_AOVS if only else key in options.AOVS) and key not in ticked))
             self.buffer.view().setRowHidden(row,hidden)
@@ -2166,8 +2167,8 @@ class Panel(Tools, QtWidgets.QWidget):
             if self.buffer.currentData() in OWN_KEYS:self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
             return
         shown=self.buffer.currentData()
-        # An AOV MoonLightIPR gathers stays chosen.
-        if shown in MOONLIGHTIPR_AOVS:return
+        # An AOV MoonLightIPR gathers stays chosen, and a display filter, which is made from its pictures (live_filters).
+        if shown in MOONLIGHTIPR_AOVS or str(shown).startswith(FILTER_PREFIX):return
         # A playblast or Render Animation with MoonLightIPR chooses the picture itself: the beauty while a frame renders,
         # then the denoised one (playblast._settled). Put back to the denoised picture under it at each frame, the beauty
         # it kept was the denoised picture already, and asking for the denoised one then changed nothing: "Animation

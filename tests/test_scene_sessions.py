@@ -186,6 +186,7 @@ class EndAll(unittest.TestCase):
         calls = []
         renderer = SimpleNamespace(stop=lambda quiet=False: calls.append(('stop', quiet)),
                                    moonlightipr=SimpleNamespace(end_now=lambda: calls.append('end moonlightipr')),
+                                   live_filters=SimpleNamespace(end=lambda: calls.append('end filters')),
                                    pending=None, progress_timer=SimpleNamespace(isActive=lambda: rendering))
         qt = SimpleNamespace(QProcess=SimpleNamespace(NotRunning=0))
         running, _ = method(RENDER, 'running_processes', QtCore=qt)
@@ -200,17 +201,18 @@ class EndAll(unittest.TestCase):
     def test_a_render_under_way_is_stopped_quietly(self):
         renderer, calls, end_all = self.renderer(session=True, moonlightipr=True, own=True)
         self.assertEqual(end_all(renderer), ['MoonRay XPU2', 'MoonLightIPR', 'MoonRay'])
-        self.assertEqual(calls, [('stop', True), 'end moonlightipr'])
+        # And the display filters' program with them (live_filters), first: it holds the last scene's pictures.
+        self.assertEqual(calls, ['end filters', ('stop', True), 'end moonlightipr'])
 
     def test_one_kept_loaded_and_idle_is_simply_ended(self):
         renderer, calls, end_all = self.renderer(session=True)
         self.assertEqual(end_all(renderer), ['MoonRay XPU2'])
-        self.assertEqual(calls, ['session stop', 'end moonlightipr'])
+        self.assertEqual(calls, ['end filters', 'session stop', 'end moonlightipr'])
 
     def test_nothing_running_is_left_alone(self):
         renderer, calls, end_all = self.renderer(rendering=True)
         self.assertEqual(end_all(renderer), [])
-        self.assertEqual(calls, [])
+        self.assertEqual(calls, ['end filters'])
 
     def test_a_quiet_stop_says_nothing(self):
         _, source = method(RENDER, 'stop')

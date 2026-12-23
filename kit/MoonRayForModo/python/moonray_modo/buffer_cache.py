@@ -132,12 +132,14 @@ class BufferCache(QtCore.QObject):
         drag_timing.add('ready',drag_timing.now()-began)
         self.image_object.emit(image)
 
-    def publish_memory(self,key,width,height,pixels,runtime,snapshot,backend):
+    def publish_memory(self,key,width,height,pixels,runtime,snapshot,backend,beside=None):
+        """A picture in memory, shown where it is of the buffer chosen. beside: others that belong with it, {key: (width,
+        height, pixels)}, kept and not shown (the beauty a display filter's picture was made from, live_filters)."""
         if self.closed:return
         self.ready_shown=False
         if self.worker is not None or self.process.state()!=QtCore.QProcess.NotRunning:
             # Held, the newest in place of any before it, and shown when the converter is done (_release_held).
-            self.held_memory=(key,width,height,pixels,runtime,snapshot,backend)
+            self.held_memory=(key,width,height,pixels,runtime,snapshot,backend,beside)
             return
         if not 0<len(pixels) or len(pixels)!=width*height*12:raise ValueError('Invalid shared image size')
         folder=self.root/uuid.uuid4().hex;folder.mkdir()
@@ -146,6 +148,9 @@ class BufferCache(QtCore.QObject):
                'arrived':drag_timing.now()}
         if self.progressive_scene is not snapshot:self.progressive_frames.clear()
         self.progressive_scene=snapshot;self.progressive=frame
+        for other,held in (beside or {}).items():
+            if other!=key and len(held[2])==held[0]*held[1]*12:
+                frame['linear'][other]=tuple(held);self.progressive_frames.pop(other,None);self.progressive_frames[other]=frame
         self.progressive_frames.pop(key,None);self.progressive_frames[key]=frame
         # Bound float AOV storage. Re-selecting an evicted AOV requests another snapshot.
         while sum(sum(len(v[2]) for v in f.get('linear',{}).values()) for f in self.progressive_frames.values())>128*1024*1024:

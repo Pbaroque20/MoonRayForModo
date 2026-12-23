@@ -675,13 +675,14 @@ class Tools:
         its own AOVs, motion vectors where the scene was read with the shutter's ends (which it is where something moves,
         panel._capture_preview). (the scene, the buffers as (key, name)); ValueError where nothing is rendered yet."""
         from . import moonlightipr_aovs
+        from .entities import FILTER_PREFIX
         snapshot = self.renderer.buffers.progressive_scene
         if snapshot is None or self._moonlightipr_linear('beauty') is None:
             raise ValueError('Render with MoonLightIPR first; its picture and AOVs are what is exported.')
         listed = [(self.buffer.itemData(i), self.buffer.itemText(i)) for i in range(self.buffer.count())]
         moved = len(snapshot.get('motion_steps') or []) == 2
         return snapshot, [(key, name) for key, name in listed if key == 'beauty'
-                          or (key == 'denoised_beauty' and self._denoiser_on())
+                          or (key == 'denoised_beauty' and self._denoiser_on()) or str(key).startswith(FILTER_PREFIX)
                           or (key in moonlightipr_aovs.AOVS and (key != 'motion_vectors' or moved))]
 
     def _moonlightipr_fetch(self, keys):
@@ -699,8 +700,27 @@ class Tools:
         snapshot = buffers.progressive_scene
         kept_aov, kept_view = session.aov_now, getattr(session, 'denoised_view', True)
         pictures, self._moonlightipr_skipped = {}, []
+        # A display filter looked at has no picture meanwhile: what the session sends is for here (live_filters).
+        from .entities import FILTER_PREFIX
+        renderer.live_filters.hold(True)
         try:
             for key in keys:
+                if key.startswith(FILTER_PREFIX):
+                    # The session has none of these: the one shown as it is, any other made now from its pictures.
+                    before = self._moonlightipr_linear(key)
+                    if key != buffers.key or before is None:
+                        renderer.live_filters.hold(False)
+                        renderer._moonlightipr_look(key, again=True)
+                        ends = time.monotonic() + 30
+                        while time.monotonic() < ends and self._moonlightipr_linear(key) in (None, before):
+                            QtWidgets.QApplication.processEvents()
+                            time.sleep(0.02)
+                        renderer.live_filters.hold(True)
+                        if self._moonlightipr_linear(key) in (None, before):
+                            self._moonlightipr_skipped.append(key + ' (not made)')
+                            continue
+                    pictures[key] = self._moonlightipr_linear(key)
+                    continue
                 aov = (0, 'none') if key in ('beauty', 'denoised_beauty') else (moonlightipr_aovs.kind(key), key)
                 view = key == 'denoised_beauty' if key in ('beauty', 'denoised_beauty') else getattr(session, 'denoised_view', True)
                 before = self._moonlightipr_linear(key)
@@ -723,7 +743,10 @@ class Tools:
                 else:
                     self._moonlightipr_skipped.append(key + ' (not sent)')
         finally:
+            renderer.live_filters.hold(False)
             # What is looked at, as it was: the session sends it again.
+            if any(key.startswith(FILTER_PREFIX) for key in keys):
+                renderer._moonlightipr_look(buffers.key)
             session.aov(*kept_aov)
             if getattr(session, 'denoised_view', True) != kept_view:
                 session.view(kept_view)

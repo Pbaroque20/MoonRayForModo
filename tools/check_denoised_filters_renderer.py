@@ -122,7 +122,11 @@ def check_preview():
         preview(True, 'xpu')
     else:
         if name == 'preview-xpu2':
-            state['results'][name]['xpu2_ran'] = bool(getattr(renderer.session, 'xpu2_active', False) or getattr(renderer, 'pass_xpu2', False))
+            # Rendered by XPU2 itself: chosen, and it did not leave the scene to MoonRay XPU. Being chosen alone was
+            # taken for it at first, and XPU2, which had no dwVintageFilter, had never rendered one (2026-12-22).
+            refused = getattr(renderer.session, 'xpu2_refused', None)
+            state['results'][name]['xpu2_ran'] = bool(getattr(renderer.session, 'xpu2_active', False)) and not refused
+            state['results'][name]['xpu2_refused'] = refused
         state['stage'] = 'saved'
         renderer.submit(snapshot(), str(RUNTIME), W, H, 4, 0.15, 0, output=str(OUT / 'shot.exr'))
 
@@ -178,7 +182,7 @@ if state['failures']:
 bad = [name for name, held in state['results'].items() if name.startswith('preview') and not (held['film_is_over_denoised'] and held['differs_from_render'])]
 saved = state['results'].get('saved', {})
 failing = state['results'].get('saved-failing', {})
-if (bad or 'Film.R' not in saved.get('channels', '') or not saved.get('differs_from_render')
+if (bad or not state['results'].get('preview-xpu2', {'xpu2_ran': XPU2 is None}).get('xpu2_ran') or 'Film.R' not in saved.get('channels', '') or not saved.get('differs_from_render')
         or failing.get('channels') != 'R, G, B' or not failing.get('said')):
     raise SystemExit('the film over the denoised beauty is wrong: %s' % state['results'])
 print('Display filters over the denoised beauty: previews (MoonRay, kept loaded, XPU2), saved render and its fallback passed')

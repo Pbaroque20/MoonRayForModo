@@ -2010,12 +2010,46 @@ def filter_output(entity):
     return {'result': 15, 'display_filter': Raw('%s(%s)' % (entity['class'], _string('/modo/entity/' + entity['identity'])))}
 
 
+def lens(scene):
+    """The lens of the camera the scene is rendered through, as the display filters that read the camera take it: its film's
+    width and focal length in mm, its f-stop and its focus distance. None for a camera with no such lens (an orthographic,
+    fisheye or spherical one)."""
+    entity = render_camera(scene)
+    if entity is not None:
+        if entity['class'] not in PERSPECTIVE_CAMERAS:
+            return None
+        return tuple(float(value(entity, key)) for key in ('film_width_aperture', 'focal', 'dof_aperture', 'dof_focus_distance'))
+    camera = scene.get('camera') or {}
+    if camera.get('projection', 'persp') == 'ortho':
+        return None
+    return tuple(float(camera.get(key, default)) for key, default in (('film_mm', 36.0), ('focal_mm', 50.0), ('f_stop', 4), ('focus_distance', 4)))
+
+
+def told_the_camera(entity, scene):
+    """A display filter that would read the camera, told here what it reads there: a dwVintageFilter the film's width (its
+    grain and halation are sized by it; 36 mm where the camera has none), a depth of field filter the lens. XPU2 runs the
+    filters where there is no camera to read (aov_display.h), as does the program that runs them over finished pictures
+    (denoised_filters): the grain was 36 mm film's, and the depth of field filter ended XPU2 ("Assertion `camera' failed",
+    0.6.4.1 and before)."""
+    parameters = entity['parameters']
+    if entity['class'] == 'VintageFilter' and not parameters.get('film_width_mm'):
+        held = lens(scene)
+        if held:
+            return dict(entity, parameters=dict(parameters, film_width_mm=min(250.0, held[0])))
+    if entity['class'] == 'DofDisplayFilter' and parameters.get('use_camera_attributes', True):
+        held = lens(scene)
+        # A camera with none of these (MoonRay stops at one): the filter's own settings.
+        read = dict(zip(('focal_length', 'aperture', 'focus_distance'), held[1:])) if held else {}
+        return dict(entity, parameters=dict(parameters, use_camera_attributes=False, **read))
+    return entity
+
+
 def emit_display_filters(scene, lines):
-    """Every display filter of the scene, each as it was set."""
+    """Every display filter of the scene, each as it was set, told what it would read off the camera (told_the_camera)."""
     entities = checked(scene)
     for entity in entities:
         if catalog()[entity['class']]['category'] == 'displayfilter':
-            lines += block(entities, entity)[1]
+            lines += block(entities, told_the_camera(entity, scene))[1]
 
 
 def shadow_receiver_references(scene, identities):
@@ -2964,6 +2998,8 @@ def preview(scene, warnings):
                 mesh['matrix_close'] = entity['matrix_close']
             materials[mesh['material']] = {'color': [0.0, 0.0, 0.0], 'roughness': 1.0, 'metallic': 0, '_volume': fog}
             meshes.append(mesh)
+        elif category == 'displayfilter':
+            continue
         elif category in ('lightfilter', 'volume'):
             # A filter shows through the lights that name it, and a volume in the shape that holds it; what cannot be
             # applied is said there.
@@ -2978,6 +3014,9 @@ def preview(scene, warnings):
                     camera = view
         else:
             skipped.setdefault(name, []).append(label)
+    # Its display filters are run over its pictures (live_filters): what is said is of those it cannot, or not quite.
+    from . import moonlightipr_filters
+    warnings.extend(moonlightipr_filters.notices(scene))
     for name, labels in sorted(skipped.items()):
         warnings.append('MoonLightIPR does not show %s (%s).' % (name, ', '.join(labels[:6]) + (' ...' if len(labels) > 6 else '')))
     return dict(scene, camera=camera, lights=lights, environments=environments, meshes=meshes, materials=materials, extra_geometry=extra, entities=[])

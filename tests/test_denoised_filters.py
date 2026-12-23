@@ -5,6 +5,7 @@ picture, not developed from the noise. The user, 2026-12-22: "treat denoiser pri
 filter is applied", "the denoiser shouldn't denoise that grain". The scene the filter program loads is checked as text;
 with a runtime that has the program, a render's Film channels are made again from its own beauty, bit for bit."""
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -63,8 +64,9 @@ class Choice(unittest.TestCase):
 class SceneText(unittest.TestCase):
     def test_the_camera_film_frame_and_scale_as_the_render_has_them(self):
         text = denoised_filters.scene_text(scene(FILM, frame=7), 160, 90, [key(FILM)])
-        self.assertIn('local camera = PerspectiveCamera("/modo/camera") {\n  ["film_width_aperture"] = 24,', text)
-        self.assertIn('["camera"] = camera,', text)
+        # The film's width is the filter's own: nothing that runs the filters has to read a camera.
+        self.assertIn('["film_width_mm"] = 24,', text)
+        self.assertNotIn('Camera(', text)
         self.assertIn('["frame"] = 7,', text)
         self.assertIn('["scene_scale"] = 1,', text)
         self.assertIn('["image_width"] = 160,', text)
@@ -76,13 +78,41 @@ class SceneText(unittest.TestCase):
 
     def test_an_orthographic_camera_has_no_film_for_the_grain(self):
         text = denoised_filters.scene_text(scene(FILM, camera={'matrix': rdla.IDENTITY, 'projection': 'ortho', 'ortho_width': 2}), 64, 64, [key(FILM)])
-        self.assertNotIn('Camera(', text)
-        self.assertNotIn('["camera"]', text)
+        self.assertNotIn('film_width_mm', text)
 
     def test_a_camera_item_rendered_through_gives_its_own_film(self):
         camera = {'identity': 'cam1', 'name': 'Helios', 'class': 'VintageCamera', 'parameters': {'modo_render_camera': True, 'film_width_aperture': 18.0}}
         text = denoised_filters.scene_text(scene(FILM, camera), 64, 64, [key(FILM)])
-        self.assertIn('["film_width_aperture"] = 18,', text)
+        self.assertIn('["film_width_mm"] = 18,', text)
+
+    def test_a_film_width_set_by_hand_is_kept(self):
+        own = dict(FILM, parameters=dict(FILM['parameters'], film_width_mm=56.0))
+        self.assertIn('["film_width_mm"] = 56,', denoised_filters.scene_text(scene(own), 64, 64, [key(own)]))
+
+    def test_the_render_and_xpu2_have_it_too(self):
+        text = rdla.scene_text(scene(FILM), output_file='final.exr')
+        self.assertIn('["film_width_mm"] = 24,', text)
+
+    def test_a_depth_of_field_filter_is_told_the_lens(self):
+        # It reads the camera by default, and ended XPU2 and the filter program, which have none ("Assertion `camera'").
+        camera = {'matrix': rdla.IDENTITY, 'focal_mm': 35, 'film_mm': 24.0, 'f_stop': 1.4, 'focus_distance': 3.25}
+        for text in (denoised_filters.scene_text(scene(DOF, camera=camera), 64, 64, [key(DOF)]),
+                     rdla.scene_text(scene(DOF, camera=camera), output_file='final.exr')):
+            for line in ('["use_camera_attributes"] = false,', '["focal_length"] = 35,', '["aperture"] = 1.3999', '["focus_distance"] = 3.25,'):
+                self.assertIn(line.replace('1.3999', '1.4'), text)
+
+    def test_a_prime_gives_it_its_focal_length(self):
+        camera = {'identity': 'cam1', 'name': 'Helios', 'class': 'VintageCamera', 'parameters': {'modo_render_camera': True, 'dof_aperture': 2.8}}
+        text = denoised_filters.scene_text(scene(DOF, camera), 64, 64, [key(DOF)])
+        self.assertIn('["focal_length"] = %g,' % entities.vintage_prime(0)[1], text)
+        self.assertIn('["aperture"] = 2.8,', text)
+
+    def test_its_own_lens_or_a_camera_without_one_leaves_its_settings(self):
+        own = dict(DOF, parameters=dict(DOF['parameters'], use_camera_attributes=False, aperture=5.6))
+        self.assertIn('["aperture"] = 5.6,', denoised_filters.scene_text(scene(own), 64, 64, [key(own)]))
+        text = denoised_filters.scene_text(scene(DOF, camera={'matrix': rdla.IDENTITY, 'projection': 'ortho', 'ortho_width': 2}), 64, 64, [key(DOF)])
+        self.assertIn('["use_camera_attributes"] = false,', text)
+        self.assertNotIn('["focal_length"]', text)
 
     def test_a_render_saved_with_overscan_has_its_windows(self):
         snapshot = scene(FILM)
@@ -172,16 +202,34 @@ def runtime_with_program():
 
 @unittest.skipIf(runtime_with_program() is None, 'No runtime with modo_display_filters.exe and dwVintageFilter')
 class Render(unittest.TestCase):
+    # A picture of whole tiles: MoonRay rounds its size up to a multiple of 8 and gives a filter the empty rows as picture,
+    # darkening a blur by the top and right edges; the program stops at the picture's edge (as XPU2 does).
+    WIDTH, HEIGHT = 96, 56
+
     def test_the_filter_scene_gives_moonray_film_from_the_same_beauty(self):
+        self.same(FILM)
+
+    def test_and_a_glow_as_wide_as_the_picture(self):
+        # The halation read from a window about each tile, and from the whole picture (wider than 16 pixels).
+        for halation in (400.0, 1000.0):
+            self.same(dict(FILM, parameters=dict(FILM['parameters'], halation_um=halation, film_width_mm=12.0)), light=2.0)
+
+    def test_and_its_depth_of_field_from_the_same_beauty_and_depth(self):
+        # MoonRay's own is made by the filter reading its camera, as MoonRay has it. It takes the f-stop for the aperture's
+        # width in mm: a blur this small a picture shows needs a huge one.
+        self.same(DOF, lambda text: re.sub(r'\["use_camera_attributes"\] = false,', '["use_camera_attributes"] = true,', text))
+
+    def same(self, film, as_moonray=lambda text: text, light=0.15):
         from moonray_modo import native
         runtime = runtime_with_program()
         env = native.environment(runtime)
+        (ROOT / 'test-results').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=str(ROOT / 'test-results')) as folder:
             folder = Path(folder)
             final = folder / 'final.exr'
-            snapshot = scene(FILM, frame=7, meshes=[{'name': 'tri', 'vertices': [[-1, -1, -3], [1, -1, -3], [0, 1, -3]],
+            snapshot = scene(film, frame=7, camera={'matrix': rdla.IDENTITY, 'focal_mm': 35, 'film_mm': 24.0, 'f_stop': 9000, 'focus_distance': 1.5}, meshes=[{'name': 'tri', 'vertices': [[-1, -1, -3], [1, -1, -3], [0, 1, -3]],
                                                      'faces': [[0, 1, 2]], 'material': ''}])
-            (folder / 'final.rdla').write_text(rdla.scene_text(snapshot, 96, 54, 4, 0.15, output_file=str(final)), encoding='utf-8')
+            (folder / 'final.rdla').write_text(as_moonray(rdla.scene_text(snapshot, self.WIDTH, self.HEIGHT, 4, light, output_file=str(final))), encoding='utf-8')
 
             def run(args):
                 done = subprocess.run([str(a) for a in args], env=env, capture_output=True, text=True, timeout=600,
@@ -189,13 +237,16 @@ class Render(unittest.TestCase):
                 self.assertEqual(done.returncode, 0, done.stdout[-600:] + done.stderr[-600:])
             run([runtime / 'moonray.exe', *native.arguments(folder / 'final.rdla', final, threads=4, mode='scalar')])
             inputs = rdla.filter_inputs_file(str(final))
-            jobs, targets = denoised_filters.steps(runtime, snapshot, 96, 54, final, inputs, folder, [key(FILM)], str(final), 'again')
+            jobs, targets = denoised_filters.steps(runtime, snapshot, self.WIDTH, self.HEIGHT, final, inputs, folder, [key(film)], str(final), 'again')
             for tool, args, made in jobs:
                 run([tool, *args])
-            for name, path, channels in (('moonray', final, 'Film.R,Film.G,Film.B'), ('again', targets[key(FILM)], 'R,G,B')):
-                run([runtime / 'oiiotool.exe', path, '--ch', channels, '-d', 'float', '-o', folder / (name + '.pfm')])
-            moonray, again = ((folder / (name + '.pfm')).read_bytes() for name in ('moonray', 'again'))
-            self.assertEqual(moonray, again)
+            named = film['name']
+            for name, path, chosen in (('moonray', final, ','.join('%s.%s' % (named, c) for c in 'RGB')), ('again', targets[key(film)], 'R,G,B'),
+                                         ('beauty', final, 'R,G,B')):
+                run([runtime / 'oiiotool.exe', path, '--ch', chosen, '-d', 'float', '-o', folder / (name + '.pfm')])
+            moonray, again, beauty = ((folder / (name + '.pfm')).read_bytes() for name in ('moonray', 'again', 'beauty'))
+            self.assertTrue(moonray == again, film['name'])
+            self.assertTrue(moonray != beauty, film['name'])
             try:inputs.unlink()
             except OSError:pass
             shutil.rmtree(folder, ignore_errors=True)
