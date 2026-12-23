@@ -1,0 +1,320 @@
+diff --git a/kit/MoonRayForModo/python/moonray_modo/entities.py b/kit/MoonRayForModo/python/moonray_modo/entities.py
+index 195a0dfc..545daa88 100644
+--- a/kit/MoonRayForModo/python/moonray_modo/entities.py
++++ b/kit/MoonRayForModo/python/moonray_modo/entities.py
+@@ -1551,7 +1551,7 @@ MODO_FILM = .036
+
+ # dwVintageCamera's primes: name, focal length (mm) and widest f-number, by lens_model (vintage/profiles.py; kept in
+ # step by vintage/generate.py --kit).
+-VINTAGE_PRIMES = (('Helios-44-2', 58.6, 2.0), ('Cooke Triplet V', 35.0, 7.7), ('Tessar', 50.0, 4.5), ('Sonnar', 85.0, 2.0), ('Dagor', 32.0, 8.0), ('Petzval Portrait', 100.0, 3.5), ('Topogon', 24.0, 6.3), ('Heliar', 75.0, 3.5), ('Lowenthal Telephoto', 135.0, 4.5), ('Retrofocus', 35.0, 2.5), ('JP Retrofocus', 35.0, 2.8), ('JP Fast Gauss', 50.0, 1.4), ('JP Double Gauss', 55.0, 1.8), ('JP Compact Telephoto', 105.0, 2.8), ('DE Aspheric Wide', 28.0, 2), ('DE Compact Triplet', 45.0, 2.8), ('DE Extended Gauss', 50.0, 1.4), ('DE Compound Triplet', 80.0, 2.8))
++VINTAGE_PRIMES = (('Helios-44-2', 58.6, 2.0), ('Cooke Triplet V', 35.0, 7.7), ('Tessar', 50.0, 4.5), ('Sonnar', 85.0, 2.0), ('Dagor', 32.0, 8.0), ('Petzval Portrait', 100.0, 3.5), ('Topogon', 24.0, 6.3), ('Heliar', 75.0, 3.5), ('Lowenthal Telephoto', 135.0, 4.5), ('Retrofocus', 35.0, 2.5), ('JP Retrofocus', 35.0, 2.8), ('JP Fast Gauss', 50.0, 1.4), ('JP Double Gauss', 55.0, 1.8), ('JP Compact Telephoto', 105.0, 2.8), ('DE Aspheric Wide', 28.0, 2), ('DE Compact Triplet', 45.0, 2.8), ('DE Extended Gauss', 50.0, 1.4), ('DE Compound Triplet', 80.0, 2.8), ('US TLR Triplet', 85.0, 3.5), ('US TLR Triplet (scaled)', 120.0, 3.5))
+
+
+ def vintage_prime(index):
+diff --git a/kit/MoonRayForModo/python/moonray_modo/entity_catalog.json b/kit/MoonRayForModo/python/moonray_modo/entity_catalog.json
+index fabcc033..ffd45712 100644
+--- a/kit/MoonRayForModo/python/moonray_modo/entity_catalog.json
++++ b/kit/MoonRayForModo/python/moonray_modo/entity_catalog.json
+@@ -9044,7 +9044,7 @@
+         "label": "Focus from film (m)",
+         "name": "dof_focus_distance",
+         "type": "Float",
+-        "comment": "Minimum 0.5 m from film, about 0.575 m for the 135 mm telephoto."
++        "comment": "Minimum 0.5 m from film, about 0.575 m for the 135 mm telephoto and 0.9144 m for the US TLR triplets."
+       },
+       "far": {
+         "comment": "Far clipping plane",
+@@ -9151,7 +9151,7 @@
+         "type": "Int",
+         "default": 0,
+         "label": "Lens model",
+-        "comment": "Select a prime with a fixed focal length and maximum aperture.",
++        "comment": "Select a prime. For a 6x6 frame with the US TLR triplets, set film width to 56 mm and render square.",
+         "group": "Vintage optics",
+         "enum": {
+           "Helios-44-2 58.6 mm f/2": 0,
+@@ -9171,7 +9171,9 @@
+           "DE Aspheric Wide 28 mm f/2": 14,
+           "DE Compact Triplet 45 mm f/2.8": 15,
+           "DE Extended Gauss 50 mm f/1.4": 16,
+-          "DE Compound Triplet 80 mm f/2.8": 17
++          "DE Compound Triplet 80 mm f/2.8": 17,
++          "US TLR Triplet 85 mm f/3.5": 18,
++          "US TLR Triplet (scaled) 120 mm f/3.5": 19
+         }
+       },
+       "vignette_compensation": {
+diff --git a/native-port/camera/VintageCamera/attributes.cc b/native-port/camera/VintageCamera/attributes.cc
+index 82da51af..be7b86fb 100644
+--- a/native-port/camera/VintageCamera/attributes.cc
++++ b/native-port/camera/VintageCamera/attributes.cc
+@@ -159,8 +159,10 @@ RDL2_DSO_ATTR_DEFINE(rdl2::Camera)
+     sceneClass.setEnumValue(profile_lens_model, 15, "DE Compact Triplet 45 mm f/2.8");
+     sceneClass.setEnumValue(profile_lens_model, 16, "DE Extended Gauss 50 mm f/1.4");
+     sceneClass.setEnumValue(profile_lens_model, 17, "DE Compound Triplet 80 mm f/2.8");
++    sceneClass.setEnumValue(profile_lens_model, 18, "US TLR Triplet 85 mm f/3.5");
++    sceneClass.setEnumValue(profile_lens_model, 19, "US TLR Triplet (scaled) 120 mm f/3.5");
+     sceneClass.setMetadata(profile_lens_model, "label", "Lens model");
+-    sceneClass.setMetadata(profile_lens_model, rdl2::SceneClass::sComment, "Select a prime with a fixed focal length and maximum aperture.");
++    sceneClass.setMetadata(profile_lens_model, rdl2::SceneClass::sComment, "Select a prime. For a 6x6 frame with the US TLR triplets, set film width to 56 mm and render square.");
+     sceneClass.setGroup("Vintage optics", profile_lens_model);
+     profile_vignette_compensation = sceneClass.declareAttribute<rdl2::Float>("vignette_compensation", 0.0);
+     sceneClass.setMetadata(profile_vignette_compensation, "label", "Vignette compensation (%)");
+diff --git a/tests/test_vintage_camera.py b/tests/test_vintage_camera.py
+index 4cf36d0d..9da706ef 100644
+--- a/tests/test_vintage_camera.py
++++ b/tests/test_vintage_camera.py
+@@ -71,7 +71,9 @@ class Schemas(unittest.TestCase):
+         attrs = cam['attributes']
+         # A prime: no focal length of its own, no stereo, bokeh image or Modo lens.
+         self.assertFalse([k for k in attrs if k == 'focal' or k.startswith(('stereo_', 'bokeh')) or k == 'modo_lens'])
+-        self.assertEqual(len(attrs['lens_model']['enum']), 18)
++        self.assertEqual(attrs['lens_model']['enum'], profiles.labels)
++        self.assertEqual(attrs['lens_model']['enum']['US TLR Triplet 85 mm f/3.5'], 18)
++        self.assertEqual(attrs['lens_model']['enum']['US TLR Triplet (scaled) 120 mm f/3.5'], 19)
+         self.assertEqual(attrs['lens_model']['enum']['Helios-44-2 58.6 mm f/2'], 0)
+         self.assertTrue(attrs['dof']['default'])
+         self.assertEqual((attrs['dof_aperture']['min'], attrs['dof_aperture']['max']), (1.4, 16.))
+@@ -109,6 +111,14 @@ class Lens(unittest.TestCase):
+         self.assertAlmostEqual(lens['focalLen'], entities.vintage_prime(11)[1] / 1000.0)
+         self.assertAlmostEqual(lens['apertureX'], .036)
+
++    def test_tlr_framing(self):
++        for index, focal in ((18, 85.), (19, 120.)):
++            values = dict(lens_model=index, film_width_aperture=56., horizontal_film_offset=0., vertical_film_offset=0.)
++            lens = entities.modo_lens('VintageCamera', values.__getitem__)
++            self.assertAlmostEqual(lens['focalLen'], focal / 1000.)
++            self.assertAlmostEqual(lens['apertureX'], .056)
++            self.assertEqual(entities.vintage_prime(index)[2], 3.5)
++
+     def test_its_focal_length_read_as_the_primes(self):
+         entity = {'class': 'VintageCamera', 'parameters': {'lens_model': 3}}
+         self.assertEqual(entities.value(entity, 'focal'), entities.vintage_prime(3)[1])
+diff --git a/vintage/generate.py b/vintage/generate.py
+index d9626155..2c5c1a4f 100644
+--- a/vintage/generate.py
++++ b/vintage/generate.py
+@@ -2,7 +2,7 @@
+ """dwVintageCamera and dwVintageFilter for the kit's MoonRay: the files made from Astra's experiment
+ (experiments/dwVintageCamera, its build.py) for the native build (native-port), each written here and kept in Git.
+
+-  vintage/vintage_profiles.h       the eighteen primes (profiles.py)
++  vintage/vintage_profiles.h       the vintage primes (profiles.py)
+   vintage/mie_data.inc             haze and diffusion scattering tables (helios_mie.bin, diffuser_mie.bin)
+   vintage/VintageStocks.h          the film stocks (stocks.py)
+   vintage/VintageAttributes.cc     dwVintageFilter's attributes (film.py)
+@@ -33,7 +33,7 @@ import film  # noqa: E402
+
+ # key, RDL type, default, UI label, tooltip (as experiments/dwVintageCamera/build.py has them)
+ SETTINGS = [
+-    ('lens_model', 'Int', 0, 'Lens model', 'Select a prime with a fixed focal length and maximum aperture.'),
++    ('lens_model', 'Int', 0, 'Lens model', 'Select a prime. For a 6x6 frame with the US TLR triplets, set film width to 56 mm and render square.'),
+     ('vignette_compensation', 'Float', 0., 'Vignette compensation (%)', 'Correct 0 to 100 percent of bare-lens falloff in stops. Excludes filters and hood.'),
+     ('hood_length', 'Float', 0., 'Hood length (mm)', 'Absorbing hood outside the last mount. Zero disables the hood.'),
+     ('hood_rear_diameter', 'Float', 52., 'Hood base diameter (mm)', 'Clear opening at the lens or outermost filter ring.'),
+@@ -208,7 +208,7 @@ def kit():
+     attrs['dof_aperture'].update(default=2., min=1.4, max=16., label='Aperture (f-number)',
+                                  comment='Enter 1.4 to 16, with values below the lens minimum giving its widest opening.')
+     attrs['dof_focus_distance'].update(default=2., label='Focus from film (m)',
+-                                       comment='Minimum 0.5 m from film, about 0.575 m for the 135 mm telephoto.')
++                                       comment='Minimum 0.5 m from film, about 0.575 m for the 135 mm telephoto and 0.9144 m for the US TLR triplets.')
+     for name, kind, default, label, comment in SETTINGS:
+         attrs[name] = dict(name=name, type=kind, default=default, label=label, comment=comment, group='Vintage optics')
+     attrs['lens_model']['enum'] = labels
+diff --git a/vintage/helios.h b/vintage/helios.h
+index 762f847f..da3dfbdf 100644
+--- a/vintage/helios.h
++++ b/vintage/helios.h
+@@ -357,7 +357,7 @@ public:
+         opt=options;
+         design=&profile(opt.model);
+         opt.fstop=std::clamp(opt.fstop,design->wide,16.);
+-        opt.focus=std::max(500.,opt.focus);
++        opt.focus=std::max(design->minFocus,opt.focus);
+         opt.haze=std::clamp(opt.haze,0.,.1);
+         opt.dust=std::clamp(opt.dust,0.,.1);
+         opt.compensation=std::clamp(opt.compensation,0.,1.);
+@@ -402,7 +402,7 @@ public:
+         sensor=back+2*focal*focal/(span+std::sqrt(std::max(0.,span*span-4*focal*focal)));
+         calibrateIris();
+         for(int b=0;b<4;++b)for(int i=0;i<=fields;++i){
+-            const double sx=i*24./fields;
++            const double sx=i*design->fieldRadius/fields;
+             // Extend the previous field's solution. A fixed fraction of
+             // field height can miss a small triplet's rear group entirely.
+             double x=i>=2?2*chief[b][i-1]-chief[b][i-2]:sx*.28;
+@@ -419,7 +419,7 @@ private:
+     // The radius depends on azimuth and field, so use its Jacobian.
+     Result pupilSample(double sx,double sy,double u,double v,int band)const{
+         const double field=std::sqrt(sx*sx+sy*sy);
+-        const double f=std::min(double(fields),field*fields/24.);
++        const double f=std::min(double(fields),field*fields/design->fieldRadius);
+         const int i=std::min(fields-1,int(f));
+         const double a=(chief[band][i]+(chief[band][i+1]-chief[band][i])*(f-i))/std::max(1.e-12,field);
+         const double dx=std::cos(2*pi*u),dy=std::sin(2*pi*u);
+@@ -453,7 +453,7 @@ private:
+         for(int band=first;band<=last;++band){
+             double center=0;
+             for(int k=0;k<=fields;++k){
+-                double radius=24.*k/fields,sum=0;
++                double radius=design->fieldRadius*k/fields,sum=0;
+                 for(int j=0;j<samples;++j){
+                     // Average across a blade sector when stopped down.
+                     const double angle=opt.fstop<=design->wide?0:
+@@ -474,7 +474,7 @@ public:
+         auto out=pupilSample(sx,sy,u,v,band);
+         if(!out.pupil)return out;
+         if(opt.compensation>0){
+-            const double f=std::min(double(fields),std::sqrt(sx*sx+sy*sy)*fields/24.);
++            const double f=std::min(double(fields),std::sqrt(sx*sx+sy*sy)*fields/design->fieldRadius);
+             const int k=std::min(fields-1,int(f));
+             const auto& lut=correction[band];
+             const double factor=lut[k]+(lut[k+1]-lut[k])*(f-k);
+diff --git a/vintage/profiles.py b/vintage/profiles.py
+index 5906a0c4..c5b06279 100644
+--- a/vintage/profiles.py
++++ b/vintage/profiles.py
+@@ -4,14 +4,48 @@
+ Lengths are in each patent's original units. Normalize once at the D line.
+ Each row gives radius, gap to next surface, index, Abbe number, clear radius.
+ An optional sixth field gives q for polynomial sag h²/(2R) + q h⁴.
+-See NOTES.md for the stop, barrel and transmission assumptions.
++See experiments/dwVintageCamera/NOTES.md for the stop, barrel and transmission assumptions.
+ """
+ from math import inf, sqrt
+ from pathlib import Path
++from typing import NamedTuple
++
++class Mount(NamedTuple):
++    field_radius: float = 24.   # mm to cover the frame corner
++    min_focus: float = 500.     # mm from the film
++    reflectance: float | None = None  # per air/glass surface, otherwise Fresnel
++
++# Three feet on the focusing scale. The coating loss is an estimate.
++tlr_mount=Mount(field_radius=40.,min_focus=914.4,reflectance=.015)
++
++# Base for the 120 mm study, after Altman and von Halla US3057260.
++tlr_triplet=(
++    (40.2,9.2,1.70,56.,18.5),
++    (1330.,6.3,1.,0.,18.5),
++    (-82.1,5.,1.65,34.,14.5),
++    (37.7,9.,1.,0.,14.5),
++    (155.,9.,1.73,51.,17.5),
++    (-64.6,0.,1.,0.,17.5),
++)
++
++# 85 mm only. Qualitative fit to the adapted Ciro-Flex photographs in
++# experiments/dwVintageCamera/NOTES.md, not a factory prescription.
++# Shorter air gaps and a steeper rear positive element retain a narrow
++# highlight rim while letting fine detail soften off axis. The clear
++# apertures limit oblique bundles without clipping the axial f/3.5 cone.
++ciro_triplet=(
++    (40.2,9.2,1.70,56.,15.),
++    (1330.,5.7,1.,0.,15.),
++    (-82.1,5.,1.65,34.,14.),
++    (37.7,7.5,1.,0.,14.),
++    (132.,9.,1.73,51.,15.5),
++    (-64.6,0.,1.,0.,15.5),
++)
+
+ # Stable scene IDs. Append new entries without renumbering existing scenes.
+ # name, focal length, fastest f-number, blades, surfaces before stop,
+-# stop position, prescription (Helios uses the separate fitted file)
++# stop position, prescription (Helios uses the separate fitted file),
++# optional mounting and coating data.
+ models=(
+     ('Helios-44-2',58.6,2.,8,5,19.3,None),
+     # Taylor US568052, series V, figure 12. Convert convex/concave
+@@ -207,13 +241,16 @@ models=(
+         (1.18706,0.0889,1.62767,36.51,0.184),
+         (0.37699,0.0738,1.7548,39.54,0.173),
+         (-0.674,0,1,0,0.175))),
++    # 120 roll film, nominal 6 × 6 format. The 120 mm version is hypothetical.
++    ('US TLR Triplet',85.,3.5,10,4,24.,ciro_triplet,tlr_mount),
++    ('US TLR Triplet (scaled)',120.,3.5,10,4,25.,tlr_triplet,tlr_mount),
+ )
+ labels={f'{name} {f:g} mm f/{n:g}':i for i,(name,f,n,*_) in enumerate(models)}
+
+ def header(out:Path):
+     # The fitted Helios has ten surfaces. Other prescriptions carry their
+     # own counts, including the seventeen interfaces of the DE wide angle.
+-    capacity=max(10 if rows is None else len(rows) for *_,rows in models)
++    capacity=max(len(model[6]) if model[6] else 10 for model in models)
+     lines=['''// Generated by profiles.py
+ #pragma once
+ #include <limits>
+@@ -226,10 +263,14 @@ struct Profile {
+     int count,split,blades;
+     Surface surfaces[maxSurfaces];
+     double clearRadius[maxSurfaces];
++    double fieldRadius=24,minFocus=500;
+     constexpr double length()const{return surfaces[count-1].z;}
+ };
+ inline constexpr Profile profiles[]={''']
+-    for name,focal,wide,blades,split,stop,rows in models:
++    for name,focal,wide,blades,split,stop,rows,*mounts in models:
++        mount,=mounts or (Mount(),)
++        if not (0<mount.field_radius<inf and 0<mount.min_focus<inf):
++            raise ValueError('Invalid mount for '+name)
+         lines.append('// '+name)
+         if rows is None:
+             # The output tree may contain an old fit. Read only the
+@@ -256,7 +297,10 @@ inline constexpr Profile profiles[]={''']
+         for r,gap,nd,*_ in rows:
+             slope=(n*slope-(nd-n)*x/r)/nd
+             x+=gap*slope
+-            trans*=1-((nd-n)/(nd+n))**2
++            loss=((nd-n)/(nd+n))**2
++            if mount.reflectance is not None and (n==1 or nd==1):
++                loss=mount.reflectance
++            trans*=1-loss
+             n=nd
+         scale=-focal*slope
+         lines.append(f'{{{focal},{wide},{stop*scale},{trans},{len(rows)},{split},{blades},{{')
+@@ -267,7 +311,8 @@ inline constexpr Profile profiles[]={''']
+             fourth=','+repr(q[0]/scale**3) if q else ''
+             lines.append(f'    {{{z*scale},{curvature},{nd},{vd}{fourth}}},')
+             z+=gap
+-        lines.append('},{'+','.join(str(row[4]*scale) for row in rows)+'}},')
++        limits=f',{mount.field_radius},{mount.min_focus}' if mounts else ''
++        lines.append('},{'+','.join(str(row[4]*scale) for row in rows)+'}'+limits+'},')
+     lines.append('''};
+ inline const Profile& profile(int id){
+     if(id<0 || id>=int(sizeof(profiles)/sizeof(profiles[0])))
+diff --git a/vintage/vintage_profiles.h b/vintage/vintage_profiles.h
+index 02da2ea1..de2a4999 100644
+--- a/vintage/vintage_profiles.h
++++ b/vintage/vintage_profiles.h
+@@ -10,6 +10,7 @@ struct Profile {
+     int count,split,blades;
+     Surface surfaces[maxSurfaces];
+     double clearRadius[maxSurfaces];
++    double fieldRadius=24,minFocus=500;
+     constexpr double length()const{return surfaces[count-1].z;}
+ };
+ inline constexpr Profile profiles[]={
+@@ -236,6 +237,24 @@ inline constexpr Profile profiles[]={
+     {33.08788808263539,30.159097989053958,1.7548,39.54},
+     {38.99186811285418,-53.91981762015536,1,0},
+ },{17.439941010673394,16.879942904826084,16.31994479897877,13.839953187369252,13.91995291677601,11.999959411013803,14.7199502108436,13.839953187369252,13.99995264618277}},
++// US TLR Triplet
++{85.0,3.5,21.38304922408588,0.9133082548301407,6,4,10,{
++    {0.0,35.81660745034385,1.7,56.0},
++    {8.196835535899588,1184.9773111680927,1.0,0.0},
++    {13.275309726619984,-73.14784755406045,1.65,34.0},
++    {17.730111648304543,33.58920648950157,1.0,0.0},
++    {24.41231453083138,117.60677073247234,1.73,51.0},
++    {32.430957989863586,-57.55604082816449,1.0,0.0},
++},{13.364405765053675,13.364405765053675,12.473445380716765,12.473445380716765,13.809885957222132,13.809885957222132},40.0,914.4},
++// US TLR Triplet (scaled)
++{120.0,3.5,29.93017498659485,0.9133082548301407,6,4,10,{
++    {0.0,48.12772137844452,1.7,56.0},
++    {11.014304395066903,1592.2853092868459,1.0,0.0},
++    {18.556708491688806,-98.29069465597748,1.65,34.0},
++    {24.542743489007776,45.134703879785036,1.0,0.0},
++    {35.31760648418192,185.56708491688806,1.73,51.0},
++    {46.09246947935607,-77.33957216536108,1.0,0.0},
++},{22.148329490080187,22.148329490080187,17.35950149222501,17.35950149222501,20.951122490616395,20.951122490616395},40.0,914.4},
+ };
+ inline const Profile& profile(int id){
+     if(id<0 || id>=int(sizeof(profiles)/sizeof(profiles[0])))

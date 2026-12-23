@@ -24,7 +24,7 @@ os.environ['PATH']=str(bin_dir)+os.pathsep+os.environ['PATH']
 
 # key, RDL type, default, UI label, tooltip
 settings=[
-    ('lens_model','Int',0,'Lens model','Select a prime with a fixed focal length and maximum aperture.'),
+    ('lens_model','Int',0,'Lens model','Select a prime. For a 6x6 frame with the US TLR triplets, set film width to 56 mm and render square.'),
     ('vignette_compensation','Float',0.,'Vignette compensation (%)','Correct 0 to 100 percent of bare-lens falloff in stops. Excludes filters and hood.'),
     ('hood_length','Float',0.,'Hood length (mm)','Absorbing hood outside the last mount. Zero disables the hood.'),
     ('hood_rear_diameter','Float',52.,'Hood base diameter (mm)','Clear opening at the lens or outermost filter ring.'),
@@ -207,7 +207,7 @@ def stage_kit():
     attrs['film_width_aperture']['default']=36.
     attrs['dof'].update(default=True,label='Trace vintage optics',comment='Off uses a pinhole with the selected lens framing.')
     attrs['dof_aperture'].update(default=2.,min=1.4,max=16.,label='Aperture (f-number)',comment='Enter 1.4 to 16, with values below the lens minimum giving its widest opening.')
-    attrs['dof_focus_distance'].update(default=2.,label='Focus from film (m)',comment='Minimum 0.5 m from film, about 0.575 m for the 135 mm telephoto.')
+    attrs['dof_focus_distance'].update(default=2.,label='Focus from film (m)',comment='Minimum 0.5 m from film, about 0.575 m for the 135 mm telephoto and 0.9144 m for the US TLR triplets.')
     for name,kind,default,label,comment in settings:
         attrs[name]=dict(name=name,type=kind,default=default,label=label,comment=comment,group='Vintage optics')
     attrs['lens_model']['enum']=labels

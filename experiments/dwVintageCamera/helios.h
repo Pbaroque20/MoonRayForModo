@@ -357,7 +357,7 @@ public:
         opt=options;
         design=&profile(opt.model);
         opt.fstop=std::clamp(opt.fstop,design->wide,16.);
-        opt.focus=std::max(500.,opt.focus);
+        opt.focus=std::max(design->minFocus,opt.focus);
         opt.haze=std::clamp(opt.haze,0.,.1);
         opt.dust=std::clamp(opt.dust,0.,.1);
         opt.compensation=std::clamp(opt.compensation,0.,1.);
@@ -402,7 +402,7 @@ public:
         sensor=back+2*focal*focal/(span+std::sqrt(std::max(0.,span*span-4*focal*focal)));
         calibrateIris();
         for(int b=0;b<4;++b)for(int i=0;i<=fields;++i){
-            const double sx=i*24./fields;
+            const double sx=i*design->fieldRadius/fields;
             // Extend the previous field's solution. A fixed fraction of
             // field height can miss a small triplet's rear group entirely.
             double x=i>=2?2*chief[b][i-1]-chief[b][i-2]:sx*.28;
@@ -419,7 +419,7 @@ private:
     // The radius depends on azimuth and field, so use its Jacobian.
     Result pupilSample(double sx,double sy,double u,double v,int band)const{
         const double field=std::sqrt(sx*sx+sy*sy);
-        const double f=std::min(double(fields),field*fields/24.);
+        const double f=std::min(double(fields),field*fields/design->fieldRadius);
         const int i=std::min(fields-1,int(f));
         const double a=(chief[band][i]+(chief[band][i+1]-chief[band][i])*(f-i))/std::max(1.e-12,field);
         const double dx=std::cos(2*pi*u),dy=std::sin(2*pi*u);
@@ -453,7 +453,7 @@ private:
         for(int band=first;band<=last;++band){
             double center=0;
             for(int k=0;k<=fields;++k){
-                double radius=24.*k/fields,sum=0;
+                double radius=design->fieldRadius*k/fields,sum=0;
                 for(int j=0;j<samples;++j){
                     // Average across a blade sector when stopped down.
                     const double angle=opt.fstop<=design->wide?0:
@@ -474,7 +474,7 @@ public:
         auto out=pupilSample(sx,sy,u,v,band);
         if(!out.pupil)return out;
         if(opt.compensation>0){
-            const double f=std::min(double(fields),std::sqrt(sx*sx+sy*sy)*fields/24.);
+            const double f=std::min(double(fields),std::sqrt(sx*sx+sy*sy)*fields/design->fieldRadius);
             const int k=std::min(fields-1,int(f));
             const auto& lut=correction[band];
             const double factor=lut[k]+(lut[k+1]-lut[k])*(f-k);

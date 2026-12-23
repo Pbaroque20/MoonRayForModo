@@ -1,29 +1,41 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Exercise the isolated kit, physical model and native image path without Modo."""
+"""Test the experimental or integrated camera, optics and native renders without Modo."""
 import argparse
 import array
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import sys
 
 from build import lab, root, out, kit, bin_dir, embed, sha
-from profiles import models, labels
+# An explicit runtime exercises the integrated kit without replacing the
+# original experiment or changing the user's render preferences.
+integrated=os.environ.get('VINTAGE_TEST_RUNTIME')
+if integrated:
+    kit=root/'kit/MoonRayForModo'
+    runtime=Path(integrated).resolve()
+    sys.path.insert(0,str(root))
+    from vintage.profiles import models, labels
+else:
+    runtime=kit/'runtime'
+    from profiles import models, labels
 
 sys.path.insert(0,str(kit/'python'))
-from moonray_modo import native, rdla, entities, cpu_isa
 
 def check(ok, message):
     if not ok:
         raise RuntimeError(message)
 
 def bridge():
+    from moonray_modo import native, rdla, entities
     # The fixture imports the source kit. Import our isolated modules FIRST.
     sys.path.insert(0,str(root/'tests'))
     from test_tilt_shift import scene
     check(Path(rdla.__file__).resolve().is_relative_to(kit),'Loaded the wrong kit')
-    check(native.configured_runtime({}) in (kit/'runtime',kit/'runtime/avx2'),'Wrong experimental runtime')
+    if not integrated:
+        check(native.configured_runtime({}) in (runtime,runtime/'avx2'),'Wrong experimental runtime')
     attrs=entities.catalog()['VintageCamera']['attributes']
     slots={k:attrs[k]['default'] for k in entities.lens_inputs('VintageCamera')}
     lens=entities.modo_lens('VintageCamera',slots.__getitem__)
@@ -35,6 +47,7 @@ def bridge():
               'Topogon','Heliar','Lowenthal Telephoto','Retrofocus',
               'JP Retrofocus','JP Fast Gauss','JP Double Gauss','JP Compact Telephoto',
               'DE Aspheric Wide','DE Compact Triplet','DE Extended Gauss','DE Compound Triplet')
+    expected+=('US TLR Triplet','US TLR Triplet (scaled)')
     check(tuple(m[0] for m in models[:len(expected)])==expected,'Lens IDs changed for existing scenes')
     for i,(name,focal,wide,*_) in enumerate(models):
         slots['lens_model']=i
@@ -108,7 +121,7 @@ def bridge():
         check('front_filter' in str(exc),'Wrong filter link error')
     else:
         raise RuntimeError('Camera accepted an incompatible display filter')
-    for rt in (kit/'runtime',kit/'runtime/avx2'):
+    for rt in (runtime,runtime/'avx2'):
         if not rt.is_dir():continue
         manifest=json.loads((rt/'build-manifest.json').read_text())
         for n in ('librendering_rndr.dll','VintageCamera.dll','VintageCamera.so.proxy','VintageFilter.so','VintageFilter.so.proxy'):
@@ -166,23 +179,30 @@ end''')
     lines+=['GeometrySet("set")(shapes)','Layer("layer")(assignments)']
     return '\n'.join(lines)+'\n'
 
-def render(rt,directory,mode,name,width,samples,settings,rdl=None,*,flat=False):
+def render(rt,directory,mode,name,width,samples,settings,rdl=None,*,flat=False,height=None):
+    from moonray_modo import native
     infile=directory/(name+'.rdla')
     exr=directory/(name+'.exr')
     log=directory/(name+'.log')
     infile.write_text(rdl or chart(width,samples,settings,flat=flat),encoding='utf8')
     exr.unlink(missing_ok=True)
     cmd=[rt/'moonray.exe',*native.arguments(infile,exr,threads=8,mode=mode)]
+    # Concurrent renderer processes can collide on the temporary output
+    # permission check. Each test mode already has its own output directory.
+    env=native.environment(rt)
+    tmp=str(directory.resolve())
+    env.update(TEMP=tmp,TMP=tmp,TMPDIR=tmp)
     with log.open('w') as f:
-        p=subprocess.run(cmd,env=native.environment(rt),cwd=directory,stdout=f,stderr=subprocess.STDOUT,
+        p=subprocess.run(cmd,env=env,cwd=directory,stdout=f,stderr=subprocess.STDOUT,
                          creationflags=subprocess.CREATE_NO_WINDOW,timeout=420)
     check(p.returncode==0 and exr.is_file(),'Render failed, inspect '+str(log))
     info=log.read_text(errors='replace')
     if mode=='xpu':
         check('Executing an xpu render' in info and 'GPU bundled intersection ray utilization' in info,'Expected XPU, inspect '+str(log))
-    return pixels(exr,width,flat)
+    return pixels(exr,width,flat,height=height)
 
-def pixels(exr,width,flat=False):
+def pixels(exr,width,flat=False,*,height=None):
+    if height is None:height=width*2//3
     name=exr.stem
     cmd=[bin_dir/'oiiotool.exe','--dumpdata:empty=1',exr]
     dump=subprocess.check_output(cmd,timeout=90)
@@ -194,7 +214,7 @@ def pixels(exr,width,flat=False):
                 check(len(channels)==4 and abs(float(channels[3])-1)<1.e-5,
                       'Expected opaque flat field: '+str(exr))
             data.extend(map(float,channels[:3]))
-    check(len(data)==3*width*(width*2//3) and all(map(math.isfinite,data)) and max(data)>0,
+    check(len(data)==3*width*height and all(map(math.isfinite,data)) and max(data)>0,
           'Empty, invalid or incorrectly sized output: '+str(exr))
     print(name,'mean %.6g peak %.6g'%(sum(data)/len(data),max(data)),flush=True)
     return data
@@ -415,28 +435,40 @@ def model_charts(rt,directory,mode,selection=None):
         check(sum(abs(x-y) for x,y in zip(opened,bypass))/len(opened)>.001,'Missing optics for '+name)
         print(name,'pinhole mean absolute difference',error,flush=True)
 
+def preview(folder,key,*,gain=1.):
+    """Convert linear MoonRay RGB once. Never leave a linear tag on display pixels."""
+    # Standalone filters can use .R, .G, .B, so select by position first.
+    subprocess.run([bin_dir/'oiiotool.exe','--colorconfig','ocio://default',
+                    folder/(key+'.exr'),'--ch','0,1,2','--chnames','R,G,B',
+                    '--mulc',str(gain),'--colorconvert','lin_rec709_scene','srgb_rec709_scene',
+                    '--attrib','colorInteropID','srgb_rec709_scene',
+                    '-d','uint8','-o',folder/(key+'.png')],check=True)
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--mode',choices=['scalar','vectorized','xpu'],default='xpu')
     parser.add_argument('--isa',choices=['avx','avx2'],default='avx')
     parser.add_argument('--preview',action='store_true',help='Render Helios at f/2 and f/4 and each new lens wide open')
-    parser.add_argument('--probe-only',action='store_true')
+    parser.add_argument('--probe-only',action='store_true',help='Check the optics without loading the Modo kit')
     parser.add_argument('--accessories',action='store_true',help='Only test the bridge, optics and accessory flat fields')
     parser.add_argument('--models',type=int,nargs='+',choices=range(1,len(models)),
                         help='Run the optical probe and only the requested non-Helios comparison charts')
     args=parser.parse_args()
+    if integrated and len(models)<20:
+        parser.error('The integrated profile table lacks the TLR entries. See NOTES.md or unset VINTAGE_TEST_RUNTIME for the standalone probe.')
     directory=out/'tests'/(args.isa+'-'+args.mode)
     directory.mkdir(exist_ok=True,parents=True)
-    exported=bridge()
-    embed()
+    if not integrated:embed()
     exe=directory/'probe.exe'
-    subprocess.run([bin_dir/'g++.exe','-std=c++17','-O3','-I',out,lab/'probe.cpp','-o',exe],check=True)
+    subprocess.run([bin_dir/'g++.exe','-std=c++17','-O3',*(['-DVINTAGE_KIT'] if integrated else []),'-I',out,lab/'probe.cpp','-o',exe],check=True)
     with (directory/'probe.log').open('w') as f:
         subprocess.run([exe],stdout=f,check=True)
     print('Optical checks passed')
     if args.probe_only:return
-    rt=kit/'runtime'
+    exported=bridge()
+    rt=runtime
     if args.isa=='avx2':
+        from moonray_modo import cpu_isa
         check(cpu_isa.avx2_supported(),'CPU lacks AVX2')
         rt=rt/'avx2'
     if args.models:
@@ -449,8 +481,7 @@ def main():
                      for i in range(1,len(models)))
         for name,settings in shots:
             render(rt,directory,args.mode,name,432,12,settings)
-            subprocess.run([bin_dir/'oiiotool.exe',directory/(name+'.exr'),'--ch','R,G,B',
-                            '--powc','0.454545','-d','uint8','-o',directory/(name+'.png')],check=True)
+            preview(directory,name)
         return
     stack_test(rt,directory,args.mode)
     accessory_fields(rt,directory,args.mode)

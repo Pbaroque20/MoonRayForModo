@@ -1,10 +1,10 @@
 # dwVintageCamera · Vintage primes
 
-Research build, updated 22 December 2026 on MoonLightIPR, starting from `24860332`. **Keep out of the next release.** The experiment adds a Modo camera item, an RDL class and a native primary-ray model. Everything needed to recreate the changes lives in this folder. Generated sources, renders, logs and the test kit live under `build/vintage-camera` in the checkout. The standard kit, packaging scripts, upstream tree and installed Modo are untouched.
+This experiment contains twenty lens profiles. IDs 18 and 19 are the [Ciro-Flex studies](#ciro-flex-and-120-roll-film). The shipping camera uses its own definitions in [vintage](../../vintage) and the generated Modo catalog. **Keep the experimental kit out of release packages.**
 
 ## Choose a lens
 
-Add `moonray.entity.add VintageCamera` in the experimental kit. Choose **Vintage optics → Lens model**, set the focus distance from the film plane and use native MoonRay. The default stays on the Helios for scenes that predate this selector. The model changes the glass, aperture limit, field of view and pupil of the same camera item. The camera stays in place.
+Add `moonray.entity.add VintageCamera` in Modo. Choose **Vintage optics → Lens model**, set the focus distance from the film plane and use native MoonRay. The default stays on the Helios for scenes that predate this selector. The model changes the glass, aperture limit, field of view and pupil of the same camera item. The camera stays in place.
 
 | RDLA `lens_model` | Lens profile | Wide open | Elements / groups | Blades | Modeled transmission |
 | ---: | --- | ---: | ---: | ---: | ---: |
@@ -26,10 +26,12 @@ Add `moonray.entity.add VintageCamera` in the experimental kit. Choose **Vintage
 | 15 | DE Compact Triplet 45 mm | f/2.8 | 3 / 3 | 6 | 0.674 |
 | 16 | DE Extended Gauss 50 mm | f/1.4 | 7 / 6 | 8 | 0.397 |
 | 17 | DE Compound Triplet 80 mm | f/2.8 | 6 / 3 | 10 | 0.658 |
+| 18 | US TLR Triplet 85 mm | f/3.5 | 3 / 3 | 10 | 0.913 |
+| 19 | US TLR Triplet (scaled) 120 mm | f/3.5 | 3 / 3 | 10 | 0.913 |
 
 The default aperture remains f/2. For maximum aperture across all profiles, request f/1.4 and each lens will open to its own limit. For example, select `["lens_model"] = 11` with `["dof_aperture"] = 1.4` for the 50 mm Fast Gauss. Switching lenses preserves the requested f-number. Use f/8 for a common f-number. Physical exposure uses f/2 as its reference. All lenses stop down to f/16 and support the Mie populations for haze, dust and front diffusion.
 
-Focus is measured from the film. The minimum is 0.5 m except on the 135 mm telephoto, where the conjugate limit is 0.574898 m. The camera solves Newton's lens equation for the smaller extension that brings the requested distance into paraxial focus. Closer requests clamp at the limit. At close range the extra extension narrows the field and reduces irradiance even when the nominal aperture is compensated.
+Focus is measured from the film. The minimum is 0.5 m for most profiles, 0.574898 m for the 135 mm telephoto and 0.9144 m for the two TLR profiles. The camera solves Newton's lens equation for the smaller extension that brings the requested distance into paraxial focus. Closer requests clamp at the limit. At close range the extra extension narrows the field and reduces irradiance even when the nominal aperture is compensated.
 
 ### Optical sources and assumptions
 
@@ -47,7 +49,7 @@ These primes are **optical reconstructions**. Historical designs supply the star
 - [H. Lowenthal, US 2703037](https://patents.google.com/patent/US2703037A/en). This telephoto has a cemented front doublet followed by two separated rear elements. The unscaled system gives 100.008 mm focal length and 37.460 mm back focus. The iris is placed 5 mm behind the front doublet in the original units.
 - [P. Angénieux, US 2649022, Table I](https://patents.google.com/patent/US2649022A/en). The fast 35 mm Retrofocus is a fitted interpretation. The provisional transcription gave 102.69 mm focal length and 117.73 mm back focus. Holding the internal radii and gaps fixed, the front and rear radii were fitted from +180.48 and −55.20 to +147.20364545 and −53.39938969 to recover 100 mm and 105 mm respectively. The assumed stop is at 124.5 mm in the unscaled design. Matching these two distances does not uniquely determine aberrations.
 
-`profiles.py` generates the native table and Modo menu in matching ID order. The unscaled paraxial focal lengths are 1.00169 in Taylor's units, 99.8143 mm for the Tessar and 100.0296 mm for the Bertele design. A single scale factor per prescription maps radius, thickness, clear aperture and stop position to the selected focal length. A neutral transmission estimate multiplies normal-incidence Fresnel transmission at each interface, including cemented boundaries. It omits coatings, absorption and angle dependence. Helios retains its original transmission. The Mie model remains a separate, optional layer.
+`profiles.py` generates the native table and Modo menu in matching ID order. The unscaled paraxial focal lengths are 1.00169 in Taylor's units, 99.8143 mm for the Tessar and 100.0296 mm for the Bertele design. A single scale factor per prescription maps radius, thickness, clear aperture and stop position to the selected focal length. A neutral transmission estimate multiplies normal-incidence Fresnel transmission at each interface, including cemented boundaries. The original models omit coatings, absorption and angle dependence. The TLR profiles use an estimated coating loss. Helios retains its original transmission. The Mie model remains a separate, optional layer.
 
 ### Japanese optical designs
 
@@ -81,9 +83,76 @@ Run `garden.py --german --width 384 --samples 9` to render these four views with
 
 The two 50 mm renders use identical scenes except for `lens_model` (11 and 16). Compare the lights around the edges. The modeled German lens retains about 40% of center brightness in the full-frame corner wide open, compared with about 35% for the Japanese lens. At f/11 both reach about 85%.
 
+### Ciro-Flex and 120 roll film
+
+In a kit built with these profiles, add **dwVintageCamera** and choose **Vintage optics → Lens model → US TLR Triplet 85 mm f/3.5**. For the nominal 6 × 6 format, use a 56 mm film width, square output and square pixels. The lens menu preserves the current film width and output aspect ratio. Set focus to 1.2192 m for the four-foot study. **US TLR Triplet (scaled) 120 mm f/3.5** retains the original, longer experimental design.
+
+The [1946 Ciro-Flex manual](https://www.butkus.org/chinon/ciro-flex/ciro-flex-splash.htm) identifies 120 as the film designation. The lower, coated f/3.5 Wollensak Velostigmat makes the exposure. The upper f/3.2 viewing lens serves the finder. The simulation traces only the taking lens. [Thomas Evans’s Ciro-Flex history, pp. 3–5](https://journal.graflex.org/journal-2016-01.pdf#page=3) identifies the 85 mm f/3.5 Velostigmat on Models B and C and describes the triplet construction. Model F used a different 83 mm f/3.2 Raptar. The 120 mm simulation is an imagined alternative, with the same three-foot focus limit and coating assumptions.
+
+The original Wollensak surface data could not be verified. Both studies start from a later Eastman Kodak air-spaced triplet based on [Altman and von Halla, US 3057260, Fig. 2](https://patents.google.com/patent/US3057260A/en). The 120 mm version scales the original 100.233 mm transcription. Both assume ten iris blades and 1.5% reflection per coated surface. Six interfaces give about 91.3% nominal transmission. The pupil and compensation tables cover a 40 mm film radius, including the 39.60 mm corner.
+
+**85 mm visual references**
+
+The [Lens Bubbles Sony A7 photographs](https://oldlenses.blogspot.com/2016/12/wollensak-velostigmat-85mm-f35-from.html) show narrow rims on some defocused highlights and good central detail. The [yoyo31 Flickr album](https://www.flickr.com/photos/yoyo31/sets/72157626420000572/) includes a flower close-up with smoothly blended background foliage and distant masonry. These adapted digital shots guide the appearance qualitatively. Their framing, processing and lens condition leave the full 6 × 6 corners and amount of flare uncertain.
+
+The 85 mm profile uses shorter air gaps (5.7 and 7.5 mm), a steeper fifth surface (132 mm radius), a stop at 24 mm and clear radii of 15, 14 and 15.5 mm, all in the source units of [profiles.py](profiles.py). The generator then scales the complete system to 85 mm. The probe checks focus spread at the center and 21.6 mm from the axis, plus the concentration of marginal rays near the edge of a defocused highlight. These are regression checks on the simulated rays.
+
+The separate `--meadow` study uses a 36 × 24 mm gate and 0.55% lens haze to suggest the veiling light in the Sony shots. This is a scene choice using the existing Mie table. The lens keeps zero haze by default. Both scenes use original procedural geometry.
+
+![85 mm at f/3.5, 36 mm film width, focus at four feet, 324 samples per pixel](velostigmat-85-meadow.png)
+
+The left frame uses the original 85 mm triplet. The right frame uses the revised spacing, rear curvature and clear apertures. Both use a 56 mm square gate at f/3.5 and 289 samples per pixel.
+
+![Original and revised 85 mm triplets in the same square-frame garden](velostigmat-85-comparison.png)
+
+**Verification**
+
+A matching optical drawing must identify the 85 mm f/3.5 taking lens and give its six radii, three glass thicknesses, air spaces, stop location and glass types. [Surplus Shed W1005](https://www.surplusshed.com/pages/item/W1005.html) contains original Wollensak drawings for Velostigmat lenses. Its public description does not identify this model. [Wollensak US 2769372](https://patents.google.com/patent/US2769372A/en) specifies four elements in three groups, so it cannot establish the triplet prescription. [Ciro US 2495355](https://patents.google.com/patent/US2495355) describes the focusing mechanism.
+
+The [manual’s depth-of-field example](https://butkus.org/chinon/ciro-flex/ciroflex.pdf#page=7) with focus at 18 ft illustrates the approximation. Using the 85 mm model’s principal planes and an assumed 0.065 mm blur circle, paraxial estimates give 15.2–22.2 ft at f/4, close to the printed 15–22 ft. The same assumption gives 10.3–75.6 ft at f/16. The manual describes a wider zone at f/16. The calculation omits aberrations and diffraction. Treat it as a consistency check only.
+
+![Ciro-Flex style triplet and longer 120 mm simulation at f/3.5 on a 56 mm square gate](ciro-flex-6x6.png)
+
+The native MoonRay XPU comparison uses 100 samples per pixel and the same scene, focus, framing position and light for both lenses. No extra glass, film treatment or vignette compensation is applied. The probe estimates corner illumination on the 56 mm square at four feet.
+
+| Profile | At f/3.5 | At f/11 |
+| --- | ---: | ---: |
+| 85 mm | 48.6% | 71.8% |
+| 120 mm | 82.6% | 85.3% |
+
+To check all twenty models with the repository toolchain and no Modo kit, leave `VINTAGE_TEST_RUNTIME` unset and run `python -B experiments/dwVintageCamera/validate.py --probe-only` from the repository root.
+
+**Optional native test build**
+
+For a MoonLightIPR checkout with the original eighteen models, the [integration patch](ciro-flex.patch) adds the two entries to the native camera, Modo menu and tests. Use a separate clean checkout. Skip this step if the two TLR profiles are already integrated.
+
+```powershell
+git apply --check experiments/dwVintageCamera/ciro-flex.patch
+git apply experiments/dwVintageCamera/ciro-flex.patch
+```
+
+Rebuild the native AVX and XPU targets before staging. The environment variable below selects that runtime and the source kit for the study.
+
+```powershell
+$lab = "experiments\dwVintageCamera"
+$py = ".\toolchain\msys64\ucrt64\bin\python.exe"
+$env:VINTAGE_TEST_RUNTIME = Join-Path (Get-Location) "build\vintage-camera\velo-test-runtime"
+& $py -B tools\stage_runtime.py --xpu --isa avx --destination $env:VINTAGE_TEST_RUNTIME
+& $py -B "$lab\validate.py" --mode xpu --models 18 19
+& $py -B "$lab\garden.py" --tlr --width 408 --samples 10
+& $py -B "$lab\garden.py" --meadow --width 912 --samples 18
+Remove-Item Env:VINTAGE_TEST_RUNTIME
+```
+
+### Preview color and exposure
+
+The flower studies share a display adjustment of **-2/3 EV**. OpenImageIO multiplies the linear RGB values by `2 ** (-2/3)` before applying the sRGB transfer function once. The PNGs carry sRGB metadata. Comparison sheets place the encoded images side by side without a second transfer. The adjustment leaves the camera, film response and linear EXRs unchanged.
+
+The Helios optical charts and flat-field tests use zero exposure adjustment. The falloff previews normalize the center to white. Use the linear EXRs for measurements. Run `python -B experiments/dwVintageCamera/test_previews.py` to verify the PNG tags and test both conversions on known linear values.
+
 ### Garden renders
 
-The two Helios renders below use the same procedural 3D flowers and luminous spheres, focused at 0.605 m on 36 × 24 mm film. MoonRay XPU traced 169 samples per pixel at 720 × 480. Only the aperture changes. The PNGs use a display exponent of 1/2.2.
+The two Helios renders below use the same procedural 3D flowers and luminous spheres, focused at 0.605 m on 36 × 24 mm film. MoonRay XPU traced 169 samples per pixel at 720 × 480. Only the aperture changes.
 
 | Helios at f/2 | Helios at f/4 |
 | --- | --- |
@@ -107,7 +176,7 @@ Run `garden.py --primes --width 480 --samples 10`. The camera is at (−0.026, 0
 
 ### Lens vignetting
 
-![Center-normalized flat fields through all eighteen wide-open lenses](vintage-falloff-18.png)
+![Center-normalized flat fields through the first eighteen wide-open lenses](vintage-falloff-18.png)
 
 The camera samples the visible pupil at every film position. The iris and the clear radius of each surface can clip that pupil. The sample weight also contains the fourth power of the image-side direction cosine. Together these produce lens-specific falloff before any filter.
 
@@ -115,7 +184,7 @@ The camera samples the visible pupil at every film position. The iris and the cl
 
 With compensation enabled, camera setup integrates 256 deterministic pupil samples at each of 97 film heights from 0 to 24 mm. RGB dispersion uses separate tables per band. The lookup uses radial interpolation and holds the last value outside that range. The maximum gain is five stops. Expect more visible noise near strongly vignetted corners and small residual variations from the iris blades.
 
-Run `garden.py --falloff --width 252 --samples 5` to render an opaque white emitter through each lens at its widest aperture. Only the PNG previews normalize each center patch to white and apply the 1/2.2 display exponent. The linear EXRs retain the original radiance.
+Run `garden.py --falloff --width 252 --samples 5` to render an opaque white emitter through each lens at its widest aperture. The historical sheets above use a 1/2.2 display exponent. New previews normalize each center patch to white and encode in sRGB. The linear EXRs retain the original radiance.
 
 The table reports modeled corner brightness relative to the center for a 36 × 24 mm frame focused at 0.605 m. The optical probe integrates 512 samples at the exact center and corner (18, 12) mm. These values come from the model, before display conversion. Rounded clear apertures and inferred stop locations affect the results.
 
@@ -148,7 +217,7 @@ Run `garden.py --accessory-garden --width 360 --samples 11` for the native XPU c
 
 ![Helios on a uniform field with lens compensation, one ring, two rings, a straight hood and a flared hood](vintage-accessories.png)
 
-Run `garden.py --accessories --width 312 --samples 7` for these six native MoonRay images at f/2, 0.605 m focus and 49 samples per pixel. They share the same exposure and display exponent of 1/2.2. Only the top middle panel uses compensation. The ring and hood examples deliberately exaggerate clipping. The linear EXRs, RDLA files and render logs are under `build/vintage-camera/tests/garden`.
+Run `garden.py --accessories --width 312 --samples 7` for these six native MoonRay images at f/2, 0.605 m focus and 49 samples per pixel. The historical sheet uses a single exposure and a 1/2.2 display exponent. New previews use the same exposure with sRGB encoding. Only the top middle panel uses compensation. The ring and hood examples deliberately exaggerate clipping. The linear EXRs, RDLA files and render logs are under `build/vintage-camera/tests/garden`.
 
 | Helios at f/2 | Corner patches relative to center |
 | --- | ---: |
@@ -216,7 +285,7 @@ Reference exposure maps to 18% gray for each stock, compensating ISO for compari
 
 ![One Helios exposure, shown before film response and with three Kodak stocks](helios-stock-comparison.png)
 
-Run `garden.py --model 0 --width 480 --samples 13 --stop 2 --stocks`. One 480 × 320 XPU render at 169 samples per pixel feeds all three film outputs. The camera output already includes a 2 mm uncoated plate, a 5 mm air gap, traced ghosts and Tight diffusion at 2% coverage. Each stock uses 45 µm grain spacing, grain amount 0.045, locked seed 17, halation sigma 180 µm and amount 0.25. All PNGs use a display exponent of 1/2.2. Individual PNGs and linear EXRs are under `build/vintage-camera/tests/garden` with the prefix `garden-0-f2-480-stocks`.
+Run `garden.py --model 0 --width 480 --samples 13 --stop 2 --stocks`. One 480 × 320 XPU render at 169 samples per pixel feeds all three film outputs. The camera output already includes a 2 mm uncoated plate, a 5 mm air gap, traced ghosts and Tight diffusion at 2% coverage. Each stock uses 45 µm grain spacing, grain amount 0.045, locked seed 17, halation sigma 180 µm and amount 0.25. All four panels share the same display exposure and sRGB encoding. Individual PNGs and linear EXRs are under `build/vintage-camera/tests/garden` with the prefix `garden-0-f2-480-stocks`.
 
 ### Earlier Helios comparison
 
@@ -243,9 +312,11 @@ At **f/2**, the off-axis blur becomes tilted and narrower as the lens clips the 
 
 At **f/4** with exposure compensation, the background highlights shrink and the corner shapes are less stretched. The original focus and framing are unchanged.
 
-Both charts used MoonRay XPU, AVX, 432 × 288, 144 samples per pixel, 36 × 24 mm film and 0.85 m focus. The central sphere's nearest point lies on the focus plane. The grid is at 5 m. The PNGs use a display exponent of 1/2.2 without image-space swirl, glow, lens masks or denoising. The f/4 highlights exceed display white, so measure brightness in the linear EXRs. These are model predictions. Comparison with a physical lens remains open.
+Both charts used MoonRay XPU, AVX, 432 × 288, 144 samples per pixel, 36 × 24 mm film and 0.85 m focus. The central sphere's nearest point lies on the focus plane. The grid is at 5 m. The PNGs use sRGB encoding without image-space swirl, glow, lens masks or denoising. The f/4 highlights exceed display white, so measure brightness in the linear EXRs. These are model predictions. Comparison with a physical lens remains open.
 
-## Rebuild and run
+## Rebuild and run the original research kit
+
+These instructions describe the pre-integration checkout at `24860332` with this experiment added. On the current branch, use the [integrated study](#ciro-flex-and-120-roll-film) above. The historical build script expects upstream sources without the vintage camera patch.
 
 Use PowerShell at the repository root. This incremental Windows build needs the project's UCRT64 toolchain, the upstream checkout and already built `build/native-renderer-avx` and `build/native-renderer-avx2` Ninja trees. The December 21 rebuild used a separate native XPU baseline under `build/vintage-camera/baseline` because the binaries in `runtime/xpu-scheduler` had different hashes. The builder prefers the local baseline when its manifest exists and otherwise uses `runtime/xpu-scheduler`. Pass `--baseline PATH` for another matching baseline. If only the AVX tree exists, use `--isa avx` when staging and building. A single-ISA rebuild leaves the other variant in place.
 
@@ -280,7 +351,7 @@ $lab = ".\experiments\dwVintageCamera"
 
 | Control | Default | Effect |
 | --- | --- | --- |
-| Lens model | Helios-44-2 | An integer ID selects one of the eighteen profiles above. |
+| Lens model | Helios-44-2 | An integer ID selects one of the profiles above (IDs 18 and 19 require a build with the TLR profiles). |
 | Vignette compensation | 0% | Correct 0–100% of the bare lens's falloff in stops. |
 | Front filter 1–4 | Empty | Up to four dwVintageFilter links, nearest the lens first. Slot one retains its original name. |
 | Lens gap | 5 mm | On each filter, 0.1–100 mm from the objective or preceding lip. |
@@ -290,9 +361,9 @@ $lab = ".\experiments\dwVintageCamera"
 | Hood base diameter | 52 mm | Rear clear diameter from 0.1 to 500 mm. |
 | Hood mouth diameter | 0 mm | Front clear diameter up to 500 mm. Zero follows the base. |
 | Trace vintage optics | On | Both camera `dof` and scene `enable_dof` must be true. Switching off uses a pinhole at the selected focal length. |
-| Film width | 36 mm | Height follows the image aspect. Start at 3:2. The fitted field covers the full-frame diagonal. |
+| Film width | 36 mm | Height follows the output aspect. For the TLR study, choose 56 mm and a 1:1 image. |
 | Aperture | f/2 | From the profile's maximum opening to f/16. Circular limit at full aperture, straight blades as the lens closes. |
-| Focus from film | 2 m | Distance along the axis from the film. Minimum 0.5 m or 0.575 m for the 135 mm telephoto. The camera transform denotes the film plane. RDL distances use scene units. |
+| Focus from film | 2 m | Distance along the axis from the film. Minimum 0.5 m for most lenses, 0.575 m for the 135 mm telephoto and 0.9144 m for the TLR profiles. The camera transform denotes the film plane. RDL distances use scene units. |
 | Iris angle | 0° | Turns the stopped-down iris. |
 | Haze and dust | Both 0% | Independent projected particle area fractions in percent. Each is clamped to 0–10%. Start below 1%. |
 | Physical exposure | Off | On retains aperture loss relative to f/2. Off compensates nominal f-number while retaining transmission and field falloff. |

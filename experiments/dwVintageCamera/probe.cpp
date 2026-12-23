@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+#ifdef VINTAGE_KIT
+#include "../../vintage/helios.h"
+#else
 #include "helios.h"
+#endif
 #include <cstdio>
 
 using namespace helios;
@@ -251,6 +255,24 @@ static void accessories(){
         std::printf("Flat field %d corner %.5f corrected %.5f\n",i,corner/center,fixed/center);
         require(gain(modified,0,0)==center,"Compensation changed axial exposure");
         require(std::abs(fixed/center-1)<.04,"Uncorrected corner");
+        if(i==18 || i==19){
+            for(double f:{3.5,11.}){
+                test.fstop=f;
+                test.focus=1219.2;
+                test.compensation=0;
+                bare.setup(test);
+                test.compensation=1;
+                modified.setup(test);
+                center=gain(bare,0,0);
+                const double edge=gain(bare,28,0)/center;
+                const double diagonal=gain(bare,28,28)/center;
+                const double corrected=gain(modified,28,28)/center;
+                std::printf("TLR %d f/%g edge %.5f diagonal %.5f corrected %.5f\n",
+                            i,f,edge,diagonal,corrected);
+                require(diagonal>0 && diagonal<edge && edge<1,"6x6 lens shading");
+                require(std::abs(corrected-1)<.025,"6x6 corner compensation");
+            }
+        }
     }
     o.dispersion=true;o.fstop=11;o.rotation=15;
     bare.setup(o);
@@ -441,6 +463,42 @@ static void asphericSurface(){
     Ray outside={{lens.clearRadius[i]+.01,0,surface.z-3},{0,0,1}};
     require(!g.surface(outside,i,false),"Asphere aperture clipping");
 }
+// Regression bounds for the 85 mm fit, not measurements of a historic lens.
+static void ciroTriplet(){
+    Lens lens;
+    Options o{3.5,1219.2};
+    o.model=18;
+    lens.setup(o);
+    // Reverse trace to the focus plane and measure spread about the
+    // weighted centroid, so distortion isn't counted as defocus.
+    auto rms=[&](double field){
+        double sum=0;
+        V mean{};
+        double second=0;
+        for(int i=0;i<2048;++i){
+            auto s=lens.sample(field,0,(i+.5)/2048,fraction(i*.618033989+.5),11,i);
+            checkRay(s);
+            const auto& ray=s.ray;
+            V hit=ray.p+ray.d*((-o.focus-ray.p.z)/ray.d.z);
+            hit.z=0;
+            sum+=s.rgb[0];
+            mean=mean+hit*s.rgb[0];
+            second+=hit.dot(hit)*s.rgb[0];
+        }
+        return std::sqrt(second/sum-mean.dot(mean)/(sum*sum));
+    };
+    const double center=rms(0),edge=rms(21.6);
+    require(center<.4 && edge>2.4*center && edge<1.35,"85 mm focus falloff");
+    // At a background plane the outer cone compresses towards the rim
+    // of the highlight without folding back over the disk.
+    auto radius=[&](double u){
+        const auto r=lens.sample(0,0,0,u*u,11,0).ray;
+        return std::abs(r.p.x+r.d.x*(-2500.-r.p.z)/r.d.z);
+    };
+    const double half=radius(.5),outer=radius(.9),rim=radius(.9999);
+    require(half<outer && outer<rim && rim-outer<.15*(outer-half),"85 mm highlight rim");
+    std::printf("85 mm subject-plane RMS %.4f mm center, %.4f mm at 21.6 mm field\n",center,edge);
+}
 static void otherModels(){
     Lens lens;
     int id=0;
@@ -452,10 +510,11 @@ static void otherModels(){
         g.paraxial(a,c);
         require(std::abs(-1/c-p.focal)<.003,"Wrong model focal length");
         // Normalization alone can hide an incorrect radius or gap. Track
-        // the back focus of the Japanese and German prescriptions independently.
-        if(id>=10 && id<=17){
+        // the back focus of the Japanese, German and TLR prescriptions independently.
+        if(id>=10 && id<=19){
             constexpr double backFocus[]={37.2320,35.1293,39.4659,42.2558,
-                                          38.0845,37.3310,35.4976,56.0011};
+                                          38.0845,37.3310,35.4976,56.0011,
+                                          67.2203,94.1589};
             require(std::abs(-a/c-backFocus[id-10])<.003,"Profile back focus");
             for(double fill:{.25,.75,.999}){
                 const double x=fill*p.focal/(2*p.wide);
@@ -484,7 +543,8 @@ static void otherModels(){
             const auto center=lens.sample(0,0,0,.00001,0,0);
             checkRay(center);
             const double actual=lens.focusDistance();
-            const double expected=id==8?std::max(focus,574.898158):focus;
+            const double expected=id==8?std::max(focus,574.898158):
+                                  (id==18 || id==19)?std::max(focus,914.4):focus;
             require(std::abs(actual-expected)<.001,"Unexpected focus limit");
             V hit=center.ray.p+center.ray.d*((-actual-center.ray.p.z)/center.ray.d.z);
             require(std::abs(hit.x/actual)<1.e-7,"Incorrect model focus");
@@ -520,6 +580,7 @@ int main(){
     std::setvbuf(stdout,nullptr,_IONBF,0);
     asphericSurface();
     otherModels();
+    ciroTriplet();
     cardinal();
     focusing();
     apertureSeries();
