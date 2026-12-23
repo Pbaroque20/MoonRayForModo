@@ -9044,7 +9044,7 @@
         "label": "Focus from film (m)",
         "name": "dof_focus_distance",
         "type": "Float",
-        "comment": "Minimum 0.5 m from film, about 0.575 m for the 135 mm telephoto."
+        "comment": "Minimum 0.5 m from film, about 0.575 m for the 135 mm telephoto and 0.9144 m for the US TLR triplets."
       },
       "far": {
         "comment": "Far clipping plane",
@@ -9151,7 +9151,7 @@
         "type": "Int",
         "default": 0,
         "label": "Lens model",
-        "comment": "Select a prime with a fixed focal length and maximum aperture.",
+        "comment": "Select a prime. For a 6x6 frame with the US TLR triplets, set film width to 56 mm and render square.",
         "group": "Vintage optics",
         "enum": {
           "Helios-44-2 58.6 mm f/2": 0,
@@ -9171,7 +9171,9 @@
           "DE Aspheric Wide 28 mm f/2": 14,
           "DE Compact Triplet 45 mm f/2.8": 15,
           "DE Extended Gauss 50 mm f/1.4": 16,
-          "DE Compound Triplet 80 mm f/2.8": 17
+          "DE Compound Triplet 80 mm f/2.8": 17,
+          "US TLR Triplet 85 mm f/3.5": 18,
+          "US TLR Triplet (scaled) 120 mm f/3.5": 19
         }
       },
       "vignette_compensation": {

@@ -71,7 +71,9 @@ class Schemas(unittest.TestCase):
         attrs = cam['attributes']
         # A prime: no focal length of its own, no stereo, bokeh image or Modo lens.
         self.assertFalse([k for k in attrs if k == 'focal' or k.startswith(('stereo_', 'bokeh')) or k == 'modo_lens'])
-        self.assertEqual(len(attrs['lens_model']['enum']), 18)
+        self.assertEqual(attrs['lens_model']['enum'], profiles.labels)
+        self.assertEqual(attrs['lens_model']['enum']['US TLR Triplet 85 mm f/3.5'], 18)
+        self.assertEqual(attrs['lens_model']['enum']['US TLR Triplet (scaled) 120 mm f/3.5'], 19)
         self.assertEqual(attrs['lens_model']['enum']['Helios-44-2 58.6 mm f/2'], 0)
         self.assertTrue(attrs['dof']['default'])
         self.assertEqual((attrs['dof_aperture']['min'], attrs['dof_aperture']['max']), (1.4, 16.))
@@ -108,6 +110,14 @@ class Lens(unittest.TestCase):
         lens = entities.modo_lens('VintageCamera', lambda key: float(given[key]))
         self.assertAlmostEqual(lens['focalLen'], entities.vintage_prime(11)[1] / 1000.0)
         self.assertAlmostEqual(lens['apertureX'], .036)
+
+    def test_tlr_framing(self):
+        for index, focal in ((18, 85.), (19, 120.)):
+            values = dict(lens_model=index, film_width_aperture=56., horizontal_film_offset=0., vertical_film_offset=0.)
+            lens = entities.modo_lens('VintageCamera', values.__getitem__)
+            self.assertAlmostEqual(lens['focalLen'], focal / 1000.)
+            self.assertAlmostEqual(lens['apertureX'], .056)
+            self.assertEqual(entities.vintage_prime(index)[2], 3.5)
 
     def test_its_focal_length_read_as_the_primes(self):
         entity = {'class': 'VintageCamera', 'parameters': {'lens_model': 3}}

@@ -5,8 +5,11 @@
 astras push"). Four lit balls, the nearest in focus; a dwVintageCamera (moonray.entity.add) made the render camera, its
 Helios at f/2 focused on the near ball; a dwVintageFilter named Film on Portra 400. The preview with MoonRay: XPU2 leaves
 the scene to MoonRay XPU and says why; the beauty and the Film buffer kept. Then MoonLightIPR: its framing alone, and its
-notice. Writes test-results/vintage-camera-gui/{beauty,film,moonlightipr}.png and report.json; Modo then quits."""
+notice. Writes test-results/vintage-camera-gui/{beauty,film,moonlightipr}.png and report.json; Modo then quits.
+Another lens: MOONRAY_PROBE_LENS (its lens_model), its film MOONRAY_PROBE_FILM_WIDTH (mm), a square picture
+MOONRAY_PROBE_SQUARE=1, and MOONRAY_PROBE_OUT another folder for the results."""
 import json
+import os
 import pathlib
 import shutil
 import time
@@ -16,7 +19,10 @@ import lx
 import modo
 from PySide2 import QtCore, QtGui
 
-OUT = pathlib.Path(r'C:\Users\Raphael Tobar\MoonRayForModo\test-results\vintage-camera-gui')
+OUT = pathlib.Path(os.environ.get('MOONRAY_PROBE_OUT') or r'C:\Users\Raphael Tobar\MoonRayForModo\test-results\vintage-camera-gui')
+LENS = int(os.environ.get('MOONRAY_PROBE_LENS') or 0)
+FILM_WIDTH = float(os.environ.get('MOONRAY_PROBE_FILM_WIDTH') or 0)
+SQUARE = os.environ.get('MOONRAY_PROBE_SQUARE') == '1'
 shutil.rmtree(str(OUT), ignore_errors=True)
 OUT.mkdir(parents=True, exist_ok=True)
 result = {'errors': [], 'steps': []}
@@ -67,8 +73,15 @@ def build():
             lx.eval('item.channel camera$%s %s' % (name, value))
         except Exception as exc:
             result.setdefault('set_errors', {})[name] = str(exc)
+    if LENS:
+        camera.channel(entities.CHANNEL_PREFIX + 'lens_model').set(LENS)
+    if FILM_WIDTH:
+        camera.channel(entities.CHANNEL_PREFIX + 'film_width_aperture').set(FILM_WIDTH)
     result['camera'] = {'id': camera.id, 'type': camera.type,
-                        'lens_model': camera.channel(entities.CHANNEL_PREFIX + 'lens_model').get()}
+                        'lens_model': camera.channel(entities.CHANNEL_PREFIX + 'lens_model').get(),
+                        'film_width': camera.channel(entities.CHANNEL_PREFIX + 'film_width_aperture').get(),
+                        'lens': [label for i, _, label in entities.choice_labels('VintageCamera', 'lens_model') if i == LENS],
+                        'lenses': len(entities.choice_labels('VintageCamera', 'lens_model'))}
     filters = entities.item_type('VintageFilter')
     before = {item.id for item in scene.items(filters, superType=False)}
     lx.eval('moonray.entity.add VintageFilter')
@@ -79,7 +92,7 @@ def build():
                       'input': film.channel(entities.CHANNEL_PREFIX + 'input').get()}
     render = scene.renderItem
     render.channel('resX').set(480)
-    render.channel('resY').set(320)
+    render.channel('resY').set(480 if SQUARE else 320)
     # (MoonRay's Pixel Samples is greyed while XPU2 is the renderer chosen, as it is by default: the scene's own samples
     # are kept. A command that fails shows Modo's dialog and holds the probe: none here can.)
     lx.eval('moonray.page preview')

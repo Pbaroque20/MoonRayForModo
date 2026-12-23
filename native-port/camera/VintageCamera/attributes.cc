@@ -159,8 +159,10 @@ RDL2_DSO_ATTR_DEFINE(rdl2::Camera)
     sceneClass.setEnumValue(profile_lens_model, 15, "DE Compact Triplet 45 mm f/2.8");
     sceneClass.setEnumValue(profile_lens_model, 16, "DE Extended Gauss 50 mm f/1.4");
     sceneClass.setEnumValue(profile_lens_model, 17, "DE Compound Triplet 80 mm f/2.8");
+    sceneClass.setEnumValue(profile_lens_model, 18, "US TLR Triplet 85 mm f/3.5");
+    sceneClass.setEnumValue(profile_lens_model, 19, "US TLR Triplet (scaled) 120 mm f/3.5");
     sceneClass.setMetadata(profile_lens_model, "label", "Lens model");
-    sceneClass.setMetadata(profile_lens_model, rdl2::SceneClass::sComment, "Select a prime with a fixed focal length and maximum aperture.");
+    sceneClass.setMetadata(profile_lens_model, rdl2::SceneClass::sComment, "Select a prime. For a 6x6 frame with the US TLR triplets, set film width to 56 mm and render square.");
     sceneClass.setGroup("Vintage optics", profile_lens_model);
     profile_vignette_compensation = sceneClass.declareAttribute<rdl2::Float>("vignette_compensation", 0.0);
     sceneClass.setMetadata(profile_vignette_compensation, "label", "Vignette compensation (%)");
