@@ -1902,3 +1902,149 @@ thin ribs keep some noise.
 **Switches** (`XPU2_SESSION_RHEA_`): `LIGHT` 0, `LIGHT_NOISE` 2, `LIGHT_STRENGTH` 1, `LIGHT_BOUNCES` 1, `LIGHT_PANES` 5,
 `LIGHT_NARROW` 0.25, `LIGHT_LOBES` 6, `LIGHT_GLINTS` 1, `LIGHT_SPREAD` 4, `LIGHT_GLINT` 0.08, `LIGHT_WIDE` 4,
 `LIGHT_PLAIN` 0.35, `LIGHT_CONTRAST` 0.12, `LIGHT_GUESS` 32, `LIGHT_FIRST` 1, `LIGHT_SHOW`; `EDGE_RAYS` 0 (4 measured).
+
+## 51. A drag's step on a heavy car, and the car made once (2026-12-23)
+
+The user, with the new look (section 50) on the AC Cobra: "it's rather choppy on camera drag, it doesn't even rotate. it
+looks amazing though", then "the car shouldn't be reconstructed after its first load". Their drag was in the kit's own log:
+steps of 0.65 to 0.87 s, one picture shown in the first drag and none in the second.
+
+**Every picture came too late to be shown.** The kit sends a step each 100 to 120 ms and showed a picture only if it was the
+latest step's. A step longer than that had each of its pictures dropped: a drag that never turned. A drag's picture is now
+shown whichever of its steps it is of (`persistent.py`, `render.py`), placed by that step's camera, and a release where only
+the camera moved goes as that move alone, the whole scene written behind it, to check.
+
+**The car made again at the first release.** The scene's outputs came in another order from the full plan than from the
+first, coarse one (`aov_plan.h`), which read as "not the camera alone: the outputs changed besides their files": everything
+was prepared again and the surface cache dropped. The order is kept with the plan now. A scene whose meshes are in the
+tessellation cache, or light enough to make at once, has no coarse pass at all (INDEXER.md section 16's follow-ups).
+
+**What a step does on the processor.** A coarse grid, the picture from it (left out where the cache knows the view: the
+finished one is a moment behind), then the fine grid where neighbours part, then a ray for each pixel of a cell that is not
+one smooth surface, then the outlines. Made cheaper with nothing to see: the coarse picture where it is not needed; outlines
+between surfaces of much the same colour (`EDGE_CONTRAST` 0.04), which take no rays of their own; and every second detail
+pixel shaded, the ones between taking their neighbours' colour where those are of one surface and within 12%
+(`STEP_HALF`, `STEP_AGREE`). Leaving the detail pixels out altogether is no answer: the wheels' spokes, the tyres' lettering
+and the vents fall apart, and those are what the eye follows in a turn. A step went from 0.65 s to 0.49: turning, and still
+far from smooth. The rest is the shading itself, and that is the graphics card's (section 52).
+
+## 52. The new look shaded on the graphics card (2026-12-23)
+
+Section 51 left a step of the Cobra's drag at 0.49 s, nearly all of it the light alone's points shaded on the processor
+(section 50: what the mirror direction meets, what lies behind glass, the lamps). They are shaded on the card now, by the
+same source: `rhea_light_core.h`, compiled into the renderer and into a ray generation program of its own,
+`async_rhea.cu`, which calls XPU2's materials, lobes and lights as its path tracer does. XPU2's own programs are untouched.
+
+**One place that traces.** OptiX makes the code around each `optixTrace` anew, with everything alive across it. The first
+version followed the processor's: a function for the mirror's hit, one for the glass's, one for a lamp's shadow, one for a
+lobe's directions, about 35 places in all once inlined, and OptiX took over six minutes to compile it. The core is a loop
+now: a point (`Point`) keeps the rays it still wants (`ways`, eight at most), `nextRay` gives the next one, `take` does all
+that is done with a hit. One place traces, one asks for a shadow, one reads a material: 25 s, once, on a thread of its own
+beside the session (the processor shades meanwhile) or with Compile XPU2 Shaders; from the cache on disk after that. A
+thread done with its point takes the next (`L.next`), so a mirror behind three panes does not hold up its neighbours.
+The processor runs the same loop with `LIGHT_CORE` 1, to check the one against the other.
+
+**A call costs its longest point.** Points go to the card in calls: asks out (12 bytes a point), a launch, the parts back
+(128 bytes: the light, what it is multiplied by, what is added, the hit). A point's rays go one after another, so a call of
+2,700 points lasts nearly as long as one of 41,000. The coarse grid and the three rounds of fine nodes chosen from it
+(adaptive: right for the processor) cost more than the whole fine grid does in one call, so that is what a step asks for
+now (`LIGHT_WHOLE`), its every fourth node standing for the coarse grid. Two calls a step then: the grid, and the pixels
+of the cells that are not one smooth surface.
+
+**What a reflection or glass shows is read as XPU2's paths read it** past the camera (`PathIndirectGlossy`): a texture's
+nearest texel at the ray's level, not up to 56 of them. 5 ms less a step; and the bumps of a paint seen through the
+windscreen at full sharpness, one ray a pixel, were black specks.
+
+**The outlines' rays** go by the same program (`Launch::met`): a place out (12 bytes), the object, depth and facing back
+(20), where a whole ray and a whole hit went before (100 and 72) and took longer to copy than to trace. 57,000 rays in 1.0
+ms; a step's outlines took 6 to 21 ms, now 4 to 5.
+
+**The background is looked up, not learned** (`BACKDROP`). The store keeps the environment as the pictures showed it in a
+map of 256 by 128, so a photograph behind a car (the Cobra stands on a paved square) was a blur from the first step of a drag
+until XPU2's cells came back over it. Where a ray of the camera meets nothing, the lights the camera sees are asked for that
+direction at the pixel's own width (`ObjectStore::beyond`, XPU2's `visibleLightRadiance`), by the processor while the card
+shades: no time of the step's own. The map still where a volume lies before them (a ray into the volumes' own Embree scene,
+for those that pass their box), for rain, and for a lens that blurs them by more than three pixels. Where a direction lies in
+the photograph (two arcs of a circle a pixel) is worked out at the grid's nodes and drawn between them (`SkyPlaces`), but at
+its poles and seam: 17.9 to 9.4 ms beside the card.
+
+**The rest of a step** was the processor waiting, or doing one thing at a time. While the card shades the detail pixels it
+makes every other pixel from the grid (`ringTogether`); the card's answers are read where they arrive, not copied out; the
+smoothing of broad reflections (`wideGrid`) goes over 32 bytes a node in place of 330, the fade toward a gradient
+(`hybridFadeGrid`) over 8; the outlines' search compares directions made one long beforehand; the picture is turned into the
+kit's and written into the shared memory by every thread; its depth outputs, which a drag does not show, are written when
+something asks (`layDepths`). Two mistakes found on the way: every output of the picture was zeroed at each step (the flag
+that says it is not needed was cleared just before it was read), and each mesh's mean colour (`Plain`) was learned again for
+every view.
+
+The environment blurred for broad reflections (`RoughSky`), once, at the first picture: eight sums at a time, 1.05 to 0.18 s.
+
+**Between two steps.** The picture on screen was kept after each step, for the release that might follow it (34 MB copied,
+10 ms): it is kept now once the next command is read and ends the drag. An output renamed by a release stayed marked as
+edited, and each later step planned the outputs anew (3 ms): now where an edit names one (`outputsTold`). A frame at rest that came to its end as the drag
+began wrote its last picture and its files first (0.39 s, the longest wait of a drag): it counts as stopped, as it would
+have a moment sooner.
+
+**From the hand to the picture.** In Modo a picture came 270 ms after the camera it shows had been handed over, for a step of
+about 100. What lay between was not XPU2's drawing:
+
+- A step sent while XPU2 drew the one before it waited for that one's end, and was as old as a step when it was begun. A
+  command not taken yet is written over by the next now (`session_channel.replace`, under a lock the session makes,
+  `modo_scene_memory.h`; a camera's step holds the whole of what it sets, so none is missed).
+- The kit handed each step over as it would any render: 20 ms of Modo's own thread (settings read five times over, the
+  runtime's files, a process's environment), after which it leaves Modo alone for twice as long, so that a step went at every
+  second look. A further step is the pass before it with the camera's new place (`panel._step_on`, `Renderer.step`,
+  `Session.step`): half a millisecond.
+- A picture came as floats (6 ms to read) and was turned into the display's colours by the kit's converter (35 ms, on all
+  twelve threads, against the next step). XPU2 draws a drag's pictures through the display's table itself (1 ms; the table
+  MoonLightIPR's drags use, `display.txt` in the session's folder, `display_lut.h`), and they are shown as they come: within 1
+  of 255 of the converter's, 99.99% of the time (at most 5). A display filter looked at takes the numbers, as before.
+
+**The picture let go of.** Whether a command moves the camera was told by the camera of XPU2's last frame, which in a drag is
+the one from before it. A drag let go exactly where it began kept its last step's picture, of another view, with XPU2's
+finished regions over it. It is told by the camera of the picture on screen now (`rheaStepShown`), and a step of that very
+camera draws nothing: the release begins XPU2's frame at once.
+
+**Against the finished picture.** Section 50 was measured on Rhea's own scenes. On the Cobra a drag's last step was set
+beside XPU2's picture of the same camera, and only once XPU2 had said it was finished: at rest most of what shows for a while
+is still Rhea's, and a comparison with that proves nothing (made once, and believed for a day). Its body paint, a dark blue
+metal with glitter flakes under a clear coat, came out nearly chrome: twice the red and green on the bonnet. What was wrong,
+the same for both devices (`rhea_light_core.h`, `matter.h`):
+
+- **How much a reflection gives back** was `lobeAlbedo`, MoonRay's figure for choosing samples. Under a coat it is asked with
+  the view from outside, where the coat bends it: Fresnel's white edge far too early. Now the lobe's own samples tell, four
+  about its middle, weight by density (`givenBack`).
+- **How wide it is.** A coat spreads what comes out of the metal under it: half as wide again seen straight on, three times
+  along the slant at 70 degrees. In the coat's own narrow mirror the wing, in the shade, showed a dark spot and was black; the
+  finished picture gathers the bright sky from far about. The spread is read off the same four samples, as the round lobe of
+  the same area, and a metal under a coat is a broad reflection (`mirror[1]`) from roughness .12 on.
+- **Flakes.** On a camera's ray XPU2 looks for the one flake a point lies on, and a pixel's many samples even them out. One
+  ray a pixel gave white specks and black ones. A paint with flakes and no textures (`Plan::flaked`) is read as a path past
+  the camera reads it: all flakes as one sheen of their mean colour.
+- **A cell far coarser than asked for** lit whatever fell into it: a sunlit sliver of a seat, seen once, the whole seat. For
+  what a ray sent on meets, a cell's light counts in full near the size asked for and fades out at some five sizes above it
+  (`toldAt`), the traced estimate (`guess`) taking over.
+- **The sky indoors.** A surface's last or faint reflection took the open sky without asking what stands in the way: the
+  floor of the car, 9% of it, went white. It takes as much of the sky as the place's own light tells of now (`openAt`). And
+  where the sky alone lights a scene, what blocks it is taken to be lit as the place itself is and to give two fifths of
+  that back, not a third of every object's mean light, most of them out in the sun.
+- **What is its reflections alone** (a metal, a paint) has a ray sent for them however faint, behind glass too: the mirror
+  hanging over the scuttle shows in it again.
+- **Two objects in one cell of the grid** are never drawn between its nodes, even of one depth and brightness: paint against
+  rubber had teeth two pixels deep along the whole gap.
+
+**Numbers** (i7-4930K, RTX 3090; the user's view of the Cobra, 1080 x 608; the middle of a drag's steps). A step: 487 ms on
+the processor, 134 on the card at first, 60 before the colours were put right, 65 after: of the 5, half are the paint's own
+samples, half the rays for faint reflections; read only where they matter they cost the same, for it is the bonnet and what
+lies behind the windscreen that need them. A drag's last step against XPU2's finished picture of its camera (relMSE): .89,
+.43 with the paint's own samples, .13 now. Section 50's drags: car .078 to .077, behind it .101 to .065, dragon .305 to .256,
+machine .132 to .093; the usual look as it was. In Modo a drag of four seconds showed one picture, and another none; it shows
+27 and 39, 137 to 168 ms behind the hand. In the usual look 14 steps a second, each drawn twice, 70 to 77 ms behind (it was 7
+pictures a second), MoonLightIPR at the same view 8 pictures a second, 269 ms behind.
+
+**Switches** (`XPU2_SESSION_RHEA_`): `LIGHT_CARD` 1 (0: the processor), `LIGHT_CORE` 0 (1: the processor by the card's
+source), `LIGHT_WHOLE` 1 (0: the coarse grid first, the fine one as it asks), `BACKDROP` 1 (0: the learned map).
+
+**Left over.** The card sleeps once XPU2 has finished its picture at rest, and the first step of a drag then takes about
+0.3 s while its clocks come up; the user's power settings are not ours to change. Lens cameras (`Camera::map`) are still
+shaded by the processor.

@@ -21,6 +21,7 @@
 #include "async_adaptive.h"
 #include "async_gpu_abi.h"
 #include "rhea_store_core.h"
+#include "rhea_light_core.h"
 #include "aov_deep.h"
 #include <chrono>
 #include "gpu_lane.h"
@@ -59,6 +60,9 @@ struct GpuOptions {
     std::string dwaPtx, dwaLobesPtx;
     // The extras module (async_extras.cu): the camera's ray and the AOVs' accumulation, called by the path tracer.
     std::string extrasPtx;
+    // Rhea's light alone (async_rhea.cu): a program of its own, linked to the others' modules (GpuLane::RheaLight). None: the
+    // CPU shades it.
+    std::string rheaPtx;
     int device = 0;  // the graphics card, CUDA's numbering (multi_device.h)
     int lane = 0;    // its place among the lanes, the first 0 (multi_device.h's simulation switches)
     int node = -1;   // the NUMA node nearest the card, -1 where there is one or it is not known (gpu::cardNode)
@@ -2186,10 +2190,17 @@ public:
         for (U32 s = 0; s < PassSlots; ++s)
             if (!scene_.passMask[s] || !scene_.passBase[s]) return false;
         const size_t rayBytes = count * sizeof(surface::Ray), hitBytes = count * sizeof(resume::Hit);
-        ensure(firstRaysHost_, rayBytes);
-        ensure(firstHitsHost_, hitBytes);
-        if (!firstRaysDevice_ || firstRaysDevice_->bytes < rayBytes) firstRaysDevice_ = device(rayBytes);
-        if (!firstHitsDevice_ || firstHitsDevice_->bytes < hitBytes) firstHitsDevice_ = device(hitBytes);
+        // (With room for a view half as full again: a drag's outlines, more at each step, had 25 MB made anew each time, 6 to
+        // 12 ms; and a buffer outgrown is let go when the next frame begins, CUDA's freeing waiting for every launch.)
+        auto room = [&](B& b, size_t bytes) {
+            if (b && b->bytes >= bytes) return;
+            if (b) rheaOutgrown_.push_back(std::move(b));
+            b = device(bytes + bytes / 2);
+        };
+        if (!firstRaysHost_ || firstRaysHost_->bytes < rayBytes) ensure(firstRaysHost_, rayBytes + rayBytes / 2);
+        if (!firstHitsHost_ || firstHitsHost_->bytes < hitBytes) ensure(firstHitsHost_, hitBytes + hitBytes / 2);
+        room(firstRaysDevice_, rayBytes);
+        room(firstHitsDevice_, hitBytes);
         if (!firstHitsDone_) firstHitsDone_ = std::make_shared<gpu::Event>(driver);
         std::memcpy(firstRaysHost_->host(), rays, rayBytes);
         copyIn(firstRaysDevice_, firstRaysHost_->host(), rayBytes);
@@ -2295,6 +2306,304 @@ public:
         while (!lineDone_->ready()) std::this_thread::yield();
         std::memcpy(out, lineHost_->host(), bytes);
         return true;
+    }
+    // Rhea's light alone shaded on the card (rhea/DESIGN.md 52): a ray generation program of its own (async_rhea.cu) in a
+    // pipeline of its own, linked to the path tracer's hit programs and callables as they were compiled; its module alone
+    // compiles, the first time a realtime session asks for it, on threads of its own beside the session's work (OptiX's
+    // cache keeps it after).
+    // Whether the program is there; asked for the first time, it starts to compile (wait: until it is there or cannot be).
+    bool rheaLightReady(bool wait = false) {
+        RheaLight& r = rheaLight_;
+        if (r.state == RheaLight::Unasked) {
+            if (options_.rheaPtx.empty() || !programs_[0].modules[1] || !programs_[0].pipeline) {
+                r.state = RheaLight::None;
+                return false;
+            }
+            r.state = RheaLight::Compiling;
+            r.compiling = std::thread([this, wait] {
+                RheaLight& to = rheaLight_;
+                const auto began = std::chrono::steady_clock::now();
+                try {
+                    rheaCompile(wait);
+                    to.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+                    to.state = RheaLight::Compiled;
+                } catch (const std::exception& e) {
+                    to.failure = e.what();
+                    to.state = RheaLight::None;
+                }
+            });
+        }
+        if (wait && r.compiling.joinable()) r.compiling.join();
+        if (r.state == RheaLight::None && !r.failure.empty()) {
+            if (r.compiling.joinable()) r.compiling.join();
+            std::printf("MoonRay XPU2: Rhea: its light is shaded on the processor (its graphics card program: %s)\n", r.failure.c_str());
+            std::fflush(stdout);
+            r.failure.clear();
+        }
+        if (r.state == RheaLight::Compiled) {
+            if (r.compiling.joinable()) r.compiling.join();
+            const auto began = std::chrono::steady_clock::now();
+            try {
+                rheaLink();
+                r.linkSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+                r.state = RheaLight::Ready;
+                std::printf("MoonRay XPU2: Rhea: its light is shaded on the graphics card (program made in %.2f s, linked in %.3f s, %u bytes of stack)\n",
+                            r.seconds, r.linkSeconds, r.stack);
+            } catch (const std::exception& e) {
+                r.state = RheaLight::None;
+                std::printf("MoonRay XPU2: Rhea: its light is shaded on the processor (its graphics card program: %s)\n", e.what());
+            }
+            std::fflush(stdout);
+        }
+        return r.state == RheaLight::Ready;
+    }
+    bool rheaLightCompiling() const { return rheaLight_.state == RheaLight::Compiling; }
+    size_t rheaLightTiles() const { return rheaLight_.tiles; }
+    // Its module compiled (whole: with every thread, for a compile the user waits on; else a few at low priority).
+    void rheaCompile(bool whole) {
+        RheaLight& r = rheaLight_;
+        const OptixPipelineCompileOptions po = pipelineOptions();
+        OptixModuleCompileOptions mo{};
+        mo.maxRegisterCount = OPTIX_COMPILE_DEFAULT_MAX_REGISTER_COUNT;
+        mo.optLevel = OPTIX_COMPILE_OPTIMIZATION_DEFAULT;
+        mo.debugLevel = OPTIX_COMPILE_DEBUG_LEVEL_NONE;
+        std::vector<char> log(8192);
+        size_t length = log.size();
+        OptixTask first = nullptr;
+        if (optixModuleCreateFromPTXWithTasks(optix_, &mo, &po, options_.rheaPtx.data(), options_.rheaPtx.size(), log.data(), &length, &r.module, &first) != OPTIX_SUCCESS)
+            throw std::runtime_error("OptiX module: " + std::string(log.data(), std::min(length, log.size())));
+        std::mutex mutex;
+        std::condition_variable wake;
+        std::deque<OptixTask> tasks;
+        if (first) tasks.push_back(first);
+        unsigned active = 0;
+        bool done = tasks.empty();
+        OptixResult error = OPTIX_SUCCESS;
+        auto work = [&] {
+            if (!whole) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+            for (;;) {
+                OptixTask task;
+                {
+                    std::unique_lock<std::mutex> lock(mutex);
+                    wake.wait(lock, [&] { return done || !tasks.empty(); });
+                    if (done) return;
+                    task = tasks.front(), tasks.pop_front(), ++active;
+                }
+                OptixTask more[16]{};
+                unsigned count = 0;
+                const OptixResult status = optixTaskExecute(task, more, 16, &count);
+                std::lock_guard<std::mutex> lock(mutex);
+                --active;
+                if (status != OPTIX_SUCCESS && error == OPTIX_SUCCESS) error = status;
+                if (error == OPTIX_SUCCESS && !r.stop)
+                    for (unsigned i = 0; i < count; ++i) tasks.push_back(more[i]);
+                else
+                    tasks.clear();
+                if (tasks.empty() && active == 0) done = true;
+                wake.notify_all();
+            }
+        };
+        const unsigned cores = std::max(1u, std::thread::hardware_concurrency()), threads = whole ? std::min(16u, cores) : std::max(1u, std::min(4u, cores / 3));
+        std::vector<std::thread> pool;
+        for (unsigned i = 0; i < threads; ++i) pool.emplace_back(work);
+        for (auto& t : pool) t.join();
+        OptixModuleCompileState state = OPTIX_MODULE_COMPILE_STATE_FAILED;
+        if (r.stop) throw std::runtime_error("stopped");
+        if (error != OPTIX_SUCCESS || optixModuleGetCompilationState(r.module, &state) != OPTIX_SUCCESS || state != OPTIX_MODULE_COMPILE_STATE_COMPLETED)
+            throw std::runtime_error("OptiX module: compile failed (" + std::to_string(int(error)) + "): " + std::string(log.data(), std::min(length, log.size())));
+    }
+    // Its pipeline: its own ray generation, and the path tracer's miss and hit programs and callables, in their places.
+    void rheaLink() {
+        RheaLight& r = rheaLight_;
+        const Program& p = programs_[0];
+        const OptixPipelineCompileOptions po = pipelineOptions();
+        char log[8192];
+        size_t length = sizeof log;
+        OptixProgramGroupDesc desc{};
+        desc.kind = OPTIX_PROGRAM_GROUP_KIND_RAYGEN;
+        desc.raygen = {r.module, "__raygen__rheaLight"};
+        OptixProgramGroupOptions options{};
+        ox(optixProgramGroupCreate(optix_, &desc, 1, &options, log, &length, &r.raygen));
+        std::vector<OptixProgramGroup> groups{r.raygen};
+        const unsigned callables = p.sbt.callablesRecordCount;
+        for (unsigned i = 1; i < Program::CallablesFirst + callables; ++i) groups.push_back(p.groups[i]);
+        OptixPipelineLinkOptions link{};
+        link.maxTraceDepth = 1;
+        link.debugLevel = OPTIX_COMPILE_DEBUG_LEVEL_NONE;
+        length = sizeof log;
+        ox(optixPipelineCreate(optix_, &po, &link, groups.data(), unsigned(groups.size()), log, &length, &r.pipeline));
+        OptixStackSizes stacks{};
+        for (unsigned i = 0; i < Program::CallablesFirst; ++i) ox(optixUtilAccumulateStackSizes(groups[i], &stacks));
+        r.stack = (stacks.cssRG + std::max({stacks.cssCH, stacks.cssMS, stacks.cssIS + stacks.cssAH, 512u}) + 15u) & ~15u;
+        if (safeStacks().load()) r.stack = (r.stack + r.stack / 2 + 15u) & ~15u;
+        ox(optixPipelineSetStackSize(r.pipeline, 0, p.stackB, r.stack, 2));
+        auto host = pinned(sizeof(Record));
+        ox(optixSbtRecordPackHeader(r.raygen, static_cast<Record*>(host->host())));
+        r.record = device(sizeof(Record));
+        gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(r.record->pointer, host->host(), sizeof(Record), nullptr));
+        driver.drain();
+        r.sbt = p.sbt;
+        r.sbt.raygenRecord = r.record->pointer;
+    }
+    // A view's points shaded, count of them, into out; false where the card does not take them now (its program still being
+    // made): the caller shades them on the CPU. The store's copy and the view's lookups are those of the last rheaStoreView.
+    // Its threads shade in the frame's own scratch, so a stopped frame's launches still out end first (the card's own wait),
+    // and are collected here. Called on the thread that launches frames, with none being rendered.
+    const rhealight::Lit* rheaLight(const rhealight::Job& job, const rhealight::Ask* asks, size_t count, const std::function<void()>& meanwhile = {}) {
+        return static_cast<const rhealight::Lit*>(rheaLaunch(job, asks, count, false, meanwhile));
+    }
+    // What the rays through raster places meet, and no more: an outline's, by the same program (12 bytes sent a ray and 20
+    // back; as firstHits 100 and 68, whose copying took longer than their tracing). There until the next call of either.
+    const rhealight::Met* rheaMet(const rhealight::Job& job, const rhealight::Ask* asks, size_t count) {
+        return static_cast<const rhealight::Met*>(rheaLaunch(job, asks, count, true, {}));
+    }
+    const void* rheaLaunch(const rhealight::Job& job, const rhealight::Ask* asks, size_t count, bool hitsAlone, const std::function<void()>& meanwhile) {
+        if (!count || count > 0x7fffffffull || !job.camera || job.camera->map || !rheaLightReady()) return nullptr;
+        const auto entered = std::chrono::steady_clock::now();
+        RheaLight& r = rheaLight_;
+        const Beside beside(*this);
+        if (firstPending_ || !beside.free() || !paramsFree() || !program_ || !plan_ || !scene_.config || !scene_.materials || !scene_.aovTables ||
+            !scene_.geometry || !scene_.scratch || !ring_ || !state_ || !parked_ || !lowFlags_ || !refines_ || !scene_.provSums || !scene_.provCounts ||
+            !scene_.sums || !scene_.counts || !scene_.odd)
+            return nullptr;
+        for (U32 s = 0; s < PassSlots; ++s)
+            if (!scene_.passMask[s] || !scene_.passBase[s]) return nullptr;
+        // Room for this many bytes; a buffer outgrown is let go when the next frame begins (freeing waits for every launch).
+        auto room = [&](B& b, size_t bytes) {
+            if (b && b->bytes >= bytes) return false;
+            if (b) rheaOutgrown_.push_back(std::move(b));
+            b = device(bytes + bytes / 4);
+            return true;
+        };
+        rhealight::Launch L;
+        L.s = job.s;
+        if (job.s.store.slots) {
+            if (!rheaViewReady_) return nullptr;
+            L.s.store = rheaViewHost_;
+        } else
+            L.s.store.grads = nullptr, L.s.store.extras = nullptr;
+        LaunchParams p = baseParams();
+        const U32 width = U32(std::min<size_t>(count, options_.launchThreads));
+        for (const Flight& f : inFlight_)
+            if (f.readback && f.readback->done) gpu::Driver::check(driver.cuStreamWaitEvent_p(stream_, f.readback->done->value, 0));
+        // The view's tables, each where it is another than the card has.
+        const size_t facingBytes = size_t(job.s.facingObjects) * 2 * sizeof(rhealight::Facing);
+        if (facingBytes && (room(r.facings, facingBytes) || r.facingsMade != job.facingsMade)) copyIn(r.facings, job.s.facings, facingBytes), r.facingsMade = job.facingsMade;
+        L.s.facings = facingBytes ? reinterpret_cast<const rhealight::Facing*>(r.facings->pointer) : nullptr;
+        if (job.s.skies) {
+            size_t bytes = 0;
+            for (int k = 0; k < job.s.skies; ++k) bytes += size_t(job.s.sky[k].w) * job.s.sky[k].h * 3 * sizeof(float);
+            const bool fresh = room(r.sky, bytes) || r.skyMade != job.skyMade;
+            size_t at = 0;
+            for (int k = 0; k < job.s.skies; ++k) {
+                const size_t own = size_t(job.s.sky[k].w) * job.s.sky[k].h * 3 * sizeof(float);
+                if (fresh) gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(r.sky->pointer + at, job.s.sky[k].rgb, own, stream_));
+                L.s.sky[k].rgb = reinterpret_cast<const float*>(r.sky->pointer + at);
+                at += own;
+            }
+            r.skyMade = job.skyMade;
+        }
+        if (job.s.plains) {
+            const size_t bytes = size_t(job.s.plains) * sizeof(rhealight::Plain);
+            if (room(r.plain, bytes) || r.plainMade != job.plainMade) gpu::Driver::check(driver.cuMemsetD8Async_p(r.plain->pointer, 0, bytes, stream_)), r.plainMade = job.plainMade;
+            L.s.plain = reinterpret_cast<rhealight::Plain*>(r.plain->pointer);
+        }
+        if (room(r.counts, 2 * sizeof(U32))) gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer, 0, 2 * sizeof(U32), stream_));
+        ensure(r.countsHost, 2 * sizeof(U32));
+        if (job.s.guesses) {
+            const size_t bytes = size_t(job.s.guesses) * sizeof(rhealight::Guess);
+            const bool full = r.done && static_cast<const U32*>(r.countsHost->host())[1] > job.s.guesses / 2;
+            if (room(r.guess, bytes) || r.guessMade != job.guessMade || full) {
+                gpu::Driver::check(driver.cuMemsetD8Async_p(r.guess->pointer, 0, bytes, stream_));
+                gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer + sizeof(U32), 0, sizeof(U32), stream_));
+                r.guessMade = job.guessMade;
+            }
+            L.s.guess = reinterpret_cast<rhealight::Guess*>(r.guess->pointer);
+            L.s.guessesUsed = reinterpret_cast<U32*>(r.counts->pointer) + 1;
+        }
+        if (job.s.soft) {
+            const size_t bytes = size_t(job.s.softW) * size_t(job.s.softH) * sizeof(rhealight::Soft);
+            if (room(r.soft, bytes) || r.softMade != job.softMade) copyIn(r.soft, job.s.soft, bytes), r.softMade = job.softMade;
+            L.s.soft = reinterpret_cast<const rhealight::Soft*>(r.soft->pointer);
+        }
+        surface::Camera camera = *job.camera;
+        camera.bokehImage = nullptr, camera.map = nullptr, camera.dof = 0;
+        room(r.camera, sizeof camera);
+        copyIn(r.camera, &camera, sizeof camera);
+        // The points, their places back, and the launch.
+        const size_t askBytes = count * sizeof(rhealight::Ask), litBytes = count * (hitsAlone ? sizeof(rhealight::Met) : sizeof(rhealight::Lit));
+        // (With half as much again: a view a little fuller than the last had 14 MB pinned anew, 8 to 16 ms.)
+        if (!r.asksHost || r.asksHost->bytes < askBytes) ensure(r.asksHost, askBytes + askBytes / 2);
+        if (!r.litHost || r.litHost->bytes < litBytes) ensure(r.litHost, litBytes + litBytes / 2);
+        room(r.asks, askBytes);
+        room(r.lit, litBytes);
+        std::memcpy(r.asksHost->host(), asks, askBytes);
+        copyIn(r.asks, r.asksHost->host(), askBytes);
+        L.camera = reinterpret_cast<const surface::Camera*>(r.camera->pointer);
+        L.asks = reinterpret_cast<const rhealight::Ask*>(r.asks->pointer);
+        if (hitsAlone) L.met = reinterpret_cast<rhealight::Met*>(r.lit->pointer);
+        else L.out = reinterpret_cast<rhealight::Lit*>(r.lit->pointer);
+        L.next = reinterpret_cast<U32*>(r.counts->pointer);
+        L.count = U32(count);
+        gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer, 0, sizeof(U32), stream_));
+        room(r.launch, sizeof L);
+        copyIn(r.launch, &L, sizeof L);
+        p.mode = 8;
+        p.partial = 1;  // a texture's tile not on the card yet: its next level up, and the tile asked for
+        p.rheaStore = reinterpret_cast<const void*>(r.launch->pointer);
+        auto& slot = takeParams(p);
+        gpu::launched("Rhea's light");
+        if (!r.begun) r.begun = std::make_shared<TimingEvent>(driver), r.ended = std::make_shared<TimingEvent>(driver);
+        gpu::Driver::check(driver.cuEventRecord_p(r.begun->value, stream_));
+        ox(optixLaunch(r.pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &r.sbt, width, 1, 1));
+        gpu::Driver::check(driver.cuEventRecord_p(r.ended->value, stream_));
+        const auto sent = std::chrono::steady_clock::now();
+        const void* out = r.litHost->host();
+        copyOut(r.litHost, r.lit, litBytes);
+        copyOut(r.countsHost, r.counts, 2 * sizeof(U32));
+        if (!r.done) r.done = std::make_shared<gpu::Event>(driver);
+        ensure(r.read.state, sizeof(DeviceState));
+        readBack(r.read);
+        gpu::Driver::check(driver.cuEventRecord_p(r.done->value, stream_));
+        slot.done = r.done;
+        if (meanwhile) meanwhile();
+        while (!r.done->ready()) std::this_thread::yield();
+        const auto back = std::chrono::steady_clock::now();
+        // The stopped frame's launches, over by now, collected before what this one asked for.
+        for (Completion past; !inFlight_.empty();)
+            if (!poll(past)) std::this_thread::yield();
+        // The tiles it asked for, loaded for the next.
+        if (fine_.tiles) {
+            const auto& state = *static_cast<const DeviceState*>(r.read.state->host());
+            const auto* requests = static_cast<const U32*>(r.read.requests->host());
+            for (U64 i = fine_.requestHead; i < state.requestTail; ++i) fine_.pending.push_back(requests[i % fine_.requestCapacity]), ++r.tiles;
+            fine_.requestHead = state.requestTail;
+            const auto* touched = static_cast<const unsigned char*>(r.read.touched->host());
+            for (U32 tile = 1; tile <= fine_.tiles; ++tile)
+                if (touched[tile]) fine_.lastUse[tile] = launches_ + 1;
+            if (!fine_.pending.empty()) {
+                commitTiles();
+                if (beside.on) {  // what a frame launches next, after them
+                    if (!r.landed) r.landed = std::make_shared<gpu::Event>(driver);
+                    gpu::Driver::check(driver.cuEventRecord_p(r.landed->value, stream_));
+                    gpu::Driver::check(driver.cuStreamWaitEvent_p(besideStream_, r.landed->value, 0));
+                }
+            }
+        }
+        float ms = 0;
+        gpu::Driver::check(driver.cuEventElapsedTime_p(&ms, r.begun->value, r.ended->value));
+        const auto since = [](auto from, auto to) { return std::chrono::duration<double, std::milli>(to - from).count(); };
+        char text[96];
+        std::snprintf(text, sizeof text, "%s%zu%s: %.1f+%.1f+%.1f", r.times.empty() ? "" : ", ", count, hitsAlone ? " hits" : "", since(entered, sent), double(ms),
+                      since(sent, back) - double(ms) + since(back, std::chrono::steady_clock::now()));
+        if (r.times.size() < 200) r.times += text;
+        return out;
+    }
+    // The calls since the last asking, each its points and its ms: sent, on the card, and back (the log's).
+    std::string rheaLightTimes() {
+        std::string out;
+        std::swap(out, rheaLight_.times);
+        return out.empty() ? out : " (" + out + ")";
     }
     bool firstHitsEnd(resume::Hit* out, rheastore::Look* looks = nullptr) {
         if (!firstPending_) return false;
@@ -4398,12 +4707,46 @@ private:
         besideStream_ = nullptr;
         if (chain_.module) driver.cuModuleUnload_p(chain_.module);
         chain_ = {};
+        rheaLight_.stop = true;
+        if (rheaLight_.compiling.joinable()) rheaLight_.compiling.join();
+        if (rheaLight_.pipeline) optixPipelineDestroy(rheaLight_.pipeline);
+        if (rheaLight_.raygen) optixProgramGroupDestroy(rheaLight_.raygen);
+        if (rheaLight_.module) optixModuleDestroy(rheaLight_.module);
+        rheaLight_.pipeline = nullptr, rheaLight_.raygen = nullptr, rheaLight_.module = nullptr;
+        for (B* b : {&rheaLight_.record, &rheaLight_.asksHost, &rheaLight_.asks, &rheaLight_.litHost, &rheaLight_.lit, &rheaLight_.launch, &rheaLight_.camera,
+                     &rheaLight_.facings, &rheaLight_.sky, &rheaLight_.plain, &rheaLight_.guess, &rheaLight_.soft, &rheaLight_.counts, &rheaLight_.countsHost})
+            b->reset();
+        rheaLight_.read = {}, rheaLight_.done.reset(), rheaLight_.landed.reset();
         mapped_.destroy();
         for (auto& p : programs_) p.destroy();
         if (optix_) optixDeviceContextDestroy(optix_);
         optix_ = nullptr;
     }
 
+    // Rhea's light alone on the card (rheaLight, above).
+    struct RheaLight {
+        enum State : int { Unasked = 0, Compiling = 1, Compiled = 2, Ready = 3, None = 4 };
+        OptixModule module = nullptr;
+        OptixProgramGroup raygen = nullptr;
+        OptixPipeline pipeline = nullptr;
+        B record;
+        OptixShaderBindingTable sbt{};
+        unsigned stack = 0;
+        std::atomic<int> state{Unasked};
+        std::atomic<bool> stop{false};
+        std::thread compiling;
+        std::string failure;
+        double seconds = 0, linkSeconds = 0;
+        // A launch's buffers each way, the view's tables on the card and which making each is of; what a launch counts.
+        B asksHost, asks, litHost, lit, launch, camera, facings, sky, plain, guess, soft, counts, countsHost;
+        U64 facingsMade = 0, skyMade = 0, guessMade = 0, plainMade = 0, softMade = 0;
+        Readback read;
+        std::shared_ptr<gpu::Event> done, landed;
+        size_t tiles = 0;  // texture tiles its launches asked for
+        // Each launch's time on the card, and the host's before and after it (rheaLightTimes, which begins them anew).
+        std::shared_ptr<TimingEvent> begun, ended;
+        std::string times;
+    };
     GpuOptions options_;
     OptixDeviceContext optix_ = nullptr;
     Program programs_[2];  // uniform, adaptive
@@ -4440,6 +4783,7 @@ private:
     // Rhea's store on the card (rheaStoreSync, rheaStoreView) and its lookups each way (firstHits' looks).
     B rheaStoreDevice_, rheaExtrasDevice_, rheaGradsDevice_, rheaViewDevice_, firstLooksHost_, firstLooksDevice_;
     std::vector<B> rheaOutgrown_;  // the store's buffers it outgrew, let go as the next frame begins (rheaStoreSync)
+    RheaLight rheaLight_;          // the light alone's program (rheaLight)
     size_t rheaStoreSlots_ = 0;
     bool rheaStoreExtras_ = false, rheaStoreGrads_ = false;
     // Rhea's smoothing on the card (rheaSmooth): the nodes, the light each way, each pass's settings.

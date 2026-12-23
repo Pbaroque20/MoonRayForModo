@@ -17,6 +17,9 @@
 #include <cstring>
 #include <thread>
 #include <vector>
+#ifdef __AVX__
+#include <immintrin.h>
+#endif
 
 namespace rhea {
 
@@ -27,6 +30,8 @@ public:
     size_t made = 0;     // how many times
 
     bool any() const { return any_; }
+    // A level's texels (three floats each), its size in w and h (rhea_light_core.h's SkyMap).
+    const float* texels(int k, int& w, int& h) const { return w = map_[k].w, h = map_[k].h, map_[k].rgb.data(); }
 
     // Made again where the environment lights are others than last time (their settings and pictures).
     void update(const xpu2::interactive::cpu::Plan& plan, unsigned threads) {
@@ -136,6 +141,29 @@ private:
             }
         });
     }
+    // GGX's half vectors about a direction (view, normal and mirror direction one), Smith's shadowing of the light's side: a
+    // sum over the whole hemisphere, no samples, eight lanes at a time (GCC's own vectors: it did not make them of the plain
+    // loop, 0.94 s of the first picture for the first two levels' half a billion terms).
+    typedef float F8 __attribute__((vector_size(32), aligned(4), may_alias));
+    static void gather(const Source& s, size_t n, const float d[3], float a2, double all[4]) {
+        const F8 zero = {};
+        F8 red = {}, green = {}, blue = {}, whole = {};
+        auto at = [](const std::vector<float>& v, size_t q) -> const F8& { return *reinterpret_cast<const F8*>(v.data() + q); };
+        for (size_t q = 0; q + 8 <= n; q += 8) {
+            const F8 c = d[0] * at(s.x, q) + d[1] * at(s.y, q) + d[2] * at(s.z, q), up = c > zero ? c : zero;
+            const F8 t = 0.5f * (1.0f + up) * (a2 - 1.0f) + 1.0f;
+            F8 root = a2 + (1.0f - a2) * up * up;
+#ifdef __AVX__
+            root = F8(_mm256_sqrt_ps(__m256(root)));
+#else
+            for (int e = 0; e < 8; ++e) root[e] = std::sqrt(root[e]);
+#endif
+            const F8 weight = 2.0f * up * at(s.area, q) / ((up + root + 1e-9f) * (t * t));
+            red += weight * at(s.r, q), green += weight * at(s.g, q), blue += weight * at(s.b, q), whole += weight;
+        }
+        for (int c = 0; c < 4; ++c) all[c] = 0;
+        for (int e = 0; e < 8; ++e) all[0] += red[e], all[1] += green[e], all[2] += blue[e], all[3] += whole[e];
+    }
     // Half of each side: the mean by the texels' shares of the sphere.
     static void halve(const Source& a, Source& b) {
         b.w = a.w / 2, b.h = a.h / 2;
@@ -169,23 +197,8 @@ private:
                 for (int i = 0; i < m.w; ++i) {
                     float d[3];
                     toward((i + 0.5) / m.w, (j + 0.5) / m.h, d);
-                    // GGX's half vectors about the direction (view, normal and mirror direction one), Smith's shadowing of
-                    // the light's side: a sum over the whole hemisphere, no samples. Eight lanes added apart (the compiler
-                    // vectorizes them), each a plain sum.
-                    float sum[8][4] = {};
-                    for (size_t q = 0; q + 8 <= n; q += 8)
-                        for (size_t e = 0; e < 8; ++e) {
-                            const size_t p = q + e;
-                            const float c = d[0] * s.x[p] + d[1] * s.y[p] + d[2] * s.z[p];
-                            const float up = c > 0.0f ? c : 0.0f;
-                            const float t = 0.5f * (1.0f + up) * (a2 - 1.0f) + 1.0f;
-                            const float shadow = 2.0f * up / (up + std::sqrt(a2 + (1.0f - a2) * up * up) + 1e-9f);
-                            const float weight = shadow * s.area[p] / (t * t);
-                            sum[e][0] += weight * s.r[p], sum[e][1] += weight * s.g[p], sum[e][2] += weight * s.b[p], sum[e][3] += weight;
-                        }
-                    double all[4] = {0, 0, 0, 0};
-                    for (int e = 0; e < 8; ++e)
-                        for (int c = 0; c < 4; ++c) all[c] += sum[e][c];
+                    double all[4];
+                    gather(s, n, d, a2, all);
                     for (int c = 0; c < 3; ++c) m.rgb[(size_t(j) * m.w + i) * 3 + c] = all[3] > 0 ? float(all[c] / all[3]) : 0.0f;
                 }
             });

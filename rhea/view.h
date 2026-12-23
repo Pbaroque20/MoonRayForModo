@@ -129,6 +129,9 @@ public:
     }
     // The lifted depth of a depth (the verification's, from the depth output).
     double wOf(double depth) const { return kind == Orthographic ? 1.0 - depth / K : 1.0 / depth; }
+    // What wOf takes an orthographic view's depth by (0: a view of another kind), and the camera its rays are made with.
+    double flatBy() const { return kind == Orthographic ? K : 0.0; }
+    const surface::Camera& lens() const { return cam; }
     // The point (trace space) the chief ray through raster (x, y) meets at a depth as the depth output measures it (the
     // back plane's points, from the z-buffer). False where the camera has no ray there.
     bool pointAt(double x, double y, double depth, surface::V3& out) const {

@@ -278,6 +278,9 @@ struct Plan {
     struct KeptMaterial{std::string cls;surface::Lambert plain{};shade::MaterialRecord record;std::vector<unsigned> textures;
      unsigned slots=0,registers=0;bool glitter=false,randomWalk=false,subsurface=false;};
     std::map<std::string,std::shared_ptr<const KeptMaterial>> keptMaterials;size_t poolWhole=0;
+    // By their place in materialRecords, the paints of flakes (glitter) with no picture on them: Rhea sees their flakes as
+    // from afar, one smooth sheen (rhea/matter.h).
+    std::vector<unsigned char> flaked;
     // World to MoonRay's render space: the camera's space at its first motion step (3x4 rows).
     float worldToRender[12]={1,0,0,0,0,1,0,0,0,0,1,0};
     // The volumes bound to meshes (volume_core.h), and MoonRay's volume scene variables.
@@ -3961,6 +3964,9 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   for(const auto& [name,index]:materialIds){auto& rec=plan->materialRecords[index];rec.flags|=global;
    const auto found=sorted.find(name);
    if(found!=sorted.end()&&found->second->getSceneClass().getName()=="DwaToonMaterial"&&on("MOONRAY_MODO_TOON_TERMINATOR"))rec.flags|=shade::MatModoToonMaterial;}
+  plan->flaked.assign(plan->materials.size(),0);
+  for(const auto& [name,index]:materialIds){const auto kept=plan->keptMaterials.find(name);
+   if(kept!=plan->keptMaterials.end()&&kept->second->glitter&&kept->second->textures.empty())plan->flaked[index]=1;}
   plan->modoSwitches=(on("MOONRAY_MODO_TOON_ALBEDO")?1u:0u)|(on("MOONRAY_MODO_FOG_ALPHA")?2u:0u)|(on("MOONRAY_MODO_CRYPTO_VOLUMES")?4u:0u)|(on("MOONRAY_MODO_CAMERA_LIGHT_LPE")?8u:0u)|(on("MOONRAY_MODO_MIRRORED_MESHES")?16u:0u)|
                      (on("MOONRAY_MODO_GLASS_ALPHA")?32u:0u);}  // glass in alpha (tools/port_glass_alpha.py)
  // Overlapping dielectrics (dielectric_core.h): every Material's priority (rdl2 Material "priority", which the kit sets
@@ -4032,6 +4038,13 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
  // The coarse first pass gated on the tessellation cache (coarseCacheGate): a coarse plan's meshes whose full plan's
  // tessellation came from the cache (kept at full detail, not made lighter), and how many it tessellated coarse.
  std::set<const MeshData*> fullFromCache;unsigned coarseMade=0;
+ // What a coarse plan tessellates at full detail at once, not in the cache but light: a stand-in of it, then the full one,
+ // had the scene prepared twice more and its frame begun anew (the AC Cobra: 112 of its 114 tessellated meshes from the
+ // cache, the last two 1.2 M triangles; "the car shouldn't be reconstructed after its first load", the user, 2026-12-23).
+ // lightMost: the most triangles so made in a plan (XPU2_SESSION_COARSE_LIGHT, 2,000,000 by default; 0: none), told from
+ // their control faces and resolution, a displaced mesh's counted four times (a shading a vertex).
+ static const double lightMost=[]{const char* v=std::getenv("XPU2_SESSION_COARSE_LIGHT");const double n=v?std::atof(v):2e6;return n>0?n:0.0;}();
+ double lightMade=0;unsigned lightWhole=0;
  std::map<const rdl::SceneObject*,bool> seeThroughCache;  // seeThroughMaterial by material
  for(const RenderItem& item:items){auto& o=*item.geom;
   if(limits.cancel&&limits.cancel->load())throw Cancelled{};
@@ -4039,6 +4052,14 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   if(limits.coarse)coarseTessellation()=!(limits.fullDetail&&limits.fullDetail->count(o.getName()));
   auto* geom=o.asA<rdl::Geometry>();
   const auto pieces=[&]{PrepPart t{"geometries' pieces"};return meshPieces(o,*geom,layer);}();need(!pieces.empty(),o.getName()+": no assignment in the layer");
+  double wholeCost=0;
+  if(limits.coarse&&!limits.fullDetail&&lightMost>0&&paths&&o.getSceneClass().getName()=="RdlMeshGeometry"){
+   bool displaced=false;if(get<rdl::Bool>(sv,"enable_displacement"))for(const auto& p:pieces)displaced=displaced||layer.lookupDisplacement(p.id);
+   if(displaced||get<rdl::Bool>(o,"is_subd")){
+    const auto& fc=o.get<rdl::IntVector>("face_vertex_count");double control=0;for(int n:fc)control+=n>=3?n-2:0;
+    const double r=std::max(1.0,double(get<rdl::Float>(o,"mesh_resolution")));wholeCost=control*r*r*(displaced?4.0:1.0);
+    if(lightMade+wholeCost<=lightMost)coarseTessellation()=false;else wholeCost=0;}}
+  const bool wholeNow=wholeCost>0;
   for(const auto& piece:pieces){const int id=piece.id;need(id>=0,o.getName()+": no assignment in the layer");
   // Where a render item's time goes (the plan's parts): a kept mesh's and a made one's, and their lookups.
   const long long pieceBegan=nowNs();
@@ -4175,7 +4196,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   auto sig=signature(o,frame);std::shared_ptr<const MeshData> data;bool reusedData=false,sharedHit=false;launched.reset();
   // On a worker (TessellationJob): a still, single-part mesh of its own, no volume's bound nor the bake camera's.
   const bool onWorker=paths&&!item.instancer&&!item.moves&&!meshHasMotion(o)&&pieces.size()==1&&volumeIndex<0&&&o!=bakeGeometry&&
-   o.getSceneClass().getName()=="RdlMeshGeometry"&&tessellationJobs()>1&&!limits.fullDetail;
+   o.getSceneClass().getName()=="RdlMeshGeometry"&&tessellationJobs()>1&&!limits.fullDetail&&!(limits.coarse&&lightMost>0);
   if(shareInstance){auto it=sharedMeshes.find(sharedKey);if(it!=sharedMeshes.end()){data=it->second;sharedHit=true;}}
   // Adaptive tessellation (a subdivision surface, or a displaced polygon mesh MoonRay's PolyMesh tessellates) follows the
   // dicing camera: the render camera's move tessellates it again. A dicing camera of its own (the scene's, or the mesh's;
@@ -4626,7 +4647,12 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   if(!sharedHit)plan->bytes+=data->positions.size()*sizeof(V3)+data->triangles.size()*sizeof(Tri)+data->curvePoints.size()*sizeof(float)+data->curveSpans.size()*sizeof(unsigned);
   // Over the budget already: said now, not after the rest of the scene is prepared.
   // Tessellated for the coarse first pass: marked, so that no later plan takes it over.
-  if(coarseTessellation()&&data&&!reusedData&&!cacheHit&&(subdGeometry||polyGeometry)){const_cast<MeshData&>(*data).coarse=true;++coarseMade;}
+  // (Not by an instance that shares another's, sharedHit: what the cache held at full detail was marked a stand-in by its
+  // second instance and made again twice, the Cobra's wheels.)
+  if(coarseTessellation()&&data&&!reusedData&&!cacheHit&&!sharedHit&&(subdGeometry||polyGeometry)){const_cast<MeshData&>(*data).coarse=true;++coarseMade;}
+  // Made whole in a coarse plan (lightMost): never made lighter below, and the full plan takes it over as it is.
+  else if(wholeNow&&data&&(subdGeometry||polyGeometry)){fullFromCache.insert(data.get());
+   if(!reusedData&&!cacheHit&&!sharedHit){lightMade+=wholeCost;wholeCost=0;++lightWhole;}}
   need(plan->bytes<=limits.bytes,geometryBudgetText(plan->bytes,limits.bytes));plan->meshes.push_back({data,mat?materialIds.at(mat->getName()):~0u,volumeIndex,
    paths?(geometryVisibility(o)&(item.instancer?geometryVisibility(*item.instancer):0xffu)):0xffu,
    paths&&volumeIndex<0&&get<rdl::Int>(o,"side_type")==1,
@@ -4846,7 +4872,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
  // plan is the full plan, nothing made lighter, and the session renders no coarse pass (coarsened 0). With a warm cache
  // the coarse pass made "everything at full detail" later than the full plan alone did.
  const bool cachedWhole=limits.coarse&&!limits.fullDetail&&coarseCacheGate()&&coarseMade==0&&!fullFromCache.empty();
- if(cachedWhole)std::printf("MoonRay XPU2: coarse first pass left out: the tessellation cache holds its %zu meshes at full detail\n",fullFromCache.size());
+ if(cachedWhole)std::printf("MoonRay XPU2: coarse first pass left out: its %zu meshes are at full detail (%u made now, the others from the tessellation cache)\n",fullFromCache.size(),lightWhole);
  if(limits.coarse&&!cachedWhole){const float angle=pixelAngle(plan->camera,plan->width,plan->height);
   const V3 eye=surface::transformPoint(plan->camera.cameraToRender,plan->camera.focalPoint);
   std::map<const MeshData*,std::shared_ptr<const MeshData>> lighter;

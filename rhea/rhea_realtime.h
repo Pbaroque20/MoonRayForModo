@@ -13,10 +13,12 @@
 #include "mesh_warp.h"
 #include "object_warp.h"
 #include "async_render.h"
+#include <atomic>
 #include <cstdio>
 #include <thread>
 #include <numeric>
 #include <string>
+#include <utility>
 
 namespace rhea {
 
@@ -181,7 +183,7 @@ public:
         last = Shown{}, warped = Warped{}, lastKind = 0;
         mesh.clear();
         store.clear();
-        objectWarp.guessStale = true;
+        objectWarp.guessStale = objectWarp.plainStale = true;
     }
     // Materials alone edited (gone: ObjectStore::forget): the store kept but for the objects that wear them, the pictures
     // of them let go, and the next frame drawn by phase one from it, as one of a store taken back is.
@@ -189,6 +191,7 @@ public:
         last = Shown{}, warped = Warped{}, lastKind = 0;
         mesh.clear();
         store.forget(gone, most);
+        objectWarp.plainStale = true;
         forgetSeen();
     }
     // XPU2 at rest (DESIGN.md 24): Rhea draws the camera's moves, XPU2 the camera at rest. Whether the plan's camera, or
@@ -213,7 +216,11 @@ public:
     const async::RenderResult* warpTo(const cpu::Plan& b) { return warpInto(b, warpPicture) ? &warpPicture : nullptr; }
     bool warpInto(const cpu::Plan& b, async::RenderResult& out) {
         warped.valid = false, objectDrawn = false;
-        if (&out == &warpPicture) objectLaid = false;  // written below by another warp, unless objectInto lays it again
+        // The warp's picture is another warp's from here on, unless objectInto lays it again: laidBefore, its outputs still
+        // the last such picture's (zeroed at every step before, the flag cleared here and read below).
+        laidBefore = objectLaid && &out == &warpPicture;
+        if (&out == &warpPicture) objectLaid = depthsDue = false;
+        else layDepths();
         warped.screen.rgba.clear(), warped.screen.aov.clear(), warped.screen.counts.clear();
         // No picture kept yet (realtime's first frame): the surfaces' colours (store) or, the store empty, the first look.
         if (op.warp && !last.valid && op.objectSpace && op.objectFirstLook && traceScene) {
@@ -372,8 +379,11 @@ public:
         out.cancelled = out.drained = out.failed = false;
         // Its outputs are none but the depths (written below each time): zeroed only where something else wrote them since
         // the last such picture (18 MB a step at 640 x 360).
-        if (!objectLaid || out.aov.size() != n * stride) out.aov.assign(n * stride, 0.0f);
-        out.rgba.resize(n * 4), out.counts.assign(n, 1u);
+        const auto laying = std::chrono::steady_clock::now();
+        out.rgba.resize(n * 4);
+        if (!laidBefore || out.aov.size() != n * stride || out.counts.size() != n || warped.from.size() != n)
+            out.aov.assign(n * stride, 0.0f), out.counts.assign(n, 1u), warped.from.assign(n, -1);
+        convertSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - laying).count();
         // The picture from the drawing: its colour and alpha; its depth outputs once it is finished (a ring's picture is on
         // screen for a moment, as the beauty: writing them was half its cost, strided through 18 MB).
         auto fill = [&](bool outputs) {
@@ -390,7 +400,6 @@ public:
             });
         };
         warped.stride = stride, warped.view = nv, warped.outputs = o, warped.meshed = false;
-        warped.from.assign(n, -1);
         std::function<bool()> stage;
         if (onStage) stage = [&] {
             fill(false);
@@ -399,13 +408,37 @@ public:
         if (!objectWarp.draw(nv, *traceScene, store, w, h, warped.color, warped.w, warped.depth, warped.state, warped.doubt, stage)) return false;
         objectDrawn = true;
         if (!op.phaseOneDump.empty()) dumpPhaseOne(w, h);
-        fill(true);
+        const auto converting = std::chrono::steady_clock::now();
         objectLaid = &out == &warpPicture;
-        size_t landed = 0;
-        for (size_t i = 0; i < n; ++i) landed += warped.state[i] == 1;
+        depthsDue = depthsLater && objectLaid;
+        fill(!depthsDue);
+        std::atomic<size_t> landed{0};
+        parallel(threads, h, [&](size_t y) {
+            size_t here = 0;
+            for (size_t i = y * w; i < (y + 1) * w; ++i) here += warped.state[i] == 1;
+            landed.fetch_add(here, std::memory_order_relaxed);
+        });
+        convertSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - converting).count();
         warped.valid = true;
-        warpShare = n ? double(landed) / double(n) : 0;
+        warpShare = n ? double(landed.load()) / double(n) : 0;
         return true;
+    }
+    // A drag's step shows the beauty alone: its picture's depth outputs, a pixel's outputs apart from the next one's (each
+    // its own piece of memory: 5 ms at 1080 x 608), are written once something reads them (depthsLater: put off, layDepths).
+    bool depthsLater = false, depthsDue = false;
+    double convertSeconds = 0;  // the last picture laid out and copied from the drawing
+    void layDepths() {
+        if (!std::exchange(depthsDue, false)) return;
+        const RealtimeOutputs& o = warped.outputs;
+        const size_t stride = warped.stride, n = warped.depth.size();
+        if (!stride || warpPicture.aov.size() != n * stride) return;
+        const size_t rows = 64, each = (n + rows - 1) / rows;
+        parallel(std::max(1u, op.threads), rows, [&](size_t r) {
+            for (size_t i = r * each; i < std::min(n, (r + 1) * each); ++i) {
+                if (o.depthMin >= 0) warpPicture.aov[i * stride + size_t(o.depthMin)] = warped.depth[i];
+                if (o.depthMax >= 0) warpPicture.aov[i * stride + size_t(o.depthMax)] = warped.depth[i];
+            }
+        });
     }
     // XPU2's picture of the camera's move (x, fraction: how far its frame has come) with the warp folded in: where its
     // samples' depths hold the warped point (the nearest within the reach), the warp counts as warpWeight samples (a
@@ -1170,6 +1203,7 @@ public:
             lastKind = 0;
             return;
         }
+        if (&from == &warpPicture) layDepths();
         last.result.rgba.swap(from.rgba), last.result.counts.swap(from.counts), last.result.aov.swap(from.aov);
         if (&from == &warpPicture) objectLaid = false;  // the old source's outputs swapped into it
         lastKind = 0;
@@ -1187,7 +1221,7 @@ public:
     }
     // The last picture published as what is on screen (a frame stopped): the warp's, or the last other one.
     void keepScreenPublished(const cpu::Plan& b) {
-        if (lastKind == 1) keepScreen(b, warpPicture);
+        if (lastKind == 1) layDepths(), keepScreen(b, warpPicture);
         else if (lastKind == 2) keepScreen(b, shownCopy);
     }
     // The kept screen as this frame's warp, where it is of this camera and size: true where it is.
@@ -1196,6 +1230,7 @@ public:
         if (!keptScreen.valid || keptScreen.w != b.width || keptScreen.h != b.height || !sameCamera(keptScreen.camera, b.camera) || keptScreen.picture.rgba.size() != n * 4) return false;
         View nv;
         if (!nv.init(b.camera, b.width, b.height)) return false;
+        layDepths();  // (from the warp this one takes the place of)
         W = b.width, H = b.height, N = n;
         const RealtimeOutputs o = outputsOf(b);
         const size_t stride = keptScreen.picture.aov.size() / n;
@@ -1357,6 +1392,7 @@ public:
     std::function<bool(const async::RenderResult&)> onStage;
     bool objectDrawn = false;  // the last warp was drawn from the store
     bool objectLaid = false;   // warpPicture's outputs are an objectInto's (zero but the depths)
+    bool laidBefore = false;   // they were when this warp began
     struct KeptScreen {
         async::RenderResult picture;
         surface::Camera camera{};

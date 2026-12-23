@@ -5,6 +5,7 @@
 #pragma once
 
 #include "async_cpu.h"
+#include "rhea_light_core.h"
 
 #include <algorithm>
 #include <atomic>
@@ -14,7 +15,7 @@
 namespace rhea {
 
 struct Matter {
-    // One of its reflections: how much light it gives back (its lobes' albedo, their Fresnel in it) and how rough they are
+    // One of its reflections: how much light it gives back (rhea_light_core.h givenBack) and how rough they are
     // (the material's own roughness, 0 to 1).
     struct Mirror {
         double k[3] = {0, 0, 0};
@@ -53,7 +54,10 @@ inline bool matterAt(const xpu2::interactive::async::CpuBackend& backend, const 
     sh::State own;
     sh::State& st = kept ? *kept : own;
     st = sh::State{};
-    st.pathType = sh::PathPrimary;
+    // (A paint's flakes as the sheen all of them make: rhea_light_core.h materialOf.)
+    const auto& plan = *backend.s.plan;
+    const unsigned material = plan.meshes[hit.geom].material;
+    st.pathType = material < plan.flaked.size() && plan.flaked[material] ? sh::PathIndirectGlossy : sh::PathPrimary;
     float presence = 1.0f;
     sh::Bsdf& bsdf = backend.bsdf();
     sh::reset(bsdf);
@@ -72,7 +76,11 @@ inline bool matterAt(const xpu2::interactive::async::CpuBackend& backend, const 
     for (std::uint32_t q = 0; q < bsdf.topCount; ++q) {
         const std::uint32_t record = bsdf.top[q];
         const sh::Lobe& lobe = sh::topLobe(bsdf, q);
-        const sh::Color a = sh::lobeAlbedo(bsdf, record, slice);
+        const bool mirrors = !(lobe.type & sh::Diffuse) && (lobe.type & sh::Reflection);
+        float u = 0, v = 0;
+        sh::lobeRoughness(bsdf, record, u, v);
+        float wide = 0.5f * (std::clamp(u, 0.0f, 1.0f) + std::clamp(v, 0.0f, 1.0f));
+        const sh::Color a = mirrors ? xpu2::interactive::rhealight::givenBack(bsdf, record, slice, wide) : sh::lobeAlbedo(bsdf, record, slice);
         if (!sh::finite3(a)) continue;
         const double k[3] = {std::max(0.0f, a.x), std::max(0.0f, a.y), std::max(0.0f, a.z)};
         if (lobe.type & sh::Diffuse) {
@@ -81,9 +89,7 @@ inline bool matterAt(const xpu2::interactive::async::CpuBackend& backend, const 
         }
         const double l = lum3d(k);
         if (!(l > 0)) continue;
-        float u = 0, v = 0;
-        sh::lobeRoughness(bsdf, record, u, v);
-        const double rough = 0.5 * (std::clamp(u, 0.0f, 1.0f) + std::clamp(v, 0.0f, 1.0f));
+        const double rough = wide;
         if ((lobe.type & sh::Transmission) && !(lobe.type & sh::Reflection)) {
             for (int c = 0; c < 3; ++c) m.through[c] += k[c];
             m.throughRough += l * rough, weightThrough += l;
@@ -96,7 +102,7 @@ inline bool matterAt(const xpu2::interactive::async::CpuBackend& backend, const 
             }
             continue;
         }
-        const int part = rough > MatterBroad ? 1 : 0;
+        const int part = xpu2::interactive::rhealight::partOf(bsdf, record, wide);
         for (int c = 0; c < 3; ++c) m.mirror[part].k[c] += k[c];
         m.mirror[part].rough += l * rough, weight[part] += l;
         if (l > most) n = sh::baseLobe(bsdf, record).frame.z, most = l;

@@ -26,7 +26,7 @@ inline std::string modoReadSceneMemory(const std::string& ref){
 }
 
 class ModoSceneCommand {
- HANDLE mapping=nullptr,event=nullptr;const char* data=nullptr;
+ HANDLE mapping=nullptr,event=nullptr,lock=nullptr;const char* data=nullptr;
  public:
  explicit ModoSceneCommand(const char* name){
   if(!name)return;
@@ -36,16 +36,23 @@ class ModoSceneCommand {
   if(mapping)data=static_cast<const char*>(MapViewOfFile(mapping,FILE_MAP_READ,0,0,65536));
   event=OpenEventA(SYNCHRONIZE|EVENT_MODIFY_STATE,FALSE,(value+"_ready").c_str());
   if(!data || !event){if(data)UnmapViewOfFile(data);if(mapping)CloseHandle(mapping);if(event)CloseHandle(event);throw std::runtime_error("Cannot open scene command channel");}
+  // Its being there tells the kit that a command not taken yet may be written over by a newer one (session_channel.replace),
+  // under it: a drag's step then goes on from where the mouse is, not from where it was when the last step was begun.
+  lock=CreateMutexA(nullptr,FALSE,(value+"_lock").c_str());
  }
- ~ModoSceneCommand(){if(data)UnmapViewOfFile(data);if(mapping)CloseHandle(mapping);if(event)CloseHandle(event);}
+ ~ModoSceneCommand(){if(data)UnmapViewOfFile(data);if(mapping)CloseHandle(mapping);if(event)CloseHandle(event);if(lock)CloseHandle(lock);}
  bool enabled() const{return event!=nullptr;}
  bool ready() const{return event && WaitForSingleObject(event,0)==WAIT_OBJECT_0;}
+ // Until a command is there, milliseconds at most; whether one is.
+ bool wait(unsigned milliseconds) const{return event && WaitForSingleObject(event,milliseconds)==WAIT_OBJECT_0;}
  // Whether the kit asks for the work on the frame at rest to wait: it reads an edit, which puts the picture out of date
  // (session_channel.Channel.hold). Until a time by Windows' own clock, in the mapping's last eight bytes, which no command
  // reaches; a kit that never writes it never holds.
  bool held() const{uint64_t until=0;if(data)memcpy(&until,data+65528,sizeof until);return until && GetTickCount64()<until;}
  std::string receive(){
   if(!ready())throw std::runtime_error("Scene command not ready");
+  struct Held{HANDLE lock;explicit Held(HANDLE h):lock(h){if(lock && WaitForSingleObject(lock,1000)==WAIT_TIMEOUT)lock=nullptr;}
+   ~Held(){if(lock)ReleaseMutex(lock);}} held(lock);
   uint32_t size;memcpy(&size,data,4);
   if(!size || size>65524)throw std::runtime_error("Invalid scene command size");
   std::string text(data+4,size);ResetEvent(event);return text;
