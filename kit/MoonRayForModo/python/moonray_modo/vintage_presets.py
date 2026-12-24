@@ -113,7 +113,8 @@ COMMANDS = {'lens': 'moonray.lens.preset', 'glass': 'moonray.glass.preset', 'fil
 GROUPS = {'lens': 'Vintage optics', 'glass': 'Front filter', 'film': 'Film'}
 _LEAVES = {'lens': 'Its focus, front filters, hood, exposure and RGB dispersion are left as they are.',
            'glass': 'It shows where a dwVintageCamera names this filter as a front filter; the film below is left as it is.',
-           'film': "The preview shows the film in this filter's buffer. The glass, film input, grain motion and seed are left as they are."}
+           'film': "The preview shows the film in this filter's buffer, in plain sRGB whatever the view. The glass, film input, grain motion "
+                   'and seed are left as they are.'}
 
 
 def names(kind):

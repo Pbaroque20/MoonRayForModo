@@ -9,7 +9,8 @@ runtime: a folder with moonray.exe and dwVintageCamera's and dwVintageFilter's p
 root of the samples a pixel. The lens sheet renders each preset, a long lens from as much farther back as keeps the flower's
 size; the glass sheet puts each in front of a Helios at f/2.8,
 the ones for black and white developed on Fine Silver, what they take of the light made up in its exposure; the film sheet
-develops one render through every film."""
+develops one render through every film. A film is shown as the kit shows it, in plain sRGB; the camera's own pictures two
+thirds of a stop darker, as the study's are."""
 import argparse
 import json
 import math
@@ -31,7 +32,7 @@ parser.add_argument('--columns', type=int, default=0)
 args = parser.parse_args()
 os.environ['VINTAGE_TEST_RUNTIME'] = str(args.runtime.resolve())  # the study's modules take the kit's own lenses with it
 sys.path.insert(0, str(ROOT / 'experiments/dwVintageCamera'))
-from garden import bin_dir, garden, models, preview, render, runtime  # noqa: E402
+from garden import bin_dir, export_preview, garden, models, preview, render, runtime  # noqa: E402
 from moonray_modo import entities, vintage_presets  # noqa: E402
 
 folder = args.output.resolve()
@@ -94,7 +95,7 @@ def tile(key, label, note, square=False):
 names = args.only or vintage_presets.names(args.kind)
 tiles = []
 for number, name in enumerate(names):
-    began, key, square = time.perf_counter(), '%s-%s' % (args.kind, slug(name)), False
+    began, key, square, film = time.perf_counter(), '%s-%s' % (args.kind, slug(name)), False, args.kind == 'film'
     held = vintage_presets.values(args.kind, name)
     if args.kind == 'lens':
         prime = models[held['lens_model']]
@@ -116,15 +117,16 @@ for number, name in enumerate(names):
             monochrome = name.endswith('Black and White')
             r, g, b = held['transmission']
             stops = -math.log2(.27 * r + .62 * g + .11 * b)  # as the black and white film weighs them
-            film = settings('film', 'Fine Silver', exposure=stops) if monochrome else settings('film', 'No Film')
-            render(runtime, folder, 'xpu', key, args.width, args.samples, '', developed(scene, key, [('glass', settings('glass', name) + ' ' + film)]))
+            film = monochrome
+            developer = settings('film', 'Fine Silver', exposure=stops) if monochrome else settings('film', 'No Film')
+            render(runtime, folder, 'xpu', key, args.width, args.samples, '', developed(scene, key, [('glass', settings('glass', name) + ' ' + developer)]))
             key, note = key + ('-glass' if monochrome else ''), 'on Fine Silver, exposed %.1f stops more' % stops if monochrome else 'camera output'
         else:
             if number == 0:  # one render, developed through each
                 render(runtime, folder, 'xpu', 'film', args.width, args.samples, '',
                        developed(scene, 'film', [(slug(n), settings('film', n)) for n in names]))
             note = next(label for label, value in SPEC['film']['stock']['enum'].items() if value == held['stock'])
-    preview(folder, key)
+    export_preview(folder, key, gain=1) if film else preview(folder, key)
     tiles.append(tile(key, name, note, square))
     print('%-28s %.1f s' % (name, time.perf_counter() - began), flush=True)
 columns = args.columns or (5 if len(tiles) > 6 else 3)
