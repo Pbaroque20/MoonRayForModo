@@ -16,7 +16,7 @@ class CameraThrough(unittest.TestCase):
     def test_every_camera_tab_uses_the_command(self):
         cfg = (KIT / 'entities.cfg').read_text(encoding='utf-8')
         self.assertNotIn('$mr_modo_render_camera ?', cfg)
-        self.assertEqual(cfg.count('val="cmd moonray.camera.through ?"'), 8)   # the seven viewed cameras (dwVintageCamera among them) and the bake camera
+        self.assertEqual(cfg.count('val="cmd moonray.camera.through ?"'), 7)   # the six viewed cameras and the bake camera
 
     def test_the_command_chooses_through_camera_choice(self):
         source = (KIT / 'lxserv/moonray_camera.py').read_text(encoding='utf-8')

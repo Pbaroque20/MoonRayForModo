@@ -148,15 +148,6 @@ def holds(runtime):
     except (OSError,ValueError,TypeError,AttributeError):return False
 
 
-# Why XPU2 leaves a scene with a dwVintageCamera to MoonRay (vintage_optics).
-VINTAGE_OPTICS="a dwVintageCamera's lens optics are traced by MoonRay alone"
-
-
-def vintage_optics(text):
-    """Whether a scene's text holds a dwVintageCamera (vintage/), whose glass XPU2 does not trace."""
-    return 'VintageCamera(' in (text or '')
-
-
 def xpu2_chosen(session):
     """Whether XPU2 is a session's to try: chosen in the preferences, or, for the material widget (always_xpu2),
     whatever the preview's choice, where its shaders are compiled (else MoonRay renders the widget, as before). A
@@ -295,11 +286,6 @@ class Session(QtCore.QObject):
             schedule_changed=(self.xpu_scheduling!=native.xpu_scheduling() or
                               (self.xpu_scheduling=='linux' and
                                getattr(self,'linux_xpu_previews',native.DEFAULT_LINUX_XPU_PREVIEWS)!=native.linux_xpu_previews()))
-        # A dwVintageCamera made while XPU2 renders the preview: MoonRay takes it over (as _launch leaves such a scene).
-        if self.running() and getattr(self,'xpu2_active',False) and not self.stopping and vintage_optics(text):
-            self.xpu2_refused=VINTAGE_OPTICS
-            self.status.emit('MoonRay XPU2: %s. MoonRay XPU renders this preview instead.'%VINTAGE_OPTICS)
-            self.stopping=True;self.process.kill();return
         if self.running() and (signature!=self.signature or isa_changed or (retry and getattr(self,'xpu2_refused',None))):
             # A preference changed (XPU2's among them), or a render started by hand (retry_xpu2): XPU2 may try again.
             self.xpu2_refused=None
@@ -410,12 +396,6 @@ class Session(QtCore.QObject):
         # and this one tried again a moment later: never two on the graphics card at once.
         if not self.clear_to_start():
             self._launch_later();return
-        # A dwVintageCamera's glass is traced by MoonRay alone (vintage/): XPU2 is not started for a scene that holds one,
-        # which it would refuse as it read it, and the preview says why. Decided first: the scene is written for the
-        # renderer that takes it (XPU2 reads its binary geometry from shared memory, MoonRay from a file).
-        if self.xpu2_chosen() and request['mode'] in ('xpu','auto') and not getattr(self,'xpu2_refused',None) and vintage_optics(request['text']):
-            self.xpu2_refused=VINTAGE_OPTICS
-            self.status.emit('MoonRay XPU2: %s. MoonRay XPU renders this preview instead.'%VINTAGE_OPTICS)
         # A scene already applied has given up its prepared parts (APPLIED), its text holding its meshes' fingerprints alone:
         # started from that text, MoonRay taking over from XPU2 rendered every mesh empty. Written again first.
         # Nor does one made for a move of the camera alone hold them.

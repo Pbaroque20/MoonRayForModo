@@ -142,11 +142,10 @@ class Optics(unittest.TestCase):
         menu = (ROOT / 'kit/MoonRayForModo/entities.cfg').read_text(encoding='utf-8')
         menu = menu[menu.index('<hash type="Sheet" key="MoonRayEntityMenu:sheet">'):menu.index('MoonRayEntity0:sheet')]
         labels = dict(re.findall(r'val="cmd moonray\.entity\.add (\w+)">\s*<atom type="Label">([^<]+)</atom>', menu))
-        self.assertEqual(len(labels), 57)
+        self.assertEqual(len(labels), 55)
         starred = {name for name, label in labels.items() if label.startswith('*')}
-        # And dwVintageCamera and dwVintageFilter (vintage/, Astra's experiment made part of the kit, 2026-12-22).
         self.assertEqual(starred, {'BackplateEnvironment', 'FogVolume', 'IceCloudVolume', 'IridescentCloudVolume', 'OceanPlaneGeometry',
-                                   'RainVolume', 'TiltShiftCamera', 'VintageCamera', 'VintageFilter'})
+                                   'RainVolume', 'TiltShiftCamera'})
         self.assertEqual(labels['RectLight'], 'dwRectLight')
 
     @unittest.skipUnless(COMPILER.is_file(), 'Native compiler required')

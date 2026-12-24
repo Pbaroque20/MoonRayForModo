@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""Display filters over the denoised beauty (denoised_filters): a dwVintageFilter's grain laid over the denoised
-picture, not developed from the noise. The user, 2026-12-22: "treat denoiser prior to the film grain when vintage
-filter is applied", "the denoiser shouldn't denoise that grain". The scene the filter program loads is checked as text;
-with a runtime that has the program, a render's Film channels are made again from its own beauty, bit for bit."""
+"""Display filters over the denoised beauty (denoised_filters): one that reads the beauty is made again over the denoised
+picture, not left as made from the noise. The scene the filter program loads is checked as text; with a runtime that has
+the program, a render's Film channels are made again from its own beauty, bit for bit."""
 import os
 import re
 import shutil
@@ -18,10 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
 from moonray_modo import denoised_filters, entities, rdla  # noqa: E402
 
-FILM = {'identity': 'film1', 'name': 'Film', 'class': 'VintageFilter',
-        'parameters': {'input': 'Beauty', 'grain': 0.12, 'halation': 1.0, 'stock': 1, 'grain_motion': 1, 'grain_period': 2}}
+FILM = {'identity': 'film1', 'name': 'Film', 'class': 'ColorCorrectDisplayFilter',
+        'parameters': {'input': 'Beauty', 'saturation': 0.4, 'contrast': 0.2, 'gamma': 1.1}}
 GREY = {'identity': 'grey1', 'name': 'Grey', 'class': 'ColorCorrectDisplayFilter', 'parameters': {'input': 'Beauty', 'saturation': 0.0}}
-ON_GREY = {'identity': 'film2', 'name': 'Film on grey', 'class': 'VintageFilter', 'parameters': {'input': 'Grey', 'stock': 2}}
+ON_GREY = {'identity': 'film2', 'name': 'Film on grey', 'class': 'ColorCorrectDisplayFilter', 'parameters': {'input': 'Grey', 'exposure': 0.5}}
 TOON = {'identity': 'toon1', 'name': 'Toon', 'class': 'ToonDisplayFilter',
         'parameters': {'input_albedo': 'Albedo', 'input_depth': 'Camera depth', 'input_diffuse': 'Direct diffuse',
                        'input_glossy': 'Direct glossy', 'input_normal': 'Shading normal'}}
@@ -62,36 +61,16 @@ class Choice(unittest.TestCase):
 
 
 class SceneText(unittest.TestCase):
-    def test_the_camera_film_frame_and_scale_as_the_render_has_them(self):
+    def test_the_frame_and_scale_as_the_render_has_them(self):
         text = denoised_filters.scene_text(scene(FILM, frame=7), 160, 90, [key(FILM)])
-        # The film's width is the filter's own: nothing that runs the filters has to read a camera.
-        self.assertIn('["film_width_mm"] = 24,', text)
         self.assertNotIn('Camera(', text)
         self.assertIn('["frame"] = 7,', text)
         self.assertIn('["scene_scale"] = 1,', text)
         self.assertIn('["image_width"] = 160,', text)
         self.assertIn('["image_height"] = 90,', text)
-        self.assertIn('VintageFilter("/modo/entity/film1")', text)
         self.assertIn('RenderOutput("/modo/displayfilter/input/Beauty") {', text)
-        self.assertIn('RenderOutput("/modo/denoised/%s") {\n  ["result"] = 15,\n  ["display_filter"] = VintageFilter("/modo/entity/film1"),' % key(FILM), text)
+        self.assertIn('RenderOutput("/modo/denoised/%s") {\n  ["result"] = 15,\n  ["display_filter"] = ColorCorrectDisplayFilter("/modo/entity/film1"),' % key(FILM), text)
         self.assertNotIn('aperture_window', text)
-
-    def test_an_orthographic_camera_has_no_film_for_the_grain(self):
-        text = denoised_filters.scene_text(scene(FILM, camera={'matrix': rdla.IDENTITY, 'projection': 'ortho', 'ortho_width': 2}), 64, 64, [key(FILM)])
-        self.assertNotIn('film_width_mm', text)
-
-    def test_a_camera_item_rendered_through_gives_its_own_film(self):
-        camera = {'identity': 'cam1', 'name': 'Helios', 'class': 'VintageCamera', 'parameters': {'modo_render_camera': True, 'film_width_aperture': 18.0}}
-        text = denoised_filters.scene_text(scene(FILM, camera), 64, 64, [key(FILM)])
-        self.assertIn('["film_width_mm"] = 18,', text)
-
-    def test_a_film_width_set_by_hand_is_kept(self):
-        own = dict(FILM, parameters=dict(FILM['parameters'], film_width_mm=56.0))
-        self.assertIn('["film_width_mm"] = 56,', denoised_filters.scene_text(scene(own), 64, 64, [key(own)]))
-
-    def test_the_render_and_xpu2_have_it_too(self):
-        text = rdla.scene_text(scene(FILM), output_file='final.exr')
-        self.assertIn('["film_width_mm"] = 24,', text)
 
     def test_a_depth_of_field_filter_is_told_the_lens(self):
         # It reads the camera by default, and ended XPU2 and the filter program, which have none ("Assertion `camera'").
@@ -100,12 +79,6 @@ class SceneText(unittest.TestCase):
                      rdla.scene_text(scene(DOF, camera=camera), output_file='final.exr')):
             for line in ('["use_camera_attributes"] = false,', '["focal_length"] = 35,', '["aperture"] = 1.3999', '["focus_distance"] = 3.25,'):
                 self.assertIn(line.replace('1.3999', '1.4'), text)
-
-    def test_a_prime_gives_it_its_focal_length(self):
-        camera = {'identity': 'cam1', 'name': 'Helios', 'class': 'VintageCamera', 'parameters': {'modo_render_camera': True, 'dof_aperture': 2.8}}
-        text = denoised_filters.scene_text(scene(DOF, camera), 64, 64, [key(DOF)])
-        self.assertIn('["focal_length"] = %g,' % entities.vintage_prime(0)[1], text)
-        self.assertIn('["aperture"] = 2.8,', text)
 
     def test_its_own_lens_or_a_camera_without_one_leaves_its_settings(self):
         own = dict(DOF, parameters=dict(DOF['parameters'], use_camera_attributes=False, aperture=5.6))
@@ -192,15 +165,15 @@ class Size(unittest.TestCase):
 
 
 def runtime_with_program():
-    """A runtime that has the program and dwVintageFilter, for the render check."""
+    """A runtime that has the program, for the render check."""
     for candidate in (os.environ.get('MOONRAY_TEST_RUNTIME'), ROOT / 'dist/personal-kit/Luxology/Kits/MoonRayForModo/runtime',
                       ROOT / 'runtime/native-avx'):
-        if candidate and (Path(candidate) / denoised_filters.PROGRAM).is_file() and (Path(candidate) / 'VintageFilter.so').is_file():
+        if candidate and (Path(candidate) / denoised_filters.PROGRAM).is_file():
             return Path(candidate)
     return None
 
 
-@unittest.skipIf(runtime_with_program() is None, 'No runtime with modo_display_filters.exe and dwVintageFilter')
+@unittest.skipIf(runtime_with_program() is None, 'No runtime with modo_display_filters.exe')
 class Render(unittest.TestCase):
     # A picture of whole tiles: MoonRay rounds its size up to a multiple of 8 and gives a filter the empty rows as picture,
     # darkening a blur by the top and right edges; the program stops at the picture's edge (as XPU2 does).
@@ -208,11 +181,6 @@ class Render(unittest.TestCase):
 
     def test_the_filter_scene_gives_moonray_film_from_the_same_beauty(self):
         self.same(FILM)
-
-    def test_and_a_glow_as_wide_as_the_picture(self):
-        # The halation read from a window about each tile, and from the whole picture (wider than 16 pixels).
-        for halation in (400.0, 1000.0):
-            self.same(dict(FILM, parameters=dict(FILM['parameters'], halation_um=halation, film_width_mm=12.0)), light=2.0)
 
     def test_and_its_depth_of_field_from_the_same_beauty_and_depth(self):
         # MoonRay's own is made by the filter reading its camera, as MoonRay has it. It takes the f-stop for the aperture's

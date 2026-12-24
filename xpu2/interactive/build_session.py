@@ -170,10 +170,6 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
         # the kit's scenes ask of it. As the reference's it gives every Output Mode the shading with its lines.
         for name in ('ToonDisplayFilter.so', 'ToonDisplayFilter.so.proxy'):
             shutil.copyfile(source / 'build/native-renderer-avx/bin' / name, rt / name)
-        # And dwVintageFilter, the kit's own (vintage/), which no reference has, nor its name the others' ending: without
-        # it XPU2 could not read a scene with one ("the DSO could not be found") and left it to MoonRay XPU.
-        for name in ('VintageFilter.so', 'VintageFilter.so.proxy'):
-            shutil.copyfile(source / 'build/native-renderer-avx/bin' / name, rt / name)
         libraries = closure(objdump, runtime, list(variants.values()) + proxies + filters)
         for p in libraries:
             shutil.copyfile(p, rt / p.name)

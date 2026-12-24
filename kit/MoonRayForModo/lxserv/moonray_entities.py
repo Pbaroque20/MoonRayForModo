@@ -86,10 +86,7 @@ def lens_modifiers():
         def eval(self):
             if self.kind is None:return
             attributes=self.mod_attr();slots=self.slots
-            # The vintage prime's lens model is a whole number among the lens's float channels.
-            def number(label):
-                index=self.mod_cust_index(slots[label])
-                return attributes.GetInt(index) if label=='lens_model' else attributes.GetFlt(index)
+            number=lambda label:attributes.GetFlt(self.mod_cust_index(slots[label]))
             if self.own and attributes.GetInt(self.mod_cust_index(slots['modo_lens'])):
                 for channel in LENS_FLOATS:
                     index=self.mod_cust_index(slots['out.'+channel]);attributes.SetFlt(index,attributes.GetFlt(index))
@@ -819,7 +816,6 @@ def register():
             elif category and spec['type']=='SceneObject*':
                 # A portal shows an environment or a distant light, not any light.
                 if (name,key)==('PortalLight','light'):category=('EnvLight','DistantLight')
-                if name=='VintageCamera' and key in ('front_filter', 'front_filter_2', 'front_filter_3', 'front_filter_4'):category=('VintageFilter',)
                 # A rain volume's sun: any of the scene's directional lights, MoonRay's or Modo's own.
                 if name in ('RainVolume','FogVolume','IceCloudVolume','IridescentCloudVolume') and key=='modo_sun':category='sun'
                 # And only a real mesh can be a mesh light's surface, or a bake camera's subject.

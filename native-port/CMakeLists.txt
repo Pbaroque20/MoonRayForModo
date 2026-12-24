@@ -181,10 +181,6 @@ if(BUILD_SCENE_RDL2)
     # Rounded edges (MOONRAY_MODO_ROUND_EDGES, tools/port_round_edges.py): the sharp edges a hit's normal turns by.
     target_include_directories(rendering_pbr_objects PRIVATE "${ROOT}/rounding")
     target_include_directories(rendering_rt_objects PRIVATE "${ROOT}/rounding")
-    # dwVintageCamera (vintage/, the vintage-camera feature patch): the vintage primes' camera in the renderer, which the
-    # scene makes for its class, and the weight it gives each primary ray (primary.h), read by the path integrator.
-    target_sources(rendering_pbr_objects PRIVATE "${ROOT}/vintage/VintageCamera.cc")
-    target_include_directories(rendering_pbr_objects PRIVATE "${ROOT}/vintage")
     function(collect_desktop_dsos directory output)
       get_property(targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
       set(result)
@@ -214,11 +210,8 @@ if(BUILD_SCENE_RDL2)
     add_subdirectory(maps/ModoProjection)
     add_subdirectory(geometry/ModoFur)
     add_subdirectory(volumes/ModoRain)
-    # dwVintageCamera's DSO and dwVintageFilter, the film it may develop the picture as (vintage/).
-    add_subdirectory(camera/VintageCamera)
-    add_subdirectory(display_filter/VintageFilter)
     add_subdirectory(moonshine)
-    add_custom_target(moonray_desktop_renderer DEPENDS moonray denoise ${desktop_dsos} ModoGlassMaterial ModoGlassMaterial_proxy ModoTextureMap ModoTextureMap_proxy ModoNormalMap ModoNormalMap_proxy ModoOceanNormalMap ModoOceanNormalMap_proxy ModoProceduralMap ModoProceduralMap_proxy ModoProjectionMap ModoProjectionMap_proxy ModoFurGeometry ModoFurGeometry_proxy RainVolume RainVolume_proxy VintageCamera VintageCamera_proxy VintageFilter VintageFilter_proxy moonshine_material_library)
+    add_custom_target(moonray_desktop_renderer DEPENDS moonray denoise ${desktop_dsos} ModoGlassMaterial ModoGlassMaterial_proxy ModoTextureMap ModoTextureMap_proxy ModoNormalMap ModoNormalMap_proxy ModoOceanNormalMap ModoOceanNormalMap_proxy ModoProceduralMap ModoProceduralMap_proxy ModoProjectionMap ModoProjectionMap_proxy ModoFurGeometry ModoFurGeometry_proxy RainVolume RainVolume_proxy moonshine_material_library)
     desktop_exclude_sources(rendering_rndr RenderContextConsoleDriver.cc AthenaCSVStream.cc SocketStream.cc)
     desktop_exclude_sources(application ChangeWatcherImpl.cc)
     target_sources(application PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/windows_change_watcher.cpp")

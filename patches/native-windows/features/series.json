@@ -401,10 +401,6 @@
     {
       "patch": "infinite-curtain-sky.moonray.patch",
       "repo": "upstream/openmoonray/moonray/moonray"
-    },
-    {
-      "patch": "vintage-camera.moonray.patch",
-      "repo": "upstream/openmoonray/moonray/moonray"
     }
   ]
 }

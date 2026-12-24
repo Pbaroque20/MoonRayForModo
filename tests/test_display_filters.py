@@ -36,10 +36,8 @@ class DisplayFilterTests(unittest.TestCase):
         source = Path(__file__).resolve().parents[1] / 'upstream/openmoonray/moonray'
         expected = {p.stem for p in source.glob('moonshine/dso/displayfilter/*/*DisplayFilter.json')}
         expected |= {p.stem for p in source.glob('moonray/dso/displayfilter/*/*DisplayFilter.json')}
-        # And the kit's own film filter, dwVintageFilter (vintage/film.py), declared in C++, not JSON.
-        expected |= {'VintageFilter'}
         self.assertEqual(named, expected)
-        self.assertEqual(len(named), 19)
+        self.assertEqual(len(named), 18)
         attributes = entities.catalog()['ColorCorrectDisplayFilter']['attributes']
         self.assertEqual(attributes['input']['interface'], 'RENDEROUTPUT')
         self.assertEqual(attributes['saturation']['default'], 1.0)
