@@ -151,6 +151,7 @@ class Kept(QtCore.QObject):
         from .persistent import Session
         self.runtime, self.signals, self.failed = Path(runtime), signals, failed
         self.session = Session(self)
+        self.session.apart = True
         self.session.memory_image.connect(self._image)
         self.session.ready.connect(self._done)
         self.session.failed.connect(self._failed)

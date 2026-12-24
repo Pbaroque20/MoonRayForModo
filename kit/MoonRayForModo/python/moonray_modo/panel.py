@@ -1953,6 +1953,8 @@ class Panel(Tools, QtWidgets.QWidget):
         if on:
             # The scene realtime follows, which closing ends it (_poll, _rt_off_for_closed).
             self._rt_scene=self._scene_key()
+            # Known before the buffers listed are gone over: a film chosen before RT gave way to the beauty.
+            self._vintage_seen=self._through_vintage()
             self.ipr_mode.setChecked(True)
             self.start_render()
         else:
@@ -2123,9 +2125,19 @@ class Panel(Tools, QtWidgets.QWidget):
     def _xpu2_realtime(self):
         """Whether the preview is XPU2's realtime: MoonRay chosen, realtime following the scene, XPU2 rendering it. Not where
         it left the scene to MoonRay XPU, whose realtime has every buffer: a film could not be looked at in realtime, a
-        dwVintageCamera's scene being MoonRay's and the list XPU2's."""
-        from . import xpu2_sampling
-        return self._engine()=='moonray' and getattr(self,'_following',False) and xpu2_sampling.active()
+        dwVintageCamera's scene (_vintage_seen) being MoonRay's and the list XPU2's."""
+        from . import native
+        from .persistent import refusal
+        return bool(self._engine()=='moonray' and getattr(self,'_following',False) and native.xpu2()
+                    and not refusal(self.renderer.session,getattr(self,'_vintage_seen',False)))
+
+    def _through_vintage(self):
+        """Whether the camera the preview looks through is a dwVintageCamera, asked of Modo: before its scene is read."""
+        try:
+            import modo
+            from . import entities
+            with host.through(self._preview_camera()):return entities.class_of(host.rendered_camera(modo.Scene()))=='VintageCamera'
+        except Exception:return False
 
     def _limit_buffers(self):
         """MoonLightIPR makes the beauty and, where it is asked for, a denoised beauty, and the AOVs of its own
@@ -2927,7 +2939,9 @@ class Panel(Tools, QtWidgets.QWidget):
         if engine=='moonray' and self._following and not output:scene=dict(scene,_realtime=True)
         if not output:
             # Denoised Beauty is offered under XPU2's realtime too (a tester asked for it), and the list there is the
-            # beauty and it alone (_limit_buffers).
+            # beauty and it alone (_limit_buffers), unless the scene is seen through a dwVintageCamera and so MoonRay's.
+            from .entities import seen_through_vintage
+            self._vintage_seen=seen_through_vintage(scene)
             self._offer_denoised(True)
             self._limit_buffers()
             # As the list now stands: settling it may have put the beauty back in the denoised beauty's place, and the

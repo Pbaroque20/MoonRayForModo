@@ -424,20 +424,55 @@ class XPU2(unittest.TestCase):
 
     def test_its_film_can_be_looked_at_in_realtime(self):
         # XPU2's realtime has the beauty alone; MoonRay's, which renders this scene, every buffer (panel._limit_buffers).
+        import textwrap
+        import types
         from types import SimpleNamespace
-        from moonray_modo import native, xpu2_sampling
-        text = method(self.PERSISTENT.with_name('panel.py'), '_xpu2_realtime')[1]
+        from moonray_modo import native
+        module = types.ModuleType('moonray_modo.persistent')
+        exec(next(line for line in self.PERSISTENT.read_text(encoding='utf-8').splitlines() if line.startswith('VINTAGE_OPTICS=')), module.__dict__)
+        exec(method(self.PERSISTENT, 'refusal')[1], module.__dict__)
+        panel = self.PERSISTENT.with_name('panel.py')
         namespace = {'__package__': 'moonray_modo', '__name__': 'moonray_modo.panel'}
-        exec(__import__('textwrap').dedent(text), namespace)
-        window = SimpleNamespace(_engine=lambda: 'moonray', _following=True)
-        self.addCleanup(xpu2_sampling.fell_back, xpu2_sampling.FALLEN[0])
-        with patch.object(native, 'xpu2', lambda *a: True):
-            xpu2_sampling.fell_back(None)
-            self.assertTrue(namespace['_xpu2_realtime'](window))
-            xpu2_sampling.fell_back("a dwVintageCamera's lens optics are traced by MoonRay alone")
+        exec(textwrap.dedent(method(panel, '_xpu2_realtime')[1]), namespace)
+        window = SimpleNamespace(_engine=lambda: 'moonray', _following=True, renderer=SimpleNamespace(session=SimpleNamespace(xpu2_refused=None)))
+        with patch.object(native, 'xpu2', lambda *a: True), patch.dict(sys.modules, {'moonray_modo.persistent': module}):
+            for refused, vintage, xpu2s in ((None, False, True), (None, True, False), (module.VINTAGE_OPTICS, True, False), (module.VINTAGE_OPTICS, False, True),
+                                            ('CUDA error 719', False, False)):
+                window.renderer.session.xpu2_refused, window._vintage_seen = refused, vintage
+                self.assertEqual(namespace['_xpu2_realtime'](window), xpu2s, (refused, vintage))
+            window._following = False
             self.assertFalse(namespace['_xpu2_realtime'](window))
         # Told of the change either way, the list is gone over again.
-        self.assertIn('self._limit_buffers()', method(self.PERSISTENT.with_name('panel.py'), '_xpu2_fell_back')[1])
+        self.assertIn('self._limit_buffers()', method(panel, '_xpu2_fell_back')[1])
+        # What the scene is seen through is known before the list is gone over: as RT comes on, and with each scene sent.
+        toggled, sent = method(panel, '_rt_toggled')[1], method(panel, '_submit')[1]
+        self.assertLess(toggled.index('self._vintage_seen=self._through_vintage()'), toggled.index('self.ipr_mode.setChecked(True)'))
+        self.assertLess(sent.index('self._vintage_seen=seen_through_vintage(scene)'), sent.index('self._limit_buffers()'))
+
+    def test_what_is_apart_from_the_preview_says_nothing_of_it(self):
+        # The material widget and the node editor's pictures have sessions of their own: theirs starting or stopping had the
+        # preview's sampling settings greyed as XPU2's while MoonRay rendered it.
+        import textwrap
+        from types import SimpleNamespace
+        from moonray_modo import xpu2_sampling
+        self.addCleanup(xpu2_sampling.fell_back, xpu2_sampling.FALLEN[0])
+        tree = ast.parse(self.PERSISTENT.read_text(encoding='utf-8'))
+        setter = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'xpu2_refused' and len(n.args.args) == 2)
+        setter.decorator_list = []
+        namespace = {'__package__': 'moonray_modo', '__name__': 'moonray_modo.persistent'}
+        exec(compile(ast.Module(body=[setter], type_ignores=[]), 'persistent.py', 'exec'), namespace)
+        told = []
+        preview, widget = (SimpleNamespace(apart=apart, fallback=SimpleNamespace(emit=told.append)) for apart in (False, True))
+        namespace['xpu2_refused'](preview, 'a reason')
+        namespace['xpu2_refused'](widget, None)
+        self.assertEqual((xpu2_sampling.FALLEN[0], told), ('a reason', ['a reason']))
+        namespace['xpu2_refused'](widget, 'its own')
+        self.assertEqual((xpu2_sampling.FALLEN[0], told), ('a reason', ['a reason', 'its own']))
+        namespace['xpu2_refused'](preview, None)
+        self.assertIsNone(xpu2_sampling.FALLEN[0])
+        kit = self.PERSISTENT.parent
+        self.assertIn('self.session.apart = True', (kit / 'node_previews.py').read_text(encoding='utf-8'))
+        self.assertIn('self.renderer.session.apart=True', (kit / 'material_preview.py').read_text(encoding='utf-8'))
 
 
 class Native(unittest.TestCase):

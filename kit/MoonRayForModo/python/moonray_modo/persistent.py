@@ -190,6 +190,9 @@ class Session(QtCore.QObject):
     # XPU2 left this scene to MoonRay XPU (its reason), or took it again (''): MoonRay's own sampling settings, greyed
     # while XPU2 renders, are what the preview uses (xpu2_sampling.active).
     fallback=QtCore.Signal(str)
+    # Whether it renders something apart from the preview (the material widget, the node editor's pictures): what XPU2 does
+    # with that says nothing of the preview's sampling settings.
+    apart=False
 
     @property
     def xpu2_refused(self):
@@ -199,8 +202,9 @@ class Session(QtCore.QObject):
     def xpu2_refused(self,reason):
         before=self.__dict__.get('_xpu2_refused')
         self.__dict__['_xpu2_refused']=reason or None
-        from . import xpu2_sampling
-        xpu2_sampling.fell_back(reason)
+        if not self.apart:
+            from . import xpu2_sampling
+            xpu2_sampling.fell_back(reason)
         if bool(before)!=bool(reason) or (reason and reason!=before):self.fallback.emit(reason or '')
 
     def __init__(self,parent=None):

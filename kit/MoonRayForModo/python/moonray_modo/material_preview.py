@@ -169,6 +169,7 @@ class Panel(QtWidgets.QWidget):
         # XPU2 renders the widget even where the preview window's choice is MoonRay XPU (persistent.Session.xpu2_chosen):
         # its 1024 to 4096 samples are for the graphics card.
         self.renderer.session.always_xpu2=True
+        self.renderer.session.apart=True
         self.renderer.image_object.connect(self.viewer.set_image);self.renderer.image_ready.connect(self.viewer.load)
         self.renderer.status.connect(self.status.setText);self.renderer.failed.connect(self.preview_failed)
         # The widget shows its picture with no bucket outlines over it.
