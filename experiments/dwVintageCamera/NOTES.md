@@ -281,6 +281,13 @@ Each layer has 41 Status M density readings at 0.1 log-exposure intervals center
 
 Reference exposure maps to 18% gray for each stock, compensating ISO for comparisons. Base and fog are subtracted and the toe is held at minimum density up to its low point. The positive inversion uses a contrast of 1.9 with a soft shoulder. These print choices are artistic approximations. The measurements describe film negatives and do not specify scanner response, print paper or chemical variation.
 
+The filter the kit ships ([vintage/stocks.py](../../vintage/stocks.py)) has moved on from this study's copy, whose strong reds come out orange and whose skin tones turn yellow. Two changes, neither of which touches a gray:
+
+- **The scene's red is sRGB's.** The red of the three Gaussian basis functions stands for (1.10, 0.15, −0.04) in linear sRGB, an orange, and gave the green-sensitive layer of Portra 15% of a pure red. The shipped primaries are a long-pass red and a short-pass blue with one smooth edge each, at 590.65 and 489.07 nm, and the green they leave. The edges are fitted so that the three are sRGB's own primaries under D65, by the CIE 1931 observer as [Wyman, Sloan and Shirley](https://research.nvidia.com/labs/rtr/publication/wyman2013simple/) fitted it. The green layer's part of a red is now 2.3%.
+- **The layers hold each other back.** In a color negative, a layer's development restrains the layers around it (interimage). It keeps colors apart and does not show in curves exposed to gray. Its strength comes from the gamma ratios measured in [US 6,021,277, Table III](https://patents.google.com/patent/US6021277A/en), a layer's contrast exposed alone against its contrast in a gray: 1.49, 1.64 and 1.50 for one printing film and 1.15, 1.42 and 1.29 for the other. Kodak does not publish it for these stocks. Portra takes 65% of the first film's, Gold 80% and Ektar all of it, chosen inside the range measured.
+
+Over the 18 colors of a ColorChecker, the mean hue error falls from 11° to 5° in Oklab, and the mean chroma rises from 0.73 of the scene's to 1.02 for Portra, 1.08 for Gold and 1.23 for Ektar. The stock renders below are the study's, before these changes.
+
 ### Matched Helios stock renders
 
 ![One Helios exposure, shown before film response and with three Kodak stocks](helios-stock-comparison.png)

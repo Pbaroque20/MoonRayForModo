@@ -219,6 +219,34 @@ class Render(unittest.TestCase):
         # width in mm: a blur this small a picture shows needs a huge one.
         self.same(DOF, lambda text: re.sub(r'\["use_camera_attributes"\] = false,', '["use_camera_attributes"] = true,', text))
 
+    def test_the_kodak_stocks_are_those_of_stocks_py(self):
+        # The plug-in's colours against develop(), whose reds and skin test_vintage_camera checks. A runtime with the plug-in from
+        # before 2026-12-24 fails here: its reds are orange.
+        import random
+        sys.path.insert(0, str(ROOT / 'vintage'))
+        import stocks
+        from moonray_modo import native
+        runtime, chance = runtime_with_program(), random.Random(7)
+        pixels = [tuple(10 ** chance.uniform(-3, 1.5) * chance.random() ** 3 for _ in range(3)) for _ in range(self.WIDTH * self.HEIGHT)]
+        films = {key(film): index for index, film in enumerate(dict(FILM, identity='stock%d' % number, parameters={
+            'input': 'Beauty', 'stock': number, 'grain': 0.0, 'halation': 0.0}) for number in (3, 4, 5))}
+        snapshot = scene(*(dict(FILM, identity='stock%d' % number, name='Stock %d' % number, parameters={
+            'input': 'Beauty', 'stock': number, 'grain': 0.0, 'halation': 0.0}) for number in (3, 4, 5)))
+        with tempfile.TemporaryDirectory() as folder:
+            beauty = Path(folder) / 'beauty.pfm'
+            beauty.write_bytes(b'PF\n%d %d\n-1.0\n' % (self.WIDTH, self.HEIGHT) + struct.pack('<%df' % (3 * len(pixels)), *(v for rgb in pixels for v in rgb)))
+            jobs, targets = denoised_filters.steps(runtime, snapshot, self.WIDTH, self.HEIGHT, beauty, None, folder, list(films))
+            targets = {name: path.with_suffix('.pfm') for name, path in targets.items()}
+            for tool, args, _ in jobs:
+                done = subprocess.run([str(tool)] + [str(a)[:-4] + '.pfm' if str(a).endswith('.exr') else str(a) for a in args], env=native.environment(runtime),
+                                      capture_output=True, text=True, timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                self.assertEqual(done.returncode, 0, done.stdout[-600:] + done.stderr[-600:])
+            for name, index in films.items():
+                made = struct.unpack('<%df' % (3 * len(pixels)), targets[name].read_bytes()[-12 * len(pixels):])
+                for at in range(0, len(pixels), 7):
+                    for got, want in zip(made[3 * at:3 * at + 3], stocks.develop(pixels[at], index)):
+                        self.assertAlmostEqual(got, want, 5, (name, pixels[at]))
+
     def same(self, film, as_moonray=lambda text: text, light=0.15):
         from moonray_modo import native
         runtime = runtime_with_program()

@@ -10,7 +10,11 @@ struct VintageFilter {
     int originX,originY,tapCount;
     int offsets[33];
     float weights[33];
-    float curves[132];
+    // The film stock (VintageStocks.h).
+    float layers[9];
+    float prints[123];
+    float densities[123];
+    float beside,beyond;
 };
 export const uniform VintageFilter * uniform
 VintageFilter_get(const uniform DisplayFilter * uniform obj) {
@@ -119,15 +123,35 @@ static inline float filmNoise(int x,int y,uniform float pitch,uniform unsigned i
     return sum*(1.7320508f/(groupSize*cells*cells));
 }
 
-static inline float measured(const uniform VintageFilter * uniform p,Color c,
-                             uniform int channel,float g){
-    uniform int k=3*channel;
-    float v=p->curves[k]*c.r+p->curves[k+1]*c.g+p->curves[k+2]*c.b;
-    float u=clamp(20.f+4.342944819f*log(max(1.e-8f,v)/.18f),0.f,40.f);
-    int i=min(39,(int)u);
-    int idx=9+channel*41+i;
-    float d=p->curves[idx]+(u-(float)i)*(p->curves[idx+1]-p->curves[idx]);
+// Where a layer's exposure lies on its curves: tenths of a decade, 20 at 18% gray.
+static inline float exposed(const uniform VintageFilter * uniform p,Color c,uniform int layer){
+    uniform int k=3*layer;
+    float v=p->layers[k]*c.r+p->layers[k+1]*c.g+p->layers[k+2]*c.b;
+    return clamp(20.f+4.342944819f*log(max(1.e-8f,v)/.18f),0.f,40.f);
+}
+
+static inline float along(const uniform float * uniform curve,uniform int layer,float u){
+    int i=41*layer+min(39,(int)u);
+    float a=curve[i],b=curve[i+1];
+    return a+(u-floor(min(39.f,u)))*(b-a);
+}
+
+static inline float printed(const uniform VintageFilter * uniform p,uniform int layer,float u,float g){
+    float d=along(p->prints,layer,clamp(u,0.f,40.f));
     return clamp(d+g*sqrt(max(0.f,d*(1.f-d))),0.f,1.f);
+}
+
+// The three layers of a Kodak stock. Each one's development holds back the others' (interimage): by what they would have
+// developed at its own exposure less what they did, so that a grey is as Kodak measured it and a colour is kept apart
+// from the grey, as in film. develop() in stocks.py is the same in Python.
+static inline Color measured(const uniform VintageFilter * uniform p,Color c,float g){
+    float r=exposed(p,c,0),v=exposed(p,c,1),b=exposed(p,c,2);
+    const uniform float * uniform d=p->densities;
+    uniform float beside=10.f*p->beside,beyond=10.f*p->beyond;
+    float r1=r+beside*(along(d,1,r)-along(d,1,v))+beyond*(along(d,2,r)-along(d,2,b));
+    float v1=v+beside*(along(d,0,v)-along(d,0,r)+along(d,2,v)-along(d,2,b));
+    float b1=b+beside*(along(d,1,b)-along(d,1,v))+beyond*(along(d,0,b)-along(d,0,r));
+    return Color_ctor(printed(p,0,r1,g),printed(p,1,v1,g),printed(p,2,b1,g));
 }
 
 static inline float response(float v,float grain) {
@@ -175,7 +199,7 @@ static void develop(const uniform DisplayFilter * uniform obj,
     }
     Color film;
     if(p->stock>=3) {
-        film=Color_ctor(measured(p,latent,0,g),measured(p,latent,1,g),measured(p,latent,2,g));
+        film=measured(p,latent,g);
     } else if(p->stock==2) {
         film=Color_ctor(response(.27f*latent.r+.62f*latent.g+.11f*latent.b,g));
     } else {

@@ -8,6 +8,7 @@ the prime's own focal length for Modo's lens, MoonLightIPR's framing alone, and 
 dwVintageCamera, whose glass XPU2 does not trace."""
 import ast
 import json
+import math
 import sys
 import tempfile
 import unittest
@@ -126,6 +127,81 @@ class Lens(unittest.TestCase):
     def test_moonlightipr_frames_it_and_says_so(self):
         _, source = method(ROOT / 'kit/MoonRayForModo/python/moonray_modo/entities.py', 'camera_view')
         self.assertIn("note(\"the %s's glass, haze, front filters and hood (MoonRay traces them): it keeps the framing\" % prime)", source)
+
+
+def oklab(rgb):
+    """A linear colour's lightness, chroma and hue in degrees (Oklab)."""
+    seen = [sum(a * b for a, b in zip(row, rgb)) ** (1 / 3) for row in
+            ((.4122214708, .5363325363, .0514459929), (.2119034982, .6806995451, .1073969566), (.0883024619, .2817188376, .6299787005))]
+    light, a, b = (sum(x * y for x, y in zip(row, seen)) for row in
+                   ((.2104542553, .793617785, -.0040720468), (1.9779984951, -2.428592205, .4505937099), (.0259040371, .7827717662, -.808675766)))
+    return light, math.hypot(a, b), math.degrees(math.atan2(b, a))
+
+
+def linear(*rgb):
+    """An 8-bit sRGB colour as linear light."""
+    return tuple(v / 255 / 12.92 if v / 255 <= .04045 else ((v / 255 + .055) / 1.055) ** 2.4 for v in rgb)
+
+
+class FilmStocks(unittest.TestCase):
+    """Portra 400, Ektar 100 and Gold 200 (vintage/stocks.py): strong reds came out orange and skin yellow (the user, 2026-12-24,
+    asked whether to correct them: "yes")."""
+    # A ColorChecker's colours.
+    CHECKER = ((115, 82, 68), (194, 150, 130), (98, 122, 157), (87, 108, 67), (133, 128, 177), (103, 189, 170), (214, 126, 44), (80, 91, 166),
+               (193, 90, 99), (94, 60, 108), (157, 188, 64), (224, 163, 46), (56, 61, 150), (70, 148, 73), (175, 54, 60), (231, 199, 31),
+               (187, 86, 149), (8, 133, 161))
+
+    def change(self, rgb, index):
+        """How far a stock turns a colour's hue (degrees) and what it leaves of its chroma."""
+        _, chroma, hue = oklab(rgb)
+        _, printed, turned = oklab(stocks.develop(rgb, index))
+        return (turned - hue + 180) % 360 - 180, printed / chroma
+
+    def test_the_scenes_red_green_and_blue_are_srgbs(self):
+        # Each reflectance's colour under D65, by the CIE 1931 observer as Wyman, Sloan and Shirley fitted it (2013).
+        def lobe(nm, middle, below, above):
+            return math.exp(-.5 * ((nm - middle) / (below if nm < middle else above)) ** 2)
+        seen = [(light, (1.056 * lobe(nm, 599.8, 37.9, 31.0) + .362 * lobe(nm, 442.0, 16.0, 26.7) - .065 * lobe(nm, 501.1, 20.4, 26.2),
+                         .821 * lobe(nm, 568.8, 46.9, 40.5) + .286 * lobe(nm, 530.9, 16.3, 31.1),
+                         1.217 * lobe(nm, 437.0, 11.8, 36.0) + .681 * lobe(nm, 459.0, 26.0, 13.8)), stocks.primaries(nm))
+                for nm, light in zip(range(370, 700, 5), stocks.D65)]
+        white = [sum(light * xyz[k] for light, xyz, _ in seen) for k in range(3)]
+        for index in range(3):
+            xyz = [sum(light * eye[k] * back[index] for light, eye, back in seen) / white[k] * d65 for k, d65 in enumerate((.95047, 1., 1.08883))]
+            rgb = [sum(a * b for a, b in zip(row, xyz)) for row in
+                   ((3.2404542, -1.5371385, -.4985314), (-.9692660, 1.8760108, .0415560), (.0556434, -.2040259, 1.0572252))]
+            for k in range(3):
+                self.assertAlmostEqual(rgb[k], float(k == index), delta=.025)
+
+    def test_a_grey_is_as_kodak_measured_it(self):
+        for index, (name, _, density, _) in enumerate(stocks.STOCKS):
+            for step in range(0, 41, 4):
+                grey = .18 * 10 ** ((step - 20) / 10)
+                for got, measured in zip(stocks.develop((grey, grey, grey), index), density):
+                    self.assertAlmostEqual(got, stocks.positive_curve(measured)[step], 9, name)
+
+    def test_reds_stay_red_and_skin_skin(self):
+        for index, (name, *_) in enumerate(stocks.STOCKS):
+            for rgb in (linear(175, 54, 60), linear(193, 90, 99), (.6, .03, .03), (.6, .08, .03), linear(194, 150, 130), linear(115, 82, 68)):
+                self.assertLess(abs(self.change(rgb, index)[0]), 8, (name, rgb))
+
+    def test_each_has_its_character(self):
+        # Portra as colourful as the scene, Ektar the most vivid, Gold between.
+        portra, ektar, gold = (sum(self.change(linear(*rgb), index)[1] for rgb in self.CHECKER) / len(self.CHECKER) for index in range(3))
+        self.assertAlmostEqual(portra, 1, delta=.06)
+        self.assertLess(portra, gold)
+        self.assertLess(gold, ektar)
+        self.assertGreater(ektar, 1.15)
+
+    def test_the_layers_hold_each_other_back_as_measured(self):
+        # A layer's contrast exposed alone against its contrast in a grey, with the gammas of US 6,021,277's film 002: between
+        # those of the two printing films of its Table III, which Ektar comes to the upper one of.
+        red, green, blue = .67, .63, .77
+        for name, share in stocks.INTERIMAGE.items():
+            beside, beyond = share * stocks.BESIDE, share * stocks.BEYOND
+            for ratio, low, high in ((1 + beside * green + beyond * blue, 1.15, 1.49), (1 + beside * (red + blue), 1.42, 1.64),
+                                     (1 + beside * green + beyond * red, 1.29, 1.50)):
+                self.assertTrue(low - .02 <= ratio <= high + .03, (name, ratio))
 
 
 class XPU2(unittest.TestCase):

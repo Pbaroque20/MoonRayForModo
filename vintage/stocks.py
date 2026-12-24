@@ -6,7 +6,7 @@ to the reference log10(lux seconds). Hold endpoints outside the plot.
 Cyan/magenta/yellow forming log sensitivity at D-min + 0.2 is sampled
 every 5 nm from 370 to 695 nm. None indicates no measured sensitivity.
 """
-from math import exp
+from math import exp, log10
 
 # CIE D65, DOI 10.25039/CIE.DS.hjfjmt59, 370..695 nm.
 D65=[52.0891,51.0323,49.9755,52.3118,54.6482,68.7015,82.7549,87.1204,91.486,92.4589,93.4318,
@@ -47,17 +47,36 @@ STOCKS=(
     )),
 )
 
+# The scene's R, G and B as reflectances that add up to white: a red that passes the long waves and a blue that passes the
+# short ones, each with one smooth edge (nm, spread), and a green that is what the two leave. The four numbers are fitted so
+# that under D65 the three are sRGB's own primaries (CIE 1931 2 degree observer, each channel within 0.021). Before,
+# three Gaussians stood in for them whose red held 14.5% green: the green-sensitive layer took 15% of a pure red for its own,
+# and every red came out orange.
+RED_EDGE,BLUE_EDGE=(590.65,6.48),(489.07,9.6)
+
+def primaries(nm):
+    """How much of the light at a wavelength the scene's R, G and B each return."""
+    red=1/(1+exp((RED_EDGE[0]-nm)/RED_EDGE[1]))
+    blue=1/(1+exp((nm-BLUE_EDGE[0])/BLUE_EDGE[1]))
+    return red,max(0.,1-red-blue),blue
+
+# How much a layer's development holds back the layer beside it and the one beyond (interimage), in decades of exposure for
+# each unit of density. This is what keeps a colour negative's colours apart, and Kodak's curves, exposed to grey, do not show
+# it. From the gamma ratios of the more saturating of the two printing films measured in US 6,021,277, Table III (a layer's
+# contrast exposed alone against its contrast in a grey: red 1.49, green 1.64, blue 1.50), the green layer lying between the others.
+BESIDE,BEYOND=.445,.295
+# Kodak does not publish it for these stocks. The share each has of that film's is chosen, inside the range of the two films
+# measured (1.15 to 1.49, 1.42 to 1.64, 1.29 to 1.50): Portra natural, Gold between, Ektar the most vivid.
+INTERIMAGE={'kodak-portra-400':.65,'kodak-ektar-100':1.,'kodak-gold-200':.8}
+
 def exposure_row(sensitivity):
-    """Integrate a smooth three-primary reconstruction under daylight."""
+    """A layer's exposure to the scene's R, G and B under daylight, a grey's being one."""
     if len(sensitivity)!=len(D65):raise ValueError('Incomplete sensitivity')
     weights=[0.,0.,0.]
     for j,(s,light) in enumerate(zip(sensitivity,D65)):
         if s is None:continue
-        nm=370+5*j
-        basis=[exp(-.5*((nm-center)/spread)**2) for center,spread in ((610,32),(545,32),(455,23))]
-        norm=sum(basis)
-        for k,b in enumerate(basis):
-            weights[k]+=light*10**s*b/norm
+        for k,b in enumerate(primaries(370+5*j)):
+            weights[k]+=light*10**s*b
     return [x/sum(weights) for x in weights]
 
 def positive_curve(density):
@@ -74,11 +93,30 @@ def positive_curve(density):
     if any(y<x for x,y in zip(row,row[1:])):raise ValueError('Nonmonotonic response')
     return row
 
+def develop(rgb,index):
+    """A linear colour as stock 3+index prints it, without grain or halation: VintageFilter.ispc's measured()."""
+    name,_,density,sensitivity=STOCKS[index]
+    near,far=(10*INTERIMAGE[name]*k for k in (BESIDE,BEYOND))
+    def along(curve,u):
+        u=min(max(u,0.),40.)
+        i=min(39,int(u))
+        return curve[i]+(u-i)*(curve[i+1]-curve[i])
+    u=[min(max(20+10*log10(max(1.e-8,sum(a*b for a,b in zip(exposure_row(s),rgb)))/.18),0.),40.) for s in sensitivity]
+    held=[[0,near,far],[near,0,near],[far,near,0]]
+    return [along(positive_curve(density[i]),
+                  u[i]+sum(k*(along(density[j],u[i])-along(density[j],u[j])) for j,k in enumerate(held[i]) if k))
+            for i in range(3)]
+
 def stock_header(out):
-    def array(v):return '{'+','.join(f'{x:.10f}f' for x in v)+'}'
-    lines=['// Generated from stocks.py','static constexpr float stocks[][132]={']
+    def array(rows):return '{'+','.join(f'{x:.10f}f' for row in rows for x in row)+'}'
+    lines=['// Generated from stocks.py',
+           "// Each layer's exposure to R, G and B; its print and its density at 41 exposures; how much its development holds back",
+           '// the layer beside it and the one beyond.',
+           'struct FilmStock { float layers[9],prints[123],densities[123],beside,beyond; };',
+           'static constexpr FilmStock stocks[]={']
     for name,ref,density,sensitivity in STOCKS:
-        rows=[exposure_row(s) for s in sensitivity]+[positive_curve(d) for d in density]
         lines.append(f'// {name}, reference log H {ref}')
-        lines.append(array([x for row in rows for x in row])+',')
+        lines.append('{'+',\n'.join([array([exposure_row(s) for s in sensitivity]),
+                                     array([positive_curve(d) for d in density]),array(density),
+                                     ','.join(f'{INTERIMAGE[name]*k:.10f}f' for k in (BESIDE,BEYOND))])+'},')
     (out/'VintageStocks.h').write_text('\n'.join(lines+['};','']),encoding='utf8')

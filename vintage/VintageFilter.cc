@@ -33,8 +33,14 @@ public:
         mParams.halation=std::clamp(get(attr_halation),0.f,1.f);
         mParams.mix=std::clamp(get(attr_mix),0.f,1.f);
         if(mParams.stock<0 || mParams.stock>5){fatal("Unknown film stock");return;}
-        if(mParams.stock>=3)
-            std::copy_n(stocks[mParams.stock-3],132,mParams.curves);
+        if(mParams.stock>=3){
+            const FilmStock& film=stocks[mParams.stock-3];
+            std::copy_n(film.layers,9,mParams.layers);
+            std::copy_n(film.prints,123,mParams.prints);
+            std::copy_n(film.densities,123,mParams.densities);
+            mParams.beside=film.beside;
+            mParams.beyond=film.beyond;
+        }
 
         const auto& vars=getSceneClass().getSceneContext()->getSceneVariables();
         const auto aperture=vars.getRezedApertureWindow();
