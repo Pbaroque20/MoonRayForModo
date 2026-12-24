@@ -940,6 +940,9 @@ class Tools:
             return self._run_image_tool(frame, image_formats.cryptomatte(source, channels, header, target), target)
         values = self._settings_values()
         display = display_values(dict(values['display'], working_space=frame['snapshot'].get('asset_settings', {}).get('working_space', 'rec709')))
+        # A film's picture in plain sRGB, as the preview shows it.
+        from .film_view import shown
+        display = shown(display, frame['snapshot'], key)
         from .entities import ink_lines
         ink = ink_lines(frame['snapshot'], key)
         if ink is not None and (image_formats.holds_alpha(kind) or image_formats.find(kind)[2] == 'exr'):

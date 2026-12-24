@@ -573,7 +573,8 @@ class Editor(QtWidgets.QDialog):
         if size is None:
             return None
         try:
-            return compositor.sample(self.graph, lambda key: compositor_probe.value(frame, key, x, y), x, y, size[0], size[1])
+            display = self.panel.renderer.buffers._display_of(frame.get('snapshot') or {})
+            return compositor.sample(self.graph, lambda key: compositor_probe.value(frame, key, x, y, display), x, y, size[0], size[1])
         except (ValueError, OSError):
             return None
 

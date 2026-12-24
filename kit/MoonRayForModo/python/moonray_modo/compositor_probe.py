@@ -12,7 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import compositor, native, outputs
+from . import compositor, film_view, native, outputs
 
 _pictures = {}
 
@@ -37,12 +37,13 @@ def _read_pfm(path):
     return width, height, values
 
 
-def _picture(frame, key):
-    """A buffer's picture read from its file, (width, height, floats bottom row first), or None."""
+def _picture(frame, key, undo=()):
+    """A buffer's picture read from its file, (width, height, floats bottom row first), or None. undo: what takes a film's
+    back through the view (film_view.undone); one that cannot be is read as it is, as the compositor takes it."""
     path = frame.get('files', {}).get(key)
     if not path or not Path(path).is_file():
         return None
-    stamp = (str(path), Path(path).stat().st_mtime_ns, key)
+    stamp = (str(path), Path(path).stat().st_mtime_ns, key, tuple(undo))
     if stamp in _pictures:
         return _pictures[stamp]
     runtime = Path(frame['runtime'])
@@ -53,11 +54,13 @@ def _picture(frame, key):
         # out of order, and a value read at a pixel of a 3840 x 2160 render came from half a picture away.
         from .pfm_files import through_tiff
 
-        def write(tiff):
+        def write(tiff, undo=undo):
             done = subprocess.run([str(runtime / 'oiiotool.exe'), '--no-autopremult', str(path), '--fixnan', 'black'] + compositor._channels(kind)
-                                  + ['-d', 'float', '--compression', 'none', '-o', str(tiff)], env=native.environment(runtime), stdout=subprocess.PIPE,
+                                  + list(undo) + ['-d', 'float', '--compression', 'none', '-o', str(tiff)], env=native.environment(runtime), stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             if done.returncode:
+                if undo:
+                    return write(tiff, ())
                 raise ValueError('the image tool could not read the buffer')
         try:
             through_tiff(write, target)
@@ -71,16 +74,20 @@ def _picture(frame, key):
     return picture
 
 
-def value(frame, key, x, y):
-    """A buffer's linear value at a pixel (x across, y down from the top), as (r, g, b), or None."""
-    held = (frame.get('linear') or {}).get(key)
+def value(frame, key, x, y, display=None):
+    """A buffer's linear value at a pixel (x across, y down from the top), as (r, g, b), or None: a film's as the compositor
+    takes it, back through the view of these display settings (film_view)."""
+    undo = ()
+    if display and key in frame.get('files', {}) and key in film_view.films(frame.get('snapshot')):
+        undo = film_view.undone(display)
+    held = None if undo else (frame.get('linear') or {}).get(key)
     if held:
         width, height, pixels = held
         if 0 <= x < width and 0 <= y < height:
             values = array.array('f')
             values.frombytes(bytes(pixels[((height - 1 - y) * width + x) * 12:((height - 1 - y) * width + x) * 12 + 12]))
             return tuple(values)
-    picture = _picture(frame, key)
+    picture = _picture(frame, key, undo)
     if picture is None:
         return None
     width, height, values = picture

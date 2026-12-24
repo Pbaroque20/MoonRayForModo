@@ -83,17 +83,39 @@ def selection(key, names):
     return None
 
 
-def write(runtime, graph, rendered, denoised=None, scene=None):
+def write(runtime, graph, rendered, denoised=None, scene=None, said=None):
     """Make the composite of the render saved at `rendered` and write it beside it. Returns the file written, or None
     where the graph does nothing. Raises ValueError where the graph asks for what the render has not, and OSError or
-    RuntimeError where it cannot be made or written. scene is what was rendered, for the names of Cryptomatte mattes."""
+    RuntimeError where it cannot be made or written. scene is what was rendered, for the names of Cryptomatte mattes, the
+    display filters and the view a film is taken back through; said is called with what there is to say about that."""
     if compositor.trivial(graph):
         return None
     runtime, rendered = Path(runtime), Path(rendered)
     parts = channel_parts(runtime, rendered)
     names = [name for part in parts for name in part]
     files, channels, elsewhere = {}, {}, {}
+    from . import denoised_filters, entities, film_view
+    filters = {entities.filter_key(entity): entity for entity in entities.display_filters(scene or {})}
+
+    def layer(name, held):
+        # A display filter's picture is three channels under its item's name (rdla).
+        named = [name + '.' + c for c in 'RGB']
+        return ','.join(named) if all(channel in held for channel in named) else None
     for key in compositor.buffers(graph):
+        if key in filters:
+            # Asked for by its buffer's name, it was not found and no composite was written (0.6.4.2 and before).
+            if denoised is not None and Path(denoised).is_file():
+                # Made again over the denoised beauty (denoised_filters.saved_steps), as the preview's Composite takes it.
+                chosen = layer(denoised_filters.channel(filters[key]), channel_names(runtime, denoised))
+                if chosen is not None:
+                    files[key] = Path(denoised); channels[key] = ['--ch', chosen]
+                    continue
+            index = next((index for index, held in enumerate(parts) if layer(filters[key]['name'], held)), None)
+            if index is None:
+                raise ValueError('The render has no %s buffer for the compositor to take' % filters[key]['name'])
+            files[key] = rendered; channels[key] = ['--ch', layer(filters[key]['name'], parts[index])]
+            if index:elsewhere[key] = index
+            continue
         if key == 'denoised_beauty':
             if denoised is None or not Path(denoised).is_file():
                 raise ValueError('The graph takes the denoised beauty, and this render was not denoised')
@@ -125,9 +147,17 @@ def write(runtime, graph, rendered, denoised=None, scene=None):
         graph, files = compositor.lowered(graph, files, matte)
         for key in files:
             channels.setdefault(key, ['--ch', 'R,G,B'])
+        # A film's picture is taken back through the view first: the composite is looked at through it (film_view).
+        display = (scene or {}).get('display')
+        before, taken = film_view.back(film_view.films(scene).intersection(files) if display else (), files, channels, display, held)
+        files.update(taken); channels.update({key: ['--ch', 'R,G,B'] for key in taken})
         steps, result = compositor.jobs(graph, files, {key: 'beauty' for key in files}, held, channels=channels,
                                         composite=compositor.program(runtime))
-        for args, target in steps:
+
+        def run(command):
+            return subprocess.run(command, env=native.environment(runtime), stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, timeout=600, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        for args, target, *otherwise in before + steps:
             if args and args[0] == '@pfm':
                 # A TIFF the image tool just wrote, made the PFM the compositor program reads (pfm_files).
                 from .pfm_files import run_step
@@ -137,8 +167,11 @@ def write(runtime, graph, rendered, denoised=None, scene=None):
                     raise RuntimeError('The image tool could not make the composite: ' + str(exc))
                 continue
             command = args[1:] if args and args[0] == '@run' else [str(runtime / 'oiiotool.exe')] + args
-            done = subprocess.run(command, env=native.environment(runtime), stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT, timeout=600, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            done = run(command)
+            if otherwise and (done.returncode or not Path(target).is_file()):
+                if said is not None:
+                    said(otherwise[1])
+                done = run([str(runtime / 'oiiotool.exe')] + otherwise[0])
             if done.returncode or not Path(target).is_file():
                 raise RuntimeError('The image tool could not make the composite: ' + done.stdout.decode('utf-8', errors='replace')[-300:])
         destination = beside(rendered)

@@ -76,9 +76,12 @@ class BufferCache(QtCore.QObject):
 
     def select(self,key,display):
         if not isinstance(key,str) or not key or not all(c.isalnum() or c=='_' for c in key):raise ValueError('Unknown preview buffer')
+        before=self.display
         self.key=key;self.display=dict(display);self.serial+=1
         self.selected.emit(key)
         self._request()
+        # A film in the Composite is taken back through the view (film_view): another view, another Composite.
+        if any(before.get(k)!=self.display.get(k) for k in ('view','config','source','display','ocio_view')):self.compositor.again()
 
     def forget(self):
         """Let go of the last render's pictures: a render begun afresh shows nothing of the one before."""
@@ -202,11 +205,14 @@ class BufferCache(QtCore.QObject):
             return
         self._start()
 
-    def _display_of(self,snapshot):
-        """How a render's pictures are shown: the display chosen, with the colours the scene is rendered in."""
+    def _display_of(self,snapshot,key=None):
+        """How a render's pictures are shown: the display chosen, with the colours the scene is rendered in; a buffer named
+        by key that is a film's, in plain sRGB (film_view)."""
         display=dict(self.display,working_space=snapshot.get('asset_settings',{}).get('working_space','rec709'))
         if display['working_space']=='acescg' and display.get('view')=='ocio' and display.get('source')=='Linear Rec.709 (sRGB)':display['source']='ACEScg'
-        return display
+        if key is None:return display
+        from .film_view import shown
+        return shown(display,snapshot,key)
 
     def expect(self,runtime,snapshot):
         """A render begins: the display converter its first picture goes through, started while the renderer reads the scene
@@ -218,7 +224,7 @@ class BufferCache(QtCore.QObject):
             if kind=='cryptomatte' or not available(runtime):return
             from .display_async import Stream
             if self.stream is None:self.stream=Stream(self)
-            self.stream.expect(kind,self._display_of(snapshot),runtime)
+            self.stream.expect(kind,self._display_of(snapshot,self.key),runtime)
         except Exception:pass
 
     def _start(self):
@@ -244,13 +250,18 @@ class BufferCache(QtCore.QObject):
         if key in frame.get('rendered_filters',{}):made=['denoised',frame.get('denoised_filters')]
         signature=hashlib.sha256(json.dumps([key,self.display,made],sort_keys=True).encode('utf-8')).hexdigest()
         destination=frame['folder']/(signature+'.png')
-        self.job=dict(frame=frame,key=key,serial=self.serial,destination=destination)
+        # Where MoonLightIPR shows the beauty for a filter it cannot run (live_filters), that very picture is under the
+        # filter's name: no film, and shown as the beauty is.
+        held=frame.get('linear',{})
+        beauty=key in held and 'beauty' in held and held[key][2] is held['beauty'][2]
+        display=self._display_of(frame['snapshot'],'beauty' if beauty else key)
+        film=display!=self._display_of(frame['snapshot'])
+        self.job=dict(frame=frame,key=key,serial=self.serial,destination=destination,film=film)
         # A drag's picture, from its arrival to this choice of what to show (drag_timing 'chosen').
         if frame.get('arrived') is not None and 'chosen' not in frame:frame['chosen']=started
         if frame.get('arrived') is not None:frame.setdefault('starts',[]).append((started,'chosen'))
         if destination.is_file():self._show();self.job=None;self._prune();return
         try:
-            display=self._display_of(frame['snapshot'])
             kind=outputs.display_kind(frame['snapshot'],key)
             from .display_stream import available
             if kind=='cryptomatte' and not available(frame['runtime']):
@@ -317,7 +328,7 @@ class BufferCache(QtCore.QObject):
                 job['frame']['memory_display_failed']=True
                 self.notice.emit('Using file display fallback: '+error);self._request()
             else:
-                self.displayed=dict(job['frame'],key=job['key'])
+                self.displayed=dict(job['frame'],key=job['key'],film=job['film'])
                 image=QtGui.QImage(data,width,height,width*4,QtGui.QImage.Format_RGBA8888).copy()
                 # A drag's picture from its arrival to ready to draw (drag_timing): its folder, the display process, the polls.
                 arrived=job['frame'].get('arrived')
@@ -344,7 +355,7 @@ class BufferCache(QtCore.QObject):
         self.log=(self.log+self.process.readAllStandardOutput().data().decode('utf-8',errors='replace'))[-4096:]
 
     def _show(self):
-        self.displayed=dict(self.job['frame'],key=self.job['key'])
+        self.displayed=dict(self.job['frame'],key=self.job['key'],film=self.job['film'])
         self.image_ready.emit(str(self.job['destination']))
 
     def _finished(self,code,status):

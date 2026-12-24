@@ -27,7 +27,7 @@ def is_beauty(name):
     return str(name).strip().lower() == 'beauty'
 
 
-def _reads(entity):
+def read_by(entity):
     """What a display filter reads, by the names its inputs were given."""
     attributes = entities.catalog()[entity['class']]['attributes']
     return [value for key, value in sorted((entity.get('parameters') or {}).items())
@@ -48,7 +48,7 @@ def sources(snapshot):
             return set()
         seen = seen | {entity['identity']}
         found = set()
-        for name in _reads(entity):
+        for name in read_by(entity):
             other = named.get(name)
             found |= walk(other, seen) if other is not None else {name}
         return found

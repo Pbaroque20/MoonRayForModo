@@ -99,6 +99,8 @@ class CachedFilters(QtCore.QObject):
                     frame.get('linear', {}).pop(key, None)
                 frame['denoised_filters'] = made
                 self.cache.serial += 1; self.cache._request()
+                # A graph that takes one of them is of the new picture.
+                self.cache.compositor.again()
             except OSError as exc:
                 self.cache.notice.emit('Cannot keep the display filters made over the denoised beauty: ' + str(exc))
         self.cleanup()

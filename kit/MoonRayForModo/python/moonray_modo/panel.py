@@ -1562,12 +1562,17 @@ class Panel(Tools, QtWidgets.QWidget):
     # Settings: the scene's, and how the window follows them
 
     def _view_words(self):
-        """How the picture is shown, in a few words: the view transform and the LUT, for the foot of the window."""
+        """How the picture is shown, in a few words: the view transform and the LUT, for the foot of the window. A film's
+        buffer is shown in plain sRGB whatever the view (film_view)."""
         try:
             from pathlib import Path
             from . import modo_color
             held=self._settings_values()['display'];view=held.get('view','modo')
-            if view=='modo':
+            seen=self.renderer.buffers.displayed or {}
+            if seen.get('film') and seen.get('key')==self.buffer.currentData():
+                words='sRGB (film)'
+                if held.get('lut_space')=='linear':held=dict(held,lut='')
+            elif view=='modo':
                 read=modo_color.RESOLVED
                 words='Modo: %s, %s'%(read.get('name',''),read['view']) if read else 'sRGB'
             elif view=='ocio':words='OCIO: %s, %s'%(held.get('display',''),held.get('ocio_view',''))

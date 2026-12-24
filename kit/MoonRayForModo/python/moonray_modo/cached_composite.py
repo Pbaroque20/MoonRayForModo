@@ -2,10 +2,12 @@
 # Copyright 2026 Raphael Tobar
 """Make the Composite buffer of a finished render from the buffers it has kept, without touching the renderer."""
 from pathlib import Path
+import hashlib
+import json
 import shutil
 import tempfile
 from PySide2 import QtCore
-from . import compositor, native, outputs
+from . import compositor, film_view, native, outputs
 from . import terminal
 
 
@@ -16,7 +18,7 @@ class CachedComposite(QtCore.QObject):
     def __init__(self, cache):
         super().__init__(cache)
         self.cache = cache; self.job = None; self.requested = None; self.directory = None; self.steps = []; self.log = ''
-        self.expected = None; self.result = None
+        self.expected = None; self.result = None; self.otherwise = ()
         self.process = QtCore.QProcess(self)
         terminal.watch(self.process, 'Compositor')
         self.process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
@@ -33,7 +35,19 @@ class CachedComposite(QtCore.QObject):
         if 'denoised_beauty' in needed and 'denoised_beauty' not in frame['files']:
             # The denoiser has not finished, or is off: asked again when it has.
             return None
-        return compositor.signature(graph) + ':' + str(frame.get('denoise_engine') if 'denoised_beauty' in needed else '')
+        told = [compositor.signature(graph), str(frame.get('denoise_engine') if 'denoised_beauty' in needed else '')]
+        if any(key in frame.get('rendered_filters', {}) for key in needed):
+            # A display filter's picture made again over the denoised beauty (cached_filters).
+            told.append(str(frame.get('denoised_filters')))
+        if self.films(frame, needed):
+            # A film's picture taken back through the view as it now is.
+            told.append(json.dumps(film_view.undone(self.cache._display_of(frame['snapshot']))))
+        return ':'.join(told)
+
+    @staticmethod
+    def films(frame, needed):
+        """Which of the buffers a graph takes are a film's."""
+        return film_view.films(frame.get('snapshot')).intersection(needed, frame['files'])
 
     def request(self, graph):
         """Have the composite made by this graph, where it is not made already. Returns nothing; the cache says when
@@ -61,8 +75,12 @@ class CachedComposite(QtCore.QObject):
             from . import cryptomatte_pick
             ran, files = compositor.lowered(graph, frame['files'], lambda category, matte: cryptomatte_pick.matte_file(frame, category, matte, root))
             kinds = {key: outputs.display_kind(frame['snapshot'], key) for key in files}
+            # A film's picture is taken back through the view first: the Composite is shown through it (film_view).
+            before, taken = film_view.back(self.films(frame, compositor.buffers(ran)), files, {}, self.cache._display_of(frame['snapshot']), root)
+            files.update(taken)
             # The compositor program where the runtime has it: the graph in one go, on the graphics card or the processor.
-            self.steps, self.result = compositor.jobs(ran, files, kinds, root, composite=compositor.program(frame['runtime']))
+            steps, self.result = compositor.jobs(ran, files, kinds, root, composite=compositor.program(frame['runtime']))
+            self.steps = before + steps
             self.tool = str(Path(frame['runtime']) / 'oiiotool.exe')
             self.job = (frame, wanted)
             env = QtCore.QProcessEnvironment()
@@ -84,7 +102,8 @@ class CachedComposite(QtCore.QObject):
             self.request(self.requested)
 
     def next(self):
-        args, self.expected = self.steps.pop(0)
+        # otherwise: what is run in place of a step that fails, and what is said then (film_view.back).
+        args, self.expected, *self.otherwise = self.steps.pop(0)
         if args and args[0] == '@pfm':
             # ['@pfm', TIFF]: the TIFF the image tool just wrote, made the PFM the compositor program reads (pfm_files),
             # here; the next step taken as a process's end is.
@@ -111,13 +130,17 @@ class CachedComposite(QtCore.QObject):
         if self.job is None:
             return
         if self.steps is not None and (code or status != QtCore.QProcess.NormalExit or (getattr(self, 'expected', None) is not None and not Path(self.expected).is_file())):
+            if self.otherwise:
+                args, said = self.otherwise
+                self.cache.notice.emit(said); self.log = ''
+                self.steps.insert(0, (args, self.expected)); self.next(); return
             self.cleanup(); self.cache.notice.emit('The composite could not be made; the other buffers are as they were. ' + self.log[-300:]); return
         if self.steps:
             self.next(); return
         frame, wanted = self.job
         if self.cache.frame is frame and not self.cache.closed:
             try:
-                target = frame['folder'] / ('composite-' + wanted.split(':')[0][:16] + '.exr')
+                target = frame['folder'] / ('composite-' + hashlib.sha256(wanted.encode('utf-8')).hexdigest()[:16] + '.exr')
                 shutil.copyfile(str(self.result), str(target))
                 frame['files']['composite'] = target; frame['composite_signature'] = wanted
                 self.cache.serial += 1; self.cache._request()
@@ -135,7 +158,7 @@ class CachedComposite(QtCore.QObject):
             self.cleanup(); self.cache.notice.emit('Cannot start the compositor: ' + self.process.errorString())
 
     def cleanup(self):
-        self.job = None; self.expected = None; self.steps = []
+        self.job = None; self.expected = None; self.steps = []; self.otherwise = ()
         if self.directory:
             try: self.directory.cleanup()
             except OSError: pass

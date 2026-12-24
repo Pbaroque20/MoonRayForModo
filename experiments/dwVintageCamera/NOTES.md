@@ -288,6 +288,8 @@ The filter the kit ships ([vintage/stocks.py](../../vintage/stocks.py)) has move
 
 Over the 18 colors of a ColorChecker, the mean hue error falls from 11° to 5° in Oklab, and the mean chroma rises from 0.73 of the scene's to 1.02 for Portra, 1.08 for Gold and 1.23 for Ektar. The stock renders below are the study's, before these changes.
 
+What the filter makes is a finished print, for plain sRGB: through ACES 1.3, its mid gray came out at 0.36 of the display in place of 0.46. The kit shows and saves it in plain sRGB whatever view is chosen, and takes it back through the view for the compositor ([film_view.py](../../kit/MoonRayForModo/python/moonray_modo/film_view.py)). In an ACEScg scene the layers read the scene's numbers as if they were sRGB's: grays are the same, and the ColorChecker's colors differ from the same scene in Rec.709 by 2 to 3° of hue on average, 9° at most, in a purplish blue.
+
 ### Matched Helios stock renders
 
 ![One Helios exposure, shown before film response and with three Kodak stocks](helios-stock-comparison.png)
