@@ -3,11 +3,12 @@
 """The scene as Modo's thread last read it whole, kept by the Scene cache for the next cold start (cache_folder): a
 car's reading held Modo for most of a minute, to give the same lists as last time when nothing had changed.
 
-A reading is kept under a hash of what it was made from: the scene file's content and path, the frame, whether
-Modo's evaluated geometry was read, Modo's version, the kit's code that makes a reading (reading_code) and the geometry
+A reading is kept under a hash of what it was made from: the scene file's content and path, the frame, which meshes are
+shown (hiding one is no change to Modo), whether Modo's evaluated geometry was read, Modo's version, the kit's code that makes a reading (reading_code) and the geometry
 adapter that makes it with that code (adapter_mark). It is taken again only while the open
-scene has no unsaved changes (Modo's scene.changed), and only where the files the scene names (its images among them)
-stand as they did when it was read (assets.signature); otherwise the scene is read from Modo as before."""
+scene has no unsaved changes (Modo's scene.changed, or none since it was opened: scene_watch.as_opened), and only where the
+files the scene names (its images among them) stand as they did when it was read (assets.signature); otherwise the scene is
+read from Modo as before."""
 import hashlib
 import os
 import pickle
@@ -36,7 +37,9 @@ def key(evaluated):
         return None
     try:
         import lx
-        if int(lx.eval1('query sceneservice scene.changed ? current')):
+        # Modo counts changes in some scenes as it opens them (two in a car's of 374 MB), with nothing edited.
+        from . import scene_watch
+        if int(lx.eval1('query sceneservice scene.changed ? current')) and not scene_watch.as_opened():
             return None
         path = lx.eval1('query sceneservice scene.file ? current')
         if not path or not os.path.isfile(path):
@@ -44,10 +47,11 @@ def key(evaluated):
         platform = lx.service.Platform()
         version = (platform.AppVersion(), platform.AppBuild())
         moment = float(lx.service.Selection().GetTime())
-        # Read for MoonLightIPR, undisplaced (host.by_engine), it is kept apart from the displaced reading.
-        from .host import modo_displaces
+        # Read for MoonLightIPR it is kept apart where that is another reading (host.reading_rule).
+        from .host import reading_rule
+        from .geometry_cache import shown
         return ('scene', FORM, os.path.normcase(os.path.abspath(path)), _file_digest(path), moment, bool(evaluated), version,
-                reading_code(), adapter_mark(), modo_displaces())
+                reading_code(), adapter_mark(), reading_rule(), shown())
     except Exception:
         return None
 

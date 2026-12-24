@@ -316,8 +316,8 @@ def assign_materials(data, scene, warnings, shading_kept=False):
     tags={}
     # Read displaced (Modo's cut and moved for it), a material's Displacement layers are in the geometry and left out of
     # it; read undisplaced (host.by_engine, MoonLightIPR), they are kept for the renderer to displace by.
-    from .host import modo_displaces
-    baked=('displace',) if modo_displaces() else ()
+    from .host import displaced_by_modo
+    baked=('displace',) if displaced_by_modo() else ()
     kept=_kept_stacks.get(baked,{}) if shading_kept else {}
     made={}
     import copy

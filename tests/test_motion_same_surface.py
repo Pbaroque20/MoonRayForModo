@@ -56,6 +56,20 @@ class ReadingByEngine(unittest.TestCase):
         with host.by_engine('moonray'):
             self.assertTrue(host.modo_displaces())
         self.assertTrue(host.modo_displaces())
+        # Where nothing in the scene displaces, the two readings are one (the user, 2026-12-23: "there should only be one
+        # scene load"); where it cannot be told, each engine has its own.
+        from unittest.mock import patch
+        from moonray_modo import geometry_cache
+
+        def unknown(scene=None):
+            raise RuntimeError('no scene')
+        for displaces, wanted in ((lambda scene=None: False, (False, False)), (lambda scene=None: True, (True, False)), (unknown, (True, False))):
+            with patch.object(geometry_cache, 'displaces', displaces):
+                read = []
+                for engine in ('moonray', 'moonlightipr'):
+                    with host.by_engine(engine):
+                        read.append(host.displaced_by_modo())
+                self.assertEqual(tuple(read), wanted)
 
 
 if __name__ == '__main__':

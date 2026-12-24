@@ -85,6 +85,8 @@ LIVE_REST=2.0
 # the scene kept as the one sent (_kept_capture), from which later scenes are made. So is _moved_alone's: the camera alone
 # moved, at rest (camera_text).
 DRAG_MARKS=('_drag','_xpu2_drag','_camera_delta','_moved_alone')
+# Where _capture_key names the engine: two readings that differ in it alone may be one (_read_alike).
+KEY_ENGINE=3
 # (Kept at twice an update for XPU2 RT's camera steps too, and the ticks at 60 ms through a drag: on the Christmas Tree,
 # 2026-12-14, a rest of one update sent steps 0.1 s apart, not 0.13, but Modo's thread, which draws the pictures, showed
 # half as many; ticks every 16 ms showed no more pictures than every 60.)
@@ -3303,7 +3305,7 @@ class Panel(Tools, QtWidgets.QWidget):
             self._failed(str(exc))
 
     def _capture_key(self):
-        """What, beside the scene's own contents, a reading of the scene depends on."""
+        """What, beside the scene's own contents, a reading of the scene depends on (the engine at KEY_ENGINE)."""
         import modo
         settings={k:v for k,v in self._settings_values().items() if k not in ('display','preview_buffer','aovs','moonlightipr_aovs','recovery','compositor')}
         return (repr(sorted(settings.items(),key=lambda entry:entry[0])),lx.service.Selection().GetTime(),self._scene_mark(),self._engine(),
@@ -3344,16 +3346,28 @@ class Panel(Tools, QtWidgets.QWidget):
         except Exception:return None
         return scene
 
+    def _read_alike(self,now,kept):
+        """Whether a reading made under kept (_capture_key) is one for now too: all the same but the engine, and Modo's
+        evaluated meshes taken by the engine now chosen as they were read, displaced or not (host.displaced_by_modo).
+        Realtime switched on in another engine read the whole scene again with nothing edited: a car of ten million polygons
+        held Modo a minute and a half (the user, 2026-12-23: "there should only be one scene load")."""
+        if now==kept:return True
+        if not isinstance(now,tuple) or not isinstance(kept,tuple) or len(now)!=len(kept):return False
+        if now[:KEY_ENGINE]+now[KEY_ENGINE+1:]!=kept[:KEY_ENGINE]+kept[KEY_ENGINE+1:]:return False
+        read=self._geometry_cache.get('_evaluated_data')
+        if read is None:return True
+        with host.by_engine(self._engine()):return bool(read.get('_modo_displaced',True))==host.displaced_by_modo()
+
     def _kept_in_step(self):
         """Whether the reading kept (_geometry_cache) is in step with all Modo has told since (changes): the scene is
         followed, the last picture was realtime's (_kept_followed: each reading it made took in what had been told up to
-        then), nothing told since needs the scene read whole, and it was read for the same scene, settings, time,
-        engine and runtime (_capture_key)."""
+        then), nothing told since needs the scene read whole, and it was read for the same scene, settings, time
+        and runtime (_capture_key), and for the same engine or one that reads the scene alike (_read_alike)."""
         if not self._following or self._geometry_cache is None or not getattr(self,'_kept_followed',False):return False
         if not self.changes.registered or self.changes.full:return False
         try:
             import modo
-            return self._scene_mark()==self._scene_id and self._capture_key()==getattr(self,'_kept_key',None)
+            return self._scene_mark()==self._scene_id and self._read_alike(self._capture_key(),getattr(self,'_kept_key',None))
         except Exception:return False
 
     def _followed_reading(self):

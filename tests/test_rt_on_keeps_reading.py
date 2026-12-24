@@ -4,6 +4,7 @@
 only what was edited meanwhile read again, as an edit is followed (the user, 2026-12-15: "in moonlightIPR, why does it
 read modo's scene graph several times? it should read it once"; the AC Cobra read whole, 3 s, at each)."""
 import ast
+import contextlib
 import sys
 import types
 import unittest
@@ -21,11 +22,20 @@ def node(path, name):
     return found, ast.get_source_segment(text, found)
 
 
+def constant(name):
+    text = PANEL.read_text(encoding='utf-8')
+    return next(ast.literal_eval(n.value) for n in ast.parse(text).body
+                if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', None) == name)
+
+
 def methods(*names):
-    namespace = {'__package__': 'moonray_modo'}
+    namespace = {'__package__': 'moonray_modo', 'KEY_ENGINE': constant('KEY_ENGINE')}
     for name in names:
         exec(compile(ast.Module(body=[node(PANEL, name)[0]], type_ignores=[]), str(PANEL), 'exec'), namespace)
     return namespace
+
+
+KEY_ENGINE = constant('KEY_ENGINE')
 
 
 class Stand(unittest.TestCase):
@@ -44,14 +54,14 @@ class Stand(unittest.TestCase):
         modo.Scene = lambda: SimpleNamespace(renderItem=SimpleNamespace(id='render'))
         self.kept = {name: sys.modules.get(name) for name in ('moonray_modo', 'moonray_modo.incremental', 'modo')}
         sys.modules.update({'moonray_modo': package, 'moonray_modo.incremental': incremental, 'modo': modo})
-        self.space = methods('_kept_in_step', '_followed_reading', '_scene_now')
+        self.space = methods('_read_alike', '_kept_in_step', '_followed_reading', '_scene_now')
         self.reads = []
         self.panel = SimpleNamespace(
             _following=True, _geometry_cache={'meshes': []}, _kept_followed=True, _scene_id='render', _kept_key='key',
             _capture_key=lambda: 'key', changes=SimpleNamespace(registered=True, full=False, items=set()),
             _capture=lambda reuse=False, items=None: self.reads.append((reuse, items)) or {'read': reuse},
             _unchanged_scene=lambda: None, _scene_mark=lambda: 'render')
-        for name in ('_kept_in_step', '_followed_reading', '_scene_now'):
+        for name in ('_read_alike', '_kept_in_step', '_followed_reading', '_scene_now'):
             setattr(self.panel, name, getattr(self, 'bound')(name))
 
     def bound(self, name):
@@ -104,6 +114,43 @@ class FollowedReading(Stand):
         self.panel.changes.full, self.panel.changes.registered = False, False
         self.assertIsNone(self.panel._followed_reading())
         self.assertEqual(self.reads, [])
+
+    def test_another_engine_takes_the_reading_as_it_is(self):
+        """The DeLorean read whole for XPU2, 154 s, and again for MoonLightIPR, 89 s, with nothing edited (the user,
+        2026-12-23: "there should only be one scene load")."""
+        displaces, asked = [False], []
+
+        @contextlib.contextmanager
+        def by_engine(engine):
+            asked.append(engine)
+            yield
+        self.space['host'] = SimpleNamespace(by_engine=by_engine, displaced_by_modo=lambda: displaces[0] and asked[-1] != 'moonlightipr')
+        self.panel._kept_key = ('settings', 0.0, 'scene', 'moonray', False, 'runtime')
+        now = ['settings', 0.0, 'scene', 'moonlightipr', False, 'runtime']
+        self.panel._capture_key, self.panel._engine = lambda: tuple(now), lambda: now[KEY_ENGINE]
+        self.panel._geometry_cache = {'_evaluated_data': {'_modo_displaced': False}}
+        self.assertEqual(self.panel._followed_reading(), {'read': True})
+        # Meshes Modo displaced for XPU2: MoonLightIPR displaces them itself, and reads the scene for that.
+        displaces[0] = True
+        self.panel._geometry_cache = {'_evaluated_data': {'_modo_displaced': True}}
+        self.assertIsNone(self.panel._followed_reading())
+        now[KEY_ENGINE] = 'moonray_ls'
+        self.assertEqual(self.panel._followed_reading(), {'read': True})
+        # A scene not read from Modo's render cache is the same for every engine.
+        now[KEY_ENGINE] = 'moonlightipr'
+        self.panel._geometry_cache = {'meshes': []}
+        self.assertEqual(self.panel._followed_reading(), {'read': True})
+        # And anything else that differs is another reading, whatever the engine.
+        for place in (0, 1, 2, 4, 5):
+            other = list(self.panel._kept_key)
+            other[place] = 'other'
+            with self.subTest(place=place):
+                self.panel._capture_key = lambda other=tuple(other): other
+                self.assertIsNone(self.panel._followed_reading())
+
+    def test_the_key_names_the_engine_where_it_is_looked_for(self):
+        returned = next(n for n in ast.walk(node(PANEL, '_capture_key')[0]) if isinstance(n, ast.Return)).value
+        self.assertEqual(ast.unparse(returned.elts[KEY_ENGINE]), 'self._engine()')
 
     def test_what_was_told_stays_for_realtime(self):
         self.panel.changes.items = {'light'}

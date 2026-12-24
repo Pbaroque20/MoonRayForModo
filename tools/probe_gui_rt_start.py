@@ -10,6 +10,10 @@ of Modo's scene, each scene handed over, each process started or ended, the sess
 time Modo's own thread was held up more than 100 ms, with what it was in. test-results/rt-start/<MOONRAY_PROBE_TAG>/report.json
 and a summary (summary.txt), then Modo quits (the probe's test preferences put back).
 
+MOONRAY_PROBE_STEPS=on: RT on alone, engine after engine (rhea,moonlightipr,rhea: what a switch from one to another costs),
+MOONRAY_PROBE_GAP seconds each. MOONRAY_PROBE_READINGS: a folder of the test's own for the scene readings the Scene cache keeps
+(emptied, a first start; left, the next one); the textures come from the usual folder.
+
 MOONRAY_PROBE_STEPS=drag: in place of the edits the preview is turned with the mouse, as Camera Navigation does (Alt and the
 left button, MOONRAY_PROBE_DRAG seconds, a move each 16 ms, the mouse held as the kit sees it: no real mouse moves), twice,
 MOONRAY_PROBE_GAP seconds at rest after each; MOONRAY_PROBE_CAMERA names the camera looked through, MOONRAY_PROBE_ON the
@@ -35,6 +39,7 @@ out.mkdir(parents=True, exist_ok=True)
 GAP = float(os.environ.get('MOONRAY_PROBE_GAP', '15'))
 ENGINES = os.environ.get('MOONRAY_PROBE_ENGINES', 'moonlightipr,rhea').split(',')
 DRAGS = os.environ.get('MOONRAY_PROBE_STEPS', 'edits') == 'drag'
+ON_ALONE = os.environ.get('MOONRAY_PROBE_STEPS') == 'on'
 DRAG = float(os.environ.get('MOONRAY_PROBE_DRAG', '4'))
 ON = float(os.environ.get('MOONRAY_PROBE_ON', '20'))
 TURN = float(os.environ.get('MOONRAY_PROBE_TURN', '110'))
@@ -387,7 +392,7 @@ def fit_window(panel):
 
 def steps():
     todo = []
-    for engine in ENGINES:
+    for turn, engine in enumerate(ENGINES):
         def choose(engine=engine):
             panel = panel_widget()
             if engine == 'moonlightipr':
@@ -398,6 +403,10 @@ def steps():
                 panel.preview_engine.setCurrentIndex(panel.preview_engine.findData('moonray'))
             if DRAGS:
                 look_through()
+        if ON_ALONE:
+            name = '%d %s' % (turn + 1, engine)
+            todo += [(name + ': chosen', choose, 4.0), (name + ': rt on', lambda: rt(True), GAP), (name + ': rt off', lambda: rt(False), 4.0)]
+            continue
         if DRAGS:
             todo += [(engine + ': chosen', choose, 4.0), (engine + ': rt on', lambda: rt(True), ON), (engine + ': drag', press, DRAG),
                      (engine + ': let go', let_go, GAP), (engine + ': drag again', press, DRAG), (engine + ': let go again', let_go, GAP),
@@ -555,6 +564,14 @@ def begin(tries=0):
 
 
 try:
+    if os.environ.get('MOONRAY_PROBE_READINGS'):
+        from moonray_modo import cache_folder
+        usual = cache_folder._file
+
+        def filed(kind, signature):
+            path = usual(kind, signature)
+            return pathlib.Path(os.environ['MOONRAY_PROBE_READINGS']) / kind / path.name if kind in ('Scenes', 'Geometry') else path
+        cache_folder._file = filed
     lx.eval('!!scene.open {%s} normal' % os.environ['MOONRAY_PROBE_SCENE'])
     note('scene open')
     lx.eval('moonray.open')

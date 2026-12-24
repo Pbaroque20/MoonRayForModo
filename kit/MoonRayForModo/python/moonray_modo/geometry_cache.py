@@ -648,18 +648,19 @@ def direct_prototypes(identity, noted, before, time):
 
 
 def displaces(scene=None):
-    """Whether any Shader Tree layer displaces (Modo's render cache then displaces meshes, read displaced)."""
-    import lx
+    """Whether anything in the scene may have Modo displace meshes: a Shader Tree layer whose effect is Displacement or
+    Vector Displacement, switched on or not, or a Scene Proxy, whose own scene may have one. Where nothing does, Modo's
+    render cache gives the same meshes read displaced or not."""
     import modo
     scene = scene or modo.Scene()
-    layer = lx.service.Scene().ItemTypeLookup('textureLayer')
-    for item in scene.iterItems():
+    for layer in scene.items('textureLayer', superType=True):
         try:
-            if item.TestType(layer) and str(item.channel('effect').get() or '').lower().startswith('displace'):
+            if 'displace' in str(layer.channel('effect').get() or '').lower():
                 return True
         except (AttributeError, LookupError, RuntimeError, TypeError):
             continue
-    return False
+    from .evaluated import _proxied
+    return bool(_proxied(scene))
 
 
 def bypass(only, before, time, displaced):

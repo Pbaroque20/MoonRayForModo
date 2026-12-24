@@ -11,7 +11,9 @@ that was deleted went on reading and writing it (its preview, its timers) and Mo
 close (watch_items).
 
 identity() tells one scene from every other this Modo has had, open or closed (the user, 2026-12-22: "if a scene is
-different but shares the same name, the scene loaded in the session should have a unique identifier")."""
+different but shares the same name, the scene loaded in the session should have a unique identifier").
+
+as_opened() tells whether the scene stands as Modo opened it, where Modo's own count of changes says otherwise."""
 import lx
 import lxifc
 
@@ -22,6 +24,9 @@ _held = {}
 # as another scene is made at its address.
 _named = {}
 _made = [0]
+# The scene Modo opened last, until it is edited (as_opened): its key; whether Modo has told of a tag of its render item, as
+# it does once while it opens a scene; and the changes Modo counted in it once it was open (None until they are asked).
+_opened = {}
 
 
 def key(scene):
@@ -40,14 +45,68 @@ def key_of_item(item):
         return None
 
 
+def _changes():
+    """The changes Modo counts in the open scene since it was opened or saved."""
+    return int(lx.eval1('query sceneservice scene.changed ? current'))
+
+
+def _count():
+    """Note the changes counted in the scene just opened, where it is the one open and they were not noted yet."""
+    try:
+        import modo
+        if _opened and _opened['changes'] is None and key(modo.Scene().scene) == _opened['key']:
+            _opened['changes'] = _changes()
+    except Exception:
+        _opened.clear()
+
+
+def _count_later(delay=0):
+    """_count once the command that opens the scene is over, before anyone can edit it: a change told to no listener is then
+    known by the count. That command runs Qt's timers while it still reads the scene (its progress window)."""
+    try:
+        from PySide2 import QtCore
+        if QtCore.QCoreApplication.instance() is not None:
+            QtCore.QTimer.singleShot(delay, _count_when_open)
+    except Exception:
+        pass
+
+
+def _count_when_open():
+    from .host import command_running
+    if _opened and _opened['changes'] is None and command_running():
+        _count_later(50)
+    else:
+        _count()
+
+
+def _edited(*args):
+    _opened.clear()
+
+
 class _Listener(lxifc.SceneItemListener):
     def sil_SceneCreate(self, scene):
         # A scene made where one was destroyed is another scene: nothing named at its address is its.
         _named.pop(key(scene), None)
+        _opened.clear()
+        _opened.update(key=key(scene), tagged=False, changes=None)
+        _count_later()
+
+    def sil_SceneFilename(self, scene, *args):
+        # Told as a scene is opened and saved, and at its first edit too, its title then marked: it says nothing.
+        pass
+
+    def sil_ItemTag(self, item, *args):
+        # Modo tags a scene's render item as it opens it.
+        if _opened and _opened['changes'] is None and not _opened['tagged']:
+            _opened['tagged'] = True
+        else:
+            _opened.clear()
 
     def sil_SceneDestroy(self, scene):
         told = key(scene)
         _named.pop(told, None)
+        if _opened.get('key') == told:
+            _opened.clear()
         for listener in list(LISTENERS):
             try:
                 listener(told)
@@ -55,6 +114,7 @@ class _Listener(lxifc.SceneItemListener):
                 pass
 
     def sil_ItemRemove(self, item):
+        _opened.clear()
         # Told before the item goes, while it still answers: who holds it lets go now, not after.
         if not ITEM_LISTENERS:
             return
@@ -71,6 +131,12 @@ class _Listener(lxifc.SceneItemListener):
                 pass
 
 
+# Whatever else Modo tells a listener of is an edit.
+for _name in dir(lxifc.SceneItemListener):
+    if _name.startswith('sil_') and _name not in vars(_Listener):
+        setattr(_Listener, _name, _edited)
+
+
 def _hold():
     """The one listener Modo is given, added at the first watch; False where it could not be."""
     if 'com' not in _held:
@@ -84,6 +150,30 @@ def _hold():
         except (RuntimeError, LookupError):
             return False
     return True
+
+
+def start():
+    """Listen from Modo's start on, so that every scene opened is known as it opened (as_opened)."""
+    try:
+        return _hold()
+    except Exception:
+        return False
+
+
+def as_opened():
+    """Whether the open scene stands as Modo opened it from its file, for a scene in which Modo counts changes all the same
+    (query sceneservice scene.changed): it counted two in a car's scene as it opened it, with nothing edited, and that
+    scene's whole reading was never kept by the Scene cache (scene_reading.key). Every edit is told to a listener as this
+    module's (tools/probe_cl_edits_told.py); only the time moved is counted and not told, and has the answer be no as well.
+    No where the scene was opened before this was listening, or another scene has been opened since."""
+    try:
+        import modo
+        if not _opened or key(modo.Scene().scene) != _opened['key']:
+            return False
+        _count()
+        return bool(_opened) and _opened['changes'] == _changes()
+    except Exception:
+        return False
 
 
 def identity(scene=None):

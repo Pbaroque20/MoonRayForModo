@@ -857,6 +857,29 @@ def modo_displaces():
         return True
 
 
+def displaced_by_modo():
+    """Whether a reading made now has meshes Modo displaced: its engine takes them so (modo_displaces), and something in the
+    scene displaces (geometry_cache.displaces). Where nothing does, a reading for MoonRay and XPU2 and one for MoonLightIPR
+    are the same, and are one, in memory and in the Scene cache: a car of ten million polygons held Modo two and a half
+    minutes for XPU2, and a minute and a half more for MoonLightIPR with nothing edited in between (the user, 2026-12-23:
+    "there should only be one scene load")."""
+    if not modo_displaces():
+        return False
+    try:
+        from . import geometry_cache
+        return bool(geometry_cache.displaces())
+    except Exception:
+        return True
+
+
+def reading_rule():
+    """What of a whole reading is its engine's own, for what the Scene cache keeps it under (scene_reading.key): whether
+    Modo displaced its meshes, and, where the scene has a dwOcean, the engine its sea was made for (ocean_plane.apply)."""
+    from . import entities, ocean_plane
+    seas = entities.items_of(modo.Scene(), ocean_plane.CLASS)
+    return displaced_by_modo(), modo_displaces() if seas else None
+
+
 @_contextlib.contextmanager
 def by_engine(engine):
     """Readings made inside for engine: undisplaced for MoonLightIPR, which displaces the meshes itself. Read displaced,
@@ -1288,7 +1311,8 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         shader_library.attach_dependencies(result['materials'],library)
         if evaluated_geometry:
             from . import evaluated
-            refused = modo_cut_refused(scene, result) if modo_displaces() else None
+            displaced = displaced_by_modo()
+            refused = modo_cut_refused(scene, result) if displaced else None
             if refused:
                 # Modo's displaced cut would be past what can be held (displacement_budget): read undisplaced, the
                 # Displacement layers kept for MoonRay to displace by, cut by the screen within a budget (rdla).
@@ -1299,17 +1323,17 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                     _MODO_DISPLACES.reset(token)
                 return refused_cut(redone, refused)
             cached=reuse_geometry.get('_evaluated_data') if reuse_geometry else None
-            # A reading kept from another engine's rule (displaced or not, by_engine) is not taken again.
-            if cached and cached.get('_modo_displaced',True)!=modo_displaces():cached=None
+            # A reading kept with meshes displaced where these are not, or the reverse, is not taken again.
+            if cached and cached.get('_modo_displaced',True)!=displaced:cached=None
             if cached and dirty_meshes:
                 # Edited meshes: their surfaces read again, the others' as they were (incremental.classify).
-                data=evaluated.capture(lx.service.Selection().GetTime(),displaced=modo_displaces(),only=dirty_meshes,before=cached)
+                data=evaluated.capture(lx.service.Selection().GetTime(),displaced=displaced,only=dirty_meshes,before=cached)
             else:
-                data=dict(cached,surfaces=[dict(v) for v in cached['surfaces']]) if cached else evaluated.capture(lx.service.Selection().GetTime(),displaced=modo_displaces())
-            data['_modo_displaced']=modo_displaces()
+                data=dict(cached,surfaces=[dict(v) for v in cached['surfaces']]) if cached else evaluated.capture(lx.service.Selection().GetTime(),displaced=displaced)
+            data['_modo_displaced']=displaced
             result['_evaluated_data']=data
             # Scene Proxies' surfaces once each, shaded by their own scenes.
-            evaluated.proxies(data, scene, lx.service.Selection().GetTime(), warnings, displaced=modo_displaces())
+            evaluated.proxies(data, scene, lx.service.Selection().GetTime(), warnings, displaced=displaced)
             native_shape_materials = result['materials']
             # An edit of meshes alone: each Shader Tree stack's material as the last reading made it (shading_kept); so too
             # where Modo told of nothing at all since the last reading (geometry_cache's quiet reading).

@@ -42,7 +42,7 @@ class MaterialStack(unittest.TestCase):
 
     def test_evaluated_stacks_leave_out_modos_displacement(self):
         source = (SOURCE / 'evaluated.py').read_text(encoding='utf-8')
-        self.assertIn("baked=('displace',) if modo_displaces() else ()", source)
+        self.assertIn("baked=('displace',) if displaced_by_modo() else ()", source)
         self.assertIn('material_stack(where,candidates,warnings,tag,set(stack),baked_effects=baked)', source)
 
 

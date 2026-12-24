@@ -149,15 +149,42 @@ class AdapterMark(unittest.TestCase):
             lx = types.SimpleNamespace(eval1=answers.get, service=types.SimpleNamespace(
                 Platform=lambda: types.SimpleNamespace(AppVersion=lambda: 1610, AppBuild=lambda: 9),
                 Selection=lambda: types.SimpleNamespace(GetTime=lambda: 0.0)))
-            host = types.SimpleNamespace(modo_displaces=lambda: True)
+            rule, shown, opened = [(False, None)], ['all'], [False]
+            stands = {'lx': lx, 'moonray_modo.host': types.SimpleNamespace(reading_rule=lambda: rule[0]),
+                      'moonray_modo.geometry_cache': types.SimpleNamespace(shown=lambda: shown[0]),
+                      'moonray_modo.scene_watch': types.SimpleNamespace(as_opened=lambda: opened[0])}
             keys = []
-            with patch.dict(sys.modules, {'lx': lx, 'moonray_modo.host': host}):
+            import moonray_modo
+            missing = object()
+            for name in ('scene_watch',):
+                held = moonray_modo.__dict__.get(name, missing)
+                self.addCleanup(lambda name=name, held=held: moonray_modo.__dict__.pop(name, None) if held is missing
+                                else setattr(moonray_modo, name, held))
+                setattr(moonray_modo, name, stands['moonray_modo.' + name])
+            with patch.dict(sys.modules, stands):
                 for mark in ('one adapter', 'one adapter', 'another'):
                     with patch.object(scene_reading, 'adapter_mark', return_value=mark):
                         keys.append(scene_reading.key(True))
+                with patch.object(scene_reading, 'adapter_mark', return_value='one adapter'):
+                    # Meshes Modo displaced, or a sea made for one engine: another reading. So is one with a mesh hidden,
+                    # which Modo does not count as a change.
+                    rule[0] = (True, None)
+                    displaced = scene_reading.key(True)
+                    rule[0], shown[0] = (False, None), 'all but one'
+                    hidden = scene_reading.key(True)
+                    shown[0] = 'all'
+                    # Changes counted: none, but where the scene stands as it was opened, Modo's own while opening it.
+                    answers['query sceneservice scene.changed ? current'] = 2
+                    edited = scene_reading.key(True)
+                    opened[0] = True
+                    as_opened = scene_reading.key(True)
         self.assertIsNotNone(keys[0])
         self.assertEqual(keys[0], keys[1])
         self.assertNotEqual(keys[0], keys[2])
+        self.assertNotEqual(keys[0], displaced)
+        self.assertNotEqual(keys[0], hidden)
+        self.assertIsNone(edited)
+        self.assertEqual(as_opened, keys[0])
 
 
 if __name__ == '__main__':
