@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VINTAGE = ROOT / 'vintage'
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
 sys.path.insert(0, str(VINTAGE))
-from moonray_modo import entities  # noqa: E402
+from moonray_modo import entities, rdla  # noqa: E402
 import generate  # noqa: E402
 import profiles  # noqa: E402
 import stocks  # noqa: E402
@@ -219,6 +219,80 @@ class Limits(unittest.TestCase):
         forms = (ROOT / 'kit/MoonRayForModo/entities.cfg').read_text(encoding='utf-8')
         self.assertIn('Enter 1.4 to 16, with values below the lens minimum giving its widest opening', forms)
         self.assertEqual(forms.count('dof aperture (f-stop)'), 3)
+
+
+class InAScene(unittest.TestCase):
+    """The camera and the filters before its lens in the scene MoonRay is given (rdla.py). A report, 2026-12-24
+    (coffee_maker.lxo, brought in from MoonRay): black in the preview, with "VintageFilter needs a linear RGB input"."""
+    FILM = {'identity': 'film9', 'name': 'Film', 'class': 'VintageFilter', 'matrix': rdla.IDENTITY,
+            'parameters': {'input': 'Beauty', 'stock': 4, 'diffusion': 12.5, 'glass_thickness': 5.0}}
+    LAMPS = {'scaled': {}, 'apart': {'apply_scene_scale': False}, 'radiance': {'normalized': False}}
+
+    def scene(self, kind='VintageCamera', scale=.01, **camera):
+        placed = {'matrix': rdla.IDENTITY}
+        held = dict({'modo_render_camera': True}, **camera)
+        data = {'camera': dict(placed, identity='camera9', focal_mm=35.0, film_mm=36.0, f_stop=4, focus_distance=4), 'materials': {},
+                'meshes': [dict(placed, identity='shining', name='shining', vertices=[[0, 0, -2], [1, 0, -2], [0, 1, -2]], faces=[[0, 1, 2]], material='')],
+                'lights': [dict(placed, kind=k, identity=k, name=k, color=[1, 1, 1], intensity=3.0) for k in ('RectLight', 'DistantLight')],
+                'production': {'objects': {'shining': {'mesh_light': True, 'light_intensity': 3.0}}},
+                'entities': [dict(placed, identity='camera9', name='dwVintageCamera', parameters=held, **{'class': kind}), self.FILM]
+                + [dict(placed, identity=name, name=name, parameters=dict(set_, intensity=3.0), **{'class': 'RectLight'}) for name, set_ in self.LAMPS.items()]}
+        if scale is not None:
+            data['scene_variables'] = {'scene_scale': scale}
+        return data
+
+    def text(self, data, **output):
+        return rdla.scene_text(data, 64, 80, 2, 0.0, **output)
+
+    def strengths(self, text):
+        """Each light's intensity, by its name in the scene."""
+        import re
+        found = {}
+        for name, body in re.findall(r'(?:Rect|Distant)Light\("([^"]+)"\) \{\n(.*?)\n\}', text, re.S):
+            found[name.rsplit('/', 1)[1]] = float(re.search(r'\["intensity"\] = ([^,]+),', body).group(1))
+        found['shining'] = float(re.search(r'MeshLight\(.*?\["intensity"\] = ([^,]+),', text).group(1))
+        return found
+
+    def test_its_lens_is_in_modos_metres(self):
+        # At the 0.01 the scene came with, a 35 mm lens was three and a half metres long, the scene within it.
+        self.assertIn('["scene_scale"] = 1,', self.text(self.scene()))
+        self.assertNotIn('["scene_scale"] = 0.01', self.text(self.scene()))
+        # Its glass not traced, or another camera's lens: the scene's own scale, as it was made.
+        for data in (self.scene(dof=False), self.scene('PerspectiveCamera')):
+            self.assertIn('["scene_scale"] = 0.01,', self.text(data))
+            self.assertNotIn('["scene_scale"] = 1,', self.text(data))
+
+    def test_the_lights_are_as_bright_as_the_scene_had_them(self):
+        # MoonRay divides a normalized light by the scale squared (LightUtil.h): 10,000 of it made up for here.
+        before, now = self.strengths(self.text(self.scene('PerspectiveCamera'))), self.strengths(self.text(self.scene()))
+        self.assertEqual(set(before.values()), {3.0})
+        for name in ('scaled', 'RectLight', 'shining'):
+            self.assertAlmostEqual(now[name] / before[name], 1e4, 3, name)
+        for name in ('apart', 'radiance', 'DistantLight'):
+            self.assertEqual(now[name], before[name], name)
+        # A scene made in Modo is written as it always was.
+        self.assertEqual(set(self.strengths(self.text(self.scene(scale=None))).values()), {3.0})
+
+    def test_the_filter_before_its_lens_is_written_whatever_is_shown(self):
+        worn, key = self.scene(front_filter='Film'), entities.filter_key(self.FILM)
+        opening = 'VintageFilter("/modo/entity/film9") {\n'
+        with tempfile.TemporaryDirectory() as folder:
+            files = {name: str(Path(folder) / (name + '.exr')) for name in ('beauty', key)}
+            beauty = self.text(dict(worn, preview_buffer_files={'beauty': files['beauty']}))
+            shown = self.text(dict(worn, preview_buffer=key, preview_buffer_files=files))
+            saved = self.text(worn, output_file=files['beauty'])
+        for name, text in (('beauty', beauty), ('film', shown), ('file', saved)):
+            self.assertEqual(text.count(opening), 1, name)
+            block = text.split(opening)[1].split('\n}')[0]
+            for line in ('["diffusion"] = 12.5,', '["glass_thickness"] = 5,', '["input"] = RenderOutput('):
+                self.assertIn(line, block, name)
+        # Where its picture is not made, what it wants for one is an output that renders nothing.
+        self.assertIn('["input"] = RenderOutput("%s"),' % entities.NO_PICTURE, beauty)
+        self.assertIn('RenderOutput("%s") {\n  ["active"] = false,\n}' % entities.NO_PICTURE, beauty)
+        self.assertNotIn(entities.NO_PICTURE, shown + saved)
+        # Worn by no lens, or by one that is not traced, it is left out of the beauty as every display filter is.
+        for data in (self.scene(), self.scene(front_filter='Film', dof=False)):
+            self.assertNotIn(opening, self.text(dict(data, preview_buffer_files={'beauty': 'C:/none/beauty.exr'})))
 
 
 class FilmStocks(unittest.TestCase):

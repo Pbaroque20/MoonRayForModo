@@ -129,13 +129,17 @@ def emit(scene,meshes,environment,lines):
     refs['__environment__']=environment_refs
     for i,environment_item in enumerate(scene.get('environments',[])):
         if environment_item.get('identity'):refs[environment_item['identity']]=['EnvLight(%s)'%string('/modo/environment/scene/%d'%i)]
+    from .entities import light_power
+    power=light_power(scene)
     for index,light in enumerate(scene.get('lights',[])):
         identity=light.get('identity',str(index));settings=light_controls.get(identity,{});kind=settings.get('kind') or light['kind']
         if kind not in LIGHT_KINDS:raise ValueError('Unsupported light: '+kind)
         name='/modo/light/'+identity;ref='%s(%s)'%(kind,string(name));refs[identity]=[ref]
         from .entities import round_light
         placed=dict(light,**{key:round_light(kind,light[key]) for key in ('matrix','matrix_close') if light.get(key)})
-        attrs={'node_xform':node_matrix(placed),'color':vector(working_color(light['color']),'Rgb'),'intensity':number(light['intensity'])}
+        # MoonRay brightens these by the scene's scale, but for a scene seen through a dwVintageCamera (entities.light_power).
+        strength=light['intensity'] if power==1 or kind in ('DistantLight','PortalLight') else light['intensity']*power
+        attrs={'node_xform':node_matrix(placed),'color':vector(working_color(light['color']),'Rgb'),'intensity':number(strength)}
         if kind=='MeshLight':
             # A Modo Mesh Light: its Prototype's shape (host.mesh_light_shape), a geometry of the light's own that is in no
             # layer (MoonRay refuses a MeshLight whose geometry is), placed where the light says.
@@ -225,7 +229,7 @@ def emit(scene,meshes,environment,lines):
         if label and not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*',label):raise ValueError('Invalid mesh light group label')
         # A MoonRay MeshLight item's lobe switches turned off, as it has them (entities.mesh_lights).
         lobes=''.join(', [%s] = false'%string(k) for k,v in sorted((settings.get('light_lobes') or {}).items()) if not v)
-        lines.append('table.insert(lights, %s { ["geometry"] = RdlMeshGeometry("/modo/meshLight/geometry/%d"), ["color"] = %s, ["intensity"] = %s, ["label"] = %s, ["visible_in_camera"] = %d%s })'%(ref,index,vector(working_color(settings.get('light_color',[1,1,1])),'Rgb'),number(settings.get('light_intensity',1)),string(label),
+        lines.append('table.insert(lights, %s { ["geometry"] = RdlMeshGeometry("/modo/meshLight/geometry/%d"), ["color"] = %s, ["intensity"] = %s, ["label"] = %s, ["visible_in_camera"] = %d%s })'%(ref,index,vector(working_color(settings.get('light_color',[1,1,1])),'Rgb'),number(settings.get('light_intensity',1) if power==1 else settings.get('light_intensity',1)*power),string(label),
             # Seen by the camera, the mesh looks as it is: a surface giving off light. MoonRay's own default hides every light.
             1 if mesh_camera(settings)[0] else 0,lobes))
     from .entities import emit_lights

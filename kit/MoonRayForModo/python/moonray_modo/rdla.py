@@ -1350,6 +1350,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
             continue
         if not isinstance(key, str) or not key.replace('_', '').isalnum() or not isinstance(value, (bool, int, float)):
             continue
+        # A dwVintageCamera's lens is sized in metres, as Modo's scene is; the lights keep what they had (light_power).
+        if key == 'scene_scale' and entities.traced_vintage(scene):
+            continue
         opening = len(lines) - 1 - lines[::-1].index('SceneVariables {')
         lines[opening:] = [line for line in lines[opening:] if not line.startswith('  [%s] = ' % string(key))]
         lines.append('  [%s] = %s,' % (string(key), ('true' if value else 'false') if isinstance(value, bool) else str(value) if isinstance(value, int) else number(value)))
@@ -1443,6 +1446,8 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         # A display filter is shown: the filters are written, with what they take in.
         if any(key.startswith(entities.FILTER_PREFIX) for key in preview_files):
             display_filter_lines(scene, lines, next(path for key, path in preview_files.items() if key.startswith(entities.FILTER_PREFIX)))
+        else:
+            entities.emit_front_filters(scene, lines)
         for key,path in preview_files.items():
             available=outputs.preview(scene)
             if key not in available:raise ValueError('Unknown preview buffer')

@@ -1805,10 +1805,31 @@ def block(entities, entity, extra=()):
     return name, maps + lines + ['}']
 
 
+def traced_vintage(scene):
+    """The dwVintageCamera the scene is rendered through with its glass traced (Trace vintage optics), or None."""
+    entity = render_camera(scene)
+    return entity if entity is not None and entity['class'] == 'VintageCamera' and value(entity, 'dof') else None
+
+
+def light_power(scene):
+    """What the lights that MoonRay brightens by the scene's scale are multiplied by, for that scale being given as metres.
+
+    A scene brought in from MoonRay keeps the scale it was made with (scene_variables: 0.01, a unit a centimetre, where its
+    file said none). A dwVintageCamera's glass is real millimetres and what stands before it in Modo is in metres: at 0.01
+    its 35 mm lens was three and a half metres long, the whole scene within it, and the picture black (a report,
+    2026-12-24). MoonRay is told metres for it (rdla.py), and a normalized light, whose brightness goes by that scale
+    squared (LightUtil.h), is given here what it had: 1 for every other scene and camera."""
+    if traced_vintage(scene) is None:
+        return 1.0
+    from .moonlightipr_scene import scene_scale_of
+    return scene_scale_of(scene) ** -2
+
+
 def emit_lights(scene, lines, refs=None):
     """Light filters, then the lights that may use them, into the scene's light table. refs, where given, is told
     each light by its item, for an object's Light Links to name it."""
     entities = checked(scene)
+    power = light_power(scene)
     # A camera a filter throws its picture from is written too: named only, MoonRay would stand a camera of its own
     # making at the middle of the scene.
     thrown = {entity['parameters'].get('projector') for entity in entities if catalog()[entity['class']]['category'] == 'lightfilter'} - {None, ''}
@@ -1820,6 +1841,8 @@ def emit_lights(scene, lines, refs=None):
             lines += block(entities, entity)[1]
     for entity in entities:
         if catalog()[entity['class']]['category'] == 'light':
+            if power != 1 and value(entity, 'normalized') and value(entity, 'apply_scene_scale'):
+                entity = dict(entity, parameters=dict(entity['parameters'], intensity=value(entity, 'intensity') * power))
             name, body = block(entities, entity)
             lines += body + ['table.insert(lights, %s)' % name]
             if refs is not None:
@@ -2072,6 +2095,30 @@ def emit_display_filters(scene, lines):
     for entity in entities:
         if catalog()[entity['class']]['category'] == 'displayfilter':
             lines += block(entities, told_the_camera(entity, scene))[1]
+
+
+# A dwVintageCamera's places for filters in front of its lens.
+FRONT_FILTERS = ('front_filter', 'front_filter_2', 'front_filter_3', 'front_filter_4')
+# An output that is never rendered, for the picture a dwVintageFilter wants and one that is only glass has no use for.
+NO_PICTURE = '/modo/displayfilter/none'
+
+
+def emit_front_filters(scene, lines):
+    """The dwVintageFilters in front of the lens the scene is rendered through, each as it was set, for a text that writes no
+    display filter (a preview that shows another buffer). Only named by the camera, they were made up by MoonRay with
+    nothing set, and the glass did nothing until the film itself was looked at (2026-12-24)."""
+    camera = traced_vintage(scene)
+    if camera is None:
+        return
+    worn = {camera['parameters'].get(key) for key in FRONT_FILTERS} - {None, ''}
+    entities = checked(scene)
+    held = [e for e in entities if e['class'] == 'VintageFilter' and worn & {e['name'], e['identity']}]
+    if held:
+        lines += ['RenderOutput(%s) {' % _string(NO_PICTURE), '  ["active"] = false,', '}']
+    for entity in held:
+        # Without its picture: that may be another filter's, which is not written here either.
+        glass = dict(entity, parameters={key: v for key, v in entity['parameters'].items() if key != 'input'})
+        lines += block(entities, glass, (('input', 'RenderOutput(%s)' % _string(NO_PICTURE)),))[1]
 
 
 def shadow_receiver_references(scene, identities):
