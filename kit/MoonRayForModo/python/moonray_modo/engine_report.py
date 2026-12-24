@@ -161,7 +161,8 @@ def _nvidia():
 
 
 def _memory():
-    """The machine's memory, in GB ('' where it cannot be asked)."""
+    """The machine's memory, what is free of it, and what Windows can still commit, RAM and page file together, which is what
+    a graphics card's memory needs as well ('' where it cannot be asked)."""
     try:
         import ctypes
 
@@ -172,7 +173,8 @@ def _memory():
         status = Status()
         status.length = ctypes.sizeof(Status)
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-            return '%.0f GB' % (status.total / 1024 ** 3)
+            return '%.0f GB, %.1f GB of it free (Windows can commit %.1f GB more, RAM and page file together)' % (
+                status.total / 1024 ** 3, status.free / 1024 ** 3, status.page_free / 1024 ** 3)
     except Exception:
         pass
     return ''

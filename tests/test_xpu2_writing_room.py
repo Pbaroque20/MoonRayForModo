@@ -36,16 +36,15 @@ class GeometryBudget(unittest.TestCase):
 
 class WritingRoom(unittest.TestCase):
     def test_the_ceiling_is_lifted_while_files_are_written_and_set_back(self):
-        self.assertIn('ceilingJob = job;', SESSION)
         room = SESSION[SESSION.index('class WritingRoom {'):SESSION.index('// The session\'s committed memory now and at its peak')]
         # Lifted by the first writer, set back by the last (a checkpoint is written beside the render): by the RAM free
         # then, less a reserve for Windows and Modo, a 32nd of the machine's and 1 GB at least.
-        self.assertIn('if (writers()++ || !ceilingJob || !ceilingBytes) return;', room)
+        self.assertIn('if (writers()++ || !ceilingBytes) return;', room)
         self.assertIn('std::max<size_t>(size_t(status.ullTotalPhys / 32), 1ull << 30)', room)
         self.assertIn('status.ullAvailPhys > keep ? size_t(status.ullAvailPhys) - keep : 0', room)
-        self.assertIn('lifted() = setCeiling(ceilingBytes + spare);', room)
+        self.assertIn('lifted() = ceiling::lift(spare);', room)
         self.assertIn('if (--writers() == 0 && lifted()) {', room)
-        self.assertIn('setCeiling(ceilingBytes);', room)
+        self.assertIn('ceiling::lift(0);', room)
         self.assertIn('std::lock_guard<std::mutex> lock(mutex());', room)
 
     def test_every_writer_has_the_room(self):

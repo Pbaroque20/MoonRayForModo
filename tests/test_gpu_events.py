@@ -38,6 +38,14 @@ class GpuEvents(unittest.TestCase):
                          '2026-12-23 17:35:53 Illegal Instruction Encoding (2), Multiple Warp Errors, Windows restarted the display driver, '
                          '153 Error occurred on GPUID: 100; 2026-12-20 21:59:57 Out Of Range Address')
 
+    def test_a_launch_without_memory_for_its_stacks_is_said_in_words(self):
+        # The tester's log, 2026-12-24: every one of its failures was this pair.
+        log = event(13, '2026-12-23T22:38:37.10Z', '\\Device\\Video8', 'Graphics Exception: SKEDCHECK05_LOCAL_MEMORY_TOTAL_SIZE failed') + \
+            event(153, '2026-12-23T22:38:37.12Z', '\\Device\\Video8', 'Error occurred on GPUID: c00')
+        self.assertEqual(gpu_events.summary(gpu_events.parsed(log), offset=datetime.timedelta(0)),
+                         "2026-12-23 22:38:37 SKEDCHECK05_LOCAL_MEMORY_TOTAL_SIZE failed (no memory for a program's stacks), "
+                         '153 Error occurred on GPUID: c00')
+
     def test_nothing_of_the_computer_is_taken(self):
         self.assertNotIn('SOMEBODYS', repr(gpu_events.parsed(LOG)))
 

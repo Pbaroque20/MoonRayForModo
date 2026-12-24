@@ -17,6 +17,7 @@
 #include <optix_stack_size.h>
 #include "cpu_jobs.h"
 #include "multi_device.h"
+#include "memory_ceiling.h"
 #include <cfgmgr32.h>
 #include <devpropdef.h>
 #include <cstdio>
@@ -48,7 +49,33 @@ inline const char* errorWords(int e){
   case 719:return "an unspecified launch failure";case 999:return "an unknown error";default:return nullptr;
  }
 }
-inline void ox(OptixResult e){if(e!=OPTIX_SUCCESS)throw std::runtime_error("OptiX error "+std::to_string(e));}
+// What OptiX writes in its own log: its errors and warnings said in the Terminal (the first twenty), its last error kept for
+// the failure that follows it. Nothing listened to it before 2026-12-24, and what it says of a launch the driver had no
+// memory for ("cblCudaReconfigureLocalMemory failed with out of memory") came to XPU2 as CUDA error 719 and nothing more
+// (memory_ceiling.h).
+struct OptixLog {std::mutex mutex;std::string error;std::chrono::steady_clock::time_point when{};unsigned lines=0;};
+inline OptixLog& optixLog(){static OptixLog held;return held;}
+inline void optixSays(unsigned level,const char* tag,const char* message,void*){
+ if(!message||!*message||!level||level>3)return;
+ auto& held=optixLog();std::lock_guard<std::mutex> lock(held.mutex);
+ std::string text=std::string(message,strnlen(message,300));for(char& c:text)if(c=='\n'||c=='\r')c=' ';
+ if(level<=2){held.error=text;held.when=std::chrono::steady_clock::now();}
+ if(++held.lines<=20){std::printf("MoonRay XPU2: OptiX %s: [%s] %s\n",level<=2?"error":"warning",tag?tag:"",text.c_str());std::fflush(stdout);}
+}
+// Its last error, for the words of a failure within a minute of it: "" where there is none.
+inline std::string optixSaid(){auto& held=optixLog();std::lock_guard<std::mutex> lock(held.mutex);
+ return held.error.empty()||std::chrono::steady_clock::now()-held.when>std::chrono::seconds(60)?std::string():held.error;}
+inline void optixListen(OptixDeviceContextOptions& context){context.logCallbackFunction=&optixSays;context.logCallbackLevel=3;}
+// "OptiX error <n>", then what it is where that helps, and what OptiX wrote of it.
+inline void ox(OptixResult e){
+ if(e==OPTIX_SUCCESS)return;
+ std::string said="OptiX error "+std::to_string(int(e));
+ const char* words=e==OPTIX_ERROR_CUDA_ERROR?"CUDA failed":e==OPTIX_ERROR_LAUNCH_FAILURE?"a launch failed":e==OPTIX_ERROR_DEVICE_OUT_OF_MEMORY?"the graphics card out of memory":
+                   e==OPTIX_ERROR_HOST_OUT_OF_MEMORY?"out of memory":nullptr;
+ const std::string wrote=optixSaid();
+ if(words||!wrote.empty())said+=std::string(" (")+(words?words:"")+(words&&!wrote.empty()?": ":"")+wrote+")";
+ throw std::runtime_error(said);
+}
 using StartClock=std::chrono::steady_clock;
 inline double startLap(StartClock::time_point& tick){auto now=StartClock::now();double v=std::chrono::duration<double>(now-tick).count();tick=now;return v;}
 struct StartupOptions {std::string cache;unsigned compileThreads=4;};
@@ -63,7 +90,7 @@ struct Driver {
  API(cuMemAlloc_v2) API(cuMemFree_v2) API(cuMemAllocHost_v2) API(cuMemFreeHost) API(cuMemcpyHtoDAsync_v2) API(cuMemcpyDtoHAsync_v2)
  API(cuStreamCreate) API(cuStreamDestroy_v2) API(cuStreamWaitEvent) API(cuEventCreate) API(cuEventRecord) API(cuEventQuery) API(cuEventDestroy_v2)
  API(cuMemsetD8Async) API(cuMemsetD32Async) API(cuDeviceGetAttribute) API(cuEventElapsedTime) API(cuMemcpyDtoDAsync_v2)
- API(cuModuleLoadData) API(cuModuleGetFunction) API(cuModuleUnload) API(cuLaunchKernel)
+ API(cuModuleLoadData) API(cuModuleGetFunction) API(cuModuleUnload) API(cuLaunchKernel) API(cuCtxSetLimit)
 #undef API
  // "CUDA error <n>", then what it is in words and, where a program failed (700-719), the one launched last. Out of memory is
  // said bare ("CUDA error 2"): the session takes that for texture overflow mode (xpu2_session.cc).
@@ -73,7 +100,8 @@ struct Driver {
   if(e!=CUDA_ERROR_OUT_OF_MEMORY){
    const char* words=errorWords(int(e));const char* last=lastLaunch().load(std::memory_order_relaxed);
    const bool failed=int(e)>=700&&int(e)<=719&&last;
-   if(words||failed){said+=" (";if(words)said+=words;if(failed){if(words)said+=", ";said+="after XPU2's ";said+=last;}said+=")";}
+   if(words||failed){said+=" (";if(words)said+=words;if(failed){if(words)said+=", ";said+="after XPU2's ";said+=last;
+    if(const std::string wrote=optixSaid();!wrote.empty())said+="; OptiX: "+wrote;}said+=")";}
   }
   throw std::runtime_error(said);
  }
@@ -87,7 +115,7 @@ struct Driver {
  LOAD(cuMemAlloc_v2) LOAD(cuMemFree_v2) LOAD(cuMemAllocHost_v2) LOAD(cuMemFreeHost) LOAD(cuMemcpyHtoDAsync_v2) LOAD(cuMemcpyDtoHAsync_v2)
  LOAD(cuStreamCreate) LOAD(cuStreamDestroy_v2) LOAD(cuStreamWaitEvent) LOAD(cuEventCreate) LOAD(cuEventRecord) LOAD(cuEventQuery) LOAD(cuEventDestroy_v2)
  LOAD(cuMemsetD8Async) LOAD(cuMemsetD32Async) LOAD(cuDeviceGetAttribute) LOAD(cuEventElapsedTime) LOAD(cuMemcpyDtoDAsync_v2)
- LOAD(cuModuleLoadData) LOAD(cuModuleGetFunction) LOAD(cuModuleUnload) LOAD(cuLaunchKernel)
+ LOAD(cuModuleLoadData) LOAD(cuModuleGetFunction) LOAD(cuModuleUnload) LOAD(cuLaunchKernel) LOAD(cuCtxSetLimit)
 #undef LOAD
   check(cuInit_p(0));CUdevice dev;check(cuDeviceGet_p(&dev,ordinal));check(cuCtxGetCurrent_p(&previous));check(cuCtxCreate_v2_p(&context,0,dev));startupSeconds=startLap(start);
  }catch(...){if(context)cuCtxDestroy_v2_p(context);if(library)FreeLibrary(library);throw;}}
@@ -166,6 +194,11 @@ inline thread_local const char* allocating=nullptr;
 inline bool textureMemory(const char* what){return what&&std::strstr(what,"texture")!=nullptr;}
 struct Allocating {const char* before;explicit Allocating(const char* what):before(allocating){allocating=what;}~Allocating(){allocating=before;}
  Allocating(const Allocating&)=delete;};
+// Memory on the card, and given back. Windows commits its bytes for this process too: they go beside the ceiling on its RAM,
+// not under it (memory_ceiling.h), the limit raised before they are asked for.
+inline void take(Driver& d,CUdeviceptr* p,size_t n){ceiling::buffers((long long)n);const CUresult e=d.cuMemAlloc_v2_p(p,n);
+ if(e!=CUDA_SUCCESS){*p=0;ceiling::buffers(-(long long)n);}Driver::check(e);}
+inline void give(Driver& d,CUdeviceptr* p,size_t n){if(!*p)return;d.cuMemFree_v2_p(*p);*p=0;ceiling::buffers(-(long long)n);}
 struct Buffer {
  Driver& d;size_t bytes;bool pinned,texture=false;CUdeviceptr pointer=0;
  Buffer(Driver& owner,size_t n,bool host=false):d(owner),bytes(n),pinned(host){d.thread();cpu::need(n>0,"Empty allocation");auto& used=host?d.pinnedBytes:d.deviceBytes;size_t cap=host?d.pinnedCap:d.deviceCap;
@@ -175,14 +208,14 @@ struct Buffer {
   // words, for the scene to go to MoonRay with them (the user's Hyundai, 2026-12-11: rounded edges' data filled pinned
   // RAM, and XPU2 shrank its textures four times over for nothing).
   if(used>cap||n>cap-used){const bool theirs=texture||textures*4>=used;
-   cpu::need(false,std::string("GPU staging/residency budget: ")+(host?"pinned RAM":"graphics card memory")+" ran out, "+std::to_string(n>>20)+" MB asked for "+(allocating?allocating:"the scene")+" with "+std::to_string(used>>20)+" MB of "+std::to_string(cap>>20)+" MB in use, "+std::to_string(textures>>20)+" MB of it textures"+(theirs?" (textures the cause)":""));}if(host){void* p=nullptr;Driver::check(d.cuMemAllocHost_v2_p(&p,n));pointer=reinterpret_cast<CUdeviceptr>(p);}else Driver::check(d.cuMemAlloc_v2_p(&pointer,n));used+=n;if(texture)textures+=n;
+   cpu::need(false,std::string("GPU staging/residency budget: ")+(host?"pinned RAM":"graphics card memory")+" ran out, "+std::to_string(n>>20)+" MB asked for "+(allocating?allocating:"the scene")+" with "+std::to_string(used>>20)+" MB of "+std::to_string(cap>>20)+" MB in use, "+std::to_string(textures>>20)+" MB of it textures"+(theirs?" (textures the cause)":""));}if(host){void* p=nullptr;Driver::check(d.cuMemAllocHost_v2_p(&p,n));pointer=reinterpret_cast<CUdeviceptr>(p);}else take(d,&pointer,n);used+=n;if(texture)textures+=n;
   // Each allocation of 256 MB or more said in the MoonRay Terminal, what it is for and what the lane then holds
   // (XPU2_SESSION_LOG_ALLOCATIONS=N: from N MB; 0: none).
   static const size_t logAt=[]{const char* v=std::getenv("XPU2_SESSION_LOG_ALLOCATIONS");const int mb=v?std::atoi(v):256;return mb>0?size_t(mb)<<20:~size_t(0);}();
   if(n>=logAt){std::printf("MoonRay XPU2: %s %zu MB for %s (XPU2 holds %zu MB of the card, %zu MB of pinned RAM)\n",host?"pinned RAM":"card memory",n>>20,
                            allocating?allocating:"the scene",d.deviceBytes>>20,d.pinnedBytes>>20);std::fflush(stdout);}++d.allocations;d.peakPinned=std::max(d.peakPinned,d.pinnedBytes);d.peakDevice=std::max(d.peakDevice,d.deviceBytes);}
  void* host()const{return reinterpret_cast<void*>(pointer);}
- void release(){if(pointer){if(pinned)d.cuMemFreeHost_p(host());else d.cuMemFree_v2_p(pointer);(pinned?d.pinnedBytes:d.deviceBytes)-=bytes;if(texture)(pinned?d.texturePinned:d.textureDevice)-=bytes;pointer=0;++d.frees;}}
+ void release(){if(pointer){if(pinned)d.cuMemFreeHost_p(host());else give(d,&pointer,bytes);(pinned?d.pinnedBytes:d.deviceBytes)-=bytes;if(texture)(pinned?d.texturePinned:d.textureDevice)-=bytes;pointer=0;++d.frees;}}
  ~Buffer(){release();}
  Buffer(const Buffer&)=delete;
 };
@@ -247,7 +280,7 @@ public:
  Driver driver; // Declared resources above are explicitly retired before this.
  StartupTimes startup;
  explicit Lane(const std::string& ptx,bool validation=false,StartupOptions startupOptions={}){auto stamp=StartClock::now();startup.driver=driver.startupSeconds;try{
-  static const OptixResult initialized=optixInit();ox(initialized);OptixDeviceContextOptions context{};context.validationMode=validation?OPTIX_DEVICE_CONTEXT_VALIDATION_MODE_ALL:OPTIX_DEVICE_CONTEXT_VALIDATION_MODE_OFF;ox(optixDeviceContextCreate(driver.context,&context,&optix_));
+  static const OptixResult initialized=optixInit();ox(initialized);OptixDeviceContextOptions context{};context.validationMode=validation?OPTIX_DEVICE_CONTEXT_VALIDATION_MODE_ALL:OPTIX_DEVICE_CONTEXT_VALIDATION_MODE_OFF;optixListen(context);ox(optixDeviceContextCreate(driver.context,&context,&optix_));
   if(!startupOptions.cache.empty())ox(optixDeviceContextSetCacheLocation(optix_,startupOptions.cache.c_str()));
   startup.context=startLap(stamp);OptixModuleCompileOptions mo{};mo.maxRegisterCount=OPTIX_COMPILE_DEFAULT_MAX_REGISTER_COUNT;mo.optLevel=OPTIX_COMPILE_OPTIMIZATION_DEFAULT;mo.debugLevel=OPTIX_COMPILE_DEBUG_LEVEL_MINIMAL;
   OptixPipelineCompileOptions po{};po.traversableGraphFlags=OPTIX_TRAVERSABLE_GRAPH_FLAG_ALLOW_SINGLE_LEVEL_INSTANCING;po.numPayloadValues=5;po.numAttributeValues=2;po.pipelineLaunchParamsVariableName="params";po.usesPrimitiveTypeFlags=OPTIX_PRIMITIVE_TYPE_FLAGS_TRIANGLE|OPTIX_PRIMITIVE_TYPE_FLAGS_CUSTOM;

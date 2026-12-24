@@ -213,6 +213,15 @@ Design: `ASYNC.md` ("How a frame runs"), `INDEXER.md` section 7.
   5.7–6.6 GB, fog 11.1 to 5.7 GB and 9 Spheres 12.1 to 7.5 GB, at the same speed, the pictures within each build's own
   run-to-run noise, and no OptiX exception on eight scenes in the exceptions build. `XPU2_ASYNC_STACKS=1` logs each
   program's stack, the stack asked for and the scratch.
+- **The stacks are asked for before anything is launched** (since 2026-12-24, `holdStacks`). The driver makes one pool of
+  them for the card at the first launch that needs it. Where it cannot, OptiX says so in its log alone, answers
+  `OPTIX_SUCCESS` and launches all the same; the card turns the launch away (`SKEDCHECK05_LOCAL_MEMORY_TOTAL_SIZE failed`
+  in Windows' event log), the launch ends in CUDA error 719 or OptiX error 7900, and the context is of no more use.
+  `cuCtxSetLimit(CU_LIMIT_STACK_SIZE)` makes the pool at once, and answers `CUDA_ERROR_OUT_OF_MEMORY` with the context whole
+  where it cannot. So the lane asks for the programs' stacks once its programs are made (`stacksReady`: with the stacks there,
+  each pipeline more takes the driver 0.11 s, where it took 0.002), before a scene goes on the card, and as a frame begins, only
+  ever for more than it has, and says in words what is short. As a frame begins, `proveStacks` makes one launch of one thread
+  with nothing to do. OptiX's log goes to the session's (`optixListen`), and its last words into a failure's.
 - **Acceleration structures.** One GAS per mesh, kept while the mesh is unchanged, under an IAS. Curves and points
   are OptiX custom primitives. Geometry in motion has a key a time step, traced at the sample's time, so the pipeline
   is compiled for motion in every scene (about 2 to 3% on a still one).
@@ -546,6 +555,13 @@ What the session does besides rendering:
   (`cpu::modoSourceOverride`). The kit sets each to `1` or `0` from its preference.
 - **Limits.** Prepared geometry up to what the machine has room for, measured from the free RAM as each scene is
   prepared, between 256 MB and 64 GB (`geometryBudget`; `XPU2_SESSION_GEOMETRY_MB` fixes it), and a memory ceiling.
+- **The memory ceiling** (`memory_ceiling.h`) is the RAM free as the session starts, less a tenth of the machine's (4 GB at
+  least), set on the session's process as a Windows job object's limit: a scene too large for the machine ends in an error,
+  not in a machine that no longer answers. Windows commits every byte a graphics card holds for a program to the program,
+  and the ceiling is for RAM alone: the lanes' buffers are counted (`gpu::take`, `gpu::give`), what the driver takes for
+  itself (the stacks) is measured with the limit out of its way (`ceiling::Open`), and the limit stands above the ceiling
+  by as much. Until 2026-12-24 the ceiling held both, and the driver was refused the stacks where little RAM was free: CUDA
+  error 719 in every scene on a tester's RTX 4090, whose stacks alone take 6 GB, with 16 of 64 GB of RAM free.
 - **The frame report** in the log: when the grid ran out of chunks, the GPU's launches and rate, parked samples,
   texture cache loads and evictions, and the GPU profile when `XPU2_PROFILE` is set.
 
@@ -665,8 +681,9 @@ Environment variables read by the session or the renderer. The defaults are the 
 | `XPU2_SESSION_FINE_BUDGET_MB` | Fixes the level-0 texture cache's budget |
 | `XPU2_SESSION_GEOMETRY_MB` | Fixes the prepared-geometry budget (default: measured from free RAM, 256 MB to 64 GB) |
 | `XPU2_SESSION_GPU_GEOMETRY_MB` | The card's geometry budget, past which the largest meshes go to the CPU lane alone (added 2026-10-26) |
-| `XPU2_SESSION_MEMORY_MB` | The session's memory ceiling (added 2026-10-26) |
-| `XPU2_ASYNC_STACKS=1` | Logs the GPU program's stacks and each thread's scratch (added 2026-11-02) |
+| `XPU2_SESSION_MEMORY_MB` | The session's memory ceiling (added 2026-10-26), on its RAM alone since 2026-12-24: what the graphics cards hold goes beside it |
+| `XPU2_ASYNC_STACKS=1` | Logs the GPU program's stacks and each thread's scratch (added 2026-11-02), and what the driver took for the stacks |
+| `XPU2_STACK_EXTRA` | Bytes a thread asked for beside a program's stacks (`holdStacks`, added 2026-12-24), to measure what OptiX and the driver want of their own |
 | `XPU2_GPU_MOTION_OFF=1` | Points, and geometry and lights in motion, left to the CPU lane as before the GPU rendered them, to compare |
 | `XPU2_GPU_VOLUME_MAPS_OFF=1` | Mapped volumes' samples to the CPU lane, and a glowing mapped one sends the scene there, as before the card ran their maps (added 2026-11-07) |
 | `XPU2_COMPILE_NEED_GB`, `XPU2_COMPILE_ANYWAY=1` | The free RAM the shader compile wants before it begins (default 8), or no check (added 2026-11-07) |

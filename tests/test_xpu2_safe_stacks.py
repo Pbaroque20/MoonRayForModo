@@ -33,7 +33,12 @@ class KitStartsAgain(unittest.TestCase):
         # A launch Windows stopped (TDR) is in the range: started again once too, then MoonRay takes it as before.
         self.assertTrue(native.gpu_program_failed('CUDA error 702 (a launch timed out (Windows stopped the card: TDR))'))
         self.assertFalse(native.gpu_program_failed('CUDA error 2'))  # out of memory: XPU2's texture overflow mode
-        self.assertFalse(native.gpu_program_failed('OptiX error 7002'))
+        self.assertFalse(native.gpu_program_failed('OptiX error 7002 (out of memory)'))
+        # The same failure where OptiX meets it first (an RTX 3090 whose driver was refused the stacks, 2026-12-24).
+        self.assertTrue(native.gpu_program_failed('OptiX error 7900 (CUDA failed)'))
+        self.assertTrue(native.gpu_program_failed('OptiX error 7050 (a launch failed)'))
+        # No memory for the stacks: larger ones would only ask for more.
+        self.assertFalse(native.gpu_program_failed("the graphics driver has no memory for the stacks of XPU2's GPU programs (7.9 GB)"))
         self.assertFalse(native.gpu_program_failed('the scene did not load'))
         self.assertFalse(native.gpu_program_failed(None))
 

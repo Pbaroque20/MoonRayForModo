@@ -1209,10 +1209,14 @@ _SAFE_STACKS = False
 def gpu_program_failed(reason):
     """Whether XPU2 left a scene because one of its GPU programs failed: CUDA error 700 to 719, as gpu_lane.h's
     Driver::check says it ("CUDA error 719 (an unspecified launch failure, after XPU2's path tracing)"), what a GPU stack
-    too small for the card ends in. A tester's RTX 4090 left two scenes to MoonRay XPU with error 719 (2026-12-21)."""
+    too small for the card ends in; or the same failure met by OptiX first ("OptiX error 7900 (CUDA failed)", and 7050, a
+    launch that failed). A driver without the memory for the stacks is none of these: XPU2 asks it before it launches
+    anything (async_gpu.h's holdStacks) and says so, for larger stacks would only ask for more. That was what a tester's
+    RTX 4090 left its scenes to MoonRay XPU for, as error 719 (December 2026)."""
     import re
-    found = re.search(r'CUDA error (\d+)', str(reason or ''))
-    return bool(found) and 700 <= int(found.group(1)) <= 719
+    text = str(reason or '')
+    found = re.search(r'CUDA error (\d+)', text)
+    return bool(found) and 700 <= int(found.group(1)) <= 719 or bool(re.search(r'OptiX error (?:7050|7900)\b', text))
 
 
 def xpu2_safe_stacks():

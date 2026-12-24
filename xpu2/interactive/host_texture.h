@@ -29,6 +29,7 @@
 #include "surface_core.h"
 #include "texture_core.h"
 #include "multi_device.h"
+#include "memory_ceiling.h"
 #include "remote_files.h"
 #include <vector>
 // ISPC Texture Compressor's BC6H encoder (xpu2_bc6h.cc), weak: a program built without it just does not compress.
@@ -449,23 +450,23 @@ inline void relieveNodes(size_t& moved,size_t& freed,unsigned& lastTo){
   if(want)freed+=relieve(want,int(node));}
 }
 // What memory pressure asks to be let go now, in bytes: the machine's free RAM below its reserve (a tenth of it, 2 GB at
-// least), or the session's committed memory past 92% of its ceiling (ceiling 0: none; commit is not RAM: the graphics driver
-// commits 8 to 11 GB as it launches, and at 85% that alone let every tile go through a car's render); XPU2_SESSION_SPILL_MB
-// holds the tiles to that many MB whatever the machine has.
-inline size_t pressure(size_t ceiling){
+// least), or the session's committed memory within 8% of its ceiling (ram, 0: none; what the graphics cards hold for it is no
+// RAM of the machine's and does not count: memory_ceiling.h), or Windows near the end of what it can commit for all programs
+// (2 GB: that part counts there, and Modo would be refused its own next); XPU2_SESSION_SPILL_MB holds the tiles to that many MB
+// whatever the machine has.
+inline size_t pressure(size_t ram){
  if(const char* v=std::getenv("XPU2_SESSION_SPILL_MB")){const size_t cap=size_t(std::max(0,std::atoi(v)))<<20,held=tilesHeld();return held>cap?held-cap:0;}
  size_t want=0;MEMORYSTATUSEX status{};status.dwLength=sizeof status;
  if(GlobalMemoryStatusEx(&status)){const size_t reserve=std::max<size_t>(size_t(status.ullTotalPhys/10),2ull<<30);
   if(status.ullAvailPhys<reserve)want=reserve-size_t(status.ullAvailPhys);}
- PROCESS_MEMORY_COUNTERS_EX c{};c.cb=sizeof c;
- if(ceiling&&K32GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&c),sizeof c)&&c.PrivateUsage>ceiling/100*92)
-  want=std::max(want,size_t(c.PrivateUsage)-ceiling/100*88);
+ if(ram)if(const size_t left=ceiling::left();left<ram/100*8)want=std::max(want,ram/100*12-left);
+ if(ram)if(const size_t all=ceiling::committable();all&&all<(2ull<<30))want=std::max(want,size_t(3ull<<30)-all);
  return want;
 }
 // Watches for memory pressure for the rest of the process, four times a second, and says when it lets tiles go. A session
 // past its ceiling used to go back to MoonRay XPU, and a machine out of RAM stalled, with tiles on hand it could read again.
-inline void watchPressure(size_t ceiling){
- std::thread([ceiling]{
+inline void watchPressure(size_t ram){
+ std::thread([ram]{
   auto said=std::chrono::steady_clock::now()-std::chrono::seconds(60),next=said;size_t since=0;
   // The tiles kept whatever the pressure, the render's working set: below it they would only be read again, and again. Letting go
   // that helped nothing is not repeated at once: the wait doubles, from 2 s to a minute, until the pressure has passed. And tiles
@@ -477,7 +478,7 @@ inline void watchPressure(size_t ceiling){
    if((nodeMoved||nodeFreed)&&std::chrono::steady_clock::now()-nodeSaid>std::chrono::seconds(5)){
     std::printf("MoonRay XPU2: NUMA node short of memory: %zu MB of decoded texture tiles moved to node %u, %zu MB let go\n",nodeMoved>>20,nodeTo,nodeFreed>>20);
     std::fflush(stdout);nodeSaid=std::chrono::steady_clock::now();nodeMoved=nodeFreed=0;}
-   const size_t want=pressure(ceiling);if(!want){wait=2;continue;}
+   const size_t want=pressure(ram);if(!want){wait=2;continue;}
    const auto now=std::chrono::steady_clock::now();
    if(floor&&now<next)continue;
    const size_t held=tilesHeld(),spare=held>floor?held-floor:0;
@@ -486,8 +487,8 @@ inline void watchPressure(size_t ceiling){
    const size_t freed=relieve(std::min(want,spare));since+=freed;
    next=now+std::chrono::seconds(wait);wait=std::min(60,wait*2);
    if(since&&now-said>std::chrono::seconds(5)){
-    MEMORYSTATUSEX status{};status.dwLength=sizeof status;GlobalMemoryStatusEx(&status);PROCESS_MEMORY_COUNTERS_EX c{};c.cb=sizeof c;K32GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&c),sizeof c);
-    std::printf("MoonRay XPU2: memory pressure (%.1f GB of RAM free, %.1f GB committed of a %.1f GB ceiling): %zu MB of decoded texture tiles let go, %zu MB kept\n",double(status.ullAvailPhys)/(1ull<<30),double(c.PrivateUsage)/(1ull<<30),double(ceiling)/(1ull<<30),since>>20,tilesHeld()>>20);std::fflush(stdout);said=now;since=0;}
+    MEMORYSTATUSEX status{};status.dwLength=sizeof status;GlobalMemoryStatusEx(&status);const size_t all=ceiling::committed(),cards=ceiling::onCards();
+    std::printf("MoonRay XPU2: memory pressure (%.1f GB of RAM free, %.1f GB committed besides the graphics card's, of a %.1f GB ceiling): %zu MB of decoded texture tiles let go, %zu MB kept\n",double(status.ullAvailPhys)/(1ull<<30),double(all>cards?all-cards:0)/(1ull<<30),double(ram)/(1ull<<30),since>>20,tilesHeld()>>20);std::fflush(stdout);said=now;since=0;}
   }}).detach();
 }
 struct File {

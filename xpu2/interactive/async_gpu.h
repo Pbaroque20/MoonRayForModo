@@ -136,6 +136,7 @@ public:
         try {
             ox(optixInit());
             OptixDeviceContextOptions context{};
+            gpu::optixListen(context);
             ox(optixDeviceContextCreate(driver.context, &context, &optix_));
             // Its own disk cache (optixCacheFolder). Where that cannot be made OptiX turns its cache off, which would compile
             // for an hour at every start: OptiX's shared one again, as before.
@@ -536,8 +537,8 @@ public:
     }
     std::string memoryTextOwn() const {
         char text[260];
-        std::snprintf(text, sizeof text, "pinned %zu MB (at most %zu, of %zu), device %zu MB (at most %zu); structures %zu MB compacted from %zu",
-                      driver.pinnedBytes >> 20, driver.peakPinned >> 20, driver.pinnedCap >> 20, driver.deviceBytes >> 20, driver.peakDevice >> 20,
+        std::snprintf(text, sizeof text, "pinned %zu MB (at most %zu, of %zu), device %zu MB (at most %zu) and %zu MB of the driver's for its programs; structures %zu MB compacted from %zu",
+                      driver.pinnedBytes >> 20, driver.peakPinned >> 20, driver.pinnedCap >> 20, driver.deviceBytes >> 20, driver.peakDevice >> 20, driverBytes_ >> 20,
                       compactedBytes_ >> 20, builtBytes_ >> 20);
         return text;
     }
@@ -621,8 +622,8 @@ public:
                     buffers();
                     beauty_.setup(d, stream_, w, h, ow, oh);
                     if (albedo_.handle) albedo_.setup(d, stream_, w, h, w, h);
-                    for (auto& i : intensity_) gpu::Driver::check(d.cuMemAlloc_v2_p(&i, 16));
-                    for (size_t k = 0; k < 5; ++k) gpu::Driver::check(d.cuMemAlloc_v2_p(&images_[k], k == 3 ? outBytes : bytes));
+                    for (auto& i : intensity_) gpu::take(d, &i, 16);
+                    for (size_t k = 0; k < 5; ++k) gpu::take(d, &images_[k], imageBytes_[k] = k == 3 ? outBytes : bytes);
                     gpu::Driver::check(d.cuMemAllocHost_v2_p(&host_, bytes * 3 + outBytes + 64));
                     width_ = w;
                     height_ = h;
@@ -703,8 +704,8 @@ public:
                 gpu::ox(optixDenoiserComputeMemoryResources(handle, ow, oh, &sizes));
                 stateBytes = sizes.stateSizeInBytes;
                 scratchBytes = std::max({sizes.withoutOverlapScratchSizeInBytes, sizes.computeIntensitySizeInBytes, sizes.computeAverageColorSizeInBytes});
-                gpu::Driver::check(d.cuMemAlloc_v2_p(&state, std::max<size_t>(stateBytes, 16)));
-                gpu::Driver::check(d.cuMemAlloc_v2_p(&scratch, std::max<size_t>(scratchBytes, 16)));
+                gpu::take(d, &state, std::max<size_t>(stateBytes, 16));
+                gpu::take(d, &scratch, std::max<size_t>(scratchBytes, 16));
                 gpu::ox(optixDenoiserSetup(handle, stream, w, h, state, stateBytes, scratch, scratchBytes));
             }
             void invoke(CUstream stream, const OptixImage2D& input, const OptixImage2D& output, const OptixDenoiserGuideLayer& guide,
@@ -725,11 +726,8 @@ public:
                 gpu::ox(optixDenoiserInvoke(handle, stream, &params, state, stateBytes, &guide, &layer, 1, 0, 0, scratch, scratchBytes));
             }
             void free(gpu::Driver& d) {
-                for (CUdeviceptr* p : {&state, &scratch})
-                    if (*p) {
-                        d.cuMemFree_v2_p(*p);
-                        *p = 0;
-                    }
+                gpu::give(d, &state, std::max<size_t>(stateBytes, 16));
+                gpu::give(d, &scratch, std::max<size_t>(scratchBytes, 16));
             }
             void destroy(gpu::Driver& d) {
                 free(d);
@@ -741,11 +739,8 @@ public:
             auto& d = lane_.driver;
             beauty_.free(d);
             albedo_.free(d);
-            for (CUdeviceptr* p : {&intensity_[0], &intensity_[1], &images_[0], &images_[1], &images_[2], &images_[3], &images_[4]})
-                if (*p) {
-                    d.cuMemFree_v2_p(*p);
-                    *p = 0;
-                }
+            for (auto& i : intensity_) gpu::give(d, &i, 16);
+            for (size_t k = 0; k < 5; ++k) gpu::give(d, &images_[k], imageBytes_[k]);
             if (host_) d.cuMemFreeHost_p(host_);
             host_ = nullptr;
             width_ = height_ = 0;
@@ -773,10 +768,13 @@ public:
         bool upscale_ = false;
         CUdeviceptr intensity_[2] = {}, images_[5] = {};  // colour, albedo, normal, output, the albedo cleaned
         void* host_ = nullptr;
+        size_t imageBytes_[5] = {};
         U32 width_ = 0, height_ = 0;
     };
 
 private:
+    struct Program;
+
 public:
     void prepare(const cpu::PlanView& plan) {
         {
@@ -805,6 +803,11 @@ public:
         scene_ = {};
         placedKeep_.clear();
         tops_.clear();
+        // Its stacks before anything of it is on the card, so that what is measured as free there (fineBudget) is; and after its
+        // program is made (stacksReady).
+        Program& program = mapsVolumes(*plan) ? mappedReady() : programs_[0];
+        program.fitStack(!plan->volumes.empty(), plan->subsurface);
+        holdStacks(program);
         // Where the prepare's time goes (prepareLaps_, the session prints them): meshes, the rest of the records,
         // textures, films.
         prepareLaps_.clear();
@@ -1392,8 +1395,7 @@ public:
             if (!movedLightSlots_) movedLightsScratch_ = 0;
             // Two runs of map registers (a surface's, and its bump's shifted states), a third where the card runs a
             // mapped volume's maps (volume_core.h's GpuVolumeMaps: deviceVolumeMaps).
-            bool volumeMaps = false;
-            for (const auto& v : plan->volumes) volumeMaps = volumeMaps || (volume::GpuVolumeMaps && volume::pointMaps(v) && !v.mapsOnHost);
+            const bool volumeMaps = mapsVolumes(*plan);
             volumeMaps_ = volumeMaps;
             registersScratch_ = (size_t((volumeMaps ? 3 : 2) * plan->mapRegisters) * sizeof(shade::Color) + 15) & ~size_t(15);
             const size_t threadScratch = scratchStride(plan->dwaSlots, plan->glitter) + aovScratch_ + cryptoScratch_ + movedLightsScratch_ + registersScratch_;
@@ -1532,20 +1534,12 @@ public:
         cpu::need(!adaptive || single_ || programs_[1].pipeline, "No adaptive GPU program");
         program_ = &programs_[adaptive && !single_ ? 1 : 0];
         // A scene with volumes whose maps the card runs: the program with the mapped volume module, made the first time.
-        if (volumeMaps_ && program_ == &programs_[0] && programs_[0].modules[VolumeMapsModule]) {
-            if (!mapped_.pipeline) {
-                OptixModule modules[ModuleCount];
-                for (int i = 0; i < ModuleCount; ++i) modules[i] = programs_[0].modules[i];
-                modules[VolumeModule] = programs_[0].modules[VolumeMapsModule];
-                mapped_.create(*this, modules);
-                mapped_.ownsModules = false;  // programs_[0]'s
-            }
-            program_ = &mapped_;
-        }
+        if (volumeMaps_ && program_ == &programs_[0]) program_ = &mappedReady();
         itemsPerChunk_ = samplesPerChunk * TilePixels;
         adaptive_ = adaptive;
         sizeParked(partial);
         program_->fitStack(!plan_->volumes.empty(), plan_->subsurface);
+        holdStacks(*program_);
         clearBand(scene_.sums, 8);
         clearBand(scene_.odd, 8);
         std::fill(passDone_.begin(), passDone_.end(), 0u);
@@ -1562,6 +1556,7 @@ public:
         deferredOut_.clear();
         memset32(state_->pointer, 0, sizeof(DeviceState) / 4);
         if (safeStacks().load() && climbed_ != program_) firstLaunches();
+        proveStacks(*program_);
         if (aovChannels_ || scene_.heat || cryptoEvents_ || deep_) {  // mode 4: the AOV film readied
             LaunchParams p = baseParams();
             p.mode = 4;
@@ -1580,12 +1575,111 @@ public:
         completed_ = {};
     }
 
+    // Whether the card runs maps on this scene's volumes, by the program with the mapped volume module.
+    static bool mapsVolumes(const cpu::Plan& plan) {
+        if constexpr (volume::GpuVolumeMaps)
+            for (const auto& v : plan.volumes)
+                if (volume::pointMaps(v) && !v.mapsOnHost) return true;
+        return false;
+    }
+    // That program, made the first time (the plain one where this build came without its module).
+    Program& mappedReady() {
+        if (!programs_[0].modules[VolumeMapsModule]) return programs_[0];
+        if (!mapped_.pipeline) {
+            OptixModule modules[ModuleCount];
+            for (int i = 0; i < ModuleCount; ++i) modules[i] = programs_[0].modules[i];
+            modules[VolumeModule] = programs_[0].modules[VolumeMapsModule];
+            mapped_.create(*this, modules);
+            mapped_.ownsModules = false;  // programs_[0]'s
+        }
+        return mapped_;
+    }
+
+    // The stacks every scene needs (holdStacks), asked for as the lane is made ready, while the first scene is still being
+    // planned, and after the lane's programs: once the driver has made them it takes 0.11 s over each pipeline more, where it took
+    // 0.002 (an RTX 3090, driver 591.74). Rhea's light's comes from OptiX's cache in 0.02 s, on a thread of its own, and is
+    // waited for so long; one compiled for the first time comes later.
+    void stacksReady() {
+        for (int i = 0; i < 25 && rheaLight_.state == RheaLight::Compiling; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(4));
+        if (rheaLight_.state == RheaLight::Compiled) rheaLightReady();
+        programs_[0].fitStack(false, false);
+        holdStacks(programs_[0]);
+    }
+    // The stacks of a program's threads. The driver keeps one for each thread the card runs at once, as large as the program
+    // asks: 4 to 5.5 GB of an RTX 3090, more of a 4090. Left to the first launch, a driver refused that memory tells its caller
+    // nothing: the launch goes out all the same and ends in CUDA error 719, the context broken (memory_ceiling.h). So they are
+    // asked for by CUDA's own stack size, which answers; refused, the scene is given up with the reason, and nothing has failed
+    // on the card. They are kept for the lane's life, and grow with what a scene needs (fitStack). Between launches only.
+    // Beside the program's own, 12 KB a thread for OptiX: an RTX 3090's first launch took 11.4 KB a thread more than the stacks
+    // set for it, whatever their size (driver 591.74, 2026-12-24). Where another card's takes more, proveStacks lets it.
+    void holdStacks(const Program& p) {
+        const size_t bytes = size_t(p.stackA) + p.stackB + p.stackC;
+        if (bytes <= stacksHeld_) return;
+        static const size_t besides = [] { const char* v = std::getenv("XPU2_STACK_EXTRA"); return size_t(v ? std::atoi(v) : 12288); }();
+        CUresult e = CUDA_SUCCESS;
+        size_t took = 0;
+        const auto began = std::chrono::steady_clock::now();
+        {
+            ceiling::Open open;
+            // Refused, asked again after a moment: Windows may be making its page file larger.
+            for (int tries = 0; tries < 4; ++tries) {
+                if (tries) std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                e = driver.cuCtxSetLimit_p(CU_LIMIT_STACK_SIZE, bytes + besides);
+                if (e != CUDA_ERROR_OUT_OF_MEMORY) break;
+            }
+            took = open.taken();
+        }
+        driverBytes_ += took;
+        if (e == CUDA_ERROR_OUT_OF_MEMORY) {
+            size_t freeBytes = 0, totalBytes = 0;
+            memoryInfo(freeBytes, totalBytes);
+            const double gb = 1.0 / double(1ull << 30);
+            char why[400];
+            std::snprintf(why, sizeof why,
+                          "the graphics driver has no memory for the stacks of XPU2's GPU programs (%.1f GB for the card's %u threads; the card has "
+                          "%.1f of its %.1f GB free, and Windows can commit %.1f GB more, RAM and page file together): close other programs",
+                          double(hardwareThreads()) * double(bytes + besides) * gb, hardwareThreads(), double(freeBytes) * gb, double(totalBytes) * gb,
+                          double(ceiling::committable()) * gb);
+            throw std::runtime_error(why);
+        }
+        // Any other answer: the launch makes them, as before.
+        stacksHeld_ = bytes;
+        if (std::getenv("XPU2_ASYNC_STACKS")) {
+            std::printf("MoonRay XPU2: stacks held: %zu bytes a thread and %zu besides, the driver took %zu MB in %.0f ms (CUDA %d)\n", bytes, besides, took >> 20,
+                        std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() * 1e3, int(e));
+            std::fflush(stdout);
+        }
+    }
+    // The first launch with such stacks: one thread with nothing to do, waited for, with the limit on the session's memory still
+    // out of the driver's way, for what OptiX takes with it (on another card, or with another driver, perhaps more of it). As a
+    // frame begins, where all a launch is handed is made (parked_ among it: sizeParked), not as a scene is prepared.
+    void proveStacks(const Program& p) {
+        const size_t bytes = size_t(p.stackA) + p.stackB + p.stackC;
+        if (bytes <= stacksProven_) return;
+        ceiling::Open open;
+        LaunchParams params = baseParams();
+        params.mode = 4;
+        params.pixels = 0;  // the thread returns at once
+        auto& slot = takeParams(params);
+        gpu::launched("first launch (one thread, nothing to do)");
+        ox(optixLaunch(p.pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &p.sbt, 1, 1, 1));
+        driver.drain();
+        const size_t took = open.taken();
+        driverBytes_ += took;
+        stacksProven_ = bytes;
+        if (std::getenv("XPU2_ASYNC_STACKS")) {
+            std::printf("MoonRay XPU2: stacks proven: the first launch took %zu MB more\n", took >> 20);
+            std::fflush(stdout);
+        }
+    }
+
     // The kit's second try after a program failed on this card (safe stacks): the pipeline's first launches one at a time, each
     // waited for, from the one that asks least. Where the second try fails too, the error then names the step: a tester's
     // RTX 4090 failed at "frame start" both times (2026-12-23), a launch that only clears the frame's outputs and fails on no
     // other card, and nothing said whether it was the program, its stacks, their number or what that launch writes.
     void firstLaunches() {
         climbed_ = program_;
+        ceiling::Open open;
         const unsigned whole = program_->stackC, small = program_->stackBase ? std::min(whole, program_->stackBase) : whole;
         LaunchParams p = baseParams();
         const U32 all = p.pixels;
@@ -1607,6 +1701,7 @@ public:
             std::printf("MoonRay XPU2: second try, %s: no error\n", step.name);
             std::fflush(stdout);
         }
+        driverBytes_ += open.taken();
     }
 
     // Whether another launch may be queued now (at most two in flight).
@@ -4829,6 +4924,8 @@ private:
         for (auto& r : refineIn_) r.reset();
         if (stream_) driver.cuStreamDestroy_v2_p(stream_);
         stream_ = nullptr;
+        ceiling::gone(driverBytes_);
+        driverBytes_ = stacksHeld_ = stacksProven_ = 0;
         cutDone_.reset();
         cutPast_.reset();
         if (cutStream_) driver.cuStreamDestroy_v2_p(cutStream_);
@@ -4967,6 +5064,8 @@ private:
     size_t aovScratch_ = 0;
     U32 cardThreads_ = 0;  // the launch width by the card (constructor); prepare's is at most this
     const Program* climbed_ = nullptr;  // the program whose first launches went one at a time (firstLaunches)
+    // The stacks held and proven, in bytes a thread (holdStacks, proveStacks), and what the driver took for them.
+    size_t stacksHeld_ = 0, stacksProven_ = 0, driverBytes_ = 0;
     size_t registersScratch_ = 0;  // a sample's map registers (X2_MAP_REGISTERS)
     // Cryptomatte: events a thread and their scratch, categories, multi presence, extras, node size and pool.
     bool deep_ = false;

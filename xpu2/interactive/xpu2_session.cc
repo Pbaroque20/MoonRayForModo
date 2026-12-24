@@ -87,14 +87,15 @@ std::string fileText(const fs::path& path) {
     return std::string((std::istreambuf_iterator<char>(file)), {});
 }
 
-// The session's memory ceiling (memoryCeiling), 0 before it is set, and the job object that holds it.
+// The session's memory ceiling (memoryCeiling), 0 before it is set.
 size_t ceilingBytes = 0;
-HANDLE ceilingJob = nullptr;
 
 // A ceiling on the session's memory, its own job object's: past it Windows refuses an allocation, which the session
 // reports as a fallback (main), where without it a scene asking for too much took memory the machine could not page
 // out and froze it (his Lamborghini with its geometry budget raised to 16 GB). XPU2_SESSION_MEMORY_MB sets it; else the
 // RAM free as the session starts, less a reserve for Windows and Modo meanwhile: a tenth of the machine's, 4 GB at least.
+// It is on the session's RAM: what the graphics cards hold for it, which Windows counts as the process's memory as well, goes
+// on top (memory_ceiling.h). Both were under it until 2026-12-24, and a machine with 16 GB free refused the driver its stacks.
 void memoryCeiling() {
     MEMORYSTATUSEX status{};
     status.dwLength = sizeof status;
@@ -103,29 +104,13 @@ void memoryCeiling() {
     size_t limit = status.ullAvailPhys > reserve + (2ull << 30) ? size_t(status.ullAvailPhys) - reserve : 2ull << 30;
     if (const char* mb = std::getenv("XPU2_SESSION_MEMORY_MB"))
         if (const long long n = std::atoll(mb); n > 0) limit = size_t(n) << 20;
-    HANDLE job = CreateJobObjectW(nullptr, nullptr);
-    if (!job) return;
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
-    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-    info.ProcessMemoryLimit = limit;
-    if (SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, sizeof info) &&
-        AssignProcessToJobObject(job, GetCurrentProcess())) {
+    if (ceiling::begin(limit)) {
         ceilingBytes = limit;
-        ceilingJob = job;
-        std::printf("MoonRay XPU2: memory ceiling %zu MB (%.1f GB of the machine's %.1f GB free)\n", limit >> 20, double(status.ullAvailPhys) / (1 << 30),
-                    double(status.ullTotalPhys) / (1 << 30));
+        std::printf("MoonRay XPU2: memory ceiling %zu MB of RAM (%.1f GB of the machine's %.1f GB free), the graphics card's memory besides\n", limit >> 20,
+                    double(status.ullAvailPhys) / (1 << 30), double(status.ullTotalPhys) / (1 << 30));
     } else {
         std::printf("MoonRay XPU2: no memory ceiling (the job object was refused: %lu)\n", GetLastError());
-        CloseHandle(job);
     }
-}
-
-// The ceiling set to limit bytes: false where Windows refused it (or there is none).
-bool setCeiling(size_t limit) {
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
-    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-    info.ProcessMemoryLimit = limit;
-    return ceilingJob && SetInformationJobObject(ceilingJob, JobObjectExtendedLimitInformation, &info, sizeof info);
 }
 
 // The ceiling lifted while a render's files are written, as far as the machine can spare, and set back once the last
@@ -139,18 +124,18 @@ class WritingRoom {
 public:
     WritingRoom() {
         std::lock_guard<std::mutex> lock(mutex());
-        if (writers()++ || !ceilingJob || !ceilingBytes) return;
+        if (writers()++ || !ceilingBytes) return;
         MEMORYSTATUSEX status{};
         status.dwLength = sizeof status;
         if (!GlobalMemoryStatusEx(&status)) return;
         const size_t keep = std::max<size_t>(size_t(status.ullTotalPhys / 32), 1ull << 30);
         const size_t spare = status.ullAvailPhys > keep ? size_t(status.ullAvailPhys) - keep : 0;
-        if (spare >= (64ull << 20)) lifted() = setCeiling(ceilingBytes + spare);
+        if (spare >= (64ull << 20)) lifted() = ceiling::lift(spare);
     }
     ~WritingRoom() {
         std::lock_guard<std::mutex> lock(mutex());
         if (--writers() == 0 && lifted()) {
-            setCeiling(ceilingBytes);
+            ceiling::lift(0);
             lifted() = false;
         }
     }
@@ -201,9 +186,10 @@ std::string memoryText() {
     PROCESS_MEMORY_COUNTERS_EX counters{};
     counters.cb = sizeof counters;
     if (!K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof counters)) return "unknown";
-    char text[160];
-    std::snprintf(text, sizeof text, "%zu MB committed, %zu MB at most so far%s", counters.PrivateUsage >> 20, counters.PeakPagefileUsage >> 20,
-                  ceilingBytes ? (", of a " + std::to_string(ceilingBytes >> 20) + " MB ceiling").c_str() : "");
+    char text[200];
+    std::snprintf(text, sizeof text, "%zu MB committed, %zu MB of it for the graphics card, %zu MB at most so far%s", counters.PrivateUsage >> 20,
+                  ceiling::onCards() >> 20, counters.PeakPagefileUsage >> 20,
+                  ceilingBytes ? (", of a " + std::to_string(ceilingBytes >> 20) + " MB ceiling on the rest").c_str() : "");
     return text;
 }
 
@@ -4129,10 +4115,19 @@ int session(const Args& args, const fs::path& directory) {
         // compile for an hour here: past a minute the session leaves the scene to MoonRay. (OptiX's shared cache, used
         // before 0.6.4, let them go when other programs filled it: async::optixCacheFolder.)
         const auto made = Clock::now();
-        std::atomic<bool> loaded{false};
+        std::mutex loadedMutex;
+        std::condition_variable loadedNow;  // told at once: a guard that looked every 0.1 s was waited for as long at every start
+        bool loaded = false;
+        const auto guardDone = [&] {
+            {
+                std::lock_guard<std::mutex> lock(loadedMutex);
+                loaded = true;
+            }
+            loadedNow.notify_one();
+        };
         std::thread guard([&] {
-            for (int i = 0; i < 600 && !loaded.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            if (loaded.load()) return;
+            std::unique_lock<std::mutex> lock(loadedMutex);
+            if (loadedNow.wait_for(lock, std::chrono::seconds(60), [&] { return loaded; })) return;
             std::error_code gone;
             fs::remove(shaderMark(p), gone);
             fallback("XPU2's shader cache no longer holds its GPU programs (" + async::optixCacheFolder() +
@@ -4144,9 +4139,12 @@ int session(const Args& args, const fs::path& directory) {
             gpu = gpuLane(p, {}, cards[0]);
             if (rheaWanted && rheaView.op.light) gpu->rheaLightReady();  // its light's program, made ready ahead
             if (rheaWanted) gpu->besideReady();  // Rhea's launches beside XPU2's (async_gpu.h Beside), made ready ahead
+            gpu->stacksReady();  // after every program above
             for (size_t k = 1; k < cards.size(); ++k) {
                 try {
-                    gpu->follow(gpuLane(p, {}, cards[k], int(k)));
+                    auto next = gpuLane(p, {}, cards[k], int(k));
+                    next->stacksReady();
+                    gpu->follow(std::move(next));
                     std::printf("MoonRay XPU2: graphics card %d (lane %zu) renders with the first%s\n", cards[k], k,
                                 cards[k] == cards[0] ? " (simulated, XPU2_SIMULATE_CARDS)" : "");
                     if (gpu->followers().back()->node() >= 0)
@@ -4163,11 +4161,11 @@ int session(const Args& args, const fs::path& directory) {
                 std::printf("MoonRay XPU2: %zu NUMA nodes, the first graphics card near node %d%s\n", multi::nodes().size(), gpu->node(),
                             multi::simulated("XPU2_SIMULATE_NODES") > 1 ? " (simulated, XPU2_SIMULATE_NODES)" : "");
         } catch (...) {
-            loaded.store(true);
+            guardDone();
             guard.join();
             throw;
         }
-        loaded.store(true);
+        guardDone();
         guard.join();
         std::printf("MoonRay XPU2: GPU programs loaded from the cache in %.2f s\n", std::chrono::duration<double>(Clock::now() - made).count());
         std::printf("MoonRay XPU2: memory with the GPU lane made: %s\n", memoryText().c_str());
@@ -6300,7 +6298,7 @@ int session(const Args& args, const fs::path& directory) {
                                     (why.find("residency budget") != std::string::npos &&
                                      (why.find("textures the cause") != std::string::npos || why.find("Texture residency budget") != std::string::npos)) ||
                                     why == "CUDA error 2" ||  // CUDA_ERROR_OUT_OF_MEMORY
-                                    why == "OptiX error 7002";  // OPTIX_ERROR_HOST_OUT_OF_MEMORY
+                                    why.rfind("OptiX error 7002", 0) == 0;  // OPTIX_ERROR_HOST_OUT_OF_MEMORY, then what OptiX wrote of it
                 if (memory && !loaded && texture::nextOverflowSide()) {
                     std::printf("MoonRay XPU2: %s: textures %s\n", why.c_str(), texture::overflowWords().c_str());
                     std::fflush(stdout);

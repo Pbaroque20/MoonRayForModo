@@ -51,6 +51,15 @@ class ShaderCache(unittest.TestCase):
         self.assertNotIn('a new graphics driver?', session)
         self.assertTrue(re.search(r'fallback\("XPU2\'s shader cache no longer holds its GPU programs', session))
 
+    def test_the_guard_is_told_at_once(self):
+        # It waits a minute for the programs and is joined once they are loaded: looking every 0.1 s, it held every start up.
+        session = read('xpu2_session.cc')
+        guard = session[session.index('        std::thread guard([&] {'):]
+        guard = guard[:guard.index('        });')]
+        self.assertIn('if (loadedNow.wait_for(lock, std::chrono::seconds(60), [&] { return loaded; })) return;', guard)
+        self.assertNotIn('sleep_for', guard)
+        self.assertEqual(session.count('guardDone();'), 2)  # loaded, and where that failed
+
 
 if __name__ == '__main__':
     unittest.main()

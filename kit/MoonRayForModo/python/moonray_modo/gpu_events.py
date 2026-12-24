@@ -5,7 +5,8 @@
 CUDA says only "error 719, an unspecified launch failure"; NVIDIA's driver writes the reason to Windows' own event log at
 that moment (System, source nvlddmkm): "Graphics SM Warp Exception on (GPC 0, TPC 4, SM 1): Out Of Range Address", "Illegal
 Instruction Encoding", or a card Windows had to restart. Four reports of 719 from one tester's RTX 4090 (December 2026) could
-not say which it was, and the failure does not happen on other cards. So the report asks the log, and says whether Windows'
+not say which it was; the log could: "SKEDCHECK05_LOCAL_MEMORY_TOTAL_SIZE failed", a launch without the memory for its
+program's stacks (xpu2/interactive/memory_ceiling.h). So the report asks the log, and says whether Windows'
 hardware-accelerated GPU scheduling is on, which NVIDIA's drivers of that time fail with in OptiX programs
 (https://forums.developer.nvidia.com/t/387608).
 
@@ -19,6 +20,8 @@ import subprocess
 DAYS = 7
 # The most moments named, the newest first.
 MOMENTS = 6
+# The driver's words for its own makers, and what they mean to a report's reader.
+MEANS = {'SKEDCHECK05_LOCAL_MEMORY_TOTAL_SIZE': "no memory for a program's stacks"}
 _SPACE = '{http://schemas.microsoft.com/win/2004/08/events/event}'
 
 
@@ -47,6 +50,9 @@ def words(number, texts):
     found = re.match(r'Graphics SM (?:Warp|Global) Exception on \([^)]*\): (.+)', text)
     if found:
         return found.group(1).strip()
+    found = re.match(r'Graphics Exception: (SKEDCHECK\w+)(.*)', text)
+    if found:
+        return found.group(1) + found.group(2).rstrip()[:60] + (' (%s)' % MEANS[found.group(1)] if found.group(1) in MEANS else '')
     text = re.sub(r'\s+', ' ', re.sub(r'\([^)]*\)', '', text)).strip()
     return ('%d %s' % (number, text)).strip()[:120]
 
