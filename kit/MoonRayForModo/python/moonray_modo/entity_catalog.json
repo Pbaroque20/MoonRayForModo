@@ -9017,5 +9017,505 @@
         "type": "Float"
       }
     }
+  },
+  "VintageCamera": {
+    "attributes": {
+      "dof": {
+        "comment": "Off uses a pinhole with the selected lens framing.",
+        "default": true,
+        "group": "Depth of Field",
+        "name": "dof",
+        "type": "Bool",
+        "label": "Trace vintage optics"
+      },
+      "dof_aperture": {
+        "comment": "Enter 1.4 to 16, with values below the lens minimum giving its widest opening.",
+        "default": 2.0,
+        "group": "Depth of Field",
+        "label": "Aperture (f-number)",
+        "name": "dof_aperture",
+        "type": "Float",
+        "min": 1.4,
+        "max": 16.0
+      },
+      "dof_focus_distance": {
+        "default": 2.0,
+        "group": "Depth of Field",
+        "label": "Focus from film (m)",
+        "name": "dof_focus_distance",
+        "type": "Float",
+        "comment": "Minimum 0.5 m from film, about 0.575 m for the 135 mm telephoto and 0.9144 m for the US TLR triplets."
+      },
+      "far": {
+        "comment": "Far clipping plane",
+        "default": 10000.0,
+        "group": "Frustum",
+        "name": "far",
+        "type": "Float"
+      },
+      "film_width_aperture": {
+        "comment": "Scale the aperture of the camera (i.e., the frustum) by this value.",
+        "default": 36.0,
+        "group": "Frustum",
+        "label": "film width aperture",
+        "name": "film_width_aperture",
+        "type": "Float"
+      },
+      "horizontal_film_offset": {
+        "comment": "Horizontal offset of the frustum.",
+        "default": 0.0,
+        "group": "Frustum",
+        "label": "horizontal film offset",
+        "name": "horizontal_film_offset",
+        "type": "Float"
+      },
+      "mb_shutter_bias": {
+        "comment": "Biases the motion blur samples toward one end of the shutter interval.",
+        "default": 0.0,
+        "group": "Motion Blur",
+        "label": "mb shutter bias",
+        "name": "mb_shutter_bias",
+        "type": "Float"
+      },
+      "mb_shutter_close": {
+        "comment": "Frame at which the shutter closes, i.e., the end of the motion blur interval.",
+        "default": 0.25,
+        "group": "Motion Blur",
+        "label": "mb shutter close",
+        "name": "mb_shutter_close",
+        "type": "Float"
+      },
+      "mb_shutter_open": {
+        "comment": "Frame at which the shutter opens, i.e., the beginning of the motion blur interval.",
+        "default": -0.25,
+        "group": "Motion Blur",
+        "label": "mb shutter open",
+        "name": "mb_shutter_open",
+        "type": "Float"
+      },
+      "medium_geometry": {
+        "comment": "The geometry the camera is 'inside' to which you'd like the medium_material applied. (The use case for this is typically partially-submerged cameras)",
+        "group": "Medium",
+        "label": "medium geometry",
+        "name": "medium_geometry",
+        "type": "SceneObject*"
+      },
+      "medium_material": {
+        "comment": "The material the camera is 'inside'. If no medium_geometry is specified, ALL rays will have this initial index of refraction applied.",
+        "group": "Medium",
+        "label": "medium material",
+        "name": "medium_material",
+        "type": "SceneObject*"
+      },
+      "modo_render_camera": {
+        "comment": "Render through this camera, from where this item stands, instead of the Modo camera.",
+        "default": false,
+        "group": "Assignment",
+        "label": "render through this camera",
+        "name": "modo_render_camera",
+        "type": "Bool"
+      },
+      "near": {
+        "comment": "Near clipping plane",
+        "default": 1.0,
+        "group": "Frustum",
+        "name": "near",
+        "type": "Float"
+      },
+      "pixel_aspect_ratio": {
+        "comment": "ratio of pixel size y / x",
+        "default": 1.0,
+        "group": "Frustum",
+        "label": "pixel aspect ratio",
+        "name": "pixel_aspect_ratio",
+        "type": "Float"
+      },
+      "pixel_sample_map": {
+        "comment": "Map indicating the number of pixel samples that should be used per pixel (in uniform sampling mode). This is a multiplier on the global pixel sample count specified in SceneVariables. If the provided map has incompatible dimensions, it will be resized.",
+        "default": "",
+        "group": "Render Masks",
+        "label": "pixel sample map",
+        "name": "pixel_sample_map",
+        "type": "String"
+      },
+      "vertical_film_offset": {
+        "comment": "Vertical offset of the frustum.",
+        "default": 0.0,
+        "group": "Frustum",
+        "label": "vertical film offset",
+        "name": "vertical_film_offset",
+        "type": "Float"
+      },
+      "lens_model": {
+        "name": "lens_model",
+        "type": "Int",
+        "default": 0,
+        "label": "Lens model",
+        "comment": "Select a prime. For a 6x6 frame with the US TLR triplets, set film width to 56 mm and render square.",
+        "group": "Vintage optics",
+        "enum": {
+          "Helios-44-2 58.6 mm f/2": 0,
+          "Cooke Triplet V 35 mm f/7.7": 1,
+          "Tessar 50 mm f/4.5": 2,
+          "Sonnar 85 mm f/2": 3,
+          "Dagor 32 mm f/8": 4,
+          "Petzval Portrait 100 mm f/3.5": 5,
+          "Topogon 24 mm f/6.3": 6,
+          "Heliar 75 mm f/3.5": 7,
+          "Lowenthal Telephoto 135 mm f/4.5": 8,
+          "Retrofocus 35 mm f/2.5": 9,
+          "JP Retrofocus 35 mm f/2.8": 10,
+          "JP Fast Gauss 50 mm f/1.4": 11,
+          "JP Double Gauss 55 mm f/1.8": 12,
+          "JP Compact Telephoto 105 mm f/2.8": 13,
+          "DE Aspheric Wide 28 mm f/2": 14,
+          "DE Compact Triplet 45 mm f/2.8": 15,
+          "DE Extended Gauss 50 mm f/1.4": 16,
+          "DE Compound Triplet 80 mm f/2.8": 17,
+          "US TLR Triplet 85 mm f/3.5": 18,
+          "US TLR Triplet (scaled) 120 mm f/3.5": 19
+        }
+      },
+      "vignette_compensation": {
+        "name": "vignette_compensation",
+        "type": "Float",
+        "default": 0.0,
+        "label": "Vignette compensation (%)",
+        "comment": "Correct 0 to 100 percent of bare-lens falloff in stops. Excludes filters and hood.",
+        "group": "Vintage optics",
+        "min": 0.0,
+        "max": 100.0
+      },
+      "hood_length": {
+        "name": "hood_length",
+        "type": "Float",
+        "default": 0.0,
+        "label": "Hood length (mm)",
+        "comment": "Absorbing hood outside the last mount. Zero disables the hood.",
+        "group": "Vintage optics",
+        "min": 0.0,
+        "max": 300.0
+      },
+      "hood_rear_diameter": {
+        "name": "hood_rear_diameter",
+        "type": "Float",
+        "default": 52.0,
+        "label": "Hood base diameter (mm)",
+        "comment": "Clear opening at the lens or outermost filter ring.",
+        "group": "Vintage optics",
+        "min": 0.1,
+        "max": 500.0
+      },
+      "hood_front_diameter": {
+        "name": "hood_front_diameter",
+        "type": "Float",
+        "default": 0.0,
+        "label": "Hood mouth diameter (mm)",
+        "comment": "Zero matches the base for a straight tube. Larger values flare out.",
+        "group": "Vintage optics",
+        "min": 0.0,
+        "max": 500.0
+      },
+      "lens_haze": {
+        "name": "lens_haze",
+        "type": "Float",
+        "default": 0.0,
+        "label": "Haze coverage (%)",
+        "comment": "Microdroplet projected area in percent. Use 0 to 10.",
+        "group": "Vintage optics"
+      },
+      "lens_dust": {
+        "name": "lens_dust",
+        "type": "Float",
+        "default": 0.0,
+        "label": "Dust coverage (%)",
+        "comment": "Mineral dust projected area in percent. Use 0 to 10.",
+        "group": "Vintage optics"
+      },
+      "iris_rotation": {
+        "name": "iris_rotation",
+        "type": "Float",
+        "default": 0.0,
+        "label": "Iris angle (degrees)",
+        "comment": "Rotation of the selected lens blades when stopped down.",
+        "group": "Vintage optics"
+      },
+      "physical_exposure": {
+        "name": "physical_exposure",
+        "type": "Bool",
+        "default": false,
+        "label": "Physical exposure",
+        "comment": "Retain aperture light loss relative to f/2. Otherwise compensate for nominal f-number.",
+        "group": "Vintage optics"
+      },
+      "lens_dispersion": {
+        "name": "lens_dispersion",
+        "type": "Bool",
+        "default": false,
+        "label": "RGB dispersion",
+        "comment": "Trace a stratified wavelength band per sample. Use high sample counts with adaptive sampling off.",
+        "group": "Vintage optics"
+      },
+      "front_filter": {
+        "name": "front_filter",
+        "type": "SceneObject*",
+        "interface": "DISPLAYFILTER",
+        "label": "Front filter",
+        "group": "Vintage optics",
+        "comment": "Link dwVintageFilter items in order from lens to scene. Empty slots are skipped."
+      },
+      "front_filter_2": {
+        "name": "front_filter_2",
+        "type": "SceneObject*",
+        "interface": "DISPLAYFILTER",
+        "label": "Front filter 2",
+        "group": "Vintage optics",
+        "comment": "Link dwVintageFilter items in order from lens to scene. Empty slots are skipped."
+      },
+      "front_filter_3": {
+        "name": "front_filter_3",
+        "type": "SceneObject*",
+        "interface": "DISPLAYFILTER",
+        "label": "Front filter 3",
+        "group": "Vintage optics",
+        "comment": "Link dwVintageFilter items in order from lens to scene. Empty slots are skipped."
+      },
+      "front_filter_4": {
+        "name": "front_filter_4",
+        "type": "SceneObject*",
+        "interface": "DISPLAYFILTER",
+        "label": "Front filter 4",
+        "group": "Vintage optics",
+        "comment": "Link dwVintageFilter items in order from lens to scene. Empty slots are skipped."
+      }
+    },
+    "category": "camera",
+    "category_label": "Cameras",
+    "placed": true,
+    "source": "vintage/generate.py"
+  },
+  "VintageFilter": {
+    "category": "displayfilter",
+    "category_label": "Display Filters",
+    "placed": false,
+    "source": "vintage/film.py",
+    "attributes": {
+      "input": {
+        "type": "SceneObject*",
+        "interface": "RENDEROUTPUT",
+        "label": "Film input",
+        "comment": "Linear RGB. Use Beauty unless chaining display filters.",
+        "name": "input"
+      },
+      "transmission": {
+        "type": "Rgb",
+        "default": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "group": "Front filter",
+        "label": "Glass transmission",
+        "comment": "RGB transmission from 0 to 1. Link from a dwVintageCamera to enable.",
+        "name": "transmission"
+      },
+      "diffusion": {
+        "type": "Float",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 10.0,
+        "group": "Front filter",
+        "label": "Diffusion (%)",
+        "comment": "Particle area coverage, 0 to 10 percent. Requires a dwVintageCamera link.",
+        "name": "diffusion"
+      },
+      "diffusion_profile": {
+        "type": "Int",
+        "default": 0,
+        "enum": {
+          "Standard": 0,
+          "Broad": 1,
+          "Tight": 2
+        },
+        "group": "Front filter",
+        "label": "Diffusion profile",
+        "comment": "Particle distribution for Mie scattering.",
+        "name": "diffusion_profile"
+      },
+      "glass_thickness": {
+        "type": "Float",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 12.0,
+        "group": "Front filter",
+        "label": "Glass thickness (mm)",
+        "comment": "Zero preserves the thin sheet. Positive thickness enables refraction and Fresnel losses.",
+        "name": "glass_thickness"
+      },
+      "glass_spacing": {
+        "type": "Float",
+        "default": 5.0,
+        "min": 0.1,
+        "max": 100.0,
+        "group": "Front filter",
+        "label": "Lens gap (mm)",
+        "comment": "Air gap from the front lens or preceding mount lip to this glass.",
+        "name": "glass_spacing"
+      },
+      "ring_diameter": {
+        "type": "Float",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 500.0,
+        "group": "Front filter",
+        "label": "Ring opening (mm)",
+        "comment": "Clear inner diameter. Zero disables clipping by the ring.",
+        "name": "ring_diameter"
+      },
+      "mount_depth": {
+        "type": "Float",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 100.0,
+        "group": "Front filter",
+        "label": "Mount depth (mm)",
+        "comment": "Lip extending beyond the glass toward the scene. Also spaces the next filter or hood.",
+        "name": "mount_depth"
+      },
+      "reflection_scale": {
+        "type": "Float",
+        "default": 1.0,
+        "min": 0.0,
+        "max": 1.0,
+        "group": "Front filter",
+        "label": "Surface reflection",
+        "comment": "Multiplier on Fresnel reflection, from ideal antireflection to uncoated glass.",
+        "name": "reflection_scale"
+      },
+      "ghosts": {
+        "type": "Bool",
+        "default": true,
+        "group": "Front filter",
+        "label": "Trace ghosts",
+        "comment": "Include internal round trips and the reflection from the front lens element.",
+        "name": "ghosts"
+      },
+      "stock": {
+        "type": "Int",
+        "default": 1,
+        "enum": {
+          "Bypass": 0,
+          "Warm negative": 1,
+          "Silver monochrome": 2,
+          "Portra 400": 3,
+          "Ektar 100": 4,
+          "Gold 200": 5
+        },
+        "group": "Film",
+        "label": "Film stock",
+        "comment": "Bypass leaves the optical filter active.",
+        "name": "stock"
+      },
+      "exposure": {
+        "type": "Float",
+        "default": 0.0,
+        "min": -8.0,
+        "max": 8.0,
+        "group": "Film",
+        "label": "Exposure (stops)",
+        "comment": "Applied before halation and the stock curve.",
+        "name": "exposure"
+      },
+      "grain": {
+        "type": "Float",
+        "default": 0.025,
+        "min": 0.0,
+        "max": 0.2,
+        "group": "Film",
+        "label": "Grain",
+        "comment": "Seeded grain, strongest in the midtones.",
+        "name": "grain"
+      },
+      "film_width_mm": {
+        "type": "Float",
+        "default": 0.0,
+        "min": 0.0,
+        "max": 250.0,
+        "group": "Film",
+        "label": "Film width (mm)",
+        "comment": "Zero reads the active camera gate. Fallback is 36 mm. Positive values override the width.",
+        "name": "film_width_mm"
+      },
+      "grain_size_um": {
+        "type": "Float",
+        "default": 35.0,
+        "min": 1.0,
+        "max": 500.0,
+        "group": "Film",
+        "label": "Grain spacing (microns)",
+        "comment": "Pitch of the grain pattern on film. Subpixel grain is averaged.",
+        "name": "grain_size_um"
+      },
+      "grain_motion": {
+        "type": "Int",
+        "default": 0,
+        "enum": {
+          "Locked": 0,
+          "Per frame": 1,
+          "Evolving": 2
+        },
+        "group": "Film",
+        "label": "Grain motion",
+        "comment": "Locked, independent exposures, or continuous changes.",
+        "name": "grain_motion"
+      },
+      "grain_period": {
+        "type": "Int",
+        "default": 1,
+        "min": 1,
+        "group": "Film",
+        "label": "Frames per pattern",
+        "comment": "Hold or blend between consecutive patterns over this many frames.",
+        "name": "grain_period"
+      },
+      "halation_um": {
+        "type": "Float",
+        "default": 150.0,
+        "min": 1.0,
+        "max": 1000.0,
+        "group": "Film",
+        "label": "Halation sigma (microns)",
+        "comment": "Standard deviation of the returned light on the film plane.",
+        "name": "halation_um"
+      },
+      "seed": {
+        "type": "Int",
+        "default": 17,
+        "group": "Film",
+        "label": "Grain seed",
+        "comment": "Use the same seed for repeatable grain.",
+        "name": "seed"
+      },
+      "halation": {
+        "type": "Float",
+        "default": 0.12,
+        "min": 0.0,
+        "max": 1.0,
+        "group": "Film",
+        "label": "Halation",
+        "comment": "Spread bright exposures into nearby pixels before development.",
+        "name": "halation"
+      },
+      "mix": {
+        "type": "Float",
+        "default": 1.0,
+        "min": 0.0,
+        "max": 1.0,
+        "group": "Film",
+        "label": "Film mix",
+        "comment": "Zero passes through the input unchanged.",
+        "name": "mix"
+      }
+    }
   }
 }

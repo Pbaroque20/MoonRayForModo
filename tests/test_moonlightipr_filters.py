@@ -75,7 +75,7 @@ class Notices(unittest.TestCase):
         self.assertEqual(len([w for w in warnings if 'Shadows' in w]), 1)
 
 
-@unittest.skipIf(runtime_with_program() is None, 'No runtime with modo_display_filters.exe')
+@unittest.skipIf(runtime_with_program() is None, 'No runtime with modo_display_filters.exe and dwVintageFilter')
 class KeptRunning(unittest.TestCase):
     def test_its_pictures_are_a_run_of_its_own(self):
         from moonray_modo import native

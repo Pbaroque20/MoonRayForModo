@@ -44,7 +44,7 @@ STARTING = {'EnvLight': {'modo_replace_environment': True, 'visible_in_camera': 
 MODO_LENS_CAMERAS = ('PerspectiveCamera', 'OrthographicCamera', 'TiltShiftCamera')
 # The perspective cameras: MoonRay's own, and the tilt-shift camera the plugin adds to it (tools/port_tilt_shift.py),
 # which is one with a lens that can tilt (lens_tilt, tilt_direction) and the film offset as its shift.
-PERSPECTIVE_CAMERAS = ('PerspectiveCamera', 'TiltShiftCamera')
+PERSPECTIVE_CAMERAS = ('PerspectiveCamera', 'TiltShiftCamera', 'VintageCamera')
 # What the tilt-shift camera has that a perspective camera has not, left out where it is written as one (camera_lines).
 TILT_ATTRIBUTES = ('lens_tilt', 'tilt_direction')
 
@@ -275,7 +275,7 @@ def channels(name):
     return result
 
 
-INTERFACES = {'LIGHT': 'light', 'LIGHTFILTER': 'lightfilter', 'CAMERA': 'camera', 'GEOMETRY': 'geometry', 'VOLUME': 'volume',
+INTERFACES = {'DISPLAYFILTER': 'displayfilter', 'LIGHT': 'light', 'LIGHTFILTER': 'lightfilter', 'CAMERA': 'camera', 'GEOMETRY': 'geometry', 'VOLUME': 'volume',
               # What a display filter takes in: one of the render's outputs, or another display filter.
               'RENDEROUTPUT': 'renderoutput'}
 # Lengths, angles and sizes cannot be negative; MoonRay's schema seldom says so itself.
@@ -286,7 +286,7 @@ def choice_labels(name, key):
     """(value, popup name, label) for an attribute with named values, in value order."""
     spec = catalog()[name]['attributes'][key]
     internal = dict(next(choices for k, _, _, _, choices in channels(name) if k == key))
-    return [(number, internal[number], ' '.join(word.capitalize() for word in label.replace('_', ' ').split()))
+    return [(number, internal[number], label if name=='VintageCamera' and key=='lens_model' else ' '.join(word.capitalize() for word in label.replace('_', ' ').split()))
             for label, number in sorted(spec['enum'].items(), key=lambda entry: entry[1])]
 
 
@@ -626,6 +626,8 @@ def located(entity, scene_filename, warnings):
 
 def value(entity, key):
     """An attribute as authored, or MoonRay's default when it was left alone."""
+    if key == 'focal' and entity['class'] == 'VintageCamera':
+        return vintage_prime(value(entity, 'lens_model'))[1]
     if key in entity['parameters']:
         return entity['parameters'][key]
     return catalog()[entity['class']]['attributes'].get(key, {}).get('default')
@@ -1217,7 +1219,7 @@ def proxy(name, number):
 # The MoonRay cameras that are Modo cameras: Modo's own camera item with the class's attributes added as a package
 # (camera_package), so that Modo's viewport lists them, looks through them by their lens and draws their resolution
 # gate as it does for any camera. The bake camera is not: it renders from a mesh's UVs and has no view.
-VIEWED_CAMERAS = ('DomeMaster3DCamera', 'FisheyeCamera', 'OrthographicCamera', 'PerspectiveCamera', 'SphericalCamera', 'TiltShiftCamera')
+VIEWED_CAMERAS = ('DomeMaster3DCamera', 'FisheyeCamera', 'OrthographicCamera', 'PerspectiveCamera', 'SphericalCamera', 'TiltShiftCamera', 'VintageCamera')
 CAMERA_PACKAGE_PREFIX = 'moonray.cameraKind.'
 CAMERA_NEAR = 0.001
 
@@ -1547,8 +1549,23 @@ WIDEST_VIEW = 150.0
 MODO_FILM = .036
 
 
+# dwVintageCamera's primes: name, focal length (mm) and widest f-number, by lens_model (vintage/profiles.py; kept in
+# step by vintage/generate.py --kit).
+VINTAGE_PRIMES = (('Helios-44-2', 58.6, 2.0), ('Cooke Triplet V', 35.0, 7.7), ('Tessar', 50.0, 4.5), ('Sonnar', 85.0, 2.0), ('Dagor', 32.0, 8.0), ('Petzval Portrait', 100.0, 3.5), ('Topogon', 24.0, 6.3), ('Heliar', 75.0, 3.5), ('Lowenthal Telephoto', 135.0, 4.5), ('Retrofocus', 35.0, 2.5), ('JP Retrofocus', 35.0, 2.8), ('JP Fast Gauss', 50.0, 1.4), ('JP Double Gauss', 55.0, 1.8), ('JP Compact Telephoto', 105.0, 2.8), ('DE Aspheric Wide', 28.0, 2), ('DE Compact Triplet', 45.0, 2.8), ('DE Extended Gauss', 50.0, 1.4), ('DE Compound Triplet', 80.0, 2.8), ('US TLR Triplet', 85.0, 3.5), ('US TLR Triplet (scaled)', 120.0, 3.5))
+
+
+def vintage_prime(index):
+    index = int(index)
+    if not 0 <= index < len(VINTAGE_PRIMES):
+        raise ValueError('Unknown VintageCamera lens_model')
+    return VINTAGE_PRIMES[index]
+
+
 def lens_inputs(name):
     """The attributes modo_lens() reads for a camera class."""
+    if name == 'VintageCamera':
+        # A prime has no focal length of its own: its lens model's.
+        return ('lens_model', 'film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset')
     return {'PerspectiveCamera': ('focal', 'film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset'),
             'TiltShiftCamera': ('focal', 'film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset'),
             'OrthographicCamera': ('film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset'),
@@ -1568,7 +1585,7 @@ def modo_lens(name, number, target=1.0):
     lens = {'filmFit': 'horizontal', 'projType': 'persp', 'offsetX': 0.0, 'offsetY': 0.0}
     if name in PERSPECTIVE_CAMERAS:
         film = max(1e-3, number('film_width_aperture'))
-        lens.update(focalLen=max(1e-3, number('focal')) / 1000.0, apertureX=film / 1000.0,
+        lens.update(focalLen=(vintage_prime(number('lens_model'))[1] if name == 'VintageCamera' else max(1e-3, number('focal'))) / 1000.0, apertureX=film / 1000.0,
                     offsetX=number('horizontal_film_offset') / 1000.0, offsetY=number('vertical_film_offset') / 1000.0)
         return lens
     if name == 'OrthographicCamera':
@@ -1641,6 +1658,9 @@ def reference(entities, name, interface, owner):
         if len(found) > 1:
             raise ValueError('%s refers to %s, which is the name of more than one display filter' % (owner, name))
         return 'RenderOutput(%s)' % _string(INPUT_PREFIX + name)
+    # A dwVintageCamera's front filter slots take dwVintageFilter items alone (vintage/film.py).
+    if interface == 'DISPLAYFILTER':
+        entities = [e for e in entities if e['class'] == 'VintageFilter']
     category = {'LIGHT': 'light', 'LIGHTFILTER': 'lightfilter', 'CAMERA': 'camera', 'GEOMETRY': 'geometry', 'VOLUME': 'volume'}.get(interface)
     found = [e for e in entities if name in (e['name'], e['identity'])
              and (category is None or catalog()[e['class']]['category'] == category)]
@@ -1796,6 +1816,8 @@ FILTER_PREFIX = 'displayfilter_'
 # which the preview shows as pink), with the render output each starts on. None where no output of the render is
 # that picture (a tangent space filter's dPds), which the artist must give it.
 FILTER_INPUTS = {
+    # dwVintageFilter develops the picture from Beauty unless chained (vintage/film.py).
+    'VintageFilter': {'input': 'Beauty'},
     'BlendDisplayFilter': {'input1': 'Beauty', 'input2': 'Beauty'},
     'OpDisplayFilter': {'input1': 'Beauty', 'input2': 'Beauty'},
     'ClampDisplayFilter': {'input': 'Beauty'}, 'ColorCorrectDisplayFilter': {'input': 'Beauty'},
@@ -2211,6 +2233,13 @@ def camera_view(camera, entity, matrix, note):
     lens and settings. None for a camera it has no reading of. note(what) records what is left out."""
     import math
     name = entity['class']
+    if name == 'VintageCamera':
+        # MoonLightIPR has no glass tracer: the prime's framing alone, its optics left to MoonRay.
+        prime, _, wide = vintage_prime(value(entity, 'lens_model'))
+        # Said as "MoonLightIPR leaves out <what> of <the camera>."
+        note("the %s's glass, haze, front filters and hood (MoonRay traces them): it keeps the framing" % prime)
+        entity = dict(entity, parameters=dict(entity['parameters'], bokeh=False, bokeh_angle=0., stereo_view=0,
+                                              dof_aperture=max(wide, value(entity, 'dof_aperture'))))
     view = dict(camera, matrix=matrix, dof=False, film_offset=[0.0, 0.0], pixel_aspect=1.0, projection_values=[0.0, 0.0, 0.0, 0.0])
     view.pop('matrix_close', None)
     view.pop('focal_mm_close', None)
