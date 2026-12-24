@@ -562,6 +562,54 @@ test-results/booleans-drag; a tester's scene of 30 CAD parts, 683 K triangles, a
   mid-frame, then rendered to the end: the same picture as the last scene loaded whole (0.00% mean, worst 16x16 block
   0.0003 a pixel; 3.8% on the CPU lane before the fix).
 
+## 19. The start on all threads (2026-12-24)
+
+A car of 10.3 million triangles (213 meshes, 548 MB of arrays, 1,827 textures, 13 lights that show four pictures of 6 to
+10 million texels) had its first picture 5.7 s after the session started, with everything kept that is kept between
+sessions (shaders, tessellations; i7-4930K, RTX 3090). Six of its steps worked on one thread:
+
+- **The binary scene read record by record** (`binary_records.h`). A record is one object with its values, written once by
+  the kit (`rdlb.py`), and MoonRay makes objects on any thread, so each record goes to a BinaryReader of its own with a
+  manifest of one record, the heaviest first. 0.74 s to 0.34 s.
+- **The canonical copy** (`../rdl_scene_index.h`). Attributes are read side by side and put down in the order they were
+  found, so the edits are the same ones in the same order; the replica's are checked and set object by object, an object's
+  own one after another. A value written as one block is checked by its length alone, where it was copied to be let go.
+  Capture 0.50 s to 0.13 s, replica 0.68 s to 0.22 s. The index between them (0.25 s) is as it was.
+- **The lights' pictures side by side** (`cpu_scene.h`, `lightPictures`). All that the scene's lights show and the session
+  does not hold are read and tabulated before the lights are, up to four at a time, no more than 168 million texels together
+  (`room.h`). One that cannot be read is left to its light, which says so as before.
+- **A picture's own rows** (`build::eachRow`): flipping, correcting, weighing and tabulating a level, a row at a time on
+  every thread. The four pictures 1.19 s to 0.35 s; one of that size with colour corrections 7.8-13.4 s to 1.0-1.5 s.
+- **Kept tessellations read beside the plan** (`cpu_scene.h`, `KeptReads`). The plan reads the head of a mesh's file, which
+  is all it goes by, and leaves its arrays to up to eight threads; it waits for them once every mesh has been gone through.
+  The meshes' step 0.73 s to 0.38 s. A file cut short is found out then, after its mesh was planned: it is let go and the
+  scene prepared again without it, so that it costs time and never a mesh.
+- **The processor's meshes** (`async_cpu.h`, `makeOwn`). Each mesh's own Embree tree is made side by side, the heaviest
+  first, no more than four million triangles at a time (`room.h`). The processor's scene 0.80 s to 0.35 s, beside the
+  graphics card's lane.
+
+First picture 5.7 s to 3.0 s. What is left of it: the scene's text 0.2 s, the index 0.25, the lights' pictures 0.37 and the
+GPU programs out of OptiX's cache 1.0 beside each other, the picture itself 0.3. Beginning the graphics card's lane with the
+process, before the scene is read, was tried: 0.1 s sooner, for a context that has to change hands (it belongs to the thread
+that feeds it). Not kept.
+
+**From a disk.** All of that is with the files in the system's memory. After the machine's restart they come from the disk,
+and from a hard disk the same start waited 11 s for 519 MB of kept tessellations and 5.5 s for the lights' pictures, read by
+several threads at once from different places. The pictures are read through one after another first (`build::bringIn`; a
+file found in memory is left at its first block). For the rest a session writes down what its start read, a file a line, in
+the file `XPU2_SESSION_FILES_NOTE` names (`noteFiles`): its program and libraries, its GPU programs, the kept tessellations,
+the lights' pictures, OptiX's cache. The kit reads those through the next time Modo opens the scene, while Modo is at it
+(`opening.py`).
+
+Nothing in it changes a value. The edits and the replica have the same digests as before on this car and on the AC Cobra;
+the lights' tables are the same bytes in 18 cases (three pictures, each in the four ways a light lays it out, turned, and
+colour corrected); and both cars rendered to the end on the graphics card, as finals (`XPU2_SESSION_MODE=1`, no path
+guiding), are the same to the bit.
+Realtime's finished pictures are not the same to the bit from one run to the next of one build either.
+
+A session without the kit's switches works out whether each mesh is an open sheet (`openSurface`, 3.4 s of this car on one
+thread): time a start with `MOONRAY_MODO_OPEN_MESH_REFRACTION=0`, as the kit has it unless it is turned on.
+
 ## Order
 
 As of 2026-10-30, where it could be checked against the code:

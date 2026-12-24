@@ -97,6 +97,19 @@ class Textures(unittest.TestCase):
         self.assertEqual(current['groupMask'],.8)
         self.assertNotIn('groupMask',used)
 
+    def test_group_closes_its_effects_in_one_order(self):
+        from moonray_modo.compositing import Groups
+        # The maps a group is closed with are named as they are made, so an order of a set's (another in every Modo) gave
+        # a scene opened again other names, and what was written of it before could not be compared with it.
+        names=['roughness','diffuseColor','specularColor','metallic','normal','height','opacity','emissiveColor']
+        def closed(used):
+            order=[]
+            groups=Groups(dict({name:0. for name in names},groupMask=1.),None,lambda before,after,group,mask,effect:order.append(effect) or after)
+            groups.select([{'id':'g','opacity':1}]);groups.used|=set(used);groups.finish()
+            return order
+        self.assertEqual(closed(names),sorted(names))
+        self.assertEqual(closed(reversed(names)),sorted(names))
+
     def test_group_rejects_invalid_opacity_and_non_normal_blend(self):
         from moonray_modo.compositing import Groups
         for group in ({'id':'x','opacity':float('nan')},

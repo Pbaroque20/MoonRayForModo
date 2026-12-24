@@ -12,11 +12,10 @@ read from Modo as before."""
 import hashlib
 import json
 import os
-import pickle
 import threading
 
-# The form of a kept reading: one kept in another is not taken.
-FORM = 1
+# The form of a kept reading: one kept in another is not taken. 2: its rows' runs beside its pickle (runs.py).
+FORM = 2
 # Each scene file's digest, with how the file stood as it was taken (_stands); one is taken at a time.
 _DIGESTS = {}
 _DIGESTING = threading.Lock()
@@ -226,7 +225,8 @@ def load(held_key):
         # The rows Modo handed over are known to the scene's digest by evaluated's hook (scene_digest.FLAT), set as it
         # loads: a reading taken from here never read Modo, and hashing its rows failed ("unmarshallable object").
         from . import evaluated  # noqa: F401
-        scene = pickle.loads(held[0])
+        from . import runs
+        scene = runs.thaw(held[0])
     except Exception:
         return None
     if held[1] is None or files(scene) != held[1]:
@@ -236,9 +236,10 @@ def load(held_key):
 
 
 def freeze(scene):
-    """A reading just made, as bytes, before anything is changed in it; None where it cannot be."""
+    """A reading just made, as it stands before anything is changed in it (runs.freeze); None where it cannot be."""
     try:
-        return pickle.dumps(scene, protocol=pickle.HIGHEST_PROTOCOL)
+        from . import runs
+        return runs.freeze(scene)
     except Exception:
         return None
 

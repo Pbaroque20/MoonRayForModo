@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Raphael Tobar
 // Native RDL attributes -> owned indexed bytes -> a separate native SceneContext.
-// Capture/apply only while the native scene is quiescent on its coordinator.
+// Capture/apply only while the native scene is quiescent on its coordinator, which shares the work out over the machine's
+// threads: attributes are read side by side, and set side by side where they are different objects'.
 #pragma once
 #include <scene_rdl2/scene/rdl2/rdl2.h>
 #include "indexed_scene.h"
+#include <atomic>
 #include <cstring>
+#include <mutex>
+#include <system_error>
 #include <type_traits>
 
 namespace xpu2::rdlindex {
@@ -14,6 +18,20 @@ using namespace indexed;
 inline std::string objectId(const std::string& name) { return "o:"+std::to_string(name.size())+":"+name; }
 inline std::string attributeId(const std::string& object, const std::string& name) {
     return "a:"+std::to_string(object.size())+":"+object+std::to_string(name.size())+":"+name;
+}
+// f(i) for each i below n, on the machine's threads where there are as many as few. The first failure goes to the caller,
+// once every thread has left.
+template<class F> inline void each(size_t n,const F& f,size_t few=256) {
+    const unsigned threads=n<few?1u:unsigned(std::min<size_t>(n,std::max(1u,std::min(32u,std::thread::hardware_concurrency()))));
+    std::atomic<size_t> next{0};std::mutex failing;std::exception_ptr failed;
+    const auto work=[&]{
+        for(size_t i;(i=next.fetch_add(1,std::memory_order_relaxed))<n;)
+            try{f(i);}catch(...){std::lock_guard<std::mutex> lock(failing);if(!failed)failed=std::current_exception();next.store(n);}
+    };
+    std::vector<std::thread> pool;
+    try{for(unsigned t=1;t<threads;++t)pool.emplace_back(work);}catch(const std::system_error&){} // fewer threads then
+    work();for(auto& t:pool)t.join();
+    if(failed)std::rethrow_exception(failed);
 }
 struct Writer {
     Bytes bytes;
@@ -30,6 +48,7 @@ struct Reader {
         if(size>bytes.size()-offset)throw std::invalid_argument("Truncated indexed RDL attribute");
         std::memcpy(data,bytes.data()+offset,size);offset+=size;
     }
+    void skip(size_t size) {if(size>remaining())throw std::invalid_argument("Truncated indexed RDL attribute");offset+=size;}
     size_t remaining() const{return bytes.size()-offset;}
     void finish() const {if(remaining())throw std::invalid_argument("Trailing indexed RDL bytes");}
 };
@@ -101,6 +120,18 @@ template<class Container> struct SequenceCodec {
     }
 };
 template<class T,class A> struct Codec<std::vector<T,A>> : SequenceCodec<std::vector<T,A>> {};
+// A value looked over and not kept: one written as a block is right where its bytes are there (a heavy scene's half
+// gigabyte was copied to be let go).
+template<class T> struct Check {static void run(Reader& r){Codec<T>::get(r);}};
+template<class T,class A> struct Check<std::vector<T,A>> {
+    static void run(Reader& r) {
+        if constexpr(SequenceCodec<std::vector<T,A>>::block) {
+            const auto count=Codec<uint64_t>::get(r);
+            if(count>r.remaining()/sizeof(T))throw std::invalid_argument("Truncated indexed RDL attribute");
+            r.skip(size_t(count)*sizeof(T));
+        }else Codec<std::vector<T,A>>::get(r);
+    }
+};
 template<> struct Codec<rdl::BoolVector> : SequenceCodec<rdl::BoolVector> {};
 template<> struct Codec<rdl::SceneObjectIndexable> : SequenceCodec<rdl::SceneObjectIndexable> {};
 #define XPU2_ATTRIBUTE_TYPES(M) \
@@ -141,7 +172,7 @@ inline void applyAttribute(const Bytes& bytes,rdl::SceneContext& context,bool va
     for(int step=0;step<(blur?2:1);++step) {
         auto time=step?rdl::TIMESTEP_END:rdl::TIMESTEP_BEGIN;
         switch(attr->getType()) {
-#define DECODE(K,T) case rdl::K:{auto value=Codec<rdl::T>::get(r);if(!validateOnly)obj->set(name,value,time);break;}
+#define DECODE(K,T) case rdl::K:{if(validateOnly)Check<rdl::T>::run(r);else{auto value=Codec<rdl::T>::get(r);obj->set(name,value,time);}break;}
         XPU2_ATTRIBUTE_TYPES(DECODE)
 #undef DECODE
         default:throw std::invalid_argument("Unsupported indexed attribute");
@@ -184,6 +215,10 @@ struct Capture {
 };
 inline Capture capture(const rdl::SceneContext& context,const View& base,bool full=false) {
     Capture result;
+    // What is to be read, then read side by side, then put down in the order it was found.
+    struct Wanted {const rdl::SceneObject* object;const rdl::Attribute* attribute;std::string id;Writer made;};
+    struct Changed {const rdl::SceneObject* object;std::string id;std::set<std::string> attributes;size_t end;};
+    std::vector<Wanted> wanted;std::vector<Changed> changed;
     for(auto it=context.beginSceneObject();it!=context.endSceneObject();++it) {
         const auto& obj=*it->second;auto id=objectId(obj.getName());
         bool created=!base->entities.count(id);++result.objects;
@@ -193,13 +228,32 @@ inline Capture capture(const rdl::SceneContext& context,const View& base,bool fu
             const auto& attr=**a;auto aid=attributeId(obj.getName(),attr.getName());attributes.insert(aid);
             if(!created&&!full&&base->entities.count(aid)&&!obj.isAttributeSet(&attr)&&
                sameBinding(obj,attr,*base->entities.at(aid)))continue;
-            auto w=encodeAttribute(obj,attr);++result.attributes;result.bytes+=w.bytes.size();
-            result.edits.push_back({aid,Kind::Attribute,{{field(attr),std::move(w.bytes)}},std::move(w.dependencies),{}});
+            wanted.push_back({&obj,&attr,std::move(aid),{}});
         }
-        Writer metadata;Codec<std::string>::put(metadata,obj.getName());Codec<std::string>::put(metadata,obj.getSceneClass().getName());
-        result.edits.push_back({id,kind(obj),{{Field::Parameters,std::move(metadata.bytes)}},std::move(attributes),{}});
+        changed.push_back({&obj,std::move(id),std::move(attributes),wanted.size()});
+    }
+    each(wanted.size(),[&](size_t i) {auto& w=wanted[i];w.made=encodeAttribute(*w.object,*w.attribute);});
+    result.attributes=wanted.size();result.edits.reserve(wanted.size()+changed.size());
+    // (An edit's bytes are moved into it: given in a list, they were copied, half a gigabyte of a heavy scene's.)
+    const auto put=[&](std::string id,Kind of,Field which,Bytes bytes,std::set<std::string> dependencies) {
+        result.edits.emplace_back();auto& edit=result.edits.back();
+        edit.id=std::move(id);edit.kind=of;edit.fields.emplace(which,std::move(bytes));edit.dependencies=std::move(dependencies);
+    };
+    size_t at=0;
+    for(auto& object:changed) {
+        for(;at<object.end;++at) {
+            auto& w=wanted[at];result.bytes+=w.made.bytes.size();
+            put(std::move(w.id),Kind::Attribute,field(*w.attribute),std::move(w.made.bytes),std::move(w.made.dependencies));
+        }
+        Writer metadata;Codec<std::string>::put(metadata,object.object->getName());Codec<std::string>::put(metadata,object.object->getSceneClass().getName());
+        put(std::move(object.id),kind(*object.object),Field::Parameters,std::move(metadata.bytes),std::move(object.attributes));
     }
     return result;
+}
+// The object an attribute's record is of.
+inline std::string attributeOwner(const Bytes& bytes) {
+    Reader r{bytes};if(Codec<uint32_t>::get(r)!=0x31494158)throw std::invalid_argument("Unknown indexed RDL encoding");
+    return Codec<std::string>::get(r);
 }
 inline void apply(const View& scene,rdl::SceneContext& target,bool full=false) {
     if(!full&&!scene->changes.removed.empty())throw std::invalid_argument("Native removals require a fresh replica");
@@ -216,10 +270,16 @@ inline void apply(const View& scene,rdl::SceneContext& target,bool full=false) {
         auto name=Codec<std::string>::get(r),cls=Codec<std::string>::get(r);r.finish();
         target.createSceneObject(cls,name);
     }
-    // Validate all changed values before any attribute is applied.
-    for(bool validation:{true,false})for(const auto* entity:attributes) {
+    // An object's attributes are set one after another, the objects side by side: setting one touches its object alone.
+    std::vector<std::vector<const Bytes*>> owned;std::unordered_map<std::string,size_t> owners;
+    for(const auto* entity:attributes) {
         if(entity->buffers.size()!=1)throw std::invalid_argument("Invalid attribute record");
-        applyAttribute(entity->buffers.begin()->second->ready(),target,validation);
+        const Bytes& bytes=entity->buffers.begin()->second->ready();
+        const auto found=owners.emplace(attributeOwner(bytes),owned.size());
+        if(found.second)owned.emplace_back();
+        owned[found.first->second].push_back(&bytes);
     }
+    // Validate all changed values before any attribute is applied.
+    for(bool validation:{true,false})each(owned.size(),[&](size_t i) {for(const Bytes* bytes:owned[i])applyAttribute(*bytes,target,validation);});
 }
 } // namespace xpu2::rdlindex

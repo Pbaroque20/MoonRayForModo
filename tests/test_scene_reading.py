@@ -48,15 +48,15 @@ class SceneReading(unittest.TestCase):
         # A fresh interpreter, where nothing has loaded evaluated yet, as at a cold start.
         import subprocess
         code = '''
-import sys, pathlib, tempfile, pickle
+import sys, pathlib, tempfile
 sys.path.insert(0, %r)
 from array import array
-from moonray_modo import cache_folder, scene_reading
+from moonray_modo import cache_folder, runs, scene_reading
 from moonray_modo.rows import Rows
 cache_folder._HELD.update(root=pathlib.Path(tempfile.mkdtemp()), scene=True)
 scene_reading.files = lambda scene: []
 rows = Rows(array('f', [0.0, 1.0, 2.0]), 3, 'row:test')
-cache_folder.keep('Scenes', ('k',), (pickle.dumps({'meshes': [{'vertices': rows}]}), []))
+cache_folder.keep('Scenes', ('k',), (runs.freeze({'meshes': [{'vertices': rows}]}), []))
 held = scene_reading.load(('k',))
 from moonray_modo.scene_digest import content
 print(content(held['meshes'][0]['vertices']))

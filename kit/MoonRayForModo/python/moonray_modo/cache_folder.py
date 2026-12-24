@@ -11,6 +11,7 @@ mesh simplified and packed for MoonLightIPR, or simplified for MoonRay's realtim
 it is asked for, the same mesh in the same cut, however the scene was opened."""
 import os
 import pickle
+import struct
 import tempfile
 import threading
 import uuid
@@ -218,9 +219,9 @@ def kept(kind, signature):
         return None
     path = _file(kind, signature)
     try:
-        with path.open('rb') as stream:
-            held = pickle.load(stream)
-    except (OSError, EOFError, pickle.UnpicklingError, AttributeError, ValueError):
+        from . import runs
+        held = runs.load(str(path))
+    except (OSError, EOFError, pickle.UnpicklingError, AttributeError, ValueError, struct.error):
         with _LOCK:
             _MISSED[0] += 1
         return None
@@ -243,8 +244,9 @@ def keep(kind, signature, value):
     staged = path.with_name(path.name + '.' + uuid.uuid4().hex[:8] + '.tmp')
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        from . import runs
         with staged.open('wb') as stream:
-            pickle.dump((repr(signature), value), stream, protocol=pickle.HIGHEST_PROTOCOL)
+            runs.dump((repr(signature), value), stream)
         os.replace(staged, path)
     except (OSError, pickle.PicklingError, TypeError, AttributeError):
         try:

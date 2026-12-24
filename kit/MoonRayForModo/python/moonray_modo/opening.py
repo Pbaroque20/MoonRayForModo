@@ -11,13 +11,17 @@ command listener is told of scene.open as it begins, with the file's name in it,
 - the scene file's digest is taken, which a kept reading is found by (scene_reading.key);
 - so is the digest of the kit's modules that make a reading (scene_reading.reading_code), 1.8 s of a first start on a hard disk;
 - the reading kept when this file was last read (scene_reading.last) is read through once, for Windows to hold it in memory by
-  the time it is asked for: that car's is 918 MB, six seconds of a hard disk. Modo's own reading of the disk goes before it.
+  the time it is asked for: that car's is 918 MB, six seconds of a hard disk. Modo's own reading of the disk goes before it;
+- and then what XPU2 read from the disk when it last started on this scene, as it noted it (files_note): its own program, the
+  tessellations it kept and the lights' pictures, 12 s of that car's first start after the machine's.
 
 Nothing waits for any of it: what is not done yet when a start asks for it is done then, as it was before."""
 import ctypes
 import os
 
 BLOCK = 16 * 1024 * 1024
+# What XPU2 noted is read through up to this much together, and no file of more than the second.
+NOTED, LARGEST = 3 * 1024 ** 3, 1024 ** 3
 # What a file is read at here: the disk's lowest priority (FILE_IO_PRIORITY_HINT_INFO, IoPriorityHintVeryLow).
 _PRIORITY_CLASS, _VERY_LOW = 12, 0
 _heard = {}
@@ -86,8 +90,42 @@ def _work(path, turn):
         kept = scene_reading.last(path, digest)
         if kept is not None:
             read_through(kept, lambda: _opened[0] == turn)
+        noted_through(path, lambda: _opened[0] == turn)
     except Exception:
         pass    # a start does what is left, and says what is wrong
+
+
+def files_note(path=None):
+    """Where XPU2 notes what its start on a scene read from the disk (XPU2_SESSION_FILES_NOTE, a file a line), for the next
+    time that scene is opened: the scene file path's, the open scene's where None. '' where nothing is to be noted: a scene
+    never saved, or the Scene cache off."""
+    from . import cache_folder, scene_reading
+    try:
+        if not cache_folder.scene_cache():
+            return ''
+        if path is None:
+            import lx
+            path = lx.eval1('query sceneservice scene.file ? current')
+        return str(scene_reading._note(path).with_suffix('.files')) if path else ''
+    except Exception:
+        return ''
+
+
+def noted_through(path, wanted=lambda: True):
+    """What XPU2 noted for the scene file path (files_note), read through in the order noted. How many bytes were."""
+    note = files_note(path)
+    if not note or not os.path.isfile(note):
+        return 0
+    with open(note, 'r', encoding='utf-8', errors='replace') as stream:
+        files = stream.read().splitlines()
+    done = 0
+    for file in files:
+        try:
+            if wanted() and file and done + os.path.getsize(file) <= NOTED and os.path.getsize(file) <= LARGEST:
+                done += read_through(file, wanted)
+        except (OSError, ValueError):
+            continue    # gone since
+    return done
 
 
 def read_through(path, wanted=lambda: True):

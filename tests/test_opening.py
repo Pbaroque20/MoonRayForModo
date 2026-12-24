@@ -202,6 +202,93 @@ class Ahead(Kept):
             self.assertEqual(opening.read_through(str(self.scene)), 20000)
 
 
+class Noted(Kept):
+    """What XPU2 read from the disk as it started on a scene (its own files, kept tessellations, the lights' pictures), noted by it
+    for the next time the scene is opened."""
+    def note(self, *files):
+        note = pathlib.Path(opening.files_note(str(self.scene)))
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_bytes('\n'.join(str(file) for file in files).encode('utf-8') + b'\n')
+        return note
+
+    def file(self, name, size):
+        path = self.root / name
+        path.write_bytes(b'x' * size)
+        return path
+
+    def through(self, LARGEST=opening.LARGEST, NOTED=opening.NOTED):
+        read = []
+
+        def one(path, wanted):
+            read.append(pathlib.Path(path).name)
+            return os.path.getsize(path)
+        with patch.object(opening, 'read_through', side_effect=one), patch.multiple(opening, LARGEST=LARGEST, NOTED=NOTED):
+            return opening.noted_through(str(self.scene)), read
+
+    def test_each_scene_file_has_its_own_beside_the_readings(self):
+        note = pathlib.Path(opening.files_note(str(self.scene)))
+        self.assertEqual(note.parent, scene_reading._note(str(self.scene)).parent)
+        self.assertEqual(note.stem, scene_reading._note(str(self.scene)).stem)
+        self.assertNotEqual(note, scene_reading._note(str(self.scene)))
+        self.assertNotEqual(opening.files_note(str(self.root / 'other.lxo')), str(note))
+
+    def test_the_open_scenes_where_none_is_given(self):
+        lx = types.ModuleType('lx')
+        asked = []
+
+        def eval1(query):
+            asked.append(query)
+            return self.open
+        lx.eval1 = eval1
+        with patch.dict(sys.modules, {'lx': lx}):
+            self.open = str(self.scene)
+            self.assertEqual(opening.files_note(), opening.files_note(str(self.scene)))
+            self.open = None     # a scene never saved
+            self.assertEqual(opening.files_note(), '')
+        self.assertEqual(asked, ['query sceneservice scene.file ? current'] * 2)
+
+    def test_none_with_the_scene_cache_off(self):
+        self.note(self.file('a.dll', 10))
+        cache_folder._HELD['scene'] = False
+        self.assertEqual(opening.files_note(str(self.scene)), '')
+        self.assertEqual(self.through(), (0, []))
+
+    def test_read_through_in_the_order_noted(self):
+        self.assertEqual(self.through(), (0, []))     # nothing noted yet
+        self.note(self.file('moonray_xpu2.exe', 30), self.root / 'gone.x2g', '', self.file('b.x2g', 20), self.file('a.hdr', 10))
+        self.assertEqual(self.through(), (60, ['moonray_xpu2.exe', 'b.x2g', 'a.hdr']))
+
+    def test_not_a_file_too_large_nor_more_than_so_much_together(self):
+        self.note(self.file('a', 30), self.file('b', 60), self.file('c', 40), self.file('d', 31), self.file('e', 10))
+        self.assertEqual(self.through(LARGEST=50, NOTED=80), (80, ['a', 'c', 'e']))
+
+    def test_no_further_once_another_scene_is_opened(self):
+        self.note(self.file('a', 30), self.file('b', 30), self.file('c', 30))
+        turns = iter([True, False, False])
+        with patch.object(opening, 'read_through', side_effect=lambda path, wanted: 30) as read:
+            self.assertEqual(opening.noted_through(str(self.scene), lambda: next(turns)), 30)
+        self.assertEqual(read.call_count, 1)
+
+    def test_read_after_the_kept_reading(self):
+        self.note(self.file('a.x2g', 10))
+        key = ('scene', scene_reading.FORM, scene_reading._named(str(self.scene)), scene_reading.file_digest(str(self.scene)))
+        cache_folder.keep('Scenes', key, 'held')
+        scene_reading.noted('Scenes', key)
+        read = []
+        with patch.object(opening, 'read_through', side_effect=lambda path, wanted: read.append(pathlib.Path(path).name) or 1), \
+                patch.object(scene_reading, 'reading_code', return_value='code'):
+            self.assertTrue(opening.ahead(str(self.scene)))
+            self.assertTrue(self.until(lambda: len(read) == 2))
+        self.assertEqual(read, [cache_folder._file('Scenes', key).name, 'a.x2g'])
+
+    def test_a_start_of_xpu2_is_told_where_to_note(self):
+        session = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/persistent.py').read_text(encoding='utf-8')
+        launch = session[session.index('    def _launch(self'):session.index('    def _dispatch')]
+        self.assertIn("env.insert('XPU2_SESSION_FILES_NOTE',opening.files_note())", launch)
+        engine = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
+        self.assertIn('L"XPU2_SESSION_FILES_NOTE"', engine)
+
+
 class Each(unittest.TestCase):
     def test_in_the_items_order(self):
         seen = set()

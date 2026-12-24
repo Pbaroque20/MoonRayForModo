@@ -41,7 +41,9 @@ class Groups:
         group, previous, parent_used = self.stack.pop()
         mask = self.current['groupMask'] if 'groupMask' in self.used else None
         affected = self.used - {'groupMask'}
-        for effect in affected:
+        # In one order: a set's is another in every Modo, and the maps made here were named by it, so that a scene opened again
+        # was written with its maps under other names.
+        for effect in sorted(affected):
             if self.scoped_blend:
                 self.current[effect] = self.scoped_blend(previous[effect],self.current[effect],group,mask,effect)
             else:

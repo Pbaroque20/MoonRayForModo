@@ -13,6 +13,7 @@
 #include "points_core.h"
 #include "cpu_jobs.h"
 #include "multi_device.h"
+#include "room.h"
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -244,10 +245,83 @@ struct CpuScene {
         rtcSetSceneFlags(scene, cpuSceneFlags(*plan, true));
         rtcSetSceneBuildQuality(scene, cpuTwoLevels(*plan) ? RTC_BUILD_QUALITY_LOW : RTC_BUILD_QUALITY_HIGH);
         curveSets.resize(plan->meshes.size());
+        makeOwn();
         for (unsigned i = 0; i < plan->meshes.size(); ++i) add(i);
         rtcCommitScene(scene);
         if (volumes) rtcCommitScene(volumes);
         device->check();
+    }
+    // The scene of a triangle mesh alone (two levels).
+    RTCScene ownOf(const cpu::MeshData& m, bool singleSided) const {
+        RTCScene inner = rtcNewScene(device->handle);
+        cpu::need(inner, "Embree scene failure");
+        rtcSetSceneFlags(inner, cpuSceneFlags(*plan));
+        rtcSetSceneBuildQuality(inner, RTC_BUILD_QUALITY_HIGH);
+        RTCGeometry g = rtcNewGeometry(device->handle, RTC_GEOMETRY_TYPE_TRIANGLE);
+        cpu::need(g, "Embree geometry failure");
+        void* v = rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3, sizeof(surface::V3), m.positions.size());
+        auto* tr = rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3, sizeof(cpu::Tri), m.triangles.size());
+        if (!v || !tr) {
+            rtcReleaseGeometry(g);
+            rtcReleaseScene(inner);
+            throw cpu::Unsupported("Embree allocation failure");
+        }
+        std::memcpy(v, m.positions.data(), m.positions.size() * sizeof(surface::V3));
+        std::memcpy(tr, m.triangles.data(), m.triangles.size() * sizeof(cpu::Tri));
+        rtcSetGeometryMask(g, 0xffffffffu);
+        if (singleSided) {
+            rtcSetGeometryIntersectFilterFunction(g, modoCameraBackFaceFilter);  // Modo's Double Sided off
+        }
+        rtcSetGeometryBuildQuality(g, RTC_BUILD_QUALITY_HIGH);
+        rtcCommitGeometry(g);
+        rtcAttachGeometryByID(inner, g, 0);
+        rtcReleaseGeometry(g);
+        rtcCommitScene(inner);
+        return inner;
+    }
+    // Every mesh's own scene at once, the heaviest begun first, four million triangles together at most (Embree spreads a large
+    // one over the machine itself): a small one it builds on one thread, and a car's 213 made one after another left most of
+    // the machine idle. add finds them made; what fails here it meets again, and says.
+    void makeOwn() {
+        std::vector<std::pair<const cpu::MeshData*, bool>> wanted;
+        std::set<std::pair<const cpu::MeshData*, bool>> seen;
+        std::vector<std::shared_ptr<const cpu::MeshData>> data;
+        for (unsigned i = 0; i < plan->meshes.size(); ++i) {
+            const std::pair<const cpu::MeshData*, bool> key{plan->meshes[i].data.get(), plan->meshes[i].singleSided};
+            if (!ownScene(i) || own.count(key) || !seen.insert(key).second) continue;
+            wanted.push_back(key);
+            data.push_back(plan->meshes[i].data);
+        }
+        if (wanted.size() < 2) return;
+        std::vector<size_t> order(wanted.size());
+        for (size_t k = 0; k < order.size(); ++k) order[k] = k;
+        std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return wanted[a].first->triangles.size() > wanted[b].first->triangles.size(); });
+        std::vector<RTCScene> made(wanted.size(), nullptr);
+        std::atomic<size_t> next{0};
+        Room::Gate triangles(4000000);
+        const auto work = [&] {
+            for (size_t k; (k = next.fetch_add(1)) < order.size();) {
+                try {
+                    const size_t at = order[k];
+                    const Room room(triangles, wanted[at].first->triangles.size());
+                    cpu::openSurface(*wanted[at].first);
+                    made[at] = ownOf(*wanted[at].first, wanted[at].second);
+                } catch (...) {
+                }
+            }
+        };
+        std::vector<std::thread> pool;
+        try {
+            for (size_t t = 1; t < std::min<size_t>(wanted.size(), std::max(1u, std::thread::hardware_concurrency())); ++t) pool.emplace_back(work);
+        } catch (const std::system_error&) {  // fewer threads then
+        }
+        work();
+        for (auto& t : pool) t.join();
+        for (size_t k = 0; k < wanted.size(); ++k)
+            if (made[k]) {
+                own[wanted[k]] = made[k];
+                ownData.push_back(std::move(data[k]));
+            }
     }
     // Mesh i's geometry, as geometry i of the scene (or of the volumes' scene, where it bounds a volume).
     // A mesh's transform as Embree's 3x4 column-major: an instance's, or none (its positions are placed already).
@@ -266,30 +340,8 @@ struct CpuScene {
         if (ownScene(i)) {
             RTCScene& inner = own[{&m, plan->meshes[i].singleSided}];
             if (!inner) {
-                inner = rtcNewScene(device->handle);
-                cpu::need(inner, "Embree scene failure");
+                inner = ownOf(m, plan->meshes[i].singleSided);
                 ownData.push_back(plan->meshes[i].data);
-                rtcSetSceneFlags(inner, cpuSceneFlags(*plan));
-                rtcSetSceneBuildQuality(inner, RTC_BUILD_QUALITY_HIGH);
-                RTCGeometry g = rtcNewGeometry(device->handle, RTC_GEOMETRY_TYPE_TRIANGLE);
-                cpu::need(g, "Embree geometry failure");
-                void* v = rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3, sizeof(surface::V3), m.positions.size());
-                auto* tr = rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3, sizeof(cpu::Tri), m.triangles.size());
-                if (!v || !tr) {
-                    rtcReleaseGeometry(g);
-                    throw cpu::Unsupported("Embree allocation failure");
-                }
-                std::memcpy(v, m.positions.data(), m.positions.size() * sizeof(surface::V3));
-                std::memcpy(tr, m.triangles.data(), m.triangles.size() * sizeof(cpu::Tri));
-                rtcSetGeometryMask(g, 0xffffffffu);
-                if (plan->meshes[i].singleSided) {
-                    rtcSetGeometryIntersectFilterFunction(g, modoCameraBackFaceFilter);  // Modo's Double Sided off
-                }
-                rtcSetGeometryBuildQuality(g, RTC_BUILD_QUALITY_HIGH);
-                rtcCommitGeometry(g);
-                rtcAttachGeometryByID(inner, g, 0);
-                rtcReleaseGeometry(g);
-                rtcCommitScene(inner);
             }
             RTCGeometry g = rtcNewGeometry(device->handle, RTC_GEOMETRY_TYPE_INSTANCE);
             cpu::need(g, "Embree geometry failure");

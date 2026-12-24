@@ -32,6 +32,7 @@
 #undef far
 #include <OpenImageDenoise/oidn.h>  // types only: the library is loaded at run time (CpuDenoiser)
 #include "async_render.h"
+#include "binary_records.h"
 #include "visibility_first.h"
 #include "outline_blocks.h"
 #include "../../native-port/modo_protocol_line.h"
@@ -324,14 +325,17 @@ struct Programs {
     std::string uniform, material, chain, maps, lights, lobes, volumes, dwa, dwaLobes, extras, volumeMaps;
     std::string rhea;  // Rhea's light alone (async_rhea.cu); none in a folder made before it
 };
+// Those files in the order Programs holds them.
+std::vector<fs::path> programFiles(const fs::path& folder) {
+    return {folder / "async_gpu.ptx", folder / "material" / "async_material.ptx", folder / "adaptive" / "async_adaptive.ptx",
+            folder / "maps" / "async_maps.ptx", folder / "lights" / "async_lights.ptx", folder / "lobes" / "async_lobes.ptx",
+            folder / "volumes" / "async_volumes.ptx", folder / "dwa" / "async_dwa.ptx", folder / "dwalobes" / "async_dwalobes.ptx",
+            folder / "extras" / "async_extras.ptx", folder / "volumemaps" / "async_volumes.ptx", folder / "rhea" / "async_rhea.ptx"};
+}
 Programs programs(const fs::path& folder) {
-    return {fileText(folder / "async_gpu.ptx"), fileText(folder / "material" / "async_material.ptx"),
-            fileText(folder / "adaptive" / "async_adaptive.ptx"), fileText(folder / "maps" / "async_maps.ptx"),
-            fileText(folder / "lights" / "async_lights.ptx"), fileText(folder / "lobes" / "async_lobes.ptx"),
-            fileText(folder / "volumes" / "async_volumes.ptx"), fileText(folder / "dwa" / "async_dwa.ptx"),
-            fileText(folder / "dwalobes" / "async_dwalobes.ptx"), fileText(folder / "extras" / "async_extras.ptx"),
-            fileText(folder / "volumemaps" / "async_volumes.ptx"),
-            fs::exists(folder / "rhea" / "async_rhea.ptx") ? fileText(folder / "rhea" / "async_rhea.ptx") : std::string()};
+    const std::vector<fs::path> f = programFiles(folder);
+    return {fileText(f[0]), fileText(f[1]), fileText(f[2]), fileText(f[3]), fileText(f[4]), fileText(f[5]), fileText(f[6]), fileText(f[7]),
+            fileText(f[8]), fileText(f[9]), fileText(f[10]), fs::exists(f[11]) ? fileText(f[11]) : std::string()};
 }
 
 // card: the graphics card, CUDA's numbering (multi_device.h).
@@ -733,6 +737,38 @@ Args parse(int argc, char** argv) {
 // read as MoonRay reads the file (BinaryReader), without the gigabyte or so of a heavy scene's geometry going to the
 // disk and back.
 bool modoBinaryMemory(const std::string& ref) { return ref.rfind("modo-memory-rdlb:", 0) == 0; }
+// The view of a mapping, let go with it.
+struct MappedView {
+    HANDLE mapping;
+    const void* data;
+    ~MappedView() {
+        if (data) UnmapViewOfFile(data);
+        CloseHandle(mapping);
+    }
+};
+// A binary scene as it lies in memory: two big-endian lengths, the manifest's and the payload's, then each (rdlb.py;
+// BinaryReader::fromStream).
+void readBinaryScene(rdl::SceneContext& context, const unsigned char* data, std::uint64_t size) {
+    auto length = [&](size_t at) { std::uint64_t v = 0; for (int k = 0; k < 8; ++k) v = (v << 8) | data[at + k]; return v; };
+    const std::uint64_t manifest = length(0), payload = length(8);
+    if (manifest > size - 16 || payload > size - 16 - manifest) throw std::runtime_error("Shared binary scene is truncated");
+    readBinaryRecords(context, data + 16, size_t(manifest), data + 16 + manifest, size_t(payload));
+}
+// The same in a file (the scene as it was last written, which the kit has a start begin with: head_start.py), mapped: its
+// lists go to the scene as from shared memory.
+bool modoBinaryFile(const std::string& ref) { return ref.size() > 5 && ref.compare(ref.size() - 5, 5, ".rdlb") == 0; }
+void readBinaryFile(rdl::SceneContext& context, const std::string& name) {
+    lights::build::bringIn(name);
+    HANDLE file = CreateFileW(fs::u8path(name).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot open the binary scene " + name);
+    LARGE_INTEGER size{};
+    HANDLE mapping = GetFileSizeEx(file, &size) && size.QuadPart >= 16 ? CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr) : nullptr;
+    CloseHandle(file);
+    if (!mapping) throw std::runtime_error("Cannot map the binary scene " + name);
+    const MappedView view{mapping, MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0)};
+    if (!view.data) throw std::runtime_error("Cannot map the binary scene " + name);
+    readBinaryScene(context, static_cast<const unsigned char*>(view.data), std::uint64_t(size.QuadPart));
+}
 void readBinaryMemory(rdl::SceneContext& context, const std::string& ref) {
     const size_t start = 17, split = ref.find(':', start);
     if (split == std::string::npos) throw std::runtime_error("Invalid shared binary scene reference");
@@ -745,22 +781,64 @@ void readBinaryMemory(rdl::SceneContext& context, const std::string& ref) {
     if (size < 16 || size > (64ull << 30)) throw std::runtime_error("Shared binary scene of an invalid size");
     HANDLE mapping = OpenFileMappingA(FILE_MAP_READ, FALSE, name.c_str());
     if (!mapping) throw std::runtime_error("Shared binary scene unavailable");
-    const auto* data = static_cast<const unsigned char*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, size_t(size)));
-    if (!data) {
-        CloseHandle(mapping);
-        throw std::runtime_error("Cannot map shared binary scene");
+    const MappedView view{mapping, MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, size_t(size))};
+    if (!view.data) throw std::runtime_error("Cannot map shared binary scene");
+    readBinaryScene(context, static_cast<const unsigned char*>(view.data), size);
+}
+
+// What a start on this scene read from the disk, for the kit to have in the system's memory the next time Modo opens the
+// scene (opening.py): the program's own files, its GPU programs, the kept tessellations, the lights' pictures and OptiX's
+// cache, a line a file, in the file XPU2_SESSION_FILES_NOTE names. Written once the tessellations made now are in the cache, and
+// again where a later plan of the session took others.
+void noteFiles(const cpu::Plan& plan) {
+    static const std::wstring to = [] {
+        const wchar_t* named = _wgetenv(L"XPU2_SESSION_FILES_NOTE");
+        return std::wstring(named ? named : L"");
+    }();
+    if (to.empty()) return;
+    static std::mutex lock;
+    static std::set<fs::path> noted;
+    std::lock_guard<std::mutex> g(lock);
+    const size_t before = noted.size();
+    {
+        auto& c = cpu::geometryCacheCounts();
+        std::lock_guard<std::mutex> held(c.lock);
+        noted.insert(c.files.begin(), c.files.end());
     }
-    struct Held {
-        HANDLE mapping;
-        const void* data;
-        ~Held() { UnmapViewOfFile(data); CloseHandle(mapping); }
-    } held{mapping, data};
-    // Two big-endian lengths, the manifest's and the payload's, then each (rdlb.py; BinaryReader::fromStream).
-    auto length = [&](size_t at) { std::uint64_t v = 0; for (int k = 0; k < 8; ++k) v = (v << 8) | data[at + k]; return v; };
-    const std::uint64_t manifest = length(0), payload = length(8);
-    if (manifest > size - 16 || payload > size - 16 - manifest) throw std::runtime_error("Shared binary scene is truncated");
-    rdl::BinaryReader(context).fromBytes(std::string(reinterpret_cast<const char*>(data) + 16, size_t(manifest)),
-                                         std::string(reinterpret_cast<const char*>(data) + 16 + manifest, size_t(payload)));
+    for (const auto& image : plan.lightImages) noted.insert(fs::u8path(image->key.substr(0, image->key.find('|'))));
+    if (noted.size() == before) return;
+    std::string text;
+    const auto line = [&text](const fs::path& file) { text += file.u8string() + "\n"; };
+    wchar_t windows[MAX_PATH] = L"";
+    const size_t below = GetSystemWindowsDirectoryW(windows, MAX_PATH);
+    HMODULE modules[1024];
+    DWORD held = 0;
+    if (K32EnumProcessModules(GetCurrentProcess(), modules, sizeof modules, &held))
+        for (DWORD k = 0; k < std::min<DWORD>(1024, held / sizeof modules[0]); ++k) {
+            std::wstring name(32768, L'\0');
+            name.resize(GetModuleFileNameW(modules[k], name.data(), DWORD(name.size())));
+            // Windows' own are there already; the graphics driver's stand among them.
+            if (_wcsnicmp(name.c_str(), windows, below) == 0 && name.find(L"DriverStore") == std::wstring::npos) continue;
+            line(name);
+        }
+    std::wstring self(32768, L'\0');
+    self.resize(GetModuleFileNameW(nullptr, self.data(), DWORD(self.size())));
+    std::error_code none;
+    for (const auto& file : programFiles(fs::path(self).parent_path()))
+        if (fs::exists(file, none)) line(file);
+    for (const auto& file : noted) line(file);
+    if (const fs::path cache = fs::path(async::optixCacheFolder()) / "optix7cache.db"; fs::exists(cache, none)) line(cache);
+    cpu::cacheWrite([text = std::move(text)] {
+        const fs::path path(to), part(to + L".part");
+        std::error_code ignored;
+        fs::create_directories(path.parent_path(), ignored);
+        {
+            std::ofstream out(part, std::ios::binary | std::ios::trunc);
+            out << text;
+            if (!out) return;
+        }
+        fs::rename(part, path, ignored);
+    });
 }
 
 // One file the kit names: a path, "modo-memory:<length>:<name>", text it holds in shared memory, or
@@ -772,6 +850,7 @@ bool readInto(rdl::SceneContext& context, const std::string& name) {
         return text.find("RenderOutput(") != std::string::npos;
     }
     if (modoBinaryMemory(name)) readBinaryMemory(context, name);
+    else if (modoBinaryFile(name)) readBinaryFile(context, name);
     else rdl::readSceneFromFile(name, context);
     return true;
 }
@@ -1393,6 +1472,7 @@ struct Scene {
         {const auto& c = cpu::geometryCacheCounts();
             if (c.reused || c.saved)
                 std::printf("MoonRay XPU2: tessellation cache: %u meshes reused (%zu MB read), %u saved\n", c.reused.load(), c.reusedBytes.load() >> 20, c.saved.load());}
+        noteFiles(*plan);
         std::printf("MoonRay XPU2: geometry: %zu MB of positions and triangles, of a %zu MB budget; the GPU holds %zu MB of a %zu MB budget, %u meshes left to the CPU\n",
                     plan->bytes >> 20, geometryBudget() >> 20, plan->gpuBytes >> 20, gpuGeometryBudget() == ~size_t(0) ? size_t(0) : gpuGeometryBudget() >> 20, plan->cpuOnlyMeshes);
         const auto& subd = cpu::subdTimes();
@@ -1443,6 +1523,7 @@ struct Scene {
         if (coarsePlan && coarsePlan->aovs) aov::outputOrder() = coarsePlan->aovs->order;
         auto full = cpu::prepare(replica, frame, coarsePlan, limits, assetRoot(), cpu::Domain::SurfaceTextures, true, true);
         if (cancel && cancel->load()) throw cpu::Cancelled{};  // its CPU scene not built for nothing
+        noteFiles(*full);
         // Where the full geometry's time went, beside the coarse first pass: the plan by its stages, then the CPU's scene.
         const auto sceneBegan = std::chrono::steady_clock::now();
         auto scene = std::make_unique<async::CpuScene>(full);

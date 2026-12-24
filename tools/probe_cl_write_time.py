@@ -5,13 +5,13 @@
 where the geometry adapter's quick ways are there. PROBE_READING: a file of the Scene cache's Scenes folder; twice, the second
 with everything written once before; PROBE_PROFILE=1: with where the time goes. PROBE_DETAIL=fine: as the preview window's
 realtime writes it, its dense meshes made lighter. PROBE_HANDS: how many threads look at the meshes (ahead.HANDS). With a
-digest of what was written, to hold one version of the code against another. PROBE_OUT/<PROBE_LABEL>.txt and .rdla."""
+digest of what was written, to hold one version of the code against another. PROBE_OUT/<PROBE_LABEL>.txt and .rdla;
+PROBE_KEEP=1: its lists too (.rdlb), and the camera's change alone (-camera.rdla), a scene to start XPU2 on without Modo."""
 import cProfile
 import hashlib
 import io
 import os
 import pathlib
-import pickle
 import pstats
 import threading
 import time
@@ -24,13 +24,12 @@ lines = []
 
 def work():
     try:
+        from moonray_modo import evaluated, runs  # noqa: F401  (evaluated's hook for the rows)
         began = time.perf_counter()
-        with open(os.environ['PROBE_READING'], 'rb') as stream:
-            signature, (frozen, standing) = pickle.load(stream)
+        signature, (frozen, standing) = runs.load(os.environ['PROBE_READING'])
         read = time.perf_counter()
-        from moonray_modo import evaluated  # noqa: F401  (its hook for the rows)
-        scene = pickle.loads(frozen)
-        lines.append('file read %.2f s, unpickled %.2f s, %d meshes, %d MB' % (read - began, time.perf_counter() - read, len(scene['meshes']), len(frozen) >> 20))
+        scene = runs.thaw(frozen)
+        lines.append('file read %.2f s, thawed %.2f s, %d meshes, %d MB' % (read - began, time.perf_counter() - read, len(scene['meshes']), sum(len(run) * run.itemsize for run in frozen.held) >> 20))
         del frozen
         if os.environ.get('PROBE_DETAIL'):
             scene['_geometry_detail'] = os.environ['PROBE_DETAIL']
@@ -52,7 +51,11 @@ def work():
             lines.append('written: text %s, lists %s' % (hashlib.blake2b(text.encode('utf-8'), digest_size=12).hexdigest(),
                                                          hashlib.blake2b(bytes(pieces), digest_size=12).hexdigest()))
             if not turn:
-                (out / (os.environ.get('PROBE_LABEL', 'write') + '.rdla')).write_text(text, encoding='utf-8')
+                label = os.environ.get('PROBE_LABEL', 'write')
+                (out / (label + '.rdla')).write_bytes(text.encode('utf-8'))
+                if os.environ.get('PROBE_KEEP') == '1':
+                    (out / (label + '.rdlb')).write_bytes(bytes(pieces))
+                    (out / (label + '-camera.rdla')).write_bytes(rdla.camera_delta(scene).encode('utf-8'))
             if profile:
                 shown = io.StringIO()
                 held = pstats.Stats(profile, stream=shown)

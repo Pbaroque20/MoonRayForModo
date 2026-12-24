@@ -11,6 +11,7 @@ from array import array
 from hashlib import blake2b
 from itertools import accumulate
 import ctypes
+import pickle
 
 # The geometry adapter (bin/MoonRayGeometry.lx), where it has the arithmetic below (MR_uv_transform, MR_zigzag4):
 # set by evaluated once it has loaded it. Without it, the plugin's own Python does the same.
@@ -364,6 +365,12 @@ class Rows:
     def __reduce__(self):
         return (Rows, (self.data, self.width, self.digest))
 
+    def __reduce_ex__(self, protocol):
+        # Its run beside the pickle where the pickler takes it (runs.py).
+        if protocol < 5 or not isinstance(self.data, array):
+            return self.__reduce__()
+        return _rows, (type(self), pickle.PickleBuffer(self.data), self.data.typecode, self.width, self.digest)
+
 
 class Faces(Rows):
     """Faces, read as the list of each face's corners: a run of corners cut by a run of corner counts."""
@@ -419,6 +426,12 @@ class Faces(Rows):
     def __reduce__(self):
         return (Faces, (self.data, self.counts, self.digest))
 
+    def __reduce_ex__(self, protocol):
+        if protocol < 5 or not isinstance(self.data, array) or not isinstance(self.counts, array):
+            return self.__reduce__()
+        return _faces, (pickle.PickleBuffer(self.data), self.data.typecode, pickle.PickleBuffer(self.counts), self.counts.typecode,
+                        self.uniform, self.digest)
+
 
 class Singles(Rows):
     """Numbers one to a row, read as the one-number lists a weight map's values were ([v] for each point or corner,
@@ -450,6 +463,29 @@ class Singles(Rows):
 
     def __reduce__(self):
         return (Singles, (self.data, self.digest))
+
+
+def taken(held, kind):
+    """A run of numbers taken back from a pickle: the array it was read into (runs.load), else one of its bytes."""
+    if isinstance(held, array):
+        return held
+    made = array(kind)
+    made.frombytes(held)
+    return made
+
+
+def _rows(cls, held, kind, width, digest):
+    made = cls.__new__(cls)
+    Rows.__init__(made, taken(held, kind), width, digest)
+    return made
+
+
+def _faces(held, kind, sizes, sizes_kind, uniform, digest):
+    """Faces as they were kept: whether they are all of one size is known (asked again of a car's, 0.3 s)."""
+    made = Faces.__new__(Faces)
+    Rows.__init__(made, taken(held, kind), uniform or 1, digest)
+    made.uniform, made.counts, made._starts = uniform, taken(sizes, sizes_kind), None
+    return made
 
 
 def run(data, width, digest):

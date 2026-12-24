@@ -4,6 +4,8 @@
 // levels, colour correcting it, and tabulating the distributions as ImageDistribution::init does, quirks included:
 // each level's weights are read from level 0 at that level's texel centres, its size is the base size shifted
 // (whatever size the file gives an odd level), and a texture of fewer than three channels fills only those.
+// A large level's rows are shared out over the machine's threads, each row's work its own: a picture of ten million texels
+// held a scene's start for a third of a second, and for thirteen where its light corrects its colours.
 //
 // Adapted from MoonRay pbr/core/Distribution.cc and ImageColorCorrect.ispc, Apache-2.0, copyright 2023-2024
 // DreamWorks Animation LLC; see MOONRAY_LICENSE.txt.
@@ -11,12 +13,20 @@
 #include "light_image.h"
 #include "shade_colorcorrect.h"
 #include "remote_files.h"
+#include "room.h"
 #include <OpenImageIO/imageio.h>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 namespace xpu2::interactive::lights {
@@ -60,6 +70,41 @@ struct ImageData {
 };
 
 namespace build {
+// f(y) for each of h rows of w texels, on the machine's threads where they are many. f must not throw, nor touch another row's.
+template <class F> void eachRow(size_t w, size_t h, const F& f) {
+    const unsigned threads = w * h < 65536 ? 1u : std::max(1u, std::min(32u, std::thread::hardware_concurrency()));
+    std::atomic<size_t> next{0};
+    const auto work = [&] {
+        for (size_t y; (y = next.fetch_add(1, std::memory_order_relaxed)) < h;) f(U32(y));
+    };
+    std::vector<std::thread> pool;
+    try {
+        for (unsigned t = 1; t < threads; ++t) pool.emplace_back(work);
+    } catch (const std::system_error&) {  // fewer threads then
+    }
+    work();
+    for (std::thread& t : pool) t.join();
+}
+// The texels of the pictures being made: where several are asked for at once, those of 8192 x 4096 go four at a time and
+// larger ones one after another. As read, a texel takes sixteen bytes beside the twelve it keeps.
+inline Room::Gate& pictureRoom() {
+    static Room::Gate gate(size_t(160) << 20);
+    return gate;
+}
+// A file brought into the system's memory, one at a time, before several are decoded at once: a hard disk asked for four
+// pictures together went back and forth between them, 5.5 s for a car's lights. Not one that is there already, or on a disk
+// that gives a gigabyte a second.
+inline void bringIn(const std::string& file) {
+    static std::mutex turn;
+    std::ifstream in(std::filesystem::u8path(file), std::ios::binary);
+    if (!in) return;
+    std::vector<char> block(size_t(4) << 20);
+    std::lock_guard<std::mutex> lock(turn);
+    const auto began = std::chrono::steady_clock::now();
+    in.read(block.data(), std::streamsize(block.size()));
+    if (std::chrono::steady_clock::now() - began < std::chrono::milliseconds(4)) return;
+    while (in) in.read(block.data(), std::streamsize(block.size()));
+}
 // GuideDistribution1D::tabulateCdf over cdf[offset, offset + size) holding the weights.
 inline float tabulate(std::vector<float>& cdfs, std::vector<U32>& guides, Dist1D& d) {
     float* cdf = cdfs.data() + d.offset;
@@ -106,6 +151,7 @@ inline std::shared_ptr<ImageData> buildImage(const ImageSettings& s) {
     auto in = xpu2::remote::open(s.file, proxy);
     if (!in) throw std::runtime_error("Image file \"" + s.file + "\" does not exist.");
     OIIO::ImageSpec spec = in->spec();
+    const Room room(build::pictureRoom(), size_t(std::max(spec.width, 1)) * size_t(std::max(spec.height, 1)));
     auto out = std::make_shared<ImageData>();
     out->key = s.key();
     int width = 0, height = 0, widthAbove = 0, heightAbove = 0;
@@ -133,12 +179,15 @@ inline std::shared_ptr<ImageData> buildImage(const ImageSettings& s) {
             throw std::runtime_error("Cannot read image file: \"" + s.file + "\" (" + in->geterror() + ")");
         // Flipped (MoonRay's frame buffers run from the bottom), three channels.
         const size_t base = out->pixels.size();
+        if (level == 0) out->pixels.reserve(size_t(w) * h * 4 + 64);  // the levels after it: a third of it, in three channels
         out->pixels.resize(base + size_t(w) * h * 3, 0.0f);
         const int copy = nc < 3 ? nc : 3;
-        for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x)
-                for (int c = 0; c < copy; ++c)
-                    out->pixels[base + (size_t(y) * w + x) * 3 + c] = input[(size_t(h - 1 - y) * w + x) * nc + c];
+        build::eachRow(size_t(w), size_t(h), [&](U32 y) {
+            float* to = out->pixels.data() + base + size_t(y) * w * 3;
+            const float* from = input.data() + (size_t(h - 1) - y) * w * nc;
+            for (int x = 0; x < w; ++x, to += 3, from += nc)
+                for (int c = 0; c < copy; ++c) to[c] = from[c];
+        });
         out->levels.push_back({U32(width >> level), U32(height >> level), U32(base), 0});
         actual.push_back({U32(w), U32(h)});
     }
@@ -176,17 +225,20 @@ inline std::shared_ptr<ImageData> buildImage(const ImageSettings& s) {
     if (gammaOn || saturationOn || contrastOn || gainOffsetOn || temperatureOn) {
         const float eps = 0.000001f;
         const float gx = 1.0f / std::max(eps, s.gamma[0]), gy = 1.0f / std::max(eps, s.gamma[1]), gz = 1.0f / std::max(eps, s.gamma[2]);
-        for (size_t i = 0; i < out->pixels.size(); i += 3) {
-            float r = out->pixels[i], g = out->pixels[i + 1], b = out->pixels[i + 2];
-            if (saturationOn) shade::applySaturation(s.saturation[0], s.saturation[1], s.saturation[2], r, g, b);
-            if (contrastOn) shade::applyNukeContrast(s.contrast[0], s.contrast[1], s.contrast[2], r, g, b);
-            if (gammaOn) shade::applyGamma(gx, gy, gz, r, g, b);
-            if (gainOffsetOn) shade::applyGainAndOffset(s.gain[0], s.gain[1], s.gain[2], s.offset[0], s.offset[1], s.offset[2], r, g, b);
-            if (temperatureOn) shade::applyTMI(s.temperature[0], s.temperature[1], s.temperature[2], r, g, b);
-            out->pixels[i] = std::max(r, 0.0f);
-            out->pixels[i + 1] = std::max(g, 0.0f);
-            out->pixels[i + 2] = std::max(b, 0.0f);
-        }
+        const size_t texels = out->pixels.size() / 3, run = 4096;
+        build::eachRow(run, (texels + run - 1) / run, [&](U32 k) {
+            for (size_t i = size_t(k) * run * 3, end = std::min(texels, (size_t(k) + 1) * run) * 3; i < end; i += 3) {
+                float r = out->pixels[i], g = out->pixels[i + 1], b = out->pixels[i + 2];
+                if (saturationOn) shade::applySaturation(s.saturation[0], s.saturation[1], s.saturation[2], r, g, b);
+                if (contrastOn) shade::applyNukeContrast(s.contrast[0], s.contrast[1], s.contrast[2], r, g, b);
+                if (gammaOn) shade::applyGamma(gx, gy, gz, r, g, b);
+                if (gainOffsetOn) shade::applyGainAndOffset(s.gain[0], s.gain[1], s.gain[2], s.offset[0], s.offset[1], s.offset[2], r, g, b);
+                if (temperatureOn) shade::applyTMI(s.temperature[0], s.temperature[1], s.temperature[2], r, g, b);
+                out->pixels[i] = std::max(r, 0.0f);
+                out->pixels[i + 1] = std::max(g, 0.0f);
+                out->pixels[i + 2] = std::max(b, 0.0f);
+            }
+        });
     }
     out->point();
 
@@ -216,7 +268,7 @@ inline std::shared_ptr<ImageData> buildImage(const ImageSettings& s) {
             const float vCount = std::ceil(2.0f * std::max(std::fabs(m[3]), std::fabs(m[4])));
             const float uRcp = 1.0f / uCount, vRcp = 1.0f / vCount;
             const float uOffset = 0.5f * (uCount - 1.0f), vOffset = 0.5f * (vCount - 1.0f);
-            for (U32 y = 0; y < h; ++y) {
+            build::eachRow(w, h, [&](U32 y) {
                 const float v = (float(y) + 0.5f) / float(h);
                 for (U32 x = 0; x < w; ++x) {
                     const float u = (float(x) + 0.5f) / float(w);
@@ -231,31 +283,31 @@ inline std::shared_ptr<ImageData> buildImage(const ImageSettings& s) {
                     const float k = uRcp * vRcp;
                     weights[size_t(y) * w + x] = std::max(build::luminance({color.x * k, color.y * k, color.z * k}), SEpsilon);
                 }
-            }
+            });
         } else {
-            for (U32 y = 0; y < h; ++y) {
+            build::eachRow(w, h, [&](U32 y) {
                 const float v = (float(y) + 0.5f) / float(h);
                 for (U32 x = 0; x < w; ++x) {
                     const float u = (float(x) + 0.5f) / float(w);
                     weights[size_t(y) * w + x] = std::max(build::luminance(imageEval(out->view, u, v, float(level), FilterNearest)), SEpsilon);
                 }
-            }
+            });
         }
         // Distribution2D::tabulateCdf's mapping.
         if (s.mapping == MapSpherical || s.mapping == MapHemispherical) {
             const float scl = (3.14159265358979323846f - 0.0f) / ((float(h) - 0.5f) - (-0.5f));
             const float ofs = 0.0f - (-0.5f * scl);
             const U32 half = h / 2;
-            for (U32 y = 0; y < h; ++y) {
+            build::eachRow(w, h, [&](U32 y) {
                 float sinTheta = std::sin(float(y) * scl + ofs);
                 sinTheta = s.mapping == MapSpherical ? std::max(sinTheta, SEpsilon) : (y >= half ? sinTheta : SEpsilon);
                 for (U32 x = 0; x < w; ++x) weights[size_t(y) * w + x] *= sinTheta;
-            }
+            });
         } else if (s.mapping == MapCircular) {
             const float sclU = 2.0f / ((float(w) - 0.5f) - (-0.5f)), ofsU = -1.0f - (-0.5f * sclU);
             const float sclV = 2.0f / ((float(h) - 0.5f) - (-0.5f)), ofsV = -1.0f - (-0.5f * sclV);
             const float halfU = 2.0f / float(w), halfV = 2.0f / float(h);
-            for (U32 y = 0; y < h; ++y) {
+            build::eachRow(w, h, [&](U32 y) {
                 const float tCorner = std::fabs(float(y) * sclV + ofsV) - halfV;
                 const float t = std::max(tCorner, 0.0f), t2 = t * t;
                 for (U32 x = 0; x < w; ++x) {
@@ -263,12 +315,12 @@ inline std::shared_ptr<ImageData> buildImage(const ImageSettings& s) {
                     const float sv = std::max(sCorner, 0.0f);
                     if (sv * sv + t2 > 1.0f) weights[size_t(y) * w + x] = SEpsilon;
                 }
-            }
+            });
         }
-        for (U32 y = 0; y < h; ++y) {
+        build::eachRow(w, h, [&](U32 y) {
             const float integral = build::tabulate(out->cdf, out->guide, out->dists[lv.dists + y]);
             out->cdf[out->dists[lv.dists + h].offset + y] = integral;
-        }
+        });
         build::tabulate(out->cdf, out->guide, out->dists[lv.dists + h]);
         out->point();
     }

@@ -117,8 +117,6 @@ struct MeshData {std::string name;std::vector<V3> positions;std::vector<Tri> tri
 // twin, and a mosquito wing was dark on one side.
 inline bool openSurface(const MeshData& m){
  if(m.openCached>=0)return m.openCached!=0;  // made when the scene was (CpuScene, the card's upload): a read at each hit
- static std::mutex held;std::lock_guard<std::mutex> lock(held);
- if(m.openCached>=0)return m.openCached!=0;
  bool open=false;
  // MoonRay's Source Override, MOONRAY_MODO_OPEN_MESH_REFRACTION (tools/port_open_mesh_refraction.py): off, as MoonRay.
  static const bool on=modoSourceOverride("MOONRAY_MODO_OPEN_MESH_REFRACTION");
@@ -147,7 +145,7 @@ inline bool openSurface(const MeshData& m){
     const double e[3]={b[0]-a[0],b[1]-a[1],b[2]-a[2]},f[3]={d[0]-a[0],d[1]-a[1],d[2]-a[2]};
     const double x=e[1]*f[2]-e[2]*f[1],y=e[2]*f[0]-e[0]*f[2],z=e[0]*f[1]-e[1]*f[0];area+=0.5*std::sqrt(x*x+y*y+z*z);}
    open=area>0&&std::fabs(volume)<0.04*area*std::sqrt(area);}}
- m.openCached=open?1:0;return open;}
+ static std::mutex held;std::lock_guard<std::mutex> lock(held);m.openCached=open?1:0;return open;}
 // A vertex at a time in the shutter: between the two time steps about it, as Embree interpolates them.
 inline V3 positionAt(const MeshData& m,unsigned i,float time){
  if(m.steps.empty())return m.positions[i];
@@ -1524,12 +1522,15 @@ struct FilterAdmission {
   const unsigned id=unsigned(plan.filters.size());plan.filters.push_back(f);ids[&o]=id;return id;
  }
 };
-inline bool admitLightTexture(const rdl::SceneObject& o,lights::Light& l,lights::Mapping mapping,const rdl::SceneVariables& sv,
-                              std::vector<std::shared_ptr<lights::ImageData>>& images,const std::vector<std::shared_ptr<lights::ImageData>>* previous){
- l.fallback={1,1,1};l.image=nullptr;l.log2TexelAngle=-1e30f;
- const int filter=get<rdl::Int>(o,"texture_filter");need(filter>=0&&filter<=3,o.getName()+": unknown texture filter");l.filter=unsigned(filter);
- const std::string file=get<rdl::String>(o,"texture");if(file.empty())return true;
- lights::ImageSettings st;st.file=file;st.mapping=mapping;
+// How a light's picture lies on it, by its class (each light's update).
+inline lights::Mapping lightMapping(const rdl::SceneObject& o){
+ const std::string cls=o.getSceneClass().getName();
+ if(cls=="EnvLight")return get<rdl::Bool>(o,"sample_upper_hemisphere_only")?lights::MapHemispherical:lights::MapSpherical;
+ return cls=="RectLight"||cls=="PortalLight"||cls=="CylinderLight"?lights::MapPlanar:cls=="SphereLight"?lights::MapSpherical:lights::MapCircular;
+}
+// A light's picture as its attributes have it; its file empty where it has none.
+inline lights::ImageSettings lightPicture(const rdl::SceneObject& o){
+ lights::ImageSettings st;st.file=get<rdl::String>(o,"texture");if(st.file.empty())return st;st.mapping=lightMapping(o);
  auto rgb=[&](const char* k,float* v){auto c=get<rdl::Rgb>(o,k);v[0]=c.r;v[1]=c.g;v[2]=c.b;};
  rgb("gamma",st.gamma);rgb("contrast",st.contrast);rgb("saturation",st.saturation);rgb("gain",st.gain);rgb("offset",st.offset);rgb("texture_border_color",st.border);
  {auto t=get<rdl::Vec3f>(o,"temperature");st.temperature[0]=t.x;st.temperature[1]=t.y;st.temperature[2]=t.z;}
@@ -1538,6 +1539,33 @@ inline bool admitLightTexture(const rdl::SceneObject& o,lights::Light& l,lights:
  {auto c=get<rdl::Vec2f>(o,"texture_coverage");st.coverage[0]=c.x;st.coverage[1]=c.y;}
  st.repsU=get<rdl::Float>(o,"texture_reps_u");st.repsV=get<rdl::Float>(o,"texture_reps_v");
  st.mirrorU=get<rdl::Bool>(o,"texture_mirror_u");st.mirrorV=get<rdl::Bool>(o,"texture_mirror_v");
+ return st;
+}
+// The pictures held already, and with them those of the lights that are not, read and tabulated side by side, up to four at
+// a time: one after another, the four pictures of a car's lights held its first picture for 1.2 s. One that cannot be made is left out:
+// admitLightTexture meets the same failure, and says what the light does then.
+inline std::vector<std::shared_ptr<lights::ImageData>> lightPictures(const std::set<const rdl::SceneObject*>& of,const std::vector<std::shared_ptr<lights::ImageData>>* held){
+ std::vector<std::shared_ptr<lights::ImageData>> all;if(held)all=*held;
+ std::vector<lights::ImageSettings> wanted;std::set<std::string> known;for(auto& each:all)known.insert(each->key);
+ static const std::set<std::string> kinds{"EnvLight","RectLight","DiskLight","SphereLight","DistantLight","SpotLight","CylinderLight","PortalLight"};
+ for(const rdl::SceneObject* o:of)try{
+  if(!kinds.count(o->getSceneClass().getName())||!get<rdl::Bool>(*o,"on")||!(get<rdl::Float>(*o,"intensity")>0))continue;
+  lights::ImageSettings st=lightPicture(*o);if(!st.file.empty()&&known.insert(st.key()).second)wanted.push_back(std::move(st));
+ }catch(const std::exception&){}
+ if(wanted.size()<2)return all;
+ std::vector<std::shared_ptr<lights::ImageData>> made(wanted.size());std::atomic<size_t> next{0};
+ const auto work=[&]{for(size_t i;(i=next.fetch_add(1))<wanted.size();)try{lights::build::bringIn(wanted[i].file);made[i]=lights::buildImage(wanted[i]);}catch(...){}};
+ std::vector<std::thread> pool;
+ try{for(size_t t=1;t<std::min<size_t>(4,wanted.size());++t)pool.emplace_back(work);}catch(const std::system_error&){}
+ work();for(auto& t:pool)t.join();
+ for(auto& each:made)if(each)all.push_back(std::move(each));
+ return all;
+}
+inline bool admitLightTexture(const rdl::SceneObject& o,lights::Light& l,const rdl::SceneVariables& sv,
+                              std::vector<std::shared_ptr<lights::ImageData>>& images,const std::vector<std::shared_ptr<lights::ImageData>>* previous){
+ l.fallback={1,1,1};l.image=nullptr;l.log2TexelAngle=-1e30f;
+ const int filter=get<rdl::Int>(o,"texture_filter");need(filter>=0&&filter<=3,o.getName()+": unknown texture filter");l.filter=unsigned(filter);
+ const lights::ImageSettings st=lightPicture(o);if(st.file.empty())return true;
  const std::string key=st.key();std::shared_ptr<lights::ImageData> data;
  const std::vector<std::shared_ptr<lights::ImageData>>* sets[2]={&images,previous};
  for(auto* set:sets)if(set&&!data)for(auto& old:*set)if(old->key==key){data=old;break;}
@@ -1620,7 +1648,7 @@ inline bool admitLight(const rdl::SceneObject& o,float sceneScale,lights::Light&
   l.hemispherical=get<rdl::Bool>(o,"sample_upper_hemisphere_only")?1u:0u;
   l.invArea=1.0f/(l.hemispherical?2*lights::Pi:4*lights::Pi);l.radiance=radiance;
   if(radiance.x==0&&radiance.y==0&&radiance.z==0)return false;  // a black light is off
-  if(!admitLightTexture(o,l,l.hemispherical?lights::MapHemispherical:lights::MapSpherical,sv,images,previousImages))return false;
+  if(!admitLightTexture(o,l,sv,images,previousImages))return false;
   if(l.image){const float a=std::max(2*lights::Pi/float(l.image->width),lights::Pi/float(l.image->height));l.log2TexelAngle=std::log2(a);}
   out=l;return surface::finite(radiance);
  }
@@ -1650,7 +1678,7 @@ inline bool admitLight(const rdl::SceneObject& o,float sceneScale,lights::Light&
   const float sinHalf=std::sin(thetaMax*0.5f);
   l.localToUvConst=0.5f*std::sqrt(0.5f)/sinHalf;l.uvToLocalConst=4.0f*l.versineThetaMax;l.jacobian=0.125f/l.versineThetaMax;
   if(radiance.x==0&&radiance.y==0&&radiance.z==0)return false;
-  if(!admitLightTexture(o,l,lights::MapCircular,sv,images,previousImages))return false;
+  if(!admitLightTexture(o,l,sv,images,previousImages))return false;
   if(l.image){const float rad=2*thetaMax,a=std::max(rad/float(l.image->width),rad/float(l.image->height));l.log2TexelAngle=std::log2(a);}
   out=l;return surface::finite(radiance);
  }
@@ -1717,8 +1745,7 @@ inline bool admitLight(const rdl::SceneObject& o,float sceneScale,lights::Light&
  l.uvScale[1]=(0.0f-1.0f)/(hh-(-hh));l.uvOffset[1]=1.0f-(-hh*l.uvScale[1]);
  if(cls=="DiskLight")l.distributionPdfScale=1.0f/(4.0f*l.scale*l.scale);
  if(cls=="SpotLight")l.blackLevel=get<rdl::Float>(o,"black_level");
- const lights::Mapping mapping=cls=="RectLight"||cls=="CylinderLight"?lights::MapPlanar:cls=="SphereLight"?lights::MapSpherical:lights::MapCircular;
- if(!admitLightTexture(o,l,mapping,sv,images,previousImages))return false;
+ if(!admitLightTexture(o,l,sv,images,previousImages))return false;
  if(portal){
   // PortalLight::update: off without a reference, or with one neither an EnvLight nor a DistantLight.
   const rdl::SceneObject* ref=get<rdl::SceneObject*>(o,"light");
@@ -3358,28 +3385,61 @@ inline std::filesystem::path geometryCacheFolder(){
  const char* l=std::getenv("LOCALAPPDATA");
  return std::filesystem::path(l?l:".")/"MoonRayForModo"/"xpu2-geometry";}
 // What the cache did in this preparation (the session's log).
-struct GeometryCacheCounts{std::atomic<unsigned> reused{0},saved{0};std::atomic<size_t> reusedBytes{0};};
+struct GeometryCacheCounts{std::atomic<unsigned> reused{0},saved{0};std::atomic<size_t> reusedBytes{0};
+ // The files it took or gave (the session notes them for the next start), and those that were cut short, not asked for again.
+ std::mutex lock;std::vector<std::filesystem::path> files;std::set<std::filesystem::path> broken;
+ void used(const std::filesystem::path& p){std::lock_guard<std::mutex> g(lock);files.push_back(p);}};
 inline GeometryCacheCounts& geometryCacheCounts(){static GeometryCacheCounts c;return c;}
 constexpr uint32_t GeometryCacheMagic=0x58324743u,GeometryCacheVersion=1u;  // "X2GC"
 template<class T>inline void writeVector(std::ofstream& f,const std::vector<T>& v){const uint64_t n=v.size();f.write(reinterpret_cast<const char*>(&n),8);
  if(n)f.write(reinterpret_cast<const char*>(v.data()),std::streamsize(n*sizeof(T)));}
 template<class T>inline bool readVector(std::ifstream& f,std::vector<T>& v,uint64_t limit){uint64_t n=0;f.read(reinterpret_cast<char*>(&n),8);
  if(!f||n>limit/sizeof(T))return false;v.resize(size_t(n));if(n)f.read(reinterpret_cast<char*>(v.data()),std::streamsize(n*sizeof(T)));return bool(f);}
-// A mesh's prepared data from the cache, or null.
-inline std::shared_ptr<MeshData> loadGeometry(const std::string& key){
+// A kept mesh whose arrays are still to be read, and their reading. False for a file that does not hold them (cut short).
+struct KeptMesh{std::shared_ptr<MeshData> mesh;std::filesystem::path path;uint64_t size=0;};
+constexpr std::streamoff KeptHead=8+12+std::streamoff(sizeof MeshData::worldToObject);
+inline bool readKept(const KeptMesh& k){
+ MeshData& m=*k.mesh;std::ifstream f(k.path,std::ios::binary);f.seekg(KeptHead);std::vector<char> dk;
+ if(!readVector(f,m.positions,k.size)||!readVector(f,m.triangles,k.size)||!readVector(f,m.normals,k.size)||!readVector(f,m.uvs,k.size)||
+    !readVector(f,m.prims,k.size)||!readVector(f,m.primData,k.size)||!readVector(f,m.polyVertices,k.size)||!readVector(f,m.dpds,k.size)||
+    !readVector(f,m.dpdt,k.size)||!readVector(f,dk,k.size))return false;
+ for(const auto& tr:m.triangles)if(tr.a>=m.positions.size()||tr.b>=m.positions.size()||tr.c>=m.positions.size())return false;
+ std::error_code ec;std::filesystem::last_write_time(k.path,std::filesystem::file_time_type::clock::now(),ec);  // the most recently used, last to be let go
+ return true;}
+// A plan's kept meshes read by a few threads beside its loop, which goes on with the next mesh meanwhile and asks nothing of
+// their arrays: one after another, a car's 213 (519 MB) took 0.7 s of its first picture's 3.6. finish: all of them there.
+struct KeptBroken:std::runtime_error{using std::runtime_error::runtime_error;};
+class KeptReads{
+ std::mutex lock;std::condition_variable wake;std::deque<KeptMesh> queue;std::vector<std::thread> pool;bool over=false;
+ std::exception_ptr failed;std::string broken;
+ void read(){
+  for(;;){KeptMesh k;
+   {std::unique_lock<std::mutex> g(lock);wake.wait(g,[this]{return over||!queue.empty();});if(queue.empty())return;k=std::move(queue.front());queue.pop_front();}
+   try{if(readKept(k))continue;
+    auto& c=geometryCacheCounts();{std::lock_guard<std::mutex> g(c.lock);c.broken.insert(k.path);}
+    std::error_code ec;std::filesystem::remove(k.path,ec);std::lock_guard<std::mutex> g(lock);broken=k.path.filename().string();
+   }catch(...){std::lock_guard<std::mutex> g(lock);if(!failed)failed=std::current_exception();}}}
+ void end(){{std::lock_guard<std::mutex> g(lock);over=true;}wake.notify_all();}
+public:
+ std::vector<std::shared_ptr<const MeshData>> meshes;
+ void add(KeptMesh k){
+  meshes.push_back(k.mesh);{std::lock_guard<std::mutex> g(lock);queue.push_back(std::move(k));}wake.notify_one();
+  if(pool.size()<std::min(8u,std::max(1u,std::thread::hardware_concurrency())))try{pool.emplace_back([this]{read();});}catch(const std::system_error&){}}
+ void finish(){
+  end();read();for(auto& t:pool)t.join();pool.clear();
+  if(failed)std::rethrow_exception(failed);if(!broken.empty())throw KeptBroken("a kept tessellation was cut short ("+broken+")");}
+ ~KeptReads(){{std::lock_guard<std::mutex> g(lock);queue.clear();}end();for(auto& t:pool)t.join();}
+};
+// A mesh's prepared data from the cache, its arrays to be read by reads, or null.
+inline std::shared_ptr<MeshData> loadGeometry(const std::string& key,KeptReads& reads){
  namespace sf=std::filesystem;const sf::path path=geometryCacheFolder()/(key+".x2g");std::error_code ec;
- if(!sf::exists(path,ec))return nullptr;const uint64_t size=uint64_t(sf::file_size(path,ec));if(ec)return nullptr;
+ if(!sf::exists(path,ec))return nullptr;const uint64_t size=uint64_t(sf::file_size(path,ec));if(ec||size<uint64_t(KeptHead))return nullptr;
+ {auto& c=geometryCacheCounts();std::lock_guard<std::mutex> g(c.lock);if(c.broken.count(path))return nullptr;}
  std::ifstream f(path,std::ios::binary);uint32_t head[2]={0,0};f.read(reinterpret_cast<char*>(head),8);
  if(!f||head[0]!=GeometryCacheMagic||head[1]!=GeometryCacheVersion)return nullptr;
  auto m=std::make_shared<MeshData>();uint32_t rates[3]={0,0,0};f.read(reinterpret_cast<char*>(rates),12);f.read(reinterpret_cast<char*>(m->worldToObject),sizeof m->worldToObject);
- m->normalRate=rates[0];m->uvRate=rates[1];m->instanced=rates[2]!=0;std::vector<char> dk;
- if(!readVector(f,m->positions,size)||!readVector(f,m->triangles,size)||!readVector(f,m->normals,size)||!readVector(f,m->uvs,size)||
-    !readVector(f,m->prims,size)||!readVector(f,m->primData,size)||!readVector(f,m->polyVertices,size)||!readVector(f,m->dpds,size)||
-    !readVector(f,m->dpdt,size)||!readVector(f,dk,size))return nullptr;
- for(const auto& tr:m->triangles)if(tr.a>=m->positions.size()||tr.b>=m->positions.size()||tr.c>=m->positions.size())return nullptr;
- m->displacementKey.assign(dk.begin(),dk.end());
- sf::last_write_time(path,sf::file_time_type::clock::now(),ec);  // the most recently used, last to be let go
- geometryCacheCounts().reused++;geometryCacheCounts().reusedBytes+=size_t(size);
+ if(!f)return nullptr;m->normalRate=rates[0];m->uvRate=rates[1];m->instanced=rates[2]!=0;  // (its displacement's key is the caller's)
+ auto& c=geometryCacheCounts();c.reused++;c.reusedBytes+=size_t(size);c.used(path);reads.add({m,path,size});
  return m;}
 // The cache's writer: one thread taking the meshes to write in turn (saveGeometry), started with the first and joined
 // before the session ends (finishGeometryCache): a session that exited while it wrote left the file unfinished, and the
@@ -3427,7 +3487,7 @@ inline void cacheWrite(std::function<void()> job){
  w.wake.notify_one();}
 inline void saveGeometry(const std::string& key,std::shared_ptr<const MeshData> m){
  if(!m->steps.empty()||m->points||m->curveBasis||m->gate)return;
- geometryCacheCounts().saved++;
+ geometryCacheCounts().saved++;geometryCacheCounts().used(geometryCacheFolder()/(key+".x2g"));
  cacheWrite([key,m=std::move(m)]{writeGeometryFile(key,*m);});}
 // A mesh's key: what shaped its tessellation.
 inline std::string geometryKey(const rdl::SceneObject& o,const std::vector<std::shared_ptr<const ix::Buffer>>& sig,const std::string& displacementKey,
@@ -3494,11 +3554,11 @@ inline PrepPart::~PrepPart(){prepLaps().add(what,double(nowNs()-began)*1e-9);}
 X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const CanonicalView& frame,PlanView previous={},Limits limits={},const fs::path& assetRoot={},Domain domain=Domain::Planar,bool allowAdaptive=false,bool paths=false);
 X2_SPLIT_INLINE PlanView prepare(CanonicalSession& session,const CanonicalView& frame,PlanView previous={},Limits limits={},const fs::path& assetRoot={},Domain domain=Domain::Planar,bool allowAdaptive=false,bool paths=false);
 #if !defined(XPU2_SPLIT_UNITS) || defined(XPU2_SCENE_UNIT)
-X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const CanonicalView& frame,PlanView previous,Limits limits,const fs::path& assetRoot,Domain domain,bool allowAdaptive,bool paths){
+X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const CanonicalView& frame,PlanView previous,Limits limits,const fs::path& assetRoot,Domain domain,bool allowAdaptive,bool paths){
  // The coarse first pass's tessellation for as long as this plan is prepared (coarse_geometry.h).
  struct CoarseFor{explicit CoarseFor(bool on){coarseTessellation()=on;}~CoarseFor(){coarseTessellation()=false;}} coarseFor(limits.coarse);
  need(bool(frame),"Missing canonical snapshot");{auto& l=prepLaps();l.laps.clear();l.parts.clear();l.last=std::chrono::steady_clock::now();}subdTimes().reset();
- {auto& c=geometryCacheCounts();c.reused=0;c.saved=0;c.reusedBytes=0;}
+ {auto& c=geometryCacheCounts();c.reused=0;c.saved=0;c.reusedBytes=0;std::lock_guard<std::mutex> g(c.lock);c.files.clear();}
  const Limits hard{};
  need(limits.vertices>0&&limits.vertices<=HardGeometryCount&&limits.triangles>0&&limits.triangles<=HardGeometryCount&&
       limits.bytes>0&&limits.bytes<=HardGeometryBytes&&limits.objects>0&&limits.objects<=hard.objects&&limits.pixels>0&&limits.pixels<=hard.pixels,"Invalid preparation limits");
@@ -3816,6 +3876,8 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
  if(paths)for(auto& pair:sorted)if(pair.second->getSceneClass().getName()=="MeshLight")
   if(const rdl::SceneObject* g=get<rdl::SceneObject*>(*pair.second,"geometry"))if(g->isA<rdl::Geometry>()&&!layer.contains(g->asA<rdl::Geometry>()))meshLightGeometry.insert(g);
  prepLaps().lap("outputs, camera, sampling");
+ std::vector<std::shared_ptr<lights::ImageData>> pictures;
+ if(paths){PrepPart timed{"lights' pictures"};pictures=lightPictures(layerLights,previous?&previous->lightImages:nullptr);}
  for(auto& pair:sorted){auto& o=*pair.second;auto cls=o.getSceneClass().getName();
   if(cls=="SceneVariables"||&o==camera||maps.count(&o))continue;
   if(paths&&o.isA<rdl::Material>()&&!usedMaterials.count(&o))continue;
@@ -3878,7 +3940,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
     if(plan->aovs)l.lpeLabel=plan->aovs->lpeLabel(aov::attribute<rdl::String>(o,"label",""));need(plan->lights.size()<65536,"At most 65536 lights");lightIds[&o]=unsigned(plan->lights.size());plan->lights.push_back(l);plan->lightNames.push_back(o.getName());}
   }else if(paths&&isLight(cls)){
    PrepPart timed{"lights"};
-   lights::Light l;if(layerLights.count(&o)&&admitLight(o,get<rdl::Float>(sv,"scene_scale"),l,sv,plan->lightImages,previous?&previous->lightImages:nullptr)){
+   lights::Light l;if(layerLights.count(&o)&&admitLight(o,get<rdl::Float>(sv,"scene_scale"),l,sv,plan->lightImages,&pictures)){
     if(plan->aovs)l.lpeLabel=plan->aovs->lpeLabel(aov::attribute<rdl::String>(o,"label",""));need(plan->lights.size()<65536,"At most 65536 lights");lightIds[&o]=unsigned(plan->lights.size());plan->lights.push_back(l);plan->lightNames.push_back(o.getName());
     if(plan->motion.on&&get<rdl::Bool>(o,"mb")){
      // LocalParamLight::updateParamAndTransforms: the light at the shutter's close; moving where its transform differs.
@@ -4046,6 +4108,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
  static const double lightMost=[]{const char* v=std::getenv("XPU2_SESSION_COARSE_LIGHT");const double n=v?std::atof(v):2e6;return n>0?n:0.0;}();
  double lightMade=0;unsigned lightWhole=0;
  std::map<const rdl::SceneObject*,bool> seeThroughCache;  // seeThroughMaterial by material
+ KeptReads keptReads;  // the arrays of the meshes the cache holds, read beside this loop
  for(const RenderItem& item:items){auto& o=*item.geom;
   if(limits.cancel&&limits.cancel->load())throw Cancelled{};
   // A coarse plan's geometry named for full detail (Limits::fullDetail): tessellated as the full plan's, the rest coarse.
@@ -4279,7 +4342,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
      // subdivision surface or displaced mesh of such a scene had been kept (9Spheres, 2026-11-21).
      true){
    cacheKey=geometryKey(o,sig,subdivisionOnly?"subdivision|"+piece.suffix+(polysWanted?"|polyvertices":""):displacementKey,*plan,shareInstance,sv);
-   if(auto m=loadGeometry(cacheKey)){m->name=meshName;m->signature=sig;m->displacementKey=displacementKey;if(shareInstance)m->instanced=true;
+   if(auto m=loadGeometry(cacheKey,keptReads)){m->name=meshName;m->signature=sig;m->displacementKey=displacementKey;if(shareInstance)m->instanced=true;
     data=std::move(m);cacheHit=true;++plan->preparedMeshes;
     // A coarse plan's mesh the cache holds at full detail: read as the full plan reads it, sooner than a coarse one is made.
     if(coarseTessellation())fullFromCache.insert(data.get());}
@@ -4293,7 +4356,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
           o.getSceneClass().getName()=="RdlMeshGeometry"&&!get<rdl::Bool>(o,"is_subd")&&(!item.instancer||shareInstance)&&!item.moves&&
           !meshHasMotion(o)&&&o!=bakeGeometry&&volumeIndex<0&&!volumeShader){
    cacheKey=geometryKey(o,sig,"plain|"+piece.suffix+(polysWanted?"|polyvertices":""),*plan,shareInstance,sv);
-   if(auto m=loadGeometry(cacheKey)){m->name=meshName;m->signature=sig;m->displacementKey.clear();
+   if(auto m=loadGeometry(cacheKey,keptReads)){m->name=meshName;m->signature=sig;m->displacementKey.clear();
     if(shareInstance)m->instanced=true;
     else{const auto transform=affine(o);m->placeable=true;m->shape=shapeSignature(o,frame);
      for(int i=0;i<4;++i)for(int j=0;j<4;++j)m->placedBy[4*i+j]=transform[i][j];}
@@ -4644,7 +4707,8 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   else if(!cacheKey.empty()&&!cacheHit)saveGeometry(cacheKey,data);
   // A shared instance's data is counted once, with its first instance.
   if(shareInstance&&!sharedHit)sharedMeshes.emplace(sharedKey,data);
-  if(!sharedHit)plan->bytes+=data->positions.size()*sizeof(V3)+data->triangles.size()*sizeof(Tri)+data->curvePoints.size()*sizeof(float)+data->curveSpans.size()*sizeof(unsigned);
+  // (One from the cache when its arrays are there, below.)
+  if(!sharedHit&&!cacheHit)plan->bytes+=data->positions.size()*sizeof(V3)+data->triangles.size()*sizeof(Tri)+data->curvePoints.size()*sizeof(float)+data->curveSpans.size()*sizeof(unsigned);
   // Over the budget already: said now, not after the rest of the scene is prepared.
   // Tessellated for the coarse first pass: marked, so that no later plan takes it over.
   // (Not by an instance that shares another's, sharedHit: what the cache held at full detail was marked a stand-in by its
@@ -4679,7 +4743,7 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
    if(!(vs.emission.x==0&&vs.emission.y==0&&vs.emission.z==0)&&(vs.visibility&0x3fcu))meshEmissionRegion(*plan,*data,unsigned(volumeIndex),vs.visibility);}
   // XPU2_SESSION_PREP_ITEMS=1: each mesh made, by name, as it is done.
   {static const bool said=[]{const char* v=std::getenv("XPU2_SESSION_PREP_ITEMS");return v&&v[0]=='1';}();
-   if(said&&!reusedData)std::printf("MoonRay XPU2: made %s%s in %.3f s (%zu triangles)%c",o.getName().c_str(),piece.suffix.c_str(),double(nowNs()-pieceBegan)*1e-9,data?data->triangles.size():size_t(0),char(10));}
+   if(said&&!reusedData)std::printf("MoonRay XPU2: made %s%s in %.3f s (%zu triangles)%c",o.getName().c_str(),piece.suffix.c_str(),double(nowNs()-pieceBegan)*1e-9,data&&!cacheHit?data->triangles.size():size_t(0),char(10));}
   prepLaps().add(reusedData?"kept meshes' items":"made meshes' items",double(nowNs()-pieceBegan)*1e-9);
   }
  }
@@ -4690,6 +4754,10 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   need(plan->bytes<=limits.bytes,geometryBudgetText(plan->bytes,limits.bytes));
   plan->meshes[job->mesh].data=made;if(!job->cacheKey.empty())saveGeometry(job->cacheKey,made);}
  tessellations.clear();
+ // And those of the cache, read beside the loop.
+ {PrepPart timed{"kept meshes waited for"};keptReads.finish();}
+ for(const auto& m:keptReads.meshes)plan->bytes+=m->positions.size()*sizeof(V3)+m->triangles.size()*sizeof(Tri);
+ need(plan->bytes<=limits.bytes,geometryBudgetText(plan->bytes,limits.bytes));
  prepLaps().lap("render items (meshes, tessellation, materials)");
  // Extra AOVs (RenderContext's material extensions): a material's extra_aovs, a ListMap of ExtraAovMaps, each with a
  // label an expression reads ('U:' and its label); its colour, times its bound map's result, at each hit, before or after
@@ -4888,6 +4956,12 @@ X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const Canonica
   if(capped)std::printf("XPU2: realtime textures at most %u pixels a side (%zu of %zu made smaller)\n",texture::Pyramid::realtimeSide(),capped,plan->textureImages.size());}
  if(!edited)plan->poolWhole=plan->materialPool.size();
  prepLaps().lap("light trees, filters, the rest");return plan;
+}
+// A file of the tessellation cache cut short (a disk that was full, a machine that went down) is met beside the loop, not in
+// it: it is let go of there, and the plan made again without it.
+X2_SPLIT_INLINE PlanView prepare(const rdl::SceneContext& context,const CanonicalView& frame,PlanView previous,Limits limits,const fs::path& assetRoot,Domain domain,bool allowAdaptive,bool paths){
+ for(int left=3;;--left)try{return prepareOnce(context,frame,previous,limits,assetRoot,domain,allowAdaptive,paths);}
+ catch(const KeptBroken& e){if(!left)throw;std::printf("MoonRay XPU2: %s: the scene is prepared again without it\n",e.what());}
 }
 X2_SPLIT_INLINE PlanView prepare(CanonicalSession& session,const CanonicalView& frame,PlanView previous,Limits limits,const fs::path& assetRoot,Domain domain,bool allowAdaptive,bool paths){
  return session.inspectPrepared(frame,[&](const rdl::SceneContext& context,CanonicalView exact){return prepare(context,exact,previous,limits,assetRoot,domain,allowAdaptive,paths);});

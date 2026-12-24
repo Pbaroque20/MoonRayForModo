@@ -471,6 +471,9 @@ class Session(QtCore.QObject):
             self.xpu2_isa=native.cpu_instruction_set()
             program=native.xpu2_program()
             for key,value in native.xpu2_environment(request['runtime']).items():env.insert(key,value)
+            # What it reads from the disk as it starts, noted for the next time the scene is opened (opening.py).
+            from . import opening
+            env.insert('XPU2_SESSION_FILES_NOTE',opening.files_note())
         self.process.setProcessEnvironment(env);self.process.setWorkingDirectory(str(self.root))
         self.process.setProgram(str(program))
         # MoonRay, where XPU2 does not render it, in the mode the scene needs from it (submit's moonray_mode).

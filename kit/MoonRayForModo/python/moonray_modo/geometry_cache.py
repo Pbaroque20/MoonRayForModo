@@ -23,7 +23,6 @@ import codecs
 import contextlib
 import hashlib
 import os
-import pickle
 import threading
 
 
@@ -462,8 +461,9 @@ def load(held_key):
     if not isinstance(held, tuple) or len(held) != 3:
         return None
     try:
+        from . import runs
         prints, frozen, stood = held
-        data = pickle.loads(frozen)
+        data = runs.thaw(frozen)
     except Exception:
         return None
     if not isinstance(prints, dict) or not isinstance(data, dict) or not data.get('prototypes'):
@@ -488,7 +488,8 @@ def keep(held_key, prints, data, stood):
     if held_key is None or prints is None:
         return
     try:
-        frozen = pickle.dumps(data, protocol=pickle.HIGHEST_PROTOCOL)
+        from . import runs
+        frozen = runs.freeze(data)
     except Exception as exc:
         LAST['not_kept'] = '%s: %s' % (type(exc).__name__, exc)
         return
