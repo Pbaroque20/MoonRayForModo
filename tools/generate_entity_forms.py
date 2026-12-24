@@ -16,7 +16,7 @@ root = Path(__file__).resolve().parents[1]
 kit = root / 'kit/MoonRayForModo'
 catalog = json.loads((kit / 'python/moonray_modo/entity_catalog.json').read_text(encoding='utf-8'))
 sys.path.insert(0, str(kit / 'python'))
-from moonray_modo import atmosphere_presets, entities
+from moonray_modo import atmosphere_presets, entities, vintage_presets
 config = ET.Element('configuration')
 attributes = ET.SubElement(config, 'atom', type='Attributes')
 
@@ -272,6 +272,10 @@ for i, name in enumerate(sorted(catalog)):
             if atmosphere_presets.GROUPS.get(name) == group:
                 # The atmospherics' starting points (moonray_modo.atmosphere_presets; the user, 2026-12-19).
                 control(groups[group], atmosphere_presets.COMMANDS[name] + ' ?', 'Preset', atmosphere_presets.tip(name))
+            for kind, cls in vintage_presets.CLASSES.items():
+                # The vintage lenses', glasses' and films' (moonray_modo.vintage_presets; the user, 2026-12-24).
+                if cls == name and vintage_presets.GROUPS[kind] == group:
+                    control(groups[group], vintage_presets.COMMANDS[kind] + ' ?', 'Preset', vintage_presets.tip(kind))
         label = spec.get('label', key.replace('_', ' '))
         tip = brief(spec.get('comment', ''))
         channel_control = 'item.channel %s$%s ?' % (entities.channel_owner(name), channel)
