@@ -980,12 +980,16 @@ class Panel(Tools, QtWidgets.QWidget):
         camera where it stood when the scene was read: after Camera Navigation moved it, or with another camera chosen,
         a click picked through the old one (the user, 2026-12-18: "the mesh selection selects the active camera, not the
         camera that the user is on")."""
-        kept=getattr(self,'_kept_capture',None)
-        if kept and kept.get('camera') and getattr(self,'_kept_reading',0)>getattr(self,'_asset_reading',0):return kept
-        return self._asset_scene
+        kept=getattr(self,'_kept_capture',None);scene=self._asset_scene
+        if kept and kept.get('camera') and getattr(self,'_kept_reading',0)>getattr(self,'_asset_reading',0):scene=kept
+        # MoonLightIPR's picture is a pinhole's whatever the lens; MoonRay's is through a dwVintageCamera's glass.
+        if getattr(getattr(self,'renderer',None),'using_moonlightipr',False):return scene
+        from .focus import through_glass
+        return through_glass(scene)
 
     def focus_at(self,point):
-        """Set the render camera's focus distance to the surface under a point of the image."""
+        """Set the focus distance of the camera rendered through to the surface under a point of the image: the setting it
+        focuses by (focus.target)."""
         try:
             rect=self.preview.image_rect()
             if rect.isEmpty() or not rect.contains(QtCore.QPointF(point)):
@@ -993,14 +997,12 @@ class Panel(Tools, QtWidgets.QWidget):
             scene=self._picked_scene()
             if not scene or not scene.get('camera'):
                 self.status.setText('Render once, then pick the focus point.');return
-            from .focus import depth
+            from .focus import depth,target
             distance=depth(scene,(point.x()-rect.left())/rect.width(),(point.y()-rect.top())/rect.height())
             if distance is None:
                 self.status.setText('Nothing to focus on there.');return
-            camera=scene['camera']
-            lx.eval('channel.value %.6f channel:{%s:focusDist}'%(distance,camera['identity']))
-            message='Focus distance %.3f m.'%distance
-            if not camera.get('dof'):message+=' Depth of field is off on this camera.'
+            identity,channel,message=target(scene,distance)
+            lx.eval('channel.value %.6f channel:{%s:%s}'%(distance,identity,channel))
             self.status.setText(message)
         except Exception as exc:
             self.status.setText('Cannot set focus: '+str(exc))

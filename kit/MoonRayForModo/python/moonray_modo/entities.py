@@ -436,13 +436,18 @@ def reference_category(spec):
 
 
 def limits(name, key):
-    """The lowest a number may be, or None. The ranges in MoonRay's schema are slider ranges, not
-    limits, so only a floor of zero is taken from them or from what the attribute measures."""
-    spec = catalog()[name]['attributes'][key]
+    """The lowest and the highest a number may be, None where there is no such limit. The ranges in MoonRay's schema are
+    slider ranges, not limits, so only a floor of zero is taken from them or from what the attribute measures. The
+    vintage camera's and filter's are limits: MoonRay ended at an f-number outside its camera's ("VintageCamera requires
+    f/1.4 to f/16", the user, 2026-12-24)."""
+    entry = catalog()[name]
+    spec = entry['attributes'][key]
     if spec['type'] not in ('Float', 'Double') or key == 'offset_radius':
-        return None
+        return None, None
+    if entry.get('source', '').startswith('vintage/') and ('min' in spec or 'max' in spec):
+        return spec.get('min'), spec.get('max')
     measured = any(key == word or key.endswith('_' + word) for word in NEVER_NEGATIVE)
-    return 0.0 if measured or spec.get('min') == 0 else None
+    return 0.0 if measured or spec.get('min') == 0 else None, None
 
 
 def parse_list(text, kind):
@@ -474,8 +479,9 @@ def parse_list(text, kind):
     return [int(v) for v in values] if element in ('Int', 'Long') and all(v == int(v) for v in values) else values
 
 
-def from_channels(name, read):
-    """The attributes the user has changed, from read(channel name) for each of the item's channels."""
+def from_channels(name, read, said=None):
+    """The attributes the user has changed, from read(channel name) for each of the item's channels. said: a list told of
+    each number that was above or below what its attribute takes (limits), and is brought within it."""
     attributes = catalog()[name]['attributes']
     parameters = {}
     for key, channel, plan, default, choices in channels(name):
@@ -499,10 +505,14 @@ def from_channels(name, read):
                     raise ValueError('%s must be a list such as 1 2 3 (%s)' % (key, exc))
         else:
             value = read(channel)
-            floor = limits(name, key)
-            if floor is not None:
-                # The form keeps such numbers from going negative; one set some other way is brought back.
-                value = max(float(value), floor)
+            low, high = limits(name, key)
+            if low is not None or high is not None:
+                # The form keeps such numbers within their limits; one set some other way is brought back.
+                given = float(value)
+                value = given if low is None else max(given, low)
+                value = value if high is None else min(value, high)
+                if said is not None and high is not None and abs(value - given) > 1e-4:
+                    said.append('%s is %g, outside %g to %g: %g is used' % (spec.get('label', key), given, low, high, value))
             if choices and isinstance(value, str):
                 # Modo hands a popup back by name.
                 value = {internal: number for number, internal in choices}.get(value, default)
@@ -532,9 +542,11 @@ def collect(scene, warnings):
                     continue
                 if render_visible(item):
                     from . import primitive_attributes
+                    said = []
                     held = {'identity': item.id, 'name': item.name, 'class': name, 'matrix': world_matrix(item),
-                            'parameters': from_channels(name, lambda channel: item.channel(channel).get()),
+                            'parameters': from_channels(name, lambda channel: item.channel(channel).get(), said),
                             'attributes': primitive_attributes.read(item)}
+                    warnings.extend('%s: %s.' % (item.name, what) for what in said)
                     if uses_modo_lens(item, name):
                         # Its lens as the Modo camera's own properties have it, read as a Modo camera is rendered, and
                         # its shutter as the scene's (host.snapshot gives the scene this camera's Blur Length and Offset).
@@ -1554,11 +1566,21 @@ MODO_FILM = .036
 VINTAGE_PRIMES = (('Helios-44-2', 58.6, 2.0), ('Cooke Triplet V', 35.0, 7.7), ('Tessar', 50.0, 4.5), ('Sonnar', 85.0, 2.0), ('Dagor', 32.0, 8.0), ('Petzval Portrait', 100.0, 3.5), ('Topogon', 24.0, 6.3), ('Heliar', 75.0, 3.5), ('Lowenthal Telephoto', 135.0, 4.5), ('Retrofocus', 35.0, 2.5), ('JP Retrofocus', 35.0, 2.8), ('JP Fast Gauss', 50.0, 1.4), ('JP Double Gauss', 55.0, 1.8), ('JP Compact Telephoto', 105.0, 2.8), ('DE Aspheric Wide', 28.0, 2), ('DE Compact Triplet', 45.0, 2.8), ('DE Extended Gauss', 50.0, 1.4), ('DE Compound Triplet', 80.0, 2.8), ('US TLR Triplet', 85.0, 3.5), ('US TLR Triplet (scaled)', 120.0, 3.5))
 
 
+# The nearest each focuses, in metres from its film, where that is not half a metre: the telephoto as far as its glass
+# moves, the twin-lens reflexes' as their mounts have it (vintage/helios.h, setup; profiles.py, min_focus).
+VINTAGE_NEAREST = {8: .575, 18: .9144, 19: .9144}
+
+
 def vintage_prime(index):
     index = int(index)
     if not 0 <= index < len(VINTAGE_PRIMES):
         raise ValueError('Unknown VintageCamera lens_model')
     return VINTAGE_PRIMES[index]
+
+
+def vintage_nearest(entity):
+    """The nearest a dwVintageCamera's lens focuses, in metres from its film."""
+    return VINTAGE_NEAREST.get(int(value(entity, 'lens_model')), .5)
 
 
 def lens_inputs(name):

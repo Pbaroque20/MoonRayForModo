@@ -120,6 +120,23 @@ class Lens(unittest.TestCase):
             self.assertAlmostEqual(lens['apertureX'], .056)
             self.assertEqual(entities.vintage_prime(index)[2], 3.5)
 
+    def test_the_nearest_each_focuses(self):
+        """As vintage/helios.h sets a lens up: its mount's nearest, or as far as its glass moves."""
+        for index, (name, focal, wide, blades, split, stop, rows, *mounts) in enumerate(profiles.models):
+            nearest = (mounts[0] if mounts else profiles.Mount()).min_focus
+            if rows:
+                def through(height, slope):
+                    n = 1.
+                    for radius, gap, nd, *_ in rows:
+                        slope, n, last = (n * slope - (nd - n) * height / radius) / nd, nd, height
+                        height += gap * slope
+                    return last, slope
+                (a, c), (b, d) = through(1., 0.), through(0., 1.)
+                block = (sum(row[1] for row in rows[:-1]) - (a + d) / c - 2 / c) * focal * -c
+                nearest = max(nearest, block)
+            held = entities.vintage_nearest({'class': 'VintageCamera', 'parameters': {'lens_model': index}})
+            self.assertAlmostEqual(held * 1000, nearest, delta=.2, msg=name)
+
     def test_its_focal_length_read_as_the_primes(self):
         entity = {'class': 'VintageCamera', 'parameters': {'lens_model': 3}}
         self.assertEqual(entities.value(entity, 'focal'), entities.vintage_prime(3)[1])
@@ -141,6 +158,67 @@ def oklab(rgb):
 def linear(*rgb):
     """An 8-bit sRGB colour as linear light."""
     return tuple(v / 255 / 12.92 if v / 255 <= .04045 else ((v / 255 + .055) / 1.055) ** 2.4 for v in rgb)
+
+
+class Limits(unittest.TestCase):
+    """A report of 2026-12-24: "VintageCamera requires f/1.4 to f/16 and its own iris (bokeh off)" ended the session, at an
+    f-number the field had taken."""
+    def read(self, name, **changed):
+        """The item's settings as a scene is read, these channels changed, and what is said."""
+        from moonray_modo.entities import CHANNEL_PREFIX, VECTORS, catalog, channels
+        held = {}
+        for key, channel, plan, default, _ in channels(name):
+            if plan in ('color', 'xy', 'xyz'):
+                held.update({channel + end: part for end, part in zip(VECTORS[catalog()[name]['attributes'][key]['type']][1:], default)})
+            else:
+                held[channel] = default
+        held.update({CHANNEL_PREFIX + key: value for key, value in changed.items()})
+        said = []
+        return entities.from_channels(name, held.get, said), said
+
+    def written(self, parameters):
+        entity = {'identity': 'cam', 'name': 'cam', 'class': 'VintageCamera', 'parameters': parameters}
+        line, = [line for line in entities.camera_lines({'entities': [entity]}, entity) if '"dof_aperture"' in line]
+        return float(line.split('=')[1].strip(' ,'))
+
+    def test_moonray_is_never_given_an_f_number_it_stops_at(self):
+        source = (ROOT / 'vintage/vintage_ray.inc').read_text(encoding='utf-8')
+        self.assertIn('options.fstop<1.4f || options.fstop>16', source)
+        for typed, used in ((22, 16), (1000, 16), (16.5, 16), (1.2, 1.4), (0, 1.4), (-3, 1.4)):
+            parameters, said = self.read('VintageCamera', dof_aperture=typed)
+            self.assertEqual(self.written(parameters), used)
+            self.assertEqual(said, ['Aperture (f-number) is %g, outside 1.4 to 16: %g is used' % (typed, used)])
+
+    def test_one_it_takes_is_kept(self):
+        for typed in (1.4, 5.6, 16):
+            parameters, said = self.read('VintageCamera', dof_aperture=typed)
+            self.assertEqual((self.written(parameters), said), (typed, []))
+        # As a file of single precision keeps f/1.4: not worth a word.
+        self.assertEqual(self.read('VintageCamera', dof_aperture=1.399999976158142)[1], [])
+        self.assertEqual(self.read('VintageCamera'), ({}, []))
+
+    def test_the_two_items_limits_are_their_schemas(self):
+        for name in ('VintageCamera', 'VintageFilter'):
+            for key, spec in entities.catalog()[name]['attributes'].items():
+                if spec['type'] == 'Float' and 'max' in spec:
+                    self.assertEqual(entities.limits(name, key), (spec['min'], spec['max']), key)
+        self.assertEqual(entities.limits('VintageCamera', 'dof_focus_distance'), (0.0, None))
+        self.assertEqual(entities.limits('VintageCamera', 'iris_rotation'), (None, None))
+
+    def test_moonrays_own_slider_ranges_are_still_not_limits(self):
+        self.assertEqual(entities.limits('PerspectiveCamera', 'dof_aperture')[1], None)
+        for name in entities.classes():
+            if name not in ('VintageCamera', 'VintageFilter'):
+                for key in entities.catalog()[name]['attributes']:
+                    self.assertIn(entities.limits(name, key), ((0.0, None), (None, None)), (name, key))
+
+    def test_the_field_stops_there_and_says_so(self):
+        source = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_entities.py').read_text(encoding='utf-8')
+        self.assertIn('if low is not None:lx.object.UIHints(hints).MinFloat(float(low))', source)
+        self.assertIn('if high is not None:lx.object.UIHints(hints).MaxFloat(float(high))', source)
+        forms = (ROOT / 'kit/MoonRayForModo/entities.cfg').read_text(encoding='utf-8')
+        self.assertIn('Enter 1.4 to 16, with values below the lens minimum giving its widest opening', forms)
+        self.assertEqual(forms.count('dof aperture (f-stop)'), 3)
 
 
 class FilmStocks(unittest.TestCase):

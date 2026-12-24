@@ -161,7 +161,7 @@ class Wired(unittest.TestCase):
         panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
         self.assertEqual(panel.count('scene=self._picked_scene()'), 5)
         body = panel[panel.index('    def _picked_scene(self):'):panel.index('    def focus_at(self,point):')]
-        self.assertIn("if kept and kept.get('camera') and getattr(self,'_kept_reading',0)>getattr(self,'_asset_reading',0):return kept", body)
+        self.assertIn("if kept and kept.get('camera') and getattr(self,'_kept_reading',0)>getattr(self,'_asset_reading',0):scene=kept", body)
         self.assertIn("self._asset_scene=configured;self._readings=getattr(self,'_readings',0)+1;self._asset_reading=self._readings", panel)
         self.assertIn("self._readings=getattr(self,'_readings',0)+1;self._kept_reading=self._readings", panel)
 

@@ -250,7 +250,7 @@ def register():
     def package(name):
         plan=entities.channels(name)
         Drawn=instance(name)
-        floors={channel:entities.limits(name,key) for key,channel,kind,default,choices in plan if entities.limits(name,key) is not None}
+        limits={channel:entities.limits(name,key) for key,channel,kind,default,choices in plan}
         # The channels the Modo camera's lens gives a MoonRay camera that uses it, and that switch's channel.
         from moonray_modo.camera_convert import taken
         driven={channel for key,channel,kind,default,choices in plan if key in taken(name)}
@@ -308,10 +308,12 @@ def register():
                     else:
                         add.NewChannel(channel,lx.symbol.sTYPE_STRING)
             def cui_UIHints(self,channelName,hints):
-                # Lengths, sizes and angles stop at zero in the form.
-                if channelName in floors:
-                    try:lx.object.UIHints(hints).MinFloat(float(floors[channelName]))
-                    except Exception:pass
+                # Lengths, sizes and angles stop at zero in the form, a vintage lens's and film's numbers where they do.
+                low,high=limits.get(channelName,(None,None))
+                try:
+                    if low is not None:lx.object.UIHints(hints).MinFloat(float(low))
+                    if high is not None:lx.object.UIHints(hints).MaxFloat(float(high))
+                except Exception:pass
                 return lx.result.OK
             # A camera that uses the Modo camera's lens: what that lens gives it (camera_convert.taken) is greyed in its dw
             # tab, where values typed did nothing, and looks again as the switch is turned.

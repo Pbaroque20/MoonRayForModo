@@ -245,7 +245,10 @@ for i, name in enumerate(sorted(catalog)):
         return (key != 'modo_lens', keys.index('model') + 0.5 if name == 'VdbGeometry' and key == 'static' and 'model' in keys else j)
     ordered = sorted(enumerate(entities.channels(name)), key=place)
     for j, (key, channel, kind, default, choices) in ordered:
-        spec = dict(catalog[name]['attributes'][key], **REWORDED.get(key, {}))
+        spec = dict(catalog[name]['attributes'][key])
+        if not (name == 'VintageCamera' and key == 'dof_aperture'):
+            # The vintage camera's f-number says its own range.
+            spec.update(REWORDED.get(key, {}))
         shown = entities.presentation(name, key)
         opens = [(k, ramp[0]) for k, ramp in enumerate(entities.RAMPS.get(name, [])) if key == ramp[1]]
         if shown == 'hidden' or (shown == 'ramp' and not opens):
