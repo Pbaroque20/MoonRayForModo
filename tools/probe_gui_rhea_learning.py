@@ -127,7 +127,7 @@ def begin(tries=0):
         for key in ('xpu2/rt_engine', 'xpu2/renderer', 'xpu2/follow_drags', 'xpu2/rhea_style'):
             held['kept'][key] = store.value(key)
         panel.preferences.set('xpu2/renderer', 'xpu2')
-        # MOONRAY_PROBE_RHEA_STYLE (vector, vanilla = Radiance projection, hybrid) and MOONRAY_PROBE_FOLLOW_DRAGS=1, as a
+        # MOONRAY_PROBE_RHEA_STYLE (live, blend = Hybrid, vanilla = Radiance projection, vector) and MOONRAY_PROBE_FOLLOW_DRAGS=1, as a
         # tester had them (the video of 2026-12-15).
         if os.environ.get('MOONRAY_PROBE_RHEA_STYLE'):
             panel.preferences.set('xpu2/rhea_style', os.environ['MOONRAY_PROBE_RHEA_STYLE'])

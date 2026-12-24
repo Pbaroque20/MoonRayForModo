@@ -37,7 +37,7 @@ struct Facing {  // an object's light by the way it faces (ObjectStore::Facing)
     float c[3][4] = {};
     float lo = 0, hi = 0;
     unsigned short made = 0, flaked = 0;  // made: there is a fit; flaked: its paint is one of flakes (cpu::Plan::flaked)
-    unsigned kept = 0;                    // the object has cells of this kind (ObjectStore::has)
+    unsigned short kept = 0, strands = 0; // kept: the object has cells of this kind (ObjectStore::has); strands: strandsAt
 };
 struct SkyMap {  // the environment as a surface this rough sees it (RoughSky)
     const float* rgb = nullptr;
@@ -203,6 +203,7 @@ struct Matter {
     V3 back{0, 0, 0}, on{0, 0, 0};
     float presence = 1;
     bool diffused = false, shaded = false, undone = false;
+    bool hair = false;  // hair or fur (hairColour): its light is all that is seen of it over its colour
 };
 RHEA_IN void clear(Matter& m) { m = Matter{}; }  // (inside a template g++ 15 fails at it)
 // How much of the light about its mirror direction a reflection gives back: its samples' own weight, four about its middle.
@@ -259,6 +260,23 @@ constexpr float CoatedFrom = 0.12f;
 RHEA_IN int partOf(const sh::Bsdf& bsdf, unsigned record, float rough) {
     return rough > BroadFrom || (rough > CoatedFrom && coated(bsdf, record)) ? 1 : 0;
 }
+// Hair and fur: light goes on from strand to strand, and what comes out of a tuft has the colour the hair was given (its
+// absorption is made from that colour to that end). So a diffuse colour here, the light it gets being all that is seen of it
+// over that colour (rhea_realtime.h lightOf), its highlights in it. Taken for the wide mirrors its lobes are, fur in the new
+// look was a smooth dark lump (2026-12-23). Held off black: a black hair's shine is white, and would be divided by next to
+// nothing.
+constexpr float HairLeast = 0.05f;
+RHEA_IN bool hairColour(const sh::Bsdf& bsdf, unsigned record, float* colour) {
+    const sh::Lobe& l = sh::baseLobe(bsdf, record);
+    if (l.kind < sh::KindHairOneSampler || l.kind > sh::KindHairTRRT || l.hair.record >= bsdf.hairCount) return false;
+    const sh::Color& c = bsdf.hairs[l.hair.record].hairColor;
+    const float k[3] = {c.x, c.y, c.z};
+    for (int ch = 0; ch < 3; ++ch) {  // (the least of its lobes': a separate R lobe's is white)
+        const float v = k[ch] > HairLeast ? (k[ch] < 1.0f ? k[ch] : 1.0f) : HairLeast;
+        if (v < colour[ch]) colour[ch] = v;
+    }
+    return true;
+}
 RHEA_IN bool diffuseIs(const float* c) { return c[0] > DiffuseFrom || c[1] > DiffuseFrom || c[2] > DiffuseFrom; }
 
 template <class B>
@@ -293,10 +311,14 @@ RHEA_CALL void materialOf(B& backend, const surface::Ray& ray, const resume::Hit
     const float glow[3] = {bsdf.selfEmission.x, bsdf.selfEmission.y, bsdf.selfEmission.z};
     for (int c = 0; c < 3; ++c) m.emission[c] = finite(glow[c]) && glow[c] > 0 ? glow[c] : 0.0f;
     const sh::Slice slice{st.Ng, st.wo, sh::AllLobeTypes, false, true, st.entering};
-    float most = 0, mostThrough = 0, weight[2] = {0, 0}, weightThrough = 0;
+    float most = 0, mostThrough = 0, weight[2] = {0, 0}, weightThrough = 0, hair[3] = {1, 1, 1};
     V3 n = st.N;
     for (unsigned q = 0; q < bsdf.topCount; ++q) {
         const unsigned record = bsdf.top[q];
+        if (hairColour(bsdf, record, hair)) {
+            m.hair = true;
+            continue;
+        }
         const sh::Lobe& lobe = sh::topLobe(bsdf, q);
         const bool mirrors = !(lobe.type & sh::Diffuse) && (lobe.type & sh::Reflection);
         float u = 0, v = 0;
@@ -331,6 +353,8 @@ RHEA_CALL void materialOf(B& backend, const surface::Ray& ray, const resume::Hit
     for (int p = 0; p < 2; ++p)
         if (weight[p] > 0) m.mirror[p].rough /= weight[p];
     if (weightThrough > 0) m.throughRough /= weightThrough;
+    if (m.hair)
+        for (int c = 0; c < 3; ++c) m.diffuse[c] += hair[c];
     m.diffused = diffuseIs(m.diffuse);
     V3 nn;
     if (surface::normalize(n, nn)) {
@@ -350,6 +374,13 @@ RHEA_IN const Facing* facingOf(const Settings& s, unsigned obj) {
 RHEA_IN bool flakedAt(const Settings& s, unsigned obj) {
     const Facing* f = facingOf(s, obj);
     return f && f->flaked;
+}
+// Hair, fur or grass, a mesh of strands. What light reaches one is not asked with rays (guessBegin): sent through all the
+// strands about it, those of one tuft of 4,000 hairs took the card from 90 ms a step of a drag to 170 and up to 400. Its
+// object's own light by the way it faces is what a strand the store does not know is lit by.
+RHEA_IN bool strandsAt(const Settings& s, unsigned geom) {
+    const Facing* f = facingOf(s, geom + 1);
+    return f && f->strands;
 }
 // (ObjectStore::facingLight and Facing::at)
 RHEA_CALL bool facingAt(const Settings& s, unsigned obj, const V3& n, float out[3]) {
@@ -873,6 +904,7 @@ RHEA_CALL void firstParts(const Settings& s, const surface::Ray& ray, const resu
     const bool found = look.found != 0;
     const unsigned obj = hit.geom + 1;
     o.flags = found ? Found | Seen : 0u, o.conf = look.conf, o.learned = look.learned;
+    if (strandsAt(s, hit.geom)) o.flags |= Guessed;  // (what it fades into is its fit below: no estimate is to be asked for)
     if (guessed) o.fit[0] = fit[0], o.fit[1] = fit[1], o.fit[2] = fit[2], o.flags |= Guessed | HasFit;
     else if (facingAt(s, obj, p.face, o.fit)) o.flags |= HasFit;
     else
@@ -1006,7 +1038,7 @@ RHEA_IN void take(B& backend, const Settings& s, Point& p, const surface::Ray& r
             const float dir[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
             rheastore::lookupHit(s.store, dir, p.o.point, p.o.normal, hit.geom, look);
             known = look.found != 0;
-            guess = (!known || (p.ask.how & WantGuess)) && m.diffused && s.guessRays > 0 && s.first;
+            guess = (!known || (p.ask.how & WantGuess)) && m.diffused && s.guessRays > 0 && s.first && !strandsAt(s, hit.geom);
             const float broad = lum(m.mirror[1].k);
             if (broad > 0.004f) {
                 float soft[3] = {0, 0, 0};
@@ -1020,7 +1052,7 @@ RHEA_IN void take(B& backend, const Settings& s, Point& p, const surface::Ray& r
             if (glints.on) glints.set = backend.lightSet(hit.geom);
         } else if (m.diffused) {
             known = cellsAt(s, hit.point, hit.normal, p.now.way, wide, obj, light, &told);
-            guess = (!known || told < 0.999f) && s.guessRays > 0;
+            guess = (!known || told < 0.999f) && s.guessRays > 0 && !strandsAt(s, hit.geom);
         }
     }
     Patches at;

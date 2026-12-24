@@ -3078,7 +3078,38 @@ int session(const Args& args, const fs::path& directory) {
     // How its cells are made, known before the first scene: a kept store is taken back (StoreCache::restore) before a
     // realtime frame has read its options, and one made another way is not read (ObjectStore::shapeFlags: a cache on disk
     // was never taken back by a session's first scene).
-    rheaView.op.light = envOn("XPU2_SESSION_RHEA_LIGHT", false);
+    // Rhea's look (rhea/DESIGN.md 50, 52 and 54): "live", the light alone in its cells and the materials drawn for each view,
+    // Preferences' default style since 2026-12-23 (the user: "make the new look the default"), where the card shades it.
+    // Elsewhere the hybrid look is drawn in its place: on the user's Cobra the processor took 0.49 s for a step of a drag that
+    // takes it 0.07 in that one. Why it is not this scene's look ("": it is).
+    // XPU2_SESSION_RHEA_LIGHT, whatever the style: 1 on the processor too, 0 never.
+    bool rheaLive = true;  // the style draft.txt tells is "live" (rheaReadDraft); with none told, too
+    auto rheaLightNot = [&]() -> std::string {
+        if (std::getenv("XPU2_SESSION_RHEA_LIGHT")) return envOn("XPU2_SESSION_RHEA_LIGHT", true) ? "" : "switched off";
+        if (!rheaLive) return "another Rhea style is chosen";
+        if (mode == 0) return "the processor alone renders";
+        if (!envOn("XPU2_SESSION_RHEA_GPU_HITS", true) || !envOn("XPU2_SESSION_RHEA_GPU_STORE", true) || !envOn("XPU2_SESSION_RHEA_LIGHT_CARD", true))
+            return "the card's part in it is switched off";
+        if (!gpu && gpu::cardCount() == 0) return "no graphics card";
+        if (gpu && gpu->rheaLightNever()) return "its program for the card could not be made";
+        if (!scene.plan) return "";
+        if (scene.plan->cpuOnlyMeshes != 0) return "meshes the card has no room for";
+        if (sceneHasCpuAloneObjects) return "something in the scene that the processor alone renders";
+        return async::GpuLane::cpuOnly(scene.plan);
+    };
+    std::string rheaLookSaid = "-";
+    // At every command, before anything is drawn for it. All it asks is the scene's, so that it changes with an edit, with the
+    // style, or where the card's program turned out not to be had, never from one step of a drag to the next. The cells made
+    // for the other look are set aside under their scene's key first (rhea/rhea_cache.h).
+    auto rheaSetLook = [&] {
+        const std::string why = rheaLightNot();
+        if (rheaView.op.light != why.empty()) rheaCache.park(rheaView.store), rheaView.look(why.empty());
+        if (!scene.plan || !scene.plan->realtime || why == rheaLookSaid) return;
+        rheaLookSaid = why;
+        if (why.empty()) std::printf("MoonRay XPU2: Rhea: its look: live materials (the light alone kept, each material drawn for the view)\n");
+        else std::printf("MoonRay XPU2: Rhea: its look: the style chosen, not live materials: %s\n", why.c_str());
+        std::fflush(stdout);
+    };
     rheaView.op.storeObjects = envOn("XPU2_SESSION_RHEA_STORE_OBJECTS", true), rheaView.op.storeAlbedo = envOn("XPU2_SESSION_RHEA_STORE_ALBEDO", false);
     if (const char* v = std::getenv("XPU2_SESSION_RHEA_STORE_SCALE")) rheaView.op.storeScale = std::max(0.5, std::atof(v));
     if (const char* v = std::getenv("XPU2_SESSION_RHEA_GRAZING")) rheaView.op.storeGrazing = std::max(1.0, std::atof(v));
@@ -3271,10 +3302,12 @@ int session(const Args& args, const fs::path& directory) {
             std::string style;
             in >> style;
             // "hybrid" (the user, 2026-12-09): the radiance projection where the store knows the view, the vector gradient
-            // without outlines where it does not (rhea/object_warp.h, Options::hybrid).
-            if (style == "vector" || style == "vanilla" || style == "hybrid") {
+            // without outlines where it does not (rhea/object_warp.h, Options::hybrid). "live" (2026-12-23): the light alone
+            // kept and the materials drawn for each view (rheaLightNot), the hybrid look where that cannot be.
+            if (style == "vector" || style == "vanilla" || style == "hybrid" || style == "live") {
+                rheaLive = style == "live";
                 rheaView.objectWarp.op.vector = style != "vanilla";
-                rheaView.objectWarp.op.hybrid = style == "hybrid";
+                rheaView.objectWarp.op.hybrid = style == "hybrid" || rheaLive;
                 // How many pixels the hybrid look fades the store's light into the gradient toward what it has not seen
                 // (Options::hybridFade), for tuning: XPU2_SESSION_RHEA_HYBRID_FADE.
                 if (const char* v = std::getenv("XPU2_SESSION_RHEA_HYBRID_FADE")) rheaView.objectWarp.op.hybridFade = float(std::atof(v));
@@ -3292,6 +3325,8 @@ int session(const Args& args, const fs::path& directory) {
         rheaView.op.draft = rheaDraftOn;
         return changed;
     };
+    // Before the first scene: the card's program is asked for as its lane is made, and a kept store is taken back by its kind.
+    rheaReadDraft(), rheaSetLook();
     // Phase one given the card (on, where it may), or not (its view done): its three ways in (rhea::ObjectWarp).
     // The store's copy on the card brought up to date: the pages of cells written since the last sending, or the whole after
     // it grew. Its bytes.
@@ -4114,6 +4149,8 @@ int session(const Args& args, const fs::path& directory) {
                 // follow over it. (The user, 2026-12-23: "near immediate feedback like MoonLightIPR". The store was let go
                 // with every edit, and an edit's first picture was XPU2's, over a second later.) XPU2_SESSION_RHEA_KEEP_LIGHT=0:
                 // as any other edit.
+                // (The look first: where it is another than the last command's, the cells made for that one go.)
+                if (rheaWanted) rheaReadDraft(), rheaSetLook();
                 const bool rheaKeeps = rheaWanted && fresh && !scene.cameraFrom && !scene.cameraEdit && !scene.materialsGone.empty() &&
                                        !rheaView.store.empty() && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_KEEP_LIGHT", true);
                 bool rheaKeyLater = rheaKeeps;
@@ -4933,9 +4970,9 @@ int session(const Args& args, const fs::path& directory) {
                     // Partly present surfaces learned (a texture's presence under 1): ObjectStore::Options::learnPartial.
                     rheaView.op.storeLearnPartial = envOn("XPU2_SESSION_RHEA_LEARN_PARTIAL", false);
                     // The light alone in the store, a view's colours made from the materials and what they reflect (rhea/DESIGN.md
-                    // 50): how much of its noise a cell's difference must pass to be kept, the reflections' strength, their
-                    // bounces and the surfaces of glass gone through, the lights in the broad ones.
-                    rheaView.op.light = envOn("XPU2_SESSION_RHEA_LIGHT", false);
+                    // 50; whether it is this scene's look: rheaSetLook): how much of its noise a cell's difference must pass to be
+                    // kept, the reflections' strength, their bounces and the surfaces of glass gone through, the lights in the
+                    // broad ones.
                     rheaView.op.learning = envOn("XPU2_SESSION_RHEA_LEARN", true);
                     // Its outlines smoothed by this many more rays a pixel, for what they meet alone (0: FXAA).
                     rheaView.objectWarp.op.edgeRays = rheaView.op.light ? 4 : 0;
@@ -6222,7 +6259,7 @@ int session(const Args& args, const fs::path& directory) {
             pause(20);
             // The kit's Draft switched (draft.txt) with nothing else changed: phase one drawn again, with or without its
             // lines (XPU2's picture comes again with the next command).
-            if (rheaWanted && tick % 5 == 0 && scene.plan && scene.plan->realtime && rheaReadDraft()) {
+            if (rheaWanted && tick % 5 == 0 && scene.plan && scene.plan->realtime && rheaReadDraft() && rheaView.op.light == rheaLightNot().empty()) {
                 rheaFadeIn = false;
                 rheaEarlyPhaseOne();
             }

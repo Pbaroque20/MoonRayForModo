@@ -1834,7 +1834,7 @@ blocked, so a surface that had reflected a red panel learned "I am reddish" for 
 metal (about 700 a picture on the machine, with every texture in place); (d) the slopes and the finer cells worked on
 that colour; (e) MoonRay's `albedo` output counts specular lobes in.
 
-**Now** (`XPU2_SESSION_RHEA_LIGHT`, off): a cell holds the diffuse light over the surface's own diffuse colour
+**Now** (`XPU2_SESSION_RHEA_LIGHT`; off then, the default look since section 54): a cell holds the diffuse light over the surface's own diffuse colour
 (`Realtime::lightOf`: the `/rhea_diffuse` output's new samples over the colour read from the material, `matter.h`). Each
 view makes its colours itself (`ObjectWarp::lightNode`): the diffuse colour at the hit times the light, the glow, what the
 mirror direction meets (`meets`), what lies behind glass, and the lamps. Textures and reflections never go through the
@@ -1866,7 +1866,7 @@ take the same estimate now (`lightFirst`, `XPU2_SESSION_RHEA_LIGHT_FIRST`, 1), e
 (`guessBeside`, over the fade's nodes), the material's own colour and texture on it, so that what is not learned yet is
 lit about right in place of grey.
 
-**Outlines** (`XPU2_SESSION_RHEA_EDGE_RAYS`, 0): pixels on an outline take that many more rays for what they meet alone,
+**Outlines** (`XPU2_SESSION_RHEA_EDGE_RAYS`; 4 wherever this look is drawn): pixels on an outline take that many more rays for what they meet alone,
 each with the colour of the nearest pixel of that surface, in the place of FXAA.
 
 **Measured** in the kit's hybrid look, whole drags at 640 x 360 (relMSE to XPU2's finished picture: all, plain
@@ -1899,9 +1899,9 @@ pixel takes one facet's mirror direction and Fresnel. Bump finer than a pixel sh
 that wants the surfaces made first and the reflections after, as the card's version will do. Rings of brushed metal and
 thin ribs keep some noise.
 
-**Switches** (`XPU2_SESSION_RHEA_`): `LIGHT` 0, `LIGHT_NOISE` 2, `LIGHT_STRENGTH` 1, `LIGHT_BOUNCES` 1, `LIGHT_PANES` 5,
+**Switches** (`XPU2_SESSION_RHEA_`): `LIGHT` (section 54), `LIGHT_NOISE` 2, `LIGHT_STRENGTH` 1, `LIGHT_BOUNCES` 1, `LIGHT_PANES` 5,
 `LIGHT_NARROW` 0.25, `LIGHT_LOBES` 6, `LIGHT_GLINTS` 1, `LIGHT_SPREAD` 4, `LIGHT_GLINT` 0.08, `LIGHT_WIDE` 4,
-`LIGHT_PLAIN` 0.35, `LIGHT_CONTRAST` 0.12, `LIGHT_GUESS` 32, `LIGHT_FIRST` 1, `LIGHT_SHOW`; `EDGE_RAYS` 0 (4 measured).
+`LIGHT_PLAIN` 0.35, `LIGHT_CONTRAST` 0.12, `LIGHT_GUESS` 32, `LIGHT_FIRST` 1, `LIGHT_SHOW`; `EDGE_RAYS` 4.
 
 ## 51. A drag's step on a heavy car, and the car made once (2026-12-23)
 
@@ -2047,8 +2047,8 @@ pictures a second), MoonLightIPR at the same view 8 pictures a second, 269 ms be
 source), `LIGHT_WHOLE` 1 (0: the coarse grid first, the fine one as it asks), `BACKDROP` 1 (0: the learned map).
 
 **Left over.** The card sleeps once XPU2 has finished its picture at rest, and the first step of a drag then takes about
-0.3 s while its clocks come up; the user's power settings are not ours to change. Lens cameras (`Camera::map`) are still
-shaded by the processor.
+0.3 s while its clocks come up; the user's power settings are not ours to change. (Cameras given by a map of rays,
+`Camera::map`: baking ones and a dome's two eyes. Rhea draws neither, in any look.)
 
 ## 53. Phase two in five passes (2026-12-23)
 
@@ -2139,3 +2139,36 @@ drag waits for one fuller launch, some 0.08 s more on a quiet disk; on a busy on
 **Switches** (`XPU2_SESSION_RHEA_`): `PASSES` 5 (1: section 29's way), `FULL_LAUNCHES` 1, `REGIONS`, `FADE_SECONDS` 0.5.
 `XPU2_SESSION_TILES_BESIDE` 1 (0: every tile waited for). `XPU2_SESSION_LAUNCH_LOG=1`: each launch, its samples and its time on
 the card.
+
+## 54. Live materials, the default look (2026-12-23)
+
+The user, after a day with the light alone (sections 50 and 52) on their Cobra: "this is amazing, Rhea is performing so
+well", and "yes make the new look the default". Preferences call it **Live materials**, first in Rhea style; Hybrid,
+Radiance projection and Vector gradient are there to choose as before.
+
+**Told as the other styles are** (`draft.txt`: "on live"), so another style shows with the next command and nothing is
+loaded again. The session settles the look once a command, before anything is drawn for it (`rheaSetLook`), by the style
+and by the scene alone: it cannot change from one step of a drag to the next.
+
+**Where it is not drawn** (`rheaLightNot`, its reason in the log): the hybrid look is, wherever the card would not shade
+it. That is where the processor alone renders, there is no card, meshes or objects are the processor's alone, the scene's
+lights are (`GpuLane::cpuOnly`), or the card's program could not be made. The processor can draw it (section 52), but took
+0.49 s for a step of the Cobra's drag that takes it 0.07 in the hybrid look. `XPU2_SESSION_RHEA_LIGHT`: 1 on the processor
+too, 0 never.
+
+**Two kinds of cells.** One look's cells hold colours, the other's the light alone, and either read as the other is wrong by
+the surface's own colour. Where the look changes, the store goes aside under its scene's key (`StoreCache::park`) and
+the next one starts empty; one kept is taken back by its own kind only, in memory now as on disk before (`shapeFlags`).
+
+**Hair and fur.** The look had been tried on cars. On a scene of many materials (skin, glass, metals, a lamp, a half present
+veil, smoke, a tuft of 4,000 hairs) all held but the hair: a smooth dark lump, its lobes taken for the wide mirrors they are
+and smoothed over the tuft as those are. What comes out of a tuft has been from strand to strand and has the colour the hair
+was given (its absorption is made from that colour to that end), so hair is a surface of that colour here (`hairColour`),
+and the light in its cells is all that is seen of it over the colour, its highlights in it (`Matter::hair`, `lightOf`): no
+diffuse output has it. Strands show again, as bright as XPU2 has them. A strand the store does not know is lit as its object
+is on the side it faces, never by rays sent about it (`strandsAt`; fur, hair and grass alike): through all the strands
+beside it those took the card from 90 ms a step to between 170 and 400.
+
+**A stored "hybrid"** was the default from 2026-12-09, and every OK of Preferences stores every setting, so it tells nothing
+of a choice: it reads as the default of today. Hybrid chosen since is stored as "blend". Vector gradient and Radiance
+projection stay as chosen.

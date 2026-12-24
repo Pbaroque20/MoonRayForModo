@@ -104,7 +104,7 @@ def main():
                    "fifth line), --stop-after seconds after the last step")
     p.add_argument('--view', default='', help="the buffer the kit shows (its view.txt), e.g. denoised_beauty for realtime's denoised pictures")
     p.add_argument('--draft', default='', help="Rhea's outlines and style as the kit writes them (its draft.txt, persistent.write_outlines), "
-                   "e.g. 'on hybrid', the default look")
+                   "e.g. 'on live', the default look")
     a = p.parse_args()
     out = a.output.resolve()
     session = out / 'session'

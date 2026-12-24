@@ -2456,6 +2456,8 @@ public:
         return r.state == RheaLight::Ready;
     }
     bool rheaLightCompiling() const { return rheaLight_.state == RheaLight::Compiling; }
+    // Whether it is not to be had: this build came without it, or it would not compile.
+    bool rheaLightNever() const { return options_.rheaPtx.empty() || rheaLight_.state == RheaLight::None; }
     size_t rheaLightTiles() const { return rheaLight_.tiles; }
     // Its module compiled (whole: with every thread, for a compile the user waits on; else a few at low priority).
     void rheaCompile(bool whole) {

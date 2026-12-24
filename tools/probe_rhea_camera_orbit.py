@@ -159,7 +159,7 @@ def move(count):
             watch(session)
             session._probe_watched = True
         held['sends'] = []
-        # MOONRAY_PROBE_STYLES (e.g. "vector,vanilla,hybrid"): Rhea's style for each move in turn, and the preview's own
+        # MOONRAY_PROBE_STYLES (e.g. "live,blend,vanilla,vector"): Rhea's style for each move in turn, and the preview's own
         # picture saved soon after the move (Rhea's, before XPU2's fades in over it), to compare the looks.
         styles = [v for v in os.environ.get('MOONRAY_PROBE_STYLES', '').split(',') if v]
         if styles:

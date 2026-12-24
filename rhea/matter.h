@@ -33,6 +33,7 @@ struct Matter {
     float presence = 1.0f;
     bool diffused = false;           // it has a diffuse colour at all: its light is the store's to give
     bool shaded = false;             // the backend's lobes are this hit's still (matterAt; until it shades another)
+    bool hair = false;               // hair or fur: its light is all that is seen of it over its colour (hairColour)
 };
 
 inline double lum3d(const double* c) { return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
@@ -74,9 +75,14 @@ inline bool matterAt(const xpu2::interactive::async::CpuBackend& backend, const 
     for (int c = 0; c < 3; ++c) m.emission[c] = std::isfinite(e[c]) ? std::max(0.0f, e[c]) : 0.0;
     const sh::Slice slice{st.Ng, st.wo, sh::AllLobeTypes, false, true, st.entering};
     double most = 0, mostThrough = 0, weight[2] = {0, 0}, weightThrough = 0;
+    float hair[3] = {1, 1, 1};
     sh::V3 n = st.N;
     for (std::uint32_t q = 0; q < bsdf.topCount; ++q) {
         const std::uint32_t record = bsdf.top[q];
+        if (xpu2::interactive::rhealight::hairColour(bsdf, record, hair)) {
+            m.hair = true;
+            continue;
+        }
         const sh::Lobe& lobe = sh::topLobe(bsdf, q);
         const bool mirrors = !(lobe.type & sh::Diffuse) && (lobe.type & sh::Reflection);
         float u = 0, v = 0;
@@ -112,6 +118,8 @@ inline bool matterAt(const xpu2::interactive::async::CpuBackend& backend, const 
     for (int p = 0; p < 2; ++p)
         if (weight[p] > 0) m.mirror[p].rough /= weight[p];
     if (weightThrough > 0) m.throughRough /= weightThrough;
+    if (m.hair)
+        for (int c = 0; c < 3; ++c) m.diffuse[c] += hair[c];
     m.diffused = std::max({m.diffuse[0], m.diffuse[1], m.diffuse[2]}) > MatterDiffuse;
     // Back along the mirror direction of the strongest reflection's normal (a bump's), kept above the face itself.
     const double nl = std::sqrt(double(n.x) * n.x + double(n.y) * n.y + double(n.z) * n.z);

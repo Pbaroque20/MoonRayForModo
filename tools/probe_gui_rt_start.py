@@ -348,9 +348,11 @@ def let_go():
 
 
 def look_through():
-    """The camera MOONRAY_PROBE_CAMERA names (its name or identity), chosen in the preview's list; the drags' preferences."""
+    """The camera MOONRAY_PROBE_CAMERA names (its name or identity), chosen in the preview's list; the drags' preferences;
+    Rhea's style as MOONRAY_PROBE_RHEA_STYLE says (live, the default; blend, Hybrid; vanilla, Radiance projection; vector)."""
     panel = panel_widget()
-    for key, value in (('rt_camera_navigation', True), ('moonlightipr/follow_drags', True), ('xpu2/follow_drags', True), ('xpu2/rhea_style', 'hybrid')):
+    for key, value in (('rt_camera_navigation', True), ('moonlightipr/follow_drags', True), ('xpu2/follow_drags', True),
+                       ('xpu2/rhea_style', os.environ.get('MOONRAY_PROBE_RHEA_STYLE') or 'live')):
         panel.preferences.set(key, value)
     cameras = [(c.id, c.name) for c in modo.Scene().items('camera')]
     note('cameras', cameras)

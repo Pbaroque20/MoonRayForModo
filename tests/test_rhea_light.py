@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""Rhea's new look (rhea/DESIGN.md 50 and 52, XPU2_SESSION_RHEA_LIGHT): its cells keep the light alone, and its points are
-shaded on the graphics card by a program of its own."""
+"""Rhea's Live materials (rhea/DESIGN.md 50, 52 and 54): its cells keep the light alone, and its points are shaded on the
+graphics card by a program of its own. The default look since 2026-12-23, wherever the card shades it."""
 import re
 import unittest
 from pathlib import Path
@@ -19,11 +19,53 @@ def code(source):
     return re.sub(r'//[^\n]*', '', re.sub(r'/\*.*?\*/', '', source, flags=re.S))
 
 
-class ProgramOfItsOwn(unittest.TestCase):
-    def test_off_unless_asked_for(self):
-        session = text(XPU2 / 'xpu2_session.cc')
-        self.assertEqual(session.count('rheaView.op.light = envOn("XPU2_SESSION_RHEA_LIGHT", false);'), 2)
+class TheDefault(unittest.TestCase):
+    """The user, 2026-12-23: "yes make the new look the default"."""
+    def setUp(self):
+        self.session = code(text(XPU2 / 'xpu2_session.cc'))
 
+    def why_not(self):
+        return self.session.split('auto rheaLightNot = [&]() -> std::string {')[1].split('\n    };')[0]
+
+    def test_on_unless_another_style_is_chosen(self):
+        self.assertIn('bool rheaLive = true;', self.session)
+        self.assertIn('rheaLive = style == "live";', self.session)
+        self.assertIn('if (!rheaLive) return "another Rhea style is chosen";', self.why_not())
+        # The environment first: 1 on the processor too, 0 never.
+        self.assertTrue(self.why_not().strip().startswith('if (std::getenv("XPU2_SESSION_RHEA_LIGHT")) return'))
+
+    def test_never_on_the_processor_unasked(self):
+        # What rheaUseCard leaves to the processor, which takes seven times as long for a step of a drag: the hybrid look.
+        why, card = self.why_not(), self.session.split('auto rheaUseCard = [&](bool on) {')[1][:1200]
+        for reason in ('mode == 0', 'gpu::cardCount() == 0', 'gpu->rheaLightNever()', 'scene.plan->cpuOnlyMeshes != 0',
+                       'sceneHasCpuAloneObjects', 'async::GpuLane::cpuOnly(scene.plan)', '"XPU2_SESSION_RHEA_GPU_HITS"',
+                       '"XPU2_SESSION_RHEA_GPU_STORE"', '"XPU2_SESSION_RHEA_LIGHT_CARD"'):
+            self.assertIn(reason, why, reason)
+        for reason in ('scene.plan->cpuOnlyMeshes != 0', 'sceneHasCpuAloneObjects', '!rheaCardHits', '!gpuUsable'):
+            self.assertIn(reason, card, reason)
+
+    def test_decided_in_one_place_before_anything_is_drawn(self):
+        # Before the first scene (the card's program made ahead, a kept store taken back by its kind), then at every command
+        # before phase one, so that a style chosen shows with the next command and the scene is not loaded again.
+        self.assertNotRegex(self.session, r'rheaView\.op\.light\s*=[^=]')
+        self.assertEqual(self.session.count('rheaReadDraft(), rheaSetLook();'), 2)
+        first, command = [m.start() for m in re.finditer(re.escape('rheaReadDraft(), rheaSetLook();'), self.session)]
+        self.assertLess(first, self.session.index('auto makeLane = [&]'))
+        self.assertLess(self.session.index('scene.prepare();', first), command)
+        self.assertLess(command, self.session.index('const bool rheaKeeps ='))
+        self.assertLess(command, self.session.index('rheaEarlyDone = rheaEarlyPhaseOne();'))
+
+    def test_the_two_kinds_of_cells_never_mix(self):
+        self.assertIn('if (rheaView.op.light != why.empty()) rheaCache.park(rheaView.store), rheaView.look(why.empty());', self.session)
+        self.assertRegex(code(text(ROOT / 'rhea/rhea_realtime.h')),
+                         r'void look\(bool light\) \{\s*if \(op\.light == light\) return;\s*op\.light = light;\s*reset\(\);\s*\}')
+        cache = code(text(ROOT / 'rhea/rhea_cache.h'))
+        self.assertIn('if (it->key != key || it->store->shapeFlags() != live.shapeFlags()) continue;', cache)      # in memory
+        self.assertRegex(code(text(ROOT / 'rhea/object_warp.h')), r'albedo != shapeFlags\(\)\) return false;')          # on disk
+        self.assertIn('(op.lightOnly ? 4 : 0)', code(text(ROOT / 'rhea/object_warp.h')))
+
+
+class ProgramOfItsOwn(unittest.TestCase):
     def test_no_other_program_changes_with_it(self):
         # A change of the light's source alone must not have everyone compile XPU2's shaders again (17 minutes).
         for other in XPU2.glob('*.cu'):
@@ -57,6 +99,28 @@ class Colours(unittest.TestCase):
         # MoonRay chooses samples by. Both devices read a material the same way.
         for source in (XPU2 / 'rhea_light_core.h', ROOT / 'rhea/matter.h'):
             self.assertRegex(code(text(source)), r'mirrors \? (xpu2::interactive::rhealight::)?givenBack\(', source.name)
+
+    def test_hair_by_its_own_colour(self):
+        # Its lobes taken for the wide mirrors they are, a tuft was a smooth dark lump. Both devices take it for a surface of the
+        # colour it was given, and it learns from all that is seen of it: its light is in no diffuse output.
+        for source in (XPU2 / 'rhea_light_core.h', ROOT / 'rhea/matter.h'):
+            body = code(text(source))
+            self.assertRegex(body, r'if \((xpu2::interactive::rhealight::)?hairColour\(bsdf, record, hair\)\) \{\s*m\.hair = true;\s*continue;', source.name)
+            self.assertRegex(body, r'if \(m\.hair\)\s*for \(int c = 0; c < 3; \+\+c\) m\.diffuse\[c\] \+= hair\[c\];\s*m\.diffused = ', source.name)
+        learning = code(text(ROOT / 'rhea/rhea_realtime.h'))
+        self.assertIn('m.known = 2, m.hair = made.hair;', learning)
+        self.assertIn('!lightMatter[i].hair ? av[o.diffuse + c] : film.rgba[i * 4 + c] - ', learning)
+
+    def test_no_rays_for_the_light_of_a_strand(self):
+        # Sent through the strands about it they took the card longer than all the rest of a step of a drag.
+        core, warp = code(text(XPU2 / 'rhea_light_core.h')), code(text(ROOT / 'rhea/object_warp.h'))
+        for line in re.findall(r'\n\s+guess = [^;]*guessRays[^;]*;', core):
+            self.assertIn('&& !strandsAt(s, hit.geom)', line)
+        self.assertEqual(len(re.findall(r'\n\s+guess = [^;]*guessRays', core)), 2)
+        self.assertIn('if (strandsAt(s, hit.geom)) o.flags |= Guessed;', core)
+        self.assertIn('].strands = strandsOf(plan, unsigned(i));', warp)
+        self.assertIn('!strandsOf(*scene.plan, hit.geom) && guessAt(scene, backend, store, hit, way, foot, wide, fit)', warp)
+        self.assertIn('const bool guessed = !o.guessed && !found', warp)
 
     def test_what_a_cell_may_be_drawn_across(self):
         # Never two objects, nor one that faces two ways: teeth along a gap, a wheel's spokes as blocks.

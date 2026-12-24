@@ -155,12 +155,11 @@ KEYS = {
     # XPU2 RT follows a camera drag in the viewport step by step (opt-in, as MoonLightIPR's Follow drags); off, a drag of
     # the viewport's camera is rendered once the mouse is let go.
     'xpu2/follow_drags': (False, bool),
-    # Rhea's look (the user, 2026-12-03): its vector gradient (the default, outlines at full strength) or the radiance
-    # cache as it is (no outlines).
-    # Hybrid by default (the user, 2026-12-09); a style chosen before is kept.
-    'xpu2/rhea_style': ('hybrid', str),
+    # Rhea's look (the user, 2026-12-03). Live materials by default (the user, 2026-12-23), Hybrid from 2026-12-09 until
+    # then; another style chosen before is kept (native.rhea_style_stored).
+    'xpu2/rhea_style': ('live', str),
 }
-RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance projection', 'vanilla'), ('Hybrid', 'hybrid')]
+RHEA_STYLE_CHOICES = [('Live materials', 'live'), ('Hybrid', 'blend'), ('Radiance projection', 'vanilla'), ('Vector gradient', 'vector')]
 XPU_SCHEDULING_CHOICES = (('windows', 'Windows'), ('linux', 'Linux'))
 LINUX_XPU_PREVIEWS = (('periodic', 'Scene FPS'), ('limited', 'Progressive (2 fps, default)'),
                       ('completed', 'Completed passes only'))
@@ -228,6 +227,8 @@ class Preferences:
                     return default
                 if key == 'xpu_scheduling':
                     return native.scheduling_value(value)
+                if key == 'xpu2/rhea_style':
+                    return native.rhea_style_stored(value)
                 if key == 'xpu_realtime_mode' and value not in XPU_REALTIME_MODES:
                     # Not chosen yet: on the processor where the switch it replaces was on, else on the graphics card.
                     return 'vector' if self.get('xpu_realtime') else 'xpu'
@@ -385,11 +386,14 @@ class Dialog(QtWidgets.QDialog):
         # Rhea's outlines are part of the Vector gradient style alone (the user, 2026-12-03: no separate switch for them;
         # 2026-12-05: none on Radiance projection).
         rhea_style = combo('xpu2/rhea_style', RHEA_STYLE_CHOICES,
-                           "MoonRay XPU2 RT (Rhea) only. How Rhea draws what it has learned while XPU2's picture comes in. "
-                           'Vector gradient: each object as a clean gradient of its own colours, with black outlines (silhouettes, '
-                           'edges between objects, creases) at every distance. Radiance projection: the light Rhea has learned, as '
-                           'it is, without outlines. Hybrid: the radiance projection where Rhea has seen the view, and the vector gradient, '
-                           'without outlines, where it has not yet. Shows at the next picture')
+                           "MoonRay XPU2 RT (Rhea) only. How Rhea draws the scene as you move it, until XPU2's picture comes in. "
+                           'Live materials: Rhea keeps the light that falls on each surface, and draws textures, metal, paint, '
+                           'reflections and glass anew for each view on the graphics card; closest to the finished picture. Where the '
+                           'card cannot render a scene, Hybrid is drawn. Hybrid: the picture Rhea has already seen of each surface, '
+                           'and a smooth gradient where it has seen none yet; more pictures a second in heavy scenes, its reflections '
+                           'as they were last seen. Radiance projection: what Rhea has seen, as it is, without the gradient. Vector '
+                           'gradient: each object as a clean gradient of its own colours, with black outlines (silhouettes, edges '
+                           'between objects, creases) at every distance. Shows at the next picture')
         form.insertRow(at + 2, 'Rhea style', rhea_style)
         # Rhea's radiance cache (rhea/rhea_cache.h): in memory or on disk, and its button beside it, Flush (in memory) or
         # Clear (on disk) Radiance Cache.

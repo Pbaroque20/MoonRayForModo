@@ -44,7 +44,7 @@ def main():
     p.add_argument('--every', type=float, default=0.03)
     p.add_argument('--moonray', type=Path, default=HERE / 'dist/personal-kit/Luxology/Kits/MoonRayForModo/runtime/moonray.exe')
     p.add_argument('--env', action='append', default=[])
-    p.add_argument('--draft', default='on hybrid', help="Rhea's look (the session's draft.txt)")
+    p.add_argument('--draft', default='on live', help="Rhea's look (the session's draft.txt)")
     p.add_argument('--size', default='432x576', help="the picture's size, as the preview renders it (the Christmas Tree's "
                    "preview in Modo: 432 x 576)")
     a = p.parse_args()
@@ -88,7 +88,7 @@ def main():
             '--output', str(harness), '--drag', '--first-done', '--rest-after', '3', '--stop-after', str(a.every),
             '--release', str(release), '--timeout', '900',
             '--env', 'MOONRAY_XPU2_MOONRAY=%s' % a.moonray, '--env', 'XPU2_SESSION_RT_ENGINE=rhea',
-            # The kit's default look (native.xpu2_rhea_style: hybrid, its outlines on).
+            # The kit's default look (native.xpu2_rhea_style: live).
             '--draft', a.draft]
     for d in deltas:
         args += ['--delta', str(d)]

@@ -4451,8 +4451,9 @@ private:
             if (mesh > plan.meshes.size()) continue;
             rl::Facing& to = facingNow_[size_t(mesh) * 2 + (obj & ObjectStore::SeenAs ? 1 : 0)];
             std::memcpy(to.c, one.c, sizeof to.c);
-            to.lo = one.lo, to.hi = one.hi, to.made = one.made ? 1 : 0, to.kept = 1u;
+            to.lo = one.lo, to.hi = one.hi, to.made = one.made ? 1 : 0, to.kept = 1;
         }
+        for (size_t i = 0; i < plan.meshes.size(); ++i) facingNow_[(i + 1) * 2].strands = strandsOf(plan, unsigned(i));
         for (size_t i = 0; i < plan.meshes.size(); ++i) facingNow_[(i + 1) * 2].flaked = plan.meshes[i].material < plan.flaked.size() ? plan.flaked[plan.meshes[i].material] : 0;
         if (facingNow_.size() != facingTable_.size() || std::memcmp(facingNow_.data(), facingTable_.data(), facingNow_.size() * sizeof(rl::Facing)) != 0)
             facingTable_.swap(facingNow_), ++facingsMade_;
@@ -4841,6 +4842,8 @@ private:
         for (int ch = 0; ch < 3; ++ch) out[ch] = float(sum[ch] / weight);
         return true;
     }
+    // Hair, fur or grass: no rays for what light reaches a strand (rhea_light_core.h strandsAt).
+    static bool strandsOf(const cpu::Plan& plan, unsigned geom) { return geom < plan.meshes.size() && plan.meshes[geom].data && plan.meshes[geom].data->curveBasis; }
     void meets(const async::CpuScene& scene, const async::CpuBackend& backend, const ObjectStore& store, const surface::V3& from,
                const surface::V3& way, unsigned mask, double foot, double cone, int bounces, int panes, double out[3], bool* open = nullptr,
                bool plain = false) const {
@@ -4884,7 +4887,7 @@ private:
             bool known = store.lookup(hit.point, n, d, wide, e, conf, &up, op.lookupUp, obj);
             const float told = !known ? 0.0f : up == 0 && conf >= 0.5f ? 1.0f : store.toldAt(hit.point, n, d, wide, obj);
             float fit[3];
-            if (told < 0.999f && op.lightGuess > 0 && guessAt(scene, backend, store, hit, way, foot, wide, fit)) {
+            if (told < 0.999f && op.lightGuess > 0 && !strandsOf(*scene.plan, hit.geom) && guessAt(scene, backend, store, hit, way, foot, wide, fit)) {
                 for (int ch = 0; ch < 3; ++ch) e[ch] = known ? fit[ch] + told * (e[ch] - fit[ch]) : fit[ch];
                 known = true;
             }
@@ -5132,7 +5135,8 @@ private:
         }
         o.light = true, o.seen = found;
         // Nothing in the store: what light it would get (guessAt); its object's mean by the way it faces where that is off.
-        const bool guessed = !found && m.diffused && op.lightGuess > 0 && op.lightFirst && guessAt(scene, backend, store, hit, ray.direction, foot, foot, o.fit);
+        o.guessed = strandsOf(*scene.plan, hit.geom);
+        const bool guessed = !o.guessed && !found && m.diffused && op.lightGuess > 0 && op.lightFirst && guessAt(scene, backend, store, hit, ray.direction, foot, foot, o.fit);
         if (!guessed && !store.facingLight(o.obj, nn, o.fit))
             for (int ch = 0; ch < 3; ++ch) o.fit[ch] = found ? o.rgb[ch] : 0.5f;
         for (int ch = 0; ch < 3; ++ch) o.lit[ch] = found ? o.rgb[ch] : o.fit[ch];

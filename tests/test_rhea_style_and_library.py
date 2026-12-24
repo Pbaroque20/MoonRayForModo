@@ -1,26 +1,60 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Two of the user's asks, 2026-12-03:
-- Rhea style (Preview Preferences): the vector gradient (default, outlines at full strength) or the radiance cache as it
-  is (no outlines: they come with the vector gradient alone), told to XPU2's session in draft.txt ("on vector", "off vanilla").
+- Rhea style (Preview Preferences): Live materials (the default since 2026-12-23), Hybrid, the radiance cache as it is (no
+  outlines: they come with the vector gradient alone) or the vector gradient, told to XPU2's session in draft.txt ("on live",
+  "on hybrid", "off vanilla", "on vector").
 - The docked MoonShine graph editor shows its Node Library by default, at a width to read, not collapsed to nothing.
 Source checks; no Modo, no build."""
+import sys
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
 KIT = ROOT / 'kit/MoonRayForModo/python/moonray_modo'
+from moonray_modo import native  # noqa: E402
+
+try:
+    from moonray_modo import preferences
+except ImportError:
+    # Without Qt: only what the module names when it is read (as test_rhea_cache does), taken away at once.
+    qt = types.ModuleType('PySide2')
+    qt.QtCore = types.SimpleNamespace(QSettings=None)
+    qt.QtWidgets = types.SimpleNamespace(QDialog=object)
+    sys.modules['PySide2'] = qt
+    try:
+        from moonray_modo import preferences
+    finally:
+        del sys.modules['PySide2']
+        sys.modules.pop('moonray_modo.preferences', None)
+        vars(sys.modules['moonray_modo']).pop('preferences', None)
+
+
+class Store(dict):
+    def value(self, key, default=None):
+        return self.get(key, default)
 
 
 class RheaStyle(unittest.TestCase):
-    def test_preference_and_reader(self):
-        prefs = (KIT / 'preferences.py').read_text(encoding='utf-8')
-        # Hybrid by default since 2026-12-09 (the user): the radiance cache where Rhea knows the view, the vector
-        # gradient without outlines where it does not.
-        self.assertIn("'xpu2/rhea_style': ('hybrid', str),", prefs)
-        self.assertIn("RHEA_STYLE_CHOICES = [('Vector gradient', 'vector'), ('Radiance projection', 'vanilla'), ('Hybrid', 'hybrid')]", prefs)
-        native = (KIT / 'native.py').read_text(encoding='utf-8')
-        self.assertIn("return value if value in ('vector', 'vanilla', 'hybrid') else 'hybrid'", native)
+    def test_live_materials_unless_another_is_chosen(self):
+        # The user, 2026-12-23: "yes make the new look the default". What is stored, the entry Preferences shows for it, and
+        # what the session is told. 'hybrid' was the default before, stored with every OK of Preferences, chosen or not.
+        self.assertEqual(preferences.KEYS['xpu2/rhea_style'], ('live', str))
+        self.assertEqual(list(dict(preferences.RHEA_STYLE_CHOICES)), ['Live materials', 'Hybrid', 'Radiance projection', 'Vector gradient'])
+        entries = {value: label for label, value in preferences.RHEA_STYLE_CHOICES}
+        self.assertEqual(set(entries), set(native.RHEA_STYLES))
+        for stored, label, told in ((None, 'Live materials', 'live'), ('', 'Live materials', 'live'), ('live', 'Live materials', 'live'),
+                                    ('hybrid', 'Live materials', 'live'), ('blend', 'Hybrid', 'hybrid'),
+                                    ('vanilla', 'Radiance projection', 'vanilla'), ('vector', 'Vector gradient', 'vector'),
+                                    ('another', 'Live materials', 'live')):
+            held = preferences.Preferences.__new__(preferences.Preferences)
+            held.store = Store() if stored is None else Store({'xpu2/rhea_style': stored})
+            self.assertEqual(entries[held.get('xpu2/rhea_style')], label, stored)
+            with mock.patch.object(native, '_setting', lambda key, default, s=stored: default if s is None else s):
+                self.assertEqual(native.xpu2_rhea_style(), told, stored)
 
     def test_draft_file_carries_the_style(self):
         # Read as text: importing persistent needs Qt, and its stand-ins would be left to the rest of the suite.
@@ -34,7 +68,8 @@ class RheaStyle(unittest.TestCase):
     def test_session_and_lines(self):
         session = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
         self.assertIn('rheaView.objectWarp.op.vector = style != "vanilla";', session)
-        self.assertIn('rheaView.objectWarp.op.hybrid = style == "hybrid";', session)
+        # Live materials too, where it is drawn as the hybrid look (the processor, a scene the card cannot take).
+        self.assertIn('rheaView.objectWarp.op.hybrid = style == "hybrid" || rheaLive;', session)
         warp = (ROOT / 'rhea/object_warp.h').read_text(encoding='utf-8')
         self.assertIn('if (a > 0 && span > 0 && !op.vector && outDepth[i] > near)', warp)
         # The hybrid look: no lines, and each node the store's light as far as the store knows it. None in the look whose

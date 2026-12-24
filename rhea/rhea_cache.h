@@ -249,7 +249,8 @@ public:
     std::string restore(const std::string& key, ObjectStore& live) {
         if (!on() || key.empty() || !live.empty()) return std::string();
         for (auto it = kept.begin(); it != kept.end(); ++it) {
-            if (it->key != key) continue;
+            // (Of the kind asked for, as on disk: the light alone, or the surfaces' colours, by Rhea's look.)
+            if (it->key != key || it->store->shapeFlags() != live.shapeFlags()) continue;
             const ObjectStore::Options op = live.op;
             live = std::move(*it->store);
             const bool saved = it->saved;

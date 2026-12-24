@@ -89,7 +89,7 @@ struct RealtimeOptions {
     // Edges by object and crease (DESIGN.md 38): ObjectWarp::Options::objectEdges, and cells of one object each
     // (ObjectStore::Options::byObject; learning traces each pixel's first hit for its object).
     bool objectEdges = false, storeObjects = false;
-    // The light alone in the store (DESIGN.md 50; XPU2_SESSION_RHEA_LIGHT; ObjectStore::Options::lightOnly,
+    // The light alone in the store (DESIGN.md 50; the session's rheaSetLook; ObjectStore::Options::lightOnly,
     // ObjectWarp::Options::light): needs the /rhea_diffuse output. lightNoise: ObjectStore::Options'.
     bool light = false;
     bool learning = true;  // false: the store as it was taken back, nothing more (tests; XPU2_SESSION_RHEA_LEARN)
@@ -185,6 +185,13 @@ public:
         mesh.clear();
         store.clear();
         objectWarp.guessStale = objectWarp.plainStale = true;
+    }
+    // The look a scene is drawn in (op.light). Another than before, with the scene, an edit or the style chosen: the cells hold
+    // the other one's colours, and learning, which takes the store's kind from op.light, would read them as its own. Let go.
+    void look(bool light) {
+        if (op.light == light) return;
+        op.light = light;
+        reset();
     }
     // Materials alone edited (gone: ObjectStore::forget): the store kept but for the objects that wear them, the pictures
     // of them let go, and the next frame drawn by phase one from it, as one of a store taken back is.
@@ -974,6 +981,7 @@ public:
         float diffuse[3] = {0, 0, 0};
         std::uint32_t obj = 0;
         std::uint8_t known = 0;
+        bool hair = false;  // its light is all of its colour, not the diffuse part (Matter::hair)
     };
     std::vector<LightMatter> lightMatter;
     void lightMatterOf(const cpu::Plan& b, const async::CpuScene& scene, const View& v) {
@@ -1000,7 +1008,7 @@ public:
                     Matter made;
                     matterOf(backend, ray, hit, made);
                     for (int c = 0; c < 3; ++c) m.diffuse[c] = float(made.diffuse[c] * made.presence);
-                    m.known = 2;
+                    m.known = 2, m.hair = made.hair;
                 }
                 learnExtra[i].obj = m.obj;
             }
@@ -1025,7 +1033,7 @@ public:
                 const float* av = &film.aov[i * stride];
                 float light[3], albedo[3];
                 for (int c = 0; c < 3; ++c) {
-                    const float mean = av[o.diffuse + c];
+                    const float mean = !lightMatter[i].hair ? av[o.diffuse + c] : film.rgba[i * 4 + c] - (o.emission >= 0 ? av[o.emission + c] : 0.0f);
                     const double all = std::isfinite(mean) ? std::max(0.0f, mean) : 0.0;
                     light[c] = float(std::max(0.0, (all * now - double(lightHad[i * 3 + c]) * (now - fresh)) / fresh));
                     lightHad[i * 3 + c] = float(all);

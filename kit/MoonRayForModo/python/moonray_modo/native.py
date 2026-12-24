@@ -1119,12 +1119,25 @@ def xpu2_rhea_cache():
     return value if value in ('memory', 'disk') else 'memory'
 
 
+# Rhea's looks as Preferences stores them (Rhea style), and as its session is told each (persistent.write_outlines).
+RHEA_STYLES = {'live': 'live', 'blend': 'hybrid', 'vanilla': 'vanilla', 'vector': 'vector'}
+
+
+def rhea_style_stored(value):
+    """The Rhea style a stored value stands for: Live materials, the default, where it is none of today's. 'hybrid' was the
+    default from 2026-12-09 to 2026-12-23 and stored by every OK of Preferences, so it says nothing of a choice: today's
+    default as well (the user, of the new look: "yes make the new look the default"). Hybrid chosen since is 'blend'."""
+    value = str(value or '').lower()
+    return value if value in RHEA_STYLES else 'live'
+
+
 def xpu2_rhea_style():
-    """Rhea's look (Preferences: Rhea style): 'hybrid' (the default since 2026-12-09), the radiance cache where Rhea knows
-    the view and the vector gradient without outlines where it does not; 'vector', its vector gradient with outlines at
-    full strength; or 'vanilla', the radiance cache as it is, without outlines."""
-    value = str(_setting('xpu2/rhea_style', 'hybrid')).lower()
-    return value if value in ('vector', 'vanilla', 'hybrid') else 'hybrid'
+    """Rhea's look (Preferences: Rhea style), as its session is told it: 'live' (the default since 2026-12-23), the light
+    alone kept in the radiance cache and the materials drawn for each view, or 'hybrid' where the graphics card cannot;
+    'hybrid', the radiance cache where Rhea knows the view and the vector gradient without outlines where it does not;
+    'vector', its vector gradient with outlines at full strength; or 'vanilla', the radiance cache as it is, without
+    outlines."""
+    return RHEA_STYLES[rhea_style_stored(_setting('xpu2/rhea_style', 'live'))]
 
 
 def xpu2_rhea_outlines():
@@ -1132,8 +1145,9 @@ def xpu2_rhea_outlines():
     style; the user, 2026-12-05: "outlines were not supposed to be on radiance projection style, only on vector
     gradient"). No switch of their own (the user, 2026-12-03); a Rhea outlines switch left off before is not read."""
     # The hybrid look (the user, 2026-12-09) is told "on" too: Rhea's lit fills where the store has nothing, which it
-    # draws with the vector look; Rhea itself draws no lines in it (rhea/object_warp.h, Options::hybrid).
-    return xpu2_rhea_style() in ('vector', 'hybrid')
+    # draws with the vector look; Rhea itself draws no lines in it (rhea/object_warp.h, Options::hybrid). So is Live
+    # materials, which is drawn as the hybrid look where the graphics card cannot shade it.
+    return xpu2_rhea_style() in ('vector', 'hybrid', 'live')
 
 
 def xpu2_follow_drags():
