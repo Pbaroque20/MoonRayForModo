@@ -18,6 +18,19 @@ class Xpu2Errors(unittest.TestCase):
         self.assertIn('case 700:return "an illegal memory access"', LANE)
         self.assertIn('said+="after XPU2\'s ";said+=last;', LANE)
 
+    def test_the_words_are_nvidias(self):
+        # 714 and 716 were the wrong way round until 2026-12-23: a misaligned address read as a stack error.
+        said = dict(re.findall(r'case (7\d\d):return "([^"]+)"', LANE))
+        for number, word in (('700', 'illegal memory'), ('714', 'stack'), ('715', 'illegal instruction'), ('716', 'misaligned'),
+                             ('717', 'address space'), ('718', 'program counter'), ('719', 'launch failure')):
+            self.assertIn(word, said[number], number)
+        headers = sorted((ROOT / 'toolchain/xpu').glob('cuda_cudart-*/include/cuda.h'))
+        if headers:
+            numbers = dict(re.findall(r'CUDA_ERROR_(\w+)\s*=\s*(7\d\d)', headers[-1].read_text(encoding='utf-8', errors='replace')))
+            for name, number in (('HARDWARE_STACK_ERROR', '714'), ('ILLEGAL_INSTRUCTION', '715'), ('MISALIGNED_ADDRESS', '716'),
+                                 ('INVALID_ADDRESS_SPACE', '717'), ('INVALID_PC', '718'), ('LAUNCH_FAILED', '719')):
+                self.assertEqual(numbers[name], number)
+
     def test_out_of_memory_is_said_bare(self):
         # The session takes exactly "CUDA error 2" for texture overflow mode.
         check = LANE[LANE.index(' static void check(CUresult e){'):]
@@ -29,7 +42,7 @@ class Xpu2Errors(unittest.TestCase):
     def test_every_gpu_launch_is_labelled(self):
         for name, source in (('async_gpu.h', ASYNC), ('gpu_lane.h', LANE)):
             launches = len(re.findall(r'optixLaunch\(|cuLaunchKernel_p\(', source))
-            labelled = len(re.findall(r'launched\("[^"]+"\)', source))
+            labelled = len(re.findall(r'launched\((?:"[^"]+"|step\.name)\)', source))  # step.name: firstLaunches'
             self.assertEqual(launches, labelled, name)
 
 

@@ -43,8 +43,8 @@ inline const char* errorWords(int e){
   case 222:return "PTX newer than the driver";case 400:return "an invalid handle";case 500:return "not found";
   case 700:return "an illegal memory access";case 701:return "too few resources for a launch";
   case 702:return "a launch timed out (Windows stopped the card: TDR)";case 709:return "the context was destroyed";
-  case 710:return "an assertion on the card";case 714:return "a misaligned address";case 715:return "an illegal instruction";
-  case 716:return "a hardware stack error";case 717:return "an invalid address space";case 718:return "an invalid program counter";
+  case 710:return "an assertion on the card";case 714:return "a hardware stack error";case 715:return "an illegal instruction";
+  case 716:return "a misaligned address";case 717:return "an invalid address space";case 718:return "an invalid program counter";
   case 719:return "an unspecified launch failure";case 999:return "an unknown error";default:return nullptr;
  }
 }

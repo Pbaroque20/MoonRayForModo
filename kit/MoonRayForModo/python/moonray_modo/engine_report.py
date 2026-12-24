@@ -203,7 +203,14 @@ def setup():
         rows.append(('Processor', hardware.cpu()))
     except Exception:
         pass
-    rows += [('Graphics card', _nvidia() or 'no NVIDIA card found'), ('Memory', _memory())]
+    rows.append(('Graphics card', _nvidia() or 'no NVIDIA card found'))
+    # Why a program failed on the card, in the driver's own words (CUDA says only "error 719"), and GPU scheduling.
+    try:
+        from . import gpu_events
+        rows += gpu_events.rows()
+    except Exception:
+        pass
+    rows.append(('Memory', _memory()))
     return [(label, value) for label, value in rows if value]
 
 

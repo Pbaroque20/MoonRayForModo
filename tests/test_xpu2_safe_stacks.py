@@ -100,6 +100,22 @@ class SafeStacks(unittest.TestCase):
 
     def test_the_stacks_are_in_the_log(self):
         self.assertIn('MoonRay XPU2: GPU stacks%s: continuation %u bytes', ASYNC)
+        self.assertIn('in all %.1f GB of the card (%.1f) for its %.0f threads', ASYNC)
+
+    def test_the_second_try_starts_step_by_step(self):
+        # Where it fails too, the error names the step: the program, its stacks, their number, or what the frame's first launch
+        # writes (a tester's RTX 4090 failed at "frame start" both times, 2026-12-23, and no other card does).
+        begin = ASYNC[ASYNC.index('    void begin(U32 samplesPerChunk'):]
+        self.assertLess(begin.index('if (safeStacks().load() && climbed_ != program_) firstLaunches();'), begin.index('gpu::launched("frame start");'))
+        climb = ASYNC[ASYNC.index('    void firstLaunches() {'):]
+        climb = climb[:climb.index('\n    }\n')]
+        self.assertIn('p.pixels = 0;', climb)  # a thread past the last pixel returns at once (async_gpu.cu, initAovs)
+        device = (ROOT / 'xpu2/interactive/async_gpu.cu').read_text(encoding='utf-8')
+        self.assertIn('if (i >= params.pixels) return;', device[device.index('static __device__ void initAovs() {'):][:200])
+        steps = [climb.index(name) for name in ('one thread, nothing to do, the smaller stack', 'one thread, nothing to do, the whole stack',
+                                                'a thread for every pixel, nothing to do')]
+        self.assertEqual(steps, sorted(steps))
+        self.assertLess(climb.index('optixLaunch('), climb.index('driver.drain();'))  # each one waited for
 
 
 if __name__ == '__main__':

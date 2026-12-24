@@ -544,6 +544,16 @@ public:
         if (rate > 0) rateHint_ = rateHint_ > 0 ? 0.8 * rateHint_ + 0.2 * rate : rate;
     }
     double rateHint_ = 0;
+    // The threads the card holds at once (a 3090: 125,952; a 4090: 196,608), 0 where it does not say.
+    U32 hardwareThreads() const {
+        CUdevice dev;
+        int sms = 0, perSm = 0;
+        if (driver.cuDeviceGet_p(&dev, driver.ordinal) != CUDA_SUCCESS ||
+            driver.cuDeviceGetAttribute_p(&sms, CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, dev) != CUDA_SUCCESS ||
+            driver.cuDeviceGetAttribute_p(&perSm, CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_MULTIPROCESSOR, dev) != CUDA_SUCCESS)
+            return 0;
+        return U32(std::max(0, sms)) * U32(std::max(0, perSm));
+    }
 
     // Realtime's denoised pictures (the session's RealtimeDenoiser): OptiX's denoiser, its HDR model with albedo and
     // normal guides, on a stream of its own. It is called from the session's denoising thread, where the lane's context
@@ -1542,6 +1552,7 @@ public:
         deferredHead_ = 0;
         deferredOut_.clear();
         memset32(state_->pointer, 0, sizeof(DeviceState) / 4);
+        if (safeStacks().load() && climbed_ != program_) firstLaunches();
         if (aovChannels_ || scene_.heat || cryptoEvents_ || deep_) {  // mode 4: the AOV film readied
             LaunchParams p = baseParams();
             p.mode = 4;
@@ -1558,6 +1569,35 @@ public:
         fine_.requestHead = 0;
         launches_ = 0;
         completed_ = {};
+    }
+
+    // The kit's second try after a program failed on this card (safe stacks): the pipeline's first launches one at a time, each
+    // waited for, from the one that asks least. Where the second try fails too, the error then names the step: a tester's
+    // RTX 4090 failed at "frame start" both times (2026-12-23), a launch that only clears the frame's outputs and fails on no
+    // other card, and nothing said whether it was the program, its stacks, their number or what that launch writes.
+    void firstLaunches() {
+        climbed_ = program_;
+        const unsigned whole = program_->stackC, small = program_->stackBase ? std::min(whole, program_->stackBase) : whole;
+        LaunchParams p = baseParams();
+        const U32 all = p.pixels;
+        p.mode = 4;
+        p.pixels = 0;  // each thread returns at once
+        const struct { const char* name; unsigned stack; U32 threads; } steps[] = {
+            {"first launch: one thread, nothing to do, the smaller stack", small, 1},
+            {"first launch: one thread, nothing to do, the whole stack", whole, 1},
+            {"first launch: a thread for every pixel, nothing to do", whole, all}};
+        for (const auto& step : steps) {
+            if (step.stack != program_->stackC) {
+                ox(optixPipelineSetStackSize(program_->pipeline, program_->stackA, program_->stackB, step.stack, 2));
+                program_->stackC = step.stack;
+            }
+            auto& slot = takeParams(p);
+            gpu::launched(step.name);
+            ox(optixLaunch(program_->pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &program_->sbt, step.threads, 1, 1));
+            driver.drain();
+            std::printf("MoonRay XPU2: second try, %s: no error\n", step.name);
+            std::fflush(stdout);
+        }
     }
 
     // Whether another launch may be queued now (at most two in flight).
@@ -3354,9 +3394,13 @@ private:
                 static std::atomic<int> said{-1};
                 const int now = safeStacks().load() ? 1 : 0;
                 if (said.exchange(now) != now) {
+                    // The driver keeps them for every thread the card holds at once: 3.8 GB on a 3090, 5.9 on a 4090.
+                    const double threads = double(lane.hardwareThreads()), gb = 1.0 / double(1ull << 30);
                     std::printf("MoonRay XPU2: GPU stacks%s: continuation %u bytes (%u in a scene without volumes or subsurface), direct "
-                                "callables %u; OptiX's measure on this card: ray generation %u, continuation callables %u, direct callables %u\n",
-                                now ? " (safe: half as large again, whole in every scene)" : "", c, fitted ? stackBase : c, b, stacks.cssRG,
+                                "callables %u; in all %.1f GB of the card (%.1f) for its %.0f threads; OptiX's measure on this card: ray generation %u, "
+                                "continuation callables %u, direct callables %u\n",
+                                now ? " (safe: half as large again, whole in every scene)" : "", c, fitted ? stackBase : c, b,
+                                threads * (double(a) + b + c) * gb, threads * (double(a) + b + (fitted ? stackBase : c)) * gb, threads, stacks.cssRG,
                                 stacks.cssCC, stacks.dssDC);
                     std::fflush(stdout);
                 }
@@ -4831,6 +4875,7 @@ private:
     mutable bool closestLanded_ = true;   // the downloaded words read into the AOV film and its depths
     size_t aovScratch_ = 0;
     U32 cardThreads_ = 0;  // the launch width by the card (constructor); prepare's is at most this
+    const Program* climbed_ = nullptr;  // the program whose first launches went one at a time (firstLaunches)
     size_t registersScratch_ = 0;  // a sample's map registers (X2_MAP_REGISTERS)
     // Cryptomatte: events a thread and their scratch, categories, multi presence, extras, node size and pool.
     bool deep_ = false;
