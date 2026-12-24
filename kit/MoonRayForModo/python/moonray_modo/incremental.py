@@ -92,9 +92,9 @@ def classify(scene, identities, cache):
     types={'advancedMaterial' if kind.startswith('material.dw.') or kind=='material.mtlx' else kind for kind in (scene.item(identity).type for identity in identities)}
     if 'mesh' in types and types<=LIGHTS|{'mesh'}:
         # Modo's evaluated geometry too, where each mesh's geometry is its own (own_geometry): the surfaces of the meshes
-        # edited are read again from its render cache, the others kept (evaluated.capture); every surface's placement,
-        # an instance's or a replica's among them, is read anew all the same. An interior's edit: 2.5 s to read; a car
-        # with channel modifiers and instances read whole at each edit, 28 s.
+        # edited are read again, from themselves or from its render cache, the others kept (evaluated.capture); every
+        # surface's placement, an instance's or a replica's among them, is read anew all the same. An interior's edit:
+        # 2.5 s to read by the render cache; a car with channel modifiers and instances read whole at each edit, 28 s.
         evaluated=cache.get('_evaluated_data') is not None
         # A mesh with Modo's Render Curves on may have curves to render now that it had none (it was just switched on):
         # read whole, as a scene with curves is.

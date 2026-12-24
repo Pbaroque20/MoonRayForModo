@@ -2,7 +2,7 @@
 // Copyright 2026 Raphael Tobar
 // Threads that read Modo's meshes beside the one that asked, each made known to Modo while it lives, as its SDK asks
 // (ILxThreadService InitThread and CleanupThread): one mesh by several of them (mesh_reader.cpp), or several meshes, each by
-// one (mesh_digest.cpp, mesh_surfaces.cpp). Modo's main thread is the one that asks, and waits; the accessors a mesh is read
+// one (mesh_digest.cpp, scene_meshes.cpp). Modo's main thread is the one that asks, and waits; the accessors a mesh is read
 // with are made by it.
 #pragma once
 #include <lx_thread.hpp>

@@ -1,7 +1,7 @@
 # Native Modo adapters
 
-`geometry_bridge.cpp`, `render_cache.cpp`, `mesh_reader.cpp`, `rows_math.cpp`, `simplify.cpp` and `shader_stacks.cpp` build `MoonRayGeometry.lx`, the
-adapter the kit ships. `rows_math.cpp` (added 2026-10-26) works on the rows of numbers the adapter hands over, which
+`geometry_bridge.cpp`, `render_cache.cpp`, `scene_meshes.cpp`, `mesh_reader.cpp`, `mesh_digest.cpp`, `rows_math.cpp`, `simplify.cpp`,
+`shader_stacks.cpp` and the other files here build `MoonRayGeometry.lx`, the adapter the kit ships. `rows_math.cpp` (added 2026-10-26) works on the rows of numbers the adapter hands over, which
 the plugin keeps as they came (`rows.py`): a texture layer's UV transform and the binary scene's four-byte numbers, in
 the same order of operations as the plugin's own Python (built with `-ffp-contract=off`), so the scene is the same
 byte for byte. `render_cache.cpp` reads evaluated geometry from Modo's render cache.
@@ -10,7 +10,11 @@ byte for byte. `render_cache.cpp` reads evaluated geometry from Modo's render ca
 to reading a polygon at a time where the adapter is missing or older. A mesh of 3,000 points or more is read by several
 threads (`MR_mesh_read`, `MR_mesh_threads`), each with accessors of its own and made known to Modo by the SDK's thread
 service (`InitThread`, `CleanupThread`), kept through a reading of the whole scene. Those threads are `crew.h`'s;
-`mesh_digest.cpp` reads a scene's meshes with them several at a time (`MR_mesh_digests`), each mesh by one. Build it with
+`mesh_digest.cpp` reads a scene's meshes with them several at a time (`MR_mesh_digests`), each mesh by one, and so does
+`scene_meshes.cpp` (`MR_scene_meshes`), which cuts them into triangles as Modo's render cache does on one thread
+([How it works](../docs/HOW_IT_WORKS.md), "Plain meshes: read from themselves"). `tools/probe_cl_straight.py` checks its
+surfaces against the render cache's in Modo, triangle by triangle, those of edited meshes too, and
+`tools/probe_cl_edit_places.py` where everything stands after an edit or a move. Build it with
 `tools/build_modo_bridge.py`; the script uses the project's GCC toolchain and writes
 `MoonRayGeometry.lx` with source-version and binary hashes into `build/modo-bridge`, or the
 folder given with `--output-dir` (the 0.3.50.1 release used `build/modo-geometry-fast`).

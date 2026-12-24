@@ -39,13 +39,14 @@ class CaptureKept(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         cache_folder.forget()
         cache_folder._HELD.update(root=pathlib.Path(self.folder.name), scene=True)
-        self.calls = []
+        self.calls, self.read = [], []
         real = evaluated.capture
 
-        def fake(time, path=None, displaced=True, only=None, before=None, kept=True):
+        def fake(time, path=None, displaced=True, only=None, before=None, kept=True, direct=True, read=None, stands=False):
             if kept and only is None and before is None:
                 return real(time, path, displaced)
             self.calls.append(None if only is None else set(only))
+            self.read.append(sorted(read or {}))
             return reading('a', 'b') if before is None else dict(before)
         patches = [mock.patch.object(evaluated, 'capture', fake), mock.patch.object(evaluated, '_load'),
                    mock.patch.object(geometry_cache, 'key', return_value=('k',)),
@@ -114,6 +115,27 @@ class CaptureKept(unittest.TestCase):
                 evaluated.capture(0.0)
         self.assertEqual(self.calls, [None, None, None, {evaluated.NO_ITEM}, None])
         self.assertEqual(geometry_cache.LAST['refused'], 'meshes shown or hidden since it was kept')
+
+    def test_an_edited_mesh_read_from_itself(self):
+        made = dict(reading('a', 'b'), made=True)
+        with mock.patch.object(geometry_cache, 'fingerprints', side_effect=[{'a': '1', 'b': str(n)} for n in range(9)]), \
+                mock.patch.object(geometry_cache, 'bypass', side_effect=lambda only, before, time, displaced: (dict(made), set(), {})):
+            evaluated.capture(0.0)
+            self.assertEqual(self.calls, [None])
+            # Nothing moved: no render cache is made, and the reading is kept with the mesh's new fingerprint.
+            self.assertTrue(evaluated.capture(0.0)['made'])
+            self.assertEqual(self.calls, [None])
+            self.assertIs(geometry_cache.LAST['render_cache'], False)
+            self.assertEqual(geometry_cache.load(('k',))[0], {'a': '1', 'b': '1'})
+            # Something moved too: its place from the render cache, no surface loaded from it.
+            self.stood = {'places': {'a': 'there'}, 'shading': 's'}
+            self.assertTrue(evaluated.capture(0.0)['made'])
+            self.assertEqual(self.calls, [None, {evaluated.NO_ITEM}])
+            # Where things stand cannot be told, then or now: a replicator's copies may stand on the edited mesh.
+            self.stood = None
+            for _ in range(2):
+                evaluated.capture(0.0)
+        self.assertEqual(self.calls, [None] + 3 * [{evaluated.NO_ITEM}])
 
     def test_surfaces_only_the_render_cache_makes_are_never_taken_whole(self):
         # A replicator's or proxy's surfaces (standing None): the render cache is made every time.

@@ -6,10 +6,11 @@ A whole reading of Modo's render cache (evaluated.capture) is most of a cold sta
 46 after one mesh had been moved a millimetre, as an unsaved scene is never taken from the scene-read cache
 (scene_reading). Yet every one of its 345 meshes made its surfaces from itself alone. So the last reading is kept on
 disk with a fingerprint of each mesh it read (its points, polygons, tags and maps, by the geometry adapter's
-MR_mesh_digest, and its own channels), and a cold start reads again only the surfaces of meshes whose fingerprint
+MR_mesh_digests, and its own channels), and a cold start reads again only the surfaces of meshes whose fingerprint
 changed, or that are not plain meshes (instanced from other scenes, generated, deformed, streamed); the others are
-taken from the kept reading (evaluated.capture's only/before, the adapter's MR_geometry_snapshot_some), with each
-surface's place and visibility listed anew. Where nothing changed (no mesh's fingerprint, no surface's item's place or
+taken from the kept reading (evaluated.capture's only/before), with each surface's place and visibility listed anew.
+What is read of plain meshes, all of them the first time, is read from the meshes themselves (straight, bypass,
+scene_meshes) and not cut up again by the render cache. Where nothing changed (no mesh's fingerprint, no surface's item's place or
 channels, nor the Shader Tree: standing), Modo's render cache is not made at all, and the kept surfaces are taken
 whole: making it was a cold start's 8 s on a tester's car even with every mesh kept.
 
@@ -19,6 +20,7 @@ them), the render item's channels, Modo's version, the adapter and the kit's rea
 mesh's fingerprint is taken at the moment read, and what is not a plain mesh is read again every time, so one kept
 reading serves every frame of an animation; it is written again only where a plain mesh changed."""
 import codecs
+import contextlib
 import hashlib
 import os
 import pickle
@@ -44,7 +46,7 @@ codecs.register_error('moonray-system-code-page', _system_code_page)
 
 
 def adapter_text(raw):
-    """Text the geometry adapter wrote (MR_geometry_snapshot_*'s JSON, MR_surfaces_bypass's names): UTF-8, but a polygon
+    """Text the geometry adapter wrote (MR_geometry_snapshot_*'s JSON, MR_scene_meshes' names): UTF-8, but a polygon
     tag, as Modo's render cache gives it (MaterialPTag, PartPTag), is in Windows' own code page. A tester's scene,
     2026-12-13: a material tag 'SteckerSchwarz_Glänzend' came as 0xE4 for its 'ä', and the reading failed
     (UnicodeDecodeError), or, read with replacements, matched no material of the Shader Tree."""
@@ -52,7 +54,7 @@ def adapter_text(raw):
 
 
 # The form of what is kept: one kept in another is not taken.
-FORM = 2
+FORM = 3
 KIND = 'Geometry'
 # What a cold start did, for probes: 'kept' readings taken, meshes read again, why one was not taken.
 LAST = {}
@@ -71,13 +73,14 @@ def _bridge():
     return call
 
 
-def _digests(call, meshes):
+def _digests(call, meshes, scene=None):
     """The adapter's digest of each mesh, in order (None where it has none), and what its polygons are, six numbers a mesh
     (plain faces of three corners, of four, of more, subdivision surfaces, faces of fewer than three corners, anything else)
-    or None: all in one call, several meshes at a time each by one of the machine's threads (MR_mesh_digests); by an older
-    adapter one after another, which took 15 to 22 s over a car's 213 meshes."""
+    or None: all in one call, several meshes at a time each by one of the machine's threads (MR_mesh_digests; all by this one
+    where Modo did not finish reading the scene file so before: unfinished); by an older adapter one after another, which took
+    15 to 22 s over a car's 213 meshes."""
     import ctypes
-    from . import evaluated
+    from . import evaluated, scene_reading, unfinished
     addresses = [mesh.__peekobj__() for mesh in meshes]
     try:
         many = evaluated._load().MR_mesh_digests
@@ -88,7 +91,11 @@ def _digests(call, meshes):
         many.restype = ctypes.c_int
         count = len(addresses)
         words, kinds = ctypes.create_string_buffer(33 * count), (ctypes.c_int * (6 * count))()
-        if many((ctypes.c_void_p * count)(*addresses), count, words, kinds, 0) == 0:
+        adapter = scene_reading.adapter_mark()
+        threads = 1 if unfinished.refused(adapter, scene) else 0
+        with unfinished.under_way(adapter, scene) if threads != 1 and count > 1 else contextlib.nullcontext():
+            made = many((ctypes.c_void_p * count)(*addresses), count, words, kinds, threads)
+        if made == 0:
             held = words.raw
             return [(held[33 * i:33 * i + 32], tuple(kinds[6 * i:6 * i + 6])) if held[33 * i] else (None, None) for i in range(count)]
     found = []
@@ -185,7 +192,7 @@ def fingerprints(time, identities=None, watched=None):
         waiting.append((item.id, raw, mesh))
     made = clock()
     from . import mesh_reader
-    for (identity, raw, mesh), (held, kinds) in zip(waiting, _digests(call, [mesh for _, _, mesh in waiting])):
+    for (identity, raw, mesh), (held, kinds) in zip(waiting, _digests(call, [mesh for _, _, mesh in waiting], scene.filename)):
         if kinds is not None:
             # Curves and loose points are looked for later in the meshes that have any alone (extra_geometry.collect).
             mesh_reader.SURFACES_ONLY[identity] = (mesh.PolygonCount(), mesh.PointCount()) if not (kinds[4] or kinds[5]) else None
@@ -379,10 +386,13 @@ def standing(data, time):
     """Where the kept surfaces' items stand and how they are shaded, as digests: by each surface's item, its own and
     its parents' channels and its world matrix a frame before, at and after time; and the Shader Tree (every layer's
     place and channels) with the render camera's. None where a surface's item is not a mesh or a mesh instance (a
-    replicator's copies, a proxy's): its surfaces come only from Modo's render cache."""
+    proxy's), or the scene has a replicator, one with no copies yet too: such surfaces come only from Modo's render
+    cache."""
     import lx
     import modo
     scene = modo.Scene()
+    if scene.items('replicator', superType=False):
+        return None
     read = lx.object.Scene(scene).Channels(None, float(time))
     step = 1.0 / max(float(scene.fps or 24.0), 1.0)
     from .host import world_matrix
@@ -491,231 +501,127 @@ def keep(held_key, prints, data, stood):
     threading.Thread(target=write, daemon=True).start()
 
 
-# ---- An edited mesh read without the render cache ----
-# Where the render cache was read, each plain mesh it gave is read directly as well (the adapter's MR_mesh_matches:
-# Modo's own triangulation, its own normal of each point for each polygon, its UV maps), and noted in the reading
-# ('_direct') where the two are the very same, triangle for triangle, with the order its UV maps came in. Once such a
-# mesh is edited, its surfaces are read directly (direct_prototypes), with no render cache made: on a tester's cars
-# 269 of 334 meshes and 70 of 71 were the same; the others (a few polygons cut another way, subdivision surfaces) are
-# read from the render cache as before.
+# ---- Meshes read without the render cache ----
+# A plain mesh is read straight from itself, by all of the processor's threads (scene_meshes), the render cache then asked
+# only which surfaces there are. One whose surfaces it lists just as read is noted in the reading ('_direct', with its UV
+# maps' names); once edited, it is read so again, with no render cache made at all.
 DIRECT = '_direct'
 
 
-class _Segment(__import__('ctypes').Structure):
-    import ctypes as _c
-    _fields_ = [('material', _c.c_char_p), ('part', _c.c_char_p), ('vertices', _c.c_void_p), ('vertexCount', _c.c_longlong),
-                ('corners', _c.c_void_p), ('sizes', _c.c_void_p), ('faceCount', _c.c_longlong), ('normals', _c.c_void_p),
-                ('uvCount', _c.c_int), ('uvs', _c.POINTER(_c.c_void_p))]
-
-
-def _direct_bridge():
-    import ctypes
-    try:
-        from . import evaluated
-        bridge = evaluated._load()
-        matches, surfaces = bridge.MR_mesh_matches, bridge.MR_mesh_surfaces
-    except (AttributeError, ValueError, OSError):
-        return None
-    matches.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(_Segment), ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
-    matches.restype = ctypes.c_int
-    surfaces.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
-    surfaces.restype = ctypes.c_char_p
-    return matches, surfaces
-
-
-def _flat(held, typecode):
-    """The array behind rows the render cache gave (rows.Rows, rows.Faces), or None where they are not one."""
-    from array import array
-    data = getattr(held, 'data', None)
-    return data if isinstance(data, array) and data.typecode == typecode and data.itemsize == 4 else None
-
-
-def _mesh(identity, time):
-    import lx
+def straight(identities, time, displaced=False):
+    """Those of the mesh items (None: of all the scene's) that Modo renders and no deformer bends, nor, displaced, any layer
+    displaces, read straight from their meshes where they can be: {identity: scene_meshes.Mesh}."""
     import modo
-    item = modo.Scene().item(identity)
-    if item.type != 'mesh':
-        return None
-    return modo.meshgeometry.MeshProvider.meshFromMeshChannel(lx.object.Item(item), 'deformed', float(time))
+    from . import scene_meshes
+    from .host import render_visible
+    scene = modo.Scene()
+    items = [item for item in scene.items('mesh', superType=False) if identities is None or item.id in identities]
+    if identities is None:
+        from .incremental import deformed_meshes
+        bent = deformed_meshes(scene)
+        if bent is None:
+            return {}
+        items = [item for item in items if item.id not in bent]
+    return scene_meshes.read([item.id for item in items if render_visible(item)], time, displacing(scene) if displaced else ())
 
 
-def verify(data, identities, time):
-    """{identity: {'order': UV map names, 'by_part': bool}} for those of the meshes whose surfaces in data read
-    directly are the very same (MR_mesh_matches)."""
-    import ctypes
-    bridge = _direct_bridge()
-    if bridge is None:
-        return {}
-    matches = bridge[0]
-    by_item = {}
-    for proto in (data.get('prototypes') or {}).values():
-        by_item.setdefault(proto.get('item'), []).append(proto)
-    found = {}
-    for identity in identities:
-        protos = by_item.get(identity)
-        if not protos:
-            continue
-        segments, keep = [], []
-        for proto in protos:
-            for segment in proto.get('segments') or ():
-                vertices, faces = _flat(segment.get('vertices'), 'f'), segment.get('faces')
-                corners, sizes = _flat(faces, 'i'), getattr(faces, 'counts', None)
-                normals = _flat(segment.get('normals'), 'f') if segment.get('normals') else None
-                uvs = [_flat(u, 'f') for u in segment.get('uv_sets') or ()]
-                if vertices is None or corners is None or sizes is None or getattr(sizes, 'itemsize', 0) != 4 or \
-                        (segment.get('normals') and normals is None) or any(u is None for u in uvs):
-                    segments = None
-                    break
-                pointers = (ctypes.c_void_p * max(len(uvs), 1))(*[u.buffer_info()[0] for u in uvs])
-                material = str(proto.get('material') or '').encode('utf-8')
-                part = str(proto.get('part') or '').encode('utf-8')
-                keep += [pointers, material, part]
-                segments.append(_Segment(material, part, vertices.buffer_info()[0], len(vertices) // 3, corners.buffer_info()[0],
-                                         sizes.buffer_info()[0], len(sizes), normals.buffer_info()[0] if normals is not None else None,
-                                         len(uvs), ctypes.cast(pointers, ctypes.POINTER(ctypes.c_void_p))))
-            if segments is None:
-                break
-        if not segments:
-            continue
+def _on(item, channel='enable'):
+    """Whether a channel of a Shader Tree item is on, not 0; one that cannot be told counts as on."""
+    try:
+        return bool(item.channel(channel).get())
+    except (AttributeError, LookupError, RuntimeError, TypeError):
+        return True
+
+
+def displacing(scene=None):
+    """The Shader Tree's layers that have Modo displace the surfaces under them, by identity: those whose effect is
+    Displacement or Vector Displacement, and that are on, as the masks they are in are. (Modo's render cache lists one that is
+    off with a surface all the same, and does not displace by it: tools/probe_cl_made_meshes.py, displaced.)"""
+    import modo
+    found = set()
+    for layer in (scene or modo.Scene()).items('textureLayer', superType=True):
         try:
-            mesh = _mesh(identity, time)
-        except (LookupError, RuntimeError, TypeError, ValueError, AttributeError):
+            if 'displace' not in str(layer.channel('effect').get() or '').lower():
+                continue
+        except (AttributeError, LookupError, RuntimeError, TypeError):
             continue
-        if mesh is None:
-            continue
-        by_part = any(proto.get('part') for proto in protos)
-        uv_count = segments[0].uvCount
-        order = (ctypes.c_int * max(uv_count, 1))()
-        array_type = _Segment * len(segments)
-        if matches(mesh.__peekobj__(), int(by_part), array_type(*segments), len(segments), order) != 1:
-            continue
-        names = _uv_names(identity)
-        found[identity] = {'order': [names[order[u]] for u in range(uv_count)], 'by_part': by_part}
+        on, held = _on(layer) and _on(layer, 'opacity'), getattr(layer, 'parent', None)
+        while on and held is not None and held.type == 'mask':
+            on, held = _on(held), held.parent
+        if on:
+            found.add(layer.id)
     return found
 
 
-def _uv_names(identity):
-    """The mesh item's UV maps' names by name, as the adapter takes them."""
-    import modo
-    return sorted(str(m.name) for m in modo.Scene().item(identity).geometry.vmaps.uvMaps)
-
-
-def direct_prototypes(identity, noted, before, time):
-    """The mesh's surfaces read directly, as {prototype key in before: prototype}, in place of those before held for it;
-    None where they cannot be (no longer one of a kind that matched, or its materials and parts are others)."""
-    import struct
-    import tempfile
-    from array import array
-    from hashlib import blake2b
-    from .rows import Rows, Faces
-    bridge = _direct_bridge()
-    if bridge is None:
-        return None
-    mine = {key: proto for key, proto in (before.get('prototypes') or {}).items() if proto.get('item') == identity}
-    if not mine:
-        return None
-    try:
-        mesh = _mesh(identity, time)
-    except (LookupError, RuntimeError, TypeError, ValueError, AttributeError):
-        return None
-    if mesh is None:
-        return None
-    handle, path = tempfile.mkstemp(prefix='MoonRay-surfaces-', suffix='.bin')
-    os.close(handle)
-    try:
-        # n-gons refused (2): the render cache cut some otherwise than Modo's triangulation (verify passed them only as they were).
-        if bridge[1](mesh.__peekobj__(), path.encode('utf-8'), int(bool(noted.get('by_part', False))) | 2):
-            return None
-        with open(path, 'rb') as stream:
-            held = stream.read()
-    finally:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
-    if held[:4] != b'MRS1':
-        return None
-    at = 4
-
-    def number():
-        nonlocal at
-        value, = struct.unpack_from('<i', held, at)
-        at += 4
-        return value
-
-    def text():
-        nonlocal at
-        size = number()
-        at += size
-        return adapter_text(held[at - size:at])
-
-    def floats(count):
-        nonlocal at
-        values = array('f')
-        values.frombytes(held[at:at + 4 * count])
-        at += 4 * count
-        return values
-    names = [text() for _ in range(number())]
-    try:
-        chosen = [names.index(name) for name in noted.get('order') or ()]
-    except ValueError:
-        return None
-    read = {}
-    for _ in range(number()):
-        material, part, corners = text(), text(), number()
-        positions, normals = floats(3 * corners), floats(3 * corners)
-        uvs = [floats(2 * corners) for _ in names]
-        read[(material, part)] = (corners, positions, normals, [uvs[u] for u in chosen])
-    by_key = {(proto.get('material') or '', proto.get('part') or ''): key for key, proto in mine.items()}
-    if set(by_key) != set(read):
-        return None
-
-    def rows(values, width, kind):
-        return Rows(values, width, 'direct:%s:%d:%s' % (kind, width, blake2b(memoryview(values), digest_size=16).hexdigest()))
-    made = {}
-    for key, (corners, positions, normals, uvs) in read.items():
-        old = mine[by_key[key]]
-        indices, sizes = array('i', range(corners)), array('i', [3]) * (corners // 3)
-        mark = blake2b(memoryview(indices), digest_size=16)
-        mark.update(memoryview(sizes))
-        segment = {'face_varying': True, 'joined': True, 'vertices': rows(positions, 3, 'p'),
-                   'faces': Faces(indices, sizes, 'direct-faces:' + mark.hexdigest()), 'radii': [], 'velocities': [],
-                   'normals': rows(normals, 3, 'n'), 'uv_sets': [rows(u, 2, 'uv') for u in uvs]}
-        made[by_key[key]] = dict(old, segments=[segment])
-    return made
-
-
 def displaces(scene=None):
-    """Whether anything in the scene may have Modo displace meshes: a Shader Tree layer whose effect is Displacement or
-    Vector Displacement, switched on or not, or a Scene Proxy, whose own scene may have one. Where nothing does, Modo's
-    render cache gives the same meshes read displaced or not."""
+    """Whether anything in the scene may have Modo displace meshes: a layer that does (displacing), or a Scene Proxy, whose
+    own scene may have one. Where nothing does, Modo's render cache gives the same meshes read displaced or not."""
     import modo
     scene = scene or modo.Scene()
-    for layer in scene.items('textureLayer', superType=True):
-        try:
-            if 'displace' in str(layer.channel('effect').get() or '').lower():
-                return True
-        except (AttributeError, LookupError, RuntimeError, TypeError):
-            continue
+    if displacing(scene):
+        return True
     from .evaluated import _proxied
     return bool(_proxied(scene))
 
 
+def placed(data, time):
+    """Each surface of a reading put where its item now stands, where all of them were found to stand with their items
+    (incremental.standing): with an edited mesh read from itself (bypass), no render cache is needed to tell. Whether it
+    could be done: not where a surface is no mesh's and no mesh instance's, nor where the scene has a replicator, whose
+    copies stand on the points of a mesh that may be the one edited."""
+    import modo
+    from .host import world_matrix
+    scene = modo.Scene()
+    if scene.items('replicator', superType=False):
+        return False
+    stands = {}
+    for surface in data.get('surfaces') or ():
+        identity = surface.get('source_item')
+        if identity not in stands:
+            try:
+                item = scene.item(identity)
+            except (LookupError, TypeError, ValueError):
+                return False
+            if item.type not in ('mesh', 'meshInst'):
+                return False
+            stands[identity] = world_matrix(item, float(time))
+        held, now = surface.get('matrix'), stands[identity]
+        # The place it was read with where that is the same but for its last digits, which differ between the render
+        # cache's and the item's: a new one has the renderer place it again (incremental.refresh_transforms).
+        if not held or len(held) != 16 or any(abs(a - b) > 1e-6 * max(1.0, abs(b)) for a, b in zip(held, now)):
+            surface['matrix'] = list(now)
+    return True
+
+
 def bypass(only, before, time, displaced):
-    """before with the surfaces of those of only that can be read directly so read (direct_prototypes), and the
-    items left for the render cache; (None, only) where none could be."""
-    noted = before.get(DIRECT) or {}
-    if not noted or (displaced and displaces()):
-        return None, set(only)
+    """The surfaces of those of only that can be read straight from their meshes so read, with no render cache: (before
+    with them, the items left for the render cache, the meshes of those that were read all the same: whose surfaces are
+    others now, as after a material was given to some of their polygons). (None, only, ...) where none could be. Where
+    the surfaces stand is as before has it."""
+    from . import scene_meshes
+    noted, left = before.get(DIRECT) or {}, set(only)
+    mine = {identity for identity in left if identity in noted}
     prototypes = dict(before.get('prototypes') or {})
-    left = set()
-    for identity in only:
-        made = direct_prototypes(identity, noted[identity], before, time) if identity in noted else None
-        if made is None:
-            left.add(identity)
+    if mine and displaced:
+        layers = displacing()
+        for surface in (before.get('surfaces') or ()) if layers else ():
+            if layers & set(surface.get('layers') or ()):
+                mine.discard((prototypes.get(str(surface.get('source_id'))) or {}).get('item'))
+    read = scene_meshes.read(sorted(mine), time) if mine else {}
+    places = {}
+    for key, held in prototypes.items():
+        if held.get('item') in read:
+            places.setdefault(held['item'], []).append((scene_meshes.tags(held), key))
+    for identity, mesh in list(read.items()):
+        held = places.get(identity) or []
+        # Its UV maps too: which of them the surfaces hold is the render cache's to say.
+        if sorted(tags for tags, _ in held) != sorted(mesh.surfaces) or mesh.maps != noted[identity].get('maps'):
             continue
-        prototypes.update(made)
+        for _, key in held:
+            prototypes[key] = scene_meshes.filled(prototypes[key], mesh, prototypes[key])
+        left.discard(identity)
+        read.pop(identity)
     if left == set(only):
-        return None, left
+        return None, left, read
     LAST['read_directly'] = len(set(only) - left)
-    return dict(before, prototypes=prototypes, surfaces=[dict(s) for s in before.get('surfaces') or ()]), left
+    return dict(before, prototypes=prototypes, surfaces=[dict(s) for s in before.get('surfaces') or ()]), left, read

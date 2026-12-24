@@ -7,6 +7,13 @@
 #include <cstdint>
 #include <cstring>
 
+// One run of numbers handed over in memory, and its mark (mesh_reader.cpp, scene_meshes.cpp).
+struct MeshRun {
+    const void* data;
+    long long bytes;
+    unsigned long long mark[2];
+};
+
 // Four lanes of 64 bits, each word mixed in by multiply and rotate, so that a change in any one of them shows.
 inline void markOf(const void* data, std::size_t bytes, unsigned long long mark[2]) {
     const std::uint64_t P = 0x9E3779B185EBCA87ull, Q = 0xC2B2AE3D27D4EB4Full, R = 0x165667B19E3779F9ull;

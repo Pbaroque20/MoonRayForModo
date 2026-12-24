@@ -8,6 +8,7 @@ import os
 import pathlib
 import random
 import sys
+import tempfile
 import types
 import unittest
 from array import array
@@ -17,7 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 ADAPTER = ROOT / 'build/modo-bridge/MoonRayGeometry.lx'
 os.environ.setdefault('MOONRAY_MODO_GEOMETRY', str(ADAPTER))
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
-from moonray_modo import evaluated, geometry_cache, incremental, mesh_reader, rows  # noqa: E402
+from moonray_modo import evaluated, geometry_cache, incremental, mesh_reader, rows, scene_reading, unfinished  # noqa: E402
 
 
 class _Mesh:
@@ -39,7 +40,7 @@ class Together(unittest.TestCase):
     def setUp(self):
         self.meshes = {'body': _Mesh(16, b'a' * 32, 10, 20), 'wire': _Mesh(32, b'b' * 32, 4, 0, 0, 0, 0, 3),
                        'odd': _Mesh(48, None, 5), 'wheel': _Mesh(64, b'c' * 32, 0, 7, 1, 2), 'speck': _Mesh(80, b'd' * 32, 3, 0, 0, 0, 1)}
-        self.asked, self.together = [], []
+        self.asked, self.together, self.marked = [], [], []
         items = [types.SimpleNamespace(id=name) for name in self.meshes]
         by_address = {mesh.address: mesh for mesh in self.meshes.values()}
 
@@ -49,6 +50,7 @@ class Together(unittest.TestCase):
 
         def many(objects, count, words, kinds, threads):
             self.together.append((count, threads))
+            self.marked.append(len(list(unfinished._folder().glob(unfinished.MARKS % '*'))))
             for i in range(count):
                 mesh = by_address[objects[i]]
                 if mesh.word:
@@ -61,9 +63,12 @@ class Together(unittest.TestCase):
         lx = types.ModuleType('lx')
         lx.object = types.SimpleNamespace(Scene=lambda scene: types.SimpleNamespace(Channels=lambda *a: 'read'), Item=lambda item: item)
         modo = types.ModuleType('modo')
-        modo.Scene = lambda: types.SimpleNamespace(items=lambda kind, superType=False: list(items))
+        modo.Scene = lambda: types.SimpleNamespace(items=lambda kind, superType=False: list(items), filename='C:/scenes/car.lxo')
         modo.meshgeometry = types.SimpleNamespace(MeshProvider=types.SimpleNamespace(meshFromMeshChannel=lambda item, channel, time: self.meshes[item.id]))
-        for each in (mock.patch.dict(sys.modules, {'lx': lx, 'modo': modo}), mock.patch.object(incremental, 'deformed_meshes', return_value=set()),
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for each in (mock.patch.dict(sys.modules, {'lx': lx, 'modo': modo}), mock.patch.dict(os.environ, {'LOCALAPPDATA': folder.name}),
+                     mock.patch.object(scene_reading, 'adapter_mark', return_value='1:2'), mock.patch.object(incremental, 'deformed_meshes', return_value=set()),
                      mock.patch.object(geometry_cache, '_smoothing', return_value='s'),
                      mock.patch.object(geometry_cache, '_channels', side_effect=lambda digest, item, read: digest.update(item.id.encode())),
                      mock.patch.dict(mesh_reader.SURFACES_ONLY, {}, clear=True)):
@@ -93,9 +98,17 @@ class Together(unittest.TestCase):
         self.assertEqual(len(self.asked), 10)
         self.assertEqual(mesh_reader.SURFACES_ONLY, {})
 
+    def test_modo_did_not_finish_this_scene_before(self):
+        # Then by one thread alone, as the render cache reads them, and no reading on several is said to be under way.
+        self.prints(self.newer)
+        self.assertEqual((self.together, self.marked), ([(5, 0)], [1]))
+        unfinished.note('1:2', 'C:/scenes/car.lxo')
+        self.assertEqual(self.prints(self.newer), self.prints(self.older))
+        self.assertEqual((self.together, self.marked), ([(5, 0), (5, 1)], [1, 0]))
+
     def test_no_meshes(self):
         self.meshes.clear()
-        with mock.patch.dict(sys.modules, {'modo': types.SimpleNamespace(Scene=lambda: types.SimpleNamespace(items=lambda *a, **k: []))}):
+        with mock.patch.dict(sys.modules, {'modo': types.SimpleNamespace(Scene=lambda: types.SimpleNamespace(items=lambda *a, **k: [], filename=None))}):
             self.assertEqual(self.prints(self.newer), {})
         self.assertEqual(self.together, [])
 

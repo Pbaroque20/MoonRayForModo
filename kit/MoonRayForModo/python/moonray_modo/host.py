@@ -1327,7 +1327,8 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             if cached and cached.get('_modo_displaced',True)!=displaced:cached=None
             if cached and dirty_meshes:
                 # Edited meshes: their surfaces read again, the others' as they were (incremental.classify).
-                data=evaluated.capture(lx.service.Selection().GetTime(),displaced=displaced,only=dirty_meshes,before=cached)
+                data=evaluated.capture(lx.service.Selection().GetTime(),displaced=displaced,only=dirty_meshes,before=cached,
+                                       stands=bool(reuse_geometry.get('_item_transforms')) and not reuse_geometry.get('_loose_items'))
             else:
                 data=dict(cached,surfaces=[dict(v) for v in cached['surfaces']]) if cached else evaluated.capture(lx.service.Selection().GetTime(),displaced=displaced)
             data['_modo_displaced']=displaced

@@ -236,6 +236,15 @@ def engines(panel):
             rows.append(('XPU2 GPU stacks', 'safe (larger), after a GPU program failed in this Modo session'))
     except Exception:
         pass
+    # A Modo that ended, or was ended, while the kit read a scene's meshes on several threads (unfinished.py).
+    try:
+        from . import scene_reading, unfinished
+        scenes = unfinished.notes(scene_reading.adapter_mark())
+        if scenes:
+            rows.append(('Meshes', 'read by the render cache alone for %s, whose reading Modo did not finish, the last on %s' % (
+                'every scene: there were %d' % len(scenes) if len(scenes) >= unfinished.ENOUGH else 'one scene', max(scenes.values()))))
+    except Exception:
+        pass
     # Whether Windows would start the runtime's programs: a tester's maketx could not (an older libOpenImageIO left by an
     # update asked for FFmpeg's DLLs, gone from 0.6.4), and the report said nothing of why (dll_check).
     try:

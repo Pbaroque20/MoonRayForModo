@@ -27,12 +27,6 @@
 #include "crew.h"
 #include "run_mark.h"
 
-// One run of numbers of a mesh read, and a mark that differs where they do (not cryptographic).
-struct MeshRun {
-    const void* data;
-    long long bytes;
-    unsigned long long mark[2];
-};
 // A mesh read. counts: points, surface polygons, their corners, UV maps, whether there are normals to use, material
 // tags, curves and lines left out, polygons of fewer than three corners left out. runs, in turn: the points, each
 // polygon's number of corners, its tag, whether it is subdivided, the corners' points; for each UV map its name, whether

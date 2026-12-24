@@ -4,6 +4,7 @@
 from array import array
 import ctypes
 import math
+from collections import Counter
 from hashlib import blake2b
 import json
 import tempfile
@@ -657,36 +658,57 @@ def placed_at_time(data, time):
     return moved
 
 
-def capture(time, path=None, displaced=True, only=None, before=None, kept=True, direct=True):
+def capture(time, path=None, displaced=True, only=None, before=None, kept=True, direct=True, read=None, stands=False):
     """Modo's render cache read: every surface, and each surface's segments. only (item identifiers) and before (the
-    reading before): the segments of those items' surfaces alone, the others' taken from before by their item, material
-    and part; read whole where any is not there to take, or the adapter cannot. A whole reading takes, where it can,
-    the reading kept on disk by the Scene cache for the meshes whose fingerprints are as they were (geometry_cache),
-    and keeps itself for the next; kept=False reads whole from Modo."""
+    reading before): the segments of those items' surfaces alone, the others' taken from before by their item and tags;
+    read whole where any is not there to take, or the adapter cannot. read (scene_meshes.read): meshes read straight from
+    themselves, whose segments are not asked of Modo either where it lists their surfaces just so. A whole reading takes,
+    where it can, the reading kept on disk by the Scene cache for the meshes whose fingerprints are as they were
+    (geometry_cache), and keeps itself for the next; kept=False reads whole from Modo. stands: every surface of before
+    was found to stand where its item does (incremental.standing), so that the items tell where each stands now."""
     if only is None and before is None and kept:
         return _capture_kept(time, path, displaced)
+    from . import geometry_cache, scene_meshes
+    read = dict(read or {})
     if only and before and before.get('prototypes') and direct:
-        # Edited meshes read directly where they can be (geometry_cache.bypass), with no render cache made where every
-        # one could; the others left to it. The places stay as before held them: what moved is the caller's to follow.
-        from . import geometry_cache
+        # Edited meshes read directly where they can be (geometry_cache.bypass), the others left to the render cache.
+        # Where every one could and the items tell where each surface stands (geometry_cache.placed), none is made; else
+        # it lists them anew: an edited mesh may have a replicator's copies on its points, and what was moved since
+        # before was read is not in its places.
         try:
-            made, left = geometry_cache.bypass(set(only) - {NO_ITEM}, before, time, displaced)
-        except Exception:
-            made, left = None, set(only)
-        if made is not None:
-            if not left:
+            made, left, others = geometry_cache.bypass(set(only) - {NO_ITEM}, before, time, displaced)
+            if made is not None and not left and stands and geometry_cache.placed(made, time):
                 return made
-            only, before = left, made
+        except Exception as exc:
+            geometry_cache.LAST['straight_error'] = str(exc)[:200]
+            made, left, others = None, set(only), {}
+        read.update(others)
+        if made is not None:
+            only, before = left or {NO_ITEM}, made
+    partial = bool(only and before and before.get('prototypes') and all('item' in held for held in before['prototypes'].values()))
+    if partial:
+        # An item two of whose surfaces bear the same tags (a mesh and the fur on it) is read again: which of the two is
+        # which nothing here tells.
+        counted = Counter((held['item'],) + scene_meshes.tags(held) for held in before['prototypes'].values())
+        only = set(only) | {key[0] for key, count in counted.items() if count > 1}
     bridge=_load(path)
     with tempfile.TemporaryDirectory(prefix='MoonRay-geometry-') as folder, _Catching(bridge):
         output=Path(folder)/'geometry.json'
         # Each surface's segments joined by the adapter where it can (MR_geometry_snapshot_merged), else one by one.
         try:rows=_bridge.MR_geometry_snapshot_merged
         except AttributeError:rows=None
-        some=None;live=None
-        if only and before and before.get('prototypes') and all('item' in held for held in before['prototypes'].values()):
+        some=None;live=None;but=None
+        if read:
+            try:but=_bridge.MR_geometry_snapshot_but
+            except AttributeError:read={}
+        if partial and but is None:
             try:some=_bridge.MR_geometry_snapshot_some
             except AttributeError:some=None
+        if but is not None:
+            but.argtypes=[ctypes.c_double,ctypes.c_int,ctypes.c_char_p,ctypes.c_char_p,ctypes.c_char_p];but.restype=ctypes.c_char_p
+            held_items={held['item'] for held in before['prototypes'].values()}-set(only) if partial else ()
+            told=scene_meshes.told(read,held_items,geometry_cache.displacing() if displaced else ())
+            rows=lambda moment,flag,out,held:but(moment,flag,out,held,told)
         if some is not None:
             some.argtypes=[ctypes.c_double,ctypes.c_int,ctypes.c_char_p,ctypes.c_char_p,ctypes.c_char_p];some.restype=ctypes.c_char_p
             listed='\n'.join(sorted(only)).encode('utf-8')
@@ -712,30 +734,39 @@ def capture(time, path=None, displaced=True, only=None, before=None, kept=True, 
         if live is None and rows is not None:
             # The meshes' long rows of numbers come as they are, in a file of their own: written out as text and
             # read back, they were most of what a reading took.
-            rows.argtypes=[ctypes.c_double,ctypes.c_int,ctypes.c_char_p,ctypes.c_char_p];rows.restype=ctypes.c_char_p
+            if some is None and but is None:
+                rows.argtypes=[ctypes.c_double,ctypes.c_int,ctypes.c_char_p,ctypes.c_char_p];rows.restype=ctypes.c_char_p
             error=rows(moment,int(displaced),str(output).encode('utf-8'),str(held).encode('utf-8'))
         elif live is None:
             error=_bridge.MR_geometry_snapshot_file(moment,int(displaced),str(output).encode('utf-8'))
         if error:
             raise ValueError('Modo evaluated geometry: '+error.decode('utf-8',errors='replace'))
         # A polygon tag in Windows' own code page read as such (geometry_cache.adapter_text).
-        from .geometry_cache import adapter_text
-        data=json.loads(adapter_text(output.read_bytes()))
+        data=json.loads(geometry_cache.adapter_text(output.read_bytes()))
         if rows is not None:_unpack(data,memoryview(held.read_bytes()))
     if 'error' in data:
         raise ValueError('Modo evaluated geometry: ' + data['error'])
     # Where the surfaces stand at time, not as the render camera's shutter opens (placed_at_time).
     try:placed_at_time(data,time)
     except Exception:pass
-    if some is not None:
-        earlier={(held.get('item'),held.get('material'),held.get('part')):held for held in before['prototypes'].values()}
+    others=data.pop('not_as_read',None) or {}
+    if some is not None or but is not None:
+        earlier={(held.get('item'),)+scene_meshes.tags(held):held for held in ((before or {}).get('prototypes') or {}).values()}
         for key,held in list(data.get('prototypes',{}).items()):
-            if held.get('kept'):
-                taken=earlier.get((held.get('item'),held.get('material'),held.get('part')))
-                if taken is None or taken.get('kept'):
-                    return capture(time,path,displaced,kept=False)
-                data['prototypes'][key]=taken
-    _after_reading(some is None,displaced)
+            if not held.get('kept'):continue
+            taken=earlier.get((held.get('item'),)+scene_meshes.tags(held))
+            if held['kept']==2:
+                data['prototypes'][key]=scene_meshes.filled(held,read[held['item']],taken)
+                continue
+            if taken is None or taken.get('kept'):
+                return capture(time,path,displaced,kept=False,read=read)
+            data['prototypes'][key]=taken
+    # The meshes whose surfaces are their mesh's own, for a later edit of one (geometry_cache.bypass).
+    noted={item:value for item,value in (((before or {}).get(geometry_cache.DIRECT) or {}) if partial else {}).items() if item not in only}
+    noted.update({item:{'maps':mesh.maps} for item,mesh in read.items() if item not in others})
+    data[geometry_cache.DIRECT]=noted
+    geometry_cache.LAST['not_as_read']=others
+    _after_reading(not partial,displaced)
     try:particle_ids(data,time)
     except Exception:pass
     return data
@@ -752,23 +783,13 @@ def _standing(geometry_cache, data, time):
         return None
 
 
-def _noted(geometry_cache, held, data, fresh, time):
-    """The meshes of data that read directly are as the render cache gives them (geometry_cache.verify): those noted
-    in held and not read anew, and those of fresh the render cache read now, checked against it. Read directly
-    (bypass), a mesh keeps its note."""
-    import time as clock
-    began = clock.perf_counter()
-    noted = dict((held or {}).get(geometry_cache.DIRECT) or {})
-    direct = set(noted) & fresh if geometry_cache.LAST.get('read_directly') else set()
-    for identity in fresh - direct:
-        noted.pop(identity, None)
+def _straight(geometry_cache, identities, time, displaced):
+    """geometry_cache.straight, none where it fails: a reading never fails on its account."""
     try:
-        noted.update(geometry_cache.verify(data, fresh - direct, time))
+        return geometry_cache.straight(identities, time, displaced) if identities is None or identities else {}
     except Exception as exc:
-        geometry_cache.LAST['verify_error'] = str(exc)[:200]
-    geometry_cache.LAST['verify_seconds'] = round(clock.perf_counter() - began, 3)
-    geometry_cache.LAST['direct_meshes'] = len(noted)
-    return noted
+        geometry_cache.LAST['straight_error'] = str(exc)[:200]
+        return {}
 
 
 def _capture_kept(time, path, displaced):
@@ -841,17 +862,23 @@ def _capture_kept(time, path, displaced):
         # left, or where the items stand otherwise than when kept (their places are then read from it).
         # Nothing to read again: one name no item has, so that every surface is taken from the kept reading.
         # (Not a NUL, which ends the adapter's text: an empty list there reads every surface.)
-        before = held[1]
-        moved = again and _standing(geometry_cache, held[1], time) != held[2]
-        if moved:
-            made, left = geometry_cache.bypass(again, held[1], time, displaced)
-            before, again_left = (made, left) if made is not None else (held[1], again)
-            data = capture(time, path, displaced, only=again_left or {NO_ITEM}, before=before, kept=False, direct=False)
+        stood = _standing(geometry_cache, held[1], time) if again else held[2]
+        # Not known (a replicator's copies, on the points of a mesh that may be the one edited): read from it too.
+        moved = stood is None or stood != held[2]
+        try:
+            made, left, read = geometry_cache.bypass(again, held[1], time, displaced)
+        except Exception as exc:
+            report['straight_error'] = str(exc)[:200]
+            made, left, read = None, again, {}
+        report['render_cache'] = bool(made is None or left or moved)
+        if report['render_cache']:
+            # What is left of plain meshes read straight from them as well, for the render cache to tell which surfaces
+            # they have.
+            read.update(_straight(geometry_cache, (left & set(prints)) - set(read), time, displaced))
+            data = capture(time, path, displaced, only=left or {NO_ITEM}, before=made or held[1], kept=False, direct=False, read=read)
         else:
-            data = capture(time, path, displaced, only=again or {NO_ITEM}, before=before, kept=False)
-        report['render_cache'] = 'read_directly' not in report or bool(moved) or report.get('read_directly', 0) < len(again)
-        # Which meshes read directly are as the render cache gives them: those kept as noted, those read anew checked.
-        data[geometry_cache.DIRECT] = _noted(geometry_cache, held[1], data, again & set(prints), time)
+            data = made
+        report['direct_meshes'] = len(data.get(geometry_cache.DIRECT) or ())
         stood_now = _standing(geometry_cache, data, time)
         # Kept again where a plain mesh was read anew, or where the items stand otherwise: what is not a plain mesh is
         # read again every time.
@@ -861,9 +888,9 @@ def _capture_kept(time, path, displaced):
             return data
     else:
         report.setdefault('refused', 'none kept' if held_key is not None else 'no key')
-        data = capture(time, path, displaced, kept=False)
-        if prints is not None:
-            data[geometry_cache.DIRECT] = _noted(geometry_cache, None, data, set(prints), time)
+        read = _straight(geometry_cache, None if prints is None else set(prints), time, displaced)
+        data = capture(time, path, displaced, kept=False, read=read)
+        report['direct_meshes'] = len(data.get(geometry_cache.DIRECT) or ())
         stood_now = _standing(geometry_cache, data, time)
     geometry_cache.keep(held_key, prints, data, stood_now)
     _remember(memory, held_key, (prints, data, stood_now) if prints is not None else None)

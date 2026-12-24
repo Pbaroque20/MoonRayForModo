@@ -189,13 +189,19 @@ class OneReading(unittest.TestCase):
 
 class Displaces(unittest.TestCase):
     """geometry_cache.displaces: whether Modo may displace any mesh of the scene."""
-    def ask(self, effects=(), proxies=0):
+    def ask(self, effects=(), proxies=0, which=False):
         from moonray_modo import geometry_cache
-        layers = [types.SimpleNamespace(channel=lambda name, effect=effect: types.SimpleNamespace(get=lambda: effect)) for effect in effects]
+        layers = [types.SimpleNamespace(id='layer%d' % n, channel=lambda name, effect=effect: types.SimpleNamespace(get=lambda: effect))
+                  for n, effect in enumerate(effects)]
         held = {'textureLayer': layers, 'proxy': [types.SimpleNamespace(id=str(n)) for n in range(proxies)]}
         scene = types.SimpleNamespace(items=lambda kind, superType=True: held[kind])
         with patch.dict(sys.modules, {'modo': types.ModuleType('modo')}):
-            return geometry_cache.displaces(scene)
+            return self.which(scene) if which else geometry_cache.displaces(scene)
+
+    @staticmethod
+    def which(scene):
+        from moonray_modo import geometry_cache
+        return geometry_cache.displacing(scene)
 
     def test_nothing(self):
         self.assertFalse(self.ask())
@@ -204,9 +210,33 @@ class Displaces(unittest.TestCase):
     def test_either_displacement(self):
         self.assertTrue(self.ask(('diffColor', 'displace')))
         self.assertTrue(self.ask(('vectorDisplace',)))
+        # And which layers do: the surfaces under one are not as their mesh alone says.
+        self.assertEqual(self.ask(('diffColor', 'displace', None, 'vectorDisplace'), which=True), {'layer1', 'layer3'})
 
     def test_a_scene_proxy_may(self):
         self.assertTrue(self.ask(proxies=1))
+
+    def test_not_one_that_is_off(self):
+        # As Modo's render cache does: a layer that is off, or of no opacity, or in a mask that is off displaces nothing.
+        from moonray_modo import geometry_cache
+
+        def made(kind, parent=None, **held):
+            return types.SimpleNamespace(id=kind, type=kind, parent=parent, channel=lambda name: types.SimpleNamespace(get=lambda: held[name]))
+
+        def ask(parent=None, enable=1, opacity=1.0):
+            layer = made('noise', parent, effect='displace', enable=enable, opacity=opacity)
+            with patch.dict(sys.modules, {'modo': types.ModuleType('modo')}):
+                return geometry_cache.displacing(types.SimpleNamespace(items=lambda kind, superType=True: [layer]))
+        output = made('polyRender')
+        self.assertEqual(ask(), {'noise'})
+        self.assertEqual(ask(enable=0), set())
+        self.assertEqual(ask(opacity=0.0), set())
+        self.assertEqual(ask(opacity=0.25), {'noise'})
+        self.assertEqual(ask(made('mask', output, enable=1)), {'noise'})
+        self.assertEqual(ask(made('mask', output, enable=0)), set())
+        self.assertEqual(ask(made('mask', made('mask', output, enable=0), enable=1)), set())
+        # One that cannot be asked counts as on.
+        self.assertEqual(ask(made('mask', output)), {'noise'})
 
 
 if __name__ == '__main__':

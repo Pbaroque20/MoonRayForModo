@@ -29,10 +29,12 @@ class AdapterText(unittest.TestCase):
 
     def test_every_reading_of_the_adapter_goes_through_it(self):
         evaluated = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/evaluated.py').read_text(encoding='utf-8')
-        cache = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/geometry_cache.py').read_text(encoding='utf-8')
+        straight = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/scene_meshes.py').read_text(encoding='utf-8')
         self.assertNotIn("output.open(encoding='utf-8')", evaluated)
         self.assertEqual(evaluated.count('adapter_text('), 2)
-        self.assertIn('return adapter_text(held[at - size:at])', cache)
+        # Meshes read straight from themselves: the names of their UV maps, and their surfaces' tags.
+        self.assertIn('adapter_text(one.names[u])', straight)
+        self.assertIn('tuple(adapter_text(tag) for tag in surface.tags)', straight)
 
 
 if __name__ == '__main__':

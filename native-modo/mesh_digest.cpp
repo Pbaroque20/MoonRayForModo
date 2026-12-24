@@ -285,34 +285,3 @@ extern "C" __declspec(dllexport) int MR_mesh_digests(void* const* objects, int c
         return 0;
     } catch (...) { return -1; }
 }
-
-// Each polygon corner's normal as Modo's mesh gives it (the point's normal for that polygon, ILxPoint::Normal), in the
-// mesh's order of polygons and corners: out has room for 3 floats a corner (room: the corners it has room for).
-// Returns the corners written, or -1. For the geometry cache's direct reading of an edited mesh (geometry_cache).
-extern "C" __declspec(dllexport) long long MR_corner_normals(void* object, float* out, long long room) {
-    try {
-        CLxUser_Mesh mesh;
-        mesh.set(static_cast<ILxUnknownID>(object));
-        if (!mesh.test()) return -1;
-        CLxUser_Point point;
-        CLxUser_Polygon polygons;
-        if (!mesh.GetPoints(point) || !mesh.GetPolygons(polygons)) return -1;
-        long long at = 0;
-        bool bad = false;
-        Each walk([&]() {
-            unsigned count = 0;
-            polygons.VertexCount(&count);
-            const LXtPolygonID id = polygons.ID();
-            for (unsigned k = 0; k < count; ++k) {
-                LXtPointID corner = nullptr;
-                LXtVector n = {0, 0, 0};
-                if (at >= room || LXx_FAIL(polygons.VertexByIndex(k, &corner)) || LXx_FAIL(point.Select(corner)) ||
-                    LXx_FAIL(point.Normal(id, n))) { bad = true; return; }
-                out[3 * at] = float(n[0]); out[3 * at + 1] = float(n[1]); out[3 * at + 2] = float(n[2]);
-                ++at;
-            }
-        });
-        polygons.Enum(&walk);
-        return bad ? -1 : at;
-    } catch (...) { return -1; }
-}
