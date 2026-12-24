@@ -5,17 +5,19 @@ car's reading held Modo for most of a minute, to give the same lists as last tim
 
 A reading is kept under a hash of what it was made from: the scene file's content and path, the frame, which meshes are
 shown (hiding one is no change to Modo), whether Modo's evaluated geometry was read, Modo's version, the kit's code that makes a reading (reading_code) and the geometry
-adapter that makes it with that code (adapter_mark). It is taken again only while the open
-scene has no unsaved changes (Modo's scene.changed, or none since it was opened: scene_watch.as_opened), and only where the
-files the scene names (its images among them) stand as they did when it was read (assets.signature); otherwise the scene is
-read from Modo as before."""
+adapter that makes it with that code (adapter_mark), and the camera it is seen through (host.rendered_camera). It is taken
+again only while the open scene has no unsaved changes (Modo's scene.changed, or none since it was opened:
+scene_watch.as_opened), and only where the files the scene names (its images among them) stand as they did when it was read
+(assets.signature) and the preferences it asked for (the environment's lighting, the working space: native.settings_asked)
+still answer as they did; otherwise the scene is read from Modo as before."""
 import hashlib
 import json
 import os
 import threading
 
-# The form of a kept reading: one kept in another is not taken. 2: its rows' runs beside its pickle (runs.py).
-FORM = 2
+# The form of a kept reading: one kept in another is not taken. 2: its rows' runs beside its pickle (runs.py). 3: the
+# preferences it asked for beside it, and the camera in its key.
+FORM = 3
 # Each scene file's digest, with how the file stood as it was taken (_stands); one is taken at a time.
 _DIGESTS = {}
 _DIGESTING = threading.Lock()
@@ -76,11 +78,16 @@ def key(evaluated):
         platform = lx.service.Platform()
         version = (platform.AppVersion(), platform.AppBuild())
         moment = float(lx.service.Selection().GetTime())
-        # Read for MoonLightIPR it is kept apart where that is another reading (host.reading_rule).
-        from .host import reading_rule
+        # Read for MoonLightIPR it is kept apart where that is another reading (host.reading_rule). And by its camera: a
+        # reading holds the one it is seen through alone, and the preview may look through one of its own (host.through).
+        # Kept without it, a scene read through one camera came back through it with another chosen, in an export too
+        # (0.6.4 and 0.6.4.1).
+        import modo
+        from .host import reading_rule, rendered_camera
         from .geometry_cache import shown
+        camera = getattr(rendered_camera(modo.Scene()), 'id', None)
         return ('scene', FORM, _named(path), file_digest(path), moment, bool(evaluated), version,
-                reading_code(), adapter_mark(), reading_rule(), shown())
+                reading_code(), adapter_mark(), reading_rule(), shown(), camera)
     except Exception:
         return None
 
@@ -214,12 +221,16 @@ def held(held_key):
 
 
 def load(held_key):
-    """The reading kept under held_key, where the files it names stand as they did; else None."""
+    """The reading kept under held_key, where the files it names stand as they did and the preferences it asked for answer
+    as they did; else None."""
     if held_key is None:
         return None
     from . import cache_folder
     held = cache_folder.kept('Scenes', held_key)
-    if not isinstance(held, tuple) or len(held) != 2:
+    if not isinstance(held, tuple) or len(held) != 3:
+        return None
+    from . import native
+    if any(native.setting_stored(name) != stood for name, stood in held[2].items()):
         return None
     try:
         # The rows Modo handed over are known to the scene's digest by evaluated's hook (scene_digest.FLAT), set as it
@@ -235,6 +246,18 @@ def load(held_key):
     return scene
 
 
+def read(held_key, make):
+    """The open scene's reading as make() makes it from Modo, kept under held_key for the next cold start (not where that is
+    None) with the preferences it asked for."""
+    if held_key is None:
+        return make()
+    from . import native
+    with native.settings_asked() as asked:
+        scene = make()
+    keep(held_key, freeze(scene), scene, asked)
+    return scene
+
+
 def freeze(scene):
     """A reading just made, as it stands before anything is changed in it (runs.freeze); None where it cannot be."""
     try:
@@ -244,8 +267,9 @@ def freeze(scene):
         return None
 
 
-def keep(held_key, frozen, scene):
-    """Keep a reading (frozen) under held_key for the next cold start, written on a thread of its own."""
+def keep(held_key, frozen, scene, asked=None):
+    """Keep a reading (frozen) under held_key for the next cold start, with the preferences it asked for and how they stood
+    ({name: value}, native.settings_asked), written on a thread of its own."""
     if held_key is None or frozen is None:
         return
     standing = files(scene)
@@ -254,6 +278,6 @@ def keep(held_key, frozen, scene):
 
     def write():
         from . import cache_folder
-        cache_folder.keep('Scenes', held_key, (frozen, standing))
+        cache_folder.keep('Scenes', held_key, (frozen, standing, dict(asked or {})))
         noted('Scenes', held_key)
     threading.Thread(target=write, daemon=True).start()

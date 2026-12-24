@@ -2407,14 +2407,15 @@ class Panel(Tools, QtWidgets.QWidget):
         from . import scene_reading
         evaluated=self._settings_values()['surface'] == 2
         held_key=scene_reading.key(evaluated) if not reuse else None
-        if scene_reading.held(held_key) and not getattr(self,'_draft_quiet',False):
+        kept=scene_reading.held(held_key) and not getattr(self,'_draft_quiet',False)
+        if kept:
             # A kept reading taken back: the cache's work, said as that, not Modo's scene graph read.
             from . import cache_folder
             self.status.setText(cache_folder.LOADING);self.status.repaint()
         scene=scene_reading.load(held_key)
         if scene is None:
-            scene = host.snapshot(evaluated_geometry=evaluated,reuse_geometry=self._geometry_cache if reuse else None,refresh_materials=reuse=='materials' or isinstance(reuse,dict),dirty_meshes=reuse.get('dirty_meshes') if isinstance(reuse,dict) else None,shading_kept=isinstance(reuse,dict) and bool(reuse.get('shading_kept')))
-            if held_key is not None:scene_reading.keep(held_key,scene_reading.freeze(scene),scene)
+            if kept:self._reading()  # the kept one is not what the scene, its files or the preferences now give
+            scene = scene_reading.read(held_key,lambda:host.snapshot(evaluated_geometry=evaluated,reuse_geometry=self._geometry_cache if reuse else None,refresh_materials=reuse=='materials' or isinstance(reuse,dict),dirty_meshes=reuse.get('dirty_meshes') if isinstance(reuse,dict) else None,shading_kept=isinstance(reuse,dict) and bool(reuse.get('shading_kept'))))
         # A move: every mesh where its item now stands, but the copies read again with it (incremental.classify).
         if reuse=='transforms' or (isinstance(reuse,dict) and reuse.get('placements')):
             from .incremental import refresh_transforms

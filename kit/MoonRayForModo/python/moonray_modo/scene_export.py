@@ -194,9 +194,7 @@ def export(choices, warnings):
                 held_key = scene_reading.key(evaluated)
                 snapshot = scene_reading.load(held_key)
                 if snapshot is None:
-                    snapshot = host.snapshot(evaluated_geometry=evaluated)
-                    if held_key is not None:
-                        scene_reading.keep(held_key, scene_reading.freeze(snapshot), snapshot)
+                    snapshot = scene_reading.read(held_key, lambda: host.snapshot(evaluated_geometry=evaluated))
                 snapshot.pop('_full_capture', None)
                 snapshot.pop('_evaluated_data', None)
             configure(snapshot, held)

@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Native Windows renderer discovery and subprocess configuration."""
+import contextlib
+import contextvars
 import os
 import sys
 import time
@@ -154,6 +156,22 @@ def _folders_only(path):
     return os.pathsep.join(kept)
 
 
+# What is asked of the settings where that is noted (settings_asked), in this thread: {setting: as stored}.
+_SETTINGS_ASKED = contextvars.ContextVar('moonray_settings_asked', default=None)
+
+
+@contextlib.contextmanager
+def settings_unasked():
+    """Settings asked for inside are not noted (settings_asked): those a program is started with, or a Preferences looks
+    after itself by. Noted, a kept reading went by the kit's installation and by every one of MoonRay's switches."""
+    token = _SETTINGS_ASKED.set(None)
+    try:
+        yield
+    finally:
+        _SETTINGS_ASKED.reset(token)
+
+
+@settings_unasked()
 def environment(directory):
     directory = Path(directory)
     env = dict(os.environ)
@@ -911,7 +929,34 @@ def settings_value(key, default=None):
         if len(_SETTINGS_HELD) >= 4096:
             _SETTINGS_HELD.clear()
         _SETTINGS_HELD[place] = held
+    asked = _SETTINGS_ASKED.get()
+    if asked is not None:
+        asked[key] = _as_stored(held[1])
     return default if held[1] is _MISSING else held[1]
+
+
+def _as_stored(value):
+    """A setting's value to compare with another day's: None where none is stored (its default then holds)."""
+    return None if value is _MISSING else str(value).lower()
+
+
+def setting_stored(key):
+    """How a setting stands, as settings_asked notes it."""
+    return _as_stored(settings_value(key, _MISSING))
+
+
+@contextlib.contextmanager
+def settings_asked():
+    """What this thread asks of the preview's settings inside, as {setting: how it stood}: what a reading of the scene goes
+    by besides the scene itself (scene_reading.read)."""
+    before, asked = _SETTINGS_ASKED.get(), {}
+    token = _SETTINGS_ASKED.set(asked)
+    try:
+        yield asked
+    finally:
+        _SETTINGS_ASKED.reset(token)
+        if before is not None:
+            before.update(asked)
 
 
 def settings_forget(key=None):

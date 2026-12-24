@@ -12,7 +12,30 @@ from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
-from moonray_modo import cache_folder, scene_reading  # noqa: E402
+from moonray_modo import cache_folder, native, scene_reading  # noqa: E402
+
+
+def stand_in_settings(stored):
+    """The preview's settings answered from stored ({name: value}), and nothing of the real ones kept or left behind."""
+    import contextlib
+    import types
+
+    class Settings:
+        def __init__(self, *_):
+            pass
+
+        def value(self, key, default=None):
+            return stored.get(key, default)
+
+    @contextlib.contextmanager
+    def held():
+        native.settings_forget()
+        with patch.dict(sys.modules, {'PySide2': types.SimpleNamespace(QtCore=types.SimpleNamespace(QSettings=Settings))}):
+            try:
+                yield
+            finally:
+                native.settings_forget()
+    return held()
 
 
 class SceneReading(unittest.TestCase):
@@ -30,6 +53,9 @@ class SceneReading(unittest.TestCase):
 
     def keep_and_wait(self, held_key, scene):
         scene_reading.keep(held_key, scene_reading.freeze(scene), scene)
+        self.wait()
+
+    def wait(self):
         for _ in range(200):
             if list((pathlib.Path(self.folder.name) / 'Scenes').glob('*.bin')):
                 return
@@ -56,7 +82,7 @@ from moonray_modo.rows import Rows
 cache_folder._HELD.update(root=pathlib.Path(tempfile.mkdtemp()), scene=True)
 scene_reading.files = lambda scene: []
 rows = Rows(array('f', [0.0, 1.0, 2.0]), 3, 'row:test')
-cache_folder.keep('Scenes', ('k',), (runs.freeze({'meshes': [{'vertices': rows}]}), []))
+cache_folder.keep('Scenes', ('k',), (runs.freeze({'meshes': [{'vertices': rows}]}), [], {}))
 held = scene_reading.load(('k',))
 from moonray_modo.scene_digest import content
 print(content(held['meshes'][0]['vertices']))
@@ -70,6 +96,58 @@ print(content(held['meshes'][0]['vertices']))
             self.keep_and_wait(('scene', 1, 'x'), scene)
         with patch.object(scene_reading, 'files', return_value=[('a.png', [(0, 11, 2)])]):
             self.assertIsNone(scene_reading.load(('scene', 1, 'x')))
+
+    def test_refused_where_a_preference_it_asked_for_answers_otherwise(self):
+        # The environment's lighting is one of the preview's preferences, no channel of the scene: a reading made with one
+        # came back with another chosen (0.6.4.1).
+        stored = {'environment_lighting': 'importance', 'panel_width': '640'}
+        scene = {'meshes': [], 'environment': {'lighting': 'importance'}}
+
+        def make():
+            native.settings_value('environment_lighting', 'uniform')
+            native.settings_value('working_space', 'acescg')  # never stored: its default holds
+            return scene
+        with stand_in_settings(stored), patch.object(scene_reading, 'files', return_value=[]):
+            native.settings_value('panel_width', 0)  # asked, but not for the reading
+            self.assertIs(scene_reading.read(('scene', 1, 'x'), make), scene)
+            self.wait()
+            self.assertEqual(scene_reading.load(('scene', 1, 'x')), scene)
+            for name, value, again in (('panel_width', '800', True), ('environment_lighting', 'uniform', False), ('environment_lighting', 'importance', True),
+                                       ('working_space', 'srgb', False)):
+                stored[name] = value
+                native.settings_forget()
+                self.assertEqual(scene_reading.load(('scene', 1, 'x')), scene if again else None, (name, value))
+
+    def test_what_another_thread_asks_is_not_the_readings(self):
+        import threading
+        with stand_in_settings({'a': '1', 'b': '2', 'c': '3'}):
+            with native.settings_asked() as asked:
+                native.settings_value('a')
+                other = threading.Thread(target=native.settings_value, args=('b',))
+                other.start()
+                other.join()
+                with native.settings_asked() as inner:
+                    native.settings_value('c')
+            native.settings_value('b')
+        self.assertEqual((asked, inner), ({'a': '1', 'c': '3'}, {'c': '3'}))
+        self.assertIsNone(native._SETTINGS_ASKED.get())
+
+    def test_what_a_program_is_started_with_is_not_the_readings(self):
+        # The kit's installation and its housekeeping (a Preferences being made), and MoonRay's switches as a tool is started
+        # with them: a kit installed again, or a switch of the renderer's, leaves what was read as it is.
+        with stand_in_settings({'environment_lighting': 'modo'}):
+            with native.settings_asked() as asked:
+                with native.settings_unasked():
+                    native.settings_value('toon_terminator')
+                native.settings_value('environment_lighting')
+        self.assertEqual(asked, {'environment_lighting': 'modo'})
+        self.assertTrue(hasattr(native.environment, '__wrapped__'))
+        source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/preferences.py').read_text(encoding='utf-8')
+        self.assertRegex(source, r'class Preferences:\n    @native\.settings_unasked\(\).*\n    def __init__\(self\):')
+
+    def test_a_reading_kept_nowhere_is_made_as_it_is(self):
+        self.assertEqual(scene_reading.read(None, lambda: {'meshes': []}), {'meshes': []})
+        self.assertFalse((pathlib.Path(self.folder.name) / 'Scenes').exists())
 
 
 class ReadingCode(unittest.TestCase):
@@ -149,8 +227,10 @@ class AdapterMark(unittest.TestCase):
             lx = types.SimpleNamespace(eval1=answers.get, service=types.SimpleNamespace(
                 Platform=lambda: types.SimpleNamespace(AppVersion=lambda: 1610, AppBuild=lambda: 9),
                 Selection=lambda: types.SimpleNamespace(GetTime=lambda: 0.0)))
-            rule, shown, opened = [(False, None)], ['all'], [False]
-            stands = {'lx': lx, 'moonray_modo.host': types.SimpleNamespace(reading_rule=lambda: rule[0]),
+            rule, shown, opened, camera = [(False, None)], ['all'], [False], ['camera006']
+            stands = {'lx': lx, 'modo': types.SimpleNamespace(Scene=lambda: 'the open scene'),
+                      'moonray_modo.host': types.SimpleNamespace(reading_rule=lambda: rule[0],
+                                                                 rendered_camera=lambda scene: camera[0] and types.SimpleNamespace(id=camera[0])),
                       'moonray_modo.geometry_cache': types.SimpleNamespace(shown=lambda: shown[0]),
                       'moonray_modo.scene_watch': types.SimpleNamespace(as_opened=lambda: opened[0])}
             keys = []
@@ -173,6 +253,12 @@ class AdapterMark(unittest.TestCase):
                     rule[0], shown[0] = (False, None), 'all but one'
                     hidden = scene_reading.key(True)
                     shown[0] = 'all'
+                    # The preview seen through another camera of the scene, or a scene without one.
+                    camera[0] = 'camera031'
+                    through_another = scene_reading.key(True)
+                    camera[0] = None
+                    through_none = scene_reading.key(True)
+                    camera[0] = 'camera006'
                     # Changes counted: none, but where the scene stands as it was opened, Modo's own while opening it.
                     answers['query sceneservice scene.changed ? current'] = 2
                     edited = scene_reading.key(True)
@@ -183,6 +269,7 @@ class AdapterMark(unittest.TestCase):
         self.assertNotEqual(keys[0], keys[2])
         self.assertNotEqual(keys[0], displaced)
         self.assertNotEqual(keys[0], hidden)
+        self.assertEqual(len({keys[0], through_another, through_none}), 3)
         self.assertIsNone(edited)
         self.assertEqual(as_opened, keys[0])
 

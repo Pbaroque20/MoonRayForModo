@@ -183,6 +183,7 @@ DRAFT_WIDTHS = (320, 640, 1280)
 
 
 class Preferences:
+    @native.settings_unasked()  # its own looking after, no part of what a reading of the scene goes by
     def __init__(self):
         self.store = QtCore.QSettings('MoonRayForModo', native.settings_name())
         installation = native.installation_id()
