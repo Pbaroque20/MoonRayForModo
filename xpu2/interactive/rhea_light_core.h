@@ -47,7 +47,7 @@ struct SkyMap {  // the environment as a surface this rough sees it (RoughSky)
 };
 struct Plain {  // a mesh's mean colours, for broad reflections (ObjectWarp::Plain)
     unsigned seen = 0;
-    float sum[14] = {};
+    float sum[15] = {};
 };
 struct Guess {  // a patch's estimated light (ObjectWarp::Guess)
     U64 key = 0;  // 0: free
@@ -87,7 +87,7 @@ constexpr unsigned Seen = 1u, Found = 2u, Guessed = 4u, HasFit = 8u;
 constexpr unsigned Undone = 16u;  // its material is one the card does not read: the CPU's to shade
 constexpr unsigned RaysShift = 8u, MatterShift = 16u, ShadowShift = 24u;  // what it took: rays, materials read, shadow rays (8 bits each)
 // (Both compilers lay these out alike: each goes over the bus as it lies.)
-static_assert(sizeof(Lit) == 128 && sizeof(Ask) == 12 && sizeof(Soft) == 36 && sizeof(Guess) == 24 && sizeof(Facing) == 64 && sizeof(Plain) == 60);
+static_assert(sizeof(Lit) == 128 && sizeof(Ask) == 12 && sizeof(Soft) == 36 && sizeof(Guess) == 24 && sizeof(Facing) == 64 && sizeof(Plain) == 64);
 
 // What a ray through a raster place meets and no more (a launch of an outline's rays, Launch::met).
 struct Met {
@@ -204,6 +204,7 @@ struct Matter {
     float presence = 1;
     bool diffused = false, shaded = false, undone = false;
     bool hair = false;  // hair or fur (hairColour): its light is all that is seen of it over its colour
+    bool under = false;  // light goes in and comes out beside (skin): with no diffuse colour, the store has its colour as seen
 };
 RHEA_IN void clear(Matter& m) { m = Matter{}; }  // (inside a template g++ 15 fails at it)
 // How much of the light about its mirror direction a reflection gives back: its samples' own weight, four about its middle.
@@ -355,7 +356,7 @@ RHEA_CALL void materialOf(B& backend, const surface::Ray& ray, const resume::Hit
     if (weightThrough > 0) m.throughRough /= weightThrough;
     if (m.hair)
         for (int c = 0; c < 3; ++c) m.diffuse[c] += hair[c];
-    m.diffused = diffuseIs(m.diffuse);
+    m.diffused = diffuseIs(m.diffuse), m.under = bsdf.bssrdf.type != sh::BssrdfNone;
     V3 nn;
     if (surface::normalize(n, nn)) {
         V3 r = plus(scaled(nn, 2.0f * along(nn, st.wo)), scaled(st.wo, -1.0f));
@@ -759,7 +760,7 @@ RHEA_CALL bool plainOf(const Settings& s, const resume::Hit& hit, const V3& way,
     for (int ch = 0; ch < 3; ++ch)
         m.diffuse[ch] = p.sum[ch] * each, m.emission[ch] = p.sum[3 + ch] * each, m.mirror[0].k[ch] = p.sum[6 + ch] * each, m.mirror[1].k[ch] = p.sum[9 + ch] * each;
     m.mirror[0].rough = p.sum[12] * each, m.mirror[1].rough = p.sum[13] * each;
-    m.diffused = lum(m.diffuse) > DiffuseFrom;
+    m.diffused = lum(m.diffuse) > DiffuseFrom, m.under = p.sum[14] * each > 0.5f;
     return surface::normalize(mirrored(way, hit.normal), m.back);
 }
 RHEA_IN void plainLearn(const Settings& s, unsigned geom, const Matter& m) {
@@ -767,7 +768,7 @@ RHEA_IN void plainLearn(const Settings& s, unsigned geom, const Matter& m) {
     Plain& p = s.plain[geom];
     for (int ch = 0; ch < 3; ++ch)
         addTo(&p.sum[ch], m.diffuse[ch]), addTo(&p.sum[3 + ch], m.emission[ch]), addTo(&p.sum[6 + ch], m.mirror[0].k[ch]), addTo(&p.sum[9 + ch], m.mirror[1].k[ch]);
-    addTo(&p.sum[12], m.mirror[0].rough), addTo(&p.sum[13], m.mirror[1].rough);
+    addTo(&p.sum[12], m.mirror[0].rough), addTo(&p.sum[13], m.mirror[1].rough), addTo(&p.sum[14], m.under ? 1.0f : 0.0f);
     addTo(&p.seen, 1u);
 }
 // A way still to follow: how much of its light reaches the point, how wide it is where it starts and how it spreads, the
@@ -918,7 +919,7 @@ RHEA_CALL void firstParts(const Settings& s, const surface::Ray& ray, const resu
     if (!m.diffused) {
         // No diffuse colour of its own (a mirror, glass, black paint): nothing the store does not know of it.
         float e[3];
-        if (const Facing* f = facingOf(s, obj | SeenAs); f && f->kept && (cellsAt(s, hit.point, p.face, ray.direction, p.foot, obj | SeenAs, e) || facingAt(s, obj | SeenAs, p.face, e)))
+        if (const Facing* f = m.under ? facingOf(s, obj | SeenAs) : nullptr; f && f->kept && (cellsAt(s, hit.point, p.face, ray.direction, p.foot, obj | SeenAs, e) || facingAt(s, obj | SeenAs, p.face, e)))
             for (int ch = 0; ch < 3; ++ch) p.rest[ch] += here * e[ch];
         o.flags |= Seen, o.conf = 1.0f;
     }
@@ -960,7 +961,7 @@ RHEA_CALL void nextParts(B& backend, const Settings& s, const resume::Hit& hit, 
             for (int ch = 0; ch < 3; ++ch) e[ch] *= m.diffuse[ch];
             put(out, e, much);
         }
-    } else if (const Facing* f = facingOf(s, obj | SeenAs); f && f->kept && (cellsAt(s, hit.point, hit.normal, w.way, wide, obj | SeenAs, e) || facingAt(s, obj | SeenAs, hit.normal, e)))
+    } else if (const Facing* f = m.under ? facingOf(s, obj | SeenAs) : nullptr; f && f->kept && (cellsAt(s, hit.point, hit.normal, w.way, wide, obj | SeenAs, e) || facingAt(s, obj | SeenAs, hit.normal, e)))
         put(out, e, much);
     Way to;
     to.mask = w.mask, to.foot = wide;

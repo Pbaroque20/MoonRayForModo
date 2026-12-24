@@ -493,7 +493,7 @@ public:
         return true;
     }
     // What the cells hold, for a store kept on disk: one made another way is not read.
-    std::int32_t shapeFlags() const { return (op.albedo ? 1 : 0) | (op.byObject ? 2 : 0) | (op.lightOnly ? 4 : 0); }
+    std::int32_t shapeFlags() const { return (op.albedo ? 1 : 0) | (op.byObject ? 2 : 0) | (op.lightOnly ? 12 : 0); }
 
     // A picture's pixel size at depth 1 (perspective and directional: a pixel's footprint is this times its depth;
     // orthographic: this, at every depth).
@@ -4672,13 +4672,13 @@ private:
     struct Plain {
         static constexpr std::uint32_t Least = 48, Busy = 0x80000000u;
         std::atomic<std::uint32_t> seen{0};
-        float sum[14] = {};
+        float sum[15] = {};
     };
     std::unique_ptr<Plain[]> plain_;
     size_t plains_ = 0;
     void plainFresh(size_t meshes) {
         if (plains_ != meshes) plain_ = std::make_unique<Plain[]>(meshes), plains_ = meshes;
-        for (size_t i = 0; i < plains_; ++i) plain_[i].seen.store(0, std::memory_order_relaxed), std::fill(plain_[i].sum, plain_[i].sum + 14, 0.0f);
+        for (size_t i = 0; i < plains_; ++i) plain_[i].seen.store(0, std::memory_order_relaxed), std::fill(plain_[i].sum, plain_[i].sum + 15, 0.0f);
     }
     bool plainOf(const resume::Hit& hit, const surface::V3& way, Matter& m) const {
         if (hit.geom >= plains_ || plain_[hit.geom].seen.load(std::memory_order_acquire) != Plain::Least) return false;
@@ -4686,7 +4686,7 @@ private:
         constexpr float Each = 1.0f / Plain::Least;
         for (int ch = 0; ch < 3; ++ch) m.diffuse[ch] = s[ch] * Each, m.emission[ch] = s[3 + ch] * Each, m.mirror[0].k[ch] = s[6 + ch] * Each, m.mirror[1].k[ch] = s[9 + ch] * Each;
         m.mirror[0].rough = s[12] * Each, m.mirror[1].rough = s[13] * Each;
-        m.diffused = lum3d(m.diffuse) > MatterDiffuse;
+        m.diffused = lum3d(m.diffuse) > MatterDiffuse, m.under = s[14] * Each > 0.5f;
         const float dot = way.x * hit.normal.x + way.y * hit.normal.y + way.z * hit.normal.z;
         m.back = surface::V3{way.x - 2 * dot * hit.normal.x, way.y - 2 * dot * hit.normal.y, way.z - 2 * dot * hit.normal.z};
         return surface::normalize(m.back, m.back);
@@ -4697,7 +4697,7 @@ private:
         std::uint32_t at = p.seen.load(std::memory_order_relaxed);
         if (at >= Plain::Least || !p.seen.compare_exchange_strong(at, at | Plain::Busy, std::memory_order_acquire)) return;  // (known, or another thread at it)
         for (int ch = 0; ch < 3; ++ch) p.sum[ch] += float(m.diffuse[ch]), p.sum[3 + ch] += float(m.emission[ch]), p.sum[6 + ch] += float(m.mirror[0].k[ch]), p.sum[9 + ch] += float(m.mirror[1].k[ch]);
-        p.sum[12] += float(m.mirror[0].rough), p.sum[13] += float(m.mirror[1].rough);
+        p.sum[12] += float(m.mirror[0].rough), p.sum[13] += float(m.mirror[1].rough), p.sum[14] += m.under ? 1.0f : 0.0f;
         p.seen.store(at + 1, std::memory_order_release);
     }
     // The light a surface gets where the store has none for it: the environment by as much of it as stands open, along
@@ -4894,7 +4894,7 @@ private:
             lit = known;
             if (known || store.facingLight(obj, n, e))
                 for (int ch = 0; ch < 3; ++ch) here[ch] += m.diffuse[ch] * e[ch];
-        } else if (store.has(obj | ObjectStore::SeenAs) && (store.lookup(hit.point, n, d, wide, e, conf, nullptr, op.lookupUp, obj | ObjectStore::SeenAs) ||
+        } else if (m.under && store.has(obj | ObjectStore::SeenAs) && (store.lookup(hit.point, n, d, wide, e, conf, nullptr, op.lookupUp, obj | ObjectStore::SeenAs) ||
                                          store.facingLight(obj | ObjectStore::SeenAs, n, e)))
             for (int ch = 0; ch < 3; ++ch) here[ch] += e[ch];
         double got[3];
@@ -5151,7 +5151,7 @@ private:
         for (int ch = 0; ch < 3; ++ch) rest[ch] = r.glow[ch] + strength * r.shown[ch];
         if (!m.diffused) {
             // No diffuse colour of its own (a mirror, glass, black paint): nothing the store does not know of it.
-            if (store.has(o.obj | ObjectStore::SeenAs) &&
+            if (m.under && store.has(o.obj | ObjectStore::SeenAs) &&
                 (store.lookup(hit.point, nn, way, foot, e, conf, nullptr, op.lookupUp, o.obj | ObjectStore::SeenAs) || store.facingLight(o.obj | ObjectStore::SeenAs, nn, e)))
                 for (int ch = 0; ch < 3; ++ch) rest[ch] += e[ch];
             o.seen = true, o.conf = 1.0f;

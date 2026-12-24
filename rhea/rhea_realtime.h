@@ -92,6 +92,8 @@ struct RealtimeOptions {
     // The light alone in the store (DESIGN.md 50; the session's rheaSetLook; ObjectStore::Options::lightOnly,
     // ObjectWarp::Options::light): needs the /rhea_diffuse output. lightNoise: ObjectStore::Options'.
     bool light = false;
+    // A pixel darker than one beside it by n counts 1 / (1 + this (n n - 1)) (lightClean). 0: whatever lies beside it.
+    double lightBeside = 0.04;
     bool learning = true;  // false: the store as it was taken back, nothing more (tests; XPU2_SESSION_RHEA_LEARN)
     double lightNoise = 2.0, lightStrength = 1.0;
     // The sparse radiance cache (DESIGN.md 43): cells with their light's slope, fine ones only where the light changes.
@@ -967,7 +969,11 @@ public:
         return fresh.load();
     }
     // What each pixel's samples, those new since it was last learned from, say of the light its surface gets (op.light,
-    // DESIGN.md 50): its diffuse light over its diffuse colour (lightMatterOf's), so that a texture's colour goes out of it. A surface with diffuse light but no diffuse colour (hair, skin): its colour as it is, in cells of its own.
+    // DESIGN.md 50): its diffuse light over its diffuse colour (lightMatterOf's), so that a texture's colour goes out of it.
+    // Light from under a surface with no diffuse colour (skin, Matter::under): its colour as it is, in cells of its own. Any
+    // other without one (metal, glass, a mirror) teaches nothing: what diffuse light its pixel has is of what lies beside it.
+    // (Taken for its own, the red and white rim of a badge on the user's Cobra was all its blue paint, a metal's, had to go
+    // by: the car turned purple, 2026-12-24.)
     // Its noise from how its light differs from the mean of the two pixels beside it on its surface, across and down, the
     // median over tiles of LightTile pixels a side as a sample's variance over the light squared (an edge or a texture is
     // the lesser part of a tile, and a median does not see it); and a pixel far brighter than its neighbours' second
@@ -981,9 +987,31 @@ public:
         float diffuse[3] = {0, 0, 0};
         std::uint32_t obj = 0;
         std::uint8_t known = 0;
-        bool hair = false;  // its light is all of its colour, not the diffuse part (Matter::hair)
+        bool hair = false;   // its light is all of its colour, not the diffuse part (Matter::hair)
+        bool under = false;  // light comes from under it (Matter::under)
+        float most() const { return std::max({diffuse[0], diffuse[1], diffuse[2]}); }
+        bool none() const { return !(most() > float(MatterDiffuse)); }
     };
     std::vector<LightMatter> lightMatter;
+    // How much a pixel's light counts for the colours beside it on its surface. A pixel with an edge of a texture in it has some
+    // of the other side's light, but its middle's colour alone to divide it by: on the dark side forty times too much, and
+    // all along the edge no neighbour to be held to. So one far darker than one beside it counts for next to nothing.
+    float lightClean(unsigned w, unsigned h, unsigned x, unsigned y) const {
+        if (!(op.lightBeside > 0)) return 1.0f;
+        const size_t i = size_t(y) * w + x;
+        const LightMatter& own = lightMatter[i];
+        float most = 0;
+        for (unsigned yy = y ? y - 1 : 0; yy <= std::min(y + 1, h - 1); ++yy)
+            for (unsigned xx = x ? x - 1 : 0; xx <= std::min(x + 1, w - 1); ++xx) {
+                const size_t j = size_t(yy) * w + xx;
+                const LightMatter& m = lightMatter[j];
+                // (Past a jump in depth the film tells the two apart: no pixel of both is learned from.)
+                if (!m.known || (m.hair && !own.hair) || std::fabs(learnDepth[j] - learnDepth[i]) > op.warpJump * learnDepth[i]) continue;
+                most = std::max(most, m.under && m.none() ? 0.5f : m.most());
+            }
+        const float times = most / own.most();
+        return times > 1.0f ? 1.0f / (1.0f + float(op.lightBeside) * (times * times - 1.0f)) : 1.0f;
+    }
     void lightMatterOf(const cpu::Plan& b, const async::CpuScene& scene, const View& v) {
         const auto began = std::chrono::steady_clock::now();
         const size_t n = size_t(b.width) * b.height;
@@ -1004,11 +1032,11 @@ public:
                     if (hit.geom == ~0u) continue;
                     m.obj = hit.geom + 1;
                     const double d = v.depthOf(v.camera(hit.point));
-                    if (!(std::fabs(d - learnDepth[i]) <= op.warpJump * learnDepth[i])) continue;
-                    Matter made;
+                    Matter made;  // (at an edge too: those beside it go by its colour)
                     matterOf(backend, ray, hit, made);
                     for (int c = 0; c < 3; ++c) m.diffuse[c] = float(made.diffuse[c] * made.presence);
-                    m.known = 2, m.hair = made.hair;
+                    m.hair = made.hair, m.under = made.under;
+                    if (std::fabs(d - learnDepth[i]) <= op.warpJump * learnDepth[i]) m.known = 2;
                 }
                 learnExtra[i].obj = m.obj;
             }
@@ -1031,26 +1059,27 @@ public:
                 const double now = film.counts[i], fresh = learnCounts[i];
                 if (!(fresh > 0)) continue;
                 const float* av = &film.aov[i * stride];
-                float light[3], albedo[3];
+                float light[3];
                 for (int c = 0; c < 3; ++c) {
                     const float mean = !lightMatter[i].hair ? av[o.diffuse + c] : film.rgba[i * 4 + c] - (o.emission >= 0 ? av[o.emission + c] : 0.0f);
                     const double all = std::isfinite(mean) ? std::max(0.0f, mean) : 0.0;
                     light[c] = float(std::max(0.0, (all * now - double(lightHad[i * 3 + c]) * (now - fresh)) / fresh));
                     lightHad[i * 3 + c] = float(all);
-                    albedo[c] = lightMatter[i].diffuse[c];
                 }
                 if (!(learnDepth[i] > 0) || lightMatter[i].known != 2) continue;
                 ObjectStore::PixelLight& q = learnLight[i];
-                const float most = std::max({albedo[0], albedo[1], albedo[2]}), weight = float(std::min(fresh, 64.0) / 64.0);
-                if (most > float(MatterDiffuse)) {
+                const float weight = float(std::min(fresh, 64.0) / 64.0);
+                if (!lightMatter[i].none()) {
+                    const float* albedo = lightMatter[i].diffuse;
+                    const float most = lightMatter[i].most();
                     // A channel it all but lacks takes the others' light (their brightest's).
                     float have = 0;
                     for (int c = 0; c < 3; ++c)
                         if (albedo[c] > 0.02f * most) q.light[c] = light[c] / albedo[c], have = std::max(have, q.light[c]);
                     for (int c = 0; c < 3; ++c)
                         if (!(albedo[c] > 0.02f * most)) q.light[c] = have;
-                    q.weight = weight * std::clamp(most / 0.05f, 0.0f, 1.0f);
-                } else if (lum(&lightHad[i * 3]) > 0.002f) {
+                    q.weight = weight * std::clamp(most / 0.05f, 0.0f, 1.0f) * lightClean(w, h, unsigned(i - y * w), unsigned(y));
+                } else if (lightMatter[i].under && lum(&lightHad[i * 3]) > 0.002f) {
                     for (int c = 0; c < 3; ++c) q.light[c] = light[c];
                     q.weight = weight, q.seen = ObjectStore::SeenAs;
                 }

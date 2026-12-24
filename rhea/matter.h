@@ -34,6 +34,7 @@ struct Matter {
     bool diffused = false;           // it has a diffuse colour at all: its light is the store's to give
     bool shaded = false;             // the backend's lobes are this hit's still (matterAt; until it shades another)
     bool hair = false;               // hair or fur: its light is all that is seen of it over its colour (hairColour)
+    bool under = false;              // light goes in and comes out beside (skin): with no diffuse colour, the store has its colour as seen
 };
 
 inline double lum3d(const double* c) { return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
@@ -121,6 +122,7 @@ inline bool matterAt(const xpu2::interactive::async::CpuBackend& backend, const 
     if (m.hair)
         for (int c = 0; c < 3; ++c) m.diffuse[c] += hair[c];
     m.diffused = std::max({m.diffuse[0], m.diffuse[1], m.diffuse[2]}) > MatterDiffuse;
+    m.under = bsdf.bssrdf.type != sh::BssrdfNone;
     // Back along the mirror direction of the strongest reflection's normal (a bump's), kept above the face itself.
     const double nl = std::sqrt(double(n.x) * n.x + double(n.y) * n.y + double(n.z) * n.z);
     if (nl > 0) {

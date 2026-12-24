@@ -2169,6 +2169,23 @@ diffuse output has it. Strands show again, as bright as XPU2 has them. A strand 
 is on the side it faces, never by rays sent about it (`strandsAt`; fur, hair and grass alike): through all the strands
 beside it those took the card from 90 ms a step to between 170 and 400.
 
+**What lies beside is not a surface's own.** Twelve seconds' rest where the back of the user's Cobra shows, then a drag, and
+the car was purple, with a pink block about the badge on its boot lid. The paint is a metal: no diffuse colour, all of its
+blue in its reflections. Where a surface has no diffuse colour but its pixel has diffuse light, that light was kept as the
+object's colour as seen (section 50, for skin). Along the badge's rim that was the badge's, red and white; the paint's other
+pixels have none and taught nothing, so those few were all there was, for their cell and, by the way it faces, for the
+whole body. The grey blocks on the scuttle and the doors were white seats and trim, in the same way. Now only a material
+whose light comes from under its surface keeps a colour as seen, and only it asks for one (`Matter::under`). In that view
+39% of the drag's pixels were more than a tenth from XPU2's finished picture; now 16% are.
+
+The same mixture hid in the light itself. It is a pixel's diffuse light over its diffuse colour, read at its middle, and a
+black pixel with a corner of white in it has some forty times its light: along an edge of a texture all its neighbours are
+as wrong, so none holds it back (section 50's fireflies stand alone). So a pixel darker by n times than the brightest beside
+it on its surface counts 1 / (1 + 0.04 (n² - 1)): half for five times, a sixty-fifth for forty (`lightClean`,
+`XPU2_SESSION_RHEA_LIGHT_BESIDE`). Divided by the mean colour of the pixels about it instead, as was tried first, light was
+wrong wherever one thing stands before another: a blue ball, seen past a white one's rim, was learned there by the white
+one's colour as well, and was dark over all that the white one uncovered as the view turned.
+
 **A stored "hybrid"** was the default from 2026-12-09, and every OK of Preferences stores every setting, so it tells nothing
 of a choice: it reads as the default of today. Hybrid chosen since is stored as "blend". Vector gradient and Radiance
 projection stay as chosen.

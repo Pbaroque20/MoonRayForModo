@@ -4997,6 +4997,7 @@ int session(const Args& args, const fs::path& directory) {
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_WIDE")) rheaView.objectWarp.op.lightWide = std::clamp(std::atoi(v), 0, 6);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_GLINT")) rheaView.objectWarp.op.lightGlint = std::clamp(std::atof(v), 0.0, 1.0);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_SHOW")) rheaView.objectWarp.op.lightShow = std::clamp(std::atoi(v), 0, 3);
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_BESIDE")) rheaView.op.lightBeside = std::clamp(std::atof(v), 0.0, 10.0);
                     rheaView.op.storeSparse = envOn("XPU2_SESSION_RHEA_SPARSE", true);  // on by default (the user, 2026-11-28: it works, Rhea faster)
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPARSE_TOLERANCE")) rheaView.op.storeSparseTolerance = std::clamp(std::atof(v), 0.0, 10.0);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_SPARSE_MIN")) rheaView.op.storeSparseMinWeight = std::clamp(std::atof(v), 0.0, 1000.0);

@@ -62,7 +62,7 @@ class TheDefault(unittest.TestCase):
         cache = code(text(ROOT / 'rhea/rhea_cache.h'))
         self.assertIn('if (it->key != key || it->store->shapeFlags() != live.shapeFlags()) continue;', cache)      # in memory
         self.assertRegex(code(text(ROOT / 'rhea/object_warp.h')), r'albedo != shapeFlags\(\)\) return false;')          # on disk
-        self.assertIn('(op.lightOnly ? 4 : 0)', code(text(ROOT / 'rhea/object_warp.h')))
+        self.assertIn('(op.lightOnly ? 12 : 0)', code(text(ROOT / 'rhea/object_warp.h')))
 
 
 class ProgramOfItsOwn(unittest.TestCase):
@@ -108,8 +108,40 @@ class Colours(unittest.TestCase):
             self.assertRegex(body, r'if \((xpu2::interactive::rhealight::)?hairColour\(bsdf, record, hair\)\) \{\s*m\.hair = true;\s*continue;', source.name)
             self.assertRegex(body, r'if \(m\.hair\)\s*for \(int c = 0; c < 3; \+\+c\) m\.diffuse\[c\] \+= hair\[c\];\s*m\.diffused = ', source.name)
         learning = code(text(ROOT / 'rhea/rhea_realtime.h'))
-        self.assertIn('m.known = 2, m.hair = made.hair;', learning)
+        self.assertIn('m.hair = made.hair, m.under = made.under;', learning)
         self.assertIn('!lightMatter[i].hair ? av[o.diffuse + c] : film.rgba[i * 4 + c] - ', learning)
+
+    def test_what_lies_beside_is_not_a_surfaces_own(self):
+        # The user's Cobra, 2026-12-24: its paint is a metal, with no diffuse colour. Its pixels along a badge's rim had some of
+        # the badge's red and white in them, and that, kept as the paint's colour as seen, was all there was for the whole car: it
+        # turned purple. Only light that comes from under a surface is kept so, and only such a surface asks for it.
+        core, warp, learning = code(text(XPU2 / 'rhea_light_core.h')), code(text(ROOT / 'rhea/object_warp.h')), code(text(ROOT / 'rhea/rhea_realtime.h'))
+        for source in (XPU2 / 'rhea_light_core.h', ROOT / 'rhea/matter.h'):
+            self.assertIn('m.under = bsdf.bssrdf.type != sh::BssrdfNone;', code(text(source)), source.name)
+        self.assertRegex(learning, r'\} else if \(lightMatter\[i\]\.under && [^\n]*\{\s*for [^\n]*\s*q\.weight = weight, q\.seen = ObjectStore::SeenAs;')
+        self.assertEqual(learning.count('ObjectStore::SeenAs'), 1)
+        self.assertEqual(core.count('= m.under ? facingOf(s, obj | SeenAs) : nullptr; f && f->kept &&'), 2)
+        self.assertEqual(core.count('facingOf(s, obj | SeenAs)'), 2)
+        self.assertEqual(len(re.findall(r'm\.under && store\.has\((o\.)?obj \| ObjectStore::SeenAs\)', warp)), 2)
+        self.assertEqual(len(re.findall(r'store\.has\((o\.)?obj \| ObjectStore::SeenAs\)', warp)), 2)
+        # A mesh's mean colours, which broad reflections go by, tell it too.
+        self.assertIn('addTo(&p.sum[14], m.under ? 1.0f : 0.0f)', core)
+        self.assertIn('m.under = p.sum[14] * each > 0.5f;', core)
+        self.assertIn('p.sum[14] += m.under ? 1.0f : 0.0f;', warp)
+        self.assertIn('m.under = s[14] * Each > 0.5f;', warp)
+
+    def test_a_dark_pixel_beside_a_bright_one_counts_for_little(self):
+        # With a corner of white in it, a black pixel's light over its middle's colour is forty times what it gets, and all
+        # along a texture's edge none beside it says otherwise.
+        learning = code(text(ROOT / 'rhea/rhea_realtime.h'))
+        body = learning.split('float lightClean(')[1].split('\n    }\n')[0]
+        self.assertIn('* lightClean(w, h, unsigned(i - y * w), unsigned(y));', learning)
+        self.assertIn('const float* albedo = lightMatter[i].diffuse;', learning)
+        # Never by the colour of what stands before it or behind: a blue ball was dark wherever a white one had hidden it.
+        self.assertIn('if (!m.known || (m.hair && !own.hair) || std::fabs(learnDepth[j] - learnDepth[i]) > op.warpJump * learnDepth[i]) continue;', body)
+        # An edge's own pixels are not learned from, but those beside them have their colour: it is read before that is settled.
+        matter = learning.split('void lightMatterOf(')[1].split('\n    }\n')[0]
+        self.assertLess(matter.index('m.diffuse[c] = float(made.diffuse[c] * made.presence);'), matter.index('m.known = 2;'))
 
     def test_no_rays_for_the_light_of_a_strand(self):
         # Sent through the strands about it they took the card longer than all the rest of a step of a drag.
