@@ -150,11 +150,22 @@ def holds(runtime):
 
 # Why XPU2 leaves a scene with a dwVintageCamera to MoonRay (vintage_optics).
 VINTAGE_OPTICS="a dwVintageCamera's lens optics are traced by MoonRay alone"
+# What is said of it: nothing has failed, and nothing is to be put right (panel._xpu2_fell_back).
+VINTAGE_SAID="MoonRay XPU renders this preview: it alone traces a dwVintageCamera's glass. Look through another camera and XPU2 renders it again."
 
 
 def vintage_optics(text):
     """Whether a scene's text holds a dwVintageCamera (vintage/), whose glass XPU2 does not trace."""
     return 'VintageCamera(' in (text or '')
+
+
+def refusal(session,vintage):
+    """Why XPU2 leaves a scene about to be written to MoonRay, or None where it renders it: for a dwVintageCamera as long as
+    the scene is seen through one (vintage), whatever the scene before it was seen through (submit starts the other
+    renderer), else why it left this session's scene."""
+    if vintage:return VINTAGE_OPTICS
+    refused=getattr(session,'xpu2_refused',None)
+    return None if refused==VINTAGE_OPTICS else refused
 
 
 def xpu2_chosen(session):
@@ -298,7 +309,7 @@ class Session(QtCore.QObject):
         # A dwVintageCamera made while XPU2 renders the preview: MoonRay takes it over (as _launch leaves such a scene).
         if self.running() and getattr(self,'xpu2_active',False) and not self.stopping and vintage_optics(text):
             self.xpu2_refused=VINTAGE_OPTICS
-            self.status.emit('MoonRay XPU2: %s. MoonRay XPU renders this preview instead.'%VINTAGE_OPTICS)
+            self.status.emit(VINTAGE_SAID)
             self.stopping=True;self.process.kill();return
         vintage=False
         if getattr(self,'xpu2_refused',None)==VINTAGE_OPTICS:
@@ -421,7 +432,7 @@ class Session(QtCore.QObject):
         # renderer that takes it (XPU2 reads its binary geometry from shared memory, MoonRay from a file).
         if self.xpu2_chosen() and request['mode'] in ('xpu','auto') and not getattr(self,'xpu2_refused',None) and vintage_optics(request['text']):
             self.xpu2_refused=VINTAGE_OPTICS
-            self.status.emit('MoonRay XPU2: %s. MoonRay XPU renders this preview instead.'%VINTAGE_OPTICS)
+            self.status.emit(VINTAGE_SAID)
         # A scene already applied has given up its prepared parts (APPLIED), its text holding its meshes' fingerprints alone:
         # started from that text, MoonRay taking over from XPU2 rendered every mesh empty. Written again first.
         # Nor does one made for a move of the camera alone hold them.

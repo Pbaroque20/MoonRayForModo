@@ -382,8 +382,45 @@ class XPU2(unittest.TestCase):
         for scene in ({}, {'entities': None}, {'entities': [dict(through, parameters={})]}, {'entities': [dict(through, **{'class': 'PerspectiveCamera'})]}):
             self.assertFalse(entities.seen_through_vintage(scene))
         _, begin = method(self.PERSISTENT.with_name('render.py'), '_begin_pass')
-        self.assertEqual(begin.count(' and not vintage\n'), 2)
-        self.assertLess(begin.index("vintage=seen_through_vintage(request['snapshot'])"), begin.index("snapshot['_xpu2']=bool("))
+        self.assertEqual(begin.count('self.session.xpu2_chosen() and not refused)'), 2)
+        self.assertLess(begin.index("refused=xpu2_refusal(self.session,seen_through_vintage(request['snapshot']))"), begin.index('xpu2_takes=bool('))
+
+    def test_whose_the_next_scene_is(self):
+        # Told as it is written, before the renderer is changed: by what it is seen through, not by the scene before it.
+        from types import SimpleNamespace
+        namespace = {}
+        exec(next(line for line in self.PERSISTENT.read_text(encoding='utf-8').splitlines() if line.startswith('VINTAGE_OPTICS=')), namespace)
+        exec(method(self.PERSISTENT, 'refusal')[1], namespace)
+        refusal, reason = namespace['refusal'], namespace['VINTAGE_OPTICS']
+        for before, vintage, after in ((None, False, None), (None, True, reason), (reason, True, reason), (reason, False, None),
+                                       ('CUDA error 719', False, 'CUDA error 719'), ('CUDA error 719', True, reason)):
+            self.assertEqual(refusal(SimpleNamespace(xpu2_refused=before), vintage), after, (before, vintage))
+
+    def test_said_as_what_it_is_not_as_a_failure(self):
+        # "XPU2 left this scene to MoonRay XPU: ... Fix that": the user reported it as a failure, twice (2026-12-24).
+        import textwrap
+        import types
+        from types import SimpleNamespace
+        said, module = [], types.ModuleType('moonray_modo.persistent')
+        exec('\n'.join(line for line in self.PERSISTENT.read_text(encoding='utf-8').splitlines() if line.startswith('VINTAGE_')), module.__dict__)
+        namespace = {'__package__': 'moonray_modo', '__name__': 'moonray_modo.panel',
+                     'QtCore': SimpleNamespace(QTimer=SimpleNamespace(singleShot=lambda wait, call: call()))}
+        exec(textwrap.dedent(method(self.PERSISTENT.with_name('panel.py'), '_xpu2_fell_back')[1]), namespace)
+        window = SimpleNamespace(disposed=False, _set_notices=said.append, _limit_buffers=lambda: said.append('buffers'))
+        with patch.dict(sys.modules, {'moonray_modo.persistent': module}):
+            namespace['_xpu2_fell_back'](window, module.VINTAGE_OPTICS)
+            self.assertEqual((window._vintage_notice, window._fallback_notice, getattr(window, '_last_failure', None)), (module.VINTAGE_SAID, None, None))
+            namespace['_xpu2_fell_back'](window, 'CUDA error 719')
+            self.assertIsNone(window._vintage_notice)
+            self.assertEqual(window._fallback_notice, 'XPU2 left this scene to MoonRay XPU: CUDA error 719. Fix that and the preview goes back to XPU2.')
+            self.assertEqual(window._last_failure, window._fallback_notice)
+            namespace['_xpu2_fell_back'](window, '')
+            self.assertEqual((window._vintage_notice, window._fallback_notice), (None, None))
+        self.assertEqual(said.count('buffers'), 3)
+        # Its words are no error's (panel.notice_is_error), which would turn the Notices button red.
+        errors = next(ast.literal_eval(n.value) for n in ast.parse(self.PERSISTENT.with_name('panel.py').read_text(encoding='utf-8')).body
+                      if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', None) == 'NOTICE_ERRORS')
+        self.assertFalse([word for word in errors if word in module.VINTAGE_SAID.lower()])
 
     def test_its_film_can_be_looked_at_in_realtime(self):
         # XPU2's realtime has the beauty alone; MoonRay's, which renders this scene, every buffer (panel._limit_buffers).

@@ -2236,8 +2236,12 @@ class Panel(Tools, QtWidgets.QWidget):
     def _xpu2_fell_back(self,reason):
         """Why XPU2 left the preview to MoonRay XPU, among the notices until it takes the preview again: a tester could not
         read the line that flashed by in the status, nor find it in the Render Log."""
+        from .persistent import VINTAGE_OPTICS,VINTAGE_SAID
+        # Seen through a dwVintageCamera the scene is MoonRay's by what it is: said, but no failure, with nothing to put right
+        # nor to report (the user reported it twice as one, 2026-12-24).
+        self._vintage_notice=VINTAGE_SAID if reason==VINTAGE_OPTICS else None
         self._fallback_notice=('XPU2 left this scene to MoonRay XPU: %s. Fix that and the preview goes back to XPU2.'%reason.rstrip('.')
-                               if reason else None)
+                               if reason and reason!=VINTAGE_OPTICS else None)
         # Kept for a report (engine_report) once XPU2 has the preview again.
         if self._fallback_notice:self._last_failure=self._fallback_notice
         self._set_notices(getattr(self,'_notices_given',[]))
@@ -2253,8 +2257,8 @@ class Panel(Tools, QtWidgets.QWidget):
         # And a drag the preview could not follow (_drag_unfollowed_notice), until one it follows; and why XPU2 left the
         # scene to MoonRay XPU (_xpu2_fell_back), first, while it has.
         drag=getattr(self,'_drag_notice',None)
-        fell=getattr(self,'_fallback_notice',None)
-        unique=list(dict.fromkeys(str(message) for message in ([fell] if fell else [])+list(messages)+[added for added in (disk,memory,drag) if added] if message))
+        fell=getattr(self,'_fallback_notice',None);first=fell or getattr(self,'_vintage_notice',None)
+        unique=list(dict.fromkeys(str(message) for message in ([first] if first else [])+list(messages)+[added for added in (disk,memory,drag) if added] if message))
         text='\n\n'.join(unique)
         if text!=self.warnings.toPlainText():self.warnings.setPlainText(text)
         self.notice_toggle.setText('Notices (%d)'%len(unique))
@@ -3355,6 +3359,12 @@ class Panel(Tools, QtWidgets.QWidget):
         if bool(scene.get('motion_steps'))!=self._preview_blurred():return None
         try:
             if self._capture_key()!=self._kept_key:return None
+            # Seen through the camera the preview now looks through: with RT on and nothing edited since, another one chosen
+            # in its list showed the same view again (0.6.4 to 0.6.4.2; in MoonLightIPR its motion vectors had it read anew).
+            # The meshes read are kept (_followed_reading): the key above leaves the camera out.
+            import modo
+            with host.through(self._preview_camera()):camera=host.rendered_camera(modo.Scene())
+            if camera.id!=(scene.get('camera') or {}).get('identity'):return None
         except Exception:return None
         return scene
 
