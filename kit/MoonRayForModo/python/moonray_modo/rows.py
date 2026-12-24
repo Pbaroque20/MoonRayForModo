@@ -145,12 +145,56 @@ def most(values):
 
 def least(values):
     """The least of an array of 32-bit whole numbers (0 where empty), by the adapter where it has MR_least, else
-    Python's. Signed arrays are read as signed."""
+    Python's. Signed arrays are read as signed; so are unsigned ones where none of their numbers would read as negative."""
     native = _native()
     if native is None or not hasattr(native, 'MR_least') or not isinstance(values, array) or values.itemsize != 4 \
-            or values.typecode not in ('i', 'l'):
+            or values.typecode not in ('i', 'l', 'I', 'L') or (values.typecode in ('I', 'L') and most(values) >= 1 << 31):
         return min(values) if len(values) else 0
     return int(native.MR_least(_address(values), len(values))) if len(values) else 0
+
+
+def one_size(values):
+    """The number every one of an array of 32-bit whole numbers is, or 0 where they differ, are below 0 or there are none:
+    the corner count of a mesh of triangles or of quads, asked of the adapter (Python's min and max over a car's meshes
+    took a second of each reading, its lock held)."""
+    if not len(values):
+        return 0
+    first, native = values[0], _native()
+    if native is None or not hasattr(native, 'MR_least') or not isinstance(values, array) or values.itemsize != 4 \
+            or values.typecode not in ('i', 'l', 'I', 'L'):
+        return first if min(values) == max(values) else 0
+    # Read as signed for the least, as unsigned for the most: a number below 0 is then more than any other.
+    place = _address(values)
+    return first if first >= 0 and int(native.MR_least(place, len(values))) == first and int(native.MR_most(place, len(values))) == first else 0
+
+
+def within(places, count):
+    """Whether each of places (whole numbers) is one of count things, 0 to count - 1; so are none at all."""
+    if not len(places):
+        return True
+    native = _native()
+    if native is not None and isinstance(places, array) and places.itemsize == 4 and places.typecode in ('i', 'l', 'I', 'L'):
+        # Read as unsigned, so that a place below 0 is beyond them too.
+        return int(native.MR_most(_address(places), len(places))) < min(count, 1 << 31)
+    return min(places) >= 0 and max(places) < count
+
+
+def flat_shaded(vertices, faces, normals):
+    """Whether a mesh's corner normals are only its faces' own (evaluated.flat_normals, the same arithmetic), by the adapter
+    over the runs they came in, with no list made of any face. None where it cannot (lists, an older adapter)."""
+    native = _native()
+    function = getattr(native, 'MR_flat_shaded', None) if native is not None else None
+    points, run, sizes, held = numbers(vertices, 3), corners(faces), counts(faces), numbers(normals, 3)
+    if function is None or points is None or run is None or sizes is None or held is None or run.itemsize != 4 or sizes.itemsize != 4:
+        return None
+    if function.argtypes is None:
+        function.argtypes = [ctypes.c_void_p, ctypes.c_longlong, ctypes.c_void_p, ctypes.c_longlong, ctypes.c_void_p, ctypes.c_longlong,
+                             ctypes.c_void_p, ctypes.c_longlong]
+        function.restype = ctypes.c_int
+    if not len(sizes) or not len(points) or not len(held):
+        return None
+    said = function(_address(points), len(points) // 3, _address(run), len(run), _address(sizes), len(sizes), _address(held), len(held) // 3)
+    return None if said < 0 else bool(said)
 
 
 def unsigned(values):
@@ -327,7 +371,7 @@ class Faces(Rows):
 
     def __init__(self, corners, counts, digest):
         # Faces all of one size (a mesh of triangles, or of quads) are cut without the counts.
-        self.uniform = counts[0] if len(counts) and min(counts) == max(counts) else 0
+        self.uniform = one_size(counts)
         Rows.__init__(self, corners, self.uniform or 1, digest)
         self.counts, self._starts = counts, None
 

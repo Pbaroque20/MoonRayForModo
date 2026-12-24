@@ -3,8 +3,11 @@
 # Copyright 2026 Raphael Tobar
 """Command line: what writing a kept reading as XPU2's scene costs (rdla.scene_text with its geometry's binary lists), in Modo,
 where the geometry adapter's quick ways are there. PROBE_READING: a file of the Scene cache's Scenes folder; twice, the second
-with everything written once before; PROBE_PROFILE=1: with where the time goes. PROBE_OUT/<PROBE_LABEL>.txt."""
+with everything written once before; PROBE_PROFILE=1: with where the time goes. PROBE_DETAIL=fine: as the preview window's
+realtime writes it, its dense meshes made lighter. PROBE_HANDS: how many threads look at the meshes (ahead.HANDS). With a
+digest of what was written, to hold one version of the code against another. PROBE_OUT/<PROBE_LABEL>.txt and .rdla."""
 import cProfile
+import hashlib
 import io
 import os
 import pathlib
@@ -29,7 +32,11 @@ def work():
         scene = pickle.loads(frozen)
         lines.append('file read %.2f s, unpickled %.2f s, %d meshes, %d MB' % (read - began, time.perf_counter() - read, len(scene['meshes']), len(frozen) >> 20))
         del frozen
-        from moonray_modo import rdla, rdlb
+        if os.environ.get('PROBE_DETAIL'):
+            scene['_geometry_detail'] = os.environ['PROBE_DETAIL']
+            scene['_realtime'] = True
+        from moonray_modo import ahead, rdla, rdlb
+        ahead.HANDS = int(os.environ.get('PROBE_HANDS') or ahead.HANDS)
         for turn in range(2):
             profile = cProfile.Profile() if os.environ.get('PROBE_PROFILE') == '1' else None
             began = time.perf_counter()
@@ -42,6 +49,10 @@ def work():
             if profile:
                 profile.disable()
             lines.append('turn %d: text %.2f s (%d kB), pieces %.2f s (%d MB)' % (turn, made - began, len(text) >> 10, time.perf_counter() - made, len(pieces) >> 20))
+            lines.append('written: text %s, lists %s' % (hashlib.blake2b(text.encode('utf-8'), digest_size=12).hexdigest(),
+                                                         hashlib.blake2b(bytes(pieces), digest_size=12).hexdigest()))
+            if not turn:
+                (out / (os.environ.get('PROBE_LABEL', 'write') + '.rdla')).write_text(text, encoding='utf-8')
             if profile:
                 shown = io.StringIO()
                 held = pstats.Stats(profile, stream=shown)

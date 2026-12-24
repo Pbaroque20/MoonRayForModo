@@ -8,15 +8,12 @@
 // accessors of its own and made known to Modo as its SDK asks (ILxThreadService InitThread and CleanupThread): read by
 // the main thread alone, a car of 1.5 million polygons held Modo up for 2.8 s each time a preview was started.
 #include <lx_mesh.hpp>
-#include <lx_thread.hpp>
 #include <lx_visitor.hpp>
 #include <lx_value.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <condition_variable>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -26,8 +23,8 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <vector>
+#include "crew.h"
 #include "run_mark.h"
 
 // One run of numbers of a mesh read, and a mark that differs where they do (not cryptographic).
@@ -87,66 +84,7 @@ struct Hand {
     CLxUser_Polygon polygons;
     CLxLoc_StringTag tag;
 };
-// Threads that read meshes beside the one that asked, each made known to Modo while it lives.
-class Crew {
-    CLxUser_ThreadService service;
-    std::vector<std::thread> pool;
-    std::mutex lock;
-    std::condition_variable called, answered;
-    const std::function<void(unsigned)>* job = nullptr;
-    unsigned step = 0, wanted = 0, busy = 0;
-    bool over = false;
-
-    void serve(unsigned own) {
-        service.InitThread();
-        for (unsigned seen = 0;;) {
-            const std::function<void(unsigned)>* work;
-            {
-                std::unique_lock<std::mutex> held(lock);
-                called.wait(held, [&] { return over || step != seen; });
-                if (over) break;
-                seen = step;
-                if (own >= wanted) continue;
-                work = job;
-            }
-            (*work)(own);
-            std::lock_guard<std::mutex> held(lock);
-            if (!--busy) answered.notify_one();
-        }
-        service.CleanupThread();
-    }
-
-public:
-    // How many threads may read, the asking one among them (0: as many as the machine has).
-    explicit Crew(int asked) {
-        static const int set = [] { const char* v = std::getenv("MOONRAY_MODO_MESH_THREADS"); return v ? std::atoi(v) : 0; }();
-        if (asked <= 0) asked = set > 0 ? set : int(std::max(1u, std::thread::hardware_concurrency()));
-        // Without Modo's services (an adapter loaded as a library, not as its plug-in) the asking thread reads alone.
-        if (!service.m_loc) asked = 1;
-        try {
-            pool.reserve(std::size_t(asked));
-            for (int i = 1; i < asked; ++i) pool.emplace_back([this, i] { serve(unsigned(i)); });
-        } catch (const std::exception&) {}      // fewer, then
-    }
-    ~Crew() {
-        { std::lock_guard<std::mutex> held(lock); over = true; }
-        called.notify_all();
-        for (std::thread& thread : pool) thread.join();
-    }
-    unsigned count() const { return unsigned(pool.size()) + 1; }
-    // work(i) for each i under hands at once, 0 by this thread; back when all are done. work throws nothing.
-    void all(unsigned hands, const std::function<void(unsigned)>& work) {
-        if (hands > 1) {
-            { std::lock_guard<std::mutex> held(lock); job = &work; wanted = hands; busy = hands - 1; ++step; }
-            called.notify_all();
-        }
-        work(0);
-        if (hands > 1) {
-            std::unique_lock<std::mutex> held(lock);
-            answered.wait(held, [&] { return !busy; });
-        }
-    }
-};
+using crew::Crew;
 // Kept through a reading of the whole scene (MR_mesh_threads): starting and ending them for each of a car's 73 meshes
 // took a tenth of a second of it. Modo's main thread alone uses it.
 std::unique_ptr<Crew> keptCrew;
@@ -154,16 +92,16 @@ std::unique_ptr<Crew> keptCrew;
 // The accessors one mesh is read with, one for each thread that takes part.
 class Hands {
     std::unique_ptr<Crew> ownCrew;
-    Crew* crew = nullptr;
+    Crew* reading = nullptr;
     std::vector<Hand> own;
 
 public:
     Hands(CLxUser_Mesh& mesh, std::size_t work, int asked) {
         std::size_t wanted = 1;
         if (work >= 3000 && asked != 1) {       // a smaller mesh is read before threads would have started
-            if (keptCrew) crew = keptCrew.get();
-            else { ownCrew.reset(new Crew(asked)); crew = ownCrew.get(); }
-            wanted = std::min<std::size_t>(crew->count(), work / 1500);
+            if (keptCrew) reading = keptCrew.get();
+            else { ownCrew.reset(new Crew(asked)); reading = ownCrew.get(); }
+            wanted = std::min<std::size_t>(reading->count(), work / 1500);
         }
         own.resize(wanted);
         for (Hand& hand : own) {
@@ -190,7 +128,7 @@ public:
                 failed = true;
             } catch (...) { failed = true; }
         };
-        if (crew) crew->all(unsigned(own.size()), take);
+        if (reading) reading->all(unsigned(own.size()), take);
         else take(0);
         if (failed) throw std::runtime_error(why);
     }

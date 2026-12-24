@@ -21,6 +21,8 @@ _KEPT = {}
 from collections import OrderedDict
 _MESHES = OrderedDict()
 MESHES_KEPT = 256
+# Both are looked in and added to by several threads (ahead.each).
+_KEEPING = threading.Lock()
 
 
 def library():
@@ -110,11 +112,12 @@ def arrays(positions, indices, normals=None, moved=None, uvs=(), materials=None,
               out_indices[:3 * made], [out_uvs[s * 2 * corners:s * 2 * corners + 6 * made] for s in range(len(uvs))],
               out_materials[:made] if out_materials else array('I'), reached.value)
     if key is not None:
-        _KEPT[key] = result
+        with _KEEPING:
+            _KEPT[key] = result
+            if len(_KEPT) > 256:
+                _KEPT.pop(next(iter(_KEPT)))
         from . import cache_folder
         cache_folder.keep('Simplified', key, result)
-        if len(_KEPT) > 256:
-            _KEPT.pop(next(iter(_KEPT)))
     return result
 
 
@@ -137,7 +140,7 @@ def polygon_mesh(mesh, triangles, error):
     """A polygon mesh as the scene text holds it (points, faces, face-varying normals and UVs, named UV sets, face
     materials) simplified to about triangles triangles: the same keys, its faces now triangles. None where it cannot be
     (curves, a mesh with other lists of its own, or no adapter)."""
-    from .rows import Rows, Faces, numbers, corners as flat_corners, counts as flat_counts
+    from .rows import Rows, Faces, iota, least, most, numbers, unsigned, corners as flat_corners, counts as flat_counts
     from .scene_digest import content
     from .polygons import rules as polygon_rules
     if any(mesh.get(key) for key in ('point_attributes', 'corner_attributes', 'attributes', 'creases', 'corners', 'vertices_close')):
@@ -152,9 +155,11 @@ def polygon_mesh(mesh, triangles, error):
            polygon_rules())
     # The same mesh in the same cut as made before, its very lists: moving a car made each of its dense meshes' arrays
     # again before the cut was found kept (3 s for one), and new lists had the scene text written out anew.
-    made = _MESHES.get(key)
+    with _KEEPING:
+        made = _MESHES.get(key)
+        if made is not None:
+            _MESHES.move_to_end(key)
     if made is not None:
-        _MESHES.move_to_end(key)
         result = dict(mesh, **made)
         if 'normals' not in made:
             result.pop('normals', None)
@@ -163,13 +168,19 @@ def polygon_mesh(mesh, triangles, error):
     sizes = flat_counts(faces)
     corner_list = held if held is not None else array('I', chain.from_iterable(faces))
     size_list = sizes if sizes is not None else array('I', map(len, faces))
-    if not len(size_list) or min(size_list) < 3:
+    # No step of Python for each of its corners from here on: they were most of the time (3.3 s for a car's 43 dense meshes,
+    # each already kept as made lighter), and held Python's lock from the threads that look at the others (ahead.each).
+    held_sizes = unsigned(size_list)
+    largest = most(held_sizes) if held_sizes is not None else max(size_list or (0,))
+    smallest = least(size_list)
+    if not len(size_list) or smallest < 3:
         return None
     # Each polygon a fan of triangles: its corners' places among the polygon corners (triangles as they are).
     cut = None
-    if min(size_list) == max(size_list) == 3:
-        fan = array('I', range(len(corner_list)))
-        indices = array('I', corner_list)
+    if smallest == largest == 3:
+        fan = iota(len(corner_list))
+        flat = unsigned(corner_list)
+        indices = flat if flat is not None else array('I', corner_list)
     else:
         # An n-gon ear-clipped as MoonRay does it (polygons.corners, by the n-gon override as it stands), the rest fanned:
         # by the geometry adapter in one call (polygons.triangulate) where it can, else a face at a time here.
@@ -198,7 +209,7 @@ def polygon_mesh(mesh, triangles, error):
         flat_normals = numbers(normals, 3) or array('f', chain.from_iterable(normals))
         positions = _gather(positions, 3, indices)
         normal_values = flat_normals if whole else _gather(flat_normals, 3, fan)
-        indices = array('I', range(len(fan)))
+        indices = iota(len(fan))
     else:
         normal_values = None
     names, materials = [], None
@@ -221,7 +232,7 @@ def polygon_mesh(mesh, triangles, error):
     out_positions, out_normals, _, out_indices, out_uvs, out_materials, _ = made
     count = len(out_indices) // 3
     result = dict(mesh, vertices=Rows(out_positions, 3, 'simplified-v:%x' % hash(key)),
-                  faces=Faces(out_indices, array('I', [3] * count), 'simplified-f:%x' % hash(key)))
+                  faces=Faces(out_indices, array('I', (3,)) * count, 'simplified-f:%x' % hash(key)))
     # Normals and UVs go per face corner, as the scene text holds them.
     if len(out_normals):
         result['normals'] = Rows(_gather(out_normals, 3, out_indices), 3, 'simplified-n:%x' % hash(key))
@@ -235,7 +246,8 @@ def polygon_mesh(mesh, triangles, error):
         result['uv_sets'] = {name: Rows(out_uvs[at + i], 2, 'simplified-u%d:%x' % (i, hash(key))) for i, (name, _) in enumerate(named)}
     if tags is not None:
         result['face_materials'] = face_tags.listed(names, out_materials)
-    _MESHES[key] = {name: result[name] for name in ('vertices', 'faces', 'normals', 'uvs', 'uv_sets', 'face_materials') if name in result}
-    while len(_MESHES) > MESHES_KEPT:
-        _MESHES.popitem(last=False)
+    with _KEEPING:
+        _MESHES[key] = {name: result[name] for name in ('vertices', 'faces', 'normals', 'uvs', 'uv_sets', 'face_materials') if name in result}
+        while len(_MESHES) > MESHES_KEPT:
+            _MESHES.popitem(last=False)
     return result

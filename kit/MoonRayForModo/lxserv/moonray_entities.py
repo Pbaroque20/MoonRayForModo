@@ -1093,10 +1093,12 @@ def register():
     # Kept, or the listener is let go of as soon as this function returns.
     register.watcher=Watcher()
     # Taken out as Modo quits, while Python still stands (quit_release).
-    from moonray_modo import quit_release,scene_watch
+    from moonray_modo import opening,quit_release,scene_watch
     quit_release.listen(register.watcher)
     # And whether a scene stands as it was opened, from the first one on (scene_watch.as_opened).
     scene_watch.start()
+    # And what a preview's start asks of a scene's file, done while Modo opens the scene (opening).
+    opening.listen()
 
     class OceanTime(lxifc.SelectionListener):
         """The timeline moved: the meshes showing a sea drawn again at the new moment (ocean_meshes.redraw; Modo keeps a

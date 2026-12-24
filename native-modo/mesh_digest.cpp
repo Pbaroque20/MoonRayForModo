@@ -5,7 +5,8 @@
 // only while its mesh still digests the same. Its points, its polygons (kind, corners, every tag), and the values of
 // every map where the mesh holds them: on points, on polygon corners (discontinuous values) and, for subdivision
 // weights and edge picks, on edges.
-// Read-only. Runs on Modo's main thread, where Python called it.
+// Read-only. Called on Modo's main thread, which makes each mesh's accessors and waits; several meshes are read by several
+// threads, each mesh by one (MR_mesh_digests, crew.h): one thread took 15 to 22 s over a car's 213 meshes of 11.7 million points.
 #include <lx_mesh.hpp>
 #include <lx_visitor.hpp>
 #include <lx_value.hpp>
@@ -18,6 +19,8 @@
 #include <algorithm>
 #include <unordered_map>
 #include <functional>
+#include <memory>
+#include "crew.h"
 
 namespace {
 // Two 64-bit lanes, each word mixed in by multiply and rotate; not cryptographic, only to tell one mesh from another.
@@ -122,17 +125,29 @@ struct Values : public CLxImpl_AbstractVisitor {
     }
 };
 
-std::string digest(void* object) {
+// What a mesh is read with, made by the thread that asked; read by any one thread.
+struct Reader {
     CLxUser_Mesh mesh;
-    mesh.set(static_cast<ILxUnknownID>(object));
-    if (!mesh.test()) throw std::runtime_error("Not a mesh");
     CLxUser_Point points, walker;
     CLxUser_Polygon polygons, faces;
     CLxUser_Edge edge;
     CLxUser_MeshMap maps, one;
-    if (!mesh.GetPoints(points) || !mesh.GetPoints(walker) || !mesh.GetPolygons(polygons) || !mesh.GetPolygons(faces) ||
-        !mesh.GetEdges(edge) || !mesh.GetMaps(maps) || !mesh.GetMaps(one))
-        throw std::runtime_error("Mesh accessors unavailable");
+    explicit Reader(void* object) {
+        mesh.set(static_cast<ILxUnknownID>(object));
+        if (!mesh.test()) throw std::runtime_error("Not a mesh");
+        if (!mesh.GetPoints(points) || !mesh.GetPoints(walker) || !mesh.GetPolygons(polygons) || !mesh.GetPolygons(faces) ||
+            !mesh.GetEdges(edge) || !mesh.GetMaps(maps) || !mesh.GetMaps(one))
+            throw std::runtime_error("Mesh accessors unavailable");
+    }
+    std::string digest(int* kinds);
+};
+
+// What a mesh's polygons are, counted as they are walked (MR_mesh_digests): plain faces of three corners, of four, of more;
+// subdivision surfaces; faces of fewer than three corners; anything else (curves, lines, loose points).
+enum { TRIANGLES = 0, QUADS, LARGER, SUBDIVIDED, SMALL, OTHERS, KINDS };
+
+std::string Reader::digest(int* kinds) {
+    for (int k = 0; k < KINDS; ++k) kinds[k] = 0;
     MapList list;
     list.maps = &maps;
     maps.Enum(&list);
@@ -176,6 +191,9 @@ std::string digest(void* object) {
         polygons.Type(&type);
         polygons.VertexCount(&count);
         d.word(type); d.word(count);
+        if (type == LXiPTYP_SUBD || type == LXiPTYP_PSUB) ++kinds[SUBDIVIDED];
+        else if (type != LXiPTYP_FACE) ++kinds[OTHERS];
+        else ++kinds[count < 3 ? SMALL : count == 3 ? TRIANGLES : count == 4 ? QUADS : LARGER];
         for (unsigned k = 0; k < count; ++k) {
             LXtPointID corner = nullptr;
             if (LXx_FAIL(polygons.VertexByIndex(k, &corner))) { failed = "Polygon corner unavailable"; return; }
@@ -230,10 +248,42 @@ extern "C" __declspec(dllexport) const char* MR_mesh_digest(void* object) {
     static thread_local std::string result;
     try {
         if (!object) throw std::runtime_error("Missing mesh");
-        result = digest(object);
+        int kinds[KINDS];
+        result = Reader(object).digest(kinds);
     } catch (const std::exception& failure) { result = std::string("!") + failure.what(); }
       catch (...) { result = "!Unknown mesh digest error"; }
     return result.c_str();
+}
+
+// The fingerprints of count meshes (addresses as MR_mesh_digest's), several at a time, each by one thread (threads: how many,
+// 0 as many as the machine has). out: room for 33 characters a mesh, its 32 digits and an end, or nothing where MR_mesh_digest
+// would say what went wrong. kinds: room for 6 numbers a mesh, how many of its polygons are plain faces of three corners, of
+// four, of more, subdivision surfaces, faces of fewer than three corners, anything else (curves, lines, loose points).
+extern "C" __declspec(dllexport) int MR_mesh_digests(void* const* objects, int count, char* out, int* kinds, int threads) {
+    try {
+        if (!objects || !out || !kinds || count < 0) return -1;
+        std::vector<std::unique_ptr<Reader>> readers(static_cast<std::size_t>(count));
+        std::vector<int> order;
+        std::vector<long long> size(static_cast<std::size_t>(count), 0);
+        for (int i = 0; i < count; ++i) {
+            out[33 * i] = 0;
+            for (int k = 0; k < KINDS; ++k) kinds[KINDS * i + k] = 0;
+            try {
+                if (!objects[i]) continue;
+                readers[i].reset(new Reader(objects[i]));
+                size[i] = (long long)readers[i]->mesh.NPoints() + readers[i]->mesh.NPolygons();
+                order.push_back(i);
+            } catch (const std::exception&) { readers[i].reset(); }
+        }
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return size[a] > size[b]; });
+        crew::each(order, threads, [&](int i) {
+            try {
+                const std::string made = readers[i]->digest(kinds + KINDS * i);
+                if (made.size() == 32) std::memcpy(out + 33 * i, made.c_str(), 33);
+            } catch (...) { out[33 * i] = 0; }
+        });
+        return 0;
+    } catch (...) { return -1; }
 }
 
 // Each polygon corner's normal as Modo's mesh gives it (the point's normal for that polygon, ILxPoint::Normal), in the

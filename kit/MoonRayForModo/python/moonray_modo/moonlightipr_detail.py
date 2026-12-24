@@ -57,12 +57,18 @@ def extent(mesh):
     # level to within a fraction of a halving).
     total, count = 0.0, 0
     step = max(1, len(faces) // 256)
+    from .rows import numbers
+    flat = numbers(vertices, 3)
     for index in range(0, len(faces), step):
-        face = faces[index]
-        for a, b in zip(face, list(face[1:]) + [face[0]]):
-            p, q = vertices[a], vertices[b]
-            total += math.sqrt((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2)
-            count += 1
+        # Each corner's point once, from the run of numbers where there is one (a list made of each held Python's lock for a
+        # second over a car's 213 meshes).
+        points = [flat[3 * a:3 * a + 3] for a in faces[index]] if flat is not None else [vertices[a] for a in faces[index]]
+        x, y, z = points[0]
+        points.append(points[0])
+        for u, v, w in points[1:]:
+            total += math.sqrt((x - u) ** 2 + (y - v) ** 2 + (z - w) ** 2)
+            x, y, z = u, v, w
+        count += len(points) - 1
     held = _EXTENT[key] = (centre, radius, total / count if count else radius)
     if len(_EXTENT) > 4096:
         _EXTENT.clear()

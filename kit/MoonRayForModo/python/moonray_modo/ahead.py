@@ -68,6 +68,28 @@ def _work():
                     _changed.notify_all()
 
 
+def each(work, items):
+    """work(item) for every item, a few at once, for what the writing does of each mesh by itself and in no order, nearly all of
+    it in the geometry adapter: the results in the items' order, None where it failed (the writing meets the same item again,
+    and says what is wrong with it)."""
+    items = list(items)
+    found, turns = [None] * len(items), iter(range(len(items)))
+
+    def go():
+        for index in turns:
+            try:
+                found[index] = work(items[index])
+            except Exception:
+                pass
+    others = [threading.Thread(target=go, name='MoonRay meshes ahead', daemon=True) for _ in range(min(HANDS, len(items)) - 1)]
+    for thread in others:
+        thread.start()
+    go()
+    for thread in others:
+        thread.join()
+    return found
+
+
 def prepare(mesh, materials=()):
     """One mesh's work, each part kept where the writing looks for it."""
     from . import geometry, moonlightipr_detail, options, rdla, scene_digest

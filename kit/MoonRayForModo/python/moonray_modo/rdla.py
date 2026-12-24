@@ -904,16 +904,22 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     resolution_cap = held_render['max_geometry_resolution'] if held_render['enable_max_geometry_resolution'] else None
     # A realtime preview's cut of each mesh (moonlightipr_detail): subdivided and displaced ones tessellated by MoonRay to
     # the pixels it says, dense ones made lighter (simplify.py).
-    cuts = {}
+    cuts, lighter = {}, {}
     if detail:
-        from . import moonlightipr_detail
+        from . import ahead, moonlightipr_detail, simplify
         global LAST_REFINABLE
         # Instanced meshes cut where they are seas alone (moonlightipr_detail.plan, ocean.wears_ocean).
         from .ocean import ocean_tags as _sea_tags, wears_ocean as _wears_ocean
         _seas = _sea_tags(scene.get('materials'))
+        # Each mesh's size, and each dense one made lighter, a few at a time (ahead.each): one after another they were most of a
+        # car's writing, whose 213 meshes were cut the same as last time (3.4 s of 5.6).
+        ahead.each(moonlightipr_detail.extent, [held for held in render_meshes if held.get('faces') and held.get('vertices') and 'instances' not in held])
         cuts, LAST_REFINABLE = moonlightipr_detail.plan(render_meshes, scene.get('dicing_camera') or scene['camera'], width, detail,
             lambda held: bool((face_tags.worn(held) | {held.get('material', '')}) & displacement_tags),
             lambda held: _wears_ocean(held, scene.get('materials'), _seas))
+        dense = [held for held in render_meshes if (cuts.get(id(held)) or {}).get('simplify')]
+        made = ahead.each(lambda held: simplify.polygon_mesh(held, cuts[id(held)]['simplify']['triangles'], cuts[id(held)]['simplify']['error']), dense)
+        lighter = {id(held): found for held, found in zip(dense, made) if found is not None}
     # The seas' materials (ocean.ocean_tags): an instanced sea's reference is diced for its nearest placement
     # (instanced_resolution); any other instancer as before, at its level's.
     from .ocean import ocean_tags, wears_ocean, OCEAN_TRIANGLES
@@ -930,11 +936,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     by_view = False  # a mesh diced by the screen (LAST_CUT_BY_VIEW)
     for index, mesh in enumerate(render_meshes):
         cut = cuts.get(id(mesh))
-        if cut and cut.get('simplify'):
-            from . import simplify
-            lighter = simplify.polygon_mesh(mesh, cut['simplify']['triangles'], cut['simplify']['error'])
-            if lighter is not None:
-                mesh = lighter
+        mesh = lighter.get(id(mesh), mesh)
         if cut and mesh.get('subdivision') and not mesh.get('adaptive_error') and 'instances' not in mesh:
             mesh = dict(mesh, adaptive_error=cut['pixels'])
         elif mesh.get('subdivision') and not mesh.get('adaptive_error') and 'instances' not in mesh and held_render['displacement_tessellation']:

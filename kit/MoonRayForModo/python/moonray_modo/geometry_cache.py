@@ -71,6 +71,33 @@ def _bridge():
     return call
 
 
+def _digests(call, meshes):
+    """The adapter's digest of each mesh, in order (None where it has none), and what its polygons are, six numbers a mesh
+    (plain faces of three corners, of four, of more, subdivision surfaces, faces of fewer than three corners, anything else)
+    or None: all in one call, several meshes at a time each by one of the machine's threads (MR_mesh_digests); by an older
+    adapter one after another, which took 15 to 22 s over a car's 213 meshes."""
+    import ctypes
+    from . import evaluated
+    addresses = [mesh.__peekobj__() for mesh in meshes]
+    try:
+        many = evaluated._load().MR_mesh_digests
+    except (AttributeError, ValueError, OSError):
+        many = None
+    if many is not None and addresses:
+        many.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_int, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int), ctypes.c_int]
+        many.restype = ctypes.c_int
+        count = len(addresses)
+        words, kinds = ctypes.create_string_buffer(33 * count), (ctypes.c_int * (6 * count))()
+        if many((ctypes.c_void_p * count)(*addresses), count, words, kinds, 0) == 0:
+            held = words.raw
+            return [(held[33 * i:33 * i + 32], tuple(kinds[6 * i:6 * i + 6])) if held[33 * i] else (None, None) for i in range(count)]
+    found = []
+    for address in addresses:
+        held = call(address)
+        found.append((held if held and not held.startswith(b'!') else None, None))
+    return found
+
+
 def _channels(digest, item, read):
     """The item's own channels' values into digest: numbers and text, not objects (its mesh, its matrices)."""
     import lx
@@ -136,8 +163,9 @@ def fingerprints(time, identities=None, watched=None):
             earlier = {identity: value for identity, value in (watched.get('prints') or {}).items() if identity not in heard}
     found = {}
     from time import perf_counter as clock
-    spent = [0.0, 0.0]
+    waiting = []
     kept = 0
+    began = clock()
     for item in scene.items('mesh', superType=False):
         if identities is not None and item.id not in identities:
             continue
@@ -150,21 +178,24 @@ def fingerprints(time, identities=None, watched=None):
         raw = lx.object.Item(item)
         try:
             # The evaluated mesh channel holds a mesh filter, which makes the mesh (as Modo's MeshProvider does).
-            began = clock()
             mesh = modo.meshgeometry.MeshProvider.meshFromMeshChannel(raw, 'deformed', float(time))
-            made = clock()
-            held = call(mesh.__peekobj__())
-            spent[0] += made - began
-            spent[1] += clock() - made
+            mesh.__peekobj__()
         except (LookupError, RuntimeError, TypeError, ValueError, AttributeError):
             continue
-        if not held or held.startswith(b'!'):
+        waiting.append((item.id, raw, mesh))
+    made = clock()
+    from . import mesh_reader
+    for (identity, raw, mesh), (held, kinds) in zip(waiting, _digests(call, [mesh for _, _, mesh in waiting])):
+        if kinds is not None:
+            # Curves and loose points are looked for later in the meshes that have any alone (extra_geometry.collect).
+            mesh_reader.SURFACES_ONLY[identity] = (mesh.PolygonCount(), mesh.PointCount()) if not (kinds[4] or kinds[5]) else None
+        if held is None:
             continue
         digest = hashlib.blake2b(held, digest_size=16)
         _channels(digest, raw, read)
         digest.update(smoothing.encode('ascii'))
-        found[item.id] = digest.hexdigest()
-    LAST['meshes_made_seconds'], LAST['digests_seconds'] = round(spent[0], 3), round(spent[1], 3)
+        found[identity] = digest.hexdigest()
+    LAST['meshes_made_seconds'], LAST['digests_seconds'] = round(made - began, 3), round(clock() - made, 3)
     LAST['digests_kept'] = kept
     if watched is not None and identities is None:
         watched['prints'], watched['time'], watched['smoothing'] = dict(found), float(time), smoothing
@@ -427,6 +458,8 @@ def load(held_key):
         return None
     if not isinstance(prints, dict) or not isinstance(data, dict) or not data.get('prototypes'):
         return None
+    from .scene_reading import noted
+    threading.Thread(target=noted, args=(KIND, held_key), daemon=True).start()
     return prints, data, stood
 
 
@@ -449,8 +482,13 @@ def keep(held_key, prints, data, stood):
     except Exception as exc:
         LAST['not_kept'] = '%s: %s' % (type(exc).__name__, exc)
         return
-    from . import cache_folder
-    threading.Thread(target=cache_folder.keep, args=(KIND, held_key, (prints, frozen, stood)), daemon=True).start()
+
+    def write():
+        from . import cache_folder
+        from .scene_reading import noted
+        cache_folder.keep(KIND, held_key, (prints, frozen, stood))
+        noted(KIND, held_key)
+    threading.Thread(target=write, daemon=True).start()
 
 
 # ---- An edited mesh read without the render cache ----

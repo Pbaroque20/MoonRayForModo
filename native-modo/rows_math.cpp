@@ -180,6 +180,38 @@ extern "C" __declspec(dllexport) int MR_world_triangles(const float* points, lon
     return at==total?0:-1;
 }
 
+// evaluated.flat_normals: whether a mesh's corner normals are only its faces' own, every corner of a face along that face's
+// normal (its first three corners' cross product), to a hundredth of a degree or so; the same sums in the same order. Python's
+// walk made a list of every face of a car before the first was looked at: 8 s of its reading. 1 where they are, 0 where not,
+// -1 where a corner is out of range (then Python's own walk is asked).
+extern "C" __declspec(dllexport) int MR_flat_shaded(const float* points, long long pointCount, const int32_t* corners, long long total,
+                                                    const int32_t* counts, long long faceCount, const float* normals, long long normalCount) {
+    long long at=0;
+    for(long long f=0;f<faceCount;++f) {
+        const long long n=counts[f];
+        if(n<3) return 0;
+        if(at+n>total) return -1;
+        const float* v[3];
+        for(int k=0;k<3;++k) {
+            const int32_t i=corners[at+k];
+            if(i<0 || (long long)i>=pointCount) return -1;
+            v[k]=points+(long long)i*3;
+        }
+        double e1[3], e2[3];
+        for(int k=0;k<3;++k) { e1[k]=double(v[1][k])-double(v[0][k]); e2[k]=double(v[2][k])-double(v[0][k]); }
+        const double x=e1[1]*e2[2]-e1[2]*e2[1], y=e1[2]*e2[0]-e1[0]*e2[2], z=e1[0]*e2[1]-e1[1]*e2[0];
+        const double length=std::sqrt(x*x+y*y+z*z);
+        for(long long c=0;c<n;++c) {
+            if(at+c>=normalCount) return 0;
+            const float* m=normals+(at+c)*3;
+            const double a=m[0], b=m[1], d=m[2];
+            if(length>0.0 && std::fabs(x*a+y*b+z*d)<0.9999*length*std::sqrt(a*a+b*b+d*d)) return 0;
+        }
+        at+=n;
+    }
+    return at==normalCount?1:0;
+}
+
 // A run's mark (run_mark.h), as the mesh reader gives its own.
 extern "C" __declspec(dllexport) void MR_mark(const void* data, long long bytes, unsigned long long* mark) {
     markOf(data,size_t(bytes),mark);

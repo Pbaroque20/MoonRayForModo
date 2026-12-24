@@ -8,7 +8,7 @@ from hashlib import blake2b
 import json
 import tempfile
 from pathlib import Path
-from .rows import Rows, Faces
+from .rows import Rows, Faces, within
 
 _bridge = None
 # Each Shader Tree stack's material as the last reading made it (assign_materials), with its tag: taken again while an
@@ -438,6 +438,10 @@ def _derived(kind, sources, build):
 def flat_normals(vertices, faces, normals):
     """Whether a mesh's corner normals (one a corner, in the faces' order) are only its faces' own: every corner of a
     face along that face's normal, as Modo's render cache hands over a surface its material smooths at render time."""
+    from .rows import flat_shaded
+    said = flat_shaded(vertices, faces, normals)
+    if said is not None:
+        return said
     k = 0
     for face in faces:
         if len(face) < 3:
@@ -1196,7 +1200,7 @@ def meshes(data, materials, warnings, scene=None):
             if uv_name and uv_index >= len(uv_sets):
                 raise ValueError('Modo did not supply UV values for ' + uv_name)
             vertices = segment['vertices']
-            if not _derived('within', (indices, vertices), lambda: not len(indices) or (min(indices) >= 0 and max(indices) < len(vertices))):
+            if not _derived('within', (indices, vertices), lambda: within(indices, len(vertices))):
                 raise ValueError('Invalid evaluated geometry index')
             attribute_indices = range(len(indices)) if segment.get('face_varying') else indices
             identity = surfaces[0]['source_item']+'|'+tag+'|'+str(segment_index)

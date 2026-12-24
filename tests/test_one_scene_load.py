@@ -3,6 +3,7 @@
 """A scene is read once (the user, 2026-12-23: "there should only be one scene load"): one reading serves every engine where
 nothing displaces, and the reading kept on disk is taken for a scene in which Modo counts changes as it opens it."""
 import ast
+import importlib
 import pathlib
 import sys
 import types
@@ -41,8 +42,9 @@ class AsOpened(unittest.TestCase):
         patched.start()
         self.addCleanup(lambda: moonray_modo.__dict__.pop('scene_watch', None) if before is None else setattr(moonray_modo, 'scene_watch', before))
         self.addCleanup(patched.stop)
+        # Loaded anew with these stand-ins: another test may have left one of its own on the package.
         sys.modules.pop('moonray_modo.scene_watch', None)
-        from moonray_modo import scene_watch
+        scene_watch = importlib.import_module('moonray_modo.scene_watch')
         self.watch, self.told = scene_watch, scene_watch._Listener()
 
     def open(self, address=1, changes=2):

@@ -10,23 +10,53 @@ scene has no unsaved changes (Modo's scene.changed, or none since it was opened:
 files the scene names (its images among them) stand as they did when it was read (assets.signature); otherwise the scene is
 read from Modo as before."""
 import hashlib
+import json
 import os
 import pickle
 import threading
 
 # The form of a kept reading: one kept in another is not taken.
 FORM = 1
+# Each scene file's digest, with how the file stood as it was taken (_stands); one is taken at a time.
+_DIGESTS = {}
+_DIGESTING = threading.Lock()
+# One note is written at a time (noted): a scene's whole reading and its meshes' are kept at about the same time.
+_NOTING = threading.Lock()
+BLOCK = 32 * 1024 * 1024
 
 
-def _file_digest(path):
-    digest = hashlib.blake2b(digest_size=16)
-    with open(path, 'rb') as stream:
-        while True:
-            block = stream.read(8 * 1024 * 1024)
-            if not block:
-                break
-            digest.update(block)
-    return digest.hexdigest()
+def _stands(path):
+    stat = os.stat(path)
+    return stat.st_size, stat.st_mtime_ns
+
+
+def _named(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
+def file_digest(path):
+    """The digest of a file's content, taken once for as long as the file's size and time stand, by whoever asks first: a
+    thread of opening.py's, while Modo still opens the scene. Whoever asks meanwhile waits for it."""
+    name = _named(path)
+    with _DIGESTING:
+        stood = _stands(path)
+        held = _DIGESTS.get(name)
+        if held is not None and held[0] == stood:
+            return held[1]
+        digest = hashlib.blake2b(digest_size=16)
+        # In large blocks: Python's lock is asked for twice at each, and Modo's thread may hold it a tenth of a second at a
+        # time while it opens a scene (12 s for a car's 374 MB in blocks of 8 MB).
+        block = memoryview(bytearray(max(1, min(BLOCK, stood[0]))))
+        with open(path, 'rb', buffering=0) as stream:
+            while True:
+                size = stream.readinto(block)
+                if not size:
+                    break
+                digest.update(block[:size])
+        found = digest.hexdigest()
+        if _stands(path) == stood:
+            _DIGESTS[name] = (stood, found)
+        return found
 
 
 def key(evaluated):
@@ -50,7 +80,7 @@ def key(evaluated):
         # Read for MoonLightIPR it is kept apart where that is another reading (host.reading_rule).
         from .host import reading_rule
         from .geometry_cache import shown
-        return ('scene', FORM, os.path.normcase(os.path.abspath(path)), _file_digest(path), moment, bool(evaluated), version,
+        return ('scene', FORM, _named(path), file_digest(path), moment, bool(evaluated), version,
                 reading_code(), adapter_mark(), reading_rule(), shown())
     except Exception:
         return None
@@ -110,6 +140,60 @@ def reading_code():
     return _READING_CODE[0]
 
 
+def _note(path):
+    """Where it is noted which readings of the scene file path were kept or taken last (noted)."""
+    from . import cache_folder
+    return cache_folder.root() / 'Scenes' / (hashlib.blake2b(_named(path).encode('utf-8'), digest_size=16).hexdigest() + '.last')
+
+
+def _noted(path):
+    try:
+        held = json.loads(_note(path).read_text(encoding='utf-8'))
+        return held if isinstance(held, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def noted(kind, held_key):
+    """The reading kept or taken under held_key, in the folder kind (Scenes, whole, or geometry_cache's Geometry), noted by its
+    scene's file, for the next time that file is opened (opening.py)."""
+    try:
+        from . import cache_folder
+        path, name = held_key[2], cache_folder._file(kind, held_key).name
+        entry = [held_key[3], name] if kind == 'Scenes' else name
+        with _NOTING:
+            held = _noted(path)
+            if held.get(kind) == entry:
+                return
+            held[kind] = entry
+            note = _note(path)
+            staged = note.with_name(note.name + '.tmp')
+            note.parent.mkdir(parents=True, exist_ok=True)
+            staged.write_text(json.dumps(held), encoding='utf-8')
+            os.replace(str(staged), str(note))
+    except (OSError, IndexError, TypeError, ValueError):
+        pass
+
+
+def last(path, digest):
+    """The file a start of the scene file path, now of this digest, is likely to ask for: its whole reading as last kept or
+    taken, where the file is still the one read; else its meshes', which are looked over one by one. None where neither is
+    kept."""
+    from . import cache_folder
+    from .geometry_cache import KIND
+    held = _noted(path)
+    whole = held.get('Scenes')
+    if isinstance(whole, list) and len(whole) == 2 and whole[0] == digest:
+        found = cache_folder.root() / 'Scenes' / str(whole[1])
+        if found.is_file():
+            return str(found)
+    if isinstance(held.get(KIND), str):
+        found = cache_folder.root() / KIND / held[KIND]
+        if found.is_file():
+            return str(found)
+    return None
+
+
 def files(scene):
     """How the files a reading names stand on disk (assets.signature), or None where that cannot be told."""
     try:
@@ -145,7 +229,10 @@ def load(held_key):
         scene = pickle.loads(held[0])
     except Exception:
         return None
-    return scene if held[1] is not None and files(scene) == held[1] else None
+    if held[1] is None or files(scene) != held[1]:
+        return None
+    threading.Thread(target=noted, args=('Scenes', held_key), daemon=True).start()
+    return scene
 
 
 def freeze(scene):
@@ -163,5 +250,9 @@ def keep(held_key, frozen, scene):
     standing = files(scene)
     if standing is None:
         return
-    from . import cache_folder
-    threading.Thread(target=cache_folder.keep, args=('Scenes', held_key, (frozen, standing)), daemon=True).start()
+
+    def write():
+        from . import cache_folder
+        cache_folder.keep('Scenes', held_key, (frozen, standing))
+        noted('Scenes', held_key)
+    threading.Thread(target=write, daemon=True).start()

@@ -4,7 +4,9 @@
 """Command line: what a whole reading of PROBE_SCENE costs Modo's thread, and what one for the other engine costs after it
 with nothing edited in between ("there should only be one scene load", the user, 2026-12-23). PROBE_ENGINES (xpu2
 moonlightipr), read one after the other in one Modo; the cache folder is the probe's own (PROBE_OUT/cache), emptied by
-nothing: remove it for a cold start. Writes PROBE_OUT/<PROBE_LABEL>.json: each reading's seconds, what the geometry cache says
+nothing: remove it for a cold start. PROBE_CODE: a word the readings are kept under in place of the kit's own code, so
+that one kept before a change of the kit is taken after it, to time what comes after; PROBE_WHOLE=0: the whole reading is not
+looked for, only its meshes' (a scene saved since). Writes PROBE_OUT/<PROBE_LABEL>.json: each reading's seconds, what the geometry cache says
 of it (geometry_cache.LAST), the key it would be kept under, and with PROBE_PROFILE=1 where the time went."""
 import copy
 import cProfile
@@ -31,6 +33,9 @@ def save():
 try:
     from moonray_modo import cache_folder, evaluated, geometry_cache, host, scene_reading
     cache_folder._HELD['root'], cache_folder._HELD['scene'] = pathlib.Path(os.environ.get('PROBE_CACHE') or out / 'cache'), True
+    if os.environ.get('PROBE_CODE'):
+        scene_reading._READING_CODE[:] = [os.environ['PROBE_CODE']]
+        scene_reading._ADAPTER[:] = [os.environ['PROBE_CODE']]
     began = time.perf_counter()
     lx.eval('!scene.open {%s} normal' % os.environ['PROBE_SCENE'])
     report['open_seconds'] = round(time.perf_counter() - began, 2)
@@ -44,7 +49,7 @@ try:
             key = scene_reading.key(True)
             entry['key_seconds'], entry['key'] = round(time.perf_counter() - began, 2), key is not None
             began = time.perf_counter()
-            scene = scene_reading.load(key)
+            scene = scene_reading.load(key) if os.environ.get('PROBE_WHOLE') != '0' else None
             entry['kept_whole'], entry['load_seconds'] = scene is not None, round(time.perf_counter() - began, 2)
             if scene is None:
                 profile = cProfile.Profile() if os.environ.get('PROBE_PROFILE') == '1' else None

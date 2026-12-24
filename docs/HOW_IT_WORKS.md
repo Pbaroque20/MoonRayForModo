@@ -174,8 +174,10 @@ MoonRay; the renderer's build (section 1) is separate.
   raw address from `__peekobj__()`, and the C++ side wraps that address in the SDK's own `CLxUser_*` class. Python
   keeps the object alive for the length of the call; the C++ side never keeps it beyond.
 - **Modo's main thread.** Every export that touches Modo's objects runs on the thread Python called it from, Modo's
-  main thread, since Modo's scene is not safe to read from elsewhere. Exports that only work on numbers (`MR_gather`,
-  `MR_finite`, `MR_uv_transform`) touch nothing of Modo's.
+  main thread, since Modo's scene is not safe to read from elsewhere. Meshes are the exception: that thread makes the
+  accessors and waits, while others read with them, each made known to Modo by the SDK's thread service (`crew.h`). A
+  heavy mesh is read by several threads at once, and a scene's meshes several at a time, each by one thread. Exports
+  that only work on numbers (`MR_gather`, `MR_finite`, `MR_uv_transform`) touch nothing of Modo's.
 - **Python's lock.** `ctypes.CDLL` lets go of Python's global lock during each call, so a long native step (a big mesh,
   a render cache) does not stop the kit's Python threads.
 - **Quitting.** `cleanup()`, which Modo calls as it unloads plugins, releases anything still held from Modo (the live
@@ -244,6 +246,16 @@ sees them. The adapter reads them from **Modo's render cache** (`render_cache.cp
 `MR_mesh_digest` fingerprints a mesh: its points, its polygons (kind, corners, every tag) and the values of every map,
 on points, corners and edges. The kit's geometry cache (`geometry_cache.py`) keeps surfaces on disk from earlier
 readings and takes one again only while its mesh still digests the same, so an unchanged mesh is not evaluated again.
+`MR_mesh_digests` takes the fingerprints of all of a scene's meshes in one call, several meshes at a time, and counts
+what each one's polygons are, so that nothing walks them again to look for curves. A car of 213 meshes and 11.7 million
+points is looked over in 1.3 to 3.3 s, where it took 8 to 15 one mesh after another.
+
+### While Modo opens a scene
+
+Modo opens a scene on one thread, a 374 MB one for 37 s, and tells the kit's scene listener only at the end. A command
+listener hears of `scene.open` as it begins (`opening.py`), with the file's name. From then on a thread of the kit's own
+takes the file's digest, which a kept reading is found by, and reads the reading last kept for that file through once, at
+the disk's lowest priority, so that Windows holds it in memory by the time the first preview asks for it.
 
 ### The same numbers either way
 
