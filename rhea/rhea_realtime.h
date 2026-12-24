@@ -11,6 +11,7 @@
 // depths (the state variable depth, math filters min and max).
 #pragma once
 #include "mesh_warp.h"
+#include "phase_two.h"
 #include "object_warp.h"
 #include "async_render.h"
 #include <atomic>
@@ -764,6 +765,24 @@ public:
             }
         });
         return true;
+    }
+    // Phase two in passes begun from what is on screen (phase_two.h, DESIGN.md 53): this warp's colours, and as confidence
+    // what the head start above takes. after: the samples a pixel once each pass is in; average: the frame's. False: no warp.
+    bool beginPhaseTwo(PhaseTwo& two, const std::vector<std::uint16_t>& tileBatch, unsigned regions, const std::vector<unsigned>& after, double average) const {
+        const size_t n = size_t(W) * H;
+        two.stop();
+        if (!warped.valid || warped.color.size() != n * 3 || warped.state.size() != n) return false;
+        const unsigned threads = std::max(1u, op.threads);
+        const bool doubts = warped.doubt.size() == n;
+        std::vector<float> sure(n);
+        parallel(threads, H, [&](size_t y) {
+            for (size_t i = y * W; i < (y + 1) * W; ++i)
+                sure[i] = !warped.state[i] ? 0.0f : doubts ? float(std::clamp(1.0 - double(warped.doubt[i]), 0.0, 1.0)) : warped.state[i] == 1 ? 1.0f : 0.5f;
+        });
+        two.op.headStart = op.headStart, two.op.part = op.headStartPart;
+        two.op.over = [threads](size_t count, const std::function<void(size_t)>& f) { parallel(threads, count, f); };
+        two.begin(W, H, tileBatch, regions, after, average, warped.color.data(), std::move(sure));
+        return two.active();
     }
     // XPU2's own samples into the store as they come (the user, 2026-11-22: "it learns but it does it slowly after a few
     // drag refreshes"; "the learning should also be in realtime during drag"): each pixel's samples new since this frame

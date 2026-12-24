@@ -64,6 +64,21 @@ struct RenderOptions {
     // once Renderer::retiredPasses() passes its index.
     std::vector<std::uint16_t> regionalBatch;
     U32 regionalCount = 0;
+    // The seed in so many passes over the whole view (rhea/DESIGN.md 53): every region gets a share of its samples in turn,
+    // then the next share; the leading passes' number p is region p % regionalCount's share p / regionalCount
+    // (Renderer::seedShares). Fewer where the seed has fewer samples, or the pass tables no room. 1: the whole seed at once.
+    U32 regionalRounds = 1;
+    // Those passes in full launches (GpuLane::fullLaunch), one out at a time: each takes every sample that waits, and the
+    // next pass goes out only once less than a launch waits, so a launch completes whole passes, in their order; the
+    // film's copy for the picture of what it completed goes to the card before the next. A launch lasts as long as its
+    // slowest path however little it holds: the user's Cobra, 200 launches of 16K samples 17 s, 41 of 80K 7 (2026-12-23).
+    // For frames whose stop cuts them short (cutOnAbandon). Not with several graphics cards.
+    bool fullLaunches = false;
+    // Realtime's pictures with their outputs (Watch::previewResult) made on a thread of their own, the watch told on it, once
+    // the film's copy has landed: the feeder goes on launching. On its own thread it made them one after another, half a
+    // second each on the user's Cobra, and the card, which had 1.5 s of work, took 12 (2026-12-23). A picture is made once
+    // a pass more is whole; past the seed, where passes are long, four times a second too.
+    bool picturesAside = false;
     // Pictures of whole passes alone (Rhea's completion fade, rhea/DESIGN.md 29): an adaptive frame's pictures are taken
     // only once every pass sent out has completed (the seed's regions, then each adaptive pass), the next pass held back
     // until that picture is taken, so that none shows a pass part way (its cells, the devices' squares). The watch is
@@ -120,6 +135,10 @@ struct Watch {
     // frame so far, its AOVs resolved as the frame's end resolves them.
     std::function<bool()> previewAov;
     std::function<void(const struct RenderResult& sofar, double fraction)> previewResult;
+    // Under RenderOptions::picturesAside: called on the pictures' thread every tickSeconds between two pictures (fades), and
+    // on the feeder's own thread once a turn of its loop (what needs the graphics card's context).
+    std::function<void()> tick, turn;
+    double tickSeconds = 0.03;
     // Checkpoints (Safe Denoising): the frame so far, as its end would make it (Cryptomatte too), every
     // checkpointSeconds (0 or no checkpoint: none).
     double checkpointSeconds = 0;
@@ -144,6 +163,7 @@ struct LaunchTrace {
     double queued = -1, collected = -1, deviceSeconds = 0;
     double claimSeconds = 0, accountSeconds = 0, launchSeconds = 0;  // the feeder's time to claim, account and queue it
     U64 chunks = 0, parked = 0;
+    U64 samples = 0;
 };
 
 // One adaptive pass: its samples, and when it went out, completed, and when the
@@ -198,6 +218,10 @@ struct RenderResult {
     U64 cpuSamples = 0, gpuSamples = 0, parkedRun = 0, launches = 0, cardLaunches = 0 /* the other graphics cards' (multi_device.h) */, cpuSteals = 0, cpuMoves = 0,
         gpuStolenChunks = 0, fineLoaded = 0, fineEvicted = 0;
     double seconds = 0, gpuItemsPerSecond = 0, cpuSamplesPerSecond = 0;
+    // The pictures made beside the feeder (RenderOptions::picturesAside): how many, the time making them and that with the
+    // watch told.
+    U32 pictures = 0;
+    double pictureSeconds = 0, pictureToldSeconds = 0;
     unsigned cpuWorkers = 0;
     Timeline timeline;
     // Adaptive frames: passes generated, tree updates, and samples a pixel on average.
@@ -308,6 +332,68 @@ private:
     std::vector<std::thread> threads_;
 };
 
+// The thread a frame's pictures are made on beside the feeder (RenderOptions::picturesAside): one at a time, each once give()
+// says so, and tick() every so often between two. What it throws the feeder reads (failure).
+class Aside {
+public:
+    ~Aside() { end(); }
+    void begin(double tickSeconds, std::function<void()> tick, std::function<void()> make) {
+        tick_ = std::move(tick), make_ = std::move(make), seconds_ = std::max(0.001, tickSeconds);
+        thread_ = std::thread([this] { loop(); });
+    }
+    void give() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            due_ = true;
+            busy_.store(true, std::memory_order_release);
+        }
+        wake_.notify_one();
+    }
+    bool busy() const { return busy_.load(std::memory_order_acquire); }
+    bool leaving() const { return quit_.load(std::memory_order_acquire); }
+    bool failed() const { return failed_.load(std::memory_order_acquire); }
+    std::string failure() const { return what_; }  // once failed() says so
+    void end() {
+        if (!thread_.joinable()) return;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            quit_.store(true, std::memory_order_release);
+        }
+        wake_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::thread thread_;
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    std::function<void()> tick_, make_;
+    double seconds_ = 0.03;
+    bool due_ = false;
+    std::atomic<bool> busy_{false}, quit_{false}, failed_{false};
+    std::string what_;
+    void loop() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        while (!quit_.load(std::memory_order_acquire)) {
+            const bool given = wake_.wait_for(lock, std::chrono::duration<double>(seconds_), [&] { return due_ || quit_.load(std::memory_order_acquire); });
+            if (quit_.load(std::memory_order_acquire) || failed()) break;
+            const bool make = given && due_;
+            due_ = false;
+            lock.unlock();
+            try {
+                if (make) make_();
+                else if (tick_) tick_();
+            } catch (const std::exception& e) {
+                what_ = e.what();
+                failed_.store(true, std::memory_order_release);
+            }
+            if (make) busy_.store(false, std::memory_order_release);
+            lock.lock();
+        }
+        busy_.store(false, std::memory_order_release);
+    }
+};
+
 class Renderer {
 public:
     Renderer(cpu::PlanView plan, const CpuScene& cpuScene, GpuLane* gpu)
@@ -319,6 +405,23 @@ public:
     // An adaptive frame's passes completed so far (every sample of each in the film), from any thread: a regional
     // frame's regions are finished as it passes them (RenderOptions::regionalBatch).
     U32 retiredPasses() const { return retired_.load(std::memory_order_acquire); }
+    // The passes the picture being handed to the watch holds every sample of (it may hold some of later ones'). Read inside
+    // Watch::previewResult.
+    U32 wholePasses() const { return whole_.load(std::memory_order_acquire); }
+    // The samples a pixel of an adaptive frame's seed, however it is divided (0: no such frame).
+    U32 seedSamples(const RenderOptions& o) const {
+        return plan_->adaptive ? Adaptive(*plan_, o.grid.samplesPerChunk, o.cellular).seedEnd() : 0;
+    }
+    // A regional seed's shares: the samples a pixel has once each pass over the view is in (RenderOptions::regionalRounds;
+    // one entry: the whole seed at once; empty: no regional seed). What a frame of these options would have.
+    std::vector<U32> seedShares(const RenderOptions& o) const {
+        if (!plan_->adaptive || o.regionalBatch.empty()) return {};
+        Adaptive state(*plan_, o.grid.samplesPerChunk, o.cellular);
+        state.regional(o.regionalBatch, o.regionalCount, o.regionalRounds);
+        std::vector<U32> after;
+        for (U32 p = 0; p < state.regionalPasses; p += state.regionalCount) after.push_back(state.passes[p].end);
+        return after;
+    }
     // Under RenderOptions::passPictures, the passes the picture being handed to the watch holds, all of each and nothing
     // of any after them; NotPictured for a picture taken mid-pass. Read inside Watch::previewResult or Watch::preview.
     static constexpr U32 NotPictured = ~0u;
@@ -462,7 +565,8 @@ public:
         Adaptive state(*plan_, gridOptions.samplesPerChunk, o.cellular);
         state.cpuSamples = adaptive && useGpu && useCpu;
         retired_.store(0, std::memory_order_release);
-        if (adaptive && !o.regionalBatch.empty()) state.regional(o.regionalBatch, o.regionalCount);
+        whole_.store(0, std::memory_order_release);
+        if (adaptive && !o.regionalBatch.empty()) state.regional(o.regionalBatch, o.regionalCount, o.regionalRounds);
         state.onRetired = [this](U32 passes) { retired_.store(passes, std::memory_order_release); };
         state.onGeneration = [this](const std::vector<U32>& tiles) {
             std::lock_guard<std::mutex> lock(activityMutex_);
@@ -601,7 +705,7 @@ public:
         Watch* const watch = o.watch;
         bool cancelled = false, drained = false;
         // Progressive pictures: the GPU's film is copied behind its queued launches, then merged with the host's.
-        enum { PreviewIdle, PreviewCopying } previewState = PreviewIdle;
+        enum { PreviewIdle, PreviewCopying, PreviewAside } previewState = PreviewIdle;
         // A drain with provisional samples about: no chunk is handed out any more (the grid closes), the samples are
         // rendered in full first, and then the frame ends with what it has.
         bool draining = false;
@@ -621,15 +725,52 @@ public:
         bool checkpointNow = false;
         const double plannedSamples = double(plan_->width) * plan_->height * plan_->spp;
         bool previewOfAov = false;
+        // Pictures made beside the feeder (RenderOptions::picturesAside).
+        const bool picturesAside = o.picturesAside && shown && adaptive && !chainFrame && watch->previewResult && watch->previewAov;
+        RenderResult asidePicture;
+        PictureScratch asideScratch;
+        std::function<bool()> asideStop;
+        Aside aside;  // after what its thread uses: it leaves first
+        asideStop = [&] { return aside.leaving() || (watch && watch->stop && watch->stop()); };
+        U32 asidePasses = 0;    // the passes whole in the last picture made so
+        double asideAt = -1;    // when it was asked for
+        if (picturesAside)
+            aside.begin(watch->tickSeconds, watch->tick, [&] {
+                const auto began = Clock::now();
+                if (useGpu) addCardAovs(film);
+                const U64 seen = snapshotResult(film, asidePicture, adaptive, useGpu ? gpu_ : nullptr, false, &asideStop, &asideScratch,
+                                                useGpu && !cpuLane.counters.samples.load() && !cpuLane.counters.refined.load());
+                result.pictureSeconds += std::chrono::duration<double>(Clock::now() - began).count();
+                if (asideStop()) return;
+                watch->previewResult(asidePicture, std::min(1.0, double(seen) / plannedSamples));
+                ++result.pictures;
+                result.pictureToldSeconds += std::chrono::duration<double>(Clock::now() - began).count();
+            });
         auto preview = [&] {
+            if (previewState == PreviewAside) {
+                if (aside.busy()) return;
+                if (passPicture) state.pictured = std::max(state.pictured, passesPictured), passPicture = false;
+                previewState = PreviewIdle;
+                nextPreview = at() + watch->previewSeconds;
+            }
             const bool checkpointDue = nextCheckpoint >= 0 && at() >= nextCheckpoint && !draining;
             // Pictures of whole passes alone: one as soon as every pass out has completed, none between.
             const bool passDue = state.passPictures && !draining && state.pictureDue();
             if (previewState == PreviewIdle && !checkpointDue && !passDue && (state.passPictures || nextPreview < 0 || at() < nextPreview)) return;
+            // The passes a copy of the film asked for now holds: those complete; under full launches, with every sample put out
+            // handed to the card, all of them, for it goes behind the running launch (a sample whose fine texture has yet to
+            // come is in it as first rendered, a level coarser, where the pass itself waits for it to be rendered again).
+            const U32 holds = state.inOrder() && grid.empty() ? state.generated : state.retired;
+            // Beside the feeder: nothing to show until it is a pass more.
+            if (previewState == PreviewIdle && picturesAside && !checkpointDue && !passDue && holds <= asidePasses &&
+                (state.retired < state.regionalPasses || at() < asideAt + 0.25))
+                return;
             if (previewState == PreviewIdle) {
                 previewOfAov = shown && watch->previewAov && watch->previewResult && watch->previewAov();
                 checkpointNow = checkpointDue;
                 passPicture = passDue, passesPictured = state.retired;
+                asidePasses = holds, asideAt = at();
+                whole_.store(asidePasses, std::memory_order_release);
             }
             if (previewState == PreviewIdle && useGpu) {
                 gpu_->downloadPreview(previewOfAov || checkpointNow);
@@ -639,6 +780,12 @@ public:
             if (previewState == PreviewCopying && !gpu_->previewReady()) return;
             // A stop asked for meanwhile: this picture, a quarter of a second's work with its outputs, is not made.
             if (!checkpointNow && o.abandonOnCancel && watch && watch->stop && watch->stop()) return;
+            if (picturesAside && previewOfAov && !checkpointNow) {
+                pictured_.store(passPicture ? passesPictured : NotPictured, std::memory_order_release);
+                previewState = PreviewAside;
+                aside.give();
+                return;
+            }
             if (previewOfAov || checkpointNow) {
                 if (useGpu) addCardAovs(film);
                 RenderResult sofar;
@@ -696,6 +843,8 @@ public:
         U64 lastLaunchSamples = 0;
         U64 queuedSamples = 0, stalls = 0, lastParked = 0;
         // The GPU's cellular workers, each in its cell (async_grid.h choose): a launch's share each.
+        const bool full = state.fullLaunches = o.fullLaunches && useGpu && adaptive && plan_->realtime && !chainFrame && gpu_->followers().empty();
+        if (useGpu) gpu_->tilesAsTheyCome(full);
         std::vector<U32> gpuCells(useGpu ? std::max(1u, o.gpuWorkers) : 0u, ~0u);
         for (U32 w = 0; w < gpuCells.size(); ++w) gpuCells[w] = grid.seed(Device::Gpu, w, U32(gpuCells.size()));
         std::vector<Chunk> claim;
@@ -819,6 +968,8 @@ public:
             const bool held = watch && watch->hold && !draining && watch->hold();
             cpuLane.hold(held);
             if (!held) preview();
+            if (picturesAside && watch->turn && !held) watch->turn();
+            if (picturesAside && aside.failed()) failure = aside.failure();
             if (useGpu) {
                 Completion c;
                 while (gpu_->poll(c)) {
@@ -876,6 +1027,13 @@ public:
                     result.parkedRun += c.parkedRun;
                 }
                 landed();
+                // Full launches: the card free, the passes its last launch completed are told, the copy for their picture goes
+                // first, and the next passes open.
+                if (full && !held && !draining && failure.empty() && !gpu_->inFlight()) {
+                    state.advance(grid, film, gpu_, *pool_);
+                    preview();
+                    state.open(grid, gpu_, 0.75 * gpu_->fullLaunch());
+                }
                 // The rights of passage weigh the lanes' rates (async_grid.h passage).
                 {
                     const double elapsed = at();
@@ -887,14 +1045,17 @@ public:
                 }
                 // A frame cut short on a stop holds one launch out, not two: a launch queued behind the running one begins
                 // before the cut's write reaches its counters (cutShort), its threads each with a sample in hand.
-                while (!held && failure.empty() && gpu_->ready() && !(o.cutShortOnCancel && gpu_->inFlight())) {
+                while (!held && failure.empty() && gpu_->ready() && !((o.cutShortOnCancel || (full && state.inOrder())) && gpu_->inFlight())) {
                     const double claimStart = at();
                     // Provisional samples whose tiles have landed go back to the GPU first; with no chunk left and
                     // nothing in flight, any (their tiles are asked for again), so the frame never waits on the CPU.
                     U32 refineCount = 0;
                     if (partial && refines.size()) {
-                        gpu_->landTiles();
                         const bool any = grid.empty() && !gpu_->inFlight();
+                        // Full launches never wait for the disk, so that a stop is seen at once: with nothing else to launch,
+                        // this comes back until the tiles are in.
+                        if (!full) gpu_->landTiles();
+                        else if (!gpu_->landHeld() && any) break;
                         refineCount = U32(refines.take([&](U32 tile) { return any || gpu_->tileResident(tile); }, refineBatch.data(),
                                                        refineBatch.size(), size_t(4) * refineBatch.size()));
                         if (any && refineCount) {
@@ -909,8 +1070,12 @@ public:
                     }
                     // Realtime's sparse passes (a pixel in each 2x2, then the other three): a chunk holds 16 or 48 of a tile's
                     // 64 pixel samples, which the launch is sized by.
-                    const double realtimeItems = sparseStart(*plan_) && adaptive && state.retired < 2 ? (state.retired == 0 ? 16.0 : 48.0) : 0.0;
-                    const U32 want = std::min(launchSize(o, grid, gpuRate, cpuLane, queuedSamples, start, realtimeItems), gpu_->chunkRoom(refineCount));
+                    // A regional seed's passes: a chunk holds what its pass gives a pixel, up to samplesPerChunk. Taken for that many,
+                    // launches went out 2.5 to 4 times too small, the card's threads mostly idle (the user's Cobra, 2026-12-23).
+                    const double realtimeItems = sparseStart(*plan_) && adaptive && state.retired < 2 ? (state.retired == 0 ? 16.0 : 48.0)
+                                                 : adaptive ? state.regionalItems(gridOptions.samplesPerChunk) : 0.0;
+                    const U32 want = std::min(launchSize(o, grid, gpuRate, cpuLane, queuedSamples, start, realtimeItems, nullptr, full && state.inOrder()),
+                                              gpu_->chunkRoom(refineCount));
                     claim.resize(want);
                     U32 got = 0;
                     if (want) {
@@ -951,7 +1116,7 @@ public:
                     flights(claim.data(), got);
                     if (result.timeline.firstLaunch < 0) result.timeline.firstLaunch = at();
                     result.launchTrace.push_back({at(), -1, 0, accountStart - claimStart, launchStart - accountStart,
-                                                  at() - launchStart, got, 0});
+                                                  at() - launchStart, got, 0, launchSamples});
                     if (adaptive && got && grid.empty()) state.trace[state.generated - 1].launched = state.at();
                     queuedSamples += launchSamples;
                     // A parked queue that does not shrink across many launches means
@@ -994,7 +1159,8 @@ public:
                     ++result.cardLaunches;
                 }
                 while (!held && failure.empty() && g.ready()) {
-                    const double realtimeItems = sparseStart(*plan_) && adaptive && state.retired < 2 ? (state.retired == 0 ? 16.0 : 48.0) : 0.0;
+                    const double realtimeItems = sparseStart(*plan_) && adaptive && state.retired < 2 ? (state.retired == 0 ? 16.0 : 48.0)
+                                                 : adaptive ? state.regionalItems(gridOptions.samplesPerChunk) : 0.0;
                     const U32 want = std::min(launchSize(o, grid, card.rate, cpuLane, card.queued, start, realtimeItems, &g), g.chunkRoom(0));
                     claim.resize(want);
                     U32 got = 0;
@@ -1049,7 +1215,7 @@ public:
                 if (useGpu) landed();
                 if (state.chain && gpu_->launchCount() > before) {  // the pass chain went out: one flight
                     if (result.timeline.firstLaunch < 0) result.timeline.firstLaunch = at();
-                    result.launchTrace.push_back({at(), -1, 0, 0, 0, 0, 0, 0});
+                    result.launchTrace.push_back({at(), -1, 0, 0, 0, 0, 0, 0, 0});
                 }
             }
             // A resumable checkpoint: once one is due no new generation goes out; when every one out has completed and been
@@ -1094,6 +1260,7 @@ public:
             if (!cards.empty()) gpu_->use();
         }
         if (!failure.empty() || cancelled || drained) cpuLane.cancel();
+        aside.end();  // the picture in hand left: the frame's own comes, or none
         cpuLane.finish();
         cpuLane.waitParked();  // the frame's grid and film outlive every worker's use
         result.stopCpuSeconds = at() - stopBegan;
@@ -1243,31 +1410,47 @@ private:
     // crypto: Cryptomatte's fragments too (a checkpoint's), the host's and the GPU's, finalized.
     // stop: asked as it goes (0.13 s with Rhea's outputs at 976x549, which a camera move waited out); once it says so the
     // result is left part way, for a caller that asks too.
-    U64 snapshotResult(HostFilm& film, RenderResult& r, bool adaptive, const GpuLane* gpu, bool crypto = false,
-                       const std::function<bool()>* stop = nullptr) const {
+    // kept: the working arrays, held from one picture to the next. cardAlone: the processor has added no sample to this
+    // frame yet, so the host's film, a copy of 200 MB with Rhea's outputs at 1080x608, is left out.
+    struct PictureScratch {
         std::vector<double> sums, odd, aov, heat;
         std::vector<U32> counts;
         std::vector<float> depths;
-        film.snapshot(sums, counts, odd, aov, depths, heat, stop);
+    };
+    U64 snapshotResult(HostFilm& film, RenderResult& r, bool adaptive, const GpuLane* gpu, bool crypto = false,
+                       const std::function<bool()>* stop = nullptr, PictureScratch* kept = nullptr, bool cardAlone = false) const {
+        PictureScratch own;
+        PictureScratch& s = kept ? *kept : own;
+        const bool host = !(cardAlone && gpu && film.heat().empty());
+        std::vector<double>&sums = s.sums, &odd = s.odd, &aov = s.aov, &heat = s.heat;
+        std::vector<U32>& counts = s.counts;
+        std::vector<float>& depths = s.depths;
+        if (host) film.snapshot(sums, counts, odd, aov, depths, heat, stop);
         if (stop && (*stop)()) return 0;
         const size_t pixels = size_t(plan_->width) * plan_->height;
-        r.rgba.assign(pixels * 4, 0.0f);
+        r.rgba.resize(pixels * 4);
         r.counts.resize(pixels);
-        r.odd.assign(pixels * 4, 0.0f);
-        U64 seen = 0;
-        for (size_t i = 0; i < pixels; ++i) {
-            const U32 count = counts[i] + (gpu ? gpu->counts()[i] : 0u);
-            r.counts[i] = count;
-            seen += count;
-            if (!count) continue;
-            for (int c = 0; c < 4; ++c) {
-                r.rgba[i * 4 + c] = float((sums[i * 4 + c] + (gpu ? gpu->sums()[i * 4 + c] : 0.0)) / count);
-                r.odd[i * 4 + c] = float(odd[i * 4 + c] / count);
+        r.odd.resize(pixels * 4);
+        const double* cardSums = gpu ? gpu->sums() : nullptr;
+        const U32* cardCounts = gpu ? gpu->counts() : nullptr;
+        std::atomic<U64> all{0};
+        cpu::parallelRange(pixels, [&](size_t from, size_t to) {
+            U64 mine = 0;
+            for (size_t i = from; i < to; ++i) {
+                const U32 count = (host ? counts[i] : 0u) + (gpu ? cardCounts[i] : 0u);
+                r.counts[i] = count;
+                mine += count;
+                for (int c = 0; c < 4; ++c) {
+                    r.rgba[i * 4 + c] = count ? float(((host ? sums[i * 4 + c] : 0.0) + (gpu ? cardSums[i * 4 + c] : 0.0)) / count) : 0.0f;
+                    r.odd[i * 4 + c] = count && host ? float(odd[i * 4 + c] / count) : 0.0f;
+                }
             }
-        }
+            all.fetch_add(mine, std::memory_order_relaxed);
+        });
+        const U64 seen = all.load();
         if (stop && (*stop)()) return 0;
-        resolveAovValues(film.aovTables(), aov.data(), depths.data(), gpu ? gpu->aovs() : nullptr, gpu ? gpu->aovDepths() : nullptr,
-                         r.counts, adaptive, r.aov, nullptr, stop);
+        resolveAovValues(film.aovTables(), host ? aov.data() : nullptr, host ? depths.data() : nullptr, gpu ? gpu->aovs() : nullptr,
+                         gpu ? gpu->aovDepths() : nullptr, r.counts, adaptive, r.aov, nullptr, stop);
         if (!heat.empty()) {
             r.heat.resize(pixels);
             for (size_t p = 0; p < pixels; ++p) r.heat[p] = float(heat[p] + (gpu && gpu->heat() ? gpu->heat()[p] : 0.0));
@@ -1280,7 +1463,8 @@ private:
         }
         return seen;
     }
-    // The AOV accumulators (the host's, and the GPU's merged in) resolved as MoonRay's snapshots resolve them.
+    // The AOV accumulators (the host's, or none where it has no sample, and the GPU's merged in) resolved as MoonRay's
+    // snapshots resolve them.
     void resolveAovValues(const aov::Tables& t, const double* hostAov, const float* hostDepths, const float* gpuAovs,
                           const float* gpuDepths, const std::vector<U32>& counts, bool adaptive, std::vector<float>& out,
                           RenderResult* raw = nullptr, const std::function<bool()>* stop = nullptr) const {
@@ -1292,41 +1476,46 @@ private:
             raw->aovRawDepths.assign((band_.second - band_.first) * t.closestCount, 0.0f);
         }
         const unsigned consistent = adaptive ? std::max(2u, plan_->minSamples) : plan_->spp;
-        std::vector<double> merged(t.channels);
-        std::vector<float> depths(std::max<U32>(t.closestCount, 1));
-        for (size_t p = band_.first; p < band_.second; ++p) {
-            if (stop && p % 8192 == 0 && (*stop)()) return;
-            const double* a = hostAov + p * t.channels;
-            const float* d = hostDepths + p * t.closestCount;
-            if (gpuAovs) {
-                std::copy(a, a + t.channels, merged.begin());
-                for (U32 k = 0; k < t.closestCount; ++k) depths[k] = hostDepths[p * t.closestCount + k];
-                mergeAovPixel(t, merged.data(), depths.data(), gpuAovs + p * t.channels, gpuDepths ? gpuDepths + p * t.closestCount : depths.data());
-                a = merged.data();
-                d = depths.data();
-            }
-            if (raw) {
-                std::copy(a, a + t.channels, raw->aovRaw.begin() + (p - band_.first) * t.channels);
-                std::copy(d, d + t.closestCount, raw->aovRawDepths.begin() + (p - band_.first) * t.closestCount);
-            }
-            float* o = out.data() + p * t.channels;
-            const double w = double(counts[p]);
-            for (U32 i = 0; i < t.count; ++i) {
-                const aov::Entry& e = t.entries[i];
-                for (U32 c = 0; c < e.channels; ++c) {
-                    const double v = a[e.offset + c];
-                    const bool data = std::isfinite(v);
-                    double r = v;
-                    if (e.type == aov::TypeVisibility) r = v;
-                    // MoonRay's frame buffers sum in floats: a sum past the largest float is infinite.
-                    else if (data && (e.filter == aov::FilterAvg || e.filter == aov::FilterSum) && std::fabs(v) > 3.402823466e38)
-                        r = v > 0 ? std::numeric_limits<double>::infinity() : -std::numeric_limits<double>::infinity();
-                    else if (e.filter == aov::FilterAvg && w > 0 && data) r = v / w;
-                    else if (e.filter == aov::FilterConsistent && data) r = v / double(consistent);
-                    o[e.offset + c] = float(r);
+        cpu::parallelRange(band_.second - band_.first, [&](size_t first, size_t end) {
+            std::vector<double> merged(t.channels);
+            std::vector<float> depths(std::max<U32>(t.closestCount, 1));
+            for (size_t p = band_.first + first; p < band_.first + end; ++p) {
+                if (stop && p % 8192 == 0 && (*stop)()) return;
+                const double* a = hostAov + p * t.channels;
+                const float* d = hostDepths + p * t.closestCount;
+                if (!hostAov) initAovPixel(t, merged.data(), depths.data()), a = merged.data(), d = depths.data();
+                if (gpuAovs) {
+                    if (hostAov) {
+                        std::copy(a, a + t.channels, merged.begin());
+                        for (U32 k = 0; k < t.closestCount; ++k) depths[k] = hostDepths[p * t.closestCount + k];
+                    }
+                    mergeAovPixel(t, merged.data(), depths.data(), gpuAovs + p * t.channels, gpuDepths ? gpuDepths + p * t.closestCount : depths.data());
+                    a = merged.data();
+                    d = depths.data();
+                }
+                if (raw) {
+                    std::copy(a, a + t.channels, raw->aovRaw.begin() + (p - band_.first) * t.channels);
+                    std::copy(d, d + t.closestCount, raw->aovRawDepths.begin() + (p - band_.first) * t.closestCount);
+                }
+                float* o = out.data() + p * t.channels;
+                const double w = double(counts[p]);
+                for (U32 i = 0; i < t.count; ++i) {
+                    const aov::Entry& e = t.entries[i];
+                    for (U32 c = 0; c < e.channels; ++c) {
+                        const double v = a[e.offset + c];
+                        const bool data = std::isfinite(v);
+                        double r = v;
+                        if (e.type == aov::TypeVisibility) r = v;
+                        // MoonRay's frame buffers sum in floats: a sum past the largest float is infinite.
+                        else if (data && (e.filter == aov::FilterAvg || e.filter == aov::FilterSum) && std::fabs(v) > 3.402823466e38)
+                            r = v > 0 ? std::numeric_limits<double>::infinity() : -std::numeric_limits<double>::infinity();
+                        else if (e.filter == aov::FilterAvg && w > 0 && data) r = v / w;
+                        else if (e.filter == aov::FilterConsistent && data) r = v / double(consistent);
+                        o[e.offset + c] = float(r);
+                    }
                 }
             }
-        }
+        });
     }
     // The film's AOV accumulators as MoonRay's snapshots resolve them (snapshotAovBuffer): an average over the pixel's
     // samples (its weight), the force-consistent filter over the frame's consistent sample count (getNumConsistentSamples),
@@ -1398,18 +1587,27 @@ private:
         // A regional seed (RenderOptions::regionalBatch): each tile's region, and how many regions lead the passes.
         std::vector<std::uint16_t> regionalBatch;
         U32 regionalCount = 0;
+        U32 regionalPasses = 0;  // those passes: regionalCount, or as many again for each share of the seed
+        // The pixel samples a chunk of the regional pass going out holds, on average (0: no regional pass is).
+        double regionalItems(U32 samplesPerChunk) const {
+            if (retired >= regionalPasses) return 0;
+            const U32 samples = passes[retired].end - passes[retired].start, chunks = (samples + samplesPerChunk - 1) / std::max(1u, samplesPerChunk);
+            return chunks ? double(TilePixels) * samples / chunks : 0;
+        }
         // Pictures of whole passes (RenderOptions::passPictures): an adaptive pass goes out only once the picture of every
         // pass before it has been taken; pictured: the passes the last such picture held.
         bool passPictures = false;
         U32 pictured = 0;
         // Every pass sent out completed, none after them out, and no picture of them yet: one is due.
         bool pictureDue() const {
-            return passPictures && retired == generated && retired > pictured && retired >= std::max(1u, regionalCount) &&
+            return passPictures && retired == generated && retired > pictured && retired >= std::max(1u, regionalPasses) &&
                    (retired >= passes.size() || !uniformStage(retired));
         }
         // The same pass in numbers, for the log (Watch::generationLog): its index, its samples, its live tiles and
         // the samples generated in all, so far.
         std::function<void(U32 generation, U64 samples, size_t live, double spent)> onGenerationLog;
+        U64 shareSamples = 0;  // of the share of a regional seed going out: its samples and live tiles so far (that log's)
+        size_t shareLive = 0;
         PassTables tables;
         std::vector<U32> planned;    // samples each pixel will have once generated passes finish
         std::vector<U64> expected;   // samples of each generated pass
@@ -1478,21 +1676,36 @@ private:
         }
         bool complete(U32 pass, GpuLane* gpu) const { return done(pass, gpu) == expected[pass]; }
 
-        bool uniformStage(U32 j) const { return passes[j].start < plan.minSamples; }
-        // The seed region by region (RenderOptions::regionalBatch): the uniform stage's passes become one pass a region,
-        // each the whole seed (its samples [0, the first adaptive pass's start)) over that region's tiles alone.
-        void regional(const std::vector<std::uint16_t>& batch, U32 count) {
-            if (!plan.adaptive || batch.size() != tiles || count == 0 || passes.empty()) return;
+        bool uniformStage(U32 j) const { return j < regionalPasses || passes[j].start < plan.minSamples; }
+        // The seed: the passes every pixel takes alike, and the samples a pixel they come to.
+        size_t seedPasses() const {
             size_t k = 0;
             while (k < passes.size() && uniformStage(U32(k))) ++k;
+            return k;
+        }
+        U32 seedEnd() const {
+            const size_t k = seedPasses();
+            return k < passes.size() ? passes[k].start : passes.empty() ? 0 : passes.back().end;
+        }
+        // The seed region by region (RenderOptions::regionalBatch): the uniform stage's passes become one pass a region,
+        // each the whole seed (its samples [0, the first adaptive pass's start)) over that region's tiles alone; or in
+        // rounds, a pass a region for each share of the seed, every region's first share before any region's second.
+        void regional(const std::vector<std::uint16_t>& batch, U32 count, U32 rounds = 1) {
+            if (!plan.adaptive || batch.size() != tiles || count == 0 || passes.empty()) return;
+            const size_t k = seedPasses();
             if (k == 0) return;
-            const U32 seedEnd = k < passes.size() ? passes[k].start : passes.back().end;
-            if (count + (passes.size() - k) > MaxPasses) return;
-            std::vector<adaptive::Pass> regional(count, adaptive::Pass{0, seedEnd});
+            const U32 seed = seedEnd();
+            const size_t after = passes.size() - k;
+            if (count + after > MaxPasses) return;
+            rounds = std::min({std::max(1u, rounds), std::max(1u, seed), U32((MaxPasses - after) / count)});
+            std::vector<adaptive::Pass> regional;
+            for (U32 r = 0; r < rounds; ++r)
+                regional.insert(regional.end(), count, adaptive::Pass{U32(U64(seed) * r / rounds), U32(U64(seed) * (r + 1) / rounds)});
             regional.insert(regional.end(), passes.begin() + std::ptrdiff_t(k), passes.end());
             passes.swap(regional);
             regionalBatch = batch;
             regionalCount = count;
+            regionalPasses = count * rounds;
         }
         // A frame by sampling generations ends once uniform's time is up (at most twice uniform's samples).
         bool budgetSpent() const {
@@ -1544,13 +1757,29 @@ private:
             if (hold) return false;  // a resumable checkpoint waits for the generations out to finish
             // Realtime: the seed's passes one at a time, each over the whole picture before the next (gone out together,
             // a GPU worker finished its cell's four passes while the next cells waited).
-            if (plan.realtime && uniformStage(j) && j > retired + (j < regionalCount ? 1u : 0u)) return false;
+            // A region's whole seed: two regions at once; its shares, small: as many as there are table slots.
+            const U32 ahead = j >= regionalPasses ? 0u : regionalPasses > regionalCount ? PassSlots - 1 : 1u;
+            if (plan.realtime && uniformStage(j) && j > retired + ahead) return false;
             if (passPictures && j < passes.size() && !uniformStage(j) && j > pictured) return false;  // its picture first
             return j < passes.size() && j < retired + PassSlots && (uniformStage(j) || (!stop && !budgetSpent() && evaluated == j));
         }
-        // One pass at a time, so the feeder launches each as soon as it exists.
+        // One pass at a time, so the feeder launches each as soon as it exists (under full launches a regional one once open
+        // asks for it).
         void generateReady(Grid& grid, GpuLane* gpu) {
+            if (fullLaunches && generated < regionalPasses) return;
             if (ready(generated)) generate(grid, gpu);
+        }
+        // Full launches (RenderOptions::fullLaunches): whether the regional passes are still going out; and the next of them
+        // put out while fewer than that many samples wait to be claimed.
+        bool fullLaunches = false;
+        bool inOrder() const { return fullLaunches && retired < regionalPasses; }
+        void open(Grid& grid, GpuLane* gpu, double samples) {
+            while (generated < regionalPasses && ready(generated)) {
+                U64 chunks = 0;
+                for (U32 c = 0; c < grid.cellCount(); ++c) chunks += grid.remaining(c);
+                if (double(chunks) * regionalItems(samplesPerChunk) >= samples) return;
+                generate(grid, gpu);
+            }
         }
         void generate(Grid& grid, GpuLane* gpu) {
             const U32 j = generated, slot = j % PassSlots, size = passes[j].end - passes[j].start;
@@ -1587,7 +1816,7 @@ private:
             for (U32 tile = 0; tile < tiles; ++tile) {
                 std::uint64_t active = inImage[tile];
                 // A regional seed's pass: its region's tiles alone.
-                if (j < regionalCount) active = regionalBatch[tile] == j ? active : 0;
+                if (j < regionalPasses) active = regionalBatch[tile] == j % regionalCount ? active : 0;
                 // Realtime's first two passes (above): a pixel in each 2x2, then the rest.
                 else if (sparseStart(plan) && j < 2) {
                     constexpr std::uint64_t sparse = 0x0055005500550055ull;  // even rows' even columns
@@ -1615,7 +1844,12 @@ private:
                 std::vector<U32> live;
                 for (U32 tile = 0; tile < tiles; ++tile)
                     if (masks[tile]) live.push_back(tile);
-                if (onGenerationLog) onGenerationLog(generated, samples, live.size(), spent);
+                // A seed in shares: a line for each, once its last region goes out.
+                const U32 shares = regionalPasses > regionalCount ? regionalPasses / regionalCount : 0;
+                if (shares && j < regionalPasses) shareSamples += samples, shareLive += live.size();
+                if (onGenerationLog && (!shares || j >= regionalPasses)) onGenerationLog(shares ? shares + (j - regionalPasses) : j, samples, live.size(), spent);
+                else if (onGenerationLog && (j + 1) % regionalCount == 0) onGenerationLog(j / regionalCount, shareSamples, shareLive, spent);
+                if (shares && j < regionalPasses && (j + 1) % regionalCount == 0) shareSamples = 0, shareLive = 0;
                 if (onGeneration) onGeneration(live);
             }
             tables.cpuDone[j].store(0, std::memory_order_relaxed);
@@ -1865,7 +2099,7 @@ private:
     // queuedSamples in samples; a chunk of the range at the frontier holds a
     // tile's pixels times its samples.
     U32 launchSize(const RenderOptions& o, const Grid& grid, double gpuRate, const CpuLane& cpuLane, U64 queuedSamples,
-                   std::chrono::steady_clock::time_point start, double realtimeItems = 0, const GpuLane* lane = nullptr) const {
+                   std::chrono::steady_clock::time_point start, double realtimeItems = 0, const GpuLane* lane = nullptr, bool full = false) const {
         const GpuLane* const card = lane ? lane : gpu_;  // another graphics card's (multi_device.h), else the first
         U64 remainingChunks = 0;
         for (U32 i = 0; i < grid.cellCount(); ++i) remainingChunks += grid.remaining(i);
@@ -1888,7 +2122,8 @@ private:
         if (plan_->realtime) {
             const double rate = gpuRate ? gpuRate : card->rateHint();
             const double threads = double(card->launchThreads());
-            const double samples = std::clamp(rate > 0 ? rate * 0.015 : 32768.0, threads, std::max(131072.0, threads));
+            const double samples = full ? 2.0 * card->fullLaunch()
+                                        : std::clamp(rate > 0 ? rate * 0.015 : 32768.0, threads, std::max(131072.0, threads));
             const U64 chunks = std::max<U64>(1, U64(samples / (realtimeItems > 0 ? realtimeItems : double(itemsPerChunk))));
             return U32(std::min<U64>({chunks, cap, remainingChunks}));
         }
@@ -1930,6 +2165,7 @@ private:
     std::vector<U32> live_;  // liveTiles()
     std::atomic<U32> retired_{0};  // retiredPasses()
     std::atomic<U32> pictured_{NotPictured};  // picturedPasses()
+    std::atomic<U32> whole_{0};               // wholePasses()
     U32 cellSize_ = 64;
     HandoffTiles handoff_;  // handoff(): where the GPU's deferred and provisional samples wait
 };

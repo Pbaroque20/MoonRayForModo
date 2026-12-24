@@ -2850,7 +2850,10 @@ public:
         std::lock_guard<std::mutex> lock(deviceMutex_);
         return run(picture, out);
     }
+    // Why it makes no more pictures, or nothing. Asked at every picture: behind the one in hand (0.05 to 0.2 s, and 4 s the
+    // session's first, OptiX's denoiser being made) only once there is something to say.
     std::string error() {
+        if (!failed_.load(std::memory_order_acquire)) return {};
         std::lock_guard<std::mutex> lock(deviceMutex_);
         return error_;
     }
@@ -2904,7 +2907,10 @@ private:
         // Upscaled by the denoiser itself: twice the half size each way, cut to the size shown (an odd side's pixel over),
         // where the device that took it has OptiX's upscaling model.
         if (p.shownWidth) out.resize(size_t(p.width) * p.height * 12);
-        if (!engine.run(p.color.data(), p.albedo.data(), p.normal.data(), out.data(), p.width, p.height, error_)) return false;
+        if (!engine.run(p.color.data(), p.albedo.data(), p.normal.data(), out.data(), p.width, p.height, error_)) {
+            failed_.store(!error_.empty(), std::memory_order_release);
+            return false;
+        }
         const bool twice = p.shownWidth && engine.upscaled();
         if (p.shownWidth && !twice) out.resize(n);
         if (twice) out = cut(out, 2 * p.width, p.shownWidth, p.shownHeight);
@@ -2958,6 +2964,7 @@ private:
     Picture waiting_;
     bool hasWaiting_ = false, busy_ = false, quit_ = false;
     std::string error_;
+    std::atomic<bool> failed_{false};  // error_ says why
     std::atomic<double> ms_{0.0};
     std::atomic<unsigned> count_{0};
 };
@@ -5259,9 +5266,25 @@ int session(const Args& args, const fs::path& directory) {
                     } fade;
                     const auto fadeBegan = Clock::now();
                     auto fadeNow = [&] { return std::chrono::duration<double>(Clock::now() - fadeBegan).count(); };
+                    // Phase two in passes (rhea/DESIGN.md 53, phase_two.h; the user, 2026-12-23: "from that 30 percent, lets
+                    // split this into five smaller passes"): a fifth of XPU2's samples at a time over the whole view, region by
+                    // region from the centre out, each region's new pass faded to once whole, Rhea's picture standing in for the
+                    // samples still to come. XPU2_SESSION_RHEA_PASSES: how many (5); 1: as before, a region's samples all at once.
+                    const unsigned passesWanted = [] {
+                        const char* v = std::getenv("XPU2_SESSION_RHEA_PASSES");
+                        return v ? unsigned(std::clamp(std::atoi(v), 1, 64)) : 5u;
+                    }();
+                    bool inPasses = completion && !fadeWhole && !draftDrawn && !draftRegion && passesWanted > 1;
+                    const double averageSamples = scene.plan->sampleBudget ? double(scene.plan->sampleBudget) / std::max(1.0, double(width) * height)
+                                                                           : double(scene.plan->spp);  // a pixel, over the whole frame
                     if (completion) {
                         const unsigned cells = ((width + 63) / 64) * ((height + 63) / 64);
                         unsigned want = std::clamp(cells / 6, 4u, 16u);
+                        // In passes: a region's share of a pass is one full launch of the card (RenderOptions::fullLaunches).
+                        if (inPasses && gpu && gpuUsable) {
+                            const unsigned share = std::max(1u, renderer->seedSamples(base) / passesWanted);  // a pass's samples a pixel
+                            want = unsigned(std::clamp(std::lround(double(width) * height * share / gpu->fullLaunch()), 2l, 16l));
+                        }
                         if (const char* v = std::getenv("XPU2_SESSION_RHEA_REGIONS")) want = unsigned(std::max(1, std::atoi(v)));
                         // The centre first (the default), or XPU2_SESSION_RHEA_REGION_ORDER=doubt: where Rhea's picture is least sure.
                         const char* order = std::getenv("XPU2_SESSION_RHEA_REGION_ORDER");
@@ -5342,6 +5365,8 @@ int session(const Args& args, const fs::path& directory) {
                         }
                         return going;
                     };
+                    rhea::PhaseTwo two;  // what is shown of phase two in passes
+                    inPasses = inPasses && fade.regions;
                     // The camera at rest: XPU2's own frame (its sampling generations, its samples where the noise is),
                     // each of its pictures folded into Rhea's sums as it comes, phase 1 fading out as the frame goes on.
                     async::Watch rest = watch;
@@ -5591,9 +5616,48 @@ int session(const Args& args, const fs::path& directory) {
                     // once, the store learns once, from what XPU2 rendered when the frame ends or is stopped (below), not
                     // at each pass between XPU2's launches. XPU2_SESSION_RHEA_LEARN_DURING=1: at each pass, as before.
                     const bool learnDuring = envOn("XPU2_SESSION_RHEA_LEARN_DURING", !rheaWhole);
+                    // Phase two in passes: what is shown (its colours two's, its outputs the last picture taken's), all of it on
+                    // the pictures' own thread while the frame runs (RenderOptions::picturesAside). The store learns there too,
+                    // twice a second at most, and goes to the card from the feeder's thread, between launches (storeDue).
+                    async::RenderResult twoPicture;
+                    std::vector<float> reachedPixels;
+                    double viewLooked = -1, learnedAt = 0;
+                    bool settled = true;      // the picture on screen is the last one faded to
+                    unsigned twoShown = 0;    // pictures shown of it
+                    std::mutex storeLock;
+                    std::atomic<bool> storeDue{false};
+                    auto showTwo = [&](double now) {
+                        // The view the kit shows is read from a file: at a picture's coming, and four times a second between.
+                        if (viewLooked < 0 || now - viewLooked > 0.25) wanted = watch.previewAov && watch.previewAov(), viewLooked = now;
+                        settled = !two.fading(now);
+                        two.show(now, twoPicture.rgba.data());
+                        ++twoShown;
+                        showPicture(twoPicture, lastFraction);
+                        sayLight(two.reachedShare(now));
+                    };
+                    auto takeTwo = [&](const async::RenderResult& sofar) {
+                        const double now = fadeNow();
+                        if (!two.land(sofar.rgba.data(), sofar.counts.data(), renderer->wholePasses(), now)) return;
+                        two.reached(now, reachedPixels);
+                        rheaView.completeWarp(sofar, reachedPixels, twoPicture);
+                        viewLooked = -1;
+                        showTwo(now);
+                        if (!rheaView.op.learnRaw || !learnDuring || waiting() || fadeNow() - learnedAt < 0.5) return;
+                        // Beside the fades: 0.1 to 0.3 s on the user's Cobra, most of a fade gone by in one step of the picture.
+                        std::future<size_t> learning = std::async(std::launch::async, [&] {
+                            std::lock_guard<std::mutex> lock(storeLock);
+                            return rheaView.learn(*scene.plan, sofar, scene.cpuScene.get(), 0, 0, rheaStops);
+                        });
+                        while (learning.wait_for(std::chrono::milliseconds(30)) != std::future_status::ready)
+                            if (!settled && !waiting()) showTwo(fadeNow());
+                        learnedPixels += learning.get();
+                        learnedAt = fadeNow();
+                        storeDue = true;
+                    };
                     rest.previewResult = [&](const async::RenderResult& sofar, double fraction) {
                         if (rheaHarvestNew && waiting()) return;  // the kit's next command first; these samples are harvested after it
                         lastFraction = fraction;
+                        if (inPasses) return takeTwo(sofar);
                         if (rheaView.op.learnRaw && learnDuring) {
                             const U32 retired = renderer->retiredPasses();
                             if (retired > learnedPasses || std::chrono::duration<double>(Clock::now() - lastLearn).count() > 0.5) {
@@ -5686,6 +5750,28 @@ int session(const Args& args, const fs::path& directory) {
                     async::RenderOptions o = base;
                     o.watch = &rest;
                     if (completion && fade.regions) o.regionalBatch = fade.tileBatch, o.regionalCount = fade.regions;
+                    if (inPasses) {
+                        o.fullLaunches = envOn("XPU2_SESSION_RHEA_FULL_LAUNCHES", true);
+                        o.regionalRounds = passesWanted;
+                        two.op.fadeSeconds = fadeSeconds;
+                        const std::vector<unsigned> shares = renderer->seedShares(o);
+                        inPasses = !shares.empty() && rheaView.beginPhaseTwo(two, fade.tileBatch, fade.regions, shares, averageSamples);
+                        if (!inPasses) o.regionalRounds = 1;
+                    }
+                    if (inPasses) {
+                        o.picturesAside = true;
+                        rest.previewAov = [] { return true; };  // the outputs in every picture; the kit's view looked up by showTwo
+                        rest.tick = [&] {
+                            if (!settled && !waiting()) showTwo(fadeNow());
+                        };
+                        rest.turn = [&] {
+                            if (!storeDue.load(std::memory_order_acquire)) return;
+                            const std::unique_lock<std::mutex> lock(storeLock, std::try_to_lock);
+                            if (!lock.owns_lock()) return;
+                            storeDue = false;
+                            if (!waiting()) rheaStoreAhead();
+                        };
+                    }
                     o.passPictures = passMode;
                     if (draftRegion) {
                         o.share = true;
@@ -5733,9 +5819,33 @@ int session(const Args& args, const fs::path& directory) {
                     double coverage = 1.0;
                     // Stopped before XPU2's picture had faded in whole: what is on screen, for a frame with no move after it.
                     const bool cut = completion && (x.cancelled || fadeQuit);
+                    if (cut && inPasses && twoPicture.rgba.size() == pixels * 4) rheaView.published(std::move(twoPicture), two.complete(fadeNow()));
                     if (cut) rheaView.screenAsWarp();
                     rheaUnfinished = cut;
-                    if (passMode) {
+                    if (inPasses && !x.cancelled && x.rgba.size() == pixels * 4 && x.counts.size() == pixels) {
+                        // The frame's end: XPU2's own picture, faded to from what is on screen (a move stops it).
+                        const std::vector<float> ones(pixels, 1.0f);
+                        coverage = rheaView.completeWarp(x, ones, shown);
+                        twoPicture = shown;
+                        two.end(x.rgba.data(), x.counts.data(), fadeNow());
+                        lastFraction = 1.0, viewLooked = -1, settled = false;
+                        while (!settled && !(watch.stop && watch.stop())) {
+                            showTwo(fadeNow());
+                            if (!settled) std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                        }
+                        std::string when;
+                        for (const double t : two.wholeAt()) {
+                            char s[24];
+                            std::snprintf(s, sizeof s, " %.2f", t);
+                            when += s;
+                        }
+                        std::printf("MoonRay XPU2: Rhea: phase two in %u passes of %u regions, each over the whole view by%s s; %u pictures of XPU2's film "
+                                    "(%.3f s making one, %.3f s with what is done with it), %u shown\n",
+                                    two.passes(), two.regions(), when.c_str(), x.pictures, x.pictures ? x.pictureSeconds / x.pictures : 0.0,
+                                    x.pictures ? x.pictureToldSeconds / x.pictures : 0.0, twoShown);
+                        std::fflush(stdout);
+                    } else if (inPasses) shown = x, coverage = two.complete(fadeNow());
+                    else if (passMode) {
                         const std::vector<float> ones(pixels, 1.0f);
                         coverage = rheaView.completeWarp(x, ones, shown);
                         std::printf("MoonRay XPU2: Rhea: pass pictures, %u fades (the first at %.2f s), %u of them with phase one's head start%s\n",
@@ -5923,6 +6033,18 @@ int session(const Args& args, const fs::path& directory) {
                                 "fine-detail tiles loaded %llu, evicted %llu\n",
                                 result.timeline.gridEmpty, result.seconds, (unsigned long long)result.launches, result.gpuItemsPerSecond,
                                 (unsigned long long)result.parkedRun, (unsigned long long)result.fineLoaded, (unsigned long long)result.fineEvicted);
+                // XPU2_SESSION_LAUNCH_LOG=1: each launch: when it was queued and collected (s), its samples and its time on the card.
+                if (envOn("XPU2_SESSION_LAUNCH_LOG", false)) {
+                    std::string row;
+                    for (size_t k = 0; k < result.launchTrace.size(); ++k) {
+                        const auto& l = result.launchTrace[k];
+                        char s[80];
+                        std::snprintf(s, sizeof s, " %.3f-%.3f %llu %.1f;", l.queued, l.collected, (unsigned long long)l.samples, l.deviceSeconds * 1e3);
+                        row += s;
+                        if (k % 10 == 9 || k + 1 == result.launchTrace.size()) std::printf("MoonRay XPU2 launches:%s\n", row.c_str()), row.clear();
+                    }
+                    std::fflush(stdout);
+                }
                 if (result.gpuProfile[async::ProfileSample]) {
                     // The GPU profile (XPU2_PROFILE): each stage's share of the samples' time on the GPU.
                     const double all = double(result.gpuProfile[async::ProfileSample]);

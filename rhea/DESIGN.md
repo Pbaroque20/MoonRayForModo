@@ -2049,3 +2049,93 @@ source), `LIGHT_WHOLE` 1 (0: the coarse grid first, the fine one as it asks), `B
 **Left over.** The card sleeps once XPU2 has finished its picture at rest, and the first step of a drag then takes about
 0.3 s while its clocks come up; the user's power settings are not ours to change. Lens cameras (`Camera::map`) are still
 shaded by the processor.
+
+## 53. Phase two in five passes (2026-12-23)
+
+The user: "for phase 2 rhea, lets split this phase into xpu2 subphases, like iterative passes by 5. So right now, it reaches
+up to 30 percent by default, but from that 30 percent, lets split this into five smaller passes." The 30 percent is RT Sample
+%: of 16 Generation Samples, five a pixel. Section 29 gave a region all of them at once, region after region: on the user's
+Cobra (1080 x 608, 16 regions) the picture's edges waited 11.8 s for any of XPU2's light.
+
+**A share of the seed at a time** (`RenderOptions::regionalRounds`, `Adaptive::regional`): pass p of the frame is region
+p % regions' share p / regions of its samples, so every region has its first sample before any has its second. At most as
+many passes as the seed has samples. Larger Generation Samples: the seed's passes first, XPU2's adaptive generations after.
+
+**What is shown** (`phase_two.h`, a part of its own, tested alone). A region shows its last pass that is whole; the next one's
+samples stay hidden until all of them are in, then it fades to them over half a second (the user, 2026-11-22: no "black grid
+iterations"). Rhea's picture R stands in for the samples still to come: with c of n in, X their mean,
+
+    shown = (c X + m R) / (c + m),   m = min(8, n - c) x confidence
+
+so each of five passes lets go of a fifth of it, and the last is XPU2's own. With section 29's constant 8 the passes would
+have shown 11 to 38% of XPU2's light, and the end the rest in one step. c is smooth over the picture (the regions' samples blurred
+over their tiles), so a region a pass ahead of its neighbour has no edge.
+
+The confidence is Rhea's own (its doubt), and less where the two pictures part grossly, a highlight the cache holds as seen
+from elsewhere: past 1.7 times as bright, none at three times. It took three tries to look right:
+
+- told over 3 x 3 pixels, all or nothing, as section 29's: single pixels of the Cobra's windscreen let go among others that
+  did not, dark specks all over it from the second pass on;
+- over 7 x 7 pixels, averaged over as many again, and held to what XPU2's samples allowed so far (3 / sqrt(samples)): no
+  specks, but stricter from pass to pass, so the car's seat, a third too bright in the cache, let go in patches at the third;
+- the same with a tolerance that does not tighten: a moderate difference goes a fifth a pass, as all of the picture does.
+
+**Full launches** (`RenderOptions::fullLaunches`). The first version was slower, 17.6 s for 13.0. A launch lasts as long as
+its slowest path however little it holds (here 40 to 80 ms), and realtime's went out 2.5 to 4 times too small: sized by chunks
+of four samples a pixel, where a pass of one sample has chunks of one. Before the passes too: 41,000 samples a launch, on a
+card that runs 65,536 paths at once. Now a region's share is one launch, what the card does in 0.15 s, one to two samples a
+thread, and one is out at a time: it completes the pass, the copy of the film for its picture goes right behind it, and a stop
+has one launch to cut short, not two. The regions are as many as that makes of the passes' own samples (of 16 a pixel the
+five passes hold five, XPU2's generations after them the rest), 2 to 16, here 8.
+
+| samples a launch | launches | the card's work | samples a second |
+| ---: | ---: | ---: | ---: |
+| 16,000 | 203 | 16.8 s | 0.19 M |
+| 41,000 (before) | 80 | 11.5 s | 0.29 M |
+| 66,000 | 50 | 7.9 to 8.7 s | 0.38 to 0.42 M |
+| 82,000 (now) | 40 | 7.1 to 7.7 s | 0.43 to 0.47 M |
+| 131,000 | 25 | 6.3 s | 0.52 M |
+| 149,000 | 22 | 6.5 s | 0.51 M |
+
+A drag begun meanwhile waits for the launch that is out: at two samples a thread up to 0.25 s, for a picture done 0.3 s sooner,
+and the drag is what is felt. At one a thread its first picture comes 0.02 s sooner, and phase two is done 0.9 s later.
+
+**Pictures beside the feeder** (`RenderOptions::picturesAside`, `Watch::tick` and `turn`). The thread that feeds the card made
+each picture too: the film merged, the outputs resolved, the store taught, the fades drawn, half a second on one core, 34
+pictures in 13 s. They are made on a thread of their own, that work split over the processor's threads and the processor's own
+film left out while it holds no sample (200 MB copied a picture). What needs the card's context (the store sent to it) stays
+with the feeder (`turn`). The store learns on a thread beside that one, twice a second at most, or a fade went by in one step of
+0.33 s. And in the denoised view each picture asked whether the denoiser had failed, and was answered once the picture in hand
+was done (0.24 s a picture where 0.09 was the work; 4 s at a session's first, OptiX's denoiser being made): it has a flag of
+its own now (`RealtimeDenoiser::error`). Before the passes that wait was the feeder's.
+
+**Texture tiles read beside the pictures** (`GpuLane::landHeld`). A tile the card asks for was read from the disk by the thread
+that feeds it, before its next launch, and by a drag's step before it handed its picture over. On a hard disk busy for another
+program ten tiles held the picture 0.65 s, and a stop went unseen for 0.4. They are read on threads of their own now, the card
+going on with the next level up, as it does for a tile not there yet, and sent up by a later call. A frame that ends has them
+all: samples taken a level up are rendered again in full as ever.
+
+**Stopped** by the next drag: what is on screen is kept as Rhea's picture, and serves as a move's source only as far as every
+pass is in and faded to (`PhaseTwo::complete`), so a picture of one sample a pixel never does.
+
+**Numbers** (i7-4930K, RTX 3090; the user's view of the Cobra, 1080 x 608, five samples a pixel, after a drag):
+
+| | before | five passes |
+| --- | ---: | ---: |
+| the first pass (before: the last region) covers the view | 11.9 s | 1.6 s |
+| XPU2's light on half the view | 8.0 s | 1.4 s |
+| done | 13.5 s | 8.6 s |
+| pictures shown; the longest wait between two | 33; 0.75 s | 146; 0.22 s |
+| the largest change from one picture to the next | 1.1% | 0.3% |
+| off the finished picture after 2, 4, 6, 8 s | 8.1, 7.5, 6.0, 5.0% | 7.1, 5.3, 2.7, 0.0% |
+| the denoised view: done; the longest wait | 14.6 s; 0.77 s | 9.0 s; 0.27 s |
+| after a drag of eight steps: done | 13.4 s | 9.3 s |
+| RT Sample % 100 (sixteen samples a pixel): done | 19.8 s | 16.5 to 17.5 s |
+| a new drag's first picture, 0.6 to 3.5 s into it | 0.14 to 0.23 s | 0.15 to 0.31 s |
+
+The finished picture is the same (relMSE 0.0000 against section 29's, plain and denoised). What it costs is the last row: a new
+drag waits for one fuller launch, some 0.08 s more on a quiet disk; on a busy one it no longer waits for a tile (0.5 to 1.0 s).
+
+**Switches** (`XPU2_SESSION_RHEA_`): `PASSES` 5 (1: section 29's way), `FULL_LAUNCHES` 1, `REGIONS`, `FADE_SECONDS` 0.5.
+`XPU2_SESSION_TILES_BESIDE` 1 (0: every tile waited for). `XPU2_SESSION_LAUNCH_LOG=1`: each launch, its samples and its time on
+the card.

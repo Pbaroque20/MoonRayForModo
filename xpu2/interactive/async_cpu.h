@@ -1546,24 +1546,27 @@ public:
         depths.resize(aovDepth_.size());
         heat.resize(heat_.size());
         const U32 C = aovTables_.channels, K = aovTables_.closestCount;
-        for (U32 tile = 0; tile < locks_.size(); ++tile) {
-            if (stop && tile % 64 == 0 && (*stop)()) return;
-            auto& lock = locks_[tile].flag;
-            while (lock.test_and_set(std::memory_order_acquire)) std::this_thread::yield();
-            for (U32 p = 0; p < TilePixels; ++p) {
-                const U32 pixel = tilePixel(tile, p, width_, height_);
-                if (pixel == ~0u) continue;
-                for (int c = 0; c < 4; ++c) {
-                    sums[size_t(pixel) * 4 + c] = sums_[size_t(pixel) * 4 + c];
-                    odd[size_t(pixel) * 4 + c] = odd_[size_t(pixel) * 4 + c];
+        // The tiles split over the processor's threads.
+        cpu::parallelRange(locks_.size() * TilePixels, [&](size_t from, size_t to) {
+            for (U32 tile = U32((from + TilePixels - 1) / TilePixels); tile < U32((to + TilePixels - 1) / TilePixels); ++tile) {
+                if (stop && tile % 64 == 0 && (*stop)()) return;
+                auto& lock = locks_[tile].flag;
+                while (lock.test_and_set(std::memory_order_acquire)) std::this_thread::yield();
+                for (U32 p = 0; p < TilePixels; ++p) {
+                    const U32 pixel = tilePixel(tile, p, width_, height_);
+                    if (pixel == ~0u) continue;
+                    for (int c = 0; c < 4; ++c) {
+                        sums[size_t(pixel) * 4 + c] = sums_[size_t(pixel) * 4 + c];
+                        odd[size_t(pixel) * 4 + c] = odd_[size_t(pixel) * 4 + c];
+                    }
+                    counts[pixel] = counts_[pixel];
+                    for (U32 c = 0; c < C; ++c) aov[size_t(pixel) * C + c] = aov_[size_t(pixel) * C + c];
+                    for (U32 k = 0; k < K; ++k) depths[size_t(pixel) * K + k] = aovDepth_[size_t(pixel) * K + k];
+                    if (!heat_.empty()) heat[pixel] = heat_[pixel];
                 }
-                counts[pixel] = counts_[pixel];
-                for (U32 c = 0; c < C; ++c) aov[size_t(pixel) * C + c] = aov_[size_t(pixel) * C + c];
-                for (U32 k = 0; k < K; ++k) depths[size_t(pixel) * K + k] = aovDepth_[size_t(pixel) * K + k];
-                if (!heat_.empty()) heat[pixel] = heat_[pixel];
+                lock.clear(std::memory_order_release);
             }
-            lock.clear(std::memory_order_release);
-        }
+        });
     }
     // Cryptomatte's fragments so far, consistent tile by tile, taken while workers keep adding (a checkpoint's).
     void snapshotCrypto(aov::CryptoBuffer& out) {

@@ -32,6 +32,7 @@
 #include <cstdlib>
 #include <deque>
 #include <functional>
+#include <future>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -553,6 +554,14 @@ public:
             driver.cuDeviceGetAttribute_p(&perSm, CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_MULTIPROCESSOR, dev) != CUDA_SUCCESS)
             return 0;
         return U32(std::max(0, sms)) * U32(std::max(0, perSm));
+    }
+    // The samples of a launch that keeps the card full (RenderOptions::fullLaunches): as many as it does in 0.15 s, one to two
+    // for each of its threads. A drag begun meanwhile waits for the one out. The user's Cobra: 82,000 samples, 0.18 s each,
+    // done in 8.6 s; at 0.3 s 131,000 in 0.25, done 0.3 s sooner; at 0.12 s 66,000 in 0.16, done 0.9 s later, and a new drag
+    // showed its first picture only 0.02 s sooner.
+    double fullLaunch() const {
+        const double threads = double(options_.launchThreads);
+        return rateHint_ > 0 ? std::clamp(rateHint_ * 0.15, threads, 2.0 * threads) : threads;
     }
 
     // Realtime's denoised pictures (the session's RealtimeDenoiser): OptiX's denoiser, its HDR model with albedo and
@@ -1621,7 +1630,8 @@ public:
         cpu::need(refineCount <= RefineInCapacity, "Too many provisional samples for one launch");
         // Tiles asked for so far land first, so every sample parked up to the last
         // readback may run again; one whose tile is still waiting parks again.
-        commitTiles();
+        if (tilesAsTheyCome_ && parkedIssued_ == parkedTail_) landHeld();
+        else commitTiles();
         const U64 parkedBegin = parkedIssued_, parkedEnd = parkedTail_;
         if (!count && parkedBegin == parkedEnd && !refineCount) return false;
         // Each sample this launch runs makes at most one provisional sample, on top of those the launches in flight may.
@@ -1945,6 +1955,54 @@ public:
     // to the GPU; landTiles() commits those asked for so far first.
     bool tileResident(U32 tile) const { return tile && tile < fine_.tileSlot.size() && fine_.tileSlot[tile] != NoSlot; }  // flat ones too
     void landTiles() { commitTiles(); }
+    // The tiles asked for sent up as far as the host holds them; the others read from the disk on threads of their own, the card
+    // going on (a level coarser there meanwhile), and sent up by a later call. True: none is still being read. A hard disk busy
+    // for another program held a drag's picture 0.65 s, and the feeder 0.5 s between two launches (a stop unseen), for ten
+    // tiles (the user's Cobra, 2026-12-23). A frame that ends has them all (commitTiles takes back those being read), and waits
+    // as ever for the first frames' tiles, loaded ahead of their asking; a drag's picture (ahead: false) leaves those to it.
+    // XPU2_SESSION_TILES_BESIDE=0: every tile waited for.
+    bool landHeld(bool ahead = true) {
+        static const bool beside = [] { const char* v = std::getenv("XPU2_SESSION_TILES_BESIDE"); return !v || std::atoi(v) != 0; }();
+        collectRead();
+        if (!fine_.tiles) return true;
+        if (!beside || fine_.awayFailed || (ahead && fine_.prefetchAt < fine_.prefetch.size())) {
+            commitTiles();
+            return true;
+        }
+        const auto missing = std::stable_partition(fine_.pending.begin(), fine_.pending.end(), [&](U32 tile) {
+            const auto& source = fine_.sources[tile];
+            return fine_.tileSlot[tile] != NoSlot || !source.mip || !source.mip->load || source.mip->pages[source.page];
+        });
+        std::vector<U32> rest(missing, fine_.pending.end());
+        fine_.pending.erase(missing, fine_.pending.end());
+        if (!fine_.pending.empty() && freeParamSlots() >= 2) sendTiles();
+        if (rest.empty()) return fine_.away.empty();
+        if (tilesRead_.valid()) {  // one reading at a time: these with the next
+            fine_.pending.insert(fine_.pending.end(), rest.begin(), rest.end());
+            return false;
+        }
+        try {
+            tilesRead_ = std::async(std::launch::async, [sources = unread(rest), node = options_.node] {
+                multi::OnNode near(node);
+                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                try {
+                    decode(sources, node);
+                } catch (...) {
+                    return false;
+                }
+                return true;
+            });
+        } catch (const std::system_error&) {  // no more threads to be had
+            fine_.pending.insert(fine_.pending.end(), rest.begin(), rest.end());
+            commitTiles();
+            return true;
+        }
+        tilesReadOf_ = plan_;
+        fine_.away = std::move(rest);
+        return false;
+    }
+    // Whether a frame's launches go on without the tiles still on the disk (landHeld): told by each frame.
+    void tilesAsTheyCome(bool on) { tilesAsTheyCome_ = on; }
     bool partial() const { return partial_; }
     // The GPU profile (XPU2_PROFILE): the frame's clock ticks in each stage (ProfileStage), as of the last launch collected.
     const U64L* profile() const { return profile_; }
@@ -2515,6 +2573,7 @@ public:
             b = device(bytes + bytes / 4);
             return true;
         };
+        if (!beside.on && (!fine_.pending.empty() || !fine_.away.empty())) landHeld(false);  // tiles read since the last call
         rhealight::Launch L;
         L.s = job.s;
         if (job.s.store.slots) {
@@ -2621,8 +2680,8 @@ public:
             const auto* touched = static_cast<const unsigned char*>(r.read.touched->host());
             for (U32 tile = 1; tile <= fine_.tiles; ++tile)
                 if (touched[tile]) fine_.lastUse[tile] = launches_ + 1;
-            if (!fine_.pending.empty()) {
-                commitTiles();
+            if (!fine_.pending.empty() || !fine_.away.empty()) {
+                landHeld(false);
                 if (beside.on) {  // what a frame launches next, after them
                     if (!r.landed) r.landed = std::make_shared<gpu::Event>(driver);
                     gpu::Driver::check(driver.cuEventRecord_p(r.landed->value, stream_));
@@ -2944,6 +3003,8 @@ public:
     void dropScene() {
         if (!followers_.empty()) forwardOrDrop([&](GpuLane& f) { f.dropScene(); });
         driver.drain();
+        if (tilesRead_.valid()) tilesRead_.wait();  // (the tiles in hand)
+        collectRead();
         plan_.reset();
         scene_ = {};
         fine_ = {};
@@ -3909,6 +3970,10 @@ private:
         std::vector<U32> slotTile, tileSlot;
         std::vector<U64> lastUse;
         std::vector<U32> pending;
+        // Asked for and being read from the disk beside the frame (landHeld). A reading failed: read again where a launch waits
+        // for them (commitTiles), which says why.
+        std::vector<U32> away;
+        bool awayFailed = false;
         // The first frames' tiles, loaded ahead of their asking (prefetchTiles): each texture's level its meshes show
         // and the next coarser, by the kit's texture needs. Fed to pending a part at a time, into free slots only.
         std::vector<U32> prefetch;
@@ -4288,12 +4353,87 @@ private:
         const size_t left = driver.pinnedCap > driver.pinnedBytes ? driver.pinnedCap - driver.pinnedBytes : 0;
         return std::min(most, left / 4);
     }
+    // A reading beside the frame (landHeld) that is over: its tiles at hand, and the plan it was for let go. Asked by every launch,
+    // whichever frame's, and as a scene goes, so that no scene outlives its last picture for it.
+    void collectRead() {
+        if (!tilesRead_.valid() || tilesRead_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        const bool read = tilesRead_.get();
+        tilesReadOf_.reset();
+        if (fine_.away.empty()) return;  // taken back (commitTiles), or another scene's
+        fine_.awayFailed = !read;
+        fine_.pending.insert(fine_.pending.begin(), fine_.away.begin(), fine_.away.end());
+        fine_.away.clear();
+    }
+    // What is to be decoded for tiles the host has yet to hold: one tile of each region (host_texture.h's Pyramid::region: the
+    // file's own tile, which the read decodes whole, keeping every tile of ours in it), so that no thread waits on another's
+    // read; and the files taken in turn, as OpenImageIO reads one file's tiles one at a time.
+    std::vector<Fine::Source> unread(const std::vector<U32>& tiles) const {
+        std::set<std::pair<const void*, uint64_t>> seen;
+        std::unordered_map<const void*, size_t> fileAt;
+        std::vector<std::vector<Fine::Source>> byFile;
+        for (U32 tile : tiles) {
+            const auto& source = fine_.sources[tile];
+            if (!source.mip || !source.mip->load || source.mip->pages[source.page]) continue;
+            if (!seen.insert({source.mip->loader, texture::Pyramid::regionOf(source.mip->loader, source.page)}).second) continue;
+            const auto at = fileAt.emplace(texture::Pyramid::of(source.mip->loader), byFile.size());
+            if (at.second) byFile.emplace_back();
+            byFile[at.first->second].push_back(source);
+        }
+        std::vector<Fine::Source> missing;
+        for (size_t round = 0, left = 1; left; ++round) {
+            left = 0;
+            for (const auto& file : byFile)
+                if (round < file.size()) missing.push_back(file[round]), ++left;
+        }
+        return missing;
+    }
+    // Decoded on several threads at once, at the caller's priority; back once they are.
+    static void decode(const std::vector<Fine::Source>& missing, int node) {
+        const unsigned threads = unsigned(std::min<size_t>(missing.size(), std::max(1u, std::thread::hardware_concurrency() / 2)));
+        const int priority = GetThreadPriority(GetCurrentThread());
+        std::atomic<size_t> next{0};
+        // A tile that cannot be read is the frame's failure, said with its reason, once every thread has left: thrown past
+        // threads still running, on this thread or theirs, it ended the process with nothing said ("terminate called").
+        std::mutex failing;
+        std::exception_ptr failed;
+        auto work = [&] {
+            try {
+                for (size_t k; (k = next++) < missing.size();) missing[k].mip->load(missing[k].mip->loader, 0, missing[k].page);
+            } catch (...) {
+                std::lock_guard<std::mutex> lock(failing);
+                if (!failed) failed = std::current_exception();
+                next = missing.size();
+            }
+        };
+        std::vector<std::thread> pool;
+        try {
+            for (unsigned k = 1; k < threads; ++k)
+                pool.emplace_back([&] {
+                    multi::OnNode near(node);
+                    if (priority != THREAD_PRIORITY_ERROR_RETURN) SetThreadPriority(GetCurrentThread(), priority);
+                    work();
+                });
+        } catch (const std::system_error&) {
+            // No more threads to be had: those there are, and this one, do the work.
+        }
+        if (threads) work();
+        for (auto& t : pool) t.join();
+        if (failed) std::rethrow_exception(failed);
+    }
     void commitTiles() {
         // A commit takes a launch parameter slot (its load's launch): one is always left for the next sample launch, or
         // the scheduler, having found the card ready, could find no slot when it queued its launch ("GPU launch
         // backpressure"; an ocean's tiles in a realtime preview, 2026-12-10). The tiles stay asked for until the next.
+        collectRead();
         if (freeParamSlots() < 2) return;
+        // Those being read beside the frame among them: whoever wants a tile another thread reads waits for that read (loadTile).
+        fine_.pending.insert(fine_.pending.begin(), fine_.away.begin(), fine_.away.end());
+        fine_.away.clear();
         prefetchTiles();
+        sendTiles();
+    }
+    // The tiles pending decoded where the host has yet to, and sent up.
+    void sendTiles() {
         if (fine_.pending.empty()) return;
         // A tile asked for that is resident meanwhile (loaded ahead while a launch already in flight asked for it) is not
         // loaded twice.
@@ -4309,64 +4449,9 @@ private:
             fine_.pending.resize(batch);
         }
         std::vector<TileUpdate> updates;
-        // Tiles not yet decoded on the host (a level read on demand) decoded first, on several threads at once, at the feeder's
-        // priority (async_render.h): the card waits for them. One tile of each region (host_texture.h's Pyramid::region: the
-        // file's own tile, which the read decodes whole, keeping every tile of ours in it), so that no thread waits on
-        // another's read; and the files taken in turn, as OpenImageIO reads one file's tiles one at a time.
-        {
-            std::vector<U32> missing;
-            {
-                std::set<std::pair<const void*, uint64_t>> seen;
-                std::unordered_map<const void*, size_t> fileAt;
-                std::vector<std::vector<U32>> byFile;
-                for (size_t k = 0; k < fine_.pending.size(); ++k) {
-                    const auto& source = fine_.sources[fine_.pending[k]];
-                    if (!source.mip || !source.mip->load || source.mip->pages[source.page]) continue;
-                    if (!seen.insert({source.mip->loader, texture::Pyramid::regionOf(source.mip->loader, source.page)}).second) continue;
-                    const auto at = fileAt.emplace(texture::Pyramid::of(source.mip->loader), byFile.size());
-                    if (at.second) byFile.emplace_back();
-                    byFile[at.first->second].push_back(fine_.pending[k]);
-                }
-                for (size_t round = 0, left = 1; left; ++round) {
-                    left = 0;
-                    for (const auto& file : byFile)
-                        if (round < file.size()) missing.push_back(file[round]), ++left;
-                }
-            }
-            const unsigned threads = unsigned(std::min<size_t>(missing.size(), std::max(1u, std::thread::hardware_concurrency() / 2)));
-            const int priority = GetThreadPriority(GetCurrentThread());
-            std::atomic<size_t> next{0};
-            // A tile that cannot be read is the frame's failure, said with its reason, once every thread has left: thrown past
-            // threads still running, on this thread or theirs, it ended the process with nothing said ("terminate called").
-            std::mutex failing;
-            std::exception_ptr failed;
-            auto work = [&] {
-                try {
-                    for (size_t k; (k = next++) < missing.size();) {
-                        const auto& source = fine_.sources[missing[k]];
-                        source.mip->load(source.mip->loader, 0, source.page);
-                    }
-                } catch (...) {
-                    std::lock_guard<std::mutex> lock(failing);
-                    if (!failed) failed = std::current_exception();
-                    next = missing.size();
-                }
-            };
-            std::vector<std::thread> pool;
-            try {
-                for (unsigned k = 1; k < threads; ++k)
-                    pool.emplace_back([&] {
-                        multi::OnNode near(options_.node);
-                        if (priority != THREAD_PRIORITY_ERROR_RETURN) SetThreadPriority(GetCurrentThread(), priority);
-                        work();
-                    });
-            } catch (const std::system_error&) {
-                // No more threads to be had: those there are, and this one, do the work.
-            }
-            if (threads) work();
-            for (auto& t : pool) t.join();
-            if (failed) std::rethrow_exception(failed);
-        }
+        // Those not yet decoded on the host (a level read on demand) decoded first, at the feeder's priority (async_render.h): the
+        // card waits for them.
+        decode(unread(fine_.pending), options_.node);
         // Each kind's least recently used resident tiles, not the ones asked for now, as many as its slots are short.
         std::vector<size_t> wanted(fine_.classes.size(), 0);
         for (U32 tile : fine_.pending) {
@@ -4817,6 +4902,10 @@ private:
     // Partial shading: on this frame; each launch thread's mark; the provisional samples' ring (pinned), the host's
     // place in it and those read but not yet taken; each launch slot's provisional samples to render again.
     bool partial_ = false;
+    // Tiles being read beside the frame (landHeld): the plan their levels belong to, kept while they are, and the reading.
+    bool tilesAsTheyCome_ = false;
+    cpu::PlanView tilesReadOf_;
+    std::future<bool> tilesRead_;
     bool exceptionLogged_ = false;  // the diagnostic's first exception logged
     U64L profile_[ProfileStages] = {};
     B lowFlags_, refines_;

@@ -99,7 +99,9 @@ class CoarseRenders(unittest.TestCase):
         self.assertIn('firstOptions.cutShortOnCancel = true;', session)
         render = (XPU2 / 'async_render.h').read_text(encoding='utf-8')
         self.assertIn('if (cancelled && failure.empty() && useGpu && (o.abandonOnCancel ? o.cutOnAbandon : o.cutShortOnCancel)) {', render)
-        self.assertIn('gpu_->ready() && !(o.cutShortOnCancel && gpu_->inFlight())', render)
+        # One launch out, not two, where a stop cuts it short; and in Rhea's passes in order (2026-12-23), a new drag
+        # waiting for the one that is out.
+        self.assertIn('gpu_->ready() && !((o.cutShortOnCancel || (full && state.inOrder())) && gpu_->inFlight())', render)
         gpu = (XPU2 / 'async_gpu.h').read_text(encoding='utf-8')
         self.assertIn('void cutShort() {', gpu)
         self.assertIn('driver.cuEventQuery_p(cutDone_->value);', gpu)
