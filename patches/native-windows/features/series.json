@@ -405,6 +405,10 @@
     {
       "patch": "vintage-camera.moonray.patch",
       "repo": "upstream/openmoonray/moonray/moonray"
+    },
+    {
+      "patch": "settled-filters.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray"
     }
   ]
 }

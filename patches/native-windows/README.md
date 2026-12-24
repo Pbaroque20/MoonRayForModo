@@ -1069,3 +1069,53 @@ the two panels look the same in MoonRay and XPU2, and the unflipped panel is as 
 difference 0.000003). A first version (never released) made such hits entering outright, which also turned a Two Sided
 map's back colour into its front one and changed render booleans; `tools/port_open_mesh_refraction.py` takes it back out.
 Off, MoonRay is as its source has it.
+
+## `features/settled-filters.moonray.patch`: display filters of a tile once its light is in (`MOONRAY_MODO_SETTLED_FILTERS`)
+
+A patch of its own, by no script, behind a switch of its own (the plugin's preference, on by default). With it go
+`native-port/modo_tile_work.h`, `modo_pass_preview.h`, `modo_output_picture.h` and the session (`persistent_session.inc`).
+
+### What MoonRay does
+
+While a frame renders, a worker that has sent a tile's camera rays off marks the tile (`requestTileUpdate`) and runs the
+display filters on it at once (`runDisplayFiltersTile`, end of `renderTile`), from a copy of the whole picture. At the end
+of a pass the filters run again on the tiles still marked (`runDisplayFiltersEndOfPass`).
+
+### Why that fails
+
+In vector mode a tile's light is then still in the ray, shade and radiance queues, and in XPU mode on the graphics card.
+The tile was filtered dark, or as the pass before had it, and its mark was gone, so the end of the pass left it alone: dark
+squares, up to a whole pass long (the user, 2026-12-24). In XPU mode most tiles of the first passes were. Two more:
+
+- the run at a pass's end stops one tile short (`getTiles()->size() - 1u`): the picture's last tile, at the top right, has
+  its filters from the run in `renderTile` alone. The run for files (`RenderContext::runDisplayFiltersBatch`) takes them all.
+- the marks are bits of a `std::vector<bool>`, which all workers set at once (`DisplayFilterDriver`'s `mUpdateMask`): 64
+  tiles share a word, and one's mark is lost now and then. That tile keeps an older film for a pass, or for good: a finished
+  preview in vector mode had one tile of 2,000 up to 0.11 off.
+
+### The change
+
+In a preview session, with the switch on:
+
+- XPU: no filters in `renderTile`; at each pass's end, all queues empty (`renderPasses`, where the beauty is snapshot for
+  the session), every tile is marked and filtered, and the beauty and the picture of the buffer the session shows are
+  handed over together. Coarse and fine passes are not run together while there are filters (`clampPasses`), so each has an end.
+- Vector: the tile's outstanding work is counted as in XPU mode (`ModoTileWork`: its rays and shadow rays are now counted
+  in both modes, and so are the entries of the AOV queue), and only tiles with none left are filtered: by one worker at a
+  time, ten times a second at most and in a quarter of its time, for the whole picture is copied first. At each pass's end
+  every tile is filtered.
+- the last tile is filtered too.
+
+Scalar mode finishes a tile's light before it filters it, and is as MoonRay has it, but for the last tile. A render to a
+file filters its finished picture in one run of its own, as before. Off, MoonRay is as its source has it. The other
+buffers a session shows (diffuse, normals and the rest) wait for their light too, whatever the switch says: that is the
+session's own code, not MoonRay's.
+
+### How it was checked
+
+A scene of 2,000 tiles with a film, in a preview session. XPU: every film of a render, tile by tile, against the film made
+afresh from the beauty shown with it (`modo_display_filters.exe`): not one value apart, but in two of the coarse passes,
+where MoonRay fills in the beauty and the filters' input by two rules of its own. Vector: the finished film is that of the
+finished beauty in every tile, and half way through the preview is nearly twice as near the finished picture as before
+(0.15 against 0.24 after four seconds of twelve). The render takes as long as before in both (960 x 1200 in XPU mode: 17.2
+and 16.8 s with the switch on, 17.2 and 16.5 s off). `tests/test_settled_filters.py` holds the patch and the switch.

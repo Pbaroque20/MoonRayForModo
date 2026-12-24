@@ -21,6 +21,7 @@
 #include "modo_protocol_line.h"
 #include <sstream>
 #include "modo_shared_image.h"
+#include "modo_output_picture.h"
 #include "modo_pass_preview.h"
 #include "modo_tile_work.h"
 #include "modo_scene_memory.h"
@@ -104,9 +105,18 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                 std::string asked;
                 rndr::getRenderDriver()->setModoImportant(bool(important>>asked) && asked=="1");
             }
+            // The view the host shows: the beauty, or another of the render's outputs, by its name.
+            auto selectedView=[&]() {
+                std::string key="beauty",selected;
+                std::ifstream view(fs::u8path(directory)/"view.txt");
+                if(std::getline(view,selected) && !selected.empty() && selected.size()<=64 &&
+                   std::all_of(selected.begin(),selected.end(),[](unsigned char c){return std::isalnum(c)||c=='_';}))key=selected;
+                return key;
+            };
             auto& passView = *modoPassPreview();
             passView.reset();
-            unsigned seenPass = 0;
+            passView.show(selectedView());
+            unsigned seenPass = 0, seenOutput = 0;
             const auto prep = context->startFrame();
             if (prep == rndr::RenderContext::RP_RESULT::FINISHED) {
                 auto driver = rndr::getRenderDriver();
@@ -147,13 +157,6 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                 unsigned lastFilmActivity=0;
                 bool published=false;
                 std::string lastView;
-                auto selectedView=[&]() {
-                    std::string key="beauty",selected;
-                    std::ifstream view(fs::u8path(directory)/"view.txt");
-                    if(std::getline(view,selected) && !selected.empty() && selected.size()<=64 &&
-                       std::all_of(selected.begin(),selected.end(),[](unsigned char c){return std::isalnum(c)||c=='_';}))key=selected;
-                    return key;
-                };
                 // What the host asks to be handed at one asking, as the render goes on: its number, then the
                 // views. Asked for when a render is stopped part way and its picture is to be kept.
                 auto heldRequest=[&]() {
@@ -188,61 +191,52 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                 std::map<std::string,HeldView> heldViews;
                 ModoTileWork::Snapshot tileStamps;
                 bool finished=false;
+                bool partView=false; // The view was last taken in the middle of a pass (XPU), of the tiles at rest.
 
                 auto snapshot = [&](const std::string& key) -> bool {
                     if(useShared && !sharedImage.ready())return false;
                     const auto preview=fs::u8path(directory)/("preview_"+id+"_"+key+".pfm");
                     if (fs::exists(preview) || !context->isFrameReadyForDisplay()) return false;
-                    // Snapshot sample coverage BEFORE color. Coverage alpha is unrelated:
-                    // the environment can have zero alpha and valid, sampled RGB.
                     scene_rdl2::fb_util::FloatBuffer sampleWeights;
                     scene_rdl2::fb_util::RenderBuffer pixels;
-                    // Both modes start with a drained image. Only periodic
-                    // Linux previews may subsequently copy settled film tiles.
-                    const bool xpuBeauty = xpu && !finished && key == "beauty";
+                    ModoOutputPicture output;
+                    const bool isBeauty = key == "beauty";
                     const bool repeat = !heldViews.count(key) || (passOnly && (!holdKeys.empty() || key != lastView));
-                    const bool stable = xpuBeauty && passView.read(pixels, seenPass, repeat);
-                    if (xpuBeauty && (!seenPass || (passOnly && !stable))) return false;
+                    // XPU: a picture of a pass's end, all of its light in it, and nothing before the first. Of the film
+                    // as it stands are periodic Linux previews alone, a view changed to in the middle of a pass, and
+                    // the buffers handed over at a stop.
+                    const bool ofPass = xpu && !finished && (isBeauty ? passView.read(pixels, seenPass, repeat)
+                                                                      : passView.read(key, output, seenOutput, repeat));
+                    if (xpu && !finished && !ofPass && (isBeauty || holdKeys.empty()) &&
+                        (!passView.newerThan(0) || (passOnly && (isBeauty || passView.current(key))))) return false;
                     auto& tileWork = *modoTileWork();
-                    if (xpuBeauty && !stable) {
-                        // A denominator can be unchanged for many frames while GPU
-                        // lighting is in flight. Only advance an entire 8x8 tile
-                        // if it was idle throughout this particular film copy.
-                        tileWork.before(tileStamps);
+                    // A denominator can be unchanged for many frames while lighting is in
+                    // flight, in XPU mode and in vector mode. Only advance an entire 8x8
+                    // tile if it was idle throughout this particular film copy.
+                    const bool byTiles = !ofPass && !finished && tileWork.enabled();
+                    // In scalar mode, and of a finished frame: snapshot sample coverage BEFORE color. Coverage alpha
+                    // is unrelated: the environment can have zero alpha and valid, sampled RGB.
+                    const bool byWeights = !ofPass && !byTiles;
+                    bool filtered = false;
+                    if (byTiles) tileWork.before(tileStamps);
+                    if (byWeights) driver->snapshotWeightBuffer(&sampleWeights, true, false);
+                    if (!ofPass) {
                         context->snapshotRenderBuffer(&pixels, true, false, false);
-                        tileWork.after(tileStamps);
-                    } else if (!stable) {
-                        driver->snapshotWeightBuffer(&sampleWeights, true, false);
-                        context->snapshotRenderBuffer(&pixels, true, false, false);
+                        if (!isBeauty && !modoOutputPicture(*context, key, pixels, output, &filtered)) return false;
                     }
-                    if (!pixels.getWidth() || !pixels.getHeight()) return false;
-                    scene_rdl2::fb_util::VariablePixelBuffer aov;
-                    unsigned channels=0;
-                    if (key!="beauty") {
-                        const auto* outputs=context->getRenderOutputDriver();
-                        for (unsigned i=0;i<outputs->getNumberOfRenderOutputs();++i) {
-                            if (outputs->getRenderOutput(i)->getName()!="/modo/preview/"+key) continue;
-                            if (outputs->requiresDeepBuffer(i)||outputs->requiresCryptomatteBuffer(i)) break;
-                            scene_rdl2::fb_util::HeatMapBuffer heat;
-                            scene_rdl2::fb_util::FloatBuffer weight;
-                            scene_rdl2::fb_util::RenderBuffer odd;
-                            if(outputs->requiresHeatMap(i))context->snapshotHeatMapBuffer(&heat,true,false);
-                            if(outputs->requiresWeightBuffer(i))context->snapshotWeightBuffer(&weight,true,false);
-                            if(outputs->requiresRenderBufferOdd(i))context->snapshotRenderBufferOdd(&odd,true,false);
-                            context->snapshotRenderOutput(&aov,i,&pixels,&pixels,
-                                outputs->requiresHeatMap(i)?&heat:nullptr,outputs->requiresWeightBuffer(i)?&weight:nullptr,
-                                outputs->requiresRenderBufferOdd(i)?&odd:nullptr,true,false);
-                            channels=outputs->getNumberOfChannels(i);break;
-                        }
-                        if (!channels || channels>3 || aov.getWidth()!=pixels.getWidth() || aov.getHeight()!=pixels.getHeight()) return false;
-                    }
-                    if(!xpuBeauty && (sampleWeights.getWidth()!=pixels.getWidth() || sampleWeights.getHeight()!=pixels.getHeight()))return false;
+                    if (byTiles) tileWork.after(tileStamps);
+                    // What a display filter has made of tiles at rest is whole at any time.
+                    filtered = filtered && modoSettledFilters();
+                    const unsigned wide=isBeauty?pixels.getWidth():output.pixels.getWidth();
+                    const unsigned high=isBeauty?pixels.getHeight():output.pixels.getHeight();
+                    if (!wide || !high) return false;
+                    if(byWeights && (sampleWeights.getWidth()!=wide || sampleWeights.getHeight()!=high))return false;
                     // Coverage again, after the colours: where it differs from before, a worker
                     // touched the pixel in between.
                     scene_rdl2::fb_util::FloatBuffer weightsAfter;
-                    if(!xpuBeauty)driver->snapshotWeightBuffer(&weightsAfter, true, false);
-                    const bool compare=weightsAfter.getWidth()==pixels.getWidth() && weightsAfter.getHeight()==pixels.getHeight();
-                    const size_t count=size_t(pixels.getWidth())*pixels.getHeight();
+                    if(byWeights)driver->snapshotWeightBuffer(&weightsAfter, true, false);
+                    const bool compare=weightsAfter.getWidth()==wide && weightsAfter.getHeight()==high;
+                    const size_t count=size_t(wide)*high;
                     if(!heldViews.count(key) && heldViews.size()>=6)heldViews.clear();
                     HeldView& held=heldViews[key];
                     std::vector<float>& steady=held.steady;
@@ -250,21 +244,32 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                     if(steady.size()!=count*3){
                         steady.assign(count*3,std::numeric_limits<float>::quiet_NaN());
                     }
-                    if(!xpuBeauty && sampledBefore.size()!=count)
+                    if(byWeights && sampledBefore.size()!=count)
                         sampledBefore.assign(count,std::numeric_limits<float>::quiet_NaN());
                     size_t missingSamples=0;
+                    auto valueAt=[&](unsigned x,unsigned y,float* rgb) {
+                        if(isBeauty){const auto& pixel=pixels.getRow(y)[x];rgb[0]=pixel[0];rgb[1]=pixel[1];rgb[2]=pixel[2];return;}
+                        const unsigned channels=output.channels;
+                        const float* value=reinterpret_cast<const float*>(output.pixels.getData())+(size_t(y)*wide+x)*channels;
+                        rgb[0]=value[0];rgb[1]=channels>1?value[1]:value[0];rgb[2]=channels>2?value[2]:(channels==1?value[0]:0);
+                    };
                     auto readPixel=[&](size_t i,float* rgb) {
-                        const unsigned x=i%pixels.getWidth(),y=i/pixels.getWidth();
-                        const auto& pixel=pixels.getRow(y)[x];
-                        rgb[0]=pixel[0];rgb[1]=pixel[1];rgb[2]=pixel[2];
+                        const unsigned x=i%wide,y=i/wide;
                         float* kept=&steady[i*3];
-                        if(xpuBeauty) {
-                            if (stable || tileWork.ready(tileStamps, x, y)) std::copy_n(rgb, 3, kept);
-                            else std::copy_n(kept, 3, rgb);
-                            return;
+                        if(!byWeights) {
+                            if (ofPass || filtered || tileWork.ready(tileStamps, x, y)) {
+                                valueAt(x,y,rgb);std::copy_n(rgb, 3, kept);return;
+                            }
+                            if (!std::isnan(kept[0])) {std::copy_n(kept, 3, rgb);return;}
+                            // A tile not yet seen at rest in this view is drawn from one beside it that is, for as long
+                            // as that lasts, rather than dark. (Under 0 these are past the picture's end.) What is
+                            // handed over at a stop is the denoiser's guides, first hits that need no light: as they stand.
+                            const unsigned beside[4][2]={{x-8,y},{x+8,y},{x,y-8},{x,y+8}};
+                            if (holdKeys.empty()) for (const auto& at : beside)
+                                if (at[0]<wide && at[1]<high && tileWork.ready(tileStamps, at[0], at[1])) {valueAt(at[0],at[1],rgb);return;}
+                            valueAt(x,y,rgb);return;
                         }
-                        if(channels){const float* value=reinterpret_cast<const float*>(aov.getData())+i*channels;
-                            rgb[0]=value[0];rgb[1]=channels>1?value[1]:value[0];rgb[2]=channels>2?value[2]:(channels==1?value[0]:0);}
+                        valueAt(x,y,rgb);
                         // Preserve MoonRay's coarse-pass reconstruction; do not replace
                         // it using a weight snapshot captured at a different instant.
                         if(!(sampleWeights.getRow(y)[x]>0.f))++missingSamples;
@@ -295,11 +300,12 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                             reportedMissingSamples=true;
                         }
                     };
-                    if(useShared && sharedImage.publish(id,key,pixels.getWidth(),pixels.getHeight(),readPixel)){reportMissing();return true;}
+                    partView = xpu && byTiles && !filtered;
+                    if(useShared && sharedImage.publish(id,key,wide,high,readPixel)){reportMissing();return true;}
                     const auto temporary = fs::u8path(directory) / ("preview_" + id + ".tmp");
                     std::ofstream file(temporary, std::ios::binary);
-                    file << "PF\n" << pixels.getWidth() << " " << pixels.getHeight() << "\n-1.0\n";
-                    for (size_t i=0; i<size_t(pixels.getWidth())*pixels.getHeight(); ++i) {
+                    file << "PF\n" << wide << " " << high << "\n-1.0\n";
+                    for (size_t i=0; i<count; ++i) {
                         float rgb[3];readPixel(i,rgb);
                         file.write(reinterpret_cast<const char*>(rgb), sizeof(rgb));
                     }
@@ -350,12 +356,15 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                     const bool snapshotIntervalElapsed = (now - lastSnapshot) >= interval;
                     const bool renderSamplesPending = filmActivity != lastFilmActivity;
                     const bool roChanged = key != lastView;
+                    if (roChanged) passView.show(key);
                     const bool readyForDisplay = context->isFrameReadyForDisplay();
-                    const bool completedBeauty = passOnly && key == "beauty";
-                    const bool newPass = completedBeauty && passView.newerThan(seenPass);
+                    const bool newPass = xpu && (key == "beauty" ? passOnly && passView.newerThan(seenPass)
+                                                                 : passView.newerThan(key, seenOutput));
                     const bool limitedBeauty = linuxLimited && key == "beauty";
                     const bool beautyDue = limitedBeauty && now - lastBeauty >= beautyInterval;
-                    const bool refresh = windowsXpu && completedBeauty
+                    // Windows XPU shows its passes, of every buffer; one first asked for in the middle of a pass is
+                    // taken again as its tiles come to rest, until that pass is done.
+                    const bool refresh = windowsXpu && !partView
                         ? (roChanged || newPass)
                         : xpu ? ((snapshotIntervalElapsed && (renderSamplesPending || (beautyDue && beautyPending))) ||
                                  roChanged || newPass)

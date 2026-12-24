@@ -41,7 +41,7 @@ from PySide2 import QtGui  # noqa: E402
 RENDER_VARIABLES = ['LINUX_XPU_COMPLETED_ONLY', 'TOON_TERMINATOR', 'TOON_ALBEDO', 'DENOISE_CLEAN_GUIDES', 'CRYPTO_VOLUMES', 'FOG_ALPHA', 'CRYPTO_ONCE',
                     'CAMERA_LIGHT_LPE', 'MIRRORED_MESHES', 'SCALAR_EMISSION', 'SHADOW_CATCHER', 'GLASS_ALPHA', 'FLAKE_CACHES',
                     'MIRROR_OUTSIDE_TOTAL', 'THIN_GLASS_SHADOWS', 'OPEN_MESH_REFRACTION', 'TILT_SHIFT', 'DISPLACED_HARD_EDGES', 'DSO_SEARCH',
-                    'USD_SPECULAR', 'OPAQUE_ALPHA', 'TRANSMISSION_ROUGHNESS', 'SRGB_CURVE']
+                    'USD_SPECULAR', 'OPAQUE_ALPHA', 'TRANSMISSION_ROUGHNESS', 'SRGB_CURVE', 'SETTLED_FILTERS']
 KIT_VARIABLES = ['LOW_LATENCY', 'LIGHT_MOTION', 'EIGHT_BIT_TEXTURES', 'NGON_EARS', 'BUMP_NODE',
                  'ENVIRONMENT_PROJECTIONS', 'OCEAN', 'OCEAN_SPLIT', 'VDB_BLACKBODY', 'VDB_SEQUENCES', 'ALEMBIC_IMPORT',
                  'BINARY_GEOMETRY', 'DRAIN', 'SURFACE_PROJECTIONS']
@@ -62,7 +62,7 @@ PREFERENCES = ['low_latency', 'binary_geometry', 'drain_tiles', 'toon_terminator
                'light_motion', 'crypto_volumes', 'fog_alpha', 'camera_light_lpe', 'mirrored_meshes',
                'vdb_blackbody', 'vdb_sequences', 'alembic_import', 'scalar_emission', 'tilt_shift', 'displaced_hard_edges',
                'eight_bit_textures', 'srgb_curve', 'filter_inputs', 'toon_close_gaps', 'toon_smooth_lines', 'toon_ink_color',
-               'toon_lines_apart', 'crypto_once', 'dso_search']
+               'toon_lines_apart', 'crypto_once', 'settled_filters', 'dso_search']
 
 # Overrides no cell's beauty can judge, and how each is to be checked instead.
 NOT_BY_PICTURE = {
@@ -80,6 +80,8 @@ NOT_BY_PICTURE = {
     'MOONRAY_MODO_DENOISE_CLEAN_GUIDES': 'denoise.exe run on a textured noisy render: less residual noise on',
     'MOONRAY_MODO_CRYPTO_VOLUMES': 'Cryptomatte AOV: fog has its own matte on',
     'MOONRAY_MODO_CRYPTO_ONCE': 'Cryptomatte AOV in vector/XPU: coverage per pixel sums to 1 on',
+    'MOONRAY_MODO_SETTLED_FILTERS': 'a preview of a display filter in vector/XPU while it renders: no dark tiles on, and with XPU '
+        'each film is the one of the beauty shown with it (the finished picture is the same either way)',
     'MOONRAY_MODO_CAMERA_LIGHT_LPE': 'Environment background LPE output not black in vector/XPU on',
     'MOONRAY_MODO_GLASS_ALPHA (MoonLightIPR)': 'the judge reads no MoonLightIPR alpha: its glass alpha by the alpha output of the session',
     'MOONRAY_MODO_FOG_ALPHA': 'alpha: fog in front of a presence 0.4 pane against the sky, 0.76 on, 0.40 off',

@@ -1413,7 +1413,7 @@ Besides the patches that build MoonRay on Windows, the plugin changes MoonRay wh
 slowly for an artist: twenty-eight MoonRay Source Overrides (one of them new in 0.5.6.2, two new in 0.5.6.3), each a checkbox in Preferences (MoonRay, MoonRay Source Overrides;
 Auto's is under XPU), on by default; off renders as MoonRay's source does. Low-latency rendering, geometry loaded as binary,
 smooth toon edges on coarse meshes, toon materials that denoise cleanly, the denoiser's guides cleaned first, toon lines
-without gaps and apart from the shading, display filters given the inputs they need, n-gons triangulated cleanly,
+without gaps and apart from the shading, display filters given the inputs they need and made once their light is in, n-gons triangulated cleanly,
 blurred moving lights, fog in Cryptomatte, fog in front of see-through surfaces in alpha, lights seen by the camera in light outputs, each Cryptomatte sample
 counted once, a stopped render finishing the tiles in hand, UsdPreviewSurface's specular colour, images without alpha
 read as opaque, rough glass under a smooth surface, Auto rendering on the graphics card first, ocean waves, and, new in 0.5.6, a tilt-shift camera and premultiplied OpenEXR alpha; new in 0.5.6.1, shadow catchers and glass in alpha; new in 0.5.6.2, dense glitter in Vector and XPU. A few additions have no

@@ -476,9 +476,9 @@ class XPU2(unittest.TestCase):
 
 
 class Native(unittest.TestCase):
-    def test_the_feature_patch_is_last(self):
+    def test_the_feature_patch_is_in_the_series(self):
         series = json.loads((ROOT / 'patches/native-windows/features/series.json').read_text())
-        self.assertEqual(series['patches'][-1]['patch'], 'vintage-camera.moonray.patch')
+        self.assertEqual([held['patch'] for held in series['patches']].count('vintage-camera.moonray.patch'), 1)
         patch_text = (ROOT / 'patches/native-windows/features/vintage-camera.moonray.patch').read_text(encoding='utf-8')
         self.assertIn('new VintageCamera(rdlCamera)', patch_text)
         self.assertIn('helios::primary.red', patch_text)

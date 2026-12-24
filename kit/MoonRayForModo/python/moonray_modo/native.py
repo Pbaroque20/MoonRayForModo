@@ -200,6 +200,8 @@ def environment(directory):
     # (crypto_once).
     env['MOONRAY_MODO_FOG_ALPHA'] = '1' if fog_alpha() else '0'
     env['MOONRAY_MODO_CRYPTO_ONCE'] = '1' if crypto_once() else '0'
+    # The preview's display filters made of a tile once its light is in, in vector and XPU modes (settled_filters).
+    env['MOONRAY_MODO_SETTLED_FILTERS'] = '1' if settled_filters() else '0'
     # A light seen by a camera ray past every surface, in light path expressions (camera_light_lpe).
     env['MOONRAY_MODO_CAMERA_LIGHT_LPE'] = '1' if camera_light_lpe() else '0'
     # A mesh its placement mirrors, with normals of its own, no longer black (mirrored_meshes).
@@ -708,6 +710,14 @@ def crypto_once():
     return _switch('crypto_once', 'MOONRAY_MODO_CRYPTO_ONCE')
 
 
+def settled_filters():
+    """Whether MoonRay makes the preview's display filters (a film, a halftone, toon lines) of a tile once all of the tile's light
+    is in, in its vector and XPU modes: with XPU at each pass's end, with the beauty of that pass, in vector mode as the
+    tile comes to rest. MoonRay's own makes a tile's as soon as its camera rays are sent off, their light still on the
+    way: dark squares until the pass after (the user, 2026-12-24: "also XPU seems to leave black squares")."""
+    return _switch('settled_filters', 'MOONRAY_MODO_SETTLED_FILTERS')
+
+
 def usd_specular():
     """Whether a UsdPreviewSurface material in the specular workflow reflects its specular colour; MoonRay's own gives
     that workflow no highlight at all."""
@@ -856,7 +866,7 @@ def engine_name(mode):
 
 def source_switches():
     """The MoonRay Source Overrides MoonRay reads as it starts: a session started with others is started again."""
-    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), rainbow(), booleans(), dielectrics(), round_edges(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows(), open_mesh_refraction()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve(), rotation_keys(), rotation_axis()) + tuple(
+    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), settled_filters(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), rainbow(), booleans(), dielectrics(), round_edges(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows(), open_mesh_refraction()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve(), rotation_keys(), rotation_axis()) + tuple(
         globals()[key]() for key in ('usd_specular', 'opaque_alpha', 'transmission_roughness', 'auto_xpu')) + (xpu2(), xpu2_chain(), __import__('moonray_modo.devices', fromlist=['state']).state(),
         # XPU2 started again with another Rhea radiance cache (Preferences), which it reads as it starts.
         xpu2_rhea_cache(),
