@@ -1051,7 +1051,11 @@ class Renderer(QtCore.QObject):
         # Two things this build of MoonRay draws rightly in its scalar mode only.
         slow=scalar_only(request['snapshot'])
         self.moonray_mode=None
-        xpu2_takes=bool(request.get('persistent') and mode in ('xpu','auto') and self.session.xpu2_chosen() and not getattr(self.session,'xpu2_refused',None))
+        # A scene seen through a dwVintageCamera is written for MoonRay from the start, which renders it in XPU2's place: the
+        # first was written for XPU2, with Rhea's outputs among MoonRay's, and the whole scene loaded again for the next.
+        from .entities import seen_through_vintage
+        vintage=seen_through_vintage(request['snapshot'])
+        xpu2_takes=bool(request.get('persistent') and mode in ('xpu','auto') and self.session.xpu2_chosen() and not getattr(self.session,'xpu2_refused',None)) and not vintage
         if mode!='scalar' and slow in (COOKIE,VDB_ITEM) and xpu2_takes:
             # XPU2 draws a cookie rightly: it renders the scene, and MoonRay, should XPU2 leave it the scene, does so in
             # scalar. Forced to scalar before, the cookie kept XPU2 out altogether and the preview crawled.
@@ -1065,7 +1069,7 @@ class Renderer(QtCore.QObject):
         snapshot = dict(request['snapshot'],preview_buffer=self.buffer_key,execution_mode=self.moonray_mode or mode)
         # XPU2 renders it where it is chosen, the mode is XPU or Auto and it has not left this
         # session to MoonRay.
-        snapshot['_xpu2']=bool(request.get('persistent') and mode in ('xpu','auto') and self.session.xpu2_chosen() and not getattr(self.session,'xpu2_refused',None))
+        snapshot['_xpu2']=bool(request.get('persistent') and mode in ('xpu','auto') and self.session.xpu2_chosen() and not getattr(self.session,'xpu2_refused',None)) and not vintage
         # Held for this pass: its snapshot is this copy, not the request's (self.active), which never has the mark. Read
         # from the request, a stop under Safe Denoising never asked XPU2 to save, nor kept what it saved (keep_progress,
         # _exited), and Continue rendered from the start.

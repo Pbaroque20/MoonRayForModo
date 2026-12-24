@@ -375,6 +375,33 @@ class XPU2(unittest.TestCase):
         _, submit = method(self.PERSISTENT, 'submit')
         self.assertIn('vintage_optics(text)', submit)
 
+    def test_its_scene_is_written_for_moonray_from_the_start(self):
+        # Written for XPU2 first, it had Rhea's outputs among MoonRay's, and was loaded again whole for the next picture.
+        through = {'class': 'VintageCamera', 'parameters': {'modo_render_camera': True}}
+        self.assertTrue(entities.seen_through_vintage({'entities': [through]}))
+        for scene in ({}, {'entities': None}, {'entities': [dict(through, parameters={})]}, {'entities': [dict(through, **{'class': 'PerspectiveCamera'})]}):
+            self.assertFalse(entities.seen_through_vintage(scene))
+        _, begin = method(self.PERSISTENT.with_name('render.py'), '_begin_pass')
+        self.assertEqual(begin.count(' and not vintage\n'), 2)
+        self.assertLess(begin.index("vintage=seen_through_vintage(request['snapshot'])"), begin.index("snapshot['_xpu2']=bool("))
+
+    def test_its_film_can_be_looked_at_in_realtime(self):
+        # XPU2's realtime has the beauty alone; MoonRay's, which renders this scene, every buffer (panel._limit_buffers).
+        from types import SimpleNamespace
+        from moonray_modo import native, xpu2_sampling
+        text = method(self.PERSISTENT.with_name('panel.py'), '_xpu2_realtime')[1]
+        namespace = {'__package__': 'moonray_modo', '__name__': 'moonray_modo.panel'}
+        exec(__import__('textwrap').dedent(text), namespace)
+        window = SimpleNamespace(_engine=lambda: 'moonray', _following=True)
+        self.addCleanup(xpu2_sampling.fell_back, xpu2_sampling.FALLEN[0])
+        with patch.object(native, 'xpu2', lambda *a: True):
+            xpu2_sampling.fell_back(None)
+            self.assertTrue(namespace['_xpu2_realtime'](window))
+            xpu2_sampling.fell_back("a dwVintageCamera's lens optics are traced by MoonRay alone")
+            self.assertFalse(namespace['_xpu2_realtime'](window))
+        # Told of the change either way, the list is gone over again.
+        self.assertIn('self._limit_buffers()', method(self.PERSISTENT.with_name('panel.py'), '_xpu2_fell_back')[1])
+
 
 class Native(unittest.TestCase):
     def test_the_feature_patch_is_last(self):

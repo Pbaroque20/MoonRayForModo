@@ -300,9 +300,15 @@ class Session(QtCore.QObject):
             self.xpu2_refused=VINTAGE_OPTICS
             self.status.emit('MoonRay XPU2: %s. MoonRay XPU renders this preview instead.'%VINTAGE_OPTICS)
             self.stopping=True;self.process.kill();return
+        vintage=False
+        if getattr(self,'xpu2_refused',None)==VINTAGE_OPTICS:
+            # Left to MoonRay for its dwVintageCamera: no use in XPU2 trying it again by hand, which only loaded the scene
+            # anew, and seen through another camera it is XPU2's again without being asked.
+            vintage=vintage_optics(text);retry=not vintage
+            if retry and not self.running():self.xpu2_refused=None
         if self.running() and (signature!=self.signature or isa_changed or (retry and getattr(self,'xpu2_refused',None))):
             # A preference changed (XPU2's among them), or a render started by hand (retry_xpu2): XPU2 may try again.
-            self.xpu2_refused=None
+            if not vintage:self.xpu2_refused=None
             self.stopping=True;self.process.kill();return
         if self.stopping:return
         if schedule_changed and self.running():

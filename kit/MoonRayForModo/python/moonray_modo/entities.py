@@ -1805,6 +1805,11 @@ def block(entities, entity, extra=()):
     return name, maps + lines + ['}']
 
 
+def seen_through_vintage(scene):
+    """Whether the scene is rendered through a dwVintageCamera, which MoonRay renders in XPU2's place (persistent.VINTAGE_OPTICS)."""
+    return any(e.get('class') == 'VintageCamera' and (e.get('parameters') or {}).get('modo_render_camera') for e in scene.get('entities') or ())
+
+
 def traced_vintage(scene):
     """The dwVintageCamera the scene is rendered through with its glass traced (Trace vintage optics), or None."""
     entity = render_camera(scene)

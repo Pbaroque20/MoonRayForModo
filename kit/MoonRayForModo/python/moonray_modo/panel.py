@@ -2121,9 +2121,11 @@ class Panel(Tools, QtWidgets.QWidget):
         self.buffer.setCurrentIndex(max(0,self.buffer.findData(key)));del blocker
 
     def _xpu2_realtime(self):
-        """Whether the preview is XPU2's realtime: MoonRay chosen, realtime following the scene, XPU2 rendering it."""
-        from . import native
-        return self._engine()=='moonray' and getattr(self,'_following',False) and native.xpu2()
+        """Whether the preview is XPU2's realtime: MoonRay chosen, realtime following the scene, XPU2 rendering it. Not where
+        it left the scene to MoonRay XPU, whose realtime has every buffer: a film could not be looked at in realtime, a
+        dwVintageCamera's scene being MoonRay's and the list XPU2's."""
+        from . import xpu2_sampling
+        return self._engine()=='moonray' and getattr(self,'_following',False) and xpu2_sampling.active()
 
     def _limit_buffers(self):
         """MoonLightIPR makes the beauty and, where it is asked for, a denoised beauty, and the AOVs of its own
@@ -2239,6 +2241,8 @@ class Panel(Tools, QtWidgets.QWidget):
         # Kept for a report (engine_report) once XPU2 has the preview again.
         if self._fallback_notice:self._last_failure=self._fallback_notice
         self._set_notices(getattr(self,'_notices_given',[]))
+        # The buffers listed follow (_xpu2_realtime), once the scene being handed over as this is said is on its way.
+        QtCore.QTimer.singleShot(0,lambda:None if self.disposed else self._limit_buffers())
 
     def _set_notices(self,messages):
         # What was given, kept apart from what the preview adds of the room left on the drives (_watch_room) and of the

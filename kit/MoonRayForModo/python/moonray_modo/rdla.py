@@ -1449,7 +1449,10 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         else:
             entities.emit_front_filters(scene, lines)
         for key,path in preview_files.items():
-            available=outputs.preview(scene)
+            # Each asked for by its own name: realtime has the beauty and the buffer looked at alone (outputs.preview), and
+            # the scene names the beauty whichever that is (render._begin_pass). Asked as the scene names it, every other
+            # buffer ended MoonRay's realtime with "Unknown preview buffer" (0.6.4.2 and before).
+            available=outputs.preview(dict(scene,preview_buffer=key))
             if key not in available:raise ValueError('Unknown preview buffer')
             if not path:raise ValueError('Missing preview buffer output path')
             lines += ['RenderOutput(%s) {'%string('/modo/preview/'+key),
