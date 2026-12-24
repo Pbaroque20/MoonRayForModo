@@ -1906,12 +1906,11 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     for clip in scene.items('videoStill',superType=False):
         filename=channel(clip,'filename','')
         if filename:
-            from .textures import resolve_scene_source
+            from .textures import asset_path,resolve_scene_source
             try:path,_=resolve_scene_source(filename,getattr(scene,'filename',None))
             except ValueError as exc:
                 warnings.append(str(exc));path=filename
-            from pathlib import Path
-            result['source_assets'].append(str(Path(path).resolve()))
+            result['source_assets'].append(str(asset_path(path)))
     from .entities import collect as collect_entities
     result['entities']=collect_entities(scene,warnings)
     from .camera_choice import modo_render_moonray

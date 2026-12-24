@@ -63,7 +63,11 @@ def asset_path(source):
     if held is not None and time.monotonic()-held[0]<RESOLVED_FRESH:return held[1]
     # Windows Python 3.9 rejects the UDIM token as an actual file name.
     # Resolve its directory (including short-path aliases), retaining the pattern.
-    found=source.parent.resolve()/source.name if '<UDIM>' in source.name else source.resolve()
+    try:found=source.parent.resolve()/source.name if '<UDIM>' in source.name else source.resolve()
+    except OSError:
+        # A drive that is there but not ready (an empty card reader: "The device is not ready"): the image is missing, as on
+        # a drive that is not there. The error ended the whole scene's reading (a scene made on another computer, 2026-12-24).
+        return Path(os.path.abspath(source))
     # (A path from the current folder leads elsewhere once that changes.)
     if source.is_absolute():
         if len(_ABSOLUTE)>=4096:_ABSOLUTE.clear()
