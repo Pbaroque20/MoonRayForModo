@@ -2188,9 +2188,11 @@ def emit_front_filters(scene, lines):
     held = [e for e in entities if e['class'] == 'VintageFilter' and worn & {e['name'], e['identity']}]
     if held:
         lines += ['RenderOutput(%s) {' % _string(NO_PICTURE), '  ["active"] = false,', '}']
+    from .film_told import SETTINGS
     for entity in held:
-        # Without its picture: that may be another filter's, which is not written here either.
-        glass = dict(entity, parameters={key: v for key, v in entity['parameters'].items() if key != 'input'})
+        # Without its picture: that may be another filter's, which is not written here either. Nor what its film is set to, no part
+        # of the glass: another stock leaves this text as it is (panel._films_alone).
+        glass = dict(entity, parameters={key: v for key, v in entity['parameters'].items() if key != 'input' and key not in SETTINGS})
         lines += block(entities, glass, (('input', 'RenderOutput(%s)' % _string(NO_PICTURE)),))[1]
 
 

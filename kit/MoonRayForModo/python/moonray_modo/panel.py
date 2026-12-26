@@ -3478,6 +3478,30 @@ class Panel(Tools, QtWidgets.QWidget):
         with host.by_engine(self._engine()),host.through(self._preview_camera()):
             return host.material_step(self._kept_capture,self._geometry_cache,items)
 
+    def _films_alone(self,items):
+        """A film set otherwise (a dwVintageFilter's stock, its grain, its exposure) and nothing else of the scene, in a preview
+        that is rendered without its films (Renderer.films_apart): what is kept of the scene takes its settings, and the session
+        is told of the film looked at, which it makes of the pictures it has. Read and sent as an edit, another stock held Modo a
+        quarter of a second and had the whole view rendered again from its start."""
+        kept=getattr(self,'_kept_capture',None)
+        if kept is None or not self.renderer.films_apart():return False
+        import modo
+        from .film_told import set_anew
+        found=set_anew(modo.Scene(),kept.get('entities') or (),items)
+        if found is None:return False
+        # Each scene kept has them, those that share a list still sharing one: the last sent, the one read, those made from them.
+        motion=getattr(self,'_motion_kept',None);scenes={};lists={}
+        for scene in (kept,self._geometry_cache,self._ipr_refine_scene,getattr(self,'_drag_scene',None),motion and motion[1],self.renderer.active['snapshot']):
+            if scene and scene.get('entities'):scenes[id(scene)]=scene
+        for scene in scenes.values():
+            was=scene['entities']
+            if id(was) not in lists:lists[id(was)]=(was,[found.get(entity.get('identity'),entity) for entity in was])
+            scene['entities']=lists[id(was)][1]
+        self.renderer.films_set()
+        # What the next edit is compared with, taken once the view rests.
+        self.last_digest=('a film alone',object());self._digest_later()
+        return True
+
     def _materials_as_rendered(self,items,channels):
         """Whether the materials edited (items, their MoonRay settings written: changes.tagged) render as they did when
         last edited: their settings with each graph as a render sees it (nodes.rendered), no node's place nor a node wired
@@ -4008,6 +4032,8 @@ class Panel(Tools, QtWidgets.QWidget):
             if reuse:
                 from .incremental import classify
                 reuse=classify(modo.Scene(),items,self._geometry_cache) if items else True
+            if reuse is True and items and not settling and not released and self._films_alone(items):
+                self._drag_count('a film alone');return
             sky=False
             if held and reuse is True:
                 # A physically based sky is painted again for every place its sun is put, which a drag cannot keep

@@ -45,6 +45,37 @@ def of(snapshot, key):
     return None if buffer is None else made(_of_category(snapshot, 'displayfilter')).get(buffer)
 
 
+def set_anew(scene, held, items):
+    """{id: MoonRay item} of the dwVintageFilters edited (items, by their ids) as they are set now, in a Modo scene read before
+    (held: its MoonRay items then). None where one is no film of it, or was edited in more than its film (what it reads, its glass,
+    its name, whether it renders), or has something to be said of it: the scene is read for that."""
+    from . import primitive_attributes, properties
+    from .host import render_visible
+    before, found = {entity.get('identity'): entity for entity in held if entity.get('class') == 'VintageFilter'}, {}
+    for identity in items:
+        was = before.get(identity)
+        if was is None or was.get('bindings'):
+            return None
+        said = []
+        try:
+            item = scene.item(identity)
+            if item.type != entities.item_type('VintageFilter') or item.name != was['name'] or not render_visible(item) or properties.read(item).get('map_bindings'):
+                return None
+            now = dict(was, parameters=entities.from_channels('VintageFilter', lambda channel: item.channel(channel).get(), said),
+                       attributes=primitive_attributes.read(item))
+        except (ValueError, LookupError, RuntimeError, AttributeError, TypeError):
+            return None
+        # (An input left empty is said at every reading: at the last one too.)
+        now = entities.completed_filters([now], [])
+        if said or len(now) != 1:
+            return None
+        found[identity] = now[0]
+        old, new = was['parameters'], now[0]['parameters']
+        if any(old.get(name) != new.get(name) for name in set(old) | set(new) if name not in SETTINGS):
+            return None
+    return found or None
+
+
 def line(snapshot, key, table=None):
     """What a session is told, to develop its pictures with this buffer's film; '' where that is not one it can make. table:
     the display's table a film is drawn through (display_table, of film_view.shown), its file; None: the film's numbers alone

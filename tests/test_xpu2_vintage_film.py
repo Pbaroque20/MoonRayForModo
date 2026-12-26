@@ -184,7 +184,8 @@ class Listed(unittest.TestCase):
 class Looked(unittest.TestCase):
     """render.Renderer: what XPU2's session is told of a film, and what is made of the pictures it sends."""
     NAMES = ('_xpu2_film', '_film_told', '_film_table_due', '_film_looked', '_film_made', '_film_shown', '_film_beside', '_display_table', '_filtering',
-             '_select_view', '_picture_snapshot', '_persistent_memory', '_xpu2_fallback', '_film_by_moonray', '_gathered', 'keep_progress')
+             '_select_view', '_picture_snapshot', '_persistent_memory', '_xpu2_fallback', '_film_by_moonray', '_gathered', 'keep_progress',
+             'films_apart', 'films_set')
 
     def setUp(self):
         for held in (patch('moonray_modo.display_table.table', lambda display, runtime, folder: Path('C:/tables/%s.mlt' % display['view'])),
@@ -247,6 +248,39 @@ class Looked(unittest.TestCase):
         for key, view in (('beauty', 'beauty'), (DOF, DOF)):
             session = self.look(r, key)
             self.assertEqual((session.film, session.view, r.film_key), ('', view, ''))
+
+    def test_a_film_set_otherwise_is_told_again_alone(self):
+        for key, told in ((KEY, True), (OVER, True), ('beauty', False)):
+            r = self.renderer(preview_files={'beauty': 'a file'})
+            self.look(r, key)
+            self.assertTrue(r.films_apart(), key)
+            r.active['snapshot']['entities'] = [dict(FILM, parameters=dict(FILM['parameters'], stock=2, grain=0.5)), BLUR]
+            r.films_set()
+            self.assertEqual(r.session.film.startswith(KEY + ' stock=2 ') and ' grain=0.5 ' in r.session.film, told, key)
+            self.assertEqual(r.begun, [])
+
+    def test_where_the_render_has_its_films(self):
+        """Rendered again then, as for any edit: a film among MoonRay's outputs, another filter looked at, a render to a file, one
+        about to begin or being written, one stopped."""
+        for name, more in {'an output': dict(preview_files={'beauty': 'a file', KEY: 'another'}), 'to begin': dict(pending={'a': 'request'}), 'being written': dict(writer='a thread'),
+                           'stopped': dict(canceled=True), 'closed': dict(closed=True), 'nothing yet': dict(active=None), 'no session': dict(using_session=False)}.items():
+            r = self.renderer(preview_files={'beauty': 'a file'})
+            r.buffers.key = 'beauty'
+            self.assertTrue(r.films_apart())
+            r.__dict__.update(more)
+            self.assertFalse(r.films_apart(), name)
+        r = self.renderer(preview_files={'beauty': 'a file'})
+        self.look(r, DOF)
+        self.assertFalse(r.films_apart(), 'a filter the session does not make')
+        r = self.renderer(preview_files={'beauty': 'a file'})
+        r.active['output'] = 'C:/frame.exr'
+        r.buffers.key = 'beauty'
+        self.assertFalse(r.films_apart())
+        # MoonLightIPR has none in its scene at all.
+        r = self.renderer(using_moonlightipr=True, moonlightipr=SimpleNamespace(running=lambda: True, stopping=False), film_key=KEY)
+        self.assertTrue(r.films_apart())
+        r.buffers.key = DOF
+        self.assertFalse(r.films_apart())
 
     def test_whose_the_film_is_to_make(self):
         # A render, one to a file, MoonRay's realtime, a scene XPU2 left to it: a display filter is one of the outputs there.

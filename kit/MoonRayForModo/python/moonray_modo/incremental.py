@@ -85,11 +85,21 @@ def _renders_curves(item):
     except (LookupError,RuntimeError,AttributeError,TypeError):return False
 
 
+def _judged_as(kind):
+    """The type an edited item is judged by. A native material added from Add Layer has a type of its own; it is a material
+    like the rest. MoonRay's display and light filters (a film, a Toon filter, a barn door) are as its lights are: read at each
+    reading (entities.collect), nothing of the meshes or the materials made from them. Another film chosen had the whole scene
+    read again, 1.4 s of Modo's thread on a car (2026-12-26)."""
+    if kind.startswith('material.dw.') or kind=='material.mtlx':return 'advancedMaterial'
+    from .entities import TYPE_PREFIX,catalog
+    if kind.startswith(TYPE_PREFIX) and (catalog().get(kind[len(TYPE_PREFIX):]) or {}).get('category') in ('displayfilter','lightfilter'):return 'lightMaterial'
+    return kind
+
+
 def classify(scene, identities, cache):
     if touches_particles(scene, identities, cache):
         return False
-    # A native material added from Add Layer has a type of its own; it is a material like the rest.
-    types={'advancedMaterial' if kind.startswith('material.dw.') or kind=='material.mtlx' else kind for kind in (scene.item(identity).type for identity in identities)}
+    types={_judged_as(scene.item(identity).type) for identity in identities}
     if 'mesh' in types and types<=LIGHTS|{'mesh'}:
         # Modo's evaluated geometry too, where each mesh's geometry is its own (own_geometry): the surfaces of the meshes
         # edited are read again, from themselves or from its render cache, the others kept (evaluated.capture); every

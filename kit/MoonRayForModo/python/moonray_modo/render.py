@@ -954,6 +954,19 @@ class Renderer(QtCore.QObject):
             return film_told.line(snapshot,key,table or None)
         except (KeyError,OSError,TypeError,ValueError):return ''
 
+    def films_apart(self):
+        """Whether the preview's render is made without the scene's films: none is among its outputs, and one that is looked at is
+        developed by its session from the pictures it has (film_told). A film set otherwise is then no edit of the render's."""
+        if self.closed or self.canceled or self.pending or not self.active or self.active.get('output') or getattr(self,'writer',None) is not None:return False
+        if self._filtering(self.buffers.key) and not self._film_made(self.buffers.key):return False
+        if self.using_moonlightipr:return self.moonlightipr.running() and not self.moonlightipr.stopping
+        from .entities import FILTER_PREFIX
+        return bool(self.using_session and self.session.running() and not any(key.startswith(FILTER_PREFIX) for key in getattr(self,'preview_files',None) or ()))
+
+    def films_set(self):
+        """The films of the scene shown (active) are set otherwise: the session is told of the one looked at."""
+        if self._filtering(self.buffers.key):self._select_view(self.buffers.key)
+
     def _film_table_due(self):
         """The display has been left alone: the table for the film looked at made, and the session told of it."""
         if self.closed or not self.film_key or not getattr(self,'active',None):return
