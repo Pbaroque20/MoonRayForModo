@@ -7,7 +7,7 @@ import json
 import shutil
 import tempfile
 from PySide2 import QtCore
-from . import compositor, film_view, native, outputs
+from . import compositor, entities, film_view, native, outputs
 from . import terminal
 
 
@@ -32,12 +32,12 @@ class CachedComposite(QtCore.QObject):
         if frame is None or frame.get('partial') or frame.get('snapshot', {}).get('_ipr') or compositor.trivial(graph):
             return None
         needed = compositor.buffers(graph)
-        if 'denoised_beauty' in needed and 'denoised_beauty' not in frame['files']:
-            # The denoiser has not finished, or is off: asked again when it has.
+        if any((key == 'denoised_beauty' or entities.over_denoised(key)) and key not in frame['files'] for key in needed):
+            # The denoiser has not finished, or is off: asked again when it has, and when the display filters over its
+            # picture are made (cached_filters).
             return None
         told = [compositor.signature(graph), str(frame.get('denoise_engine') if 'denoised_beauty' in needed else '')]
-        if any(key in frame.get('rendered_filters', {}) for key in needed):
-            # A display filter's picture made again over the denoised beauty (cached_filters).
+        if any(entities.over_denoised(key) for key in needed):
             told.append(str(frame.get('denoised_filters')))
         if self.films(frame, needed):
             # A film's picture taken back through the view as it now is.
@@ -47,7 +47,7 @@ class CachedComposite(QtCore.QObject):
     @staticmethod
     def films(frame, needed):
         """Which of the buffers a graph takes are a film's."""
-        return film_view.films(frame.get('snapshot')).intersection(needed, frame['files'])
+        return film_view.among(frame.get('snapshot'), [key for key in needed if key in frame['files']])
 
     def request(self, graph):
         """Have the composite made by this graph, where it is not made already. Returns nothing; the cache says when

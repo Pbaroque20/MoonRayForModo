@@ -338,10 +338,9 @@ class Renderer(QtCore.QObject):
         # gathers that one (moonlightipr_aovs).
         if moonlightipr:
             from .moonlightipr_aovs import AOVS as MOONLIGHTIPR_AOVS
-            from .entities import FILTER_PREFIX
             wanted=snapshot.get('preview_buffer','beauty')
             # A display filter's buffer stays chosen: it is made here from MoonLightIPR's pictures (live_filters).
-            if wanted not in MOONLIGHTIPR_AOVS and not wanted.startswith(FILTER_PREFIX):snapshot=dict(snapshot,preview_buffer='beauty')
+            if wanted not in MOONLIGHTIPR_AOVS and not self._filtering(wanted):snapshot=dict(snapshot,preview_buffer='beauty')
         if not output and not linear_preview:
             # MoonRay's realtime (CPU, XPU or XPU2) shows its picture as it renders: no word on buffers to come.
             self.buffers.quiet=bool(snapshot.get('_realtime') or snapshot.get('_ipr'))
@@ -824,9 +823,11 @@ class Renderer(QtCore.QObject):
         if getattr(self,'moonlightipr_compile',None) is not None:self._moonlightipr_compile_status()
         else:self.status.emit('Rendering · '+self.backend_status)
         self.moonlightipr_serial+=1
-        # MoonLightIPR denoises when its denoised beauty was the buffer chosen as the render was asked for, and then
-        # has both pictures: the denoised one and the beauty as it is rendered. Which is shown is the buffer chosen.
-        self.moonlightipr_denoises=bool(getattr(self,'moonlightipr_wanted',False)) or (self._filtering(self.buffers.key) and self._scene_denoises())
+        # MoonLightIPR denoises when its denoised beauty, or a display filter over it, was the buffer chosen as the render
+        # was asked for, and then has both pictures: the denoised one and the beauty as it is rendered. Which is shown is
+        # the buffer chosen.
+        from .entities import over_denoised
+        self.moonlightipr_denoises=bool(getattr(self,'moonlightipr_wanted',False)) or over_denoised(self.buffers.key)
         # Kept for the label beside the picture, which says how many samples a pixel it gathers.
         once=getattr(self,'moonlightipr_once',None)
         # A step of a drag: its first samples alone (DRAG_SAMPLES), flat out, the picture then held until the next step.
@@ -855,33 +856,33 @@ class Renderer(QtCore.QObject):
         self.moonlightipr.vectors(held,min(1.0,max(0.0,moment)))
 
     def _filtering(self,key):
-        from .entities import FILTER_PREFIX
-        return str(key).startswith(FILTER_PREFIX)
-
-    def _scene_denoises(self):
-        """Whether the scene names a denoiser (Render Settings > Denoiser)."""
-        try:return denoising.settings(self.active['snapshot'].get('denoising',{}))['engine']!='off'
-        except (AttributeError,KeyError,TypeError,ValueError):return False
+        """Whether a buffer is a display filter's picture, as the render has it or over the denoised beauty."""
+        from .entities import filter_buffer
+        return filter_buffer(key) is not None
 
     def _moonlightipr_look(self,key,again=False):
         """The buffer now looked at, where it is a display filter's: MoonLightIPR sends the picture it is made from, the
-        denoised one where the scene names a denoiser (the film's grain goes over the denoised picture, as MoonRay's
-        does: denoised_filters), and that goes through the filter (live_filters). again: where it was another buffer
-        before, the picture there is goes through it now (not at each edit, which says again what is looked at). Returns
-        whether it was a filter's."""
+        denoised one for the filter over the denoised beauty (entities.over_denoised: the film's grain goes over the
+        denoised picture, as MoonRay's does), and that goes through the filter (live_filters). again: where it was
+        another buffer before, the picture there is goes through it now (not at each edit, which says again what is
+        looked at). Returns whether it was a filter's."""
         if not self._filtering(key) or not self.active:
             self.live_filters.choose(None)
             return False
         again=again and key!=self.live_filters.key
         self.live_filters.choose(key,self.active['snapshot'],self.active['runtime'])
-        self.moonlightipr.view(self._scene_denoises())
+        from .entities import over_denoised
+        denoised=over_denoised(key)
+        self.moonlightipr.view(denoised)
         from .moonlightipr_aovs import kind
         picture=self.live_filters.begin()
         self.moonlightipr.aov(kind(picture),picture)
         if again:
-            # From the beauty shown last, where there is one, at once: a render stopped has no other to send.
+            # From the beauty shown last, where there is one, at once: a render stopped has no other to send. Not from the
+            # rendered one for the denoised, nor the other way about: both come under the beauty's name.
             held=(self.buffers.progressive_frames.get('beauty') or {}).get('linear',{}).get('beauty')
-            if held and picture=='beauty':self.live_filters.take((self.moonlightipr_serial,'beauty')+tuple(held))
+            if held and picture=='beauty' and getattr(self,'moonlightipr_beauty_denoised',None)==denoised:
+                self.live_filters.take((self.moonlightipr_serial,'beauty')+tuple(held))
             self.moonlightipr.again()
         return True
 
@@ -942,6 +943,7 @@ class Renderer(QtCore.QObject):
             self.buffers.show_ready(packet[2],packet[3],packet[4])
             self.frames_shown=getattr(self,'frames_shown',0)+1
             return
+        if packet[1]=='beauty':self.moonlightipr_beauty_denoised=bool(getattr(self.moonlightipr,'denoised_view',True))
         if not self.live_filters.take(packet):
             self.moonlightipr_frame=packet
             self._moonlightipr_flush()
@@ -1101,7 +1103,8 @@ class Renderer(QtCore.QObject):
         snapshot.pop('_denoise_guides',None)
         try:
             use_denoise=denoising.enabled(snapshot,bool(request['output']),request.get('linear_preview',False))
-            if denoising.guides_required(snapshot,bool(request['output']),request.get('linear_preview',False)):
+            looked=dict(snapshot,preview_buffer=request['snapshot'].get('preview_buffer','beauty'))
+            if denoising.guides_required(looked,bool(request['output']),request.get('linear_preview',False)):
                 # With fur, hair or curves in the scene, a third: how much of each pixel is those, so that the
                 # denoised picture can keep them as they were rendered.
                 fine=any(entry.get('kind')=='curves' for entry in snapshot.get('extra_geometry',[]))

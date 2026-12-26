@@ -235,6 +235,9 @@ class Session(QtCore.QObject):
         return native.engine_name((self.sent or self.latest or {}).get('mode'))
 
     def select_view(self,key):
+        # A display filter over the denoised beauty is made after the render (denoised_filters): as the render has it till then.
+        from .entities import filter_buffer
+        key=filter_buffer(key) or key
         if not key or not key.isascii() or len(key)>64 or not all(c.isalnum() or c=='_' for c in key):return
         self.view=key
         # XPU2's realtime denoises its pictures where Denoised Beauty is chosen; MoonRay kept loaded hands over its beauty.

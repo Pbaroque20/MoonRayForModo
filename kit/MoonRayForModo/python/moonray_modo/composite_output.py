@@ -102,14 +102,16 @@ def write(runtime, graph, rendered, denoised=None, scene=None, said=None):
         named = [name + '.' + c for c in 'RGB']
         return ','.join(named) if all(channel in held for channel in named) else None
     for key in compositor.buffers(graph):
+        if entities.over_denoised(key) and entities.filter_buffer(key) in filters:
+            # Over the denoised beauty: in the denoised file, by the same name (denoised_filters.saved_steps).
+            entity = filters[entities.filter_buffer(key)]
+            chosen = layer(denoised_filters.channel(entity), channel_names(runtime, denoised)) if denoised is not None and Path(denoised).is_file() else None
+            if chosen is None:
+                raise ValueError('The graph takes %s, and this render was not denoised' % (entity['name'] + entities.DENOISED_NAME))
+            files[key] = Path(denoised); channels[key] = ['--ch', chosen]
+            continue
         if key in filters:
             # Asked for by its buffer's name, it was not found and no composite was written (0.6.4.2 and before).
-            if denoised is not None and Path(denoised).is_file():
-                # Made again over the denoised beauty (denoised_filters.saved_steps), as the preview's Composite takes it.
-                chosen = layer(denoised_filters.channel(filters[key]), channel_names(runtime, denoised))
-                if chosen is not None:
-                    files[key] = Path(denoised); channels[key] = ['--ch', chosen]
-                    continue
             index = next((index for index, held in enumerate(parts) if layer(filters[key]['name'], held)), None)
             if index is None:
                 raise ValueError('The render has no %s buffer for the compositor to take' % filters[key]['name'])
@@ -149,7 +151,7 @@ def write(runtime, graph, rendered, denoised=None, scene=None, said=None):
             channels.setdefault(key, ['--ch', 'R,G,B'])
         # A film's picture is taken back through the view first: the composite is looked at through it (film_view).
         display = (scene or {}).get('display')
-        before, taken = film_view.back(film_view.films(scene).intersection(files) if display else (), files, channels, display, held)
+        before, taken = film_view.back(film_view.among(scene, files) if display else (), files, channels, display, held)
         files.update(taken); channels.update({key: ['--ch', 'R,G,B'] for key in taken})
         steps, result = compositor.jobs(graph, files, {key: 'beauty' for key in files}, held, channels=channels,
                                         composite=compositor.program(runtime))

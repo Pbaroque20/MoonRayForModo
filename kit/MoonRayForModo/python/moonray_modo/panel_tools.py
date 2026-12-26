@@ -496,7 +496,7 @@ class Tools:
         size = max(16, round(widest / self._preview_share({'width': widest, 'height': tallest})))
         # Motion blur where the scene asks for it (the camera rendered through, or the render settings), as a render has it.
         motion = self._motion_wanted()
-        dialog = PlayblastDialog(self.settings, size, widest, self.buffer.currentData() == 'denoised_beauty', self, motion=motion)
+        dialog = PlayblastDialog(self.settings, size, widest, self._denoised_chosen(), self, motion=motion)
         if not dialog.exec_():
             return
         directory = dialog.folder.text().strip()
@@ -515,7 +515,7 @@ class Tools:
             if self.draft.isChecked():
                 self.draft.setChecked(False)
             if self.buffer.currentData() not in ('beauty', 'denoised_beauty'):
-                self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
+                self.buffer.setCurrentIndex(self.buffer.findData('denoised_beauty' if self._denoised_chosen() else 'beauty'))
             if dialog.play.isChecked():
                 def play(files, fps=dialog.fps.value()/dialog.step.value()):
                     self._playblast_player = Player(files, fps, self)
@@ -660,7 +660,9 @@ class Tools:
         except Exception:
             pass
         order = ['beauty', 'denoised_beauty'] + list(options.AOVS)
-        keys = [key for key in order if key in held] + sorted(key for key in held if key not in order)
+        # A display filter over the denoised beauty comes after that filter as rendered.
+        from .entities import filter_buffer, over_denoised
+        keys = [key for key in order if key in held] + sorted((key for key in held if key not in order), key=lambda key: (filter_buffer(key) or key, over_denoised(key)))
         return [(key, named.get(key, key)) for key in keys]
 
     def _moonlightipr_linear(self, key):
@@ -675,14 +677,14 @@ class Tools:
         its own AOVs, motion vectors where the scene was read with the shutter's ends (which it is where something moves,
         panel._capture_preview). (the scene, the buffers as (key, name)); ValueError where nothing is rendered yet."""
         from . import moonlightipr_aovs
-        from .entities import FILTER_PREFIX
+        from .entities import filter_buffer, over_denoised
         snapshot = self.renderer.buffers.progressive_scene
         if snapshot is None or self._moonlightipr_linear('beauty') is None:
             raise ValueError('Render with MoonLightIPR first; its picture and AOVs are what is exported.')
         listed = [(self.buffer.itemData(i), self.buffer.itemText(i)) for i in range(self.buffer.count())]
         moved = len(snapshot.get('motion_steps') or []) == 2
         return snapshot, [(key, name) for key, name in listed if key == 'beauty'
-                          or (key == 'denoised_beauty' and self._denoiser_on()) or str(key).startswith(FILTER_PREFIX)
+                          or ((key == 'denoised_beauty' or over_denoised(key)) and self._denoiser_on()) or (filter_buffer(key) and not over_denoised(key))
                           or (key in moonlightipr_aovs.AOVS and (key != 'motion_vectors' or moved))]
 
     def _moonlightipr_fetch(self, keys):
@@ -701,11 +703,11 @@ class Tools:
         kept_aov, kept_view = session.aov_now, getattr(session, 'denoised_view', True)
         pictures, self._moonlightipr_skipped = {}, []
         # A display filter looked at has no picture meanwhile: what the session sends is for here (live_filters).
-        from .entities import FILTER_PREFIX
+        from .entities import filter_buffer
         renderer.live_filters.hold(True)
         try:
             for key in keys:
-                if key.startswith(FILTER_PREFIX):
+                if filter_buffer(key):
                     # The session has none of these: the one shown as it is, any other made now from its pictures.
                     before = self._moonlightipr_linear(key)
                     if key != buffers.key or before is None:
@@ -745,7 +747,7 @@ class Tools:
         finally:
             renderer.live_filters.hold(False)
             # What is looked at, as it was: the session sends it again.
-            if any(key.startswith(FILTER_PREFIX) for key in keys):
+            if any(filter_buffer(key) for key in keys):
                 renderer._moonlightipr_look(buffers.key)
             session.aov(*kept_aov)
             if getattr(session, 'denoised_view', True) != kept_view:

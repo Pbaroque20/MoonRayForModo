@@ -78,7 +78,7 @@ def value(frame, key, x, y, display=None):
     """A buffer's linear value at a pixel (x across, y down from the top), as (r, g, b), or None: a film's as the compositor
     takes it, back through the view of these display settings (film_view)."""
     undo = ()
-    if display and key in frame.get('files', {}) and key in film_view.films(frame.get('snapshot')):
+    if display and key in frame.get('files', {}) and film_view.among(frame.get('snapshot'), [key]):
         undo = film_view.undone(display)
     held = None if undo else (frame.get('linear') or {}).get(key)
     if held:

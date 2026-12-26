@@ -1860,6 +1860,11 @@ def emit_lights(scene, lines, refs=None):
 # written as a render output: a buffer of the preview and a channel of the final EXR.
 INPUT_PREFIX = '/modo/displayfilter/input/'
 FILTER_PREFIX = 'displayfilter_'
+# A display filter's picture over the denoised beauty is a buffer of its own beside the one the render makes (the user,
+# 2026-12-24: "for denoised version, we should add another denoiser pass, something like dwVintageFilter + Denoise"): what
+# its key begins with, and what its name in the preview's list ends with.
+DENOISED_PREFIX = 'denoised_'
+DENOISED_NAME = ' + Denoise'
 
 
 # The inputs MoonRay refuses a display filter without (each filter's source says "Missing ..." and draws nothing,
@@ -2043,7 +2048,7 @@ def lines_colour(entity):
 def ink_lines(snapshot, key):
     """lines_colour of the display filter whose buffer is key, or None."""
     for entity in (snapshot or {}).get('entities') or []:
-        if entity.get('class') == 'ToonDisplayFilter' and filter_key(entity) == key:
+        if entity.get('class') == 'ToonDisplayFilter' and filter_key(entity) == filter_buffer(key):
             return lines_colour(entity)
     return None
 
@@ -2052,6 +2057,25 @@ def filter_key(entity):
     """The buffer a display filter is in the preview."""
     import re
     return FILTER_PREFIX + re.sub(r'[^A-Za-z0-9]+', '_', entity['identity'])
+
+
+def denoised_key(key):
+    """The buffer of a display filter's picture over the denoised beauty, key being the one the render makes."""
+    return DENOISED_PREFIX + key
+
+
+def over_denoised(key):
+    """Whether a buffer is a display filter's picture over the denoised beauty."""
+    return str(key).startswith(DENOISED_PREFIX + FILTER_PREFIX)
+
+
+def filter_buffer(key):
+    """The buffer the render makes of the display filter whose picture a buffer is, whether that one or the one over the
+    denoised beauty; None for any other buffer."""
+    key = str(key)
+    if over_denoised(key):
+        return key[len(DENOISED_PREFIX):]
+    return key if key.startswith(FILTER_PREFIX) else None
 
 
 def filter_output(entity):

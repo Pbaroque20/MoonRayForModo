@@ -66,7 +66,7 @@ class BufferCache(QtCore.QObject):
         self.denoiser=CachedDenoise(self)
         from .cached_composite import CachedComposite
         self.compositor=CachedComposite(self)
-        # The display filters' buffers made again over the denoised beauty, once there is one (denoised_filters).
+        # The display filters' pictures over the denoised beauty, once there is one (denoised_filters).
         from .cached_filters import CachedFilters
         self.films=CachedFilters(self)
         self.key='beauty';self.display={};self.serial=0;self.closed=False;self.log=''
@@ -74,12 +74,18 @@ class BufferCache(QtCore.QObject):
         # pass has finished yet ("Buffers will be available..." stood in the status line all through MoonRay's realtime).
         self.quiet=False
 
+    def ready(self,words):
+        """Something made after a render is there: said, but in realtime, which goes back to what it says at rest."""
+        self.notice.emit('Following the scene' if self.quiet else words)
+
     def select(self,key,display):
         if not isinstance(key,str) or not key or not all(c.isalnum() or c=='_' for c in key):raise ValueError('Unknown preview buffer')
         before=self.display
         self.key=key;self.display=dict(display);self.serial+=1
         self.selected.emit(key)
         self._request()
+        # A film over the denoised beauty that no render's end asked for yet.
+        self.films.again()
         # A film in the Composite is taken back through the view (film_view): another view, another Composite.
         if any(before.get(k)!=self.display.get(k) for k in ('view','config','source','display','ocio_view')):self.compositor.again()
 
@@ -229,25 +235,32 @@ class BufferCache(QtCore.QObject):
 
     def _start(self):
         from . import drag_timing
+        from .entities import filter_buffer,over_denoised
         started=drag_timing.now()
         key=self.key
         if key=='denoised_beauty' and key not in self.progressive_frames and 'beauty' in self.progressive_frames:
             # While a render goes on there is no denoised picture of it yet: the beauty as it comes on is shown,
             # not the denoised picture of the render before.
             key='beauty'
+        if over_denoised(key) and key not in self.progressive_frames:
+            # A display filter over the denoised beauty: while a render goes on, and until this one's is made, as the
+            # render itself makes it, for the same reasons.
+            if self.progressive_frames or self.frame is None or (key not in self.frame['files'] and filter_buffer(key) in self.frame['files']):
+                key=filter_buffer(key)
         frame=self.progressive_frames.get(key,self.frame)
-        if key=='denoised_beauty' and frame is not None and key not in frame['files'] and self.denoiser.job is not None:
-            # Being made: shown when the denoiser is done with it.
+        if frame is not None and key not in frame['files'] and (
+                (key=='denoised_beauty' and self.denoiser.job is not None)
+                or (over_denoised(key) and (self.denoiser.job is not None or self.films.job is not None))):
+            # Being made: shown when the denoiser, and the display filter over its picture, are done with it.
             if frame.get('arrived') is not None:frame.setdefault('starts',[]).append((started,'denoising'))
             self.notice.emit('Denoising...');return
         if frame is None or (key not in frame['files'] and key not in frame.get('linear',{})):
-            self.notice.emit('Choose a Denoiser in Render Settings to process the completed pass.' if key=='denoised_beauty'
+            self.notice.emit('Choose a Denoiser in Render Settings to process the completed pass.' if key=='denoised_beauty' or over_denoised(key)
                              else 'The composite is made when a MoonRay render has finished.' if key=='composite'
                              else 'Selected output will be available after a preview with these outputs completes.');return
         # A buffer made after the render is another picture whenever it is made anew.
         made=frame.get('denoise_engine') if key=='denoised_beauty' else frame.get('composite_signature') if key=='composite' else None
-        # A display filter's buffer made again over the denoised beauty is another picture than the render's.
-        if key in frame.get('rendered_filters',{}):made=['denoised',frame.get('denoised_filters')]
+        if over_denoised(key):made=frame.get('denoised_filters')
         signature=hashlib.sha256(json.dumps([key,self.display,made],sort_keys=True).encode('utf-8')).hexdigest()
         destination=frame['folder']/(signature+'.png')
         # Where MoonLightIPR shows the beauty for a filter it cannot run (live_filters), that very picture is under the

@@ -32,8 +32,8 @@ def develops(entity):
 
 
 def films(snapshot):
-    """The buffers that hold a film's picture: those of the display filters that develop one, and of those that read
-    such a filter's picture, itself or through others."""
+    """The buffers of a render that hold a film's picture: those of the display filters that develop one, and of those that
+    read such a filter's picture, itself or through others."""
     from .denoised_filters import read_by
     catalog = entities.catalog()
     filters = [entity for entity in (snapshot or {}).get('entities') or []
@@ -51,11 +51,17 @@ def films(snapshot):
     return {entities.filter_key(entity) for entity in filters if film(entity, frozenset())}
 
 
+def among(snapshot, keys):
+    """Which of these buffers hold a film's picture, as the render makes it or over the denoised beauty."""
+    held = films(snapshot)
+    return {key for key in keys if entities.filter_buffer(key) in held}
+
+
 def shown(display, snapshot, key):
     """How a buffer is shown, or saved as a picture to look at, where display is how the scene's are: a film's in plain
     sRGB, any other as it is. The exposure stays, and a LUT that comes after the view (a monitor's); one that comes
     before it is made for the render's linear numbers. Raw stays raw: it shows any buffer's numbers."""
-    if not str(key).startswith(entities.FILTER_PREFIX) or display.get('view') == 'raw' or key not in films(snapshot):
+    if entities.filter_buffer(key) is None or display.get('view') == 'raw' or not among(snapshot, [key]):
         return display
     return dict(display, view='srgb', lut='' if display.get('lut_space') == 'linear' else display.get('lut', ''))
 

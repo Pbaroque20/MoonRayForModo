@@ -1571,7 +1571,8 @@ class Panel(Tools, QtWidgets.QWidget):
             from . import modo_color
             held=self._settings_values()['display'];view=held.get('view','modo')
             seen=self.renderer.buffers.displayed or {}
-            if seen.get('film') and seen.get('key')==self.buffer.currentData():
+            from .entities import filter_buffer
+            if seen.get('film') and filter_buffer(seen.get('key'))==filter_buffer(self.buffer.currentData()):
                 words='sRGB (film)'
                 if held.get('lut_space')=='linear':held=dict(held,lut='')
             elif view=='modo':
@@ -1846,15 +1847,33 @@ class Panel(Tools, QtWidgets.QWidget):
             self.status.setText('Cannot open the compositor: '+str(exc))
 
     def _display_filter_buffers(self):
-        """The scene's display filters that render, as (name, buffer): each is a picture of its own."""
+        """The scene's display filters that render, as (name, buffer): each is a picture of its own, with a second one over
+        the denoised beauty where it is made from the beauty ("dwVintageFilter + Denoise", denoised_filters.buffers)."""
         import modo
-        from . import entities
+        from . import denoised_filters, entities
         from .host import render_visible
-        result=[]
+        found=[]
         for name in entities.classes('displayfilter'):
-            try:result+=[(item.name,entities.filter_key({'identity':item.id})) for item in entities.items_of(modo.Scene(),name) if render_visible(item)]
+            try:found+=[(item.name,item.id,name,denoised_filters.item_inputs(name,item)) for item in entities.items_of(modo.Scene(),name) if render_visible(item)]
             except (LookupError,RuntimeError,TypeError,AttributeError):pass
-        return tuple(sorted(result))
+        # Asked for at every look at the scene's settings: worked out again only where the filters or their inputs changed.
+        if found!=getattr(self,'_filters_found',None):
+            self._filters_listed=denoised_filters.buffers(found);self._filters_found=found
+        return self._filters_listed
+
+    def _denoised_chosen(self):
+        """Whether the buffer chosen is a denoised picture: the denoised beauty, or a display filter over it."""
+        from .entities import over_denoised
+        key=self.buffer.currentData()
+        return key=='denoised_beauty' or over_denoised(key)
+
+    def _undenoised_row(self):
+        """The list's row that stands for the buffer chosen where nothing is denoised: a display filter as the render makes
+        it for that filter over the denoised beauty, while it is listed, else the beauty."""
+        from .entities import filter_buffer,over_denoised
+        key=self.buffer.currentData()
+        row=self.buffer.findData(filter_buffer(key)) if over_denoised(key) else -1
+        return row if row>=0 and not self.buffer.view().isRowHidden(row) else self.buffer.findData('beauty')
 
     def _sync_output_menu(self,custom_aovs,filters=()):
         names=[(v['name'],v['name']) for v in custom_aovs if v['kind']!='cryptomatte']
@@ -1870,9 +1889,15 @@ class Panel(Tools, QtWidgets.QWidget):
         if names==[(self.buffer.itemText(i),self.buffer.itemData(i)) for i in range(base,self.buffer.count())]:return
         key=self.buffer.currentData();blocker=QtCore.QSignalBlocker(self.buffer)
         while self.buffer.count()>base:self.buffer.removeItem(self.buffer.count()-1)
-        for label,name in names:self.buffer.addItem(label,name)
-        gone=self.buffer.findData(key)<0
-        self.buffer.setCurrentIndex(max(0,self.buffer.findData(key)));del blocker
+        from .entities import filter_buffer,over_denoised
+        for label,name in names:
+            self.buffer.addItem(label,name)
+            if over_denoised(name):
+                self.buffer.setItemData(self.buffer.count()-1,"This filter over the denoised picture: the render's noise is taken out first, and a film's grain stays.",QtCore.Qt.ToolTipRole)
+        row=self.buffer.findData(key);gone=row<0
+        # A display filter no longer made from the beauty has no picture over the denoised one: it is shown as rendered.
+        if gone and over_denoised(key):row=self.buffer.findData(filter_buffer(key))
+        self.buffer.setCurrentIndex(max(0,row));del blocker
         # The buffer that was shown is no longer in the list (the Composite, its graph emptied): the beauty is shown.
         if gone:self._buffer_changed(self.buffer.currentIndex())
         self._limit_buffers()
@@ -2144,14 +2169,15 @@ class Panel(Tools, QtWidgets.QWidget):
         (moonlightipr_aovs): the list then holds those. It shows the beauty unless another is chosen by hand, and choosing
         the denoised one is what has MoonLightIPR denoise. The other buffers are MoonRay's."""
         from .moonlightipr_aovs import AOVS as MOONLIGHTIPR_AOVS,OWN_KEYS
-        from .entities import FILTER_PREFIX
+        from .entities import filter_buffer,over_denoised
         only=self._engine()=='moonlightipr'
         self._order_buffers(only)
         denoises=self._moonlightipr_denoises()
         self.buffer.setItemText(0,'Beauty')
         # MoonRay LS is a quick look: the beauty alone.
         low=self._low()
-        # The Denoiser set to Off in Render Settings is off everywhere: the denoised beauty is not in the list.
+        # The Denoiser set to Off in Render Settings is off everywhere: the denoised beauty is not in the list, nor a
+        # display filter over it.
         on=self._denoiser_on()
         # PBR validity is a diagnostic, listed while the preferences have it on (Diagnostics).
         from .native import pbr_validity
@@ -2173,10 +2199,10 @@ class Panel(Tools, QtWidgets.QWidget):
         ticked=moonlightipr_aovs.listed(values) if only else outputs.listed(values)
         for row in range(1,self.buffer.count()):
             key=self.buffer.itemData(row)
-            denoised=key=='denoised_beauty'
+            denoised=key=='denoised_beauty' or over_denoised(key)
             if checking:hidden=key!='pbr_validity'
             elif xpu2_realtime:hidden=True
-            else:hidden=(low or (denoised and not on) or (only and not ((denoises and denoised) or key in MOONLIGHTIPR_AOVS or str(key).startswith(FILTER_PREFIX)))
+            else:hidden=(low or (denoised and not on) or (only and not ((denoises and denoised) or key in MOONLIGHTIPR_AOVS or (not denoised and filter_buffer(key))))
                          or (not only and key in OWN_KEYS) or (key=='pbr_validity' and not validity)
                          or ((key in MOONLIGHTIPR_AOVS if only else key in options.AOVS) and key not in ticked))
             self.buffer.view().setRowHidden(row,hidden)
@@ -2185,9 +2211,10 @@ class Panel(Tools, QtWidgets.QWidget):
             if not was or self.buffer.currentData() not in ('beauty','pbr_validity'):
                 self.buffer.setCurrentIndex(self.buffer.findData('pbr_validity'))
             return
-        # A buffer no longer listed (its tick taken off) gives way to the beauty.
+        # A buffer no longer listed (its tick taken off) gives way to the beauty, a display filter over the denoised beauty
+        # to that filter as rendered.
         row=self.buffer.currentIndex()
-        if row>0 and self.buffer.view().isRowHidden(row):self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
+        if row>0 and self.buffer.view().isRowHidden(row):self.buffer.setCurrentIndex(self._undenoised_row())
         if was and self.buffer.currentData()=='pbr_validity':self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
         if not on and self.buffer.currentData()=='denoised_beauty':self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
         if xpu2_realtime and self.buffer.currentData()!='beauty':
@@ -2202,7 +2229,7 @@ class Panel(Tools, QtWidgets.QWidget):
             return
         shown=self.buffer.currentData()
         # An AOV MoonLightIPR gathers stays chosen, and a display filter, which is made from its pictures (live_filters).
-        if shown in MOONLIGHTIPR_AOVS or str(shown).startswith(FILTER_PREFIX):return
+        if shown in MOONLIGHTIPR_AOVS or filter_buffer(shown):return
         # A playblast or Render Animation with MoonLightIPR chooses the picture itself: the beauty while a frame renders,
         # then the denoised one (playblast._settled). Put back to the denoised picture under it at each frame, the beauty
         # it kept was the denoised picture already, and asking for the denoised one then changed nothing: "Animation
@@ -2316,8 +2343,8 @@ class Panel(Tools, QtWidgets.QWidget):
             from .moonlightipr_detail import forget_sea
             forget_sea()
             self.renderer.buffers.denoiser.close()
-            if self.buffer.currentData()=='denoised_beauty' and self._engine()!='moonlightipr' and not (self.ipr_mode.isChecked() and self._rt_capable()):
-                self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
+            if self._denoised_chosen() and self._engine()!='moonlightipr' and not (self.ipr_mode.isChecked() and self._rt_capable()):
+                self.buffer.setCurrentIndex(self._undenoised_row())
             if not self.preview_lock.isChecked():self.timer.start()
         # The buffers listed follow: XPU2's realtime has the beauty and the denoised beauty alone.
         self._limit_buffers()
@@ -2788,9 +2815,9 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _submit(self, scene, output=None, refining=False, digest=None):
         self._step_before=None      # (what a drag's step goes on from: _step_on)
-        # MoonLightIPR denoises when its denoised beauty is the buffer chosen, as of now (said again below, once the list
-        # is settled for this render).
-        self.renderer.moonlightipr_wanted=self.buffer.currentData()=='denoised_beauty'
+        # MoonLightIPR denoises when its denoised beauty, or a display filter over it, is the buffer chosen, as of now (said
+        # again below, once the list is settled for this render).
+        self.renderer.moonlightipr_wanted=self._denoised_chosen()
         # Realtime with MoonRay where XPU2 does not render it (opted into): on MoonRay's processor path, the graphics
         # card left to Modo, or on the graphics card (XPU), as Realtime with standard XPU says, whatever the scene's
         # Rendering Mode says for its renders.
@@ -2947,7 +2974,7 @@ class Panel(Tools, QtWidgets.QWidget):
             # As the list now stands: settling it may have put the beauty back in the denoised beauty's place, and the
             # picture MoonLightIPR sends must be the one the list names (a tester saw the denoised picture under Beauty,
             # and choosing Denoised Beauty then changed nothing).
-            self.renderer.moonlightipr_wanted=self.buffer.currentData()=='denoised_beauty'
+            self.renderer.moonlightipr_wanted=self._denoised_chosen()
         self.renderer.submit(scene, self.runtime_path(), width, height, grid,
                              values['environment'], values['threads'], output, persistent_preview=get('persistent_preview'), engine=engine, resume=resume)
         if resume:self.status.setText('Continuing the stopped render.')
@@ -3092,7 +3119,11 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _preview_denoiser(self):
         denoising=self._settings_values()['denoising']
-        if self._following or self._low():return 'off'
+        if self._low():return 'off'
+        # Realtime is not denoised as it goes. MoonRay's is once at rest, while a denoised picture is what is looked at: a
+        # scene seen through a dwVintageCamera is followed by MoonRay, and its film over the denoised beauty was never
+        # made. XPU2's realtime has the beauty alone (_limit_buffers).
+        if self._following and (self._engine()!='moonray' or self._xpu2_realtime() or not self._denoised_chosen()):return 'off'
         # The Denoiser set to Off in Render Settings is off everywhere: not the preview, not Smart Render, not the
         # denoised beauty chosen in the list.
         # A denoiser chosen is used in every engine's preview (Denoise Preview removed, 2026-12-09).
@@ -3102,8 +3133,17 @@ class Panel(Tools, QtWidgets.QWidget):
         if self.disposed:return
         engine=self._preview_denoiser()
         self._buffer_picked=None
+        # A display filter looked at stays the one looked at: over the denoised beauty with a denoiser chosen, as the render
+        # makes it with none, as the beauty is turned to and from below.
+        from .entities import denoised_key,filter_buffer
+        film=filter_buffer(self.buffer.currentData())
         # Denoised Beauty is in the list while a denoiser is chosen.
         self._limit_buffers()
+        if film:
+            row=self.buffer.findData(denoised_key(film)) if self._denoiser_on() else -1
+            if row>=0 and not self.buffer.view().isRowHidden(row):self.buffer.setCurrentIndex(row)
+            if self._engine()!='moonlightipr':self.renderer.buffers.denoiser.request(self._preview_denoiser())
+            return
         if self._engine()=='moonlightipr':
             # MoonLightIPR denoises for itself, when its denoised picture is chosen: the scene's setting is MoonRay's.
             self._limit_buffers()
@@ -3239,9 +3279,9 @@ class Panel(Tools, QtWidgets.QWidget):
     def _buffer_changed(self,index):
         if self.disposed:return
         # MoonRay LS is a quick look and is not denoised. MoonLightIPR denoises as it goes. With the Denoiser Off
-        # there is no denoised beauty.
-        if (self._low() or not self._denoiser_on()) and self.buffer.currentData()=='denoised_beauty':
-            self.buffer.setCurrentIndex(self.buffer.findData('beauty'));return
+        # there is no denoised beauty, nor a display filter over it.
+        if (self._low() or not self._denoiser_on()) and self._denoised_chosen():
+            self.buffer.setCurrentIndex(self._undenoised_row());return
         try:
             from .display import values
             stored=self._settings_values();key=self.buffer.currentData()
@@ -3250,16 +3290,21 @@ class Panel(Tools, QtWidgets.QWidget):
                 from . import compositor
                 if compositor.trivial(stored.get('compositor')):
                     self.status.setText(NO_COMPOSITE);return
-            if key=='denoised_beauty' and self._engine()!='moonlightipr':
-                # Chosen with no denoiser set in the scene: the kept render is denoised now.
-                engine=self._preview_denoiser()
-                if engine=='auto':self.renderer.buffers.denoiser.request(engine)
+            denoised=self._denoised_chosen()
+            if denoised and self._engine()!='moonlightipr' and not self._rendering:
+                # The kept render is denoised now, where it was not as it finished (one that realtime followed), and where
+                # it has what the denoiser needs beside the beauty.
+                held=(self.renderer.buffers.frame or {}).get('files',{})
+                if all(name in held for name in ('beauty','denoise_albedo','denoise_normal')):
+                    self.renderer.buffers.denoiser.request(self._preview_denoiser())
             self.renderer.buffers.select(key,values(stored['display']))
-            if self._following and self._engine()=='moonray' and key not in ('beauty','denoised_beauty') and self._ipr_refine_scene is not None:
-                # MoonRay's realtime renders the beauty and the buffer looked at (outputs.preview): another is rendered
-                # from the scene as last read, not read again.
+            if self._following and self._engine()=='moonray' and key!='beauty' and self._ipr_refine_scene is not None and not (
+                    denoised and self._realtime_has(key)):
+                # MoonRay's realtime renders the beauty and the buffer looked at (outputs.preview), and what the denoiser
+                # needs beside the beauty for a denoised one (denoising.guides_required): another is rendered from the
+                # scene as last read, not read again.
                 self._submit(dict(self._ipr_refine_scene,preview_buffer=key))
-            if key=='denoised_beauty' and self._engine()=='moonlightipr' and not getattr(self.renderer,'moonlightipr_denoises',False):
+            if denoised and self._engine()=='moonlightipr' and not getattr(self.renderer,'moonlightipr_denoises',False):
                 # MoonLightIPR has not been denoising: it denoises the picture as it stands, a finished Render as well,
                 # without rendering again (a tester's report: it started over); the buffer chosen asked it for that.
                 self.renderer.moonlightipr_denoises=True
@@ -3268,6 +3313,15 @@ class Panel(Tools, QtWidgets.QWidget):
             else:self.preview.set_overlay(None)
         except Exception as exc:
             self.status.setText('Cannot update buffer display: '+str(exc))
+
+    def _realtime_has(self,key):
+        """Whether realtime's picture needs no other render for a denoised picture now chosen (key): XPU2's, which has none,
+        and MoonRay's where the denoiser's guides are rendered with it and, while it still renders, the display filter
+        shown until it is denoised."""
+        from .entities import filter_buffer
+        if self._xpu2_realtime():return True
+        return bool(getattr(self.renderer,'denoise_guides',None)) and (
+            not self._rendering or key=='denoised_beauty' or filter_buffer(key) in getattr(self.renderer,'preview_files',{}))
 
     def _add_cryptomatte(self,key,stored):
         """Choosing a Cryptomatte the scene does not output yet adds it and renders; True if it did."""

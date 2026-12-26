@@ -20,6 +20,7 @@ from moonray_modo import (composite_output, compositor, compositor_probe, displa
                           outputs, rdla)
 
 KEY = entities.filter_key({'identity': 'film1'})
+OVER = entities.denoised_key(KEY)   # the same film over the denoised beauty
 GREY = {'identity': 'grey1', 'name': 'Grey', 'class': 'ColorCorrectDisplayFilter', 'parameters': {'input': 'Beauty', 'saturation': 0.0}}
 # A print's greys and colours: skin, foliage, sky, the reds and yellows of the stocks.
 PRINT = [(v, v, v) for v in (0.0, 0.002, 0.02, 0.18, 0.5, 0.9, 1.0)] + [
@@ -231,13 +232,20 @@ class Pictures(unittest.TestCase):
                     self.same(made, chosen, self.alone(chosen))
 
     def test_and_the_one_made_over_the_denoised_beauty(self):
+        # Each by its own buffer: the render's in the render's file, the other in the denoised one, by the same name.
         dark = [(0.01, 0.01, 0.01)] * len(PRINT)
-        rendered, denoised = self.render(dark, ('Film', dark)), self.render(dark, ('Film', PRINT))
         chosen = view('aces2')
-        self.same(composite_output.write(self.runtime, self.graph(KEY), rendered, denoised, scene(film(), display=chosen)), chosen, self.alone(chosen))
-        # Denoised with no film made again (a runtime before that program): the render's own.
-        rendered, denoised = self.render(dark, ('Film', PRINT)), self.render(dark)
-        self.same(composite_output.write(self.runtime, self.graph(KEY), rendered, denoised, scene(film(), display=chosen)), chosen, self.alone(chosen))
+        for key, layers in ((OVER, (dark, PRINT)), (KEY, (PRINT, dark))):
+            rendered, denoised = (self.render(dark, ('Film', pixels)) for pixels in layers)
+            self.same(composite_output.write(self.runtime, self.graph(key), rendered, denoised, scene(film(), display=chosen)), chosen, self.alone(chosen))
+
+    def test_one_over_the_denoised_beauty_needs_a_denoised_render(self):
+        dark = [(0.01, 0.01, 0.01)] * len(PRINT)
+        rendered = self.render(dark, ('Film', PRINT))
+        # Not denoised, or with no film made over it (a runtime before that program): not the render's own in its place.
+        for denoised in (None, self.render(dark)):
+            with self.assertRaisesRegex(ValueError, r'Film \+ Denoise.*not denoised'):
+                composite_output.write(self.runtime, self.graph(OVER), rendered, denoised, scene(film(), display=view('aces')))
 
     def test_other_buffers_keep_their_numbers(self):
         bright = [(4.0, 2.0, 0.5)] * len(PRINT)
@@ -311,15 +319,25 @@ class Pictures(unittest.TestCase):
         made.again()
         self.assertEqual(cache.notice.heard, ['Composite ready'])
 
-    def test_it_is_made_again_once_the_film_is_over_the_denoised_beauty(self):
-        # The film developed from the noise stayed in the Composite once the denoised one was in its place (cached_filters).
+    def test_one_with_the_film_over_the_denoised_beauty_waits_for_it(self):
         frame = self.frame(**{'beauty': self.picture(PRINT), KEY: self.picture(PRINT[::-1])})
         cache, made = self.cached(frame, view('aces'))
+        made.request(self.graph(OVER))
+        self.assertNotIn('composite', frame['files'], 'not the film as rendered in its place')
+        # Made (cached_filters), and made again over another denoiser's picture.
+        for name, pixels in (('optix.exr', PRINT), ('oidn.exr', PRINT[::-1])):
+            frame['files'][OVER], frame['denoised_filters'] = self.picture(pixels), name
+            made.again()
+            self.same(frame['files']['composite'], view('aces'), self.alone(view('aces'), pixels))
+        self.assertEqual(cache.notice.heard, ['Composite ready'] * 2)
+
+    def test_the_film_as_rendered_is_not_made_again_for_the_other(self):
+        frame = self.frame(**{'beauty': self.picture(PRINT), KEY: self.picture(PRINT)})
+        cache, made = self.cached(frame, view('aces'))
         made.request(self.graph(KEY))
-        frame['rendered_filters'], frame['denoised_filters'] = {KEY: frame['files'][KEY]}, 'denoised.exr'
-        frame['files'][KEY] = self.picture(PRINT)
+        frame['files'][OVER], frame['denoised_filters'] = self.picture(PRINT[::-1]), 'denoised.exr'
         made.again()
-        self.same(frame['files']['composite'], view('aces'), self.alone(view('aces')))
+        self.assertEqual(cache.notice.heard, ['Composite ready'])
 
     def test_the_preview_says_where_a_view_cannot_be_taken_back(self):
         frame = self.frame(**{'beauty': self.picture(PRINT), KEY: self.picture(PRINT)})

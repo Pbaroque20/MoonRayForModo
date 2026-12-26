@@ -26,6 +26,7 @@ class LiveFilters(QtCore.QObject):
         super().__init__(parent)
         self.look = look
         self.key = None             # the filter's buffer looked at, or None
+        self.filter = None          # that filter's buffer as a render makes it (entities.filter_buffer)
         self.held = False           # pictures are someone else's for now (Export AOVs)
         self.inputs, self.pictures, self.refused = {}, {}, None
         self.looking, self.last_round = 'beauty', set()
@@ -59,11 +60,13 @@ class LiveFilters(QtCore.QObject):
         if key != self.key:
             self.pictures, self.last_round = {}, set()
         fresh = key != self.key or snapshot is not self.snapshot
-        self.key, self.snapshot, self.runtime = key, snapshot, runtime
+        # filter: the filter's own buffer, key that one or the one over the denoised beauty, which differ in the beauty
+        # MoonLightIPR sends alone (render._moonlightipr_look).
+        self.key, self.filter, self.snapshot, self.runtime = key, entities.filter_buffer(key), snapshot, runtime
         if not fresh:
             return
-        self.inputs, missing = moonlightipr_filters.reads(snapshot, key)
-        self.name = next((e['name'] for e in entities.display_filters(snapshot) if entities.filter_key(e) == key), key)
+        self.inputs, missing = moonlightipr_filters.reads(snapshot, self.filter)
+        self.name = next((e['name'] for e in entities.display_filters(snapshot) if entities.filter_key(e) == self.filter), key)
         was, self.refused = self.refused, None
         if missing:
             self.refused = moonlightipr_filters.cannot(self.name, missing)
@@ -136,9 +139,9 @@ class LiveFilters(QtCore.QObject):
             return      # one of them is still to come, at this size
         render, width, height = beauty[:3]
         try:
-            written = (id(self.snapshot), self.key, width, height)
+            written = (id(self.snapshot), self.filter, width, height)
             if self.text[0] != written:
-                self.text = (written, denoised_filters.scene_text(self.snapshot, width, height, [self.key]))
+                self.text = (written, denoised_filters.scene_text(self.snapshot, width, height, [self.filter]))
             text = self.text[1]
             if self.process.state() == QtCore.QProcess.NotRunning:
                 self._start()
@@ -157,7 +160,7 @@ class LiveFilters(QtCore.QObject):
             for name, (picture, held) in sorted(self.inputs.items()):
                 fields += ['--input', entities.INPUT_PREFIX + name, folder / (picture + '.pfm'), moonlightipr_filters.channels(held, self.snapshot)]
             self.number += 1
-            lines.append(['run', self.number] + fields + ['--output', denoised_filters.OUTPUT_PREFIX + self.key, folder / 'filtered.pfm'])
+            lines.append(['run', self.number] + fields + ['--output', denoised_filters.OUTPUT_PREFIX + self.filter, folder / 'filtered.pfm'])
             self.process.write(''.join('\t'.join(str(field) for field in line) + '\n' for line in lines).encode('utf-8'))
             self.busy = (self.number, self.key, render, width, height, beauty[3])
         except (OSError, ValueError, KeyError) as exc:
