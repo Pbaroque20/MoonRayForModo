@@ -51,21 +51,30 @@ def path_for(display, runtime, folder):
     return Path(folder) / ('display-table-%s.mlt' % hashlib.sha256(key.encode('utf-8')).hexdigest()[:24])
 
 
+def there(target):
+    """Whether a table is in its file, whole."""
+    return target.is_file() and target.stat().st_size == 16 + SIZE ** 3 * 4
+
+
+def keep(target, data):
+    """The display processor's answer for the lattice put in the table's file, which is returned; None where it is no such answer."""
+    if len(data) != SIZE ** 3 * 4:
+        return None
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staged = target.with_suffix('.part')
+    staged.write_bytes(b'MLT1' + struct.pack('<Iff', SIZE, SHAPER_K, TOP) + data)
+    staged.replace(target)
+    return target
+
+
 def table(display, runtime, folder):
     """The table's file for this display setting, made by the display processor once; None where it cannot be made."""
     try:
         target = path_for(display, runtime, folder)
-        if target.is_file() and target.stat().st_size == 16 + SIZE ** 3 * 4:
+        if there(target):
             return target
         from . import display_stream
         pixels, width, height = lattice()
-        data, w, h = display_stream.convert(pixels, width, height, 'beauty', display, runtime)
-        if (w, h) != (width, height) or len(data) != SIZE ** 3 * 4:
-            return None
-        target.parent.mkdir(parents=True, exist_ok=True)
-        staged = target.with_suffix('.part')
-        staged.write_bytes(b'MLT1' + struct.pack('<Iff', SIZE, SHAPER_K, TOP) + data)
-        staged.replace(target)
-        return target
+        return keep(target, display_stream.convert(pixels, width, height, 'beauty', display, runtime)[0])
     except Exception:
         return None

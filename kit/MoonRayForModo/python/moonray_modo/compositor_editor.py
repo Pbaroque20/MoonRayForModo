@@ -355,6 +355,7 @@ class Editor(QtWidgets.QDialog):
             panel.renderer.buffers.notice.connect(self.heard)
             panel.renderer.buffers.compositor.followers.append(self.refresh_mini)
             panel.renderer.buffers.compositor.viewers.append(self.mini_busy)
+            panel.renderer.buffers.compositor.drawers.append(self.mini_drawn)
             panel.renderer.image_object.connect(self.main_shown)
         except Exception:
             pass
@@ -498,6 +499,7 @@ class Editor(QtWidgets.QDialog):
         for let_go in (lambda: self.panel.renderer.buffers.notice.disconnect(self.heard),
                        lambda: self.panel.renderer.buffers.compositor.followers.remove(self.refresh_mini),
                        lambda: self.panel.renderer.buffers.compositor.viewers.remove(self.mini_busy),
+                       lambda: self.panel.renderer.buffers.compositor.drawers.remove(self.mini_drawn),
                        lambda: self.panel.renderer.image_object.disconnect(self.main_shown),
                        lambda: self.mini_stream and self.mini_stream.stop()):
             try:
@@ -1074,6 +1076,14 @@ class Editor(QtWidgets.QDialog):
         if wanted is not None:
             self.mini_seen = wanted[3]
             self.mini_view.set_image(QtGui.QImage(image)); self._mini_said(image)
+
+    def mini_drawn(self, width, height, data):
+        """A value being dragged, drawn by the program (cached_composite.drawers): the viewer has it at once. Where the preview
+        window shows the Composite, it comes from there (main_shown)."""
+        if self.mini.isVisible() and self.panel.renderer.buffers.key != 'composite':
+            self.mini_seen = None       # what is held is shown again, should the value be put back
+            image = QtGui.QImage(data, width, height, width * 4, QtGui.QImage.Format_RGBA8888).copy()
+            self.mini_view.set_image(image); self._mini_said(image)
 
     def _mini_said(self, image):
         self.mini_note.setText('%d x %d, as the preview window shows it.' % (image.width(), image.height()))

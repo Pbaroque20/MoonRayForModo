@@ -77,6 +77,8 @@ target_link_options(moonlightipr_session PRIVATE -static -static-libgcc -static-
 
 # The scene compositor: the same steps on the graphics card or the processor.
 add_executable(modo_composite composite/composite.cpp)
+# The display's table four channels at a time (session/display_lut.h). Every processor Modo runs on has these instructions.
+target_compile_options(modo_composite PRIVATE -msse4.1)
 target_link_libraries(modo_composite PRIVATE CUDA::cudart)
 target_link_options(modo_composite PRIVATE -static -static-libgcc -static-libstdc++)
 add_dependencies(modo_composite composite_ptx)

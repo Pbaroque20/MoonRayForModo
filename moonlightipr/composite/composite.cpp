@@ -14,6 +14,8 @@
 //                                      float TIFF as the image tool writes one
 //   step <kind> <a> <b> <m> <out> <i0> <i1> <f0> ... <f5>
 //   save <slot> <picture.pfm>
+//   table <file>                       how the screen shows a picture, as a table (display_table.py, session/display_lut.h)
+//   draw <slot> <memory:name>          the picture through that table, ready to draw: 8-bit RGBA, rows from the top
 // A picture may be "memory:<name>" in place of a file: a named file mapping of the caller's, a PFM's bytes in it.
 // It says on standard output which it ran on: "@@COMPOSITE gpu <name>" or "@@COMPOSITE cpu <threads>".
 //
@@ -26,6 +28,7 @@
 // its steps take, milliseconds, where starting this program and reading and writing the pictures took a second or two (the
 // user, 2026-12-26: "a preview update takes about 1-2 seconds").
 #include "ops.h"
+#include "../session/display_lut.h"
 
 #include <windows.h>
 
@@ -54,7 +57,8 @@ using composite::Step;
 struct Plan {
     int width = 0, height = 0;
     std::vector<float> kernels;
-    std::vector<std::pair<int, std::string>> loads, saves;
+    std::vector<std::pair<int, std::string>> loads, saves, draws;
+    std::string table;
     std::vector<Step> steps;
     int slots = 0;
 };
@@ -219,13 +223,16 @@ Plan readPlan(std::istream& in) {
             int taps = 0;
             words >> taps;
             for (int i = 0; i < taps; ++i) { float w = 0; words >> w; plan.kernels.push_back(w); }
-        } else if (what == "load" || what == "save") {
+        } else if (what == "table") {
+            words >> std::ws;
+            std::getline(words, plan.table);
+        } else if (what == "load" || what == "save" || what == "draw") {
             int slot = -1;
             words >> slot >> std::ws;
             std::string file;
             std::getline(words, file);
             if (slot < 0 || file.empty()) throw std::runtime_error("Cannot read the line: " + line);
-            (what == "load" ? plan.loads : plan.saves).push_back({slot, file});
+            (what == "load" ? plan.loads : what == "save" ? plan.saves : plan.draws).push_back({slot, file});
             plan.slots = std::max(plan.slots, slot + 1);
         } else if (what == "step") {
             Step s{};
@@ -244,6 +251,8 @@ Plan readPlan(std::istream& in) {
         plan.width = plan.height = 0;
     }
     if (plan.kernels.empty()) plan.kernels.push_back(1.0f);
+    for (const auto& drawn : plan.draws)
+        if (plan.table.empty() || !inMemory(drawn.second)) throw std::runtime_error("Nothing says how, or where, to draw a picture");
     for (const Step& step : plan.steps) {
         const int largest = (step.kind == composite::MEDIAN) ? step.i0 * step.i0 : 0;
         if (largest > 169) throw std::runtime_error("A median wider than 13 pixels");
@@ -306,6 +315,10 @@ public:
             if (picture.width != plan.width || picture.height != plan.height)
                 throw std::runtime_error("Not a picture of the render's size: " + loaded.second);
         }
+        if (!plan.draws.empty() && !table_of_.holds(plan.table)) {
+            std::ifstream in(std::filesystem::u8path(plan.table), std::ios::binary);
+            if (!table_of_.read(in, plan.table)) throw std::runtime_error("Cannot read the display's table: " + plan.table);
+        }
         std::string on;
         if (!cpu_) {
             try {
@@ -343,6 +356,7 @@ private:
             for (int slot : {plan.steps[size_t(i)].a, plan.steps[size_t(i)].b, plan.steps[size_t(i)].m})
                 if (slot >= 0) last[size_t(slot)] = i;
         for (const auto& saved : plan.saves) last[size_t(saved.first)] = never;
+        for (const auto& drawn : plan.draws) last[size_t(drawn.first)] = never;
         Layout made;
         made.place.assign(size_t(plan.slots), none);
         for (const auto& loaded : plan.loads) made.place[size_t(loaded.first)] = -1;
@@ -424,6 +438,8 @@ private:
         if (size != roomSize_) {
             for (float* place : room_) cudaFree(place);
             room_.clear();
+            if (taken_) cudaFreeHost(taken_);
+            taken_ = nullptr;
             roomSize_ = size;
         }
         // One more than the steps need, for a picture turned over as a PFM has it.
@@ -464,6 +480,12 @@ private:
             check(cudaLaunchKernel(reinterpret_cast<const void*>(kernel_), grid, block, args, 0, nullptr), "Running a step");
         };
         for (const Step& step : plan.steps) launch(step);
+        for (const auto& drawn : plan.draws) {
+            check(cudaDeviceSynchronize(), "Finishing the steps");
+            if (!taken_) check(cudaMallocHost(reinterpret_cast<void**>(&taken_), size), "Room for a picture on its way back");
+            check(cudaMemcpy(taken_, slots[size_t(drawn.first)], size, cudaMemcpyDeviceToHost), "Taking a picture back");
+            draw(drawn.second, plan.width, plan.height, taken_);
+        }
         for (const auto& saved : plan.saves) {
             Step turned{};
             turned.kind = composite::FLIP, turned.a = saved.first, turned.b = turned.m = -1, turned.out = int(slots.size()) - 1, turned.i0 = 2;
@@ -495,12 +517,21 @@ private:
                 }
             });
         const size_t row = size_t(plan.width) * 3 * sizeof(float);
+        for (const auto& drawn : plan.draws) draw(drawn.second, plan.width, plan.height, slots[size_t(drawn.first)]);
         for (const auto& saved : plan.saves)
             handOver(saved.second, plan.width, plan.height, [&](char* rows) {
                 for (int y = 0; y < plan.height; ++y)
                     std::memcpy(rows + size_t(plan.height - 1 - y) * row, reinterpret_cast<const char*>(slots[size_t(saved.first)]) + size_t(y) * row, row);
             });
         return "cpu " + std::to_string(std::max(1u, std::thread::hardware_concurrency()));
+    }
+
+    // A picture, its rows from the top, through the display's table into the caller's memory.
+    void draw(const std::string& path, int width, int height, const float* pixels) const {
+        const Shared to(path);
+        if (to.size() < size_t(width) * height * 4) throw std::runtime_error("No room for the picture in " + path);
+        uint8_t* const out = reinterpret_cast<uint8_t*>(to.bytes());
+        eachRow(height, [&](int y) { table_of_.row(pixels + size_t(y) * width * 3, 3, unsigned(width), out + size_t(y) * width * 4); });
     }
 
     // A picture as a PFM, in a file or in memory; fill puts its rows in, the bottom one first.
@@ -529,6 +560,8 @@ private:
         }
         for (float* place : room_) cudaFree(place);
         room_.clear();
+        if (taken_) cudaFreeHost(taken_);
+        taken_ = nullptr;
         roomSize_ = 0;
         if (table_) cudaFree(table_);
         table_ = nullptr;
@@ -547,6 +580,8 @@ private:
     cudaKernel_t kernel_ = nullptr;
     std::vector<float*> room_;              // the pictures the steps make, kept for the next run
     size_t roomSize_ = 0;
+    DisplayTable table_of_;                 // how the screen shows a picture (draw)
+    float* taken_ = nullptr;                // a picture back from the card, on its way to the screen: memory the card writes into
     char* table_ = nullptr;                 // the picture table, then the blur kernels
     size_t tableSize_ = 0;
 };

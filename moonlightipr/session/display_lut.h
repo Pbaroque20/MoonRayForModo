@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <thread>
@@ -48,7 +49,7 @@ public:
     // Loads the table at path; false (and none loaded) where it cannot be read.
     bool load(const std::string& path) {
         if (ready() && path == loaded) return true;
-        std::ifstream in(path, std::ios::binary);
+        std::ifstream in(std::filesystem::u8path(path), std::ios::binary);     // (paths come as UTF-8)
         return read(in, path);
     }
     // The table of a file already opened, path its name.

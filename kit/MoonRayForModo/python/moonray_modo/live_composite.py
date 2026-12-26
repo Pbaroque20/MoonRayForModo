@@ -10,7 +10,10 @@ The graph's steps themselves take a few milliseconds.
 
 One run at a time, by the graph asked for last, and none while the picture before it is still being made ready to show: those
 a value passes through faster than that are passed over. (A picture come while another is made ready puts that one aside,
-buffer_cache: made as fast as they could be, none of a dragged value's was shown until it stood still.)"""
+buffer_cache: made as fast as they could be, none of a dragged value's was shown until it stood still.)
+
+Making a picture ready to show takes far longer than the graph does (1920 by 1080 through ACES 0.1 s, ACES 2 0.2 s): while a
+value is dragged the program draws it as well, through the display's table (display_table), and nothing is waited for."""
 from functools import lru_cache
 from pathlib import Path
 from PySide2 import QtCore
@@ -51,16 +54,17 @@ class Picture:
 
 
 class LiveComposite(QtCore.QObject):
-    """made(frame, wanted, width, height, pixels): a picture, rows bottom first as a PFM's. refused(words): there is none.
-    said(words): something to say beside it. gone(): the program cannot be kept running here (broken). showing(): whether the
-    picture before is still being made ready to show; once it is there, resume()."""
+    """made(frame, wanted, width, height, pixels, drawn): a picture, rows bottom first as a PFM's; drawn: ready to draw instead,
+    8-bit RGBA with its rows from the top. refused(words): there is none. said(words): something to say beside it. gone(): the
+    program cannot be kept running here (broken). showing(): whether the picture before is still being made ready to show; once
+    it is there, resume()."""
 
     def __init__(self, parent, made, refused, said, gone, showing=lambda: False):
         super().__init__(parent)
         self.made, self.refused, self.said, self.gone, self.showing = made, refused, said, gone, showing
         self.frame = None           # the render whose pictures it has
-        # What was asked for last and is not begun: (render, wanted, program, [(slot, Picture)], text); and the run it is at:
-        # (number, what was asked, width, height).
+        # What was asked for last and is not begun: (render, wanted, program, [(slot, Picture)], text, drawn); and the run it
+        # is at: (number, what was asked, width, height).
         self.asked = self.busy = None
         self.reading = []           # the pictures the image tool is at
         self.shared = None          # where the program puts its picture
@@ -80,22 +84,22 @@ class LiveComposite(QtCore.QObject):
             timer.timeout.connect(does)
 
     # ---- what is asked
-    def request(self, frame, wanted, program, reads, text):
+    def request(self, frame, wanted, program, reads, text, drawn=False):
         """The picture of a render by a graph: reads, [(slot, Picture)] of the buffers it takes, and text(loads, target), the
-        steps as the program reads them (compositor.program_text)."""
+        steps as the program reads them (compositor.program_text). drawn: they have it drawn."""
         if frame is not self.frame:
             self._let_go()
             self.frame = frame
         self.idle.stop()
-        self.asked = (frame, wanted, program, reads, text)
+        self.asked = (frame, wanted, program, reads, text, drawn)
         self._next()
 
-    def at(self, frame, wanted):
-        """Whether this very picture is asked for already, or being made."""
+    def at(self, frame, wanted, drawn=False):
+        """Whether this very picture is asked for already, or being made; drawn: or it drawn."""
         if frame is not self.frame:
             return False
         last = self.asked or (self.busy and self.busy[1])
-        return bool(last) and last[0] is frame and last[1] == wanted
+        return bool(last) and last[0] is frame and last[1] == wanted and (drawn or not last[5])
 
     def _next(self):
         if self.asked is None or self.busy is not None:
@@ -110,7 +114,7 @@ class LiveComposite(QtCore.QObject):
         wait = [picture for picture in pictures if not picture.ready]
         for picture in wait:
             self._read(picture)
-        if not wait and not self.showing():
+        if not wait and (self.asked[5] or not self.showing()):
             self._run()
 
     def resume(self):
@@ -173,7 +177,7 @@ class LiveComposite(QtCore.QObject):
 
     def _run(self):
         asked, self.asked = self.asked, None
-        frame, wanted, program, reads, text = asked
+        frame, wanted, program, reads, text, drawn = asked
         try:
             size = size_of(reads[0][1].path)
             if self.shared is None or self.shared.size != size:
@@ -222,11 +226,11 @@ class LiveComposite(QtCore.QObject):
         self._over()
         self.failures = 0
         try:
-            pixels = self.shared.get()
+            pixels = self.shared.drawn() if asked[5] else self.shared.get()
         except ValueError as exc:
             self.refused('Cannot make the composite: %s' % exc)
         else:
-            self.made(asked[0], asked[1], width, height, pixels)
+            self.made(asked[0], asked[1], width, height, pixels, asked[5])
         self._next()
 
     def _no_answer(self):

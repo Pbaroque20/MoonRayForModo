@@ -834,11 +834,12 @@ def program_plan(graph, files, kinds):
     return reads, kernels_weights, lines, slot_of[graph['root']]
 
 
-def program_text(loads, kernels, lines, result, target):
+def program_text(loads, kernels, lines, result, target, table=None):
     """The steps as the program reads them: loads are (slot, the picture's file) in the order of program_plan's, target
-    where the output's picture goes."""
+    where the output's picture goes: its numbers, or with the display's table (display_table) the picture ready to draw."""
     return '\n'.join(['size 0 0'] + ['kernel %d %s' % (len(w), ' '.join(repr(float(v)) for v in w)) for w in kernels]
-                     + ['load %d %s' % load for load in loads] + lines + ['save %d %s' % (result, target)]) + '\n'
+                     + ['load %d %s' % load for load in loads] + lines
+                     + (['table %s' % table, 'draw %d %s' % (result, target)] if table else ['save %d %s' % (result, target)])) + '\n'
 
 
 def program_jobs(graph, files, kinds, folder, channels, composite):

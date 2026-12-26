@@ -28,6 +28,10 @@ class CachedComposite(QtCore.QObject):
         # Called once a new composite is there (the editor's own viewer). And where one is looked at, the preview window and
         # that viewer: each says None where it shows something else, else whether it still makes the last one ready to show.
         self.followers = []; self.viewers = [lambda: self.cache.busy() if self.cache.key == 'composite' else None]
+        # A value being dragged is seen drawn by the program through the display's table (_table), and in numbers once it
+        # stands still (written). drawers: called with each such picture, (width, height, 8-bit RGBA). Whether what is looked at
+        # is one, and whether the preview window has one up; the tables looked up, and what makes one.
+        self.drawers = []; self.drawn = self.on_screen = False; self.tables = {}; self.maker = None
         self.process = QtCore.QProcess(self)
         terminal.watch(self.process, 'Compositor')
         self.process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
@@ -73,8 +77,24 @@ class CachedComposite(QtCore.QObject):
             self.request(graph)
 
     def written(self):
-        """The editor's graph is the scene's."""
+        """The editor's graph is the scene's: what was drawn of it is made in numbers too, and shown as every picture at rest."""
         self.editing = False
+        self.tables.clear()     # (a display's table or configuration may be written anew before the next edit)
+        if self.live is not None:
+            self.again()
+
+    def off_screen(self):
+        """The preview window goes back to the pictures held, which a composite that came drawn is none of."""
+        if self.on_screen:
+            self.on_screen = self.cache.ready_shown = False
+
+    def _held_again(self):
+        """What is held is what is to be seen, not what was drawn since."""
+        self.drawn = False
+        self.off_screen()
+        if self.cache.key == 'composite':
+            self.cache.serial += 1; self.cache._request()
+        self._followed()
 
     def picture(self, frame=None):
         """The composite of the kept render as it is held, (width, height, pixels) in memory or its file; None where there
@@ -95,13 +115,14 @@ class CachedComposite(QtCore.QObject):
             self._refused('Compositor: ' + str(exc)); return
         self.wanting = wanted
         if wanted is None:
-            if frame is not None and self.picture(frame) is not None:
+            if frame is not None and (self.picture(frame) is not None or self.drawn):
                 # The graph has been emptied: the frame has no composite any more.
                 self._drop(frame)
-                self.cache.serial += 1; self.cache._request()
-                self._followed()
+                self._held_again()
             return
         if frame.get('composite_signature') == wanted and self.picture(frame) is not None:
+            if self.drawn:
+                self._held_again()      # a value dragged and put back
             return
         program = self._program(frame)
         if program is not None:
@@ -159,7 +180,8 @@ class CachedComposite(QtCore.QObject):
         from .live_composite import LiveComposite
         if self.live is None:
             self.live = LiveComposite(self, self._made, self._refused, self.cache.notice.emit, self._gone, lambda: any(viewer() for viewer in self.viewers))
-        if self.live.at(frame, wanted):
+        table = self._table(frame) if self.editing else None
+        if self.live.at(frame, wanted, table is not None):
             return
         root = self.cache._on_disk(frame['folder'])
         # What the program reads of this render, made once and kept with it.
@@ -177,7 +199,43 @@ class CachedComposite(QtCore.QObject):
         undo = film_view.undone(self.cache._display_of(frame['snapshot'])) if films else []
         reads, kernels, lines, result = compositor.program_plan(ran, files, kinds)
         taken = [(slot, self._taken(kept, root, files[key], compositor._channels(kinds.get(key, key)), undo if key in films else [])) for slot, _, key in reads]
-        self.live.request(frame, wanted, program, taken, lambda loads, target: compositor.program_text(loads, kernels, lines, result, target))
+        self.live.request(frame, wanted, program, taken, lambda loads, target: compositor.program_text(loads, kernels, lines, result, target, table), table is not None)
+
+    def _table(self, frame):
+        """The table a value being dragged is drawn through, for the way pictures are shown now (display_table); None where there
+        is none, or none yet: it is made once, by a display processor of its own, and until then pictures are made ready as at rest."""
+        from . import display_table
+        from .display_stream import available
+        from .moonlightipr_materials import cache_folder
+        shown = self.cache._display_of(frame['snapshot'], 'composite')
+        key = (json.dumps(shown, sort_keys=True, default=str), str(frame['runtime']))
+        if key not in self.tables:
+            self.tables[key] = None
+            if available(frame['runtime']):
+                target = display_table.path_for(shown, frame['runtime'], cache_folder())
+                if display_table.there(target):
+                    self.tables[key] = target
+                elif self.maker is None:
+                    self._make_table(key, target, shown, frame['runtime'])
+        return self.tables[key]
+
+    def _make_table(self, key, target, shown, runtime):
+        from . import display_table
+        from .display_async import Stream
+        maker = self.maker = Stream(self)
+
+        def answered(job):
+            self.maker = None
+            data, _, _, error = job.outcome
+            if not error and not self.cache.closed:
+                try:
+                    self.tables[key] = display_table.keep(target, data)
+                except OSError:
+                    pass
+            # (Not from within its own answer.)
+            QtCore.QTimer.singleShot(0, maker.stop)
+        pixels, width, height = display_table.lattice()
+        maker.convert(pixels, width, height, 'beauty', shown, runtime, answered)
 
     @staticmethod
     def _taken(kept, root, path, channels, undo):
@@ -197,10 +255,22 @@ class CachedComposite(QtCore.QObject):
             kept[name] = held
         return held
 
-    def _made(self, frame, wanted, width, height, pixels):
-        """A composite come from the program: it is the frame's, in memory, and shown where it is what is looked at."""
+    def _made(self, frame, wanted, width, height, pixels, drawn=False):
+        """A composite come from the program: it is the frame's, in memory, and shown where it is what is looked at. One that came
+        drawn is only shown."""
         if self.cache.frame is not frame or self.cache.closed or self.wanting is None or frame.get('composite_signature') == self.wanting:
             return      # (the last: a graph gone back, by an undo, to the one whose composite is there)
+        if drawn:
+            self.drawn = True
+            if self.cache.key == 'composite':
+                self.cache.show_ready(width, height, pixels)
+                self.on_screen = True
+            for drawer in list(self.drawers):
+                try: drawer(width, height, pixels)
+                except Exception: pass
+            return
+        self.drawn = False
+        self.off_screen()
         old = self._drop(frame)
         if old is not None:
             try: Path(old).unlink()
@@ -221,7 +291,7 @@ class CachedComposite(QtCore.QObject):
 
     def coming(self):
         """Whether the composite asked for last is being made."""
-        return self.job is not None or (self.live is not None and self.wanting is not None and self.live.at(self.cache.frame, self.wanting))
+        return self.job is not None or (self.live is not None and self.wanting is not None and self.live.at(self.cache.frame, self.wanting, True))
 
     def shown(self):
         """The last composite is on the screen: the next is made, by the graph as it now is (live_composite)."""
@@ -255,6 +325,8 @@ class CachedComposite(QtCore.QObject):
         afresh has the graphics card to itself (buffer_cache.forget)."""
         if self.live is not None:
             self.live.end()
+        self.drawn = False
+        self.off_screen()
 
     def again(self):
         """Ask once more for what was last asked for: the frame has changed, or the denoiser has finished."""
@@ -327,9 +399,11 @@ class CachedComposite(QtCore.QObject):
 
     def close(self):
         self.requested = None
-        self.followers = []; self.viewers = []
+        self.followers = []; self.viewers = []; self.drawers = []
         if self.live is not None:
             self.live.close()
+        if self.maker is not None:
+            self.maker.stop(); self.maker = None
         self.job = None     # What a run cut short has to say is not listened to.
         if self.process.state() != QtCore.QProcess.NotRunning:
             self.process.kill(); self.process.waitForFinished(2000)

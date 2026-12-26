@@ -87,6 +87,7 @@ class BufferCache(QtCore.QObject):
         if not isinstance(key,str) or not key or not all(c.isalnum() or c=='_' for c in key):raise ValueError('Unknown preview buffer')
         before=self.display
         self.key=key;self.display=dict(display);self.serial+=1
+        self.compositor.off_screen()
         self.selected.emit(key)
         self._request()
         # A film over the denoised beauty that no render's end asked for yet.
@@ -153,6 +154,7 @@ class BufferCache(QtCore.QObject):
         from . import drag_timing
         began=drag_timing.now()
         self.ready_shown=True;self.serial+=1;self.held_memory=None
+        self.compositor.on_screen=False
         image=QtGui.QImage(data,width,height,width*4,QtGui.QImage.Format_RGBA8888).copy()
         drag_timing.add('ready',drag_timing.now()-began)
         self.image_object.emit(image)

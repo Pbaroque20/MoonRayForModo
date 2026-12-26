@@ -233,10 +233,17 @@ class Followed(unittest.TestCase):
 
         def request():
             self.shown += 1
+        def show_ready(width, height, data):
+            self.cache.ready_shown, self.made.on_screen = True, False
+            self.drew.append(data[0])
+        self.drew = []
         self.cache = types.SimpleNamespace(frame=self.frame('one'), closed=False, serial=0, notice=Signal(), key='composite', _request=request, _on_disk=lambda folder: folder,
-                                           _display_of=lambda snapshot, key=None: display.values({'view': 'srgb'}), busy=lambda: self.converting)
+                                           _display_of=lambda snapshot, key=None: display.values({'view': 'srgb'}), busy=lambda: self.converting, ready_shown=False, show_ready=show_ready)
         self.converting = False
         self.made = self.cached.CachedComposite(self.cache)
+        # The display's table a value being dragged is drawn through; none unless a test has one.
+        self.table = None
+        self.made._table = lambda frame: self.table
 
     def frame(self, name, **files):
         folder = self.folder / name
@@ -258,7 +265,10 @@ class Followed(unittest.TestCase):
     def answer(self, value=1.0):
         """The run under way done: a picture put where its steps say."""
         process = self.program()[-1]
-        self.made.live.shared.put(array.array('f', [value] * (W * H * 3)).tobytes())
+        if '\ndraw ' in process.written.split('\nrun ')[-1]:
+            self.made.live.shared.memory[:W * H * 4] = bytes([int(value)]) * (W * H * 4)
+        else:
+            self.made.live.shared.put(array.array('f', [value] * (W * H * 3)).tobytes())
         process.says('@@COMPOSITE DONE %s gpu 4.0' % self.runs()[-1].split()[1])
 
     def test_an_edit_reads_nothing_again(self):
@@ -315,6 +325,92 @@ class Followed(unittest.TestCase):
         self.assertIn(repr(2.0 ** 0.8), self.program()[0].written.split('run 2 ')[1], 'and then the newest')
         text = (KIT / 'moonray_modo/buffer_cache.py').read_text(encoding='utf-8')
         self.assertIn('self.compositor.shown()', text[text.index('    def _release_held(self):'):text.index('    def show_ready(')])
+
+    def test_a_dragged_value_is_drawn_and_made_in_numbers_once_it_stands_still(self):
+        self.made.request(graph(0.0))
+        self.answer(1.0)
+        self.table, self.converting = Path('C:/tables/a.mlt'), True     # (the last picture at rest is being made ready still)
+        drawn = []
+        self.made.drawers.append(lambda width, height, data: drawn.append((width, height, len(data))))
+        for step in range(1, 6):
+            self.made.edited(graph(0.1 * step))
+            self.answer(10 * step)
+        self.assertEqual((self.drew, self.shown), ([10, 20, 30, 40, 50], 1), 'each at once, none waited for')
+        self.assertEqual(drawn, [(W, H, W * H * 4)] * 5, "the editor's own viewer has them as well")
+        said = self.program()[0].written.split('\nrun ')[-1]
+        self.assertIn('\ntable C:\\tables\\a.mlt\ndraw ' if os.sep == '\\' else '\ntable C:/tables/a.mlt\ndraw ', said)
+        self.assertNotIn('\nsave ', said)
+        self.assertEqual(array.array('f', self.made.picture()[2])[0], 1.0, 'the picture held is the last one there is in numbers')
+        self.assertTrue(self.cache.ready_shown)
+        self.converting = False
+        self.made.written()
+        self.made.stored(graph(0.5))
+        self.assertEqual(len(self.runs()), 7)
+        self.assertIn('\nsave ', self.program()[0].written.split('\nrun ')[-1])
+        self.answer(6.0)
+        self.assertEqual((array.array('f', self.made.picture()[2])[0], self.shown, self.cache.ready_shown, self.made.drawn), (6.0, 2, False, False))
+        self.assertEqual(self.cache.notice.heard, ['Composite ready'])
+
+    def test_a_value_put_back_or_another_buffer_chosen_shows_what_is_held(self):
+        self.made.request(graph(0.5))
+        self.answer(1.0)
+        self.table, told = Path('C:/tables/a.mlt'), []
+        self.made.followers.append(lambda: told.append(1))
+        self.made.edited(graph(0.7))
+        self.answer(9)
+        self.made.edited(graph(0.5))
+        self.assertEqual((self.drew, self.shown, self.cache.ready_shown, told), ([9], 2, False, [1]), 'the picture there is of it is shown again')
+        self.made.edited(graph(0.8))
+        self.answer(8)
+        self.made.off_screen()          # another buffer chosen, or another view (buffer_cache.select)
+        self.assertFalse(self.cache.ready_shown)
+        self.made.edited(compositor.new())
+        self.assertEqual((self.made.picture(), self.made.drawn), (None, False))
+        # What is up of a realtime session's own (show_ready) is not the compositor's to put away.
+        self.made.edited(graph(0.9))
+        self.answer(7)
+        self.cache.show_ready(W, H, b'\x05')
+        self.made.off_screen()
+        self.assertTrue(self.cache.ready_shown)
+        text = (KIT / 'moonray_modo/buffer_cache.py').read_text(encoding='utf-8')
+        choosing = text[text.index('    def select(self'):text.index('    def forget(self):')]
+        self.assertLess(choosing.index('self.compositor.off_screen()'), choosing.index('self._request()'))
+        self.assertIn('self.compositor.on_screen=False', text[text.index('    def show_ready('):text.index('    def publish_memory(')])
+
+    def test_a_viewer_of_its_own_is_drawn_for_while_the_window_shows_another_buffer(self):
+        self.cache.key, self.table, drawn = 'beauty', Path('C:/tables/a.mlt'), []
+        self.made.viewers.append(lambda: False)
+        self.made.drawers.append(lambda width, height, data: drawn.append(data[0]))
+        self.made.edited(graph(0.7))
+        self.answer(9)
+        self.assertEqual((drawn, self.drew, self.cache.ready_shown), ([9], [], False))
+
+    def test_the_table_is_made_once_beside_modo(self):
+        """By a display processor of its own: until it is there the pictures are made ready as at rest."""
+        asked, stopped = [], []
+
+        class Stream:
+            def __init__(self, parent): pass
+            def convert(self, pixels, width, height, kind, shown, runtime, done): asked.append((width, height, kind, shown['view'], done))
+            def stop(self): stopped.append(1)
+        streams, stream = types.ModuleType('moonray_modo.display_async'), types.ModuleType('moonray_modo.display_stream')
+        streams.Stream, stream.available = Stream, lambda runtime: True
+        from moonray_modo import display_table
+        target, look = self.folder / 'tables/a.mlt', self.cached.CachedComposite._table
+        with mock.patch.dict(sys.modules, {'moonray_modo.display_async': streams, 'moonray_modo.display_stream': stream}), \
+                mock.patch.object(moonray_modo, 'display_async', streams, create=True), mock.patch.object(moonray_modo, 'display_stream', stream, create=True), \
+                mock.patch.object(display_table, 'path_for', lambda shown, runtime, folder: target):
+            frame = self.cache.frame
+            self.assertIsNone(look(self.made, frame))
+            self.assertIsNone(look(self.made, frame))
+            self.made.written()
+            self.assertIsNone(look(self.made, frame), 'one is being made')
+            n = display_table.SIZE
+            self.assertEqual([entry[:4] for entry in asked], [(n * n, n, 'beauty', 'srgb')])
+            asked[0][4](types.SimpleNamespace(outcome=(bytes(range(256)) * (n ** 3 // 64) + bytes(n ** 3 % 64 * 4), n * n, n, '')))
+            self.assertEqual((look(self.made, frame), stopped, display_table.there(target)), (target, [1], True))
+            self.made.written()
+            self.assertEqual((look(self.made, frame), len(asked)), (target, 1), 'and is found by the next edit')
 
     def test_an_edit_nobody_looks_at_waits_for_the_scene(self):
         self.cache.key = 'beauty'
@@ -479,6 +575,37 @@ class Pictures(unittest.TestCase):
                        stdout=subprocess.DEVNULL, creationflags=0x08000000)
         return target
 
+    def test_one_is_drawn_as_the_display_shows_it(self):
+        """draw: the picture through the display's table (display_table), rows from the top, on the card and on the processor."""
+        from moonray_modo import display_table
+        width, height = 128, 72
+        pixels = array.array('f', [0.0]) * (width * height * 3)
+        for y in range(height):
+            for x in range(width):
+                for c in range(3):
+                    pixels[(y * width + x) * 3 + c] = 2.0 ** (x / 12.0 - 7.0) * (1.0 + 0.5 * c * y / height)
+        pixels[0], pixels[1], pixels[2] = float('nan'), -1.0, 0.0     # black
+        source = self.folder / 'colours.pfm'
+        source.write_bytes(b'PF\n%d %d\n-1.0\n' % (width, height) + pixels.tobytes())
+        from moonray_modo import display_stream
+        for view in ('aces', 'srgb'):
+            shown = display.values({'view': view})
+            table = display_table.table(shown, self.runtime, self.folder / 'accentué')
+            exact, _, _ = display_stream.convert(pixels.tobytes(), width, height, 'beauty', shown, self.runtime)
+            for way in ([], ['--cpu']):
+                shared = importlib.import_module('mmap').mmap(-1, width * height * 4, tagname='live-composite-drawn')
+                steps = 'size 0 0\nload 0 %s\nstep 0 0 0 -1 1 0 0 0 0 0 0 0 0\ntable %s\ndraw 1 memory:live-composite-drawn\n' % (source, table)
+                program = subprocess.Popen([str(self.exe), '--serve'] + way, stdin=subprocess.PIPE, stdout=subprocess.PIPE, creationflags=0x08000000)
+                said, _ = program.communicate(('run 1 %d\n%s' % (steps.count('\n'), steps)).encode('utf-8'), timeout=60)
+                self.assertIn(b'@@COMPOSITE DONE 1 ', said)
+                drawn = shared[:]
+                shared.close()
+                apart = [abs(a - b) for a, b in zip(exact, drawn)]
+                self.assertLessEqual(max(apart), 8, (view, way))
+                self.assertLess(sum(apart) / len(apart), 0.5, (view, way))
+                self.assertEqual(set(drawn[3::4]), {255})
+        display_stream.close()
+
     def test_they_are_the_same(self):
         film = entities.filter_key(self.FILM)
         files = {'beauty': self.exr('beauty', 0.3), 'emission': self.exr('emission', 0.05), 'depth': self.exr('depth', 0.4, '--ch', 'R'), film: self.exr('film', 0.12),
@@ -498,7 +625,7 @@ class Pictures(unittest.TestCase):
                 folder.mkdir()
                 frame = {'folder': folder, 'files': dict(files), 'runtime': self.runtime, 'partial': False, 'snapshot': {'camera': {'matrix': rdla.IDENTITY}, 'meshes': [], 'entities': [self.FILM]}}
                 cache = types.SimpleNamespace(frame=frame, closed=False, serial=0, notice=Signal(), key='composite', _request=lambda: None, _on_disk=lambda at: at,
-                                              _display_of=lambda snapshot, key=None: chosen, busy=lambda: False)
+                                              _display_of=lambda snapshot, key=None: chosen, busy=lambda: False, ready_shown=False)
                 composite = cached.CachedComposite(cache)
                 try:
                     for name, built in graphs.items():

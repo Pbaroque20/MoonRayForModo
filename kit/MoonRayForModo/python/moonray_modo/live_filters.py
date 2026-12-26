@@ -47,6 +47,10 @@ class Shared:
             raise ValueError('its picture is of another size')
         return self.memory[len(self.head):]
 
+    def drawn(self):
+        """What was put here ready to draw instead (composite.cpp, draw): 8-bit RGBA, rows from the top."""
+        return self.memory[:self.size[0] * self.size[1] * 4]
+
 
 class LiveFilters(QtCore.QObject):
     # (render, buffer, width, height, pixels, {'beauty': the picture it was made from})
