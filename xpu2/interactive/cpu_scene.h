@@ -277,6 +277,10 @@ struct Plan {
     struct KeptMaterial{std::string cls;surface::Lambert plain{};shade::MaterialRecord record;std::vector<unsigned> textures;
      unsigned slots=0,registers=0;bool glitter=false,randomWalk=false,subsurface=false;};
     std::map<std::string,std::shared_ptr<const KeptMaterial>> keptMaterials;size_t poolWhole=0;
+    // Where in the pool the tables of flakes (glitter: by seed and randomness) and of AOV labels are, each there once however many
+    // materials read it. A paint of flakes' is half a MB: put there again by each step of its colour being pulled, the pool was
+    // made anew after three, and the card's scene with it.
+    std::map<std::pair<int,float>,unsigned> flakeTables;std::map<std::vector<unsigned>,unsigned> labelTables;
     // By their place in materialRecords, the paints of flakes (glitter) with no picture on them: Rhea sees their flakes as
     // from afar, one smooth sheen (rhea/matter.h).
     std::vector<unsigned char> flaked;
@@ -3622,7 +3626,8 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
   plan->aovs=outputs;}
  // A material's AOV labels (aov::Plan::labelTable) in the pool, where an AOV reads labels.
  auto labelTable=[&](const rdl::SceneObject& m,shade::MaterialRecord& rec){
-  if(!plan->aovs||!plan->aovs->labelsNeeded())return;const auto t=plan->aovs->labelTable(m);rec.labels=unsigned(plan->materialPool.size());
+  if(!plan->aovs||!plan->aovs->labelsNeeded())return;const auto t=plan->aovs->labelTable(m);
+  const auto placed=plan->labelTables.emplace(t,unsigned(plan->materialPool.size()));rec.labels=placed.first->second;if(!placed.second)return;
   for(unsigned w:t){float f;std::memcpy(&f,&w,sizeof f);plan->materialPool.push_back(f);}};
  // Bound native geometry reads BEFORE copying prepared values.
  size_t objects=0,verts=0,tris=0;
@@ -3865,12 +3870,14 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
  // moved as much as one material's colour, made each of a car's 60 anew, 0.17 s of the 0.25 its plan took.
  // XPU2_SESSION_KEEP_MATERIALS=0: as then.
  const ix::Changes* edited=nullptr;bool sameScene=false;
- if(paths&&previous&&previous->paths&&!previous->keptMaterials.empty()&&previous->materialPool.size()<=2*previous->poolWhole+65536&&
+ if(paths&&previous&&previous->paths&&!previous->keptMaterials.empty()&&previous->materialPool.size()<=2*previous->poolWhole+(1u<<20)&&
     frame->routing&&frame->routing->scene&&previous->source&&previous->source->routing&&previous->source->routing->scene){
   static const bool keeps=[]{const char* v=std::getenv("XPU2_SESSION_KEEP_MATERIALS");return !(v&&v[0]=='0');}();
   const auto& now=frame->routing->scene;const auto& then=previous->source->routing->scene;sameScene=now==then;
   if(keeps&&(sameScene||(now->revision==then->revision+1&&now->changes.removed.empty())))edited=&now->changes;}
+ textureContext.flakes=&plan->flakeTables;
  if(edited){plan->materialPool=previous->materialPool;plan->poolWhole=previous->poolWhole;plan->textures=previous->textures;
+  plan->flakeTables=previous->flakeTables;plan->labelTables=previous->labelTables;
   if(!plan->textures.empty())texSystem=plan->textures.front()->system;}
  size_t materialsMade=0,materialsKept=0;
  // Takes a material as the plan before has it; false where the edit reached it, or it was not kept.
@@ -4065,7 +4072,8 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
     for(auto* light:ls->asA<rdl::LightSet>()->getLights()){auto it=lightIds.find(light);if(it!=lightIds.end())bits[it->second>>5]|=1u<<(it->second&31);}
     plan->lobeLightSetBits.insert(plan->lobeLightSetBits.end(),bits.begin(),bits.end());}}
   for(size_t k=0;k<plan->lights.size();++k)plan->lights[k].index=unsigned(k);}
- if(edited)std::printf("XPU2: materials: %zu made, %zu as before the edit\n",materialsMade,materialsKept);
+ if(edited)std::printf("XPU2: materials: %zu made, %zu as before the edit; their values take %zu KB, %zu more than before it\n",materialsMade,materialsKept,
+   plan->materialPool.size()/256,(plan->materialPool.size()-previous->materialPool.size())/256);
  if(materialsMade&&textureContext.mapsRun+textureContext.mapsSettled)std::printf("XPU2: maps: %zu run at each hit's material, %zu worked out once\n",textureContext.mapsRun,textureContext.mapsSettled);
  // The kit's MoonRay source switches (MoonRay Source Overrides), read from the environment as MoonRay reads them (on
  // unless 0): every material record carries the shading ones, a DwaToonMaterial's its smooth shadow origins.

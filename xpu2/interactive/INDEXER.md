@@ -649,6 +649,29 @@ opacity over 1, an alpha that is corrected or does not wrap).
 What still asks every map at every hit: UsdPreviewSurface's own bindings, volumes, displacement, light filters and the extra
 AOVs.
 
+## 21. Materials sent alone (2026-12-26)
+
+An edit of a material made the card's whole scene again: 0.22 s on the user's AC Cobra, for some kilobytes of new values. Now, where
+nothing but materials was edited since that scene was made (and the camera moved, which it follows anyway), the materials' records,
+the pool their maps' values lie in, the volumes' records and the configuration are sent and the rest stays: 1 to 2 ms
+(`GpuLane::updateMaterials`). The picture is the same to the last bit as that of the scene loaded whole with the edit in it.
+
+**When it is not enough.** `materialsMisfit` says why, and the log repeats it ("made again for a material's edit (...)"): other
+meshes or textures than the card holds, a deeper stack of maps or glitter where the card's programs were set up without, or the
+pool made anew. Then the scene is made again as before. `XPU2_SESSION_MATERIALS_ALONE=0` does that for every edit.
+
+**The pool keeps its places.** A material kept from the plan before keeps its values where they lay, and an edited one's are put at
+the end: 2 KB an edit. Past twice its size when made whole and a million floats more, it is made anew. For that a paint's flakes had
+to be left out of the count: their table (half a megabyte) was put in again with every step of a colour pulled, and after three or four
+steps the pool, and with it the card's scene, was made anew. There is one table a seed and randomness now (`Plan::flakeTables`), and
+one of each AOV label table (`Plan::labelTables`).
+
+**A crash found on the way.** Textures are asked for by tile: a hit puts its request in a list on the card, whose length is counted
+in `DeviceState::requestTail`. When the scene was made again the list was a new one and the count the old, so the next frame's
+landing read as many requests as the last scene had made from a list that held none, and ended the session with an access violation.
+The count now starts again with the list (`prepareTextures`). The gap is an old one; what showed it was a colour pulled in quick steps,
+whose fifth or so ended the session.
+
 ## Order
 
 As of 2026-10-30, where it could be checked against the code:

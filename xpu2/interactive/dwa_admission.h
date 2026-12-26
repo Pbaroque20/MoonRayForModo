@@ -492,7 +492,14 @@ inline shade::DwaRecord admitDwa(const rdl::SceneObject& o, const DwaClass& c, M
             need(debug >= 0, o.getName() + ": invalid glitter debug mode");
             u.glitterLayeringMode = unsigned(layering);
             u.glitterDebugMode = unsigned(debug);
-            if (maps) u.glitterTables = glitterTables(maps->pool, seed, u.glitterFlakeRandomness);
+            if (maps) {
+                // Once for each seed and randomness (Plan::flakeTables).
+                auto* made = maps->textures.flakes;
+                const std::pair<int, float> which{seed, u.glitterFlakeRandomness};
+                const auto at = made ? made->find(which) : decltype(made->find(which)){};
+                u.glitterTables = made && at != made->end() ? at->second : glitterTables(maps->pool, seed, u.glitterFlakeRandomness);
+                if (made) made->emplace(which, u.glitterTables);
+            }
         }
     }
     hint(shade::HintFuzz, has[KShowFuzz] && B(KShowFuzz, false));

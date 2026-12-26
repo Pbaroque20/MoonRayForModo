@@ -519,24 +519,100 @@ public:
         if (otherBooleans) uploadBooleans(*plan);
         if (plan->rounds.get() != roundsSent_) uploadRounds(*plan);
         if (reflag && moved.empty()) buildTops(*plan);
-        if (scene_.volumes && !plan->volumes.empty()) {
-            // A moved volume's record (its grids' transforms, its settings at the render origin), and its baked grid
-            // where it was made again.
-            scene_.volumes = upload(plan->volumes.data(), plan->volumes.size() * sizeof(volume::Shader));
-            uploadRainOverlays(*plan);  // the rain curtains drawn as overlays, moved with them
-            bool regrid = plan->volumeGridViews.size() != gridsSent_.size();
-            for (size_t k = 0; !regrid && k < gridsSent_.size(); ++k) regrid = gridHeld(plan->volumeGridViews[k]) != gridsSent_[k];
-            // Or another rain table (a rain volume's rate or drops changed).
-            regrid = regrid || plan->rainbowViews.size() != rainbowsSent_.size();
-            for (size_t k = 0; !regrid && k < rainbowsSent_.size(); ++k) regrid = plan->rainbowViews[k].theta != rainbowsSent_[k];
-            if (regrid) uploadGrids(*plan);
-            uploadRegions(*plan);  // a moved glowing volume's regions where it is
-        }
+        updateVolumes(*plan);
         uploadConfig(plan);
         placementsMoved_ = moved.size();
         return true;
     }
     size_t placementsMoved_ = 0;
+    // The volumes of another plan of the scene prepared, the same ones: a moved one's record (its grids' transforms, its
+    // settings at the render origin, where the camera now is), and its baked grid where it was made again.
+    void updateVolumes(const cpu::Plan& plan) {
+        if (!scene_.volumes || plan.volumes.empty()) return;
+        scene_.volumes = upload(plan.volumes.data(), plan.volumes.size() * sizeof(volume::Shader));
+        uploadRainOverlays(plan);  // the rain curtains drawn as overlays, moved with them
+        bool regrid = plan.volumeGridViews.size() != gridsSent_.size();
+        for (size_t k = 0; !regrid && k < gridsSent_.size(); ++k) regrid = gridHeld(plan.volumeGridViews[k]) != gridsSent_[k];
+        // Or another rain table (a rain volume's rate or drops changed).
+        regrid = regrid || plan.rainbowViews.size() != rainbowsSent_.size();
+        for (size_t k = 0; !regrid && k < rainbowsSent_.size(); ++k) regrid = plan.rainbowViews[k].theta != rainbowsSent_[k];
+        if (regrid) uploadGrids(plan);
+        uploadRegions(plan);  // a moved glowing volume's regions where it is
+    }
+    // The records of a plan's materials as its meshes wear them, one a mesh (prepareOwn's).
+    static void wornMaterials(const cpu::Plan& plan, std::vector<shade::MaterialRecord>& records, std::vector<surface::Lambert>& plain) {
+        records.assign(plan.meshes.size(), shade::MaterialRecord{});
+        plain.assign(plan.meshes.size(), surface::Lambert{});
+        for (size_t i = 0; i < plan.meshes.size(); ++i) {
+            const cpu::Mesh& mesh = plan.meshes[i];
+            if (mesh.material == ~0u || standIn(mesh)) continue;
+            records[i] = plan.materialRecords.at(mesh.material);
+            plain[i] = plan.materials.at(mesh.material);
+        }
+    }
+    template <class T>
+    static bool sameBytes(const std::vector<T>& a, const std::vector<T>& b, size_t count) {
+        return a.size() >= count && b.size() >= count && (!count || std::memcmp(a.data(), b.data(), count * sizeof(T)) == 0);
+    }
+    // Whether the materials of another plan of the scene prepared ask for nothing the card has not: the same textures, room
+    // in each thread's scratch for the deepest of them, and the pool of their values beginning with the one prepared, as an
+    // edited plan's does (cpu::prepare), so that whatever else points into it (a light's maps, a filter's) finds its own there.
+    // Null where they do; else what does not fit.
+    const char* materialsMisfit(const cpu::Plan& plan) const {
+        if (!plan_ || plan_->materialPool.empty()) return "no materials on the card";
+        if (plan.meshes.size() != plan_->meshes.size()) return "other meshes";
+        if (plan.textures != plan_->textures) return "other textures";
+        if (plan.dwaSlots > plan_->dwaSlots || plan.mapRegisters > plan_->mapRegisters) return "a deeper material than the card has room for";
+        if (plan.glitter != plan_->glitter) return "glitter";
+        if (!sameBytes(plan.materialPool, plan_->materialPool, plan_->materialPool.size())) return "every material's values made anew";
+        return nullptr;
+    }
+    // An edit of materials alone (the session tells: nothing else of the scene was edited since the plan prepared, but the
+    // camera): their records go, and the configuration. Its meshes and lights stay, its films, and its textures with every
+    // tile read so far: a scene prepared whole began again without one, and each edit of a material read them all anew. Null
+    // once done; else what the card has not or cannot take so, the lane as it was: prepare the plan then. Called with nothing
+    // of a frame's out.
+    const char* updateMaterials(const cpu::PlanView& plan) {
+        if (!followers_.empty()) {  // a follower that cannot is prepared again with the rest (the caller's prepare)
+            const char* any = nullptr;
+            forwardOrDrop([&](GpuLane& f) {
+                if (const char* why = f.updateMaterials(plan)) any = why;
+            });
+            if (any) return any;
+        }
+        if (!plan_ || !scene_.traversable || !scene_.meshMaterials) return "no scene on the card";
+        if (const char* why = materialsMisfit(*plan)) return why;
+        const cpu::Plan& was = *plan_;
+        if (plan->volumes.size() != was.volumes.size() || mapsVolumes(*plan) != volumeMaps_) return "other volumes";
+        if (plan->width != was.width || plan->height != was.height || plan->adaptive != was.adaptive || plan->realtime != was.realtime) return "another frame";
+        if (plan->maxPresenceDepth != was.maxPresenceDepth || plan->aovPrimKeys != was.aovPrimKeys) return "other attributes or presence";
+        if (plan->lights.size() != was.lights.size() || plan->lightMotion.size() != was.lightMotion.size() || plan->filterLists.size() != was.filterLists.size())
+            return "other lights";
+        if (plan->booleans.get() != booleansSent_ || !sameRoles(plan->booleanRoles, booleanRolesSent_) || plan->rounds.get() != roundsSent_)
+            return "Render Booleans or rounded edges";
+        for (size_t i = 0; i < plan->meshes.size(); ++i) {
+            const auto &x = was.meshes[i], &y = plan->meshes[i];
+            if (x.data != y.data || x.visibility != y.visibility || x.volume != y.volume || x.singleSided != y.singleSided || x.material != y.material ||
+                x.cpuOnly != y.cpuOnly || x.instance != y.instance || x.instancePrimData != y.instancePrimData ||
+                std::memcmp(x.objectToWorld, y.objectToWorld, sizeof x.objectToWorld) != 0)
+                return "a mesh changed";
+        }
+        std::vector<shade::MaterialRecord> records;
+        std::vector<surface::Lambert> plain;
+        wornMaterials(*plan, records, plain);
+        plan_ = plan;
+        rheaMatter_.on = false;
+        scene_.materials = upload(plain.data(), plain.size() * sizeof(surface::Lambert));
+        scene_.meshMaterials = upload(records.data(), records.size() * sizeof(shade::MaterialRecord));
+        scene_.materialPool = upload(plan->materialPool.data(), plan->materialPool.size() * sizeof(float));
+        if (plan->walkSequences && !scene_.walkSequences)  // (the first material that scatters by a random walk)
+            scene_.walkSequences = upload(plan->walkSequences->data(), plan->walkSequences->size() * sizeof(float));
+        updateVolumes(*plan);
+        uploadConfig(plan);
+        driver.drain();
+        uploads_.clear();
+        return nullptr;
+    }
     // The GPU's rate in samples a second, as its launches have found it across frames (realtime's launch sizes).
     double rateHint() const { return rateHint_; }
     // The lane's pinned host and device memory now and at its peak, in MB (gpu::Driver's counts).
@@ -814,6 +890,7 @@ public:
         {const std::string why = cpuOnly(plan); if (!why.empty()) throw cpu::Unsupported("the GPU leaves " + why + " to the CPU");}
         plan_ = plan;
         scene_ = {};
+        rheaMatter_.on = false;
         placedKeep_.clear();
         tops_.clear();
         // Its stacks before anything of it is on the card, so that what is measured as free there (fineBudget) is; and after its
@@ -2743,6 +2820,20 @@ public:
         } else
             L.s.store.grads = nullptr, L.s.store.extras = nullptr;
         LaunchParams p = baseParams();
+        if (RheaMatter& q = rheaMatter_; q.on) {  // (their last launch has ended: each is waited for)
+            room(q.poolOn, q.pool.size() * sizeof(float));
+            room(q.recordsOn, q.records.size() * sizeof(shade::MaterialRecord));
+            room(q.plainOn, q.plain.size() * sizeof(surface::Lambert));
+            if (q.fresh) {
+                copyIn(q.poolOn, q.pool.data(), q.pool.size() * sizeof(float));
+                copyIn(q.recordsOn, q.records.data(), q.records.size() * sizeof(shade::MaterialRecord));
+                copyIn(q.plainOn, q.plain.data(), q.plain.size() * sizeof(surface::Lambert));
+                q.fresh = false;
+            }
+            p.materialPool = reinterpret_cast<const float*>(q.poolOn->pointer);
+            p.meshMaterials = reinterpret_cast<const shade::MaterialRecord*>(q.recordsOn->pointer);
+            p.materials = reinterpret_cast<const surface::Lambert*>(q.plainOn->pointer);
+        }
         const U32 width = U32(std::min<size_t>(count, options_.launchThreads));
         for (const Flight& f : inFlight_)
             if (f.readback && f.readback->done) gpu::Driver::check(driver.cuStreamWaitEvent_p(stream_, f.readback->done->value, 0));
@@ -2871,6 +2962,23 @@ public:
                       since(sent, back) - double(ms) + since(back, std::chrono::steady_clock::now()));
         if (r.times.size() < 200) r.times += text;
         return out;
+    }
+    // The materials of another plan of the same meshes, for Rhea's light alone (rheaLaunch): one edited is drawn by phase one
+    // ahead of the card's own scene, and each value of one pulled with no scene made for it. That scene stays as it was
+    // prepared, the stopped frame's launches still reading it. False where they ask for more than the card has (materialsMisfit).
+    bool rheaMaterials(const cpu::PlanView& plan) {
+        RheaMatter& r = rheaMatter_;
+        r.on = false;
+        if (!plan_ || !plan) return false;
+        const auto same = [](const auto& a, const auto& b) { return a.size() == b.size() && sameBytes(a, b, b.size()); };
+        if (plan == plan_ || (same(plan->materialPool, plan_->materialPool) && same(plan->materialRecords, plan_->materialRecords))) return true;
+        if (materialsMisfit(*plan)) return false;
+        std::vector<shade::MaterialRecord> records;
+        std::vector<surface::Lambert> plain;
+        wornMaterials(*plan, records, plain);
+        if (!same(records, r.records) || !same(plain, r.plain) || !same(plan->materialPool, r.pool))
+            r.records = std::move(records), r.plain = std::move(plain), r.pool = plan->materialPool, r.fresh = true;
+        return r.on = true;
     }
     // The calls since the last asking, each its points and its ms: sent, on the card, and back (the log's).
     std::string rheaLightTimes() {
@@ -4293,6 +4401,10 @@ private:
         for (auto& file : plan.textures)
             if (std::find(files.begin(), files.end(), file) == files.end()) files.push_back(file);
         fine_ = {};
+        // The card's count of the tiles asked for starts again with the list of them. A frame's begin() does so too, but Rhea's
+        // light is launched before it where the scene was made again for an edit: it took as many places as the scene before had
+        // asked for out of the new list, not one of them written, and the session ended there (2026-12-26).
+        if (state_) memset32(state_->pointer + offsetof(DeviceState, requestTail), 0, sizeof(U64) / 4);
         fine_.sources.push_back({nullptr, 0, 0, 0});  // id 0 is untracked
         singleLevel_ = false;
         std::vector<std::pair<std::shared_ptr<texture::File>, B>> images;
@@ -5024,6 +5136,7 @@ private:
                      &rheaLight_.facings, &rheaLight_.sky, &rheaLight_.plain, &rheaLight_.guess, &rheaLight_.soft, &rheaLight_.counts, &rheaLight_.countsHost})
             b->reset();
         rheaLight_.read = {}, rheaLight_.done.reset(), rheaLight_.landed.reset();
+        rheaMatter_ = {};
         for (auto& p : lens_) p.destroy();
         if (lensModule_) optixModuleDestroy(lensModule_);
         lensModule_ = nullptr;
@@ -5057,6 +5170,15 @@ private:
         std::shared_ptr<TimingEvent> begun, ended;
         std::string times;
     };
+    // The materials Rhea's light is given in place of the scene's own (rheaMaterials): as sent, and on the card.
+    struct RheaMatter {
+        std::vector<shade::MaterialRecord> records;
+        std::vector<surface::Lambert> plain;
+        std::vector<float> pool;
+        B recordsOn, plainOn, poolOn;
+        bool on = false, fresh = false;
+    };
+    RheaMatter rheaMatter_;
     GpuOptions options_;
     OptixDeviceContext optix_ = nullptr;
     Program programs_[2];  // uniform, adaptive

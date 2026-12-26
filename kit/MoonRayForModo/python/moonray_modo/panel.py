@@ -2499,14 +2499,15 @@ class Panel(Tools, QtWidgets.QWidget):
             if scene.get('render_booleans'):
                 from . import render_booleans
                 render_booleans.again(scene,scene.setdefault('warnings',[]))
-        import copy,time
+        import time
+        from .material_edit import copied
         full_capture=scene.pop('_full_capture',not reuse)
         if not reuse or reuse in ('materials','transforms') or isinstance(reuse,dict):
             # What was found of the meshes when they were last read whole holds while they are only moved or shaded anew.
             held=self._geometry_cache if self._geometry_cache is not None and reuse in ('materials','transforms') else {}
             # Its notices a list of its own: what the render settings add to the scene's (scene_setup) is theirs, said again
             # with every scene, and went on being said once they were changed.
-            self._geometry_cache=dict(scene,warnings=list(scene.get('warnings') or []),meshes=[dict(m) for m in scene['meshes']],materials=copy.deepcopy(scene['materials']),native_materials=copy.deepcopy(scene.get('native_materials',{})))
+            self._geometry_cache=dict(scene,warnings=list(scene.get('warnings') or []),meshes=[dict(m) for m in scene['meshes']],materials=copied(scene['materials']),native_materials=copied(scene.get('native_materials',{})))
             for key in ('_item_transforms','_loose_items'):
                 if key in held:self._geometry_cache[key]=held[key]
         if full_capture or isinstance(reuse,dict):self._last_full_capture=time.monotonic()
@@ -2606,6 +2607,17 @@ class Panel(Tools, QtWidgets.QWidget):
         try:
             from . import native
             return bool(native.xpu2())
+        except Exception:return False
+
+    def _value_drags(self):
+        """Whether a material's value pulled (a colour, a slider) is followed step by step, each step's picture shown when it
+        comes: as XPU2 RT follows the camera (_xpu2_drags), and in MoonRay's own realtime, whose session shows a step's first
+        picture before it takes the next (persistent_session.inc)."""
+        if self._xpu2_drags():return True
+        if self.preview_engine.currentData()!='moonray' or not self.ipr_mode.isChecked():return False
+        try:
+            from . import native
+            return not native.xpu2()
         except Exception:return False
 
     def _moonlightipr_blur(self):
@@ -3439,6 +3451,12 @@ class Panel(Tools, QtWidgets.QWidget):
         return (repr(sorted(settings.items(),key=lambda entry:entry[0])),lx.service.Selection().GetTime(),self._scene_mark(),self._engine(),
                 self._motion_wanted(),self.runtime_path())
 
+    def _material_step(self,items):
+        """The scene sent last with the materials of these items read anew (host.material_step), read as _capture reads; None
+        where the step is to be read the usual way."""
+        with host.by_engine(self._engine()),host.through(self._preview_camera()):
+            return host.material_step(self._kept_capture,self._geometry_cache,items)
+
     def _materials_as_rendered(self,items,channels):
         """Whether the materials edited (items, their MoonRay settings written: changes.tagged) render as they did when
         last edited: their settings with each graph as a render sees it (nodes.rendered), no node's place nor a node wired
@@ -3878,6 +3896,8 @@ class Panel(Tools, QtWidgets.QWidget):
         # XPU2 RT with Follow drags (_xpu2_drags): the viewport's camera is looked at during a drag as MoonLightIPR's is,
         # and each step sent as a move of the camera alone.
         xdrag=not ipr and self._xpu2_drags()
+        # A material's value pulled is followed by MoonRay's own realtime as well (_value_drags).
+        vdrag=xdrag or (held and not ipr and self._value_drags())
         if held and ipr and not self._ipr_drags():
             # Drags not followed (Follow drags off, the default): what Modo tells of waits for the release.
             self.release_timer.start();return
@@ -3992,12 +4012,19 @@ class Panel(Tools, QtWidgets.QWidget):
                                              else 'edit is %s'%(type(reuse).__name__ if isinstance(reuse,dict) else reuse)))
                 self.changes.put_back(full,items)
                 self.release_timer.start();return
+            # A material's value pulled (a colour, a slider), the last step's scene still being written: a newer one would have
+            # it given up (render._begin_pending), and of a scene slow to write none reached the renderer before the release.
+            # Held back before it is judged (below), for the same reason.
+            if held and vdrag and reuse=='materials' and getattr(self.renderer,'writer',None) is not None:
+                self._drag_count('waited: the last step is being written')
+                self.changes.put_back(full,items);return
             # A material's settings written again with nothing to render anew (a node moved or added unwired in the graph
             # editor): the picture stands. Judged once the edit is taken up, not while it waits for the release (above):
             # judging notes the material's form as rendered (nodes.FORMS), so an edit judged and then held back was, at
             # the release, the form already noted, and dropped. A graph image node's Invert pressed on a presence with the
             # mouse button still down was never rendered (the user, 2026-12-21: "sometimes it never updates").
-            if reuse=='materials' and not settling and self._materials_as_rendered(items,self.changes.consumed_channels):return
+            # (The release of a value pulled is sent whatever it finds: the last step's form is the one noted.)
+            if reuse=='materials' and not settling and not released and self._materials_as_rendered(items,self.changes.consumed_channels):return
             if held and reuse not in (True,'transforms','materials') and not sky and not getattr(self,'_live_drag_read',False):
                 # The first step of a drag often makes something new in the scene (an item's first move gives it a
                 # place of its own), which needs the scene read whole. That is done once in a drag, so that the rest
@@ -4150,7 +4177,17 @@ class Panel(Tools, QtWidgets.QWidget):
                 step=move_only(modo.Scene(),self._kept_capture,list(items),loose=(self._geometry_cache or {}).get('_loose_items') or ())
                 if step is not None and alone(self._kept_capture,step):
                     fast=dict(step,_moved_alone=True);release_move=True
+            # A material's value pulled: the materials edited since the pull began are read anew in the scene sent last, and
+            # nothing else of it. Read as any edit is, a step held Modo 0.2 s, and the mouse with it: two or three a second.
+            pulled=None
+            if held and vdrag and reuse=='materials':
+                moved.update(told)
+                if not carried and getattr(self,'_kept_capture',None) is not None:
+                    pulled=self._material_step(moved)
+                    from .material_edit import WHY
+                    self._drag_count('a material read alone' if pulled is not None else 'a material, the scene read: '+WHY[0])
             if fast is not None:scene=fast
+            elif pulled is not None:scene=pulled
             elif not blurred:
                 scene = self._capture(reuse,items if reuse in ('transforms','materials') else None)
                 # A step of a held drag read the usual way (move_only refused it: a dicing camera, something else moved):
@@ -4170,7 +4207,7 @@ class Panel(Tools, QtWidgets.QWidget):
             # release below. Kept only once it was sent, a step held back left them unseen, and the next drag read the
             # whole scene again as though they had changed: the first two drags after RT came on, on a test dragon.
             self._last_time=time;self._live_settings=settings
-            if held and fast is None:
+            if held and fast is None and pulled is None:
                 # Whatever was dragged, if it changed what lights the scene from all around (an environment, one of
                 # its layers or where that sits, a sky's sun, a MoonRay environment light), it is shown on release.
                 from .incremental import surroundings
@@ -4219,6 +4256,13 @@ class Panel(Tools, QtWidgets.QWidget):
                 # is rendered to its first sample alone and held there (render.DRAG_SAMPLES).
                 self._drag_scene=fast;self._drag_held=True;self._drag_followed=True
                 self._submit(dict(scene,_drag=True),digest=('live-drag',object()))
+            elif held and vdrag and reuse=='materials':
+                # A step as a camera's drag has them (above): Rhea's first phase alone, XPU2 and the light cache's letting go
+                # left to the release. That is read the usual way (moved) and sent though it finds the last step's scene.
+                # (MoonRay is told of no drag: the mark has a step's picture shown though a newer step was sent.)
+                self._drag_count('sent')
+                self._drag_scene=None;self._drag_held=True;self._live_digest_pending=False
+                self._submit(dict(scene,_xpu2_drag=True),digest=('live-drag',object()))
             else:
                 self._drag_scene=None
                 digest=self._digest(scene,timeless=self._engine()=='moonlightipr')
@@ -4234,7 +4278,9 @@ class Panel(Tools, QtWidgets.QWidget):
                     # was held at its first sample.
                     self._drag_held=False
                     self._submit(scene,digest=digest)
-                elif digest != self.last_digest:self._submit(scene,digest=digest)
+                elif digest != self.last_digest:
+                    # (Something moved as MoonRay's own realtime follows it: its picture is shown though a newer step was sent.)
+                    self._submit(dict(scene,_xpu2_drag=True) if vdrag and not xdrag else scene,digest=digest)
         except Exception as exc:
             self.changes.invalidate();self._failed(str(exc))
         finally:

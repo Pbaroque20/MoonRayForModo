@@ -179,7 +179,7 @@ class Session(unittest.TestCase):
         # keeps it all, the last picture kept to move. So does an edit of materials alone, but for the cells of the objects
         # that wear them (rheaKeeps).
         self.assertIn('if (rheaWanted && fresh && !scene.cameraFrom && !rheaKeeps) {', text)
-        self.assertIn('rheaView.materialsEdited(scene.materialsGone, rheaKeptWeight);', text)
+        self.assertIn('rheaView.store.forget(of, rheaKeptWeight);', text)
         self.assertIn('if (!scene.cameraEdit) {', text)
         # (Its store set aside under the scene's key first: Rhea's radiance cache, rhea/rhea_cache.h, test_rhea_cache.)
         self.assertIn('rheaPutBy();\n                        rheaView.reset();', text)
@@ -188,6 +188,87 @@ class Session(unittest.TestCase):
         self.assertIn('rheaView.screenWarp(*scene.plan);', text)
         self.assertIn('MoonRay XPU2: realtime by Rhea (', text)
         self.assertIn("MoonRay XPU2: frames by XPU2 alone, not Rhea's: ", text)
+
+    def test_a_materials_value_pulled_lets_the_light_cache_go_once(self):
+        # Each step of a colour being dragged is drawn by phase one alone: the store's light, the scene's key and the card's
+        # own scene are left to the release, which lets go of every object pulled since the drag began.
+        text = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
+        self.assertIn('const bool rheaPull = rheaKeeps && rheaDragStep && rheaView.op.light;', text)
+        steps = text[text.index('const bool rheaPull = '):]
+        pull = steps[steps.index('if (rheaPull) {'):steps.index('} else if (rheaKeeps) {')]
+        self.assertIn('rheaView.materialsEdited();', pull)
+        self.assertNotIn('rheaLetsGo', pull)
+        release = steps[steps.index('} else if (!rheaDragStep && (!fresh || scene.cameraFrom) && !rheaPulled.empty()'):][:500]
+        self.assertIn('rheaLetsGo = rheaPulled;', release)
+        self.assertIn('for (size_t g = 0; g < rheaPulled.size(); ++g) rheaPulled[g] |= scene.materialsGone[g];', text)
+        self.assertIn('if (!gpu || !gpuUsable || gpuPlan == scene.plan || pulled) {', text)
+
+    def test_a_materials_edit_is_shown_at_once(self):
+        # Its first picture waited for the light cache to be gone through, came in three rings and faded in over 0.4 s: the
+        # new look stood 0.9 s after the edit. Drawn in one go, the cache gone through after it, shown as it is.
+        text = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
+        fade = text[text.index('const double rheaEditFade = [] {'):][:260]
+        self.assertIn('return v ? std::clamp(std::atof(v), 0.0, 10.0) : 0.0;', fade)
+        self.assertIn('const double seconds = rheaKeeps ? rheaEditFade : rheaCacheFade; fresh && rheaWanted && seconds > 0', text)
+        self.assertIn('const bool ringsShown = !(rheaDragStep || edited) || ', text)
+        self.assertIn('rheaEarlyDone = rheaEarlyPhaseOne(rheaKeeps);', text)
+        drawn = text.index('rheaEarlyDone = rheaEarlyPhaseOne(rheaKeeps);')
+        self.assertLess(drawn, text.index('if (!rheaLetsGo.empty()) rheaLetGo(rheaLetsGo);'))
+        # But where the cache holds the old look itself (skin's colour as seen): gone before the picture.
+        self.assertLess(text.index('if (rheaOldLook) rheaLetGo(rheaPulled);'), drawn)
+        store = (ROOT / 'rhea/object_warp.h').read_text(encoding='utf-8')
+        shows = store[store.index('bool showsColourOf('):][:400]
+        self.assertIn('if (!op.lightOnly) return true;', shows)
+        self.assertIn('facings.count(std::uint32_t(k) | SeenAs)', shows)
+
+    def test_the_card_shades_an_edits_first_pictures_with_the_edited_materials(self):
+        # Phase one after a material's edit runs before the card's scene is made again: its points were shaded with the
+        # materials of the scene before, so a textured material showed its old look until XPU2's own pictures came.
+        text = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
+        self.assertIn('envOn("XPU2_SESSION_RHEA_LIGHT_CARD", true) && gpu->rheaMaterials(scene.plan))', text)
+        lane = (ROOT / 'xpu2/interactive/async_gpu.h').read_text(encoding='utf-8')
+        launch = lane[lane.index('if (RheaMatter& q = rheaMatter_; q.on) {'):][:1400]
+        for given in ('p.materialPool = ', 'p.meshMaterials = ', 'p.materials = '):
+            self.assertIn(given, launch)
+        # Off again wherever the card's scene is made or takes the materials itself.
+        for made in ('        scene_ = {};\n        rheaMatter_.on = false;', '        plan_ = plan;\n        rheaMatter_.on = false;\n        scene_.materials = '):
+            self.assertIn(made, lane)
+
+    def test_an_edit_of_materials_alone_keeps_the_cards_scene(self):
+        # Made whole again it began without one texture tile read, and each edit read them all anew.
+        lane = (ROOT / 'xpu2/interactive/async_gpu.h').read_text(encoding='utf-8')
+        fits = lane[lane.index('const char* materialsMisfit(const cpu::Plan& plan) const {'):][:900]
+        for asked in ('plan.textures != plan_->textures', 'plan.dwaSlots > plan_->dwaSlots', 'plan.mapRegisters > plan_->mapRegisters',
+                      'plan.glitter != plan_->glitter', '!sameBytes(plan.materialPool, plan_->materialPool, plan_->materialPool.size())'):
+            self.assertIn(asked, fits)
+        text = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
+        kept = text[text.index('const auto materialsSent = [&] {'):][:1100]
+        for asked in ('!gpuButLook ? ', '!async::GpuLane::cpuOnly(scene.plan).empty() ? ', 'Scene::sameButFiles(*gpuPlan->aovs, *scene.plan->aovs)',
+                      ': gpu->updateMaterials(scene.plan);'):
+            self.assertIn(asked, kept)
+
+    def test_the_cards_count_of_tiles_asked_for_starts_again_with_their_list(self):
+        # A frame's begin() sets it back, but Rhea's light is launched before that where the scene was made again for an edit:
+        # the old scene's count was read out of the new list, none of it written yet, and the session ended (0xC0000005).
+        lane = (ROOT / 'xpu2/interactive/async_gpu.h').read_text(encoding='utf-8')
+        made = lane[lane.index('    void prepareTextures(const cpu::Plan& plan) {'):]
+        self.assertLess(made.index('fine_ = {};'), made.index('memset32(state_->pointer + offsetof(DeviceState, requestTail), 0, sizeof(U64) / 4);'))
+        self.assertLess(made.index('offsetof(DeviceState, requestTail)'), made.index('fine_.requests = device('))
+        abi = (ROOT / 'xpu2/interactive/async_gpu_abi.h').read_text(encoding='utf-8')
+        self.assertIn('U64L requestTail;', abi)
+
+    def test_a_table_of_flakes_is_in_the_pool_once(self):
+        # Half a MB for each paint of flakes, put there again by each step of its colour being pulled: after three the
+        # materials' values were all made anew, and the card's scene with them.
+        admission = (ROOT / 'xpu2/interactive/dwa_admission.h').read_text(encoding='utf-8')
+        self.assertEqual(admission.count('glitterTables(maps->pool, '), 1)
+        self.assertIn('const std::pair<int, float> which{seed, u.glitterFlakeRandomness};', admission)
+        scene = (ROOT / 'xpu2/interactive/cpu_scene.h').read_text(encoding='utf-8')
+        self.assertIn('textureContext.flakes=&plan->flakeTables;', scene)
+        # Taken on with the pool they are in, and only then.
+        taken = scene[scene.index('if(edited){plan->materialPool=previous->materialPool;'):][:400]
+        self.assertIn('plan->flakeTables=previous->flakeTables;plan->labelTables=previous->labelTables;', taken)
+        self.assertEqual(scene.count('previous->flakeTables'), 1)
 
     def test_rheas_probe_frames_are_gone_from_xpu2(self):
         # Off since 2026-11-22 ("probes off is better"), removed from XPU2 on 2026-12-12 (the user: "yes remove it"): no

@@ -198,12 +198,13 @@ public:
         op.light = light;
         reset();
     }
-    // Materials alone edited (gone: ObjectStore::forget): the store kept but for the objects that wear them, the pictures
-    // of them let go, and the next frame drawn by phase one from it, as one of a store taken back is.
-    void materialsEdited(const std::vector<std::uint8_t>& gone, double most) {
+    // Materials alone edited: the pictures of them let go, and the next frame drawn by phase one from the store, as one of a
+    // store taken back is. The light the store holds is of places, not of the material: what of it goes (store.forget) goes
+    // after that picture, or where a value is pulled once for all its steps; before it where the store holds the old look
+    // itself (store.showsColourOf).
+    void materialsEdited() {
         last = Shown{}, warped = Warped{}, lastKind = 0;
         mesh.clear();
-        store.forget(gone, most);
         objectWarp.plainStale = true;
         forgetSeen();
     }

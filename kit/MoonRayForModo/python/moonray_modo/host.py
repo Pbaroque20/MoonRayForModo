@@ -1180,6 +1180,82 @@ def read_materials(scene, result, warnings, evaluated_geometry=False, worn=None,
     return concerned
 
 
+def asked_anew(now, then, reading, meshes):
+    """What edited materials (now, by tag) ask of the meshes that they were read without, as these materials (then) asked for;
+    '' where nothing. reading: the scene the weight maps wanted are asked of (painted_wanted)."""
+    from . import coordinates, reference_points, shader_tree_masks
+    # Rest positions come with the meshes: a material that now asks for them (glitter turned on) reads them again.
+    return ('UVs' if coordinates.asked(now) != coordinates.asked(then)
+            else 'rest positions' if reference_points.wanted(now) != reference_points.wanted(then)
+            else 'tension or parts' if tension_maps(now) != tension_maps(then)
+            # A material that now reads a weight or colour map its mesh was read without (painted_wanted).
+            else 'a weight map' if maps_newly_wanted(painted_wanted(reading), meshes)
+            # A Modo Mask node that now goes by Parts or Selection Sets the meshes were read without.
+            else 'mask tags' if shader_tree_masks.tags_newly_wanted(now, meshes) else '')
+
+
+def material_step(kept, cached, edited):
+    """A step of a material's value being pulled (a colour, a slider): the scene sent last (kept) with the materials of these
+    items read anew, and all else in it the same objects as they stand. None where more may hang on them, or where it cannot be
+    told (material_edit.WHY): the step is read the usual way then (snapshot), as the end of every pull is.
+    cached: the reading the pull began from; edited: every item it has touched since."""
+    from . import material_edit
+    from .incremental import LIGHTS
+    from .layers import held_tree
+    why = material_edit.WHY
+    why[0] = ''
+    if cached.get('_evaluated_data') is not None or kept.get('render_booleans'):
+        why[0] = 'its surfaces are read with their materials'
+        return None
+    scene = modo.Scene()
+    with held_tree(), held_channels():
+        try:
+            items = [scene.item(identity) for identity in edited]
+        except LookupError as exc:
+            why[0] = str(exc)
+            return None
+        if any(item.type in LIGHTS or material_edit.of_environment(item) for item in items):
+            why[0] = 'a light, a camera or an environment, read with the rest of the scene'
+            return None
+        worn = worn_tags(cached)
+        found = material_edit.touched(scene, edited, cached, lx.service.Selection().GetTime(), worn)
+        if found is None:
+            return None
+        if '_materials_stand' not in cached:
+            cached['_materials_stand'] = materials_stand(found[1], cached, worn) and cached['materials'] == kept['materials']
+        if not cached['_materials_stand']:
+            why[0] = 'its materials are not the scene\'s as they were read'
+            return None
+        result = {'materials': {}}
+        concerned = read_materials(scene, result, material_edit.Notices(), False, worn, found)
+    if concerned is None:
+        why[0] = 'a material that holds one that holds it'
+        return None
+    materials = {tag: material for tag, material in result['materials'].items() if tag in worn}
+    now, then = ({tag: material for tag, material in held.items() if tag in concerned} for held in (materials, cached['materials']))
+    # (What a reading works out for a layer once the materials are read: occlusion, tension, a mask by Parts.)
+    words = material_edit.words(now)
+    why[0] = ('a layer of weights of its own' if any(material_edit.holds(words, word) for word in (b'vmap', b'modo_mask'))
+              else asked_anew(now, then, {'materials': now}, cached['meshes']))
+    if why[0] or set(materials) != set(kept['materials']):
+        return None
+    step = dict(kept, materials=materials, native_materials=result['native_materials'])
+    if '_materials_read' in result:
+        step['_materials_read'] = result['_materials_read']
+    return step
+
+
+def materials_stand(read, cached, worn):
+    """Whether a reading's materials (read: material_edit.Read) are in its scene as they were read, nothing made of them since: a
+    sea, a shadow catcher, an object's copy for its Dielectric Priority, weights worked out for a layer."""
+    from . import material_edit, shader_library
+    plain = {'materials': {}}
+    library = read.begin(plain, material_edit.Notices(), (), worn)
+    materials, library = shader_library.mend(plain['materials'], library, [], {})
+    shader_library.attach_dependencies(materials, library)
+    return materials == cached['materials']
+
+
 def snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=False,dirty_meshes=None,shading_kept=False,edited=None):
     """The scene as MoonRay is to be given it. The Shader Tree's order and its layer masks are found once for the
     reading (layers.held_tree), not again for each material's stack. edited: with refresh_materials, the items edited since
@@ -1411,20 +1487,12 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             result['extra_geometry']=evaluated.extra_geometry(data,warnings)
             warnings.extend(left_out.vertex_maps_lost(result['materials']))
         if reuse_geometry is not None and refresh_materials and not evaluated_geometry:
-            from . import reference_points
             # Of the materials the edit may have changed (material_edit.concerned): the others ask what they did. And of those
             # read now: a whole reading has the ones nothing wears besides, and compared with them every edit of any material
             # read the whole scene again.
             now, then = ({tag: material for tag, material in held['materials'].items()
                           if tag in result['materials'] and (concerned is None or tag in concerned)} for held in (result, reuse_geometry))
-            # Rest positions come with the meshes: a material that now asks for them (glitter turned on) reads them again.
-            anew = ('UVs' if coordinates.asked(now) != coordinates.asked(then)
-                    else 'rest positions' if reference_points.wanted(now) != reference_points.wanted(then)
-                    else 'tension or parts' if tension_maps(now) != tension_maps(then)
-                    # A material that now reads a weight or colour map its mesh was read without (painted_wanted).
-                    else 'a weight map' if maps_newly_wanted(painted_wanted(result if concerned is None else {'materials': now}), reuse_geometry['meshes'])
-                    # A Modo Mask node that now goes by Parts or Selection Sets the meshes were read without.
-                    else 'mask tags' if shader_tree_masks.tags_newly_wanted(now, reuse_geometry['meshes']) else '')
+            anew = asked_anew(now, then, result if concerned is None else {'materials': now}, reuse_geometry['meshes'])
             if anew:
                 material_edit.WHOLE[0] = anew
                 return snapshot(evaluated_geometry=False)

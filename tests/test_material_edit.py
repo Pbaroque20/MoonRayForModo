@@ -204,6 +204,25 @@ class Asked(unittest.TestCase):
         self.assertNotEqual(coordinates.asked(found), coordinates.asked(self.materials()))
 
 
+class Copied(unittest.TestCase):
+    def test_it_is_deepcopys_copy(self):
+        """Equal, of the same types, nothing of it the original's, and what stood at two places one there too."""
+        shared = {'path': 'a.png', 'scale': (1, 2.5)}
+        value = {'paint': {'color': [1.0, 0, True], 'layers': [shared, shared], 'none': None}, 'words': ('é', b'x')}
+        for made in (material_edit.copied(value), copy.deepcopy(value)):
+            self.assertEqual(made, value)
+            self.assertEqual(repr(made), repr(value))
+            self.assertIsNot(made['paint']['color'], value['paint']['color'])
+            self.assertIs(made['paint']['layers'][0], made['paint']['layers'][1])
+            self.assertIsNot(made['paint']['layers'][0], shared)
+
+    def test_what_is_not_plain_data_goes_by_deepcopy(self):
+        value = {'held': Path('a/b'), 'rows': [1]}
+        made = material_edit.copied(value)
+        self.assertEqual(made, value)
+        self.assertIsNot(made['rows'], value['rows'])
+
+
 class Words(unittest.TestCase):
     def test_a_word_anywhere_in_the_materials(self):
         """A key, a name, or what a graph node holds as JSON."""

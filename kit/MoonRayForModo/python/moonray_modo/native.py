@@ -930,8 +930,38 @@ def _mouse_held():
     return _HELD_AT[0] is not None and time.monotonic() - _HELD_AT[0] < SETTINGS_AFTER_DRAG
 
 
+_STAMPS = {}
+STAMP_FRESH = 0.05
+
+
+def _store_stamp(QtCore, name, key, now):
+    """When Windows' registry was last written where a setting is kept, or None where that does not tell whether the setting
+    is still what it was read as: a test's stand-in for QSettings, no registry, or written a moment ago (the time goes by
+    ticks of some 16 ms: a second write in the same one leaves it as it was)."""
+    if getattr(QtCore.QSettings, '__module__', '') != 'PySide2.QtCore':
+        return None
+    group = key.rpartition('/')[0]
+    found = _STAMPS.get((name, group))
+    if found is None or now - found[0] >= STAMP_FRESH:
+        try:
+            import winreg
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, '\\'.join(['Software', 'MoonRayForModo', name] + group.split('/') * bool(group))) as opened:
+                    stamp = winreg.QueryInfoKey(opened)[2]
+            except FileNotFoundError:
+                stamp = 0  # nothing of it is stored yet
+            if (time.time() + 11644473600) * 1e7 - stamp < 1e6:
+                stamp = None
+        except (ImportError, OSError):
+            stamp = None
+        found = _STAMPS[(name, group)] = (now, stamp)
+    return found[1]
+
+
 def settings_value(key, default=None):
-    """One of the preview's settings (the store settings_name names), kept for SETTINGS_FRESH seconds."""
+    """One of the preview's settings (the store settings_name names), kept for SETTINGS_FRESH seconds, and from then on for as
+    long as nothing is written where it is stored (_store_stamp): each read of the registry through QSettings takes half a
+    millisecond of Modo's thread, and an edit of a material asked for 27."""
     # PySide's QtCore, looked up in sys.modules, and time and sys imported once with the module: imported at each call,
     # through PySide's import hook, they cost about 2 ms a read.
     pyside = sys.modules.get('PySide2')
@@ -943,9 +973,12 @@ def settings_value(key, default=None):
     # Kept by the store's kind too: a test's stand-in for QSettings is never answered with what the real one held.
     place = (id(QtCore.QSettings), name, key)
     held = _SETTINGS_HELD.get(place)
+    if held is not None and now - held[0] >= SETTINGS_FRESH and held[2] is not None and held[2] == _store_stamp(QtCore, name, key, now):
+        held = _SETTINGS_HELD[place] = (now, held[1], held[2])
     if held is None or (now - held[0] >= SETTINGS_FRESH and (now - held[0] >= SETTINGS_DRAG_FRESH or not _mouse_held())):
+        stamp = _store_stamp(QtCore, name, key, now)  # asked before the value: a write between the two is seen by the next
         found = QtCore.QSettings('MoonRayForModo', name).value(key, None)
-        held = (now, _MISSING if found is None else found)
+        held = (now, _MISSING if found is None else found, stamp)
         if len(_SETTINGS_HELD) >= 4096:
             _SETTINGS_HELD.clear()
         _SETTINGS_HELD[place] = held

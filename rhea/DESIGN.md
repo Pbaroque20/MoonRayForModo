@@ -2269,3 +2269,36 @@ no table: 128 became 120. The first picture after RT goes on, which the processo
 near to XPU2's finished one as they were.
 
 Switches: `XPU2_SESSION_RHEA_LIGHT_ANGLES=0` (no tables), `XPU2_SESSION_FOLD_MAPS=0` (every map run at every hit).
+
+## 57. A material's value edited, and pulled (2026-12-26)
+
+The user: "we need to fix the delay in Compositor, where a preview update takes about 1-2 seconds. Seems like it's an unnecessary
+scene read by Modo, and also material updates/changes". On their AC Cobra a colour's first new picture stood 5.4 s after the edit,
+since the kit sent the car whole again and the store began from nothing; and while a colour was pulled nothing of it was seen. What
+the kit does about it is in `material_edit.py`, `material_text.py` and `host.material_step`; what the card's scene does, in
+../xpu2/interactive/INDEXER.md 21. This is the session's part.
+
+**A single edit is drawn as a drag's step is.** The first picture of an edit went through three rings and a fade of 0.4 s from the
+picture before it, so that a new colour was whole 0.9 s after the edit had come. Now: one ring, no fade, the store's letting go of
+the edited objects (`ObjectStore::forget`, 35 ms on the Cobra) after the picture instead of before it. 0.36 s. The fade stays where
+the light cache is taken back and where realtime comes on. `XPU2_SESSION_RHEA_EDIT_FADE=0.4` brings it back for edits.
+
+**A value pulled** (the kit marks each step `drag`, as it does a camera's) is phase one alone for each step, finished before the
+next is taken up. Of XPU2's own nothing is made for it: no scene for the card, no frame. The light in the store stands meanwhile
+(`Realtime::materialsEdited`): it was gathered with the old colour, and what a red door throws on the floor goes on being red until
+the mouse is let go. The objects pulled are gathered over the steps (`rheaPulled`), and the release, a command without the mark, lets
+go of their light once, brings the card's scene up to date and starts XPU2's frame.
+
+**Which materials the card shades by.** The light program read the materials of the card's scene, which is XPU2's and follows after
+the first picture. So for an edited material whose maps are read at a hit, that first picture still had the old look. The light
+program is now given the plan's own materials, in buffers of their own (`GpuLane::rheaMaterials`). Where the plan's ask for something
+the card's scene does not hold (another texture, a deeper stack of maps), the processor shades a pull's steps, and a single edit
+waits for the card's scene instead (`rheaCardFirst`): that is the sooner of the two.
+
+**Where the store holds a colour as seen** (skin; `ObjectStore::showsColourOf`), it lets go before the picture: the old look would
+be shown from the store itself.
+
+Outside Modo, on the Cobra at 1080x608: a textured material's edit whole after 0.36 s where it took 0.91, a pull's steps 200 to 275 ms
+each, and the picture after the release the same as that of the last value edited in one go. In Modo's own window: a colour after 0.6 to
+0.7 s, 13 pictures while one is pulled for three seconds where there were 2, and none before the kit's part. What spaces the steps
+there is no longer the session but the rest the kit leaves Modo between two looks at the scene.

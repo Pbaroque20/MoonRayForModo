@@ -6,6 +6,7 @@ Modo's Shader Tree is slow to ask: the two dozen materials of a car took half a 
 one colour. What a reading finds of each material is kept here as it was read, before anything is made of it (materials are
 mended, given a sea, a shadow, an object's priority), with the notices said of it. An edit then reads the materials of the
 tags it is under, and what is made of them is made again of all. Where it cannot be told what an edit touches, all are read."""
+import copy
 import hashlib
 import marshal
 
@@ -115,23 +116,22 @@ def touched(scene, edited, cached, time, worn):
     to be read (WHY says why): the reading kept is not known here or is of another moment, or the edit may reach further than
     its tag. worn: the tags something rendered wears."""
     WHY[0] = ''
-    read = KEPT.get((cached or {}).get('_materials_read'))
+    mark = (cached or {}).get('_materials_read')
+    read = KEPT.get(mark)
     if read is None or read.time != time:
         WHY[0] = 'the last reading is not known' if read is None else 'another moment'
         return None
-    from .incremental import LIGHTS
+    # (The newest again: the steps of a value pulled all go on from the reading before it, and each keeps one of its own.)
+    KEPT[mark] = KEPT.pop(mark)
     from .layers import material_tag
     tags = set()
     try:
         for identity in edited:
             item = scene.item(identity)
-            if item.type in LIGHTS or of_environment(item):
-                continue  # Lights, cameras and environments are read at every reading.
-            if item.type in ('videoStill', 'imageFolder'):
-                WHY[0] = 'an image clip, which any layer may show'
-            elif reaches_others(item):
-                WHY[0] = 'linked to other channels, or with instances'
-            else:
+            if read_anyway(item):
+                continue
+            WHY[0] = beyond(item)
+            if not WHY[0]:
                 # (None: in a group switched off, or in one tag within another. No surface wears it, but a MoonRay material may
                 # be an input of others there.)
                 tag = material_tag(item, texture=True)
@@ -162,6 +162,13 @@ def concerned(read, tags, library):
     return found
 
 
+def copied(value):
+    """A copy of plain data down to its last list, as copy.deepcopy makes it (what is held at two places stays one), in an
+    eighth of the time: a car's 24 materials 2 ms, not 17. By deepcopy where something in it is not plain data."""
+    try:return marshal.loads(marshal.dumps(value,4))
+    except ValueError:return copy.deepcopy(value)
+
+
 def words(materials):
     """The materials as bytes, in which a word they hold anywhere (a key, a name, a graph's own JSON) is found at once (holds):
     the searches through them for what a layer asks of the meshes took some milliseconds each, mostly to find nothing."""
@@ -184,6 +191,18 @@ def of_environment(item):
             return True
         parent = parent.parent
     return False
+
+
+def read_anyway(item):
+    """Whether an item is of what every reading reads: lights, cameras and environments."""
+    from .incremental import LIGHTS
+    return item.type in LIGHTS or of_environment(item)
+
+
+def beyond(item):
+    """Why an edit of a layer or material may show on surfaces that do not wear it; '' where it does not."""
+    return ('an image clip, which any layer may show' if item.type in ('videoStill', 'imageFolder')
+            else 'linked to other channels, or with instances' if reaches_others(item) else '')
 
 
 def reaches_others(item):

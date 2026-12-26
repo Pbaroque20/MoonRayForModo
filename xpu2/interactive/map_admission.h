@@ -265,6 +265,7 @@ struct TextureContext {
     std::unordered_map<std::string, std::shared_ptr<texture::File>> held;
     std::unordered_map<std::string, unsigned> placed;  // where in textures
     bool heldRead = false;
+    std::map<std::pair<int, float>, unsigned>* flakes = nullptr;  // the plan's tables of flakes (Plan::flakeTables)
     static std::string key(const std::string& path, bool alpha) { return path + (alpha ? "|a" : "|c"); }
     // A file as it is, whether or not anything of it is read: held for the map that does; none: not one to be opened.
     std::shared_ptr<texture::File> known(const std::string& path) {

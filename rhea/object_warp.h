@@ -333,6 +333,14 @@ public:
         generation = freshGeneration();
     }
     bool empty() const { return light.used == 0 && skyFilled.empty(); }
+    // Whether a picture drawn before those cells are let go would show an old look: the store holds colours, not the light
+    // alone, or one of these objects' colour as seen (SeenAs: skin, wax).
+    bool showsColourOf(const std::vector<std::uint8_t>& gone) const {
+        if (!op.lightOnly) return true;
+        for (size_t k = 0; k < gone.size(); ++k)
+            if (gone[k] && facings.count(std::uint32_t(k) | SeenAs)) return true;
+        return false;
+    }
     // After an edit of materials alone (Realtime::materialsEdited): the cells of the objects that wear them let go (gone: a
     // flag each, by the object's number plus one), and the others' weight held to `most` a cell, so that light the edit
     // changed on them, what it bounces there, gives way to the next pictures' soon. The light alone (op.lightOnly) has
