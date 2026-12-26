@@ -671,15 +671,12 @@ def gaussian_taps(across):
     return [w / total for w in weights]
 
 
-def program_jobs(graph, files, kinds, folder, channels, composite):
-    """The same picture as jobs(), made by the compositor program: the buffers read as the image tool reads them, the
-    graph run by the program, its picture written as an EXR. Returns (steps, the output's file) as jobs() does; a step
-    (['@pfm', TIFF], PFM) is the runner's to do (pfm_files.run_step)."""
-    from pathlib import Path
-    from .pfm_files import steps as pfm_steps
+def program_plan(graph, files, kinds):
+    """What the compositor program does for a graph: (the pictures it reads, as [(slot, node, buffer)], the blurs' weights,
+    the lines of its steps, the slot of the output's picture). files has the render's buffers, kinds what kind each is. A
+    graph of made pictures alone reads a buffer all the same, for the render's size: its node is None."""
     graph = validate(graph)
-    folder = Path(folder)
-    steps, lines = [], []
+    reads, lines = [], []
     slot_of, count = {}, [0]
 
     def slot():
@@ -711,9 +708,6 @@ def program_jobs(graph, files, kinds, folder, channels, composite):
         start = kernel(gaussian_taps(across))
         return step('blur_y', step('blur_x', source, i0=across, i1=start), i0=across, i1=start)
 
-    # The render's size comes from a buffer: the beauty, or the first there is, read whether or not the graph takes it.
-    size_source = files.get('beauty') or next(iter(files.values()))
-    loads = []
     for identity in order(graph):
         node = graph['nodes'][identity]
         kind, held = node['type'], node['parameters']
@@ -723,13 +717,8 @@ def program_jobs(graph, files, kinds, folder, channels, composite):
             key = held['buffer']
             if key not in files or kinds.get(key) in UNUSABLE:
                 raise ValueError('The render has no %s buffer for the compositor to take' % key)
-            target = folder / (identity + '.pfm')
-            # Through a TIFF (pfm_files): oiiotool's own PFM writer put the bands of a picture larger than one block of
-            # rows out of order, a 3840 x 2160 render's halves swapped.
-            steps += pfm_steps(['--no-autopremult', str(files[key]), '--fixnan', 'black'] + ((channels or {}).get(key) or _channels(kinds.get(key, key)))
-                               + ['-d', 'float', '-o', str(target)], target)
             slot_of[identity] = slot()
-            loads.append('load %d %s' % (slot_of[identity], target))
+            reads.append((slot_of[identity], identity, key))
             continue
         if kind == 'output':
             slot_of[identity] = image if image is not None else none()
@@ -839,15 +828,38 @@ def program_jobs(graph, files, kinds, folder, channels, composite):
         if kind in COLOUR and taken.get('mask') is not None and out is not None:
             out = step('merge', image, out, taken['mask'], i0=MODES.index('normal'), f=(1.0,))
         slot_of[identity] = out
-    result = slot_of[graph['root']]
-    if not loads:
-        # A graph of made pictures only: a buffer is read all the same, for the render's size.
-        steps += pfm_steps(['--no-autopremult', str(size_source), '--ch', '0,1,2', '-d', 'float', '-o', str(folder / 'size.pfm')], folder / 'size.pfm')
-        loads.append('load %d %s' % (slot(), folder / 'size.pfm'))
+    if not reads:
+        # The render's size comes from a buffer: the beauty, or the first there is.
+        reads.append((slot(), None, 'beauty' if files.get('beauty') else next(iter(files))))
+    return reads, kernels_weights, lines, slot_of[graph['root']]
+
+
+def program_text(loads, kernels, lines, result, target):
+    """The steps as the program reads them: loads are (slot, the picture's file) in the order of program_plan's, target
+    where the output's picture goes."""
+    return '\n'.join(['size 0 0'] + ['kernel %d %s' % (len(w), ' '.join(repr(float(v)) for v in w)) for w in kernels]
+                     + ['load %d %s' % load for load in loads] + lines + ['save %d %s' % (result, target)]) + '\n'
+
+
+def program_jobs(graph, files, kinds, folder, channels, composite):
+    """The same picture as jobs(), made by the compositor program: the buffers read as the image tool reads them, the
+    graph run by the program, its picture written as an EXR. Returns (steps, the output's file) as jobs() does; a step
+    (['@pfm', TIFF], PFM) is the runner's to do (pfm_files.run_step)."""
+    from pathlib import Path
+    from .pfm_files import steps as pfm_steps
+    folder = Path(folder)
+    reads, kernels, lines, result = program_plan(graph, files, kinds)
+    steps, loads = [], []
+    for slot, identity, key in reads:
+        target = folder / ((identity or 'size') + '.pfm')
+        taken = ['--ch', '0,1,2'] if identity is None else ['--fixnan', 'black'] + ((channels or {}).get(key) or _channels(kinds.get(key, key)))
+        # Through a TIFF (pfm_files): oiiotool's own PFM writer put the bands of a picture larger than one block of
+        # rows out of order, a 3840 x 2160 render's halves swapped.
+        steps += pfm_steps(['--no-autopremult', str(files[key])] + taken + ['-d', 'float', '-o', str(target)], target)
+        loads.append((slot, target))
     plan = folder / 'composite.txt'
     picture, final = folder / 'composite.pfm', folder / 'composite.exr'
-    text = ['size 0 0'] + ['kernel %d %s' % (len(w), ' '.join(repr(float(v)) for v in w)) for w in kernels_weights] + loads + lines + ['save %d %s' % (result, picture)]
-    plan.write_text('\n'.join(text) + '\n', encoding='utf-8')
+    plan.write_text(program_text(loads, kernels, lines, result, picture), encoding='utf-8')
     steps.append((['@run', str(composite), str(plan)], picture))
     steps.append(([str(picture), '-d', 'float', '-o', str(final)], final))
     return steps, final

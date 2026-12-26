@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""Make the Composite buffer of a finished render from the buffers it has kept, without touching the renderer."""
+"""Make the Composite buffer of a finished render from the buffers it has kept, without touching the renderer: by the
+compositor program kept running where the runtime's can be (live_composite), and step by step through files where not."""
 from pathlib import Path
 import hashlib
 import json
+import os
 import shutil
 import tempfile
 from PySide2 import QtCore
@@ -19,6 +21,12 @@ class CachedComposite(QtCore.QObject):
         super().__init__(cache)
         self.cache = cache; self.job = None; self.requested = None; self.directory = None; self.steps = []; self.log = ''
         self.expected = None; self.result = None; self.otherwise = ()
+        # The program kept running (live_composite), once there is something to make; and whether the graph followed is one
+        # being edited, which the scene does not have yet (edited).
+        self.live = None; self.editing = False
+        self.wanting = None     # what was asked for last (wanted), None where there is none to make
+        # Called once a new composite is there (the editor's own viewer).
+        self.followers = []
         self.process = QtCore.QProcess(self)
         terminal.watch(self.process, 'Compositor')
         self.process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
@@ -49,6 +57,29 @@ class CachedComposite(QtCore.QObject):
         """Which of the buffers a graph takes are a film's."""
         return film_view.among(frame.get('snapshot'), [key for key in needed if key in frame['files']])
 
+    # ---- the graph followed
+    def stored(self, graph):
+        """The scene's graph, as the preview window looks at it twice a second: one being edited goes before it until it is
+        the scene's too (written)."""
+        if not self.editing:
+            self.request(graph)
+
+    def edited(self, graph):
+        """The graph as it now stands in the editor, which writes it to the scene a moment later: its composite is made at
+        once."""
+        self.editing = True
+        self.request(graph)
+
+    def written(self):
+        """The editor's graph is the scene's."""
+        self.editing = False
+
+    def picture(self, frame=None):
+        """The composite of the kept render as it is held, (width, height, pixels) in memory or its file; None where there
+        is none."""
+        frame = frame or self.cache.frame or {}
+        return (frame.get('linear') or {}).get('composite') or (frame.get('files') or {}).get('composite')
+
     def request(self, graph):
         """Have the composite made by this graph, where it is not made already. Returns nothing; the cache says when
         it is ready or why it cannot be."""
@@ -59,14 +90,23 @@ class CachedComposite(QtCore.QObject):
         try:
             wanted = self.wanted(frame, graph)
         except ValueError as exc:
-            self.cache.notice.emit('Compositor: ' + str(exc)); return
+            self._refused('Compositor: ' + str(exc)); return
+        self.wanting = wanted
         if wanted is None:
-            if frame is not None and frame['files'].pop('composite', None) is not None:
+            if frame is not None and self.picture(frame) is not None:
                 # The graph has been emptied: the frame has no composite any more.
-                frame.pop('composite_signature', None)
+                self._drop(frame)
                 self.cache.serial += 1; self.cache._request()
+                self._followed()
             return
-        if frame.get('composite_signature') == wanted and 'composite' in frame['files']:
+        if frame.get('composite_signature') == wanted and self.picture(frame) is not None:
+            return
+        program = self._program(frame)
+        if program is not None:
+            try:
+                self._follow(frame, graph, wanted, program)
+            except (OSError, ValueError, KeyError) as exc:
+                self._refused('Cannot make the composite: ' + str(exc))
             return
         try:
             self.directory = tempfile.TemporaryDirectory(prefix='MoonRayComposite-')
@@ -95,6 +135,119 @@ class CachedComposite(QtCore.QObject):
                 self.next()
         except Exception as exc:
             self.cleanup(); self.cache.notice.emit('Cannot make the composite: ' + str(exc))
+
+    @staticmethod
+    def _drop(frame):
+        """A frame's composite let go of, in memory and as a file."""
+        (frame.get('linear') or {}).pop('composite', None)
+        frame.pop('composite_signature', None)
+        return frame['files'].pop('composite', None)
+
+    # ---- by the program kept running
+    def _program(self, frame):
+        """The compositor program to keep running for this render, or None: an older runtime's runs once and ends, and one
+        that would not stay up is not tried again. MOONRAY_MODO_LIVE_COMPOSITE=0 goes by files as before."""
+        if os.environ.get('MOONRAY_MODO_LIVE_COMPOSITE') == '0' or (self.live is not None and self.live.broken):
+            return None
+        from .live_composite import serves
+        program = compositor.program(frame['runtime'])
+        return program if program is not None and serves(program) else None
+
+    def _follow(self, frame, graph, wanted, program):
+        from .live_composite import LiveComposite
+        if self.live is None:
+            self.live = LiveComposite(self, self._made, self._refused, self.cache.notice.emit, self._gone)
+        if self.live.at(frame, wanted):
+            return
+        root = self.cache._on_disk(frame['folder'])
+        # What the program reads of this render, made once and kept with it.
+        kept = frame.setdefault('composite_pictures', {})
+
+        def matte(category, name):
+            from . import cryptomatte_pick
+            if (category, name) not in kept:
+                kept[category, name] = cryptomatte_pick.matte_file(frame, category, name, root)
+            return kept[category, name]
+        ran, files = compositor.lowered(graph, frame['files'], matte)
+        kinds = {key: outputs.display_kind(frame['snapshot'], key) for key in files}
+        # A film's picture is taken back through the view first: the Composite is shown through it (film_view).
+        films = self.films(frame, compositor.buffers(ran))
+        undo = film_view.undone(self.cache._display_of(frame['snapshot'])) if films else []
+        reads, kernels, lines, result = compositor.program_plan(ran, files, kinds)
+        taken = [(slot, self._taken(kept, root, files[key], compositor._channels(kinds.get(key, key)), undo if key in films else [])) for slot, _, key in reads]
+        self.live.request(frame, wanted, program, taken, lambda loads, target: compositor.program_text(loads, kernels, lines, result, target))
+
+    @staticmethod
+    def _taken(kept, root, path, channels, undo):
+        """A buffer's file as the program reads it (live_composite.Picture), the same one for as long as the file is."""
+        from .live_composite import Picture
+        stat = Path(path).stat()
+        name = (str(path), stat.st_mtime_ns, stat.st_size, tuple(channels), tuple(undo))
+        held = kept.get(name)
+        if held is None or held.failed:
+            if Path(path).suffix.lower() == '.pfm' and channels == ['--ch', '0,1,2'] and not undo:
+                held = Picture(path)
+            else:
+                target = root / ('composite-of-%s.tif' % hashlib.sha256(repr(name).encode('utf-8')).hexdigest()[:16])
+                read = ['--no-autopremult', str(path), '--fixnan', 'black'] + channels
+                written = ['-d', 'float', '--compression', 'none', '-o', str(target)]
+                held = Picture(target, read + ['--chnames', 'R,G,B'] + undo + ['--fixnan', 'black'] + written, read + written, film_view.NOT_UNDONE) if undo else Picture(target, read + written)
+            kept[name] = held
+        return held
+
+    def _made(self, frame, wanted, width, height, pixels):
+        """A composite come from the program: it is the frame's, in memory, and shown where it is what is looked at."""
+        if self.cache.frame is not frame or self.cache.closed or self.wanting is None or frame.get('composite_signature') == self.wanting:
+            return      # (the last: a graph gone back, by an undo, to the one whose composite is there)
+        old = self._drop(frame)
+        if old is not None:
+            try: Path(old).unlink()
+            except OSError: pass
+        frame.setdefault('linear', {})['composite'] = (width, height, pixels); frame['composite_signature'] = wanted
+        if self.cache.key == 'composite':
+            self.cache.serial += 1; self.cache._request()
+        # Said once a render: each step of a value being dragged makes one.
+        if not frame.get('composite_said'):
+            frame['composite_said'] = True; self.cache.notice.emit('Composite ready')
+        self._followed()
+
+    def _refused(self, words):
+        """Why there is no composite; the next one there is said to be ready again."""
+        if self.cache.frame is not None:
+            self.cache.frame.pop('composite_said', None)
+        self.cache.notice.emit(words)
+
+    def coming(self):
+        """Whether the composite asked for last is being made."""
+        return self.job is not None or (self.live is not None and self.wanting is not None and self.live.at(self.cache.frame, self.wanting))
+
+    def _followed(self):
+        for follower in list(self.followers):
+            try: follower()
+            except Exception: pass
+
+    def _gone(self):
+        """The program would not stay up: by files, as it was."""
+        self.again()
+
+    def on_disk(self):
+        """The composite as a file among the render's others, for what takes files (Export AOVs, Save Image): written when it
+        is asked for, not at each edit."""
+        frame = self.cache.frame
+        held = ((frame or {}).get('linear') or {}).get('composite')
+        if held is None or 'composite' in frame['files']:
+            return
+        width, height, pixels = held
+        target = self.cache._on_disk(frame['folder']) / ('composite-%s.pfm' % hashlib.sha256(frame['composite_signature'].encode('utf-8')).hexdigest()[:16])
+        with target.open('wb') as stream:
+            stream.write(('PF\n%d %d\n-1.0\n' % (width, height)).encode('ascii')); stream.write(pixels)
+        frame['files']['composite'] = target
+
+    def end(self):
+        """The program ended: another scene in Modo ends every process of the last one's (render.end_all), and a render begun
+        afresh has the graphics card to itself (buffer_cache.forget)."""
+        if self.live is not None:
+            self.live.end()
 
     def again(self):
         """Ask once more for what was last asked for: the frame has changed, or the denoiser has finished."""
@@ -145,6 +298,7 @@ class CachedComposite(QtCore.QObject):
                 frame['files']['composite'] = target; frame['composite_signature'] = wanted
                 self.cache.serial += 1; self.cache._request()
                 self.cache.notice.emit('Composite ready')
+                self._followed()
             except OSError as exc:
                 self.cache.notice.emit('Cannot keep the composite: ' + str(exc))
         asked = self.requested
@@ -166,6 +320,9 @@ class CachedComposite(QtCore.QObject):
 
     def close(self):
         self.requested = None
+        self.followers = []
+        if self.live is not None:
+            self.live.close()
         self.job = None     # What a run cut short has to say is not listened to.
         if self.process.state() != QtCore.QProcess.NotRunning:
             self.process.kill(); self.process.waitForFinished(2000)

@@ -1731,7 +1731,7 @@ class Panel(Tools, QtWidgets.QWidget):
         previous,self._shown=self._shown,watched
         self._sync_output_menu(values['custom_aovs'],filters)
         # The Composite buffer is made again by the graph as it now is, of the render that is kept.
-        self.renderer.buffers.compositor.request(values['compositor'])
+        self.renderer.buffers.compositor.stored(values['compositor'])
         if not self.display_timer.isActive():
             blocker=QtCore.QSignalBlocker(self.exposure);self.exposure.setValue(values['display']['exposure']);del blocker
             # Set quietly: lit by hand, as its signal is held.
@@ -2994,7 +2994,9 @@ class Panel(Tools, QtWidgets.QWidget):
             # (_kept_capture), which says what was chosen as it was read: a buffer or an exposure chosen since gave way to
             # the ones before it at the first step, the list still naming it. (MoonRay LS has the beauty alone: ipr.prepare.)
             from .scene_setup import shown
-            scene=dict(scene,preview_buffer=scene['preview_buffer'] if scene.get('_ipr') else self.buffer.currentData(),display=shown(values))
+            # And the compositor's graph, for the buffers it takes: an edit of it has nothing read again (panel_tools._store).
+            scene=dict(scene,preview_buffer=scene['preview_buffer'] if scene.get('_ipr') else self.buffer.currentData(),display=shown(values),
+                       compositor=values['compositor'])
             # As the list now stands: settling it may have put the beauty back in the denoised beauty's place, and the
             # picture MoonLightIPR sends must be the one the list names (a tester saw the denoised picture under Beauty,
             # and choosing Denoised Beauty then changed nothing).
@@ -3324,7 +3326,8 @@ class Panel(Tools, QtWidgets.QWidget):
             self.renderer.buffers.select(key,values(stored['display']))
             from .entities import filter_buffer
             if self._following and self._engine()=='moonray' and key!='beauty' and self._ipr_refine_scene is not None and not (
-                    (denoised or filter_buffer(key) in self._xpu2_films()) and self._realtime_has(key)):
+                    (denoised or filter_buffer(key) in self._xpu2_films()) and self._realtime_has(key)) and not (
+                    key=='composite' and self._composite_has(stored.get('compositor'))):
                 # MoonRay's realtime renders the beauty and the buffer looked at (outputs.preview), and what the denoiser
                 # needs beside the beauty for a denoised one (denoising.guides_required): another is rendered from the
                 # scene as last read, not read again. Not a film XPU2's realtime makes of the picture it has.
@@ -3338,6 +3341,17 @@ class Panel(Tools, QtWidgets.QWidget):
             else:self.preview.set_overlay(None)
         except Exception as exc:
             self.status.setText('Cannot update buffer display: '+str(exc))
+
+    def _composite_has(self,graph):
+        """Whether the render kept, or the one under way, has every buffer the compositor's graph takes: each edit of the graph
+        had MoonRay's realtime render the scene again, though only a buffer it had not made yet needs that."""
+        from . import compositor,cryptomatte_pick,outputs
+        renderer=self.renderer
+        coming=self._rendering and renderer.active is not None and not renderer.active.get('output')
+        held=renderer.active if coming else renderer.buffers.frame or {}
+        try:needed=set(compositor.buffers(graph))|{cryptomatte_pick.buffer_of(held.get('snapshot'),category) for category,_ in compositor.mattes(graph)}
+        except ValueError:return True   # said by the compositor itself
+        return needed<=set(outputs.preview(held['snapshot']) if coming else held.get('files') or {})
 
     def _realtime_has(self,key):
         """Whether realtime's picture needs no other render for a denoised picture, or a film, now chosen (key): XPU2's, which has

@@ -712,7 +712,7 @@ class Renderer(QtCore.QObject):
         caches on disk are written to a part file renamed into place (cpu_scene.h, rhea_cache.h): a kill loses at most
         the one being written, and never leaves half of one."""
         names=self.running_processes()
-        self.live_filters.end()
+        self.live_filters.end();self.buffers.compositor.end()
         if not names:return []
         # Nothing is said on the status line (the user, 2026-12-22: "keep the status session indications silent, it's
         # too verbose"): a render under way is stopped where it stands, and one kept loaded and idle simply ended.

@@ -29,7 +29,7 @@ class Folders(unittest.TestCase):
         cache = SimpleNamespace(closed=False, ready_shown=False, worker=None, held_memory=None, process=QT.QProcess(), root=Path(folder.name) / 'pictures',
                                 key='beauty', serial=0, job=None, progressive_scene=None, progressive=None, progressive_frames={}, frame=None, displayed=None,
                                 folders=set(), converted=False, making=lambda key: False, _request=lambda: None,
-                                compositor=SimpleNamespace(again=lambda: None), films=SimpleNamespace(again=lambda: None))
+                                compositor=SimpleNamespace(again=lambda: None, end=lambda: None), films=SimpleNamespace(again=lambda: None))
         cache.root.mkdir()
         self.source = Path(folder.name) / 'beauty.exr'
         self.source.write_bytes(b'x' * 32)

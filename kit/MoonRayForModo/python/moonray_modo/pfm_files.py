@@ -93,6 +93,28 @@ def tiff_to_pfm(tiff, pfm):
             out.write(view[y * row:(y + 1) * row])
 
 
+def size_of(path):
+    """A picture's width and height, from the head of a PFM or of an uncompressed TIFF: the rest of it is not read."""
+    with open(path, 'rb') as stream:
+        head = stream.read(64)
+        if head[:2] in (b'PF', b'Pf'):
+            words = head.split(None, 3)
+            return int(words[1]), int(words[2])
+        if head[:2] not in (b'II', b'MM'):
+            raise ValueError('neither a PFM nor a TIFF: %s' % path)
+        e = '<' if head[:2] == b'II' else '>'
+        stream.seek(struct.unpack(e + 'I', head[4:8])[0])
+        entries = stream.read(12 * struct.unpack(e + 'H', stream.read(2))[0])
+    size = {}
+    for at in range(0, len(entries), 12):
+        tag, kind = struct.unpack(e + 'HH', entries[at:at + 4])
+        if tag in (256, 257):
+            size[tag] = struct.unpack(e + ('H' if kind == 3 else 'I'), entries[at + 8:at + (10 if kind == 3 else 12)])[0]
+    if len(size) != 2:
+        raise ValueError('the TIFF does not say its size: %s' % path)
+    return size[256], size[257]
+
+
 def steps(args, target):
     """Image-tool steps that make target, a PFM, with its rows in order, for runners that take a list of
     (arguments, the file made): oiiotool writing an uncompressed float TIFF beside it, then (['@pfm', that TIFF],

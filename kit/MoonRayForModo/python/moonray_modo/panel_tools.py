@@ -52,8 +52,9 @@ class Tools:
         stored.update(changes)
         from .changes import nothing_to_render
         try:
-            # (How the pictures are shown is no part of what is rendered: each render takes it as it now is, panel._submit.)
-            with nothing_to_render() if set(changes) == {'display'} else contextlib.nullcontext():
+            # (How the pictures are shown, and the compositor's graph, are no part of what is rendered: each render takes them
+            # as they now are, panel._submit.)
+            with nothing_to_render() if set(changes) <= {'display', 'compositor'} else contextlib.nullcontext():
                 lx.eval('moonray.sceneSettings ' + properties.encode(stored))
             return True
         except Exception as exc:
@@ -835,6 +836,7 @@ class Tools:
         if not frame or not frame.get('files'):
             self.status.setText('Let a MoonRay preview finish first; its outputs are what is exported.')
             return
+        self.renderer.buffers.compositor.on_disk()
         # The Cryptomatte categories exported are those the render made: each is ticked in Render Settings (XPU and XPU2
         # Outputs (AOVs): Cryptomatte: Objects, Cryptomatte: Materials), or chosen in the buffer list, which adds it and
         # renders. Export no longer adds the missing one and renders again by itself: it went against a tick taken off.

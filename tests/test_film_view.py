@@ -275,7 +275,11 @@ class Pictures(unittest.TestCase):
 
     # ---- the preview's Composite
     def cached(self, frame, chosen):
-        """The preview's own maker of the Composite over a stand-in for its buffers and for Qt."""
+        """The preview's own maker of the Composite over a stand-in for its buffers and for Qt, by files (the program kept
+        running is tested in test_live_composite)."""
+        patch = mock.patch.dict(os.environ, MOONRAY_MODO_LIVE_COMPOSITE='0')
+        patch.start()
+        self.addCleanup(patch.stop)
         qt = types.SimpleNamespace(QObject=object, QProcess=Process, QProcessEnvironment=Environment,
                                    QTimer=types.SimpleNamespace(singleShot=lambda wait, function: function()))
         source = (KIT / 'moonray_modo/cached_composite.py').read_text(encoding='utf-8')

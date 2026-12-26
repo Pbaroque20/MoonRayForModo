@@ -97,6 +97,7 @@ class BufferCache(QtCore.QObject):
     def forget(self):
         """Let go of the last render's pictures: a render begun afresh shows nothing of the one before."""
         self.frame=None;self.progressive=None;self.progressive_frames.clear();self.progressive_scene=None;self.displayed=None
+        self.compositor.end()
         self.serial+=1;self._prune()
 
     def _on_disk(self,folder):
@@ -278,6 +279,7 @@ class BufferCache(QtCore.QObject):
             self.notice.emit('Denoising...');return
         if frame is None or (key not in frame['files'] and key not in frame.get('linear',{})):
             if self.making(key):return
+            if key=='composite' and self.compositor.coming():return
             self.notice.emit('Choose a Denoiser in Render Settings to process the completed pass.' if key=='denoised_beauty' or over_denoised(key)
                              else 'The composite is made when a MoonRay render has finished.' if key=='composite'
                              else 'Selected output will be available after a preview with these outputs completes.');return
