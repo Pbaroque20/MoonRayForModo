@@ -3,6 +3,7 @@
 """A private MoonLightIPR GPU preview process, fed acknowledged and coalesced scene snapshots."""
 import os
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 from PySide2 import QtCore
 from .threads import forgotten
@@ -60,6 +61,26 @@ def rejected(reason):
         return ('MoonLightIPR ran out of graphics card memory for this scene, even with its textures made smaller. '
                 'Choose MoonRay to render it, or close other programs using the graphics card.')
     return 'MoonLightIPR rejected the scene' + (': ' + reason if reason else '') + '. Open Render Log for details.'
+
+
+# What a session is told a dwVintageFilter's film with ("film modo-film-v1 ..."): it stands in a program that knows it.
+FILMS = b'modo-film-v1'
+
+
+@lru_cache(maxsize=4)
+def _films(path, changed, size):
+    return FILMS in Path(path).read_bytes()
+
+
+def shows_film(directory):
+    """Whether the MoonLightIPR of this folder puts its pictures through a dwVintageFilter's film itself (Session.film):
+    read off the program, once. The pictures of one built before it go through a program of their own (live_filters)."""
+    program = Path(directory) / EXECUTABLE
+    try:
+        held = program.stat()
+        return _films(str(program), held.st_mtime_ns, held.st_size)
+    except OSError:
+        return False
 
 
 def used_kernels_list():
@@ -185,6 +206,8 @@ class Session(QtCore.QObject):
         self.samples_now = None
         # The AOV the session gathers (moonlightipr_aovs): its number and the buffer key its frames come under.
         self.aov_now = (0, 'none')
+        # The film the beauty goes through (film); None until the first.
+        self.film_now = None
         # Held at one moment of the shutter (motion vectors without blur), and that moment.
         self.vectors_now = (0, 0.5)
         # The scene being made ready on another thread, if one is.
@@ -345,6 +368,8 @@ class Session(QtCore.QObject):
         table = getattr(self, 'display_table', None)
         # An empty one lets go of it: a display filter is looked at, and has to have the drag's pictures as numbers.
         if table is not None: self.process.write(('display 0 %s\n' % table).encode('utf-8'))
+        # And the film they go through (film).
+        if getattr(self, 'film_now', ''): self._tell_film()
         self.process.write(('scene %d %s\n' % (request['id'], path)).encode('utf-8'))
         self.sent = dict(request, keys=keys, path=path, written=drag_timing.now())
         self.current = request['id']
@@ -370,9 +395,11 @@ class Session(QtCore.QObject):
                     packet = receive(line, self.process.processId())
                     # A frame of a scene that has since been replaced is acknowledged but not shown, but for a step of a
                     # drag's, its only frame, sent once the next step is on its way (drag_steps): shown unless a newer
-                    # frame has been.
+                    # frame has been. And the one shown last comes again through another film, or without one, as the next
+                    # scene loads, or once stopped (film).
                     shown = getattr(self, 'frame_shown', -1)
-                    fresh = packet[0] == self.current or (packet[0] in getattr(self, 'drag_steps', ()) and packet[0] > shown)
+                    fresh = (packet[0] == self.current or (packet[0] in getattr(self, 'drag_steps', ()) and packet[0] > shown)
+                             or (packet[0] == shown and getattr(self, 'film_now', None) is not None))
                     if not self.stopping and not self.closed and fresh:
                         self.frame_shown = max(shown, packet[0])
                         self.memory_image.emit(packet)
@@ -477,6 +504,18 @@ class Session(QtCore.QObject):
         self.aov_now = now
         if self.running() and not self.stopping and not self.closed:
             self.process.write(('aov %d %s\n' % now).encode('utf-8'))
+
+    def film(self, told):
+        """Have the beauty, or the denoised one where that is looked at (view), go through a dwVintageFilter's film before it is
+        sent (told: film_told.line; '' for none), and the picture there is as well, at once. It comes drawn (display8_film) and,
+        once no other has come for a moment, in numbers: its own first, then the film's, under the film's buffer. For a
+        session that can (shows_film)."""
+        if told == (getattr(self, 'film_now', None) or ''): return
+        self.film_now = told
+        if self.running() and not self.stopping and not self.closed: self._tell_film()
+
+    def _tell_film(self):
+        self.process.write(b'film ' + FILMS + (' %s\n' % self.film_now).encode('utf-8'))
 
     def again(self):
         """Have the picture looked at sent once more, as it stands: a display filter just chosen is made from it."""

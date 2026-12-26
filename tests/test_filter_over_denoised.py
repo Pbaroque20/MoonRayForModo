@@ -513,13 +513,15 @@ class Live(unittest.TestCase):
         space = functions('render.py', '_filtering', '_moonlightipr_look')
         filters = SimpleNamespace(key=before, choose=lambda key, *scene: said.append(('choose', key)), begin=lambda: 'beauty',
                                   take=lambda packet: said.append(('take', packet[2:])))
+        # (A session that makes no film of its own: test_moonlightipr_film has one that does.)
         session = SimpleNamespace(view=lambda denoised: said.append(('view', denoised)), aov=lambda *aov: said.append(('aov',) + aov),
-                                  again=lambda: said.append(('again',)))
+                                  again=lambda: said.append(('again',)), film=lambda told: self.assertEqual(told, ''))
         renderer = SimpleNamespace(live_filters=filters, moonlightipr=session, moonlightipr_serial=3, active={'snapshot': scene(FILM), 'runtime': 'r'},
                                    buffers=SimpleNamespace(progressive_frames={'beauty': {'linear': {'beauty': held}}} if held else {}))
         if held_denoised is not None:
             renderer.moonlightipr_beauty_denoised = held_denoised
         renderer._filtering = lambda key: space['_filtering'](renderer, key)
+        renderer._moonlightipr_film = lambda key: ''
         return space['_moonlightipr_look'](renderer, key, again=True), said
 
     def test_the_session_sends_the_picture_the_filter_goes_over(self):
