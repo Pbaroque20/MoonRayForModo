@@ -239,6 +239,27 @@ class Changes(lxifc.SceneItemListener):
             elif kind=='polyRender' and self._as_rendered(item):pass
             elif not self._beside(item):self.full=True
         except (RuntimeError,LookupError,TypeError):self.full=True
+    def _reaches_out(self,item,name):
+        """Whether a channel set may change more of the scene than its item's own part in it: the scene is then read again. A
+        layer's or a material's opacity is its material's like any value of it, and so is a texture layer switched on or off
+        but one that displaces; read whole, each held Modo for 1.1 s with a car in the scene. A material switched off shows
+        the one beneath, which may smooth the meshes otherwise; and the angle a material smooths them by is in the meshes as
+        they are read: taken for an edit of the material alone, another one changed nothing in the preview."""
+        if name in ('smooth','smAngle'):return True
+        if name not in ('enable','render','visible','ptag','ptyp','effect','opacity'):return False
+        if name not in ('enable','opacity'):return True
+        from .incremental import MATERIALS
+        kind=lx.service.Scene().ItemTypeName(item.Type())
+        material=kind=='advancedMaterial' or kind.startswith('material.')
+        if name=='opacity':return not material and kind not in MATERIALS
+        return material or kind not in MATERIALS or not self._colours(item)
+    @staticmethod
+    def _colours(item):
+        """Whether a texture layer goes into its material and nothing else: its effect is one the kit reads there."""
+        from .textures import EFFECT_ALIASES,EFFECTS
+        try:effect=lx.object.Scene(item.Context()).Channels(lx.symbol.s_ACTIONLAYER_EDIT,0.0).String(item,item.ChannelLookup('effect'))
+        except (RuntimeError,LookupError,TypeError,ValueError,AttributeError):return False
+        return effect!='displace' and EFFECT_ALIASES.get(effect,effect) in EFFECTS
     def sil_ChannelValue(self,action,item,index):
         try:
             item=lx.object.Item(item)
@@ -246,8 +267,7 @@ class Changes(lxifc.SceneItemListener):
             if self._schematic(item):return
             name=item.ChannelName(index)
             if self._shown_by(item,name):return
-            if name in ('enable','render','visible','ptag','ptyp','effect','opacity'):
-                self.full=True
+            if self._reaches_out(item,name):self.full=True
             self.items.add(item.Ident());self.channel_items.add(item.Ident());self._hear()
         except (RuntimeError,LookupError):self.full=True
     def consume(self):

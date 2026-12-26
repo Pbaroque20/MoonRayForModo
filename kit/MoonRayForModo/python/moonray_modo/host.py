@@ -1188,6 +1188,17 @@ def read_materials(scene, result, warnings, evaluated_geometry=False, worn=None,
     return concerned
 
 
+def smoothing_said(material):
+    """(whether by its own MoonRay settings, the angle in degrees) a material has the meshes that wear it smoothed by: the topmost
+    of its stack that says, its settings before Modo's own Smoothing Angle. None where nothing says."""
+    stack = (material or {}).get('material_stack') or [material or {}]
+    for own, key in ((True, 'smoothing_angle'), (False, 'modo_smoothing_angle')):
+        said = next((layer.get(key) for layer in reversed(stack) if layer.get(key) is not None), None)
+        if said is not None:
+            return own, said
+    return None
+
+
 def asked_anew(now, then, reading, meshes):
     """What edited materials (now, by tag) ask of the meshes that they were read without, as these materials (then) asked for;
     '' where nothing. reading: the scene the weight maps wanted are asked of (painted_wanted)."""
@@ -1199,7 +1210,9 @@ def asked_anew(now, then, reading, meshes):
             # A material that now reads a weight or colour map its mesh was read without (painted_wanted).
             else 'a weight map' if maps_newly_wanted(painted_wanted(reading), meshes)
             # A Modo Mask node that now goes by Parts or Selection Sets the meshes were read without.
-            else 'mask tags' if shader_tree_masks.tags_newly_wanted(now, meshes) else '')
+            else 'mask tags' if shader_tree_masks.tags_newly_wanted(now, meshes)
+            # A material that smooths its meshes otherwise: they carry how as they are read (material_smoothing).
+            else 'smoothing' if any(smoothing_said(material) != smoothing_said(then[tag]) for tag, material in now.items() if tag in then) else '')
 
 
 def material_step(kept, cached, edited):
@@ -1857,11 +1870,11 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                 for face_tag in face_tags.worn(result['meshes'][-1]):
                     # Polygons no material is set on wear the scene's base material.
                     worn = result['materials'].get(face_tag) or result['materials'].get('', {})
-                    said = next((layer.get('smoothing_angle') for layer in reversed(worn.get('material_stack', [worn])) if layer.get('smoothing_angle') is not None), None)
-                    if said is None:
+                    own, said = smoothing_said(worn) or (False, None)
+                    if not own:
                         # Modo's own smoothing angle, as Modo draws the mesh. Working it out takes seconds on a heavy mesh,
                         # which is then smoothed all over, as MoonRay smooths, and named in a notice.
-                        modo_said = next((layer.get('modo_smoothing_angle') for layer in reversed(worn.get('material_stack', [worn])) if layer.get('modo_smoothing_angle') is not None), None)
+                        modo_said, said = said, None
                         if modo_said is not None and modo_said < 179.0:
                             if len(faces) <= SMOOTHING_ANGLE_FACES or native_smoothing:
                                 said = modo_said
