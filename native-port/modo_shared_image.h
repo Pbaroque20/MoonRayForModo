@@ -3,6 +3,7 @@
 #pragma once
 #include "modo_protocol_line.h"
 #include <windows.h>
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <iostream>
@@ -19,7 +20,8 @@
 class ModoSharedImage {
     HANDLE mapping=nullptr,ack=nullptr;
     void* pixels=nullptr;
-    unsigned serial=0;
+    // The process's, not each image's own: two images of one process had mappings of the same name, and so the same memory.
+    static inline std::atomic<unsigned> serial{0};
     ULONGLONG publishedAt=0;
     size_t mappedBytes=0;
     std::string name;
@@ -28,6 +30,8 @@ class ModoSharedImage {
 public:
     ~ModoSharedImage(){clear();}
     bool ready(){return !mapping || taken() || GetTickCount64()-publishedAt>=5000;}
+    // The event the kit sets as it takes the last picture handed over (null: none was).
+    HANDLE taking() const { return ack; }
     // The last picture handed over (its mapping, rgb floats; null: none), until the next is written: what is on screen.
     const float* picture() const { return static_cast<const float*>(pixels); }
     size_t pictureBytes() const { return pixels ? mappedBytes : 0; }
