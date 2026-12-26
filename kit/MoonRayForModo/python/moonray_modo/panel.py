@@ -1454,6 +1454,8 @@ class Panel(Tools, QtWidgets.QWidget):
         import struct
         frame=self.renderer.buffers.displayed or {}
         def linear(key,count):
+            # A picture that came drawn (buffer_cache.show_ready): the numbers held are of one before it.
+            if self.renderer.buffers.ready_shown:return None
             # A buffer held in memory is rows of three floats, the bottom row first.
             held=(frame.get('linear') or {}).get(key) or ((self.renderer.buffers.progressive_frames.get(key) or {}).get('linear') or {}).get(key)
             if not held or (held[0],held[1])!=(self.preview.image.width(),self.preview.image.height()):return None
