@@ -6,6 +6,11 @@ import re
 OBJECT = re.compile(r'(\w+\("(?:\\.|[^"\\])*"\)|SceneVariables)\s*\{\s*$')
 # A list the scene keeps in its binary file (rdlb.py): its name and fingerprint, in its place in the text.
 BINARY = re.compile(r'^\s*-- rdlb \[("(?:\\.|[^"\\])*")\] (\w+)\s*$')
+# A whole object on one line, as the helpers of a material are written (shader_library's OpMap limits, a ModoTextureMap).
+ONE_LINE = re.compile(r'^\s*(\w+\("(?:\\.|[^"\\])*"\))\s*\{(.*)\}\s*$')
+ENTRY = re.compile(r'^\s*\[("(?:\\.|[^"\\])*")\]\s*=\s*(.*?)\s*$')
+# A value multiplied by what is connected to it: bind(<an object>, <a value>).
+BOUND = re.compile(r'^bind\((\w+\("(?:\\.|[^"\\])*"\))\s*,\s*(.*)\)$')
 ATTRIBUTE = re.compile(r'^\s*\[("(?:\\.|[^"\\])*")\]\s*=\s*(.*?)\s*,?\s*$')
 STRINGS = re.compile(r'"(?:\\.|[^"\\])*"')
 IDENTIFIERS = re.compile(r'\b[A-Za-z_][A-Za-z_0-9]*\b')
@@ -27,6 +32,51 @@ WHOLE = {'UserData("/modo/round_edges")', 'UserData("/modo/render_booleans")'}
 BOOLEANS = 'UserData("/modo/render_booleans")'
 CUT_FACE = '-- render boolean cut face'
 LIVE = '-- render booleans changed\n'
+
+
+def _plain(value):
+    """Whether a value is written out whole: numbers, words and the constructors of values, no object and no local."""
+    tokens=STRINGS.sub('',value)
+    tokens=re.sub(r'(?<![A-Za-z_])[-+]?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?','',tokens)
+    return all(word in LITERALS for word in IDENTIFIERS.findall(tokens))
+
+
+def _sendable(old, new):
+    """Whether an attribute's new value can go as a change: a plain value for a plain value, or another value beside the
+    same connection (a colour that an image is multiplied by)."""
+    if _plain(old) and _plain(new):return True
+    left,right=BOUND.match(old),BOUND.match(new)
+    return bool(left and right and left.group(1)==right.group(1) and _plain(left.group(2)) and _plain(right.group(2)))
+
+
+def _entries(inside):
+    """The [name] = value pairs of an object written on one line, in order; None where it is not only that."""
+    parts,depth,quoted,start,i=[],0,False,0,0
+    while i<len(inside):
+        c=inside[i]
+        if quoted:
+            if c=='\\':i+=1
+            elif c=='"':quoted=False
+        elif c=='"':quoted=True
+        elif c in '({[':depth+=1
+        elif c in ')}]':depth-=1
+        elif c==',' and depth==0:parts.append(inside[start:i]);start=i+1
+        i+=1
+    parts.append(inside[start:])
+    found=[ENTRY.match(part) for part in parts if part.strip()]
+    return None if quoted or depth or not all(found) else [(entry.group(1),entry.group(2)) for entry in found]
+
+
+def _one_line(old, new):
+    """(the object, its changed [name] = value pairs) where two lines are the same object written on one line, with the
+    same attributes and only values changed; None otherwise."""
+    left,right=ONE_LINE.match(old),ONE_LINE.match(new)
+    if not left or not right or left.group(1)!=right.group(1):return None
+    before,after=_entries(left.group(2)),_entries(right.group(2))
+    if before is None or after is None or [name for name,_ in before]!=[name for name,_ in after]:return None
+    changed=[(name,value,was) for (name,was),(_,value) in zip(before,after) if was!=value]
+    if any(name in STRUCTURAL or not _sendable(was,value) for name,value,was in changed):return None
+    return right.group(1),[(name,value) for name,value,_ in changed]
 
 
 def live(delta):
@@ -74,6 +124,11 @@ def difference(previous, current, heavy=None, why=None, booleans=False):
         elif old!=new and owner in WHOLE and not (booleans and owner==BOOLEANS):
             return no('%s changed (read as structures are built)'%owner)
         elif old!=new:
+            # An object on a line of its own (a layered material's colour is one's value): loaded whole for it, a car's
+            # paint was seen 5 s after its colour changed, its light cache gone (2026-12-26).
+            small=_one_line(old,new) if owner is None else None
+            if small and small[0] not in WHOLE:
+                changes.setdefault(small[0],[]).extend('  [%s] = %s,'%entry for entry in small[1]);continue
             left,right=ATTRIBUTE.match(old),ATTRIBUTE.match(new)
             if owner is None or not left or not right or left.group(1)!=right.group(1):return no('%s: a line that is not a value changed'%(owner or 'the scene'),new)
             if right.group(1) in STRUCTURAL:
@@ -81,11 +136,7 @@ def difference(previous, current, heavy=None, why=None, booleans=False):
                 changed=True
             if owner==BOOLEANS:changed=True
             value=right.group(2).rstrip(',').strip()
-            # Strip quoted strings and numeric literals before checking constructors.
-            for expression in (left.group(2),value):
-                tokens=STRINGS.sub('',expression)
-                tokens=re.sub(r'(?<![A-Za-z_])[-+]?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?','',tokens)
-                if any(word not in LITERALS for word in IDENTIFIERS.findall(tokens)):return no('%s %s is not a plain value'%(owner,right.group(1)))
+            if not _sendable(left.group(2).rstrip(',').strip(),value):return no('%s %s is not a plain value'%(owner,right.group(1)))
             changes.setdefault(owner,[]).append('  [%s] = %s,'%(right.group(1),value))
         if new.strip() in ('}', '})'):owner=None;cut=False
     return (LIVE if changed else '')+'\n'.join(owner+' {\n'+'\n'.join(values)+'\n}' for owner,values in changes.items())+'\n'
