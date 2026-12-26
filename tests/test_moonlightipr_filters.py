@@ -4,6 +4,7 @@
 the display filters"): which of its pictures stands for what a filter reads, what is said of a filter it cannot show, and
 the filter program kept running (modo_display_filters.exe --serve), whose pictures are its one-off runs' own. The renderer
 is checked in tools/check_moonlightipr_filters.py, with Modo's Python."""
+import mmap
 import os
 import struct
 import subprocess
@@ -75,7 +76,6 @@ class Notices(unittest.TestCase):
         self.assertEqual(len([w for w in warnings if 'Shadows' in w]), 1)
 
 
-@unittest.skipIf(runtime_with_program() is None, 'No runtime with modo_display_filters.exe and dwVintageFilter')
 class ChosenAfterwards(unittest.TestCase):
     def test_nothing_is_said_while_its_picture_is_made(self):
         """A display filter chosen once MoonLightIPR's render had ended: "Selected output will be available after a preview with
@@ -91,7 +91,16 @@ class ChosenAfterwards(unittest.TestCase):
         self.assertIn('self.using_moonlightipr and self.live_filters.key==key and not self.live_filters.refused', render)
 
 
+@unittest.skipIf(runtime_with_program() is None, 'No runtime with modo_display_filters.exe and dwVintageFilter')
 class KeptRunning(unittest.TestCase):
+    def shared(self, data):
+        self.named = getattr(self, 'named', 0) + 1
+        name = 'MoonRayForModo_test_%d_%d' % (os.getpid(), self.named)
+        memory = mmap.mmap(-1, len(data), tagname=name)
+        self.addCleanup(memory.close)
+        memory[:] = data
+        return name, memory
+
     def test_its_pictures_are_a_run_of_its_own(self):
         from moonray_modo import native
         runtime = runtime_with_program()
@@ -136,6 +145,16 @@ class KeptRunning(unittest.TestCase):
                     kept = (folder / 'kept.pfm').read_bytes()
                     self.assertEqual(kept, (folder / 'alone.pfm').read_bytes())
                     self.assertNotEqual(kept[-width * height * 12:], beauty.read_bytes()[-width * height * 12:])
+                    # By memory both programs see, as the preview gives and takes them (live_filters.Shared): the same bytes.
+                    if b'memory:' in denoised_filters.program(runtime).read_bytes():
+                        given = {path: self.shared(path.read_bytes()) for path in (beauty, depth)}
+                        out = self.shared(bytes(len(kept)))
+                        by_memory = ['memory:' + given[field][0] if field in given else field for field in fields]
+                        self.assertEqual(ask('run', 7, *by_memory, *output, 'memory:' + out[0]), '@@MODO_FILTERS DONE 7')
+                        self.assertEqual(out[1][:], kept)
+                        small = self.shared(b'PF\n1 1\n')
+                        self.assertIn('no room for the picture', ask('run', 7, *by_memory, *output, 'memory:' + small[0]))
+                        self.assertIn('cannot open memory:', ask('run', 7, *by_memory, *output, 'memory:MoonRayForModo_there_is_none'))
                 # Directions turned: the program's own product, against one made here, seen through a filter that changes nothing.
                 see = {'identity': 'see', 'name': 'See', 'class': 'ColorCorrectDisplayFilter', 'parameters': {'input': 'Beauty'}}
                 text.write_text(denoised_filters.scene_text(scene(see), width, height, [key(see)]), encoding='utf-8')

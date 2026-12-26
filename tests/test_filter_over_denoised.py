@@ -8,6 +8,7 @@ Modo by tools/probe_gui_film_denoise.py."""
 import ast
 import hashlib
 import json
+import mmap
 import struct
 import sys
 import tempfile
@@ -78,6 +79,7 @@ class Process:
     def readAllStandardOutput(self): return SimpleNamespace(data=lambda: self.output)
     def errorString(self): return 'no such program'
     def write(self, data): self.written += data
+    def kill(self): self.end(62097, pictures=False)
 
     def start(self):
         self.running = True
@@ -101,8 +103,8 @@ class Timer:
     def __init__(self, parent=None): self.timeout = Signal()
     def setSingleShot(self, on): pass
     def setInterval(self, wait): pass
-    def start(self): pass
-    def stop(self): pass
+    def start(self, wait=None): self.waiting = wait
+    def stop(self): self.waiting = None
 
 
 QT = SimpleNamespace(QObject=object, QProcess=Process, QProcessEnvironment=Environment, QTimer=Timer, Signal=Signal,
@@ -411,10 +413,75 @@ class Live(unittest.TestCase):
     def packet(self, value, render=1):
         return render, 'beauty', 2, 1, struct.pack('<6f', *[value] * 6)
 
-    def finish(self, filters, value):
-        (Path(filters.directory.name) / 'filtered.pfm').write_bytes(b'PF\n2 1\n-1.0\n' + struct.pack('<6f', *[value] * 6))
-        filters.process.output = ('@@MODO_FILTERS DONE %d\n' % filters.number).encode()
+    def places(self, filters):
+        """Where the program's last command says its pictures are: the one it reads, the one it makes."""
+        said = filters.process.written.decode().splitlines()[-1].split('\t')
+        return said[said.index('--input') + 2], said[said.index('--output') + 2]
+
+    def held(self, place, size=len(b'PF\n2 1\n-1.0\n') + 24):
+        self.assertTrue(place.startswith('memory:'), place)
+        memory = mmap.mmap(-1, size, tagname=place[len('memory:'):])
+        self.addCleanup(memory.close)
+        return memory
+
+    def answer(self, filters, line):
+        filters.process.output = (line + '\n').encode()
         filters._read()
+
+    def finish(self, filters, value):
+        self.held(self.places(filters)[1])[:] = b'PF\n2 1\n-1.0\n' + struct.pack('<6f', *[value] * 6)
+        self.answer(filters, '@@MODO_FILTERS DONE %d' % filters.number)
+
+    def test_the_pictures_go_by_memory_and_no_file(self):
+        # They went through files, written and read back on Modo's own thread: 0.7 s a picture of 1920 by 1080 on a hard disk (the
+        # user, 2026-12-25: "moonlightIPR seems to hang with vintagefilter AOV active").
+        filters, runtime, _ = self.filters()
+        filters.choose(KEY, scene(FILM), runtime)
+        filters.take(self.packet(.25))
+        given, made = self.places(filters)
+        self.assertEqual(self.held(given)[:], b'PF\n2 1\n-1.0\n' + struct.pack('<6f', *[.25] * 6))
+        self.assertNotEqual(given, made)
+        self.finish(filters, .5)
+        self.assertEqual([path.name for path in Path(filters.directory.name).iterdir()], ['filters.rdla'])
+        filters.take(self.packet(.75, 2))
+        self.assertEqual(self.places(filters), (given, made), 'the same places for the next of its size')
+        self.finish(filters, 1.0)
+        filters.take((3, 'beauty', 1, 1, struct.pack('<3f', *[.5] * 3)))
+        self.assertFalse(set(self.places(filters)) & {given, made}, 'others for a picture of another size')
+        filters.end()
+        self.assertEqual(filters.shared, {})
+
+    def test_a_runtime_older_than_the_kit_is_given_files(self):
+        filters, runtime, _ = self.filters()
+        filters.choose(KEY, scene(FILM), runtime)
+        filters.take(self.packet(.25))
+        self.answer(filters, '@@MODO_FILTERS FAILED %d cannot open %s: no such file' % (filters.number, self.places(filters)[0]))
+        self.assertIsNone(filters.refused)
+        given, made = map(Path, self.places(filters))
+        self.assertEqual(given.read_bytes(), b'PF\n2 1\n-1.0\n' + struct.pack('<6f', *[.25] * 6))
+        made.write_bytes(b'PF\n2 1\n-1.0\n' + struct.pack('<6f', *[.5] * 6))
+        self.answer(filters, '@@MODO_FILTERS DONE %d' % filters.number)
+        self.assertEqual(struct.unpack('<6f', filters.made.heard[-1][4])[0], .5)
+
+    def test_a_program_that_never_answers_is_begun_again_and_then_said(self):
+        # Nothing said how long it might take: the last picture stood for good.
+        filters, runtime, _ = self.filters()
+        filters.choose(KEY, scene(FILM), runtime)
+        filters.take(self.packet(.25))
+        self.assertEqual(filters.slow.waiting, 90000, 'its first picture waits on its start too')
+        self.finish(filters, .5)
+        self.assertIsNone(filters.slow.waiting)
+        filters.take(self.packet(.75, 2))
+        self.assertEqual(filters.slow.waiting, 30000)
+        for started in (2, 3):
+            filters._no_answer()
+            self.assertEqual((len(filters.process.started), filters.refused, filters.busy is None), (started, None, False))
+        filters._no_answer()
+        self.assertEqual(filters.refused, 'MoonLightIPR shows the beauty for Film: the display filters did not answer')
+        self.assertEqual(struct.unpack('<6f', filters.made.heard[-1][4])[0], .75, 'the beauty in its place')
+        self.assertIsNone(filters.slow.waiting)
+        filters._no_answer()
+        self.assertEqual(len(filters.process.started), 3, 'nothing is waited for any more')
 
     def test_the_filter_runs_and_its_picture_comes_under_the_buffer_chosen(self):
         filters, runtime, _ = self.filters()

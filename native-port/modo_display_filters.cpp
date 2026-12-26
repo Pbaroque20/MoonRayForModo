@@ -17,6 +17,8 @@
 // in the world's space given in the camera's, where MoonRay has them). A PFM is read here (OIIO 3.1.17 scrambles large ones), any other file through OIIO. An input with no
 // picture given is the scene's fatal colour, as MoonRay has a missing one. Each --output names a display filter's
 // render output, and the file its picture is written to: a PFM where its name ends so, else an EXR (R, G, B).
+// Either picture may be "memory:<name>" in place of a file: a named file mapping of the caller's (Windows' shared memory),
+// large enough, the bytes of a PFM in it.
 // The DSOs are looked for in RDL2_DSO_PATH, else beside this program (the runtime). Prints "@@MODO_FILTERS <output>
 // <file>" for each picture written; exits 1 with a line on stderr where it cannot.
 //
@@ -73,10 +75,47 @@ struct Picture {
     int x = 0, y = 0, fullX = 0, fullY = 0, fullWidth = 0, fullHeight = 0;
 };
 
-// A PFM (the kit's in-memory pictures written out): "PF" colour or "Pf" grey, its size, its scale (negative: little
-// endian), then rows of floats from the bottom.
-Picture readPfm(const std::string& path) {
-    std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+// Memory this program and its caller both see ("memory:<name>"), a picture's bytes in it as a PFM file has them. A preview's
+// pictures come and go by it. They went through files, each written, read back and scanned on Modo's own thread or this
+// program's, 25 MB each way for a picture of 1920 by 1080: a hard disk stood still for up to two seconds at a time, and Modo
+// with it (the user, 2026-12-25: "moonlightIPR seems to hang with vintagefilter AOV active").
+const std::string Memory = "memory:";
+bool inMemory(const std::string& path) { return path.compare(0, Memory.size(), Memory) == 0; }
+class Shared {
+public:
+    explicit Shared(const std::string& path) {
+        const std::string name = path.substr(Memory.size());
+        std::wstring wide(size_t(std::max(1, MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, nullptr, 0))), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, &wide[0], int(wide.size()));
+        mapping_ = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, wide.c_str());
+        if (mapping_) bytes_ = static_cast<char*>(MapViewOfFile(mapping_, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 0));
+        MEMORY_BASIC_INFORMATION region{};
+        if (!bytes_ || !VirtualQuery(bytes_, &region, sizeof(region))) {
+            close();
+            throw std::runtime_error("cannot open " + path);
+        }
+        size_ = region.RegionSize;
+    }
+    ~Shared() { close(); }
+    Shared(const Shared&) = delete;
+    Shared& operator=(const Shared&) = delete;
+    char* bytes() const { return bytes_; }
+    size_t size() const { return size_; }
+
+private:
+    void close() {
+        if (bytes_) UnmapViewOfFile(bytes_);
+        if (mapping_) CloseHandle(mapping_);
+        bytes_ = nullptr;
+        mapping_ = nullptr;
+    }
+    HANDLE mapping_ = nullptr;
+    char* bytes_ = nullptr;
+    size_t size_ = 0;
+};
+
+// A PFM's head: "PF" colour or "Pf" grey, its size, its scale (negative: little endian), and the byte that ends it.
+Picture pfmHead(std::istream& in, const std::string& path) {
     std::string magic;
     double scale = 0;
     Picture p;
@@ -85,13 +124,34 @@ Picture readPfm(const std::string& path) {
     in.get();
     if (scale > 0) throw std::runtime_error("a big-endian PFM: " + path);
     p.channels = magic == "PF" ? 3 : 1;
-    std::vector<float> rows(size_t(p.width) * p.height * p.channels);
-    if (!in.read(reinterpret_cast<char*>(rows.data()), std::streamsize(rows.size() * sizeof(float))))
-        throw std::runtime_error("a PFM cut short: " + path);
-    p.data.resize(rows.size());
-    const size_t row = size_t(p.width) * p.channels;
-    for (U32 y = 0; y < p.height; ++y)
-        std::memcpy(p.data.data() + size_t(y) * row, rows.data() + size_t(p.height - 1 - y) * row, row * sizeof(float));
+    return p;
+}
+
+// A PFM (the kit's in-memory pictures): its head, then rows of floats from the bottom.
+Picture readPfm(const std::string& path) {
+    Picture p;
+    size_t row = 0;
+    auto take = [&](const char* rows) {
+        p.data.resize(size_t(p.width) * p.height * p.channels);
+        for (U32 y = 0; y < p.height; ++y)
+            std::memcpy(reinterpret_cast<char*>(p.data.data()) + size_t(y) * row, rows + size_t(p.height - 1 - y) * row, row);
+    };
+    if (inMemory(path)) {
+        const Shared from(path);
+        std::istringstream in(std::string(from.bytes(), std::min<size_t>(from.size(), 64)));
+        p = pfmHead(in, path);
+        row = size_t(p.width) * p.channels * sizeof(float);
+        const size_t start = size_t(in.tellg());
+        if (from.size() < start || (from.size() - start) / row < p.height) throw std::runtime_error("a PFM cut short: " + path);
+        take(from.bytes() + start);
+        return p;
+    }
+    std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+    p = pfmHead(in, path);
+    row = size_t(p.width) * p.channels * sizeof(float);
+    std::vector<char> rows(row * p.height);
+    if (!in.read(rows.data(), std::streamsize(rows.size()))) throw std::runtime_error("a PFM cut short: " + path);
+    take(rows.data());
     return p;
 }
 
@@ -133,7 +193,7 @@ Picture first(Picture p, const std::string& layer) {
 // The picture's channels named by layer ("-": R, G, B, or its first one to three), in R G B order.
 Picture readPicture(const std::string& path, const std::string& layer) {
     const std::string lower = [&] { std::string s = path; for (char& c : s) c = char(std::tolower((unsigned char)c)); return s; }();
-    if (lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".pfm") == 0) {
+    if (inMemory(path) || (lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".pfm") == 0)) {
         if (layer != "-" && layer[0] != '@') throw std::runtime_error("a PFM has no layers: " + path);
         return first(readPfm(path), layer);
     }
@@ -173,6 +233,18 @@ Picture readPicture(const std::string& path, const std::string& layer) {
 
 // Written with the windows of the picture it was made from (where), so that it lies over it pixel for pixel.
 void writePicture(const std::string& path, U32 width, U32 height, const std::vector<float>& rgb, const Picture* where) {
+    if (inMemory(path)) {
+        const Shared to(path);
+        std::ostringstream head;
+        head << "PF\n" << width << ' ' << height << "\n-1.0\n";
+        const std::string first = head.str();
+        const size_t row = size_t(width) * 3;
+        if (to.size() < first.size() + row * height * sizeof(float)) throw std::runtime_error("no room for the picture in " + path);
+        std::memcpy(to.bytes(), first.data(), first.size());
+        for (U32 y = 0; y < height; ++y)
+            std::memcpy(to.bytes() + first.size() + size_t(y) * row * sizeof(float), rgb.data() + size_t(height - 1 - y) * row, row * sizeof(float));
+        return;
+    }
     if (path.size() > 4 && path.compare(path.size() - 4, 4, ".pfm") == 0) {
         // Written beside its name and moved there, so that whoever waits for it never reads half of it.
         const auto target = std::filesystem::u8path(path), part = std::filesystem::u8path(path + ".part");
