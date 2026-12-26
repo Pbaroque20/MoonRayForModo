@@ -49,6 +49,16 @@ class ModoSceneCommand {
  // (session_channel.Channel.hold). Until a time by Windows' own clock, in the mapping's last eight bytes, which no command
  // reaches; a kit that never writes it never holds.
  bool held() const{uint64_t until=0;if(data)memcpy(&until,data+65528,sizeof until);return until && GetTickCount64()<until;}
+ // Whether the command there, not taken yet, is a step of a drag (its last line, "drag"): read, and left where it is. One
+ // being written over this moment (session_channel.replace) is a drag's newer step.
+ bool step() const{
+  if(!ready())return false;
+  if(lock && WaitForSingleObject(lock,0)==WAIT_TIMEOUT)return true;
+  uint32_t size=0;memcpy(&size,data,4);
+  const bool drag=size>=5 && size<=65524 && !memcmp(data+4+size-5,"drag\n",5);
+  if(lock)ReleaseMutex(lock);
+  return drag;
+ }
  std::string receive(){
   if(!ready())throw std::runtime_error("Scene command not ready");
   struct Held{HANDLE lock;explicit Held(HANDLE h):lock(h){if(lock && WaitForSingleObject(lock,1000)==WAIT_TIMEOUT)lock=nullptr;}

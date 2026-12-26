@@ -2915,6 +2915,11 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         hasWaiting_ = false;
     }
+    // Whether every picture asked for is out.
+    bool idle() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return !busy_ && !hasWaiting_;
+    }
     // The picture waiting let go, and the one in hand finished.
     void flush() {
         std::unique_lock<std::mutex> lock(mutex_);
@@ -4526,6 +4531,7 @@ int session(const Args& args, const fs::path& directory) {
                 // held back keeps that picture, the one shown.
                 std::vector<float> heldPicture;
                 bool frameShown = false;
+                std::atomic<bool> handedOut{false};  // a picture of this frame's own was sent, or given to the denoiser to send
                 // Pictures that go on from one plan to the next (the coarse first pass, a visible-first plan, the full plan;
                 // the frame before a moved volume's grid): the picture on screen when the frame began again on another plan
                 // (blendFrom), and how far on it was (blendUntil). The new plan's pictures are shown mixed with it, each by
@@ -4751,6 +4757,7 @@ int session(const Args& args, const fs::path& directory) {
                         async::RenderResult r = sofar;
                         publishOutput(currentView, *out, r);
                     }
+                    handedOut = true;
                     std::ostringstream progress;
                     progress << "@@MODO_PROGRESS " << id << " " << fraction;
                     modoProtocolLine(progress.str());
@@ -4778,6 +4785,7 @@ int session(const Args& args, const fs::path& directory) {
                         if (keepOnScreen) onScreen = rgb, onScreenLevel = std::max(onScreenLevel, fraction);
                         publish(rgb, w, h);
                     }
+                    handedOut = true;
                     std::ostringstream progress;
                     progress << "@@MODO_PROGRESS " << id << " " << fraction;
                     modoProtocolLine(progress.str());
@@ -5018,6 +5026,18 @@ int session(const Args& args, const fs::path& directory) {
                     return why.empty();
                 };
                 const bool rheaNow = rheaFits();
+                // A drag's step that XPU2 draws itself (a camera Rhea does not follow, a dwVintageCamera's lens; XPU2 as XPU2
+                // RT's engine): its first picture goes out before the next step is taken up, which is then the newest (the kit
+                // writes it over the ones waiting). Each step stopped the one before it, so that where a first pass takes
+                // longer than the 60 ms between two, nothing was seen until the mouse was let go (the user's coffee maker
+                // through a dwVintageCamera, 2026-12-26: 46 steps and no picture). The release, an edit, any other command
+                // stops it at once, as before; two seconds is the longest it keeps a step waiting. XPU2_SESSION_STEP_SHOWN=0:
+                // each step stops the one before it.
+                if (rheaDragStep && !rheaNow && scene.plan->realtime && command.enabled() && envOn("XPU2_SESSION_STEP_SHOWN", true))
+                    watch.stop = [&, began = Clock::now()] {
+                        if (!waiting()) return false;
+                        return (handedOut && (!denoiser || denoiser->idle())) || !command.step() || Clock::now() - began > std::chrono::seconds(2);
+                    };
                 auto rheaFrames = [&](const async::RenderOptions& base) {
                     async::RenderResult shown;
                     // Rhea's CPU work on XPU2's threads but one of the machine's, left free for Modo as low latency leaves it
