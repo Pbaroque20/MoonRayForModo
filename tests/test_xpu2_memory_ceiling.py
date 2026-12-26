@@ -154,7 +154,7 @@ class Stacks(unittest.TestCase):
         # A scene's stacks before anything of it is on the card; and a frame's, where its program asks for more.
         prepare = self.body('    void prepareOwn(const cpu::PlanView& plan) {')
         fit, held = prepare.index('program.fitStack(!plan->volumes.empty(), plan->subsurface);'), prepare.index('holdStacks(program);')
-        self.assertLess(prepare.index('mappedReady()'), fit)
+        self.assertLess(prepare.index('programFor('), fit)
         self.assertLess(fit, held)
         self.assertLess(held, prepare.index('std::vector<OptixInstance> instances'))
         begin = self.body('    void begin(U32 samplesPerChunk')

@@ -2145,7 +2145,12 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
     const U32 index = c.sampleBase ? frameIndex + c.sampleBase[pixel] : frameIndex;
     const sample::Identity root{pixel, index, c.seed, 0};
     float x, y;
-    surface::Ray camera;
+    // The camera's ray, and the light its lens lets through where it traces one (LensRay; white for every other camera).
+    surface::LensRay sampled;
+    sampled.pixel = pixel;
+    sampled.index = index;
+    sampled.seed = c.seed;
+    const surface::Ray& camera = sampled.ray;
     if (!surface::filter(c.filter, c.filterWidth, sample::draw(root, 0, c.sampling), x) ||
         !surface::filter(c.filter, c.filterWidth, sample::draw(root, 1, c.sampling), y))
         return SampleStatus::Error;
@@ -2166,7 +2171,7 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
     {
         // Camera::createRay with the sample's lens point (Sampler::fillPrimary draws one with depth of field alone).
         const float lensU = c.camera.dof ? sample::draw(root, 2, c.sampling) : 0.0f, lensV = c.camera.dof ? sample::draw(root, 3, c.sampling) : 0.0f;
-        const surface::CameraResult made = surface::cameraSample(c.camera, float(pixel % c.width) + x, float(pixel / c.width) + y, lensU, lensV, time, camera);
+        const surface::CameraResult made = surface::cameraSample(c.camera, float(pixel % c.width) + x, float(pixel / c.width) + y, lensU, lensV, time, sampled);
         if (made == surface::CameraResult::None) return SampleStatus::Skip;
         if (made != surface::CameraResult::Made) return SampleStatus::Error;
     }
@@ -2176,7 +2181,7 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
     Pending* stack = backend.pending();
     shade::Bsdf& bsdf = backend.bsdf();
     U32 top = 0;
-    stack[top++] = Pending{camera.origin, camera.direction, {1, 1, 1}, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0}, 0, shade::RayDiff{}};
+    stack[top++] = Pending{camera.origin, camera.direction, sampled.weight, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0}, 0, shade::RayDiff{}};
     // MoonRay's primary ray differential scale (initPrimaryRay): its scatterAndScale scales a diffuse lobe's by it.
     const float primaryScale = 1.0f / fminf(sqrtf(float(pixelSpp ? pixelSpp : 1)), 2.0f);
     // The camera ray's footprint (its differentials scaled, as initPrimaryRay's scaleDifferentials does) and the

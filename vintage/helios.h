@@ -8,6 +8,7 @@
 #include "mie_data.inc"
 #include "vintage_profiles.h"
 
+namespace lenstrace { struct Table; } // lens_table.h
 namespace helios {
 constexpr double pi=3.14159265358979323846;
 struct V {
@@ -128,6 +129,8 @@ struct Options {
 };
 
 class Lens {
+    // Writes a set-up lens as lens_trace.h has it for graphics cards.
+    friend struct lenstrace::Table;
     Transfer glass[4];
     Options opt;
     const Profile* design=&profiles[0];

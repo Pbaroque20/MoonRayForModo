@@ -38,6 +38,7 @@
 #include "light_tree_build.h"
 #include "aov_plan.h"
 #include "camera_core.h"
+#include "../../vintage/lens_table.h"
 #include "guide_core.h"
 #include "light_filter_core.h"
 #include "xpu2_geom.h"
@@ -326,6 +327,9 @@ struct Plan {
     std::shared_ptr<lights::ImageData> bokehImage;
     struct CameraMapData {std::vector<float> positions,normals,normalMap;surface::CameraMap view{};};
     std::shared_ptr<CameraMapData> cameraMap;
+    // A VintageCamera's lens as both lanes trace it (vintage/lens_table.h, camera_core.h's lensSample), which plan.camera
+    // points into; none: another camera, or its depth of field off.
+    std::shared_ptr<const lenstrace::Table> lens;
     // The pixels rendered (SceneVariables::getRezedSubViewport: min x, min y, max x, max y, half open, rows from the
     // bottom); the rest of the frame keeps no sample.
     int viewport[4]={0,0,0x7fffffff,0x7fffffff};
@@ -547,11 +551,17 @@ inline rdl::Mat4d xformAt(const rdl::SceneObject& o,float t){
 inline float floatAt(const rdl::SceneObject& o,const char* name,float t){
  const float ts=sceneTimeRescale.scale*t+sceneTimeRescale.offset;
  return (o.get<rdl::Float>(name,rdl::TIMESTEP_BEGIN)*(1.0f-ts))+(o.get<rdl::Float>(name,rdl::TIMESTEP_END)*ts);}
+// The kit's dwVintageCamera (vintage/): a perspective camera that frames as its prime does, whatever its "focal" says
+// (VintageCamera::getFocalLength), and traces that prime's glass where its depth of field is on.
+inline bool vintageCamera(const rdl::SceneObject& cam){return cam.getSceneClass().getName()=="VintageCamera";}
+inline float vintageFocal(const rdl::SceneObject& cam){
+ try{return float(helios::profile(get<rdl::Int>(cam,"lens_model")).focal);}
+ catch(const std::exception& e){throw Unsupported(cam.getName()+": "+e.what());}}
 inline scene_rdl2::math::Mat4f cameraProjection(const rdl::SceneObject& cam,bool perspective,const std::array<float,4>& window,float interocular,
                                                 bool shutterClose=false){
  namespace sm=scene_rdl2::math;
  const float minimum=perspective?0.00001f:0.01f;
- const float focal=perspective?sm::max(floatAt(cam,"focal",shutterClose?1.0f:0.0f),0.00001f):1.0f;
+ const float focal=!perspective?1.0f:sm::max(vintageCamera(cam)?vintageFocal(cam):floatAt(cam,"focal",shutterClose?1.0f:0.0f),0.00001f);
  const float halfFilmWidth=sm::max(get<rdl::Float>(cam,"film_width_aperture"),minimum)*0.5f;
  const float near=sm::max(get<rdl::Float>(cam,"near"),minimum),far=sm::max(get<rdl::Float>(cam,"far"),minimum);
  float offsetX=get<rdl::Float>(cam,"horizontal_film_offset");const float offsetY=get<rdl::Float>(cam,"vertical_film_offset");
@@ -575,6 +585,35 @@ inline scene_rdl2::math::Mat4f cameraProjection(const rdl::SceneObject& cam,bool
  c2s[3][0]=-(w2+w0)/(w2-w0);c2s[3][1]=-(w3+w1)/(w3-w1);c2s[3][2]=-(far+near)/(far-near);c2s[3][3]=1.0f;
  return c2s;
 }
+// VintageCamera::configureLens (vintage/vintage_ray.inc): the camera's settings and its front filters' as helios.h takes
+// them, and the lens set up for them; the one held where they are what it was made for, so that a camera that moves works
+// nothing out. What the plug-in refuses goes to MoonRay, which says so in its own words.
+inline std::shared_ptr<const lenstrace::Table> vintageLens(const rdl::SceneObject& camera,const rdl::SceneVariables& sv,
+                                                           const std::shared_ptr<const lenstrace::Table>& held){
+ const std::string name=camera.getName();
+ const float unit=1000.f*get<rdl::Float>(sv,"scene_scale");
+ need(unit>0&&std::isfinite(unit),name+": a vintage lens needs a positive scene scale");
+ helios::Options o;
+ o.model=get<rdl::Int>(camera,"lens_model");o.fstop=get<rdl::Float>(camera,"dof_aperture");o.focus=unit*get<rdl::Float>(camera,"dof_focus_distance");
+ o.haze=get<rdl::Float>(camera,"lens_haze")*.01;o.dust=get<rdl::Float>(camera,"lens_dust")*.01;o.rotation=get<rdl::Float>(camera,"iris_rotation");
+ o.exposure=get<rdl::Bool>(camera,"physical_exposure");o.dispersion=get<rdl::Bool>(camera,"lens_dispersion");
+ o.compensation=.01*get<rdl::Float>(camera,"vignette_compensation");o.hoodLength=get<rdl::Float>(camera,"hood_length");
+ o.hoodRear=get<rdl::Float>(camera,"hood_rear_diameter");o.hoodFront=get<rdl::Float>(camera,"hood_front_diameter");
+ static constexpr const char* slots[]={"front_filter","front_filter_2","front_filter_3","front_filter_4"};
+ static_assert(sizeof(slots)/sizeof(*slots)==helios::maxPlates,"VintageCamera's front filters");
+ for(const char* slot:slots){
+  const rdl::SceneObject* filter=get<rdl::SceneObject*>(camera,slot);if(!filter)continue;
+  need(filter->getSceneClass().getName()=="VintageFilter",name+" / "+slot+": a front filter is a VintageFilter");
+  auto& plate=o.plates[o.plateCount++];
+  plate.diameter=get<rdl::Float>(*filter,"ring_diameter");plate.depth=get<rdl::Float>(*filter,"mount_depth");
+  plate.diffusion=.01*get<rdl::Float>(*filter,"diffusion");plate.diffusionProfile=get<rdl::Int>(*filter,"diffusion_profile");
+  plate.thickness=get<rdl::Float>(*filter,"glass_thickness");plate.spacing=get<rdl::Float>(*filter,"glass_spacing");
+  plate.reflection=get<rdl::Float>(*filter,"reflection_scale");plate.ghosts=get<rdl::Bool>(*filter,"ghosts");
+  const auto t=get<rdl::Rgb>(*filter,"transmission");plate.transmission[0]=t.r;plate.transmission[1]=t.g;plate.transmission[2]=t.b;}
+ need(!get<rdl::Bool>(camera,"bokeh")&&o.fstop>=1.4f&&o.fstop<=16&&std::isfinite(o.fstop),name+": a vintage lens takes f/1.4 to f/16 and its own iris (bokeh off)");
+ try{return lenstrace::Table::of(o,unit,held);}
+ catch(const std::exception& e){throw Unsupported(name+": "+e.what());}
+}
 inline void admitCamera(const rdl::SceneObject& camera,const rdl::SceneVariables& sv,Plan& plan,const Plan* previous){
  namespace sm=scene_rdl2::math;
  const std::string cls=camera.getSceneClass().getName(),name=camera.getName();
@@ -589,6 +628,12 @@ inline void admitCamera(const rdl::SceneObject& camera,const rdl::SceneVariables
   {"TiltShiftCamera",{"focal","film_width_aperture","horizontal_film_offset","vertical_film_offset","pixel_aspect_ratio","dof","dof_aperture",
    "dof_focus_distance","bokeh","bokeh_sides","bokeh_image","bokeh_angle","bokeh_weight_location","bokeh_weight_strength","stereo_view",
    "stereo_interocular_distance","stereo_convergence_distance","lens_tilt","tilt_direction"}},
+  // The kit's vintage camera (vintage/): a perspective camera, and its lens (vintageLens). Its "focal" is read by nothing.
+  {"VintageCamera",{"focal","film_width_aperture","horizontal_film_offset","vertical_film_offset","pixel_aspect_ratio","dof","dof_aperture",
+   "dof_focus_distance","bokeh","bokeh_sides","bokeh_image","bokeh_angle","bokeh_weight_location","bokeh_weight_strength","stereo_view",
+   "stereo_interocular_distance","stereo_convergence_distance","lens_model","vignette_compensation","hood_length","hood_rear_diameter",
+   "hood_front_diameter","lens_haze","lens_dust","iris_rotation","physical_exposure","lens_dispersion","front_filter","front_filter_2",
+   "front_filter_3","front_filter_4"}},
   {"OrthographicCamera",{"film_width_aperture","horizontal_film_offset","vertical_film_offset","pixel_aspect_ratio","dof","dof_aperture",
    "dof_focus_distance","bokeh","bokeh_sides","bokeh_image","bokeh_angle","bokeh_weight_location","bokeh_weight_strength"}},
   {"SphericalCamera",{"min_latitude","max_latitude","latitude_zoom_offset","min_longitude","max_longitude","longitude_zoom_offset","focal",
@@ -605,6 +650,8 @@ inline void admitCamera(const rdl::SceneObject& camera,const rdl::SceneVariables
   const std::string n=a.getName();if(common.count(n)||found->second.count(n))continue;
   const auto s=state(camera,a);need(s.isDefault&&s.stationary,name+" / "+n+": nondefault setting unsupported");}
  auto& cam=plan.camera;cam=surface::Camera{};
+ // The vintage lens the plan had before this edit, or the plan before it (vintageLens).
+ const std::shared_ptr<const lenstrace::Table> heldLens=plan.lens||!previous?plan.lens:previous->lens;plan.lens.reset();
  // Camera::update: the windows.
  const auto ap=sv.getRezedApertureWindow(),rg=sv.getRezedRegionWindow();
  cam.apertureWidth=float(ap.width());cam.apertureHeight=float(ap.height());
@@ -631,7 +678,8 @@ inline void admitCamera(const rdl::SceneObject& camera,const rdl::SceneVariables
  cam.nearClip=get<rdl::Float>(camera,"near");cam.farClip=get<rdl::Float>(camera,"far");
  need(std::isfinite(cam.nearClip)&&std::isfinite(cam.farClip),name+": invalid clipping planes");
  auto fin=[&](float v,const char* what){need(std::isfinite(v),name+": invalid "+std::string(what));return v;};
- if(cls=="PerspectiveCamera"||cls=="OrthographicCamera"||cls=="TiltShiftCamera"){
+ const bool vintage=vintageCamera(camera);
+ if(cls=="PerspectiveCamera"||cls=="OrthographicCamera"||cls=="TiltShiftCamera"||vintage){
   const bool perspective=cls!="OrthographicCamera";
   cam.type=perspective?surface::CameraPerspective:surface::CameraOrthographic;
   // ProjectiveCamera::updateImpl: the aperture window, screen to raster, raster to camera.
@@ -640,6 +688,7 @@ inline void admitCamera(const rdl::SceneObject& camera,const rdl::SceneVariables
   float interocular=0.0f;
   if(perspective){
    const int view=get<rdl::Int>(camera,"stereo_view");need(view>=0&&view<=2,name+": unknown stereo view");
+   need(!vintage||view==0,name+": a vintage lens has no stereo views");
    if(view!=0){interocular=(view==1?0.5f:-0.5f)*get<rdl::Float>(camera,"stereo_interocular_distance");cam.focalPoint={-interocular,0.0f,0.0f};}
   }
   const sm::Mat4f c2s=cameraProjection(camera,perspective,window,interocular);
@@ -671,12 +720,14 @@ inline void admitCamera(const rdl::SceneObject& camera,const rdl::SceneVariables
    if(get<rdl::Bool>(sv,"enable_motion_blur")&&!sm::isEqual(rtoc,rtoc1))cam.motion=1;}
   // The lens: depth of field with the scene's enable_dof and the camera's dof, its radius from the f-stop.
   if(get<rdl::Bool>(sv,"enable_dof")&&get<rdl::Bool>(camera,"dof")){
-   const float focalLength=perspective?get<rdl::Float>(camera,"focal"):1.0f,fstop=get<rdl::Float>(camera,"dof_aperture");
+   const float focalLength=!perspective?1.0f:vintage?vintageFocal(camera):get<rdl::Float>(camera,"focal"),fstop=get<rdl::Float>(camera,"dof_aperture");
+   if(vintage)plan.lens=vintageLens(camera,sv,heldLens);
    const float worldToMm=get<rdl::Float>(sv,"scene_scale")*1000.0f,pupil=focalLength/fstop;
    cam.lensRadius=(pupil/2.0f)/worldToMm;cam.focusDistance=get<rdl::Float>(camera,"dof_focus_distance");
    cam.dof=cam.lensRadius>0.0f?1u:0u;
    if(cam.dof){
     fin(cam.lensRadius,"lens radius");fin(cam.focusDistance,"focus distance");
+    if(plan.lens){cam.flags=surface::PerspectiveLens;cam.map=plan.lens->words.data();}
     // LensDistribution::update: an image's distribution, else a polygon of three sides or more, else the disk.
     if(get<rdl::Bool>(camera,"bokeh")){
      const int sides=get<rdl::Int>(camera,"bokeh_sides");const std::string image=get<rdl::String>(camera,"bokeh_image");
@@ -1460,9 +1511,9 @@ struct FilterAdmission {
    sm::Mat4d p0,p1,p2s;
    if(projector){
     const std::string pc=projector->getSceneClass().getName();
-    need(pc=="PerspectiveCamera"||pc=="OrthographicCamera",name+": the projector has no projection matrix");
+    need(pc=="PerspectiveCamera"||pc=="OrthographicCamera"||vintageCamera(*projector),name+": the projector has no projection matrix");
     p0=xformAt(*projector,0.0f);p1=xformAt(*projector,1.0f);
-    p2s=sm::Mat4d(cameraProjection(*projector,pc=="PerspectiveCamera",{-2.f,-2.f,2.f,2.f},0.0f));
+    p2s=sm::Mat4d(cameraProjection(*projector,pc!="OrthographicCamera",{-2.f,-2.f,2.f,2.f},0.0f));
    }else{
     p0=xformAt(o,0.0f);p1=xformAt(o,1.0f);p2s=sm::Mat4d(cookieProjection(o,get<rdl::Int>(o,"projector_type")==0));
    }
@@ -3979,7 +4030,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
    // Paths: every output as MoonRay's output driver reads it (aov_plan.h; the session leaves what XPU2 lacks to MoonRay).
    if(paths){++outputCount;continue;}
    attributes(o,{"file_name","result","channel_format","compression"});int result=get<rdl::Int>(o,"result");need(result==0||result==1,"Unsupported AOV");need(get<rdl::Int>(o,"channel_format")==0,"Only float32 outputs supported");++outputCount;(result?alpha:beauty)=true;
-  }else if(paths&&(cls=="PerspectiveCamera"||cls=="OrthographicCamera"||cls=="TiltShiftCamera")){
+  }else if(paths&&(cls=="PerspectiveCamera"||cls=="OrthographicCamera"||cls=="TiltShiftCamera"||cls=="VintageCamera")){
    // Another camera: a projector, read by the maps that name it (ProjectCameraMap_v2).
   }else if(paths&&(cls=="BaseVolume"||cls=="VdbVolume"||cls=="CutoutVolume"||cls=="RainVolume")){
    // Admitted with the assignment that binds it (admitVolume, admitMappedVolume, admitVdbVolume).

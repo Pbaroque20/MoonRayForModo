@@ -103,8 +103,9 @@ inline Class classify(const rdl::SceneObject& o) {
         return both(FamilyStructure);
     }
     // TiltShiftCamera: the kit's tilt-shift camera (tools/port_tilt_shift.py), a perspective camera with a tilting lens.
+    // VintageCamera: the kit's too (vintage/), one that traces a real lens (camera_core.h lensSample).
     static const std::set<std::string> cameras = {"PerspectiveCamera", "OrthographicCamera", "SphericalCamera", "FisheyeCamera",
-                                                  "DomeMaster3DCamera", "BakeCamera", "TiltShiftCamera"};
+                                                  "DomeMaster3DCamera", "BakeCamera", "TiltShiftCamera", "VintageCamera"};
     if (cameras.count(cls)) return both(FamilyCamera | (moves(o) ? FamilyMotion : 0));
     if (cls == "RdlMeshGeometry") {
         uint64_t f = attributeOr<rdl::Bool>(o, "is_subd", false) ? FamilySubdivision : FamilyTriangles;

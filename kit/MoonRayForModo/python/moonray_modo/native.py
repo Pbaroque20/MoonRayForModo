@@ -1151,6 +1151,24 @@ def xpu2_available():
     return _XPU2_AVAILABLE[0]
 
 
+# XPU2's program for the graphics card that traces a dwVintageCamera's lens (xpu2/interactive/async_lens.cu).
+XPU2_LENS_PROGRAM = 'lens/async_lens.ptx'
+
+
+def xpu2_traces_glass():
+    """Whether the kit's XPU2 traces a dwVintageCamera's lens itself: its runtime's record (xpu2-runtime.json) names the
+    program that does. One built before it did knows no such camera, and MoonRay renders what is seen through one in its
+    place (persistent.vintage_optics)."""
+    return _recorded(xpu2_runtime(), XPU2_LENS_PROGRAM)
+
+
+@lru_cache(maxsize=8)
+def _recorded(runtime, program):
+    """Whether the record an XPU2 runtime was built with names this GPU program. Read once, as xpu2_available looks once."""
+    try:return program in (json.loads((runtime / 'xpu2-runtime.json').read_text(encoding='utf-8'))['programs'] or ())
+    except (OSError, ValueError, KeyError, TypeError):return False
+
+
 def xpu2():
     """Whether XPU2 renders the preview where MoonRay would render on the graphics card: on by default (release 0.5,
     asked 2026-10-28); a choice of MoonRay XPU in the preferences is kept."""

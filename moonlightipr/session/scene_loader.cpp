@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Raphael Tobar. MoonLightIPR is not affiliated with DreamWorks Animation; see moonlightipr/NOTICE.md.
 #include "scene_loader.h"
 #include "subdivide.h"
+#include "../../vintage/lens_table.h"
 
 #include <algorithm>
 #include <array>
@@ -75,6 +76,48 @@ private:
     std::vector<char> data;
     size_t offset = 0;
 };
+
+// A dwVintageCamera's lens (moonlightipr_scene.vintage_lens; form 'o') as helios.h takes it: the camera's settings and its
+// front filters', each as MoonRay's camera reads it (vintage/vintage_ray.inc, VintageCamera::configureLens). unit: the
+// millimetres in one of the scene's units, 0 where the scene has no such lens.
+helios::Options vintageLens(Reader& in, float& unit) {
+    helios::Options options;
+    unit = 0.0f;
+    if (!in.value<uint32_t>()) return options;
+    options.model = in.value<int32_t>();
+    unit = 1000.0f * in.value<float>();
+    float held[9];
+    in.floats(held, 9);
+    options.fstop = held[0];
+    options.focus = unit * held[1];
+    options.haze = held[2] * .01;
+    options.dust = held[3] * .01;
+    options.rotation = held[4];
+    options.compensation = held[5] * .01;
+    options.hoodLength = held[6];
+    options.hoodRear = held[7];
+    options.hoodFront = held[8];
+    options.exposure = in.value<uint32_t>() != 0;
+    options.dispersion = in.value<uint32_t>() != 0;
+    const uint32_t filters = in.value<uint32_t>();
+    if (!(unit > 0.0f) || !std::isfinite(unit) || !(held[0] >= 1.4f && held[0] <= 16.0f) || filters > uint32_t(helios::maxPlates))
+        throw std::runtime_error("MoonLightIPR scene has a dwVintageCamera whose scale, aperture or filters its lens does not take");
+    for (options.plateCount = 0; options.plateCount < int(filters); ++options.plateCount) {
+        helios::Plate& plate = options.plates[options.plateCount];
+        float glass[9];
+        in.floats(glass, 9);
+        plate.diameter = glass[0];
+        plate.depth = glass[1];
+        plate.diffusion = glass[2] * .01;
+        plate.thickness = glass[3];
+        plate.spacing = glass[4];
+        plate.reflection = glass[5];
+        std::copy(glass + 6, glass + 9, plate.transmission);
+        plate.diffusionProfile = in.value<int32_t>();
+        plate.ghosts = in.value<uint32_t>() != 0;
+    }
+    return options;
+}
 
 // The packer converts every image to one of two simple files with the runtime's oiiotool:
 // an uncompressed 32-bit Targa for ordinary images, or a PFM for high dynamic range ones.
@@ -396,10 +439,10 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     const uint32_t mark = in.value<uint32_t>();
     if ((mark & 0x00ffffff) != 0x00534c4d) throw std::runtime_error("Not a MoonLightIPR scene: " + path);
     // 'm' since a rain fog may be an iridescent cloud on a grid (its edge droplets, depth grid and core depth); 'n' since
-    // it may hold oriented ice crystals (their shares, wobble and maps).
-    if (mark != 0x6e534c4d)
+    // it may hold oriented ice crystals (their shares, wobble and maps); 'o' since a dwVintageCamera's lens is.
+    if (mark != 0x6f534c4d)
         throw std::runtime_error("This MoonLightIPR and the plugin are of different versions (the scene is form '" + std::string(1, char(mark >> 24))
-                                 + "', this MoonLightIPR reads 'n'). Install the kit and its runtime from the same release.");
+                                 + "', this MoonLightIPR reads 'o'). Install the kit and its runtime from the same release.");
     ++generation;
     SceneSettings settings;
     settings.width = in.value<uint32_t>();
@@ -462,6 +505,9 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     if (camera.bokehSize > 256) throw std::runtime_error("MoonLightIPR bokeh image is too large");
     camera.bokeh.resize(size_t(camera.bokehSize) * camera.bokehSize);
     if (!camera.bokeh.empty()) in.floats(camera.bokeh.data(), camera.bokeh.size());
+    // A dwVintageCamera's lens, traced glass by glass (form 'o').
+    float lensUnit = 0.0f;
+    const helios::Options lensOptions = vintageLens(in, lensUnit);
     // With motion blur, the camera again as it is when the shutter closes.
     Camera cameraClose = camera;
     // Where the frame falls in the shutter, 0 its opening and 1 its closing (form 'U').
@@ -1288,6 +1334,9 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     // A back material that is not among the scene's is none.
     for (auto& m : materials)
         if (m.backMaterial >= int(materials.size())) m.backMaterial = -1;
+    // Before the materials: both choose the kernel. Its words are the table's own, which goes on living with them.
+    lens = lensUnit > 0.0f ? lenstrace::Table::of(lensOptions, lensUnit, lens) : nullptr;
+    renderer.setLens(lens ? std::shared_ptr<const std::vector<uint32_t>>(lens, &lens->words) : nullptr);
     renderer.setMaterials(materials.data(), materials.size(), layers.data(), layers.size(), tiles.data(), tiles.size());
     renderer.setWorkingSpace(sceneFlags & SCENE_WORKING_SPACE ? workingSpace : nullptr);
     for (auto entry = grids.begin(); entry != grids.end();) {

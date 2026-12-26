@@ -451,10 +451,11 @@ struct MapProgramBuilder {
     static scene_rdl2::math::Mat4f cameraToScreen(const rdl::SceneObject& cam, const float window[4]) {
         namespace sm = scene_rdl2::math;
         const std::string cls = cam.getSceneClass().getName();
-        if (cls != "PerspectiveCamera" && cls != "OrthographicCamera") return sm::Mat4f(sm::one);
-        const bool perspective = cls == "PerspectiveCamera";
+        const bool vintage = vintageCamera(cam);  // a perspective camera of its prime's focal length
+        if (cls != "PerspectiveCamera" && cls != "OrthographicCamera" && !vintage) return sm::Mat4f(sm::one);
+        const bool perspective = cls != "OrthographicCamera";
         const float minimum = perspective ? 0.00001f : 0.01f;
-        const float focal = perspective ? sm::max(get<rdl::Float>(cam, "focal"), 0.00001f) : 1.0f;
+        const float focal = perspective ? sm::max(vintage ? vintageFocal(cam) : get<rdl::Float>(cam, "focal"), 0.00001f) : 1.0f;
         const float halfFilmWidth = sm::max(get<rdl::Float>(cam, "film_width_aperture"), minimum) * 0.5f;
         const float near = sm::max(get<rdl::Float>(cam, "near"), minimum), far = sm::max(get<rdl::Float>(cam, "far"), minimum);
         const float offsetX = get<rdl::Float>(cam, "horizontal_film_offset"), offsetY = get<rdl::Float>(cam, "vertical_film_offset");
@@ -1428,7 +1429,8 @@ struct MapProgramBuilder {
         const rdl::SceneObject* projector = get<rdl::SceneObject*>(m, "projector");
         if (projector) {
             const std::string cls = projector->getSceneClass().getName();
-            need(cls == "PerspectiveCamera" || cls == "OrthographicCamera", m.getName() + ": its projector is not a perspective or orthographic camera");
+            const bool vintage = vintageCamera(*projector);  // a perspective camera of its prime's focal length
+            need(cls == "PerspectiveCamera" || cls == "OrthographicCamera" || vintage, m.getName() + ": its projector is not a perspective or orthographic camera");
             float aspect;
             if (get<rdl::Int>(m, "aspect_ratio_source") == 0) {
                 OIIO::ImageSpec spec;
@@ -1445,9 +1447,9 @@ struct MapProgramBuilder {
                 window[0] = -aspect; window[1] = 1.0f; window[2] = aspect; window[3] = -1.0f;
             }
             // computeProjectionMatrix (interocular offset 0)
-            const bool perspective = cls == "PerspectiveCamera";
+            const bool perspective = cls != "OrthographicCamera";
             const float minimum = perspective ? 0.00001f : 0.01f;
-            const float focal = perspective ? sm::max(get<rdl::Float>(*projector, "focal"), 0.00001f) : 1.0f;
+            const float focal = perspective ? sm::max(vintage ? vintageFocal(*projector) : get<rdl::Float>(*projector, "focal"), 0.00001f) : 1.0f;
             const float halfFilmWidth = sm::max(get<rdl::Float>(*projector, "film_width_aperture"), minimum) * 0.5f;
             const float near = sm::max(get<rdl::Float>(*projector, "near"), minimum), far = sm::max(get<rdl::Float>(*projector, "far"), minimum);
             const float offsetX = get<rdl::Float>(*projector, "horizontal_film_offset"), offsetY = get<rdl::Float>(*projector, "vertical_film_offset");

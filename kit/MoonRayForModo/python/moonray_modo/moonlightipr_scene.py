@@ -1487,6 +1487,25 @@ def lens_focus_tilt(camera, scene_scale=1.0):
     return tilt if all(math.isfinite(v) for v in tilt) else [0.0, 0.0]
 
 
+def vintage_lens(camera):
+    """A dwVintageCamera's lens for the session (entities.camera_view gives a camera its vintage), which traces it glass by glass
+    (scene_loader.cpp, vintageLens): its settings, then those of each filter in front of it. A nought alone for any other camera.
+    The scene is taken for metres whatever its scale, as MoonRay is told to for such a camera (rdla, scene_scale)."""
+    held = camera.get('vintage')
+    if not held:
+        return struct.pack('<I', 0)
+    numbers = lambda settings, *keys: [float(settings[key]) for key in keys]  # noqa: E731
+    parts = [struct.pack('<Iif9f3I', 1, int(held['lens_model']), 1.0,
+                         *numbers(held, 'dof_aperture', 'dof_focus_distance', 'lens_haze', 'lens_dust', 'iris_rotation',
+                                  'vignette_compensation', 'hood_length', 'hood_rear_diameter', 'hood_front_diameter'),
+                         bool(held['physical_exposure']), bool(held['lens_dispersion']), len(held['filters']))]
+    for glass in held['filters']:
+        parts.append(struct.pack('<9fiI', *numbers(glass, 'ring_diameter', 'mount_depth', 'diffusion', 'glass_thickness', 'glass_spacing',
+                                                   'reflection_scale'), *[float(v) for v in glass['transmission']],
+                                 int(glass['diffusion_profile']), bool(glass['ghosts'])))
+    return b''.join(parts)
+
+
 def frame_noise(scene, settings):
     """The frame's noise for the kernel: MoonRay's own seed from the frame's number and the stereo eye
     (RenderContext.cc getInitialSeed: (frame + 8429) x (2 (1193047 + eye + 6037) + 1)), which is never 0, so that an
@@ -1581,6 +1600,10 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     # A stereo camera's eye: moved sideways, its film the other way (stereo.placed); the left for both eyes.
     from . import stereo
     camera = stereo.placed(scene['camera'], scene)
+    if camera.get('vintage') and scene.get('_draft') == 2:
+        # A draft's lines are a pinhole's. Drawn from where the lens's glass stands, they lie where its picture does.
+        from .focus import through_glass
+        camera = dict(through_glass(dict(scene, camera=camera, entities=listed))['camera'], vintage=None)
     projection = camera.get('projection', 'persp')
     if projection not in PROJECTIONS:
         raise ValueError('MoonLightIPR previews perspective, orthographic, fisheye and spherical cameras only')
@@ -1612,8 +1635,10 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         # 0): sharp, as MoonRay renders it. MoonLightIPR refused the whole scene for it (the wiring audit, 2026-12-07).
         if stop > 0 and focus > 0 and math.isfinite(stop) and math.isfinite(focus):
             blades = int(camera.get('iris_blades', 0))
-            # The lens in units of the scene, a unit being scene_scale metres (ProjectiveCamera.cc).
-            lens = [camera['focal_mm'] / stop / 2000 / scene_scale, focus, blades if blades >= 3 else 0, float(camera.get('iris_rotation', 0))]
+            # The lens in units of the scene, a unit being scene_scale metres (ProjectiveCamera.cc), and a metre itself for a
+            # dwVintageCamera (vintage_lens).
+            unit_metres = 1.0 if camera.get('vintage') else scene_scale
+            lens = [camera['focal_mm'] / stop / 2000 / unit_metres, focus, blades if blades >= 3 else 0, float(camera.get('iris_rotation', 0))]
     # A perspective camera's film offset moves the middle of the picture, in halves of the film's width, as MoonRay's
     # window does; other cameras keep theirs at the middle.
     film_shift = [0.0, 0.0]
@@ -1680,7 +1705,8 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     # (camera_clip, dome_eye, frame_noise).
     # Form 'h': a material may have a back material, MoonRay's DwaTwoSidedMaterial (moonlightipr_layered.two_sided).
     # Form 'k': the render booleans' cuts (render_booleans.description), after the light sets.
-    parts = [b'MLSn',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
+    # Form 'o': a dwVintageCamera's lens (vintage_lens), after the bokeh image.
+    parts = [b'MLSo',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
                                   | (SCENE_WORKING_SPACE if working else 0) | (SCENE_MOTION if motion else 0)
                                   # See-through surfaces cast whole shadows unless the scene asks for lighter ones, as in MoonRay.
                                   | (SCENE_PRESENCE_SHADOWS if settings.get('enable_presence_shadows') else 0)
@@ -1734,6 +1760,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     parts.append(struct.pack('<I', BOKEH_SIZE if bokeh else 0))
     if bokeh:
         parts.append(struct.pack('<%df' % len(bokeh), *bokeh))
+    parts.append(vintage_lens(camera))
     # Where the frame falls in the shutter (0 its opening, 1 its closing), and each moving placement there as well
     # (at_frame, form 'U'): the session shows the frame itself at the moment it holds without motion blur, and blends each
     # half of the shutter from it. Blended between the ends alone, a car's wheels, turning a third of a turn while the

@@ -585,6 +585,10 @@ public:
     // moment per sample, so the accumulated image is blurred; moving instances and meshes that
     // change shape say so themselves. Lights hold still.
     void setCameraMotion(const Camera* close);
+    // A vintage lens the camera's rays are traced through, glass by glass, in place of the thin lens Camera describes: its
+    // block of words (lenstrace::Table, vintage/lens_table.h), null for none. Given before setMaterials, which chooses the
+    // kernel by it too. The Camera keeps its thin lens, drawn where the kernels beside ptxPath have none for a vintage one.
+    void setLens(std::shared_ptr<const std::vector<uint32_t>> words);
     // The lights where they are when the shutter closes, after setDistantLights and setLights and as many of each;
     // only where they are and which way they face is read. Counts of 0 hold every light still.
     void setLightMotion(const DistantLight* distantClose, size_t distantCount, const Light* close, size_t count);
@@ -660,7 +664,8 @@ public:
     size_t freeMemory() const;
 
     // The kernel for these heavy features (FEATURE_* in device/shared.h) made the one in use, compiled into OptiX's
-    // disk cache first where it is not there: ahead of a scene that will want it (moonlightipr_session --warm).
+    // disk cache first where it is not there: ahead of a scene that will want it (moonlightipr_session --warm). A number
+    // of usedKernels, which says whether it is one for a vintage lens (setLens) as well.
     void prepareKernel(uint32_t features);
     // The kernels this machine's scenes have used, as their features, the plain one (0) first: each one compiled is
     // written down beside OptiX's cache, so that the next install's warm-up compiles them before they are asked for.

@@ -1806,7 +1806,8 @@ def block(entities, entity, extra=()):
 
 
 def seen_through_vintage(scene):
-    """Whether the scene is rendered through a dwVintageCamera, which MoonRay renders in XPU2's place (persistent.VINTAGE_OPTICS)."""
+    """Whether the scene is rendered through a dwVintageCamera, which MoonRay renders in the place of an XPU2 that does not
+    trace its glass (persistent.refusal)."""
     return any(e.get('class') == 'VintageCamera' and (e.get('parameters') or {}).get('modo_render_camera') for e in scene.get('entities') or ())
 
 
@@ -1831,7 +1832,7 @@ def vintage_darkness(scene):
         return None
     remedy = 'Open the aperture (a smaller f-number), or switch Physical exposure off.' if share(wide) < 8 else \
         'Its lens opens no further than f/%g: switch Physical exposure off.' % wide
-    return '%s: with Physical exposure on, f/%g lets in 1/%d of the light of f/2, so MoonRay renders a dark picture. %s' % (
+    return '%s: with Physical exposure on, f/%g lets in 1/%d of the light of f/2, so the picture is dark. %s' % (
         entity.get('name') or 'dwVintageCamera', stop, round(share(stop)), remedy)
 
 
@@ -2147,6 +2148,29 @@ def emit_display_filters(scene, lines):
 
 # A dwVintageCamera's places for filters in front of its lens.
 FRONT_FILTERS = ('front_filter', 'front_filter_2', 'front_filter_3', 'front_filter_4')
+# What its glass is made from, and that of each dwVintageFilter in front of it (vintage/vintage_ray.inc, configureLens).
+VINTAGE_LENS = ('lens_model', 'dof_aperture', 'dof_focus_distance', 'lens_haze', 'lens_dust', 'iris_rotation', 'vignette_compensation',
+                'hood_length', 'hood_rear_diameter', 'hood_front_diameter', 'physical_exposure', 'lens_dispersion')
+VINTAGE_GLASS = ('ring_diameter', 'mount_depth', 'diffusion', 'glass_thickness', 'glass_spacing', 'reflection_scale', 'transmission',
+                 'diffusion_profile', 'ghosts')
+
+
+def vintage_lens(entity, among, note):
+    """A dwVintageCamera's lens for a renderer that is not given the scene as text (MoonLightIPR: moonlightipr_scene.vintage_lens):
+    its VINTAGE_LENS settings, and under 'filters' the VINTAGE_GLASS of each dwVintageFilter in front of it, found among the
+    scene's items, in the order the light meets them. note(what) is told of a filter that is not there."""
+    held = {key: value(entity, key) for key in VINTAGE_LENS}
+    low, high = limits('VintageCamera', 'dof_aperture')
+    held.update(dof_aperture=min(high, max(low, float(held['dof_aperture']))), filters=[])
+    for name in filter(None, map(entity['parameters'].get, FRONT_FILTERS)):
+        found = [e for e in among if e['class'] == 'VintageFilter' and name in (e['name'], e['identity'])]
+        if len(found) == 1:
+            held['filters'].append({key: value(found[0], key) for key in VINTAGE_GLASS})
+        else:
+            note('the front filter %s, %s,' % (name, 'the name of more than one' if found else 'which is not a dwVintageFilter'))
+    return held
+
+
 # An output that is never rendered, for the picture a dwVintageFilter wants and one that is only glass has no use for.
 NO_PICTURE = '/modo/displayfilter/none'
 
@@ -2345,21 +2369,24 @@ def tilt_shift():
 
 # ---- MoonLightIPR ------------------------------------------------------------------------------
 
-def camera_view(camera, entity, matrix, note):
+def camera_view(camera, entity, matrix, note, among=()):
     """The scene's camera as MoonLightIPR is to look through a MoonRay camera item: from the item's own place, by its own
-    lens and settings. None for a camera it has no reading of. note(what) records what is left out."""
+    lens and settings. None for a camera it has no reading of. note(what) records what is left out; among: the scene's items,
+    for those the camera names."""
     import math
     name = entity['class']
-    if name == 'VintageCamera':
-        # MoonLightIPR has no glass tracer: the prime's framing alone, its optics left to MoonRay.
-        prime, _, wide = vintage_prime(value(entity, 'lens_model'))
-        # Said as "MoonLightIPR leaves out <what> of <the camera>."
-        note("the %s's glass, haze, front filters and hood (MoonRay traces them): it keeps the framing" % prime)
-        entity = dict(entity, parameters=dict(entity['parameters'], bokeh=False, bokeh_angle=0., stereo_view=0,
-                                              dof_aperture=max(wide, value(entity, 'dof_aperture'))))
     view = dict(camera, matrix=matrix, dof=False, film_offset=[0.0, 0.0], pixel_aspect=1.0, projection_values=[0.0, 0.0, 0.0, 0.0])
     view.pop('matrix_close', None)
     view.pop('focal_mm_close', None)
+    if name == 'VintageCamera':
+        # Its lens, which MoonLightIPR traces glass by glass as MoonRay does. The rest of the view is the prime's framing, all
+        # there is with Trace vintage optics off, and a thin lens as wide, which a MoonLightIPR that does not trace glass
+        # draws in its place (moonlightipr_session.traces_glass).
+        if value(entity, 'dof'):
+            view['vintage'] = vintage_lens(entity, among, note)
+        wide = vintage_prime(value(entity, 'lens_model'))[2]
+        entity = dict(entity, parameters=dict(entity['parameters'], bokeh=False, bokeh_angle=0., stereo_view=0,
+                                              dof_aperture=max(wide, value(entity, 'dof_aperture'))))
     # Its clipping planes, as MoonRay is given them (camera_lines: near as near as a Modo camera sees unless set).
     if 'near' in catalog()[name]['attributes']:
         view.update(near=float(entity['parameters'].get('near', CAMERA_NEAR)), far=float(value(entity, 'far')))
@@ -3124,7 +3151,8 @@ def preview(scene, warnings):
         elif category == 'camera':
             if entity['parameters'].get('modo_render_camera'):
                 # The view is from the item, through its own kind of lens.
-                view = camera_view(scene['camera'], entity, matrix, lambda what: warnings.append('MoonLightIPR leaves out %s of %s.' % (what, label)))
+                view = camera_view(scene['camera'], entity, matrix, lambda what: warnings.append('MoonLightIPR leaves out %s of %s.' % (what, label)),
+                                   entities_checked)
                 if view is None:
                     warnings.append('MoonLightIPR looks through the Modo camera, not %s.' % label)
                 else:

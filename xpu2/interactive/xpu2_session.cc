@@ -310,18 +310,21 @@ std::string oneLine(std::string text) {
 struct Programs {
     std::string uniform, material, chain, maps, lights, lobes, volumes, dwa, dwaLobes, extras, volumeMaps;
     std::string rhea;  // Rhea's light alone (async_rhea.cu); none in a folder made before it
+    std::string lens;  // a vintage camera's lens (async_lens.cu), made ready for the first scene that has one; none before it
 };
 // Those files in the order Programs holds them.
 std::vector<fs::path> programFiles(const fs::path& folder) {
     return {folder / "async_gpu.ptx", folder / "material" / "async_material.ptx", folder / "adaptive" / "async_adaptive.ptx",
             folder / "maps" / "async_maps.ptx", folder / "lights" / "async_lights.ptx", folder / "lobes" / "async_lobes.ptx",
             folder / "volumes" / "async_volumes.ptx", folder / "dwa" / "async_dwa.ptx", folder / "dwalobes" / "async_dwalobes.ptx",
-            folder / "extras" / "async_extras.ptx", folder / "volumemaps" / "async_volumes.ptx", folder / "rhea" / "async_rhea.ptx"};
+            folder / "extras" / "async_extras.ptx", folder / "volumemaps" / "async_volumes.ptx", folder / "rhea" / "async_rhea.ptx",
+            folder / "lens" / "async_lens.ptx"};
 }
 Programs programs(const fs::path& folder) {
     const std::vector<fs::path> f = programFiles(folder);
     return {fileText(f[0]), fileText(f[1]), fileText(f[2]), fileText(f[3]), fileText(f[4]), fileText(f[5]), fileText(f[6]), fileText(f[7]),
-            fileText(f[8]), fileText(f[9]), fileText(f[10]), fs::exists(f[11]) ? fileText(f[11]) : std::string()};
+            fileText(f[8]), fileText(f[9]), fileText(f[10]), fs::exists(f[11]) ? fileText(f[11]) : std::string(),
+            fs::exists(f[12]) ? fileText(f[12]) : std::string()};
 }
 
 // card: the graphics card, CUDA's numbering (multi_device.h).
@@ -346,6 +349,7 @@ std::unique_ptr<async::GpuLane> gpuLane(const Programs& p, std::function<void(un
     options.dwaLobesPtx = p.dwaLobes;
     options.extrasPtx = p.extras;
     options.rheaPtx = p.rhea;
+    options.lensPtx = p.lens;
     return std::make_unique<async::GpuLane>(p.uniform, p.material, p.chain, options);
 }
 
@@ -587,16 +591,22 @@ int compileShaders(const fs::path& folder) {
         // Memory (CompileGuard): not begun without the RAM it needs, stopped before the machine runs short.
         CompileGuard guard;
         if (!guard.room()) return 3;
-        // Rhea's light too (async_rhea.cu, half a minute), which otherwise compiles beside a realtime session's first drags. It
-        // is not in the mark: a machine that has the rest compiled is not told to compile again for it.
+        // Rhea's light too (async_rhea.cu, half a minute), which otherwise compiles beside a realtime session's first drags, and
+        // a vintage camera's lens (async_lens.cu), which otherwise compiles as the first scene with one is made ready. Neither
+        // is in the mark: a machine that has the rest compiled is not told to compile again for it.
+        auto compile = [&](int card) {
+            const auto lane = gpuLane(p, progress, card);
+            lane->rheaLightReady(true);
+            lane->lensAhead();
+        };
         if (missing.empty()) {
-            gpuLane(p, progress, 0)->rheaLightReady(true);
+            compile(0);
             kinds.insert(cardKind(0));
         }
         for (const auto& [card, kind] : missing) {
             std::printf("MoonRay XPU2 shaders: graphics card %d (%s)\n", card, kind.c_str());
             std::fflush(stdout);
-            gpuLane(p, progress, card)->rheaLightReady(true);
+            compile(card);
             kinds.insert(kind);
             markCompiled(p, kinds);
         }

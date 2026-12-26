@@ -982,10 +982,13 @@ class Panel(Tools, QtWidgets.QWidget):
         camera that the user is on")."""
         kept=getattr(self,'_kept_capture',None);scene=self._asset_scene
         if kept and kept.get('camera') and getattr(self,'_kept_reading',0)>getattr(self,'_asset_reading',0):scene=kept
-        # MoonLightIPR's picture is a pinhole's whatever the lens; MoonRay's is through a dwVintageCamera's glass.
-        if getattr(getattr(self,'renderer',None),'using_moonlightipr',False):return scene
+        # Every renderer's picture is through a dwVintageCamera's glass, but for a MoonLightIPR's that does not trace it.
         from .focus import through_glass
-        return through_glass(scene)
+        seen=through_glass(scene);renderer=getattr(self,'renderer',None)
+        if seen is not scene and getattr(renderer,'using_moonlightipr',False):
+            from .moonlightipr_session import traces_glass
+            if not traces_glass(renderer.moonlightipr.directory):return scene
+        return seen
 
     def focus_at(self,point):
         """Set the focus distance of the camera rendered through to the surface under a point of the image: the setting it
@@ -2149,8 +2152,9 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _xpu2_realtime(self):
         """Whether the preview is XPU2's realtime: MoonRay chosen, realtime following the scene, XPU2 rendering it. Not where
-        it left the scene to MoonRay XPU, whose realtime has every buffer: a film could not be looked at in realtime, a
-        dwVintageCamera's scene (_vintage_seen) being MoonRay's and the list XPU2's."""
+        it left the scene to MoonRay XPU, whose realtime has every buffer: a film could not be looked at in realtime, the
+        scene seen through a dwVintageCamera whose glass XPU2 did not trace (_vintage_seen) being MoonRay's and the list
+        XPU2's."""
         from . import native
         from .persistent import refusal
         return bool(self._engine()=='moonray' and getattr(self,'_following',False) and native.xpu2()
@@ -2276,8 +2280,8 @@ class Panel(Tools, QtWidgets.QWidget):
         """Why XPU2 left the preview to MoonRay XPU, among the notices until it takes the preview again: a tester could not
         read the line that flashed by in the status, nor find it in the Render Log."""
         from .persistent import VINTAGE_OPTICS,VINTAGE_SAID
-        # Seen through a dwVintageCamera the scene is MoonRay's by what it is: said, but no failure, with nothing to put right
-        # nor to report (the user reported it twice as one, 2026-12-24).
+        # Seen through a dwVintageCamera whose glass this XPU2 does not trace the scene is MoonRay's by what it is: said, but
+        # no failure, with nothing to put right nor to report (the user reported it twice as one, 2026-12-24).
         self._vintage_notice=VINTAGE_SAID if reason==VINTAGE_OPTICS else None
         self._fallback_notice=('XPU2 left this scene to MoonRay XPU: %s. Fix that and the preview goes back to XPU2.'%reason.rstrip('.')
                                if reason and reason!=VINTAGE_OPTICS else None)
@@ -2968,7 +2972,8 @@ class Panel(Tools, QtWidgets.QWidget):
         if engine=='moonray' and self._following and not output:scene=dict(scene,_realtime=True)
         if not output:
             # Denoised Beauty is offered under XPU2's realtime too (a tester asked for it), and the list there is the
-            # beauty and it alone (_limit_buffers), unless the scene is seen through a dwVintageCamera and so MoonRay's.
+            # beauty and it alone (_limit_buffers), unless XPU2 leaves the scene to MoonRay (a dwVintageCamera's glass that it
+            # does not trace: persistent.refusal).
             from .entities import seen_through_vintage
             self._vintage_seen=seen_through_vintage(scene)
             self._offer_denoised(True)
@@ -3123,7 +3128,7 @@ class Panel(Tools, QtWidgets.QWidget):
         denoising=self._settings_values()['denoising']
         if self._low():return 'off'
         # Realtime is not denoised as it goes. MoonRay's is once at rest, while a denoised picture is what is looked at: a
-        # scene seen through a dwVintageCamera is followed by MoonRay, and its film over the denoised beauty was never
+        # scene XPU2 leaves to it (persistent.refusal) is followed by MoonRay, and a film over the denoised beauty was never
         # made. XPU2's realtime has the beauty alone (_limit_buffers).
         if self._following and (self._engine()!='moonray' or self._xpu2_realtime() or not self._denoised_chosen()):return 'off'
         # The Denoiser set to Off in Render Settings is off everywhere: not the preview, not Smart Render, not the

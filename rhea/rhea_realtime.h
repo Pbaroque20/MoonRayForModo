@@ -161,7 +161,9 @@ inline RealtimeOutputs outputsOf(const cpu::Plan& plan) {
 }
 
 // Why a plan cannot take Rhea's frames (empty: it can). Rhea's lift is a still pinhole perspective camera's (DESIGN.md
-// 19, cameras): other cameras, depth of field and motion blur are XPU2's frames as they were.
+// 19, cameras): other cameras, depth of field and motion blur are XPU2's frames as they were. A dwVintageCamera's lens
+// bends its picture and looks from its own glass, not from the camera's place: a move drawn from there would jump where
+// XPU2's frame took its place, so such a camera's moves are XPU2's own.
 inline std::string unsupported(const cpu::Plan& plan) {
     if (!plan.paths) return "not the path tracer";
     if (!plan.pixelSamples.empty()) return "a pixel sample map";
@@ -169,6 +171,7 @@ inline std::string unsupported(const cpu::Plan& plan) {
     if (c.type == surface::CameraBake) return "a bake camera";
     if (c.type == surface::CameraDome && c.k[surface::DomeInterocular] != 0.0f) return "a dome's stereo eyes";
     if (c.type == surface::CameraSpherical && (c.flags & surface::SphInsideOut)) return "an inside-out spherical camera";
+    if (surface::tracesLens(c)) return "the camera's vintage lens, which Rhea's view from one point cannot follow";
     if (!outputsOf(plan).complete()) return "the scene lacks Rhea's outputs";
     View v;
     if (!v.init(c, plan.width, plan.height)) return "the camera's view";
