@@ -346,7 +346,7 @@ class Chosen(unittest.TestCase):
         start = functions('buffer_cache.py', '_start', hashlib=hashlib, json=json, outputs=outputs)['_start']
         held = lambda names: dict({'folder': Folder(), 'files': dict.fromkeys(names, 'x.exr'), 'snapshot': scene(FILM)}, **frame)
         coming = held(progressive)
-        cache = SimpleNamespace(key=key, display={}, serial=1, notice=Signal(), progressive_frames=dict.fromkeys(progressive, coming),
+        cache = SimpleNamespace(key=key, display={}, serial=1, notice=Signal(), making=lambda key: False, progressive_frames=dict.fromkeys(progressive, coming),
                                 frame=None if files is None else held(files), job=None, _prune=lambda: None, showed=None,
                                 denoiser=SimpleNamespace(job=1 if denoising_now else None), films=SimpleNamespace(job=1 if filtering_now else None))
         cache._display_of = lambda snapshot, key=None: {}

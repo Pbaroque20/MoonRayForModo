@@ -117,6 +117,7 @@ def picture(*_):
 
 
 def first():
+    own_xpu2()
     from moonray_modo.panel import live_panels
     p = held['panel'] = next(iter(live_panels()))
     p.renderer.finished.connect(ended)
@@ -193,6 +194,17 @@ def look(index, there):
         later(200, begin, index + 1)
     else:
         later(300, finish)
+
+
+def own_xpu2():
+    """MOONRAY_PROBE_XPU2_RUNTIME: XPU2 from there, not from the test profile's kit, whose runtimes no launch refreshes. The
+    devices, asked as the window opened, are asked again of that one."""
+    if os.environ.get('MOONRAY_PROBE_XPU2_RUNTIME'):
+        from moonray_modo import devices, native
+        native.xpu2_runtime = lambda: pathlib.Path(os.environ['MOONRAY_PROBE_XPU2_RUNTIME'])
+        native._XPU2_AVAILABLE[:] = []
+        result['xpu2_runtime'] = os.environ['MOONRAY_PROBE_XPU2_RUNTIME']
+        result['devices'] = [devices.listed(again=True), devices.mode()]
 
 
 def finish():

@@ -76,6 +76,21 @@ class Notices(unittest.TestCase):
 
 
 @unittest.skipIf(runtime_with_program() is None, 'No runtime with modo_display_filters.exe and dwVintageFilter')
+class ChosenAfterwards(unittest.TestCase):
+    def test_nothing_is_said_while_its_picture_is_made(self):
+        """A display filter chosen once MoonLightIPR's render had ended: "Selected output will be available after a preview with
+        these outputs completes." stood under the film itself, shown a moment later (2026-12-25). The behaviour needs PySide2."""
+        kit = ROOT / 'kit/MoonRayForModo/python/moonray_modo'
+        cache = (kit / 'buffer_cache.py').read_text(encoding='utf-8')
+        lacks = cache.index("if frame is None or (key not in frame['files'] and key not in frame.get('linear',{})):")
+        self.assertLess(lacks, cache.index('if self.making(key):return'))
+        self.assertLess(cache.index('if self.making(key):return'), cache.index("'Selected output will be available"))
+        render = (kit / 'render.py').read_text(encoding='utf-8')
+        self.assertIn('self.buffers.making=self._moonlightipr_making', render)
+        # Not where it cannot be made: then the beauty is there under its name, and the notice says why.
+        self.assertIn('self.using_moonlightipr and self.live_filters.key==key and not self.live_filters.refused', render)
+
+
 class KeptRunning(unittest.TestCase):
     def test_its_pictures_are_a_run_of_its_own(self):
         from moonray_modo import native

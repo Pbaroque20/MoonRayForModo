@@ -223,6 +223,7 @@ class Renderer(QtCore.QObject):
         from .moonlightipr_aovs import kind as moonlightipr_kind
         self.live_filters=LiveFilters(self,lambda picture:self.moonlightipr.aov(moonlightipr_kind(picture),picture))
         self.live_filters.made.connect(self._moonlightipr_filtered)
+        self.buffers.making=self._moonlightipr_making
         self.live_filters.said.connect(self._moonlightipr_filter_said)
         self.moonlightipr.failed.connect(self.failed.emit)
         self.moonlightipr.status.connect(self.status.emit)
@@ -886,6 +887,11 @@ class Renderer(QtCore.QObject):
                 self.live_filters.take((self.moonlightipr_serial,'beauty')+tuple(held))
             self.moonlightipr.again()
         return True
+
+    def _moonlightipr_making(self,key):
+        """Whether MoonLightIPR is about to show this display filter's picture (live_filters): choosing one after its render had
+        ended said "Selected output will be available after a preview...", which stood over the film shown a moment later."""
+        return bool(self.using_moonlightipr and self.live_filters.key==key and not self.live_filters.refused)
 
     def _moonlightipr_filtered(self,packet):
         """A display filter's picture (live_filters), shown as MoonLightIPR's own are, the beauty it was made from kept with

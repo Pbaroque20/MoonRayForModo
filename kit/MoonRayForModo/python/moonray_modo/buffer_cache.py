@@ -73,6 +73,8 @@ class BufferCache(QtCore.QObject):
         # A realtime preview's (render.submit): its picture comes on as it renders, so there is nothing to say while no
         # pass has finished yet ("Buffers will be available..." stood in the status line all through MoonRay's realtime).
         self.quiet=False
+        # Whether a buffer the frame lacks is being made for it at this moment (render._moonlightipr_making): nothing to say then.
+        self.making=lambda key:False
 
     def ready(self,words):
         """Something made after a render is there: said, but in realtime, which goes back to what it says at rest."""
@@ -255,6 +257,7 @@ class BufferCache(QtCore.QObject):
             if frame.get('arrived') is not None:frame.setdefault('starts',[]).append((started,'denoising'))
             self.notice.emit('Denoising...');return
         if frame is None or (key not in frame['files'] and key not in frame.get('linear',{})):
+            if self.making(key):return
             self.notice.emit('Choose a Denoiser in Render Settings to process the completed pass.' if key=='denoised_beauty' or over_denoised(key)
                              else 'The composite is made when a MoonRay render has finished.' if key=='composite'
                              else 'Selected output will be available after a preview with these outputs completes.');return
