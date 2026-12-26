@@ -62,9 +62,16 @@ target_link_options(moonlightipr_probe PRIVATE -static-libgcc -static-libstdc++)
 add_executable(transform_blend_test probe/transform_blend_test.cpp)
 target_link_options(transform_blend_test PRIVATE -static -static-libgcc -static-libstdc++)
 
-# Publishes frames through the same shared-memory mailbox as the MoonRay session.
-add_executable(moonlightipr_session session/moonlightipr_session.cpp session/scene_loader.cpp session/subdivide.cpp)
-target_include_directories(moonlightipr_session PRIVATE "${ROOT}/native-port")
+# Publishes frames through the same shared-memory mailbox as the MoonRay session, and through a dwVintageFilter's film
+# (native-port/modo_film_image.h), its kernels compiled beforehand by build_moonlightipr.py into MOONLIGHTIPR_FILM.
+set(MOONLIGHTIPR_FILM "${CMAKE_BINARY_DIR}/film" CACHE PATH "A dwVintageFilter's film: its kernel objects and header")
+file(GLOB filmObjects "${MOONLIGHTIPR_FILM}/film_picture*.o")
+if(NOT filmObjects)
+  message(FATAL_ERROR "No film kernels in ${MOONLIGHTIPR_FILM}: build with tools/build_moonlightipr.py")
+endif()
+set_source_files_properties(${filmObjects} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+add_executable(moonlightipr_session session/moonlightipr_session.cpp session/scene_loader.cpp session/subdivide.cpp ${filmObjects})
+target_include_directories(moonlightipr_session PRIVATE "${ROOT}/native-port" "${MOONLIGHTIPR_FILM}")
 target_link_libraries(moonlightipr_session PRIVATE moonlightipr)
 target_link_options(moonlightipr_session PRIVATE -static -static-libgcc -static-libstdc++)
 

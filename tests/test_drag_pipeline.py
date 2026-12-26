@@ -44,7 +44,7 @@ class DisplayTable(unittest.TestCase):
 
     def test_the_session_draws_a_drags_pictures_through_it(self):
         session = read(ROOT / 'moonlightipr/session/moonlightipr_session.cpp')
-        self.assertIn('if (settings.drag && displayTable.ready() && aovShown < 0 && !passShown) {', session)
+        self.assertIn('if (settings.drag && displayTable.ready() && aovShown < 0 && !passShown && !sharedImage.films()) {', session)
         self.assertIn('displayImage.publishBytes(generation, "display8_beauty", settings.width, settings.height, 4,', session)
         self.assertIn('if (verb == "display") {', session)
         table = read(ROOT / 'moonlightipr/session/display_lut.h')
