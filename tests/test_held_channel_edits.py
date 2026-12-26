@@ -93,9 +93,14 @@ class HeldChannelEdits(unittest.TestCase):
         # scene) was at the release the form already noted, and dropped: MoonLightIPR was never sent it.
         source = (KIT / 'moonray_modo/panel.py').read_text(encoding='utf-8')
         tick = source[source.index('    def _live_tick(self):'):]
-        waits = tick.index("if held and ipr and reuse not in (True,'transforms') and (reuse=='materials'")
+        waits = tick.index("if held and ipr and reuse not in (True,'transforms') and (")
         judged = tick.index('self._materials_as_rendered(items,self.changes.consumed_channels)')
         self.assertLess(waits, judged)
+        # A value followed in the drag is judged as it is taken up; one found then to have to wait all the same has its
+        # release sent whatever it finds (_drag_held makes it `released`, which is not judged).
+        self.assertIn("if reuse=='materials' and not settling and not released and self._materials_as_rendered(items,self.changes.consumed_channels):return", tick)
+        self.assertIn("released=not held and getattr(self,'_drag_held',False)", tick)
+        self.assertLess(judged, tick.index('self._pull_waits=self._drag_held=True'))
         self.assertEqual(source.count('self._materials_as_rendered(items,self.changes.consumed_channels)'), 1)
 
 

@@ -167,7 +167,9 @@ class Tick(unittest.TestCase):
         self.assertIn("getattr(self,'_pull_waits',False) if reuse=='materials' else sky or getattr(self,'_live_drag_read',False)):", self.tick[held:held + 260])
         pulled = self.tick.index("if ipr and pulled is None and (self._geometry_cache or {}).get('_evaluated_data') is None:")
         self.assertLess(held, pulled)
-        self.assertIn("self._pull_waits=True\n                    self.changes.put_back(full,items);self.release_timer.start();return", self.tick[pulled:pulled + 520])
+        # The release is sent whatever it finds (_drag_held): the form was noted as rendered when the pull was first looked at.
+        self.assertIn("self._pull_waits=self._drag_held=True\n                    self.changes.put_back(full,items);self.release_timer.start();return",
+                      self.tick[pulled:pulled + 640])
         # In a scene read as Modo evaluates it each step is read the usual way, for as long as that is quick.
         self.assertIn("if held and ipr and reuse=='materials' and clock.perf_counter()-reading>PULL_READ:self._pull_waits=True", self.tick)
         self.assertIn('if not held:self._live_drag_read=self._pull_waits=False', self.tick)

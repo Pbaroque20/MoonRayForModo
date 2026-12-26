@@ -4208,7 +4208,8 @@ class Panel(Tools, QtWidgets.QWidget):
                 if ipr and pulled is None and (self._geometry_cache or {}).get('_evaluated_data') is None:
                     # Not to be read by itself: it waits for the release, as do the pull's next steps, not looked at again.
                     # (In a scene read as Modo evaluates it, an edited layer's stacks alone are made anew: read below.)
-                    self._pull_waits=True
+                    # Judged already (above), its form noted: the release is sent whatever it finds, as after a step sent.
+                    self._pull_waits=self._drag_held=True
                     self.changes.put_back(full,items);self.release_timer.start();return
             if fast is not None:scene=fast
             elif pulled is not None:scene=pulled
