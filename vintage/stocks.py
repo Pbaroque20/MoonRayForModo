@@ -69,6 +69,12 @@ BESIDE,BEYOND=.445,.295
 # measured (1.15 to 1.49, 1.42 to 1.64, 1.29 to 1.50): Portra natural, Gold between, Ektar the most vivid.
 INTERIMAGE={'kodak-portra-400':.65,'kodak-ektar-100':1.,'kodak-gold-200':.8}
 
+# The print's contrast for each layer. A negative's three layers rise at different rates (Kodak's curves: blue the steepest),
+# and colour paper is made to answer them, so that greys print grey. These are fitted to that, over three stops under the
+# reference to four over it, the green layer's (the contrast of the print, an artistic choice) kept. With 1.9 for all three,
+# whites came out lavender on Portra and Ektar, and shadows olive.
+CONTRAST={'kodak-portra-400':(1.924,1.9,1.674),'kodak-ektar-100':(1.921,1.9,1.659),'kodak-gold-200':(1.948,1.9,1.78)}
+
 def exposure_row(sensitivity):
     """A layer's exposure to the scene's R, G and B under daylight, a grey's being one."""
     if len(sensitivity)!=len(D65):raise ValueError('Incomplete sensitivity')
@@ -79,12 +85,12 @@ def exposure_row(sensitivity):
             weights[k]+=light*10**s*b
     return [x/sum(weights) for x in weights]
 
-def positive_curve(density):
+def positive_curve(density,contrast):
     # Remove base and fog, then set reference exposure to 18% gray.
-    # The print contrast and highlight compression are artistic choices.
+    # The highlight compression is an artistic choice.
     if len(density)!=41:raise ValueError('Incomplete characteristic curve')
     toe=min(density)
-    def light(d):return 10**(1.9*(d-toe))-1.
+    def light(d):return 10**(contrast*(d-toe))-1.
     scale=(.18/.82)/light(density[20])
     row=[]
     for i,d in enumerate(density):
@@ -103,7 +109,7 @@ def develop(rgb,index):
         return curve[i]+(u-i)*(curve[i+1]-curve[i])
     u=[min(max(20+10*log10(max(1.e-8,sum(a*b for a,b in zip(exposure_row(s),rgb)))/.18),0.),40.) for s in sensitivity]
     held=[[0,near,far],[near,0,near],[far,near,0]]
-    return [along(positive_curve(density[i]),
+    return [along(positive_curve(density[i],CONTRAST[name][i]),
                   u[i]+sum(k*(along(density[j],u[i])-along(density[j],u[j])) for j,k in enumerate(held[i]) if k))
             for i in range(3)]
 
@@ -117,6 +123,6 @@ def stock_header(out):
     for name,ref,density,sensitivity in STOCKS:
         lines.append(f'// {name}, reference log H {ref}')
         lines.append('{'+',\n'.join([array([exposure_row(s) for s in sensitivity]),
-                                     array([positive_curve(d) for d in density]),array(density),
+                                     array([positive_curve(d,c) for d,c in zip(density,CONTRAST[name])]),array(density),
                                      ','.join(f'{INTERIMAGE[name]*k:.10f}f' for k in (BESIDE,BEYOND))])+'},')
     (out/'VintageStocks.h').write_text('\n'.join(lines+['};','']),encoding='utf8')

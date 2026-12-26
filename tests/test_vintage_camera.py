@@ -329,8 +329,18 @@ class FilmStocks(unittest.TestCase):
         for index, (name, _, density, _) in enumerate(stocks.STOCKS):
             for step in range(0, 41, 4):
                 grey = .18 * 10 ** ((step - 20) / 10)
-                for got, measured in zip(stocks.develop((grey, grey, grey), index), density):
-                    self.assertAlmostEqual(got, stocks.positive_curve(measured)[step], 9, name)
+                for got, measured, contrast in zip(stocks.develop((grey, grey, grey), index), density, stocks.CONTRAST[name]):
+                    self.assertAlmostEqual(got, stocks.positive_curve(measured, contrast)[step], 9, name)
+
+    def test_a_grey_prints_grey(self):
+        # Whites came out lavender on Portra and Ektar and shadows olive, one print contrast answering three layers that rise at
+        # different rates (the user, 2026-12-25, asked whether to correct them: "yes correct the whites").
+        for index, (name, *_) in enumerate(stocks.STOCKS):
+            middle = stocks.develop((.18, .18, .18), index)
+            self.assertLess(max(abs(v - .18) for v in middle), 1e-9, name)
+            for quarter in range(-12, 17):  # three stops under it to four over, in quarters of a stop: .0128 to .0147 before
+                grey = .18 * 2 ** (quarter / 4)
+                self.assertLess(oklab(stocks.develop((grey, grey, grey), index))[1], .0105, (name, quarter / 4))
 
     def test_reds_stay_red_and_skin_skin(self):
         for index, (name, *_) in enumerate(stocks.STOCKS):
