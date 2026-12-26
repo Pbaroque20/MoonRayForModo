@@ -629,7 +629,7 @@ class DragPictures(unittest.TestCase):
         r = types.SimpleNamespace(closed=False, canceled=False, using_session=True, session_serial=serial, writer=None, gather=None, passes=[],
                                   phase='render', smart=None, backend_status='', drag_steps=steps, _picture_seen=lambda *a: None,
                                   active={'runtime': 'r', 'snapshot': snapshot, 'width': 64, 'height': 36},
-                                  buffers=types.SimpleNamespace(publish_memory=lambda key, w, h, p, runtime, scene, said: shown.append(scene)),
+                                  buffers=types.SimpleNamespace(publish_memory=lambda key, w, h, p, runtime, scene, said, **more: shown.append(scene)),
                                   status=types.SimpleNamespace(emit=self.fail))
         r.__dict__.update(more)
         r._picture_snapshot = types.MethodType(_function('render.py', '_picture_snapshot'), r)
@@ -876,7 +876,7 @@ class DrawnByXpu2(unittest.TestCase):
 
     def test_shown_as_they_come(self):
         shown, converted = [], []
-        buffers = SimpleNamespace(show_ready=lambda *a: shown.append(a), publish_memory=lambda *a: converted.append(a))
+        buffers = SimpleNamespace(show_ready=lambda *a: shown.append(a), publish_memory=lambda *a, **more: converted.append(a))
         r = SimpleNamespace(_picture_snapshot=lambda *a: {}, _picture_seen=lambda *a: None, gather=None, buffers=buffers, frames_shown=2, drag_steps={}, passes=[],
                             phase='render', smart=None, backend_status='', active={'runtime': 'r'}, status=Mock())
         take = _function('render.py', '_persistent_memory')

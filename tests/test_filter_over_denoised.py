@@ -522,7 +522,7 @@ class Window(unittest.TestCase):
             said=said, disposed=False, _following=following, _rendering=rendering, _buffer_picked=None, _ipr_refine_scene=None,
             status=SimpleNamespace(setText=lambda words: said.append(('status', words))), preview=SimpleNamespace(set_overlay=lambda held: None),
             ipr_mode=SimpleNamespace(isChecked=lambda: following), _rt_capable=lambda: True, _engine=lambda: engine, _low=lambda: engine == 'moonray_ls',
-            _xpu2_realtime=lambda: xpu2 and following, _denoiser_on=lambda: settings['denoising']['engine'] != 'off', _order_buffers=lambda only: None,
+            _xpu2_realtime=lambda: xpu2 and following, _xpu2_films=set, _denoiser_on=lambda: settings['denoising']['engine'] != 'off', _order_buffers=lambda only: None,
             _settings_values=lambda: settings, _settings_values_stored=lambda: settings, _add_cryptomatte=lambda key, stored: False,
             _crypto_ready=lambda: None, _playblasting=lambda: None, _submit=lambda held: said.append(('render', held['preview_buffer'])),
             renderer=SimpleNamespace(buffers=SimpleNamespace(frame=frame, select=lambda key, display: said.append(('show', key)),
@@ -556,7 +556,7 @@ class Window(unittest.TestCase):
             listed = set(self.window(engine, denoiser='off').buffer.listed())
             self.assertEqual(listed & (films | {'denoised_beauty'}), {KEY}, 'no denoiser, no denoised picture: ' + engine)
         self.assertEqual(self.window('moonray_ls').buffer.listed(), ['beauty'])
-        self.assertEqual(self.window(following=True, xpu2=True).buffer.listed(), ['beauty'], 'XPU2 in realtime')
+        self.assertEqual(self.window(following=True, xpu2=True).buffer.listed(), ['beauty'], 'an XPU2 with no film of its own in realtime')
         self.assertLessEqual(films, set(self.window(following=True).buffer.listed()), 'MoonRay in realtime: a dwVintageCamera\'s scene')
 
     def test_with_the_denoiser_off_it_is_the_filter_as_rendered(self):

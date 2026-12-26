@@ -70,12 +70,18 @@ def item_inputs(name, item):
                  for key, attribute in sorted(entities.catalog()[name]['attributes'].items()) if attribute.get('interface') == 'RENDEROUTPUT')
 
 
+def of_items(items):
+    """A scene's display filters by name, with what they take in alone, from their items in Modo: (item name, item id, class,
+    item_inputs) of each."""
+    return [{'class': name, 'name': label, 'identity': identity, 'parameters': {key: value for key, value in inputs if value}}
+            for label, identity, name, inputs in sorted(items)]
+
+
 def buffers(items):
     """The preview's buffers of a scene's display filters, ((name, buffer), ...) by name: each filter's picture as the
-    render makes it and, after it, the one over the denoised beauty where the filter is made from the beauty. items:
-    (item name, item id, class, item_inputs) of each."""
-    filters = [{'class': name, 'name': label, 'identity': identity, 'parameters': {key: value for key, value in inputs if value}}
-               for label, identity, name, inputs in sorted(items)]
+    render makes it and, after it, the one over the denoised beauty where the filter is made from the beauty. items: as
+    of_items takes them."""
+    filters = of_items(items)
     try:
         over = remade({'entities': entities.completed_filters(filters, [])}, others=True)
     except (KeyError, ValueError):

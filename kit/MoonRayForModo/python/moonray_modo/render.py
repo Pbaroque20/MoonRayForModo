@@ -488,6 +488,8 @@ class Renderer(QtCore.QObject):
             # it written. Nothing is left dark or coarse, and what follows is what follows any finished render.
             self.pending=None;self.passes=[];self.draining=True
             return True
+        # The pictures asked for below are the render's own: a film XPU2's realtime makes of them is put away until they are in.
+        if getattr(self,'film_key',''):self._film_looked('');self.session.look_through('')
         # The guides, with the fur matte and the flakes' light where this render makes them (Keep Fine Detail, Keep
         # Metallic Flakes), and the beauty last.
         views=['denoise_albedo','denoise_normal']+['denoise_'+key for key in ('fine','flakes') if key in (self.denoise_guides or {})]+['beauty']
@@ -525,7 +527,9 @@ class Renderer(QtCore.QObject):
         self.session.select_view('beauty')
         if not self.closed:
             # The views handed over, the process kept for the next preview (Session.pause).
-            self.stop(keep=True);self.kept.emit(done)
+            self.stop(keep=True)
+            if getattr(self,'pass_xpu2',False) and self._filtering(self.buffers.key):self._select_view(self.buffers.key)
+            self.kept.emit(done)
 
     def keep_wait(self):
         """How long a stop that keeps the picture (keep_progress) is waited for before the render is ended outright, in
@@ -921,6 +925,18 @@ class Renderer(QtCore.QObject):
             return film_told.line(snapshot,key,table or None)
         except (KeyError,OSError,TypeError,ValueError):return ''
 
+    def _xpu2_film(self,key):
+        """What XPU2's session is told of the film a buffer holds, for its realtime to be seen through (film.txt); '' where that
+        is no film, or not XPU2's to make: MoonRay's realtime, and any render, has a scene's display filters as outputs."""
+        active=getattr(self,'active',None)
+        if (not active or not self._filtering(key) or active.get('output') or active.get('moonlightipr') or not active['snapshot'].get('_realtime')
+                or not getattr(self,'pass_xpu2',False) or not native.xpu2_shows_film()):return ''
+        from .entities import filter_buffer,seen_through_vintage
+        # (Left to MoonRay since the pass began; or stopped, and the session gone with its picture.)
+        if xpu2_refusal(self.session,seen_through_vintage(active['snapshot'])) or (self.canceled and not self.session.running()):return ''
+        # The film over the denoised beauty is the same one: XPU2's realtime picture is the clean one, and grain goes over it.
+        return self._film_told(filter_buffer(key))
+
     def _film_table_due(self):
         """The display has been left alone: the table for the film looked at made, and the session told of it."""
         if self.closed or not self.film_key or not getattr(self,'active',None):return
@@ -1153,6 +1169,9 @@ class Renderer(QtCore.QObject):
         # from the request, a stop under Safe Denoising never asked XPU2 to save, nor kept what it saved (keep_progress,
         # _exited), and Continue rendered from the start.
         self.pass_xpu2=snapshot['_xpu2']
+        # The film looked at, which XPU2's realtime makes of its own pictures: told with this render's scene and settings, or put
+        # away where another renders it, or it is no film of the scene now.
+        if self.film_key or (self.pass_xpu2 and snapshot.get('_realtime') and self._filtering(self.buffers.key)):self._select_view(self.buffers.key)
         # XPU2 RT (Rhea): realtime that XPU2 renders with Rhea chosen takes Rhea's outputs (rdla.rhea_lines) in a file
         # of their own beside the preview's; anything else has none.
         snapshot.pop('_rhea_outputs',None)
@@ -1164,8 +1183,9 @@ class Renderer(QtCore.QObject):
         if not request['output'] and not request.get('linear_preview'):
             # Realtime renders the beauty and the buffer looked at (outputs.preview): asked with the buffer the request
             # names, not the beauty this render's own picture is read from, which left realtime with the beauty alone
-            # whatever was chosen (PBR validity among them).
-            asked=dict(snapshot,preview_buffer=request['snapshot'].get('preview_buffer','beauty'))
+            # whatever was chosen (PBR validity among them). A film XPU2 makes of its realtime pictures is made of the beauty:
+            # the scene is the same with it and without.
+            asked=dict(snapshot,preview_buffer='beauty' if self.film_key else request['snapshot'].get('preview_buffer','beauty'))
             self.preview_files={key:self.current_base.with_suffix('.'+key+'.exr') for key in outputs.preview(asked)}
             self.buffer_path=self.preview_files['beauty']
             snapshot['preview_buffer_files']={key:str(path) for key,path in self.preview_files.items()}
@@ -1435,7 +1455,20 @@ class Renderer(QtCore.QObject):
         # Said where it can be read: among the notices, and as a line of its own at the end of the Render Log.
         if reason:
             self.backend_log+='\n\n=== XPU2 left this scene to MoonRay XPU: %s ===\n'%reason
+            if getattr(self,'film_key',''):
+                # Its realtime was seen through a film, which MoonRay is to render: once the session is done with what it reads.
+                self._film_looked('');self.session.look_through('')
+                QtCore.QTimer.singleShot(0,self._film_by_moonray)
         self.xpu2_fell_back.emit(reason or '')
+
+    def _film_by_moonray(self):
+        """The render handed over again with the film looked at among its outputs, as MoonRay's realtime has the buffer looked at
+        (outputs.preview): written for XPU2, which makes the film itself, the scene has the beauty alone."""
+        if self.closed or self.canceled or self.pending or not self.active or not self.using_session or not self._filtering(self.buffers.key):return
+        scene={key:value for key,value in self.active['snapshot'].items() if key not in ('_camera_delta','_xpu2_drag','_moved_alone')}
+        self.generation+=1
+        self.pending=dict(self.active,snapshot=dict(scene,preview_buffer=self.buffers.key),generation=self.generation)
+        self._begin_pending()
 
     def _session_failed(self,message):
         """The preview's MoonRay ended. Where its GPU mode failed (MoonRay's GPU tracing now and then reads memory it
@@ -1562,6 +1595,11 @@ class Renderer(QtCore.QObject):
             self.moonlightipr.aov(kind(key),key)
             if not kind(key):self.moonlightipr.view(key!='beauty')
             return
+        # A film XPU2's realtime is seen through: its session goes on making the beauty, and develops it.
+        film=self._xpu2_film(key)
+        self._film_looked(film.split(' ')[0]);self.session.look_through(film)
+        if film:
+            self.session.select_view('beauty');return
         if key=='denoised_beauty' and not native.xpu2():return # Post-process result, not a native render output.
         snapshot=self.active['snapshot'] if getattr(self,'active',None) else {}
         if outputs.display_kind(snapshot,key)=='cryptomatte':
@@ -1593,8 +1631,13 @@ class Renderer(QtCore.QObject):
         behind the mouse. Left out as soon as the next step was sent, half of a drag's pictures were never seen, and where one
         took longer than the steps are apart (0.12 s) none was, the view standing still until well after the mouse was let go
         (the user's Cobra, 2026-12-23: "it's rather choppy on camera drag, it doesn't even rotate")."""
-        if self.closed or self.canceled or not self.using_session or not self.active:return None
+        if self.closed or not self.using_session or not self.active:return None
         step=self.__dict__.get('drag_steps',{}).get(serial)
+        if self.canceled:
+            # Stopped, its session at rest: the picture last shown alone, developed with a film chosen since, or as it was
+            # before the film that is put away.
+            looked=getattr(self,'film_key','') or getattr(self,'film_late',False)
+            return (step or self.active['snapshot']) if looked and serial==getattr(self,'shown_serial',None) else None
         if (step is not None and serial>=getattr(self,'shown_serial',0) and self.gather is None and
                 (self.active['snapshot'].get('_xpu2_drag') or (width,height)==(self.active.get('width'),self.active.get('height')))):return step
         if serial!=self.session_serial or getattr(self,'writer',None) is not None:return None
@@ -1607,10 +1650,13 @@ class Renderer(QtCore.QObject):
         self.shown_serial=serial
         for other in [k for k in self.__dict__.get('drag_steps',{}) if k<serial]:del self.drag_steps[other]
         self._picture_seen(('session',serial),width,height)
-        gather=self.gather
+        gather=self.gather;film=getattr(self,'film_key','')
         if key.startswith('display8_'):
-            # A drag's step XPU2 drew through the display's table (Session.show_through): shown at once, not converted.
-            if gather is None:
+            # A drag's step XPU2 drew through the display's table (Session.show_through), or any picture of its realtime with the
+            # film looked at (Session.look_through): shown at once, not converted. Not one of either kind that was on its way as
+            # the other was chosen.
+            if gather is None and (key=='display8_film')==bool(film):
+                if film:self._film_shown(snapshot)
                 self.buffers.show_ready(width,height,pixels)
                 self.frames_shown=getattr(self,'frames_shown',0)+1
             return
@@ -1621,7 +1667,9 @@ class Renderer(QtCore.QObject):
                 if gather['want'] and gather['want'][0]!=key and not gather.get('held'):self.session.select_view(gather['want'][0])
                 if not gather['want']:self._gathered(gather,True)
             return
-        try:self.buffers.publish_memory(key,width,height,pixels,self.active['runtime'],snapshot,self.backend_status)
+        beside=self._film_beside(serial,key,width,height,pixels) if film else {}
+        if beside is None:return
+        try:self.buffers.publish_memory(key,width,height,pixels,self.active['runtime'],snapshot,self.backend_status,beside=beside)
         except (ValueError,OSError) as exc:self.status.emit('Progressive display skipped: '+str(exc))
         # Smart Render: is the beauty clean enough yet? Only while the render is under way.
         smart=getattr(self,'smart',None)

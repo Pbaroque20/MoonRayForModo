@@ -383,6 +383,15 @@ class Session(QtCore.QObject):
         try:_write_small(root,'display.txt',self.display_table,'utf-8')
         except (OSError,AttributeError,TypeError):pass
 
+    def look_through(self,line):
+        """The film XPU2 is to develop its realtime pictures with (film_told.line; '': none), which it hands over drawn, and in
+        numbers once they rest (film.txt in its folder). Told at any time: the picture there is goes through it at once."""
+        before,self.film=getattr(self,'film',''),str(line or '')
+        root=getattr(self,'root',None)
+        if root is None or not (self.film or before):return      # (none looked at, nor before: no file of it)
+        try:_write_small(root,'film.txt',self.film,'utf-8')
+        except (OSError,AttributeError,TypeError):pass
+
     def _write_scene(self,request,suffix,text,payload=None):
         if self.scene_memory:
             if payload is None:payload=text.encode('utf-8')
@@ -505,6 +514,7 @@ class Session(QtCore.QObject):
         # The view again, now that it is known whose: Denoised Beauty is XPU2's own (realtime), the beauty MoonRay's.
         self.select_view(self.view)
         self.show_through(getattr(self,'display_table',''))      # (the folder was emptied above)
+        self.look_through(getattr(self,'film',''))
         if self.xpu2_active:
             self.xpu2_isa=native.cpu_instruction_set()
             program=native.xpu2_program()

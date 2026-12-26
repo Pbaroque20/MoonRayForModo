@@ -1233,6 +1233,19 @@ def xpu2_follow_drags():
     return str(_setting('xpu2/follow_drags', 'false')).lower() in ('true', '1')
 
 
+def xpu2_shows_film():
+    """Whether the kit's XPU2 develops its realtime pictures with a dwVintageFilter's film itself (film_told): its runtime's
+    record (xpu2-runtime.json, build_session.py) says so. The realtime of one built before it is the beauty alone."""
+    return _film_recorded(xpu2_runtime())
+
+
+@lru_cache(maxsize=4)
+def _film_recorded(runtime):
+    """Whether an XPU2 runtime's record names the film. Read once, as xpu2_available looks once."""
+    try:return bool(json.loads((runtime / 'xpu2-runtime.json').read_text(encoding='utf-8')).get('film'))
+    except (OSError, ValueError, AttributeError):return False
+
+
 # XPU2's safe GPU stacks (async_gpu.h's GpuLane::safeStacks: each stack half as large again, whole in every scene): on
 # after one of its GPU programs failed (persistent.py's fallback), for the rest of this Modo session, so that every XPU2
 # started after it has them.
