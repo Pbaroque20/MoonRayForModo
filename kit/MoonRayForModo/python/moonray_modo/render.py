@@ -236,6 +236,13 @@ class Renderer(QtCore.QObject):
         self.moonlightipr_serial=0
         self.using_moonlightipr=False
         self.moonlightipr_frame=None
+        # The film the session makes of its own pictures (film_told), by its buffer; '' while none is looked at. The numbers
+        # of the picture it is made of, until the film's come; whether it is shown in plain sRGB, not the scene's view; and
+        # whether it was chosen, or put away, after Stop (_film_looked).
+        self.film_key='';self.film_beauty=None;self.film_srgb=False;self.film_late=False
+        # A film shown another way (its exposure dragged): the display's table for it once it is left alone a moment.
+        self.film_tables=QtCore.QTimer(self);self.film_tables.setSingleShot(True);self.film_tables.setInterval(400)
+        self.film_tables.timeout.connect(self._film_table_due)
         for signal in (self.buffers.image_ready,self.buffers.image_object,self.buffers.notice):
             signal.connect(self._moonlightipr_flush)
         self.process = QtCore.QProcess(self)
@@ -768,6 +775,7 @@ class Renderer(QtCore.QObject):
             self.writer.abandoned = True
             return
         self.active, self.pending = self.pending, None
+        self.film_late = False
         if not self.session.running():
             for path in Path(self.directory.name).iterdir():
                 if path.is_file():path.unlink()
@@ -891,7 +899,78 @@ class Renderer(QtCore.QObject):
     def _moonlightipr_making(self,key):
         """Whether MoonLightIPR is about to show this display filter's picture (live_filters): choosing one after its render had
         ended said "Selected output will be available after a preview...", which stood over the film shown a moment later."""
-        return bool(self.using_moonlightipr and self.live_filters.key==key and not self.live_filters.refused)
+        return bool(self.using_moonlightipr and self.live_filters.key==key and not self.live_filters.refused) or self._film_made(key)
+
+    def _film_told(self,key):
+        """What the session developing its own pictures is told of the film a buffer holds (film_told.line); '' where it is
+        no film a preview can make."""
+        active=getattr(self,'active',None)
+        # (A draft's lines are shown as they are drawn.)
+        if not active or not self._filtering(key) or active['snapshot'].get('_draft'):return ''
+        from . import film_told
+        snapshot,runtime=active['snapshot'],active['runtime']
+        try:
+            if film_told.of(snapshot,key) is None:return ''
+            shown=self.buffers._display_of(snapshot,key)
+            self.film_srgb=shown!=self.buffers._display_of(snapshot)
+            # Made at once for a film just chosen; for another exposure of the one looked at, only once that is left alone:
+            # until then the film's numbers come, and are converted as any picture's are.
+            table=self._display_table(shown,runtime,make=self.film_key!=key)
+            if table is False:self.film_tables.start()
+            else:self.film_tables.stop()
+            return film_told.line(snapshot,key,table or None)
+        except (KeyError,OSError,TypeError,ValueError):return ''
+
+    def _film_table_due(self):
+        """The display has been left alone: the table for the film looked at made, and the session told of it."""
+        if self.closed or not self.film_key or not getattr(self,'active',None):return
+        try:self._display_table(self.buffers._display_of(self.active['snapshot'],self.film_key),self.active['runtime'])
+        except (KeyError,TypeError,ValueError):return
+        self._select_view(self.buffers.key)
+
+    def _film_looked(self,key):
+        """The session makes this film of its pictures from now on, named by its buffer ('': none)."""
+        # What is on screen was drawn by the session, which draws what is now looked at in its turn. Not one that is gone: then
+        # what is held of the buffer is shown. Nor may one stopped have anything to draw; what it has comes after that.
+        session=self.moonlightipr if self.using_moonlightipr else self.session
+        if self.canceled or not session.running():self.buffers.ready_shown=False
+        if key!=self.film_key:self.film_key,self.film_beauty,self.film_late=key,None,self.canceled
+
+    def _film_made(self,key):
+        """Whether a buffer is the film the session makes: its row over the denoised beauty too, where the session's own
+        picture is the clean one (XPU2's realtime)."""
+        from .entities import denoised_key
+        film=getattr(self,'film_key','')
+        return bool(film) and key in (film,denoised_key(film))
+
+    def _film_shown(self,snapshot):
+        """The film's picture came drawn, ready to be shown (display8_film): it is what is on screen from now on."""
+        self.buffers.displayed=dict(key=self.film_key,film=self.film_srgb,files={},linear={},snapshot=snapshot,runtime=self.active['runtime'],
+                                    backend=self.backend_status)
+
+    def _film_beside(self,serial,key,width,height,pixels):
+        """What is kept beside a picture that came as numbers, while the session makes a film: beside the film's, the picture it
+        was made from, which came just before it. None for that one, which is only kept: shown, it would have had the film
+        there was before it shown again."""
+        if key=='beauty':
+            self.film_beauty=(serial,width,height,pixels);return None
+        held=self.film_beauty
+        return {'beauty':held[1:]} if key==self.film_key and held and held[:3]==(serial,width,height) else {}
+
+    def _display_table(self,display,runtime,make=True):
+        """The table a session draws pictures through (display_table) for this way of showing them, or None: looked up once
+        for each display and runtime, not at each step of a drag (5 ms a step: the processor's command and its files read
+        again). make: False has one not looked up yet left so (False)."""
+        import json
+        from .display_table import table
+        from .moonlightipr_materials import cache_folder
+        key=(json.dumps(display,sort_keys=True,default=str),str(runtime))
+        known=self.__dict__.setdefault('_display_tables',{})
+        if key not in known:
+            if not make:return False
+            if len(known)>=8:known.clear()
+            known[key]=table(display,runtime,cache_folder())
+        return known[key]
 
     def _moonlightipr_filtered(self,packet):
         """A display filter's picture (live_filters), shown as MoonLightIPR's own are, the beauty it was made from kept with
@@ -920,21 +999,11 @@ class Renderer(QtCore.QObject):
         """The display table MoonLightIPR, or XPU2 RT (xpu2: the runtime), draws a followed drag's pictures through
         (display_table), for the display as the preview converts its pictures: made once for each display setting."""
         try:
-            from .display_table import table
-            from .moonlightipr_materials import cache_folder
             display=dict(shown,working_space=snapshot.get('asset_settings',{}).get('working_space','rec709'))
             if display['working_space']=='acescg' and display.get('view')=='ocio' and display.get('source')=='Linear Rec.709 (sRGB)':display['source']='ACEScg'
             runtime=xpu2 or (self.active['runtime'] if getattr(self,'active',None) else None)
             if runtime is None or (self.moonlightipr is None and not xpu2):return
-            # Looked up once for each display and runtime, not at each step of a drag (5 ms a step: the processor's
-            # command and its files read again).
-            import json
-            key=(json.dumps(display,sort_keys=True,default=str),str(runtime))
-            known=self.__dict__.setdefault('_display_tables',{})
-            if key not in known:
-                if len(known)>=4:known.clear()
-                known[key]=table(display,runtime,cache_folder())
-            made=known[key]
+            made=self._display_table(display,runtime)
             # None while a display filter is looked at: a drag's steps then come as numbers, for the filter, not drawn.
             ready='' if self._filtering(self.buffers.key) else str(made) if made else None
             if xpu2:self.session.show_through(ready)

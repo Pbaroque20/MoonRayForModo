@@ -163,16 +163,23 @@ class BufferCache(QtCore.QObject):
             if other!=key and len(held[2])==held[0]*held[1]*12:
                 frame['linear'][other]=tuple(held);self.progressive_frames.pop(other,None);self.progressive_frames[other]=frame
         self.progressive_frames.pop(key,None);self.progressive_frames[key]=frame
-        # Bound float AOV storage. Re-selecting an evicted AOV requests another snapshot.
-        while sum(sum(len(v[2]) for v in f.get('linear',{}).values()) for f in self.progressive_frames.values())>128*1024*1024:
-            self.progressive_frames.pop(next(iter(self.progressive_frames)))
+        # Bound float AOV storage. Re-selecting an evicted AOV requests another snapshot. Never what was just given: a display
+        # filter's picture comes with the beauty it was made from, and past 5.6 Mpx the two were let go of at once, never shown.
+        others=[other for other,held in self.progressive_frames.items() if held is not frame]
+        while others and self._held_bytes()>128*1024*1024:self.progressive_frames.pop(others.pop(0))
         self.serial+=1;self._request();self._prune()
+
+    def _held_bytes(self):
+        """What the pictures held in numbers take; one that belongs with another is counted with it, once."""
+        frames={id(frame):frame for frame in self.progressive_frames.values()}
+        return sum(len(held[2]) for frame in frames.values() for held in frame.get('linear',{}).values())
 
     def publish(self,files,runtime,snapshot,backend,partial=False,filter_inputs=None):
         """Keep a render's buffers (files: {key: file}). filter_inputs: the file MoonRay wrote what its display filters
         take in to (rdla.filter_inputs_file), kept where a filter made again over the denoised beauty also reads
         another of the render's outputs (denoised_filters)."""
-        self.ready_shown=False
+        # A film the renderer makes itself is none of these files: the last one it drew stays up, its numbers to follow.
+        self.ready_shown=self.ready_shown and not partial and self.making(self.key)
         if partial and (self.worker is not None or (self.job and self.process.state()!=QtCore.QProcess.NotRunning)):return
         folder=self.root/uuid.uuid4().hex;folder.mkdir();copied={}
         try:
@@ -195,9 +202,11 @@ class BufferCache(QtCore.QObject):
             self.progressive_scene=snapshot;self.progressive=frame
             for key in copied:self.progressive_frames[key]=frame
         else:
-            carried=self.progressive_frames.get('denoised_beauty')
-            if carried is not None and self.progressive_scene is snapshot and 'denoised_beauty' not in copied and 'denoised_beauty' in carried.get('linear',{}):
-                frame['linear']={'denoised_beauty':carried['linear']['denoised_beauty']}
+            # And with them the pictures the renderer made of itself: a denoised beauty, and films (film_told).
+            from .entities import filter_buffer
+            carried={key:held['linear'][key] for key,held in self.progressive_frames.items()
+                     if (key=='denoised_beauty' or filter_buffer(key)) and key not in copied and key in held.get('linear',{})}
+            if carried and self.progressive_scene is snapshot:frame['linear']=carried
             self.frame=frame;self.progressive=None;self.progressive_frames.clear();self.progressive_scene=None
         self.serial+=1;self._request();self._prune()
         if not partial:self.compositor.again();self.films.again()
@@ -247,7 +256,8 @@ class BufferCache(QtCore.QObject):
         if over_denoised(key) and key not in self.progressive_frames:
             # A display filter over the denoised beauty: while a render goes on, and until this one's is made, as the
             # render itself makes it, for the same reasons.
-            if self.progressive_frames or self.frame is None or (key not in self.frame['files'] and filter_buffer(key) in self.frame['files']):
+            if self.progressive_frames or self.frame is None or (key not in self.frame['files'] and (
+                    filter_buffer(key) in self.frame['files'] or filter_buffer(key) in self.frame.get('linear',{}))):
                 key=filter_buffer(key)
         frame=self.progressive_frames.get(key,self.frame)
         if frame is not None and key not in frame['files'] and (

@@ -12,6 +12,7 @@
 //
 // The kit gets display8_film, the film drawn through the display's table (display_lut.h), ready to be shown; and, once no
 // picture has come for a moment, the film's numbers under its buffer's name: what the window reads, compares and saves.
+// With no table it gets the numbers alone, at once. The picture's own, where they are wanted, always go before the film's.
 //
 // It says what it looks at in a line (film_told.py): the film's buffer, what the filter is set to by its own names
 // (vintage/film_settings.h), own=1 where the picture's own numbers are wanted beside the film's, and the display table's
@@ -144,7 +145,7 @@ class ModoFilmImage {
                 lock.unlock();
                 const bool handed = hand(now.key, 3 * sizeof(float), true, own);
                 lock.lock();
-                if (handed) ownDue = false;
+                if (handed) ownDue = false, filmDue = true;
                 continue;
             }
             const Look by = film;

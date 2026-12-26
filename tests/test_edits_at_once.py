@@ -908,6 +908,7 @@ class DrawnByXpu2(unittest.TestCase):
         look = _function('render.py', '_moonlightipr_display_table')
         with patch('moonray_modo.display_table.table', lambda display, runtime, folder: made.append((display['view'], runtime)) or Path('C:/%s.mlt' % display['view'])):
             r = SimpleNamespace(session=SimpleNamespace(show_through=Mock()), moonlightipr=None, active=None, buffers=SimpleNamespace(key='beauty'), _filtering=lambda key: False)
+            r._display_table = types.MethodType(_function('render.py', '_display_table'), r)
             for view in ('aces', 'aces', 'srgb'):
                 look(r, {}, {'view': view}, 'the runtime')
             self.assertEqual([Path(c.args[0]).name for c in r.session.show_through.call_args_list], ['aces.mlt', 'aces.mlt', 'srgb.mlt'])
