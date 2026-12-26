@@ -2063,7 +2063,7 @@ class Panel(Tools, QtWidgets.QWidget):
             realtime=bool(getattr(self,'_following',False))
             if realtime and native.xpu2_rt_engine()=='rhea':
                 said=str(getattr(self.renderer,'backend_status','') or '')
-                return said if said.startswith('Rhea') else 'Rhea'
+                return said if native.says_rhea(said) else 'Rhea'
             try:return xpu2_sampling.words(self._settings_values(),realtime=realtime)
             except Exception:pass
         return ('LS ' if engine=='ls' else '')+('Adaptive %d-%d ps'%(settings['min_adaptive_samples'],settings['max_adaptive_samples'])

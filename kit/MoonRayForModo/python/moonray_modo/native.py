@@ -425,6 +425,16 @@ def _cpu():
     except Exception:return ''
 
 
+# Rhea's state while its light cache is cold: from RT on, or a light changed, until phase one and phase two have both been
+# through (the user, 2026-12-25: 'when Rhea is cold, the status indicator should say "Warming light cache"').
+RHEA_COLD='Warming light cache'
+
+
+def says_rhea(status):
+    """Whether a status (execution_status's) is Rhea's own line, shown as it is."""
+    return str(status or '').startswith(('Rhea',RHEA_COLD))
+
+
 def execution_status(log):
     """Read selection and fallback in log order; preparation is not GPU confirmation."""
     result=None
@@ -438,21 +448,21 @@ def execution_status(log):
         if 'falling back to cpu' in line: result='Vector active (CPU fallback — see Render Log)'
         if 'xpu2 preview session' in line: result='XPU2 active (%s + %s)'%(_gpu() or 'NVIDIA GPU',_cpu() or 'CPU')
         # XPU2 RT (Rhea): the session says which renders each frame when it changes (xpu2_session.cc rheaFits).
-        if 'moonray xpu2: realtime by rhea' in line and not (result or '').startswith('Rhea'):
+        if 'moonray xpu2: realtime by rhea' in line and not says_rhea(result):
             result='XPU2 Rhea active (%s + %s)'%(_gpu() or 'NVIDIA GPU',_cpu() or 'CPU')
         elif "moonray xpu2: frames by xpu2 alone" in line: result='XPU2 active (%s + %s)'%(_gpu() or 'NVIDIA GPU',_cpu() or 'CPU')
         # Rhea's own line (xpu2_session.cc rheaStatus), in place of XPU2's status while Rhea renders realtime (the user,
         # 2026-11-22: "there should be an indicator in the status bar. This would replace the XPU2 render status"): how much
-        # of the view its store knew, and whether XPU2 is teaching it now.
+        # of the view its store knew, whether XPU2 is teaching it now, and whether it is cold (RHEA_COLD).
         elif line.startswith('@@modo_xpu2 rhea '):
             parts=line.split()
             try:known,learning=int(parts[2]),parts[3]=='1'
             except (IndexError,ValueError):continue
-            result='Rhea · %d%% of the view known%s'%(known,' · learning' if learning else '')
+            result=RHEA_COLD if parts[4:5]==['1'] else 'Rhea · %d%% of the view known%s'%(known,' · learning' if learning else '')
     # XPU2 with safe GPU stacks (use_xpu2_safe_stacks, after a GPU program failed), said for as long as it renders with
     # them: the notice of the failure went with its frame (the user, 2026-12-22: "add it to the status line"), as LGS,
     # larger GPU stacks ("you can make the larger gpu stacks shorter by writing out LGS").
-    if result and _SAFE_STACKS and result.startswith(('XPU2', 'Rhea')):
+    if result and _SAFE_STACKS and (result.startswith('XPU2') or says_rhea(result)):
         result+=' · LGS'
     return result
 

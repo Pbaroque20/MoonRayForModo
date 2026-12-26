@@ -2418,6 +2418,7 @@ public:
         gpu::Driver::check(driver.cuEventRecord_p(firstHitsDone_->value, stream_));
         slot.done = firstHitsDone_;
         firstPending_ = count;
+        firstHitsDone_->ready();  // sent to the card now, the caller working on (as in rheaLaunch)
         return true;
     }
     // looks: the hits' lookups, where they were asked for (firstHitsBegin's looks) and the card had the store; false where
@@ -2762,7 +2763,13 @@ public:
         readBack(r.read);
         gpu::Driver::check(driver.cuEventRecord_p(r.done->value, stream_));
         slot.done = r.done;
-        if (meanwhile) meanwhile();
+        if (meanwhile) {
+            // Sent to the card now, before the caller's own work: Windows' display driver holds a stream's commands in a batch
+            // until something asks after them (as in cutShort), and the launch waited there till that work was over: card
+            // and processor took turns, 17 to 19 ms of each step of the user's Cobra (2026-12-25).
+            r.done->ready();
+            meanwhile();
+        }
         while (!r.done->ready()) std::this_thread::yield();
         const auto back = std::chrono::steady_clock::now();
         // The stopped frame's launches, over by now, collected before what this one asked for.

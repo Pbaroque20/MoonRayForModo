@@ -111,6 +111,14 @@ class Status(unittest.TestCase):
                "MoonRay XPU2: realtime by Rhea: a move (the last picture moved), then XPU2's frame at rest stopped in 0.20 s\n")
         self.assertEqual(native.execution_status(log), 'Rhea · 81% of the view known · learning')
         self.assertEqual(native.execution_status(log + '@@MODO_XPU2 RHEA 97 0\n'), 'Rhea · 97% of the view known')
+        # Its fourth word: cold, said instead of a share that counts what no cell holds yet; not cold once both phases are through.
+        for cold in ('0 0 1', '90 0 1', '90 1 1'):
+            self.assertEqual(native.execution_status(log + '@@MODO_XPU2 RHEA %s\n' % cold), 'Warming light cache')
+            # (XPU2's own line about Rhea, printed after it, leaves it)
+            self.assertEqual(native.execution_status(log + '@@MODO_XPU2 RHEA %s\nMoonRay XPU2: realtime by Rhea: a move\n' % cold), 'Warming light cache')
+        self.assertEqual(native.execution_status(log + '@@MODO_XPU2 RHEA 90 1 1\n@@MODO_XPU2 RHEA 100 0 0\n'), 'Rhea · 100% of the view known')
+        self.assertTrue(native.says_rhea('Warming light cache') and native.says_rhea('Rhea · 3% of the view known'))
+        self.assertFalse(native.says_rhea('XPU2 active (GPU + CPU)') or native.says_rhea(None))
         # A scene Rhea does not take after it: XPU2's own status again.
         self.assertEqual(native.execution_status(log + "MoonRay XPU2: frames by XPU2 alone, not Rhea's: not realtime\n"),
                          'XPU2 active (GPU + CPU)')
@@ -174,7 +182,8 @@ class Session(unittest.TestCase):
         self.assertIn('rheaView.materialsEdited(scene.materialsGone, rheaKeptWeight);', text)
         self.assertIn('if (!scene.cameraEdit) {', text)
         # (Its store set aside under the scene's key first: Rhea's radiance cache, rhea/rhea_cache.h, test_rhea_cache.)
-        self.assertIn('rheaCache.park(rheaView.store);\n                        rheaView.reset();', text)
+        self.assertIn('rheaPutBy();\n                        rheaView.reset();', text)
+        self.assertIn('rheaCache.park(rheaView.store);', text[text.index('auto rheaPutBy = [&] {'):][:300])
         # What it last showed is kept through the reset: a frame with nothing to warp fades XPU2 in over it.
         self.assertIn('rheaView.screenWarp(*scene.plan);', text)
         self.assertIn('MoonRay XPU2: realtime by Rhea (', text)

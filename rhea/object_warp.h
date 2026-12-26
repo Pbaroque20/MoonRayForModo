@@ -1920,7 +1920,7 @@ public:
         // The card's copy of the store, where it answers this view's lookups (not the albedo composite's finer table).
         bool cardLooks = false;
         cardLooked = 0;
-        if (cardStore && cardTrace && !store.op.albedo && !store.empty()) {
+        if (cardStore && cardTrace && !store.op.albedo && !store.cardSlots().empty()) {
             xpu2::interactive::rheastore::View sv;
             store.cardView(sv);
             sv.lookupUp = op.lookupUp, sv.angle = angle, sv.kind = int(nv.kind), sv.parts = !op.light && (op.specular || op.vector) ? 1 : 0;
@@ -1930,8 +1930,11 @@ public:
             sv.fp[0] = f.x, sv.fp[1] = f.y, sv.fp[2] = f.z;
             cardLooks = cardStore(sv);
         }
-        // The light alone's points shaded together (cardLight, or the card's source on the CPU).
-        lightTogether_ = op.light && scene.plan && (op.lightCore || (cardLight && (cardLooks || store.empty())));
+        // The light alone's points shaded together (cardLight, or the card's source on the CPU). By the card where it has the
+        // store's cells, or where there is none: a scene that gives off its light and reflects none (a photo scan worn as
+        // luminosity) teaches the store the environment alone, never a cell, and every step was the CPU's: 0.3 to 0.5 s each on
+        // the user's cloister (2026-12-25).
+        lightTogether_ = op.light && scene.plan && (op.lightCore || (cardLight && (cardLooks || store.cardSlots().empty())));
         if (lightTogether_) lightJob(nv, scene, store, angle);
         backdrop_ = op.light && op.backdrop && scene.plan && ObjectStore::seesBeyond(*scene.plan, nv.lens(), angle);
         skyPlaces_.of = nullptr;

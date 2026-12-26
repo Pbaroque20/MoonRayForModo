@@ -3168,9 +3168,22 @@ int session(const Args& args, const fs::path& directory) {
     // At every command, before anything is drawn for it. All it asks is the scene's, so that it changes with an edit, with the
     // style, or where the card's program turned out not to be had, never from one step of a drag to the next. The cells made
     // for the other look are set aside under their scene's key first (rhea/rhea_cache.h).
+    // Rhea is cold: no whole frame of XPU2's has taught the store since it was last emptied (a scene opened, a light changed).
+    // The kit says "Warming light cache" then (the user, 2026-12-25: "when Rhea is cold, the status indicator should say" so),
+    // not how much of the view is known: the light alone's first picture, traced with the store empty, counts as known by what
+    // its rays met, and said 90% of the user's Cobra with not one cell learned. The scenes whose stores were taught whole, by
+    // their keys: one taken back (rheaCache) is warm if it was when it was put by.
+    bool rheaCold = true;
+    std::set<std::string> rheaTaught;
+    auto rheaPutBy = [&] {
+        if (rheaCold) rheaTaught.erase(rheaCache.liveKey);
+        else rheaTaught.insert(rheaCache.liveKey);
+        rheaCache.park(rheaView.store);
+        rheaCold = true;
+    };
     auto rheaSetLook = [&] {
         const std::string why = rheaLightNot();
-        if (rheaView.op.light != why.empty()) rheaCache.park(rheaView.store), rheaView.look(why.empty());
+        if (rheaView.op.light != why.empty()) rheaPutBy(), rheaView.look(why.empty());
         if (!scene.plan || !scene.plan->realtime || why == rheaLookSaid) return;
         rheaLookSaid = why;
         if (why.empty()) std::printf("MoonRay XPU2: Rhea: its look: live materials (the light alone kept, each material drawn for the view)\n");
@@ -3313,10 +3326,10 @@ int session(const Args& args, const fs::path& directory) {
     };
     double rheaKnown = 0;      // the share of the last phase one's rays the store knew
     // Rhea's state for the kit's status line (native.execution_status, in place of XPU2's): how much of the view the store
-    // knew, and whether XPU2 is teaching it now. "@@MODO_XPU2 RHEA <known percent> <learning 0|1>".
+    // knew, whether XPU2 is teaching it now, and whether it is cold. "@@MODO_XPU2 RHEA <known percent> <learning 0|1> <cold 0|1>".
     auto rheaStatus = [&](double known, bool learning) {
         char line[64];
-        std::snprintf(line, sizeof line, "@@MODO_XPU2 RHEA %d %d", int(std::lround(std::clamp(known, 0.0, 1.0) * 100.0)), learning ? 1 : 0);
+        std::snprintf(line, sizeof line, "@@MODO_XPU2 RHEA %d %d %d", int(std::lround(std::clamp(known, 0.0, 1.0) * 100.0)), learning ? 1 : 0, rheaCold ? 1 : 0);
         modoProtocolLine(line);
     };
     const double rheaDragWait = [] {
@@ -4221,8 +4234,10 @@ int session(const Args& args, const fs::path& directory) {
                 // over a displaced sea, 2026-11-22, "there's no fade") keeps it all: the last picture to warp, the store.
                 // The kit's flush first (rhea/rhea_cache.h: Flush / Clear Radiance Cache), then the store forgotten at an edit
                 // set aside under its scene's key, and a realtime scene's store taken back where its key was kept.
-                if (rheaWanted && rheaCache.on() && rheaCache.flushAsked(rheaView.store))
+                if (rheaWanted && rheaCache.on() && rheaCache.flushAsked(rheaView.store)) {
+                    rheaCold = true, rheaTaught.clear();
                     std::printf("MoonRay XPU2: Rhea: radiance cache flushed\n");
+                }
                 // Materials alone edited: the light the store holds is still the scene's but where those materials are, so all
                 // the rest is kept, and phase one draws the edit from it at once, ahead of the card's new scene; XPU2's samples
                 // follow over it. (The user, 2026-12-23: "near immediate feedback like MoonLightIPR". The store was let go
@@ -4250,7 +4265,7 @@ int session(const Args& args, const fs::path& directory) {
                 }
                 if (rheaWanted && fresh && !scene.cameraFrom && !rheaKeeps) {
                     if (!scene.cameraEdit) {
-                        rheaCache.park(rheaView.store);
+                        rheaPutBy();
                         rheaView.reset();
                         rheaCache.liveKey.clear();
                     }
@@ -4277,6 +4292,7 @@ int session(const Args& args, const fs::path& directory) {
                         if (!from.empty()) {
                             // Drawn by phase one from the store at the first frame, the camera where it was or not.
                             rheaView.forgetSeen();
+                            rheaCold = from != "disk" && !rheaTaught.count(key);  // (a file is written as a whole frame ends)
                             std::printf("MoonRay XPU2: Rhea: radiance cache taken back from %s: %zu cells (scene key %s in %.3f s, %.0f MB hashed%s)\n",
                                         from.c_str(), rheaView.store.cells(), key.c_str(), keySeconds, (rheaCache.keys.hashedBytes - hashedBefore) / 1048576.0,
                                         from == "disk" ? (", read in " + std::to_string(rheaCache.lastSeconds) + " s").c_str() : "");
@@ -4286,6 +4302,9 @@ int session(const Args& args, const fs::path& directory) {
                         }
                     }
                 }
+                // Cold: said before the first picture, which takes a second or more with the store empty.
+                if (rheaWanted && rheaCold && fresh && !scene.cameraFrom && scene.plan && scene.plan->realtime && rhea::unsupported(*scene.plan).empty())
+                    rheaStatus(0, false);
                 // Rhea's phase one for a camera move ahead of the GPU (rheaEarlyPhaseOne), then the stopped frame's GPU
                 // launches finished before the GPU takes the new camera (XPU2_SESSION_RHEA_EARLY=0: phase one after them).
                 rheaEarlyDone = false;
@@ -5914,6 +5933,7 @@ int session(const Args& args, const fs::path& directory) {
                         size_t reached = 0;
                         for (size_t i = 0; i < x.counts.size(); ++i) reached += x.counts[i] > 0;
                         rheaKnown = std::max(rheaKnown, pixels ? double(reached) / double(pixels) : 0.0);
+                        rheaCold = false;  // both phases through, the whole view taught
                         rheaStatus(rheaKnown, false);
                     }
                     if (passMode && !x.cancelled && !x.failed && x.rgba.size() == pixels * 4 && (!fades || shownPasses < renderer->retiredPasses())) {
@@ -6349,7 +6369,11 @@ int session(const Args& args, const fs::path& directory) {
             std::ifstream file;
             std::istringstream memory;
             if (command.enabled()) memory.str(command.receive());
-            else file.open(mailbox);
+            else  // (a file just put in its place may be held a moment by something that looks at new files: a second at most)
+                for (int tries = 0; tries < 100 && !file.is_open(); ++tries) {
+                    if (tries) pause(10);
+                    file.clear(), file.open(mailbox);
+                }
             std::istream& input = command.enabled() ? static_cast<std::istream&>(memory) : static_cast<std::istream&>(file);
             if (!std::getline(input, id) || !std::getline(input, mode_) || !std::getline(input, delta) || !std::getline(input, full)) {
                 fallback("an incomplete Modo session command");

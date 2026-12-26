@@ -1328,7 +1328,7 @@ class Renderer(QtCore.QObject):
                 # XPU2's sampling (the user, 2026-11-24: during drags, only the Rhea learning percentage).
                 if snapshot.get('_realtime') and native.xpu2_rt_engine()=='rhea':
                     said=str(self.backend_status or '')
-                    self.status.emit(said if said.startswith('Rhea') else 'XPU2 Rhea')
+                    self.status.emit(said if native.says_rhea(said) else 'XPU2 Rhea')
                     label=None
             if label is not None:self.status.emit(label+' · '+self.backend_status)
             if self.using_session:
@@ -1468,8 +1468,8 @@ class Renderer(QtCore.QObject):
             selected=native.execution_status(self.backend_log)
             if selected and selected!=self.backend_status:
                 self.backend_status=selected
-                # Rhea's line alone: how much of the view it knows, whether it is learning.
-                self.status.emit(selected if selected.startswith('Rhea') else 'Rendering · '+selected)
+                # Rhea's line alone: that it is cold, or how much of the view it knows and whether it is learning.
+                self.status.emit(selected if native.says_rhea(selected) else 'Rendering · '+selected)
 
     def _persistent_applied(self,serial):
         # Acknowledgement means older native output files are no longer in use.
