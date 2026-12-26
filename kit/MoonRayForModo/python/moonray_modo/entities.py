@@ -1806,7 +1806,8 @@ def block(entities, entity, extra=()):
 
 
 def seen_through_vintage(scene):
-    """Whether the scene is rendered through a dwVintageCamera, which MoonRay renders in XPU2's place (persistent.VINTAGE_OPTICS)."""
+    """Whether the scene is rendered through a dwVintageCamera, which MoonRay renders in the place of an XPU2 that does not
+    trace its glass (persistent.refusal)."""
     return any(e.get('class') == 'VintageCamera' and (e.get('parameters') or {}).get('modo_render_camera') for e in scene.get('entities') or ())
 
 
@@ -1831,7 +1832,7 @@ def vintage_darkness(scene):
         return None
     remedy = 'Open the aperture (a smaller f-number), or switch Physical exposure off.' if share(wide) < 8 else \
         'Its lens opens no further than f/%g: switch Physical exposure off.' % wide
-    return '%s: with Physical exposure on, f/%g lets in 1/%d of the light of f/2, so MoonRay renders a dark picture. %s' % (
+    return '%s: with Physical exposure on, f/%g lets in 1/%d of the light of f/2, so the picture is dark. %s' % (
         entity.get('name') or 'dwVintageCamera', stop, round(share(stop)), remedy)
 
 

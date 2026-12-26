@@ -66,8 +66,8 @@ def guides_required(snapshot,final=False,linear=False):
     if snapshot.get('_ipr') and not final:return False
     # MoonRay's realtime under XPU2 has no denoised beauty (panel), and no longer a picture from a quarter of its pixels
     # to denoise and upscale while things move (Lower Resolution While Moving, removed 2026-10-30): no guides. A scene
-    # XPU2 leaves to MoonRay (seen through a dwVintageCamera) has them while a denoised picture is looked at: it is made
-    # once the realtime picture is at rest (panel._preview_denoiser).
+    # XPU2 leaves to MoonRay (a dwVintageCamera's glass that it does not trace) has them while a denoised picture is looked
+    # at: it is made once the realtime picture is at rest (panel._preview_denoiser).
     if snapshot.get('_realtime') and not final:
         try:
             from . import native

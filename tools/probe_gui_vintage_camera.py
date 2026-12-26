@@ -3,9 +3,10 @@
 # Copyright 2026 Raphael Tobar
 """GUI: dwVintageCamera and dwVintageFilter in a test Modo, as an artist makes them (the user, 2026-12-22: "integrate
 astras push"). Four lit balls, the nearest in focus; a dwVintageCamera (moonray.entity.add) made the render camera, its
-Helios at f/2 focused on the near ball; a dwVintageFilter named Film on Portra 400. The preview with MoonRay: XPU2 leaves
-the scene to MoonRay XPU and says why; the beauty and the Film buffer kept. Then MoonLightIPR: its framing alone, and its
-notice. Writes test-results/vintage-camera-gui/{beauty,film,moonlightipr}.png and report.json; Modo then quits.
+Helios at f/2 focused on the near ball; a dwVintageFilter named Film on Portra 400. The preview with MoonRay: XPU2 renders
+the scene, or one that does not trace the glass leaves it to MoonRay XPU and says why (report.json: xpu2_active, notices);
+the beauty and the Film buffer kept. Then MoonLightIPR, the same glass in it.
+Writes test-results/vintage-camera-gui/{beauty,film,moonlightipr}.png and report.json; Modo then quits.
 Another lens: MOONRAY_PROBE_LENS (its lens_model), its film MOONRAY_PROBE_FILM_WIDTH (mm), a square picture
 MOONRAY_PROBE_SQUARE=1, and MOONRAY_PROBE_OUT another folder for the results."""
 import json

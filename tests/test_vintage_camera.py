@@ -4,8 +4,8 @@
 2026-12-22: "integrate astras push"): vintage/ holds the optics and the files made from them (vintage/generate.py),
 native-port builds the camera into MoonRay's renderer and the two DSOs, and one feature patch makes the scene create the
 camera and the path integrator take the weight it gives each primary ray. In the kit: the two items' schemas and forms,
-the prime's own focal length for Modo's lens, MoonLightIPR's framing alone, and MoonRay in XPU2's place for a scene with a
-dwVintageCamera, whose glass XPU2 does not trace."""
+the prime's own focal length for Modo's lens, the lens as MoonLightIPR is given it, and which scenes are left to MoonRay by an
+XPU2 built before it traced such a lens itself (tests/test_vintage_lens_trace.py: how both do)."""
 import ast
 import json
 import math
@@ -26,13 +26,13 @@ import stocks  # noqa: E402
 import film  # noqa: E402
 
 
-def method(path, name):
+def method(path, name, **given):
+    """A function or a constant of a module that Modo alone can load, by itself: with what of the module it reads (given)."""
     text = path.read_text(encoding='utf-8')
     node = next(n for n in ast.walk(ast.parse(text)) if isinstance(n, (ast.FunctionDef, ast.Assign)) and
                 getattr(n, 'name', None) == name or isinstance(n, ast.Assign) and any(getattr(t, 'id', None) == name for t in n.targets))
-    namespace = {}
-    exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), namespace)
-    return namespace[name], ast.get_source_segment(text, node)
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), given)
+    return given[name], ast.get_source_segment(text, node)
 
 
 class Generated(unittest.TestCase):
@@ -379,15 +379,46 @@ class FilmStocks(unittest.TestCase):
 
 
 class XPU2(unittest.TestCase):
+    """Whose a scene with a dwVintageCamera is: XPU2's where the kit's traces the glass (native.xpu2_traces_glass), else
+    MoonRay's in its place."""
     PERSISTENT = ROOT / 'kit/MoonRayForModo/python/moonray_modo/persistent.py'
 
-    def test_a_scene_with_one(self):
-        vintage_optics, _ = method(self.PERSISTENT, 'vintage_optics')
-        self.assertTrue(vintage_optics('VintageCamera("/scene/camera") {\n}'))
-        self.assertFalse(vintage_optics('PerspectiveCamera("/scene/camera") {\n}'))
-        self.assertFalse(vintage_optics(None))
+    def rules(self, traces):
+        """What persistent.py says of such a scene and decides of it, its XPU2 one that traces the glass or one that does not."""
+        from types import SimpleNamespace
+        kit = SimpleNamespace(xpu2_traces_glass=lambda: traces)
+        optics, said = (method(self.PERSISTENT, name)[0] for name in ('VINTAGE_OPTICS', 'VINTAGE_SAID'))
+        return {'VINTAGE_OPTICS': optics, 'VINTAGE_SAID': said, 'vintage_optics': method(self.PERSISTENT, 'vintage_optics', native=kit)[0],
+                'refusal': method(self.PERSISTENT, 'refusal', native=kit, VINTAGE_OPTICS=optics)[0]}
 
-    def test_moonray_renders_it_in_xpu2s_place(self):
+    def test_a_scene_with_one(self):
+        left = self.rules(False)['vintage_optics']
+        self.assertTrue(left('VintageCamera("/scene/camera") {\n}'))
+        self.assertFalse(left('PerspectiveCamera("/scene/camera") {\n}'))
+        self.assertFalse(left(None))
+        # One that traces its glass leaves none.
+        self.assertFalse(self.rules(True)['vintage_optics']('VintageCamera("/scene/camera") {\n}'))
+
+    def test_the_record_of_the_kits_xpu2_says_whether_it_traces_the_glass(self):
+        from moonray_modo import native
+        lens = native.XPU2_LENS_PROGRAM
+
+        def traces(record):
+            with tempfile.TemporaryDirectory() as folder, patch.object(native, 'xpu2_runtime', lambda: Path(folder)):
+                if record is not None:
+                    (Path(folder) / 'xpu2-runtime.json').write_text(record, encoding='utf-8')
+                return native.xpu2_traces_glass()
+        self.assertTrue(traces(json.dumps({'programs': {'async_gpu.ptx': 'a', lens: 'b'}})))
+        # Built before it did, no XPU2 in the kit, and a record that does not say: MoonRay renders the scene, as it did.
+        for record in (json.dumps({'programs': {'async_gpu.ptx': 'a', 'extras/async_extras.ptx': 'b'}}), None, '{', '[]', '{}', '{"programs": null}'):
+            self.assertFalse(traces(record), record)
+        # The build's own name for it, in the record and where the session looks for the program.
+        build = (ROOT / 'xpu2/interactive/build_session.py').read_text(encoding='utf-8')
+        self.assertIn("'%s'" % lens, build[build.index("'programs': {"):build.index("'libraries': [")])
+        self.assertIn(' / '.join(['folder'] + ['"%s"' % part for part in lens.split('/')]),
+                      (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8'))
+
+    def test_moonray_renders_it_in_the_place_of_one_that_does_not(self):
         _, launch = method(self.PERSISTENT, '_launch')
         self.assertIn("vintage_optics(request['text'])", launch)
         self.assertLess(launch.index('self.xpu2_refused=VINTAGE_OPTICS'), launch.index('self.xpu2_active=bool('))
@@ -410,13 +441,15 @@ class XPU2(unittest.TestCase):
     def test_whose_the_next_scene_is(self):
         # Told as it is written, before the renderer is changed: by what it is seen through, not by the scene before it.
         from types import SimpleNamespace
-        namespace = {}
-        exec(next(line for line in self.PERSISTENT.read_text(encoding='utf-8').splitlines() if line.startswith('VINTAGE_OPTICS=')), namespace)
-        exec(method(self.PERSISTENT, 'refusal')[1], namespace)
-        refusal, reason = namespace['refusal'], namespace['VINTAGE_OPTICS']
+        older = self.rules(False)
+        reason, failed = older['VINTAGE_OPTICS'], 'CUDA error 719'
         for before, vintage, after in ((None, False, None), (None, True, reason), (reason, True, reason), (reason, False, None),
-                                       ('CUDA error 719', False, 'CUDA error 719'), ('CUDA error 719', True, reason)):
-            self.assertEqual(refusal(SimpleNamespace(xpu2_refused=before), vintage), after, (before, vintage))
+                                       (failed, False, failed), (failed, True, reason)):
+            self.assertEqual(older['refusal'](SimpleNamespace(xpu2_refused=before), vintage), after, (before, vintage))
+        # An XPU2 that traces its glass has it as any other scene: left to MoonRay for what went wrong alone.
+        for before, after in ((None, None), (failed, failed)):
+            for vintage in (False, True):
+                self.assertEqual(self.rules(True)['refusal'](SimpleNamespace(xpu2_refused=before), vintage), after, (before, vintage))
 
     def test_said_as_what_it_is_not_as_a_failure(self):
         # "XPU2 left this scene to MoonRay XPU: ... Fix that": the user reported it as a failure, twice (2026-12-24).
@@ -424,7 +457,7 @@ class XPU2(unittest.TestCase):
         import types
         from types import SimpleNamespace
         said, module = [], types.ModuleType('moonray_modo.persistent')
-        exec('\n'.join(line for line in self.PERSISTENT.read_text(encoding='utf-8').splitlines() if line.startswith('VINTAGE_')), module.__dict__)
+        module.__dict__.update(self.rules(False))
         namespace = {'__package__': 'moonray_modo', '__name__': 'moonray_modo.panel',
                      'QtCore': SimpleNamespace(QTimer=SimpleNamespace(singleShot=lambda wait, call: call()))}
         exec(textwrap.dedent(method(self.PERSISTENT.with_name('panel.py'), '_xpu2_fell_back')[1]), namespace)
@@ -453,7 +486,7 @@ class XPU2(unittest.TestCase):
         fast = next(number for name, number in primes.items() if entities.VINTAGE_PRIMES[number][2] == 2.8)
         slow = next(number for name, number in primes.items() if entities.VINTAGE_PRIMES[number][2] == 8)
         self.assertEqual(said(lens_model=fast, physical_exposure=True, dof_aperture=16.0),
-                         'Camera A: with Physical exposure on, f/16 lets in 1/64 of the light of f/2, so MoonRay renders a dark picture. '
+                         'Camera A: with Physical exposure on, f/16 lets in 1/64 of the light of f/2, so the picture is dark. '
                          'Open the aperture (a smaller f-number), or switch Physical exposure off.')
         # Three stops and more: not at f/5.6, nor with the light made up for, nor for its framing alone, nor for another camera.
         self.assertIsNone(said(lens_model=fast, physical_exposure=True, dof_aperture=5.6))
@@ -495,14 +528,14 @@ class XPU2(unittest.TestCase):
         self.assertIn("self._geometry_cache=dict(scene,warnings=list(scene.get('warnings') or []),", self.PERSISTENT.with_name('panel.py').read_text(encoding='utf-8'))
 
     def test_its_film_can_be_looked_at_in_realtime(self):
-        # XPU2's realtime has the beauty alone; MoonRay's, which renders this scene, every buffer (panel._limit_buffers).
+        # XPU2's realtime has the beauty alone, through this camera too where it traces its glass; MoonRay's, which renders the
+        # scene where it does not, every buffer (panel._limit_buffers).
         import textwrap
         import types
         from types import SimpleNamespace
         from moonray_modo import native
         module = types.ModuleType('moonray_modo.persistent')
-        exec(next(line for line in self.PERSISTENT.read_text(encoding='utf-8').splitlines() if line.startswith('VINTAGE_OPTICS=')), module.__dict__)
-        exec(method(self.PERSISTENT, 'refusal')[1], module.__dict__)
+        module.__dict__.update(self.rules(False))
         panel = self.PERSISTENT.with_name('panel.py')
         namespace = {'__package__': 'moonray_modo', '__name__': 'moonray_modo.panel'}
         exec(textwrap.dedent(method(panel, '_xpu2_realtime')[1]), namespace)
@@ -512,6 +545,11 @@ class XPU2(unittest.TestCase):
                                             ('CUDA error 719', False, False)):
                 window.renderer.session.xpu2_refused, window._vintage_seen = refused, vintage
                 self.assertEqual(namespace['_xpu2_realtime'](window), xpu2s, (refused, vintage))
+            module.__dict__.update(self.rules(True))
+            for refused, xpu2s in ((None, True), ('CUDA error 719', False)):
+                window.renderer.session.xpu2_refused, window._vintage_seen = refused, True
+                self.assertEqual(namespace['_xpu2_realtime'](window), xpu2s, refused)
+            window.renderer.session.xpu2_refused = None
             window._following = False
             self.assertFalse(namespace['_xpu2_realtime'](window))
         # Told of the change either way, the list is gone over again.

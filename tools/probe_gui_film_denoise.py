@@ -5,8 +5,9 @@
 
 PROBE_SCENE: a scene with a dwVintageFilter, an ordinary camera named Camera and a dwVintageCamera; never saved. Rendered
 through the ordinary camera with XPU2, MoonRay XPU and MoonLightIPR, the denoiser switched off and on, then followed with
-RT on through the dwVintageCamera. Each step's picture, the buffers shown on the way to it, and how much neighbouring
-pixels part (noise and grain) go to MOONRAY_PROBE_OUT; PROBE_KEEP=1 keeps every picture shown while MoonRay XPU renders.
+RT on through the dwVintageCamera by MoonRay. Each step's picture, the buffers shown on the way to it, and how much
+neighbouring pixels part (noise and grain) go to MOONRAY_PROBE_OUT; PROBE_KEEP=1 keeps every picture shown while MoonRay
+XPU renders.
 """
 import json
 import os
@@ -118,7 +119,11 @@ def picture(*_):
 
 def first():
     own_xpu2()
+    from moonray_modo import native
     from moonray_modo.panel import live_panels
+    # RT through the dwVintageCamera as MoonRay's, whose list has the films: an XPU2 that traces its glass would follow the
+    # scene itself, with the beauty alone in the list.
+    native.xpu2_traces_glass = lambda: False
     p = held['panel'] = next(iter(live_panels()))
     p.renderer.finished.connect(ended)
     p.renderer.image_object.connect(picture)

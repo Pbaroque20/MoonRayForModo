@@ -1060,9 +1060,9 @@ class Renderer(QtCore.QObject):
         # Two things this build of MoonRay draws rightly in its scalar mode only.
         slow=scalar_only(request['snapshot'])
         self.moonray_mode=None
-        # A scene seen through a dwVintageCamera is written for MoonRay from the start, which renders it in XPU2's place: the
-        # first was written for XPU2, with Rhea's outputs among MoonRay's, and the whole scene loaded again for the next. And
-        # for XPU2 from the start once it is seen through another camera.
+        # A scene seen through a dwVintageCamera whose glass the kit's XPU2 does not trace is written for MoonRay from the
+        # start, which renders it in XPU2's place: the first was written for XPU2, with Rhea's outputs among MoonRay's, and
+        # the whole scene loaded again for the next. And for XPU2 from the start once it is seen through another camera.
         from .entities import seen_through_vintage
         refused=xpu2_refusal(self.session,seen_through_vintage(request['snapshot']))
         xpu2_takes=bool(request.get('persistent') and mode in ('xpu','auto') and self.session.xpu2_chosen() and not refused)
