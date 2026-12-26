@@ -18,13 +18,14 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from build_async import HEADERS
+from build_async import HEADERS, LENS_HEADERS, LENS_SOURCES
 from native_build import bc6h_kernels, build, build_units
 from reference_runtime import sha, verify
+from session_film import SOURCES as FILM_SOURCES, film_kernels
 
 HERE = Path(__file__).resolve().parent
 PROGRAM_SOURCES = HEADERS + ('async_gpu.cu', 'async_material.cu', 'async_maps.cu', 'async_lights.cu', 'async_lobes.cu', 'async_volumes.cu', 'async_dwa.cu', 'async_dwalobes.cu', 'async_extras.cu', 'async_adaptive.cu',
-                             'async_rhea.cu', 'rhea_light_core.h')
+                             'async_rhea.cu', 'rhea_light_core.h', 'async_lens.cu') + LENS_HEADERS
 
 
 def imports(objdump, path):
@@ -66,7 +67,9 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
     files = list(HERE.glob('*.h')) + [HERE / n for n in ('xpu2_session.cc', 'xpu2_scene.cc', 'xpu2_cpu.cc', 'xpu2_meshopt.cc', 'xpu2_bc6h.cc', 'build_session.py', 'native_build.py',
                                                          'xpu2_geom.cc', 'build_geom.py')]
     files += sorted((HERE.parents[1] / 'native-port').glob('modo_*.h'))
+    files += FILM_SOURCES  # a dwVintageFilter's film on the session's pictures (native-port/modo_film_image.h)
     files += sorted((HERE.parents[1] / 'rhea').glob('*.h'))  # XPU2 RT (Rhea): rhea_realtime.h and what it includes
+    files += [HERE / n for n in LENS_SOURCES]  # the vintage lens (cpu_scene.h)
     held = {str(p): sha(p) for p in files}
     report = {'status': 'incomplete', 'source_hashes': held, 'async_build': str(async_build),
               'cpu_test_only': bool(cpu_test and drift), 'program_drift': drift}
@@ -111,14 +114,15 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
             geom_thread.start()
             try:
                 kernels, kernel_flags = bc6h_kernels(source, work / 'bc6h', target)
+                film, film_flags = film_kernels(source, work / 'film', target)
                 # Enable only AVX2 above the baseline. Do not assume FMA or BMI2.
                 flags = ['-mavx2', '-DXPU2_AVX2_SESSION'] if fast else ['-mno-avx2']
                 exe, native = build_units(source, [HERE / n for n in ('xpu2_session.cc', 'xpu2_scene.cc', 'xpu2_cpu.cc', 'xpu2_meshopt.cc', 'xpu2_bc6h.cc')],
                     work / 'native', [runtime / 'libembree4.dll', runtime / 'librendering_lpe.dll',
                     runtime / 'librendering_displayfilter.dll', runtime / 'libdeepfile.dll',
-                    runtime / 'libOpenEXR-3_4.dll', runtime / 'libImath-3_2.dll', *kernels, '-lcfgmgr32', '-lwinmm', '-lbcrypt', '-lws2_32', '-liphlpapi'],
+                    runtime / 'libOpenEXR-3_4.dll', runtime / 'libImath-3_2.dll', *kernels, *film, '-lcfgmgr32', '-lwinmm', '-lbcrypt', '-lws2_32', '-liphlpapi'],
                     ['-I' + str(v) for v in include] + ['-I' + str(source / 'upstream/meshoptimizer/src'), '-DXPU2_SPLIT_UNITS',
-                    '-mno-fma'] + flags + kernel_flags)
+                    '-mno-fma'] + flags + kernel_flags + film_flags)
             finally:
                 geom_thread.join()
             suffix = '_avx2' if fast else ''
@@ -140,10 +144,11 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
         (rt / 'dwa').mkdir(parents=True)
         (rt / 'dwalobes').mkdir(parents=True)
         (rt / 'extras').mkdir(parents=True)
+        (rt / 'lens').mkdir(parents=True)
         (rt / 'rhea').mkdir(parents=True)
         for name, binary in variants.items():
             shutil.copyfile(binary, rt / name)
-        for name in ('async_gpu.ptx', 'material/async_material.ptx', 'maps/async_maps.ptx', 'lights/async_lights.ptx', 'lobes/async_lobes.ptx', 'volumes/async_volumes.ptx', 'volumemaps/async_volumes.ptx', 'dwa/async_dwa.ptx', 'dwalobes/async_dwalobes.ptx', 'extras/async_extras.ptx', 'rhea/async_rhea.ptx', 'adaptive/async_adaptive.ptx',
+        for name in ('async_gpu.ptx', 'material/async_material.ptx', 'maps/async_maps.ptx', 'lights/async_lights.ptx', 'lobes/async_lobes.ptx', 'volumes/async_volumes.ptx', 'volumemaps/async_volumes.ptx', 'dwa/async_dwa.ptx', 'dwalobes/async_dwalobes.ptx', 'extras/async_extras.ptx', 'lens/async_lens.ptx', 'rhea/async_rhea.ptx', 'adaptive/async_adaptive.ptx',
                      'bc_1D_integrator_points_4096_sequences_of_1024.bin',
                      'ppd_2D_integrator_points_4096_sequences_of_1024.bin'):
             shutil.copyfile(async_build / name, rt / name)
@@ -158,6 +163,8 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
         proxies.append(source / 'build/native-renderer-avx/bin/ModoProjectionMap.so.proxy')
         # And the kit's tilt-shift camera (tools/port_tilt_shift.py), which no MoonRay of the reference's has.
         proxies.append(source / 'build/native-renderer-avx/bin/TiltShiftCamera.so.proxy')
+        # And the kit's vintage camera (vintage/), whose lens XPU2 traces itself (camera_core.h's lensSample).
+        proxies.append(source / 'build/native-renderer-avx/bin/VintageCamera.so.proxy')
         # And the rain volume (Rainbows in rain, native-port/volumes/ModoRain).
         proxies.append(source / 'build/native-renderer-avx/bin/RainVolume.so.proxy')
         for p in proxies:
@@ -169,6 +176,10 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
         # But for Toon's, as the kit's MoonRay has it: the reference is older than its Output Mode and whole lines, which
         # the kit's scenes ask of it. As the reference's it gives every Output Mode the shading with its lines.
         for name in ('ToonDisplayFilter.so', 'ToonDisplayFilter.so.proxy'):
+            shutil.copyfile(source / 'build/native-renderer-avx/bin' / name, rt / name)
+        # And dwVintageFilter, the kit's own (vintage/), which no reference has, nor its name the others' ending: without
+        # it XPU2 could not read a scene with one ("the DSO could not be found") and left it to MoonRay XPU.
+        for name in ('VintageFilter.so', 'VintageFilter.so.proxy'):
             shutil.copyfile(source / 'build/native-renderer-avx/bin' / name, rt / name)
         libraries = closure(objdump, runtime, list(variants.values()) + proxies + filters)
         for p in libraries:
@@ -188,10 +199,12 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
                                                           'lights/async_lights.ptx', 'lobes/async_lobes.ptx', 'volumes/async_volumes.ptx',
                                                           'volumemaps/async_volumes.ptx',
                                                           'dwa/async_dwa.ptx', 'dwalobes/async_dwalobes.ptx', 'extras/async_extras.ptx',
-                                                          'rhea/async_rhea.ptx', 'adaptive/async_adaptive.ptx')},
+                                                          'lens/async_lens.ptx', 'rhea/async_rhea.ptx', 'adaptive/async_adaptive.ptx')},
                     'libraries': [p.name for p in libraries], 'proxies': len(proxies)}
         if isa == 'both':
             manifest['avx2'] = {n: sha(rt / n) for n in ('moonray_xpu2_avx2.exe', 'xpu2_geom_avx2.dll')}
+        # What the kit asks before it counts on it (native.xpu2_shows_film): RT through a dwVintageFilter's film.
+        manifest['film'] = 1
         (rt / 'xpu2-runtime.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
         report.update(status='passed', runtime=str(rt), **manifest)
     except Exception as error:

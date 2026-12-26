@@ -45,7 +45,7 @@ class SwapIn(unittest.TestCase):
         # important.txt and draft.txt through _write_small, which swaps them in the same way (only where they change).
         self.assertGreaterEqual(source.count('swap_in(staged,'), 6)
         self.assertIn('    swap_in(staged, target)\n', source)
-        self.assertEqual(source.count("_write_small(self.root,'important.txt'") + source.count("_write_small(root,'draft.txt'"), 2)
+        self.assertEqual(source.count("_write_small(root,'important.txt'") + source.count("_write_small(root,'draft.txt'"), 2)
 
 
 if __name__ == '__main__':

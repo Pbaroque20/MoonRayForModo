@@ -333,7 +333,8 @@ class Editor(QtWidgets.QDialog):
         self.mini_view = SoftwarePreview(); self.mini_view.setMinimumHeight(200); shown.addWidget(self.mini_view, 1)
         self.mini_note = QtWidgets.QLabel(''); self.mini_note.setWordWrap(True); self.mini_note.setEnabled(False); shown.addWidget(self.mini_note)
         self.mini.setVisible(False); right.addWidget(self.mini, 3)
-        self.mini_seen = None
+        # (Its own display process, where the preview window shows something else: _mini_convert.)
+        self.mini_seen = self.mini_stream = self.mini_asked = None
         self.mini_timer = QtCore.QTimer(self); self.mini_timer.setInterval(500); self.mini_timer.timeout.connect(self.refresh_mini)
         footer = QtWidgets.QHBoxLayout(); layout.addLayout(footer)
         self.info = QtWidgets.QLabel('Tab or double-click adds a node. Drag between sockets to connect. The Composite buffer is made when a MoonRay render has finished.')
@@ -352,6 +353,10 @@ class Editor(QtWidgets.QDialog):
         self.watch_timer = QtCore.QTimer(self); self.watch_timer.setInterval(700); self.watch_timer.timeout.connect(self.watch); self.watch_timer.start()
         try:
             panel.renderer.buffers.notice.connect(self.heard)
+            panel.renderer.buffers.compositor.followers.append(self.refresh_mini)
+            panel.renderer.buffers.compositor.viewers.append(self.mini_busy)
+            panel.renderer.buffers.compositor.drawers.append(self.mini_drawn)
+            panel.renderer.image_object.connect(self.main_shown)
         except Exception:
             pass
         self.finished.connect(lambda *_: self.closing())
@@ -428,10 +433,24 @@ class Editor(QtWidgets.QDialog):
             return None
 
     def changed(self):
-        """An edit has been made: redraw what it touches, and write it to the scene shortly."""
+        """An edit has been made: the Composite follows it now, and the scene has it shortly."""
         self.write_timer.start()
+        try:
+            self.panel.renderer.buffers.compositor.edited(compositor.validate(self.graph))
+        except Exception:
+            pass    # A graph that cannot be is said as it is written.
 
     def write(self):
+        try:
+            self._write()
+        finally:
+            # From here on the graph followed is the scene's.
+            try:
+                self.panel.renderer.buffers.compositor.written()
+            except Exception:
+                pass
+
+    def _write(self):
         try:
             graph = compositor.validate(self.graph)
         except ValueError as exc:
@@ -477,10 +496,16 @@ class Editor(QtWidgets.QDialog):
             self.set_probing(False)
         if self.write_timer.isActive():
             self.write_timer.stop(); self.write()
-        try:
-            self.panel.renderer.buffers.notice.disconnect(self.heard)
-        except Exception:
-            pass
+        for let_go in (lambda: self.panel.renderer.buffers.notice.disconnect(self.heard),
+                       lambda: self.panel.renderer.buffers.compositor.followers.remove(self.refresh_mini),
+                       lambda: self.panel.renderer.buffers.compositor.viewers.remove(self.mini_busy),
+                       lambda: self.panel.renderer.buffers.compositor.drawers.remove(self.mini_drawn),
+                       lambda: self.panel.renderer.image_object.disconnect(self.main_shown),
+                       lambda: self.mini_stream and self.mini_stream.stop()):
+            try:
+                let_go()
+            except Exception:
+                pass
 
     def build(self, kind):
         """Lay out a graph that puts the render back together from its passes ('passes': diffuse, glossy, reflection
@@ -573,7 +598,8 @@ class Editor(QtWidgets.QDialog):
         if size is None:
             return None
         try:
-            return compositor.sample(self.graph, lambda key: compositor_probe.value(frame, key, x, y), x, y, size[0], size[1])
+            display = self.panel.renderer.buffers._display_of(frame.get('snapshot') or {})
+            return compositor.sample(self.graph, lambda key: compositor_probe.value(frame, key, x, y, display), x, y, size[0], size[1])
         except (ValueError, OSError):
             return None
 
@@ -996,32 +1022,115 @@ class Editor(QtWidgets.QDialog):
         else:
             self.mini_timer.stop()
 
+    def mini_wanted(self):
+        """What the viewer is to show: (the render kept, its composite, how pictures are shown, what tells this picture from
+        any other); None where the settings cannot be read."""
+        import json
+        from .display import values as display_values
+        buffers = self.panel.renderer.buffers
+        frame = getattr(buffers, 'frame', None) or {}
+        try:
+            shown = self.panel._settings_values().get('display')
+        except Exception:
+            return None
+        held = buffers.compositor.picture(frame) if frame else None
+        if held is not None and not isinstance(held, tuple) and not Path(held).is_file():
+            held = None
+        display = display_values(dict(shown, working_space=frame.get('snapshot', {}).get('asset_settings', {}).get('working_space', 'rec709')))
+        return frame, held, display, (id(frame) if held else 0, frame.get('composite_signature') if held else None, json.dumps(display, sort_keys=True, default=str))
+
     def refresh_mini(self):
-        """The Composite in the viewer, made again only when its file or the way pictures are shown has changed."""
+        """The Composite in the viewer, made again only when it or the way pictures are shown has changed."""
         if not self.mini.isVisible():
             return
-        import json
-        frame = getattr(self.panel.renderer.buffers, 'frame', None) or {}
-        source = (frame.get('files') or {}).get('composite')
-        try:
-            values = self.panel._settings_values()
-        except Exception:
+        wanted = self.mini_wanted()
+        if wanted is None or wanted[3] == self.mini_seen:
             return
-        stamp = (str(source), Path(source).stat().st_mtime_ns if source and Path(source).is_file() else 0, json.dumps(values.get('display'), sort_keys=True, default=str))
-        if stamp == self.mini_seen:
-            return
-        self.mini_seen = stamp
-        if not source or not Path(source).is_file():
+        frame, held, display, stamp = wanted
+        if held is None:
+            self.mini_seen = stamp
             self.mini_view.clear()
             self.mini_note.setText('No Composite yet: it is made when a MoonRay render has finished, from a graph that does something.')
             return
+        if isinstance(held, tuple):
+            from .display_stream import available
+            if self.panel.renderer.buffers.key == 'composite':
+                # The preview window's own picture of it: the one it shows, where that is this one, else as it comes (main_shown).
+                shown = self.panel.renderer.buffers.displayed or {}
+                if shown.get('key') == 'composite' and shown.get('composite_signature') == frame.get('composite_signature'):
+                    self.main_shown(self.panel.preview.image)
+                return
+            if available(frame['runtime']):
+                self._mini_convert(held, display, frame['runtime'], stamp)
+                return
+            self.panel.renderer.buffers.compositor.on_disk()
+            held = frame['files']['composite']
+        self.mini_seen = stamp
+        self._mini_file(held, display, Path(frame['runtime']))
+
+    def main_shown(self, image):
+        """The preview window shows a picture: where it is the Composite, the viewer has it too."""
+        if not self.mini.isVisible() or image.isNull() or (self.panel.renderer.buffers.displayed or {}).get('key') != 'composite':
+            return
+        wanted = self.mini_wanted()
+        if wanted is not None:
+            self.mini_seen = wanted[3]
+            self.mini_view.set_image(QtGui.QImage(image)); self._mini_said(image)
+
+    def mini_drawn(self, width, height, data):
+        """A value being dragged, drawn by the program (cached_composite.drawers): the viewer has it at once. Where the preview
+        window shows the Composite, it comes from there (main_shown)."""
+        if self.mini.isVisible() and self.panel.renderer.buffers.key != 'composite':
+            self.mini_seen = None       # what is held is shown again, should the value be put back
+            image = QtGui.QImage(data, width, height, width * 4, QtGui.QImage.Format_RGBA8888).copy()
+            self.mini_view.set_image(image); self._mini_said(image)
+
+    def _mini_said(self, image):
+        self.mini_note.setText('%d x %d, as the preview window shows it.' % (image.width(), image.height()))
+
+    def _mini_convert(self, held, display, runtime, stamp):
+        """The Composite made ready to draw by a display process of the viewer's own, one picture at a time, the newest next."""
+        from .display_async import Stream
+        if self.mini_stream is None:
+            self.mini_stream = Stream(self)
+        if self.mini_stream.pending is not None:
+            return          # asked again once this one is there (_mini_converted)
+        self.mini_asked = stamp
+        width, height, pixels = held
+        try:
+            self.mini_stream.convert(pixels, width, height, 'beauty', display, runtime, self._mini_converted)
+        except (RuntimeError, ValueError) as exc:
+            self.mini_seen = stamp
+            self.mini_note.setText('Cannot show the Composite: ' + str(exc))
+
+    def mini_busy(self):
+        """Whether the viewer's picture is still being made ready; None where it is not open (cached_composite.viewers)."""
+        if not self.mini.isVisible():
+            return None
+        return self.mini_stream is not None and self.mini_stream.pending is not None
+
+    def _mini_converted(self, job):
+        data, width, height, error = job.outcome
+        job.deleteLater()
+        self.mini_seen = self.mini_asked
+        if error:
+            self.mini_note.setText('Cannot show the Composite: ' + str(error))
+            return
+        image = QtGui.QImage(data, width, height, width * 4, QtGui.QImage.Format_RGBA8888).copy()
+        self.mini_view.set_image(image); self._mini_said(image)
+        QtCore.QTimer.singleShot(0, self.mini_shown)
+
+    def mini_shown(self):
+        """On with the next, where there is one: the one there already, or one to be made."""
+        self.refresh_mini()
+        self.panel.renderer.buffers.compositor.shown()
+
+    def _mini_file(self, source, display, runtime):
+        """The same from a file, by the image tool: a runtime whose program or display process cannot take it from memory."""
         import subprocess
         import tempfile
         from . import native
         from .buffers import conversion
-        from .display import values as display_values
-        display = display_values(dict(values['display'], working_space=frame.get('snapshot', {}).get('asset_settings', {}).get('working_space', 'rec709')))
-        runtime = Path(frame['runtime'])
         try:
             with tempfile.TemporaryDirectory(prefix='MoonRayComposite-') as folder:
                 target = Path(folder) / 'composite.png'
@@ -1030,8 +1139,7 @@ class Editor(QtWidgets.QDialog):
                 if done.returncode or not target.is_file():
                     raise RuntimeError(done.stdout.decode('utf-8', errors='replace')[-200:])
                 image = QtGui.QImage(str(target)).copy()
-            self.mini_view.set_image(image)
-            self.mini_note.setText('%d x %d, as the preview window shows it.' % (image.width(), image.height()))
+            self.mini_view.set_image(image); self._mini_said(image)
         except Exception as exc:
             self.mini_note.setText('Cannot show the Composite: ' + str(exc))
 

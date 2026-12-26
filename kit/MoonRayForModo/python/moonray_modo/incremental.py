@@ -85,11 +85,21 @@ def _renders_curves(item):
     except (LookupError,RuntimeError,AttributeError,TypeError):return False
 
 
+def _judged_as(kind):
+    """The type an edited item is judged by. A native material added from Add Layer has a type of its own; it is a material
+    like the rest. MoonRay's display and light filters (a film, a Toon filter, a barn door) are as its lights are: read at each
+    reading (entities.collect), nothing of the meshes or the materials made from them. Another film chosen had the whole scene
+    read again, 1.4 s of Modo's thread on a car (2026-12-26)."""
+    if kind.startswith('material.dw.') or kind=='material.mtlx':return 'advancedMaterial'
+    from .entities import TYPE_PREFIX,catalog
+    if kind.startswith(TYPE_PREFIX) and (catalog().get(kind[len(TYPE_PREFIX):]) or {}).get('category') in ('displayfilter','lightfilter'):return 'lightMaterial'
+    return kind
+
+
 def classify(scene, identities, cache):
     if touches_particles(scene, identities, cache):
         return False
-    # A native material added from Add Layer has a type of its own; it is a material like the rest.
-    types={'advancedMaterial' if kind.startswith('material.dw.') or kind=='material.mtlx' else kind for kind in (scene.item(identity).type for identity in identities)}
+    types={_judged_as(scene.item(identity).type) for identity in identities}
     if 'mesh' in types and types<=LIGHTS|{'mesh'}:
         # Modo's evaluated geometry too, where each mesh's geometry is its own (own_geometry): the surfaces of the meshes
         # edited are read again, from themselves or from its render cache, the others kept (evaluated.capture); every
@@ -407,14 +417,28 @@ def refresh_transforms(scene,snapshot,identities=None,loose=()):
                 held=mesh.get('matrix')
                 mesh['matrix']=where(held,identity,lift if mesh.get('_ocean_plane') else None)
                 if mesh['matrix'] is not held:still(mesh,('matrix_close','matrix_frame'),mesh['matrix'])
-    placed=[]
-    for item in snapshot.get('extra_geometry',[]):
-        identity=item.get('source_item') or item['identity'].split('|')[0]
-        if targets is None or identity in targets:
-            held=item.get('matrix');item=dict(item,matrix=where(held,identity))
-            if item['matrix'] is not held:still(item,('matrix_close','matrix_frame'),item['matrix'])
-        placed.append(item)
-    snapshot['extra_geometry']=placed
+    def extra(entries):
+        placed=[]
+        for item in entries:
+            identity=item.get('source_item') or item['identity'].split('|')[0]
+            if targets is None or identity in targets:
+                held=item.get('matrix');item=dict(item,matrix=where(held,identity))
+                if item['matrix'] is not held:still(item,('matrix_close','matrix_frame'),item['matrix'])
+            placed.append(item)
+        return placed
+    snapshot['extra_geometry']=extra(snapshot.get('extra_geometry',[]))
+    data=snapshot.get('_evaluated_data')
+    if data is not None:
+        # What is kept of the scene as Modo evaluated it (host._snapshot, evaluated_extras) at the same places: an edit of a
+        # material makes the meshes from it again, and put a part that had been moved back where it was first read (2026-12-26).
+        def surface(held):
+            identity=held['source_item']
+            if identity in loose or not (targets is None or identity in targets):return held
+            now=where(held.get('matrix'),identity)
+            return held if now is held.get('matrix') else dict(held,matrix=now)
+        data=dict(data,surfaces=[surface(held) for held in data.get('surfaces') or ()])
+        if '_lines' in data:data['_lines']=(extra(data['_lines'][0]),data['_lines'][1])
+        snapshot['_evaluated_data']=data
 
 
 def out_of_place(scene,snapshot,loose=()):
@@ -502,7 +526,7 @@ def named_elsewhere(snapshot):
 # Parts of a scene sent that name items only as who they are, never by where they stand, or that are the items' own
 # records made new by a drag (placed_records): a light's light links, an object's settings and Cryptomatte name, a
 # MoonRay item naming another (a filter its light, a mesh light its mesh: written from that one's record).
-NAMES_ONLY=('lights','entities','asset_owners','production','native_light_links','cryptomatte_objects','motion_policies','warnings')
+NAMES_ONLY=('lights','entities','asset_owners','production','native_light_links','cryptomatte_objects','motion_policies','warnings','_notices_again')
 _PLACED={'key':None,'names':frozenset()}
 
 

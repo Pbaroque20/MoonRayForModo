@@ -119,7 +119,7 @@ class CachedDenoise(QtCore.QObject):
                 shutil.copyfile(str(self.result),str(target))
                 frame['files']['denoised_beauty']=target;frame['denoise_engine']=engine
                 self.cache.serial+=1;self.cache._request()
-                self.cache.notice.emit('Denoised Beauty ready')
+                self.cache.ready('Denoised Beauty ready')
                 # A composite that takes the denoised picture can be made now.
                 self.cache.compositor.again()
                 # And the display filters' buffers, over it (denoised_filters).

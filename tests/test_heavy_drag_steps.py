@@ -200,10 +200,15 @@ class RuntimeHashedOnce(unittest.TestCase):
                 self.assertTrue(persistent.supported(folder))
                 self.assertTrue(persistent.supported(folder))
                 self.assertEqual(len(hashed), 1)
-                # Another moonray.exe (another size and time): hashed again, and found not to be the one named.
+                # Another moonray.exe (another size and time): hashed again, on a thread and within seconds (disk_work.known),
+                # and found not to be the one named.
+                from moonray_modo import disk_work
                 (folder / 'moonray.exe').write_bytes(b'another moonray')
                 stat = (folder / 'moonray.exe').stat()
                 os.utime(folder / 'moonray.exe', ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
+                with mock.patch.object(disk_work, 'FRESH', 0.0):
+                    persistent.supported(folder)
+                self.assertTrue(disk_work.settled())
                 self.assertFalse(persistent.supported(folder))
                 self.assertEqual(len(hashed), 2)
 

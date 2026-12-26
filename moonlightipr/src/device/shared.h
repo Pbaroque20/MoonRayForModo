@@ -648,9 +648,12 @@ struct LaunchParams {
     float lensAngle;
     // A bokeh image (Camera::bokeh) as a table to draw lens points by: bokehSize + 1 sums over its rows (the last 1),
     // then for each row bokehSize + 1 sums across it; 0 for none.
+    // Or, with lens set, a vintage lens (Renderer::setLens): the lenstrace::Lens of vintage/lens_trace.h that the kernels made
+    // with ML_LENS trace glass by glass. It takes the image's place, having an iris of its own, and no field was added for it:
+    // this struct's size is in every kernel's code, and the others were not to be compiled again for a camera they never see.
     DevicePtr bokeh;
     unsigned bokehSize;
-    unsigned bokehPad;
+    unsigned lens;
     unsigned cameraProjection;      // 0 perspective, 1 fisheye, 2 spherical, 3 orthographic
     float cameraProjectionValues[4];
     float cameraShift[2];           // a perspective camera's film offset, in halves of the picture across and up

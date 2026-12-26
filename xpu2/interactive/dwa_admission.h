@@ -423,12 +423,11 @@ inline shade::DwaRecord admitDwa(const rdl::SceneObject& o, const DwaClass& c, M
                     const rdl::Attribute* a = o.getSceneClass().getAttribute(std::string(name(k)) + std::to_string(i));
                     if (!a->isBindable() || !o.getBinding(*a)) continue;
                     const unsigned stride = a->getType() == rdl::TYPE_RGB ? 3u : 1u;
-                    bindings->push_back(shade::MapBinding{unsigned(dwaInputOffset(k)) + stride * unsigned(i), bindRule(a->getType()),
-                                                          maps->reg(*o.getBinding(*a))});
+                    maps->bind(*o.getBinding(*a), unsigned(dwaInputOffset(k)) + stride * unsigned(i), bindRule(a->getType()), *bindings);
                 }
             else if (dwaInputOffset(k) >= 0 && bound(k)) {
                 const rdl::Attribute* a = o.getSceneClass().getAttribute(name(k));
-                bindings->push_back(shade::MapBinding{unsigned(dwaInputOffset(k)), bindRule(a->getType()), maps->reg(*o.getBinding(*a))});
+                maps->bind(*o.getBinding(*a), unsigned(dwaInputOffset(k)), bindRule(a->getType()), *bindings);
             }
     auto B = [&](unsigned k, bool d) { return has[k] ? get<rdl::Bool>(o, name(k)) : d; };
     auto I = [&](unsigned k, int d) { return has[k] ? get<rdl::Int>(o, name(k)) : d; };
@@ -493,7 +492,14 @@ inline shade::DwaRecord admitDwa(const rdl::SceneObject& o, const DwaClass& c, M
             need(debug >= 0, o.getName() + ": invalid glitter debug mode");
             u.glitterLayeringMode = unsigned(layering);
             u.glitterDebugMode = unsigned(debug);
-            if (maps) u.glitterTables = glitterTables(maps->pool, seed, u.glitterFlakeRandomness);
+            if (maps) {
+                // Once for each seed and randomness (Plan::flakeTables).
+                auto* made = maps->textures.flakes;
+                const std::pair<int, float> which{seed, u.glitterFlakeRandomness};
+                const auto at = made ? made->find(which) : decltype(made->find(which)){};
+                u.glitterTables = made && at != made->end() ? at->second : glitterTables(maps->pool, seed, u.glitterFlakeRandomness);
+                if (made) made->emplace(which, u.glitterTables);
+            }
         }
     }
     hint(shade::HintFuzz, has[KShowFuzz] && B(KShowFuzz, false));
@@ -1076,7 +1082,8 @@ struct DwaTreeBuilder {
         auto it = records.find(&o);
         if (it != records.end()) return it->second;
         std::vector<shade::MapBinding> bindings;
-        const shade::DwaRecord r = admitDwa(o, *dwaClass(o.getSceneClass().getName()), &maps, &bindings);
+        shade::DwaRecord r = admitDwa(o, *dwaClass(o.getSceneClass().getName()), &maps, &bindings);
+        maps.settle(reinterpret_cast<float*>(&r.in));  // (what its maps give everywhere, as a hit would set it: applyBindings)
         if (r.u.glitterTables != shade::GlitterNone) {
             glitter = true;
             if (r.u.glitterSpace == shade::GlitterReferenceSpace) refP = true;
@@ -1093,7 +1100,7 @@ struct DwaTreeBuilder {
     // A combinator's bound values (value[] offsets): the listed attributes' maps.
     void nodeBindings(const rdl::SceneObject& o, const std::vector<std::pair<std::string, unsigned>>& attrs, shade::DwaNode& n) {
         std::vector<shade::MapBinding> bindings;
-        maps.bindingsOf(o, attrs, bindings);
+        maps.bindingsOf(o, attrs, bindings, n.value);
         n.bindings = addBindings(bindings);
         n.bindingCount = unsigned(bindings.size());
     }

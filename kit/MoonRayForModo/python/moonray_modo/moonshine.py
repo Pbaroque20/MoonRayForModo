@@ -2,6 +2,7 @@
 # Copyright 2026 Raphael Tobar
 """MoonShine material and ordered BSDF-layer serialization."""
 import math
+from functools import lru_cache
 
 # MoonRay's gamma map that takes a colour to its square root.
 TINT_GAMMA = 2.0
@@ -50,6 +51,7 @@ def dielectric(cosine,straight):
 MODO_RISE=((math.cos(math.radians(65)),.083),(math.cos(math.radians(75)),.289))
 
 
+@lru_cache(maxsize=4096)
 def fresnel_match(straight,rise):
     """The reflectance to give MoonRay's specular layer so that its rise toward the edge is nearest Modo's.
 
@@ -82,6 +84,7 @@ PRINCIPLED_RISE=((1.0,0.0),(math.cos(math.radians(40)),.001),(math.cos(math.radi
 PRINCIPLED_FITTED=.01
 
 
+@lru_cache(maxsize=4096)
 def principled_match(straight,rise):
     """(reflectance, weight) of MoonRay's specular layer nearest a Principled highlight that reflects straight on
     what it does there and rises toward the edge as Modo's does (rise of 1 for the whole rise). MoonRay's layer rises

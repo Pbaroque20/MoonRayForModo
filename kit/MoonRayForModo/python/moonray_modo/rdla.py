@@ -676,7 +676,8 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     coordinates_.alias(render_meshes)
     multi_crypto=crypto and cryptomatte.multiple(scene)
     if multi_crypto and not scene.get('_crypto_categories'):
-        raise ValueError('Multiple Cryptomatte categories require a matching category-enabled runtime')
+        raise ValueError('This scene has more than one Cryptomatte, and the MoonRay in use writes one in a render. Keep one of them '
+                         "in the scene's outputs, or choose the kit's own runtime as the MoonRay folder in the preferences")
     # Fog, from a VDB or in a MoonRay box or sphere, is in the mattes as MoonRay with the plugin's patch has it.
     matted=render_meshes+scene.get('extra_geometry',[])+(entities.volume_shapes(scene) if crypto and cryptomatte.volumes() else [])
     # Cryptomatte in Its Own File (Output Renders): its outputs, and the object IDs they are made from, in a file beside
@@ -704,7 +705,8 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     native_index = [1000000000]
     # Each material's Shader Tree displacement, (height, distance), for its NormalDisplacement below.
     shader_displacement = {}
-    from . import graph as graph_module
+    from . import graph as graph_module, material_text
+    around = material_text.circumstances()
     noted = None
     for index, (tag, material) in enumerate(sorted(materials.items())):
         # What the Shader Tree's displacement layers make, noted by graph.bindings as each material is written (the
@@ -714,8 +716,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         graph_module.DISPLACEMENT = noted[1]
         if clay:material=dict(clay)
         if material.get('material_stack'):
-            from .moonshine import emit_stack
-            emit_stack([absorption.surface(child) for child in material['material_stack']],tag,index,lines,native_library,native_index)
+            material_text.emit_stack([absorption.surface(child) for child in material['material_stack']],tag,index,lines,native_library,native_index,around)
             continue
         if material.get('node_graph'):
             from .nodes import emit as emit_graph
@@ -866,6 +867,8 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     receiver_records += [('material', tag, value.get('rdl_layer_links', {})) for tag, value in sorted(scene.get('materials', {}).items())]
     for prefix, identity, settings in receiver_records:
         spared = set(settings.get('shadow_receivers') or [])
+        if not spared:
+            continue
         found = [place for place, held in enumerate(render_meshes) if held.get('faces') and 'instances' not in held
                  and (held.get('source_item') or str(held.get('identity', '')).split('|')[0]) in spared]
         receivers = ['RdlMeshGeometry("/modo/mesh/%d")' % place for place in found]
@@ -1350,6 +1353,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
             continue
         if not isinstance(key, str) or not key.replace('_', '').isalnum() or not isinstance(value, (bool, int, float)):
             continue
+        # A dwVintageCamera's lens is sized in metres, as Modo's scene is; the lights keep what they had (light_power).
+        if key == 'scene_scale' and entities.traced_vintage(scene):
+            continue
         opening = len(lines) - 1 - lines[::-1].index('SceneVariables {')
         lines[opening:] = [line for line in lines[opening:] if not line.startswith('  [%s] = ' % string(key))]
         lines.append('  [%s] = %s,' % (string(key), ('true' if value else 'false') if isinstance(value, bool) else str(value) if isinstance(value, int) else number(value)))
@@ -1443,8 +1449,13 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         # A display filter is shown: the filters are written, with what they take in.
         if any(key.startswith(entities.FILTER_PREFIX) for key in preview_files):
             display_filter_lines(scene, lines, next(path for key, path in preview_files.items() if key.startswith(entities.FILTER_PREFIX)))
+        else:
+            entities.emit_front_filters(scene, lines)
         for key,path in preview_files.items():
-            available=outputs.preview(scene)
+            # Each asked for by its own name: realtime has the beauty and the buffer looked at alone (outputs.preview), and
+            # the scene names the beauty whichever that is (render._begin_pass). Asked as the scene names it, every other
+            # buffer ended MoonRay's realtime with "Unknown preview buffer" (0.6.4.2 and before).
+            available=outputs.preview(dict(scene,preview_buffer=key))
             if key not in available:raise ValueError('Unknown preview buffer')
             if not path:raise ValueError('Missing preview buffer output path')
             lines += ['RenderOutput(%s) {'%string('/modo/preview/'+key),
@@ -1522,8 +1533,9 @@ def shared_locals(lines):
     variables"). The blocks' names are declared once, at the top, and each block sets them instead; as the blocks run
     one after another, each still sees only what it set."""
     names = []
-    for index, line in enumerate(lines):
-        found = BLOCK_LOCAL.match(line)
+    # (The few lines that may be one found first: a car's scene has 20,000.)
+    for index in [i for i, line in enumerate(lines) if 'local ' in line]:
+        found = BLOCK_LOCAL.match(lines[index])
         if found:
             if found.group(2) not in names:
                 names.append(found.group(2))

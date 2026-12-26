@@ -111,6 +111,17 @@ def descriptors(materials):
     return result
 
 
+def asked(materials):
+    """What each material asks of the meshes that wear it, of their UVs: {tag: (its own UV map, the coordinate keys of its
+    layers)}. A layer's key names all that its coordinates are worked out from (key): anything else of it, an image's gamma or a
+    noise's colours, is no reason to read a mesh again."""
+    result = {}
+    for tag, material in materials.items():
+        maps = material.get('textures') or {}
+        result[tag] = (material.get('uv_map') or (next(iter(maps.values())).get('uv_map') if maps else '') or '', sorted(descriptors({tag: material})))
+    return result
+
+
 def transform(point, matrix):
     return [sum(point[j] * matrix[j*4+i] for j in range(3)) + matrix[12+i] for i in range(3)]
 

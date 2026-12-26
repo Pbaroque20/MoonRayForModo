@@ -257,6 +257,51 @@ class TextureDemand(unittest.TestCase):
             sys.modules.pop('moonray_modo.scene_setup', None)
 
 
+class AnotherCameraChosen(unittest.TestCase):
+    """The picture's scene shown again as it is, nothing edited since, only while it is seen through the camera the preview now
+    looks through. With RT on in XPU2 or MoonRay XPU, another camera chosen in the preview's list showed the old view again
+    (0.6.4 to 0.6.4.2; found 2026-12-24)."""
+    def setUp(self):
+        self.chosen, self.rendered, self.through = '', 'camera006', []
+        modo = types.ModuleType('modo')
+        modo.Scene = lambda: 'scene'
+        before = sys.modules.get('modo')
+        sys.modules['modo'] = modo
+        self.addCleanup(lambda: sys.modules.__setitem__('modo', before) if before is not None else sys.modules.pop('modo', None))
+        space = methods('_unchanged_scene')
+
+        @contextlib.contextmanager
+        def through(identity):
+            self.through.append(identity)
+            yield
+        # host.rendered_camera names the camera chosen for the preview (host.through) before the scene's own.
+        space['host'] = SimpleNamespace(through=through, rendered_camera=lambda scene: SimpleNamespace(id=self.through[-1] or self.rendered))
+        self.scene = {'camera': {'identity': 'camera006'}}
+        self.panel = SimpleNamespace(_kept_capture=self.scene, _following=True, changes=SimpleNamespace(registered=True, full=False, items=set()),
+                                     _preview_blurred=lambda: False, _capture_key=lambda: 'key', _kept_key='key', _preview_camera=lambda: self.chosen)
+        self.unchanged = lambda: space['_unchanged_scene'](self.panel)
+
+    def test_shown_again_through_the_same_camera(self):
+        self.assertIs(self.unchanged(), self.scene)
+        self.chosen = 'camera006'  # the render camera, by its own name in the list
+        self.assertIs(self.unchanged(), self.scene)
+
+    def test_read_again_through_another(self):
+        self.chosen = 'camera031'
+        self.assertIsNone(self.unchanged())
+        # Another camera made the scene's own.
+        self.chosen, self.rendered = '', 'camera031'
+        self.assertIsNone(self.unchanged())
+
+    def test_read_again_where_it_cannot_be_told(self):
+        self.scene['camera'] = None
+        self.assertIsNone(self.unchanged())
+
+    def test_the_meshes_read_are_kept(self):
+        # The camera is no part of what the reading kept is held for: only the camera is read anew, not a car's meshes.
+        self.assertNotIn('camera', node(PANEL, '_capture_key')[1].replace('(the engine at', ''))
+
+
 class Wired(unittest.TestCase):
     def test_rt_on_reads_through_it(self):
         self.assertIn('scene=self._capture_preview(self._followed_reading())', node(PANEL, 'render_once')[1])

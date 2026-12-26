@@ -138,24 +138,25 @@ def read_environment(scene, environment, warnings, lights=True, read=None, child
                 path = Path(channel(clip,'filename',''))
                 if not path.is_absolute() and getattr(scene,'filename',None):
                     path = Path(scene.filename).parent/path
-                if not path.is_file():
+                facts=textures.tile_facts(path) if '<UDIM>' not in path.name else []
+                if not facts:
                     raise ValueError('missing image '+str(path))
                 space = channel(clip,'colorspace','(default)')
                 if entry['image_channel']=='use':
                     # Modo's image layers use their alpha by default; an image with none (any HDR) has nothing to use.
                     from .environment_layers import has_alpha
                     if not has_alpha(path):entry['image_channel']='ignore'
-                entry.update(kind='image',color_space=space,path=str(path.resolve()),mtime=path.stat().st_mtime_ns,
-                    size=path.stat().st_size, matrix=world_matrix(locator),
+                entry.update(kind='image',color_space=space,path=str(textures.asset_path(path)),mtime=facts[0][2],
+                    size=facts[0][1], matrix=world_matrix(locator),
                     srgb=space=='sRGB' or (space=='(default)' and path.suffix.lower() not in ('.exr','.hdr','.tx')))
                 flips=None if projected else flipped_across(entry)
                 if flips:
                     # Horizontal or Vertical Wrap -1 (or both), nothing else changed: the image mirrored at its full
                     # size (mirrored_image), rather than baked small with the layered environments, which smeared an
                     # HDRI's sun and lit the scene wrongly; and a vertical flip there smeared the top row over the sky.
-                    mirrored=mirrored_image(path,*flips)
-                    entry.update(path=str(mirrored),mtime=mirrored.stat().st_mtime_ns,size=mirrored.stat().st_size,
-                                 scale=[1.0,1.0],transformed=False,mirrored_from=str(path.resolve()))
+                    mirrored=mirrored_image(path,*flips);facts=textures.tile_facts(mirrored)
+                    entry.update(path=str(mirrored),mtime=facts[0][2],size=facts[0][1],
+                                 scale=[1.0,1.0],transformed=False,mirrored_from=str(textures.asset_path(path)))
             else:
                 raise ValueError('unsupported environment layer type '+layer.type)
             stack.append(entry)
@@ -263,7 +264,17 @@ def flipped_across(entry):
     return (scale[0]==-1.0,scale[1]==-1.0)
 
 
+MIRRORED={}
+
+
 def mirrored_image(path,across=True,down=False):
+    """_mirrored_image, the one made before taken as there in an edit's reading (textures.known_files)."""
+    key=(str(path),bool(across),bool(down))
+    if not textures.files_known() or key not in MIRRORED:MIRRORED[key]=_mirrored_image(path,across,down)
+    return MIRRORED[key]
+
+
+def _mirrored_image(path,across=True,down=False):
     """An image mirrored left to right (across) and or top to bottom (down) at its full size, made once with the runtime's oiiotool and kept in the texture
     cache, named by the image's path, size and time: an HDR one (.hdr, .exr, .tx) as a float EXR, any other as a PNG of
     its own depth, so that how its colours are read does not change."""

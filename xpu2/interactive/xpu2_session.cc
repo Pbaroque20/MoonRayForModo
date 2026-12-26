@@ -39,6 +39,7 @@
 #include "../../native-port/modo_scene_memory.h"
 #include "../../moonlightipr/session/display_lut.h"
 #include "../../native-port/modo_shared_image.h"
+#include "../../native-port/modo_film_image.h"
 #include <OpenImageIO/imageio.h>
 #include "aov_write.h"
 #include "aov_deep_write.h"
@@ -310,18 +311,21 @@ std::string oneLine(std::string text) {
 struct Programs {
     std::string uniform, material, chain, maps, lights, lobes, volumes, dwa, dwaLobes, extras, volumeMaps;
     std::string rhea;  // Rhea's light alone (async_rhea.cu); none in a folder made before it
+    std::string lens;  // a vintage camera's lens (async_lens.cu), made ready for the first scene that has one; none before it
 };
 // Those files in the order Programs holds them.
 std::vector<fs::path> programFiles(const fs::path& folder) {
     return {folder / "async_gpu.ptx", folder / "material" / "async_material.ptx", folder / "adaptive" / "async_adaptive.ptx",
             folder / "maps" / "async_maps.ptx", folder / "lights" / "async_lights.ptx", folder / "lobes" / "async_lobes.ptx",
             folder / "volumes" / "async_volumes.ptx", folder / "dwa" / "async_dwa.ptx", folder / "dwalobes" / "async_dwalobes.ptx",
-            folder / "extras" / "async_extras.ptx", folder / "volumemaps" / "async_volumes.ptx", folder / "rhea" / "async_rhea.ptx"};
+            folder / "extras" / "async_extras.ptx", folder / "volumemaps" / "async_volumes.ptx", folder / "rhea" / "async_rhea.ptx",
+            folder / "lens" / "async_lens.ptx"};
 }
 Programs programs(const fs::path& folder) {
     const std::vector<fs::path> f = programFiles(folder);
     return {fileText(f[0]), fileText(f[1]), fileText(f[2]), fileText(f[3]), fileText(f[4]), fileText(f[5]), fileText(f[6]), fileText(f[7]),
-            fileText(f[8]), fileText(f[9]), fileText(f[10]), fs::exists(f[11]) ? fileText(f[11]) : std::string()};
+            fileText(f[8]), fileText(f[9]), fileText(f[10]), fs::exists(f[11]) ? fileText(f[11]) : std::string(),
+            fs::exists(f[12]) ? fileText(f[12]) : std::string()};
 }
 
 // card: the graphics card, CUDA's numbering (multi_device.h).
@@ -346,6 +350,7 @@ std::unique_ptr<async::GpuLane> gpuLane(const Programs& p, std::function<void(un
     options.dwaLobesPtx = p.dwaLobes;
     options.extrasPtx = p.extras;
     options.rheaPtx = p.rhea;
+    options.lensPtx = p.lens;
     return std::make_unique<async::GpuLane>(p.uniform, p.material, p.chain, options);
 }
 
@@ -587,16 +592,22 @@ int compileShaders(const fs::path& folder) {
         // Memory (CompileGuard): not begun without the RAM it needs, stopped before the machine runs short.
         CompileGuard guard;
         if (!guard.room()) return 3;
-        // Rhea's light too (async_rhea.cu, half a minute), which otherwise compiles beside a realtime session's first drags. It
-        // is not in the mark: a machine that has the rest compiled is not told to compile again for it.
+        // Rhea's light too (async_rhea.cu, half a minute), which otherwise compiles beside a realtime session's first drags, and
+        // a vintage camera's lens (async_lens.cu), which otherwise compiles as the first scene with one is made ready. Neither
+        // is in the mark: a machine that has the rest compiled is not told to compile again for it.
+        auto compile = [&](int card) {
+            const auto lane = gpuLane(p, progress, card);
+            lane->rheaLightReady(true);
+            lane->lensAhead();
+        };
         if (missing.empty()) {
-            gpuLane(p, progress, 0)->rheaLightReady(true);
+            compile(0);
             kinds.insert(cardKind(0));
         }
         for (const auto& [card, kind] : missing) {
             std::printf("MoonRay XPU2 shaders: graphics card %d (%s)\n", card, kind.c_str());
             std::fflush(stdout);
-            gpuLane(p, progress, card)->rheaLightReady(true);
+            compile(card);
             kinds.insert(kind);
             markCompiled(p, kinds);
         }
@@ -2412,7 +2423,7 @@ bool envOn(const char* name, bool otherwise) {
 // on the session's picture).
 class FadingShared {
 public:
-    ModoSharedImage image;
+    ModoFilmImage image;  // through a dwVintageFilter's film while the kit looks at one: the last thing done to a picture
     ~FadingShared() {
         stop = true;
         if (ticker.joinable()) ticker.join();
@@ -2505,9 +2516,7 @@ public:
     // nothing of that key and size on screen, or no fade (seconds 0).
     bool begin(const std::string& key, unsigned width, unsigned height, double seconds, std::mutex& lock) {
         const size_t n = size_t(width) * height;
-        if (!(seconds > 0) || lastKey != key || lastW != width || lastH != height || !image.picture() || image.pictureBytes() != n * 3 * sizeof(float))
-            return false;
-        f.from.assign(image.picture(), image.picture() + n * 3);
+        if (!(seconds > 0) || lastKey != key || lastW != width || lastH != height || !image.last(f.from, n * 3)) return false;
         f.key = key, f.w = width, f.h = height, f.seconds = seconds, f.began = std::chrono::steady_clock::now();
         f.haveTarget = false, f.pictures = 0, f.ticks = 0, f.active = true;
         if (!running) {
@@ -2906,6 +2915,11 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         hasWaiting_ = false;
     }
+    // Whether every picture asked for is out.
+    bool idle() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return !busy_ && !hasWaiting_;
+    }
     // The picture waiting let go, and the one in hand finished.
     void flush() {
         std::unique_lock<std::mutex> lock(mutex_);
@@ -3099,12 +3113,15 @@ int session(const Args& args, const fs::path& directory) {
     std::unique_ptr<async::Renderer> renderer;
     double deviceRatio = 0;  // the lanes' measured rate ratio, from one scene's renderer to the next
     cpu::PlanView gpuPlan;
+    bool gpuButLook = false;  // the card's scene is the one being drawn but for materials edited, and the camera moved, since
     bool gpuUsable = true;  // the GPU lane renders the scene (cpuOnly empty)
     // Realtime's denoised pictures (RealtimeDenoiser), made once one is asked for. The shared picture is the session's
     // and the denoiser's both, one at a time; the denoiser's goes out only while its frame is the one rendering. (The
     // lock before the picture: its fade's ticker holds it till the picture is gone.)
     std::mutex sharedMutex;
     FadingShared shared;
+    // The film the kit looks at (film.txt in the session's folder: modo_film_image.h's line; none: the pictures as they are).
+    if (useShared) shared.image.watch(directory / "film.txt");
     Outlines outlines(envOn("MOONRAY_MODO_BUCKETS", false));
     Checkpoints checkpoints;  // Safe Denoising's saves
     std::string liveId;
@@ -3168,9 +3185,22 @@ int session(const Args& args, const fs::path& directory) {
     // At every command, before anything is drawn for it. All it asks is the scene's, so that it changes with an edit, with the
     // style, or where the card's program turned out not to be had, never from one step of a drag to the next. The cells made
     // for the other look are set aside under their scene's key first (rhea/rhea_cache.h).
+    // Rhea is cold: no whole frame of XPU2's has taught the store since it was last emptied (a scene opened, a light changed).
+    // The kit says "Warming light cache" then (the user, 2026-12-25: "when Rhea is cold, the status indicator should say" so),
+    // not how much of the view is known: the light alone's first picture, traced with the store empty, counts as known by what
+    // its rays met, and said 90% of the user's Cobra with not one cell learned. The scenes whose stores were taught whole, by
+    // their keys: one taken back (rheaCache) is warm if it was when it was put by.
+    bool rheaCold = true;
+    std::set<std::string> rheaTaught;
+    auto rheaPutBy = [&] {
+        if (rheaCold) rheaTaught.erase(rheaCache.liveKey);
+        else rheaTaught.insert(rheaCache.liveKey);
+        rheaCache.park(rheaView.store);
+        rheaCold = true;
+    };
     auto rheaSetLook = [&] {
         const std::string why = rheaLightNot();
-        if (rheaView.op.light != why.empty()) rheaCache.park(rheaView.store), rheaView.look(why.empty());
+        if (rheaView.op.light != why.empty()) rheaPutBy(), rheaView.look(why.empty());
         if (!scene.plan || !scene.plan->realtime || why == rheaLookSaid) return;
         rheaLookSaid = why;
         if (why.empty()) std::printf("MoonRay XPU2: Rhea: its look: live materials (the light alone kept, each material drawn for the view)\n");
@@ -3208,8 +3238,15 @@ int session(const Args& args, const fs::path& directory) {
         const char* v = std::getenv("XPU2_SESSION_RHEA_DRAG_FADE_IN");
         return v ? std::clamp(std::atof(v), 0.0, 10.0) : 0.0;
     }();
+    // A material's edit: shown at once (0, the default). With the cache's fade its new look stood on screen 0.9 s after the
+    // edit, not 0.4 (the user, 2026-12-26: "fix the delay ... also material updates/changes").
+    const double rheaEditFade = [] {
+        const char* v = std::getenv("XPU2_SESSION_RHEA_EDIT_FADE");
+        return v ? std::clamp(std::atof(v), 0.0, 10.0) : 0.0;
+    }();
     double rheaFadeSeconds = rheaCacheFade;  // the fade rheaFadeIn begins: the cache's, or a drag's first step's
     bool rheaWasDragging = false;            // the last command was a drag's step
+    std::vector<std::uint8_t> rheaPulled;    // the objects whose materials' values are pulled (materialsGone, step upon step)
     // The GPU's launches out (a stopped frame's, abandoned: RenderOptions::abandonOnCancel) finished, every card's.
     auto drainGpu = [&] {
         if (!gpu) return;
@@ -3313,10 +3350,10 @@ int session(const Args& args, const fs::path& directory) {
     };
     double rheaKnown = 0;      // the share of the last phase one's rays the store knew
     // Rhea's state for the kit's status line (native.execution_status, in place of XPU2's): how much of the view the store
-    // knew, and whether XPU2 is teaching it now. "@@MODO_XPU2 RHEA <known percent> <learning 0|1>".
+    // knew, whether XPU2 is teaching it now, and whether it is cold. "@@MODO_XPU2 RHEA <known percent> <learning 0|1> <cold 0|1>".
     auto rheaStatus = [&](double known, bool learning) {
         char line[64];
-        std::snprintf(line, sizeof line, "@@MODO_XPU2 RHEA %d %d", int(std::lround(std::clamp(known, 0.0, 1.0) * 100.0)), learning ? 1 : 0);
+        std::snprintf(line, sizeof line, "@@MODO_XPU2 RHEA %d %d %d", int(std::lround(std::clamp(known, 0.0, 1.0) * 100.0)), learning ? 1 : 0, rheaCold ? 1 : 0);
         modoProtocolLine(line);
     };
     const double rheaDragWait = [] {
@@ -3459,8 +3496,10 @@ int session(const Args& args, const fs::path& directory) {
                 gpu->use();
                 return gpu->rheaSmooth(nodes, light, sp, passes);
             };
-        // The light alone's points shaded there too (rhea/DESIGN.md 52). XPU2_SESSION_RHEA_LIGHT_CARD=0: on the CPU.
-        if (rheaView.op.light && rheaCardStore && envOn("XPU2_SESSION_RHEA_LIGHT_CARD", true))
+        // The light alone's points shaded there too (rhea/DESIGN.md 52), their colours and reflections by the plan's own
+        // materials, where they are others than those the card's scene was made with; it shaded an edit's first pictures by the
+        // old ones. XPU2_SESSION_RHEA_LIGHT_CARD=0: on the CPU, as where the card cannot take them.
+        if (rheaView.op.light && rheaCardStore && envOn("XPU2_SESSION_RHEA_LIGHT_CARD", true) && gpu->rheaMaterials(scene.plan))
             ow.cardLight = [&](const rhealight::Job& job, const rhealight::Ask* asks, size_t count, const std::function<void()>& meanwhile) {
                 gpu->use();
                 return gpu->rheaLight(job, asks, count, meanwhile);
@@ -3779,7 +3818,7 @@ int session(const Args& args, const fs::path& directory) {
     const bool displayHere = envOn("XPU2_SESSION_DISPLAY", true);
     DisplayTable displayTable;
     auto displayDrawn = [&]() -> bool {
-        if (!displayHere) return false;
+        if (!displayHere || shared.image.films()) return false;  // (a film is made of the numbers, and drawn by itself)
         std::string path;
         {
             std::ifstream f(directory / "display.txt");
@@ -3796,7 +3835,8 @@ int session(const Args& args, const fs::path& directory) {
     // then the GPU's new camera, and only then the picture). From the CPU's scene and the surfaces' colours alone, in the
     // view the kit shows where it is the beauty or the denoised beauty: shown as it is (the surfaces' colours are smooth;
     // the denoiser is the GPU's), and in the denoised view the picture later fades start from. False: not shown here.
-    auto rheaEarlyPhaseOne = [&]() -> bool {
+    // edited: a material's edit, drawn in one go as a drag's step is: its three rings had it whole in half a second, not a quarter.
+    auto rheaEarlyPhaseOne = [&](bool edited) -> bool {
         if (!useShared || !scene.plan || !scene.cpuScene) return false;
         rheaReadDraft();
         std::string key = "beauty", selected;
@@ -3841,7 +3881,7 @@ int session(const Args& args, const fs::path& directory) {
         bool shownStage = false;
         // A drag's step shows its coarse picture and its finished one, not the rings between (each one the kit's to read
         // and draw while the drag goes on). XPU2_SESSION_RHEA_DRAG_RINGS=1: the rings too.
-        const bool ringsShown = !rheaDragStep || envOn("XPU2_SESSION_RHEA_DRAG_RINGS", false);
+        const bool ringsShown = !(rheaDragStep || edited) || envOn("XPU2_SESSION_RHEA_DRAG_RINGS", false);
         rheaView.onStage = [&](const async::RenderResult& picture) {
             ++stage;
             if ((stage == 1 || ringsShown) && ready()) {  // a ring's picture the kit has no room for yet is left out
@@ -3911,9 +3951,9 @@ int session(const Args& args, const fs::path& directory) {
                         double(ow.lightMatters) / double(ow.lightPoints), unsigned(ow.lightLongest / ow.lightCalls), gpu ? gpu->rheaLightTiles() : size_t(0));
         if (ow.op.light)
             std::printf("MoonRay XPU2: Rhea: phase one's threads: materials %.0f ms, reflections %.0f ms (%lld rays), lights %.0f ms (%lld rays); "
-                        "environment blurred %zu times, last %.0f ms\n",
+                        "environment blurred %zu times, last %.0f ms; %u of %u materials without maps looked up by their angle (worked out in %.0f ms)\n",
                         double(ow.matterNs.load()) * 1e-6, double(ow.meetsNs.load()) * 1e-6, ow.meetsRays.load(), double(ow.glintsNs.load()) * 1e-6, ow.glintsRays.load(),
-                        ow.roughSky.made, ow.roughSky.seconds * 1e3);
+                        ow.roughSky.made, ow.roughSky.seconds * 1e3, ow.angles.count(), ow.angles.asked, ow.angles.seconds * 1e3);
         if (rheaCardStore)
             std::printf("MoonRay XPU2: Rhea: phase one's lookups on the card: %zu of %zu rays (store sent %.2f MB, %.1f ms with the view)\n",
                         ow.cardLooked, ow.rays, rheaCardSent / 1048576.0, rheaCardSyncSeconds * 1e3);
@@ -4188,6 +4228,7 @@ int session(const Args& args, const fs::path& directory) {
             try {
                 const auto began = Clock::now();
                 const bool fresh = scene.changed;
+                const cpu::PlanView planBefore = scene.plan;
                 // The renderer's workers hold the CPU scene that is about to be made again.
                 if (fresh) {
                     outlines.watch(nullptr, id, 0, 0);
@@ -4216,13 +4257,16 @@ int session(const Args& args, const fs::path& directory) {
                 rheaKeyed();
                 scene.prepare();
                 scene.alongside = nullptr;
+                if (fresh) gpuButLook = gpuPlan && (gpuPlan == planBefore || gpuButLook) && (scene.cameraFrom || !scene.materialsGone.empty());
                 // XPU2 RT (Rhea): an edit other than the camera alone forgets what Rhea holds (its meshes or light may differ).
                 // The camera alone whose plan had to be made again (geometry tessellated for the camera: the user's dragon
                 // over a displaced sea, 2026-11-22, "there's no fade") keeps it all: the last picture to warp, the store.
                 // The kit's flush first (rhea/rhea_cache.h: Flush / Clear Radiance Cache), then the store forgotten at an edit
                 // set aside under its scene's key, and a realtime scene's store taken back where its key was kept.
-                if (rheaWanted && rheaCache.on() && rheaCache.flushAsked(rheaView.store))
+                if (rheaWanted && rheaCache.on() && rheaCache.flushAsked(rheaView.store)) {
+                    rheaCold = true, rheaTaught.clear();
                     std::printf("MoonRay XPU2: Rhea: radiance cache flushed\n");
+                }
                 // Materials alone edited: the light the store holds is still the scene's but where those materials are, so all
                 // the rest is kept, and phase one draws the edit from it at once, ahead of the card's new scene; XPU2's samples
                 // follow over it. (The user, 2026-12-23: "near immediate feedback like MoonLightIPR". The store was let go
@@ -4238,19 +4282,44 @@ int session(const Args& args, const fs::path& directory) {
                 const bool rheaAgain = rheaWanted && fresh && scene.cameraFrom && !rheaDragStep && !rheaWasDragging && !rheaView.store.empty() &&
                                        scene.plan && scene.plan->realtime && !rheaView.movedSince(*scene.plan);
                 if (rheaAgain) rheaView.forgetSeen();
-                if (rheaKeeps) {
+                // A value of a material pulled in Modo (the kit marks each step, as it does a camera drag's): phase one alone for
+                // each step, finished before the next is taken up, and XPU2's frame with the release. Each step stopped the one
+                // before it, so that while a colour was pulled nothing of it was seen. The light the store holds stands meanwhile
+                // (Realtime::materialsEdited) and is let go of once, at the release, for every material pulled.
+                const bool rheaPull = rheaKeeps && rheaDragStep && rheaView.op.light;
+                std::vector<std::uint8_t> rheaLetsGo;  // the objects whose light the store lets go of, after this command's first picture
+                if (rheaKeeps && !rheaPulled.empty() && rheaPulled.size() == scene.materialsGone.size())
+                    for (size_t g = 0; g < rheaPulled.size(); ++g) rheaPulled[g] |= scene.materialsGone[g];
+                else if (rheaKeeps) rheaPulled = scene.materialsGone;
+                // The store let go of the light it was drawn with, on the objects whose materials were edited.
+                const auto rheaLetGo = [&](const std::vector<std::uint8_t>& of) {
                     const auto keepBegan = Clock::now();
                     const size_t cellsBefore = rheaView.store.cells();
-                    rheaView.materialsEdited(scene.materialsGone, rheaKeptWeight);
-                    rheaCache.liveKey.clear();  // its scene's key is made after the first picture (below)
+                    rheaView.store.forget(of, rheaKeptWeight);
                     size_t objects = 0;
-                    for (const std::uint8_t g : scene.materialsGone) objects += g;
+                    for (const std::uint8_t g : of) objects += g;
                     std::printf("MoonRay XPU2: Rhea: materials alone changed, on %zu objects: %zu of the store's %zu cells kept, in %.1f ms\n", objects,
                                 rheaView.store.cells(), cellsBefore, std::chrono::duration<double>(Clock::now() - keepBegan).count() * 1000.0);
+                };
+                // (Before the picture where that would show their old look: skin's colour as seen, kept in the store.)
+                const bool rheaOldLook = rheaKeeps && rheaView.store.showsColourOf(rheaPulled);
+                if (rheaOldLook) rheaLetGo(rheaPulled);
+                if (rheaPull) {
+                    rheaView.materialsEdited();
+                    rheaCache.liveKey.clear(), rheaKeyLater = false;  // (its scene's key: made with the release)
+                } else if (rheaKeeps) {
+                    rheaView.materialsEdited();
+                    if (!rheaOldLook) rheaLetsGo = rheaPulled;
+                    rheaCache.liveKey.clear();  // its scene's key is made after the first picture (below)
+                } else if (!rheaDragStep && (!fresh || scene.cameraFrom) && !rheaPulled.empty() && !rheaView.store.empty()) {
+                    // The release of the last value sent: its picture stands, the light it was drawn with lets go.
+                    rheaLetsGo = rheaPulled;
+                    rheaKeyLater = true;
                 }
+                if (!rheaDragStep || (fresh && !rheaPull && !scene.cameraFrom)) rheaPulled.clear();
                 if (rheaWanted && fresh && !scene.cameraFrom && !rheaKeeps) {
                     if (!scene.cameraEdit) {
-                        rheaCache.park(rheaView.store);
+                        rheaPutBy();
                         rheaView.reset();
                         rheaCache.liveKey.clear();
                     }
@@ -4277,6 +4346,7 @@ int session(const Args& args, const fs::path& directory) {
                         if (!from.empty()) {
                             // Drawn by phase one from the store at the first frame, the camera where it was or not.
                             rheaView.forgetSeen();
+                            rheaCold = from != "disk" && !rheaTaught.count(key);  // (a file is written as a whole frame ends)
                             std::printf("MoonRay XPU2: Rhea: radiance cache taken back from %s: %zu cells (scene key %s in %.3f s, %.0f MB hashed%s)\n",
                                         from.c_str(), rheaView.store.cells(), key.c_str(), keySeconds, (rheaCache.keys.hashedBytes - hashedBefore) / 1048576.0,
                                         from == "disk" ? (", read in " + std::to_string(rheaCache.lastSeconds) + " s").c_str() : "");
@@ -4286,6 +4356,9 @@ int session(const Args& args, const fs::path& directory) {
                         }
                     }
                 }
+                // Cold: said before the first picture, which takes a second or more with the store empty.
+                if (rheaWanted && rheaCold && fresh && !scene.cameraFrom && scene.plan && scene.plan->realtime && rhea::unsupported(*scene.plan).empty())
+                    rheaStatus(0, false);
                 // Rhea's phase one for a camera move ahead of the GPU (rheaEarlyPhaseOne), then the stopped frame's GPU
                 // launches finished before the GPU takes the new camera (XPU2_SESSION_RHEA_EARLY=0: phase one after them).
                 rheaEarlyDone = false;
@@ -4301,18 +4374,23 @@ int session(const Args& args, const fs::path& directory) {
                 } else if (fresh && (scene.cameraFrom || scene.cameraEdit) && !rheaAgain) {
                     std::lock_guard<std::mutex> lock(sharedMutex);
                     shared.end();
-                } else if (fresh && rheaWanted && rheaCacheFade > 0) {
-                    rheaFadeIn = true, rheaFadeSeconds = rheaCacheFade;
+                } else if (const double seconds = rheaKeeps ? rheaEditFade : rheaCacheFade; fresh && rheaWanted && seconds > 0) {
+                    rheaFadeIn = true, rheaFadeSeconds = seconds;
                 }
                 // A step of the view on screen (the mouse held still, or just let go, Modo telling of the camera again): it stands.
                 const bool rheaStands = rheaDragStep && rheaUnfinished && rheaStepShown && scene.plan &&
                                         (scene.plan == rheaStepShown || scene.cameraFrom == rheaStepShown) && !rheaView.movedSince(*scene.plan) && !rheaItemMoves();
                 rheaStepShown.reset();
+                // Materials the card can only take with its scene (GpuLane::rheaMaterials: another texture): phase one after it,
+                // on the card and with them as they are, not before it by the processor, four times as long, the card's scene
+                // waiting behind it.
+                const bool rheaCardFirst = rheaKeeps && rheaView.op.light && rheaCardStore && rheaCardHits && gpu && gpuUsable && gpuPlan &&
+                                           gpuPlan != scene.plan && gpu->rheaLightReady() && !gpu->rheaMaterials(scene.plan);
                 if (rheaStands) rheaEarlyDone = true;
-                else if (rheaWanted && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_EARLY", true) &&
+                else if (rheaWanted && !rheaCardFirst && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_EARLY", true) &&
                     (rheaView.movedSince(*scene.plan) || rheaItemMoves()) &&
                     rhea::unsupported(*scene.plan).empty())
-                    rheaEarlyDone = rheaEarlyPhaseOne();
+                    rheaEarlyDone = rheaEarlyPhaseOne(rheaKeeps);
                 // The live store's scene, for it to be set aside under and taken back (rhea_cache.h), on a thread beside XPU2's
                 // frame: joined before anything edits the scene it reads, or asks for the key (rheaKeyed).
                 if (rheaKeyLater && rheaCache.on() && scene.plan && scene.plan->source && scene.plan->source->routing)
@@ -4331,6 +4409,9 @@ int session(const Args& args, const fs::path& directory) {
                                     "(%zu since the session began)\n",
                                     harvested, std::chrono::duration<double>(Clock::now() - harvestBegan).count() * 1000.0, rheaHarvested);
                 }
+                // The light of the materials edited: 35 ms on a car, that its first picture used to wait for. What the stopped
+                // frame had seen of them (just learned) goes with it.
+                if (!rheaLetsGo.empty()) rheaLetGo(rheaLetsGo);
                 // A stopped ahead frame (rheaLearnAhead): its renderer let go, the card's camera put back.
                 rheaAheadRenderer.reset();
                 if (rheaAheadCard) {
@@ -4364,13 +4445,15 @@ int session(const Args& args, const fs::path& directory) {
                         gpu->updateCamera(scene.plan);
                         gpuPlan = scene.plan;
                     }
-                    if (!gpu || !gpuUsable || gpuPlan == scene.plan) {
+                    // (A material's value pulled: the card's own scene follows with the release, or once the value has rested.)
+                    const bool pulled = rheaPull || (rheaStands && !rheaPulled.empty());
+                    if (!gpu || !gpuUsable || gpuPlan == scene.plan || pulled) {
                         const auto held = Clock::now();
                         rheaView.store.finish(&rheaStops);
                         std::printf("MoonRay XPU2: Rhea: a drag's step: %.1f ms after its picture (%.1f of them the store's)\n",
                                     std::chrono::duration<double>(Clock::now() - afterPicture).count() * 1e3,
                                     std::chrono::duration<double>(Clock::now() - held).count() * 1e3);
-                        rheaLearnDrag();  // the card's idle time: XPU2's samples of this view into the store (once a step)
+                        if (!pulled) rheaLearnDrag();  // the card's idle time: XPU2's samples of this view into the store (once a step)
                         while (!waiting() && std::chrono::duration<double>(Clock::now() - held).count() < rheaDragWait) pause(2);
                         if (waiting()) {
                             // What is on screen kept too (before keepLast takes its vectors): a release whose scene is made
@@ -4406,6 +4489,21 @@ int session(const Args& args, const fs::path& directory) {
                         gpuPlan.reset();
                     }
                     // A scene the GPU programs do not render yet (async::GpuLane::cpuOnly) renders on the CPU alone.
+                    const auto materialsSent = [&] {
+                        const auto sentBegan = Clock::now();
+                        const char* why = !gpuButLook ? "more than materials and the camera changed since it was made"
+                                          : !envOn("XPU2_SESSION_MATERIALS_ALONE", true) ? "XPU2_SESSION_MATERIALS_ALONE=0"
+                                          : !async::GpuLane::cpuOnly(scene.plan).empty() ? "something of it is the processor's alone"
+                                          : !(gpuPlan->aovs && scene.plan->aovs ? Scene::sameButFiles(*gpuPlan->aovs, *scene.plan->aovs)
+                                                                                : gpuPlan->aovs == scene.plan->aovs)
+                                              ? "other outputs"
+                                              : gpu->updateMaterials(scene.plan);
+                        if (!why)
+                            std::printf("MoonRay XPU2: GPU scene: its materials alone sent again in %.1f ms\n",
+                                        std::chrono::duration<double>(Clock::now() - sentBegan).count() * 1000.0);
+                        else if (!scene.materialsGone.empty()) std::printf("MoonRay XPU2: GPU scene: made again for a material's edit (%s)\n", why);
+                        return !why;
+                    };
                     if (gpu && gpuPlan != scene.plan && scene.cameraFrom && gpuPlan == scene.cameraFrom) {
                         // A camera-only edit: the GPU's scene stays, its configuration (the camera) goes again.
                         if (gpuUsable) gpu->updateCamera(scene.plan);
@@ -4419,6 +4517,9 @@ int session(const Args& args, const fs::path& directory) {
                                    return true;
                                }()) {
                         // A placement-only edit: the card's meshes, buffers and textures stay; the instances and lights go.
+                        gpuPlan = scene.plan;
+                    } else if (gpu && gpuUsable && gpuPlan && gpuPlan != scene.plan && materialsSent()) {
+                        // Materials edited, and the camera's moves among them: the card's meshes, lights, textures and films stay.
                         gpuPlan = scene.plan;
                     } else if (gpu && gpuPlan != scene.plan) {
                         const std::string why = async::GpuLane::cpuOnly(scene.plan);
@@ -4496,6 +4597,7 @@ int session(const Args& args, const fs::path& directory) {
                 // held back keeps that picture, the one shown.
                 std::vector<float> heldPicture;
                 bool frameShown = false;
+                std::atomic<bool> handedOut{false};  // a picture of this frame's own was sent, or given to the denoiser to send
                 // Pictures that go on from one plan to the next (the coarse first pass, a visible-first plan, the full plan;
                 // the frame before a moved volume's grid): the picture on screen when the frame began again on another plan
                 // (blendFrom), and how far on it was (blendUntil). The new plan's pictures are shown mixed with it, each by
@@ -4721,6 +4823,7 @@ int session(const Args& args, const fs::path& directory) {
                         async::RenderResult r = sofar;
                         publishOutput(currentView, *out, r);
                     }
+                    handedOut = true;
                     std::ostringstream progress;
                     progress << "@@MODO_PROGRESS " << id << " " << fraction;
                     modoProtocolLine(progress.str());
@@ -4748,6 +4851,7 @@ int session(const Args& args, const fs::path& directory) {
                         if (keepOnScreen) onScreen = rgb, onScreenLevel = std::max(onScreenLevel, fraction);
                         publish(rgb, w, h);
                     }
+                    handedOut = true;
                     std::ostringstream progress;
                     progress << "@@MODO_PROGRESS " << id << " " << fraction;
                     modoProtocolLine(progress.str());
@@ -4988,6 +5092,18 @@ int session(const Args& args, const fs::path& directory) {
                     return why.empty();
                 };
                 const bool rheaNow = rheaFits();
+                // A drag's step that XPU2 draws itself (a camera Rhea does not follow, a dwVintageCamera's lens; XPU2 as XPU2
+                // RT's engine): its first picture goes out before the next step is taken up, which is then the newest (the kit
+                // writes it over the ones waiting). Each step stopped the one before it, so that where a first pass takes
+                // longer than the 60 ms between two, nothing was seen until the mouse was let go (the user's coffee maker
+                // through a dwVintageCamera, 2026-12-26: 46 steps and no picture). The release, an edit, any other command
+                // stops it at once, as before; two seconds is the longest it keeps a step waiting. XPU2_SESSION_STEP_SHOWN=0:
+                // each step stops the one before it.
+                if (rheaDragStep && !rheaNow && scene.plan->realtime && command.enabled() && envOn("XPU2_SESSION_STEP_SHOWN", true))
+                    watch.stop = [&, began = Clock::now()] {
+                        if (!waiting()) return false;
+                        return (handedOut && (!denoiser || denoiser->idle())) || !command.step() || Clock::now() - began > std::chrono::seconds(2);
+                    };
                 auto rheaFrames = [&](const async::RenderOptions& base) {
                     async::RenderResult shown;
                     // Rhea's CPU work on XPU2's threads but one of the machine's, left free for Modo as low latency leaves it
@@ -5065,6 +5181,7 @@ int session(const Args& args, const fs::path& directory) {
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_NARROW")) rheaView.objectWarp.op.lightNarrow = std::clamp(std::atof(v), 0.0, 1.0);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_LOBES")) rheaView.objectWarp.op.lightLobes = std::clamp(std::atoi(v), 1, 16);
                     rheaView.objectWarp.op.lightGlints = envOn("XPU2_SESSION_RHEA_LIGHT_GLINTS", true);
+                    rheaView.objectWarp.op.lightAngles = envOn("XPU2_SESSION_RHEA_LIGHT_ANGLES", true);
                     rheaView.objectWarp.op.lightCore = envOn("XPU2_SESSION_RHEA_LIGHT_CORE", false);
                     rheaView.objectWarp.op.lightWhole = envOn("XPU2_SESSION_RHEA_LIGHT_WHOLE", true);
                     rheaView.objectWarp.op.backdrop = envOn("XPU2_SESSION_RHEA_BACKDROP", true);
@@ -5206,8 +5323,8 @@ int session(const Args& args, const fs::path& directory) {
                             }
                         };
                         bool shownStage = false;
-                        // A drag's step: its coarse picture and its finished one alone (rheaEarlyPhaseOne's ringsShown).
-                        const bool ringsShown = !rheaDragStep || envOn("XPU2_SESSION_RHEA_DRAG_RINGS", false);
+                        // A drag's step, a material's edit: its coarse picture and its finished one alone (rheaEarlyPhaseOne's ringsShown).
+                        const bool ringsShown = !(rheaDragStep || rheaKeeps) || envOn("XPU2_SESSION_RHEA_DRAG_RINGS", false);
                         rheaView.onStage = [&](const async::RenderResult& picture) {
                             // A ring's picture the kit has no room for yet (it takes one at a time) is left out, not made.
                             if (++stage > already && (stage == 1 || ringsShown) && !(useShared && !sharedReady())) {
@@ -5914,6 +6031,7 @@ int session(const Args& args, const fs::path& directory) {
                         size_t reached = 0;
                         for (size_t i = 0; i < x.counts.size(); ++i) reached += x.counts[i] > 0;
                         rheaKnown = std::max(rheaKnown, pixels ? double(reached) / double(pixels) : 0.0);
+                        rheaCold = false;  // both phases through, the whole view taught
                         rheaStatus(rheaKnown, false);
                     }
                     if (passMode && !x.cancelled && !x.failed && x.rgba.size() == pixels * 4 && (!fades || shownPasses < renderer->retiredPasses())) {
@@ -6341,7 +6459,7 @@ int session(const Args& args, const fs::path& directory) {
             // lines (XPU2's picture comes again with the next command).
             if (rheaWanted && tick % 5 == 0 && scene.plan && scene.plan->realtime && rheaReadDraft() && rheaView.op.light == rheaLightNot().empty()) {
                 rheaFadeIn = false;
-                rheaEarlyPhaseOne();
+                rheaEarlyPhaseOne(false);
             }
         }
         std::string mode_, delta, full;
@@ -6349,7 +6467,11 @@ int session(const Args& args, const fs::path& directory) {
             std::ifstream file;
             std::istringstream memory;
             if (command.enabled()) memory.str(command.receive());
-            else file.open(mailbox);
+            else  // (a file just put in its place may be held a moment by something that looks at new files: a second at most)
+                for (int tries = 0; tries < 100 && !file.is_open(); ++tries) {
+                    if (tries) pause(10);
+                    file.clear(), file.open(mailbox);
+                }
             std::istream& input = command.enabled() ? static_cast<std::istream&>(memory) : static_cast<std::istream&>(file);
             if (!std::getline(input, id) || !std::getline(input, mode_) || !std::getline(input, delta) || !std::getline(input, full)) {
                 fallback("an incomplete Modo session command");

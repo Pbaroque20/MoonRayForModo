@@ -16,6 +16,24 @@ _policy=ContextVar("moonray_texture_policy",default={})
 _collector=ContextVar("moonray_asset_collector",default=None)
 # The textures a scene names that are not on this machine, while a scene is written (noting_missing).
 _missing=ContextVar("moonray_missing_textures",default=None)
+# What prepare is asked for, and what it gives (asked).
+_asked=ContextVar("moonray_textures_asked",default=None)
+
+def policy():
+    """How the scene being written takes its images' colours (configuration)."""
+    return _policy.get()
+
+@contextmanager
+def asked():
+    """The textures asked for inside (prepare), each with what was given: [(what was asked, the texture)]."""
+    found=[]
+    token=_asked.set(found)
+    try:yield found
+    finally:_asked.reset(token)
+
+def lost():
+    """How many textures the scene being written names that are not there (noting_missing), so far."""
+    return len(_missing.get() or ())
 
 @contextmanager
 def configuration(settings):
@@ -56,11 +74,46 @@ def register(path):
 # textures were asked at every edit of a material, some 40 ms of Modo's thread.
 _ABSOLUTE={}
 
+# Whether a scene is being read just now, 'whole' or for an 'edit' (known_files), and what was found of its files: the files of
+# an image, or the tiles of a set, by its path, and each one's size and time.
+_KNOWN=ContextVar('moonray_files_known',default=None)
+_TILES={}
+_FACTS={}
+
+
+@contextmanager
+def known_files(edit=True):
+    """A reading of the scene on Modo's thread, which waits for the disk as little as can be: with the disk busy a look takes 0.1
+    to 0.3 s, and an edit of a material on a car made some fifty (disk_work). A scene read whole asks for each image file once
+    (it asked up to five times). An edit's reading, of a scene read before, takes the files as they were found: a thread compares
+    them with the disk (panel._assets_signed) and has the scene read whole where one is another by now. An image not found
+    before, or named anew, is asked for by an edit as ever."""
+    import time
+    if not edit:
+        # What is held from here on is what this reading finds.
+        _TILES.clear();_FACTS.clear();now=time.monotonic()
+        for held in (_RESOLVED,_ABSOLUTE):
+            for key in [key for key,(at,_) in list(held.items()) if now-at>=RESOLVED_FRESH]:held.pop(key,None)
+    token=_KNOWN.set('edit' if edit else 'whole')
+    try:yield
+    finally:_KNOWN.reset(token)
+
+
+def files_known():
+    """Whether the files made of a scene's images are taken as the last reading had them: in an edit's (known_files)."""
+    return _KNOWN.get()=='edit'
+
+
+def facts():
+    """How the image files stand by the last reading, whole, and the edits since: {path: tile_facts}."""
+    return {str(path):held for path,held in list(_FACTS.items())}
+
+
 def asset_path(source):
     import time
     source=Path(source)
     held=_ABSOLUTE.get(source)
-    if held is not None and time.monotonic()-held[0]<RESOLVED_FRESH:return held[1]
+    if held is not None and (_KNOWN.get() or time.monotonic()-held[0]<RESOLVED_FRESH):return held[1]
     # Windows Python 3.9 rejects the UDIM token as an actual file name.
     # Resolve its directory (including short-path aliases), retaining the pattern.
     try:found=source.parent.resolve()/source.name if '<UDIM>' in source.name else source.resolve()
@@ -82,7 +135,45 @@ def color_rule(source):
 def prepare(source,srgb=False,mipmaps=True,color_space="",light=False,native8=False):
     """The texture MoonRay reads made from an image. native8: the caller writes the Image Map's gamma from the result
     (native_gamma), so an 8-bit sRGB image may be kept 8-bit (eight_bit_textures)."""
-    return register(_prepare(source,srgb,mipmaps,color_space,light,native8))
+    found=register(_ready(source,srgb,mipmaps,color_space,light,native8) or _prepare(source,srgb,mipmaps,color_space,light,native8))
+    noted=_asked.get()
+    if noted is not None:noted.append(((source,srgb,mipmaps,color_space,light,native8),found))
+    return found
+
+
+# The textures found made at the last look, by the image and what was asked of it: (the image file's size and time, the
+# texture's file). A scene is written again at every edit of a material, and each of its images had its folder, its file
+# and the cache gone through anew, some 3 ms an image; an image's own file is what may have changed.
+_READY = {}
+
+
+def _made(texture):
+    try:
+        return os.stat(texture).st_size > 0
+    except OSError:
+        return False
+
+
+def _ready(source, srgb, mipmaps, color_space, light, native8):
+    """The texture an image was made into before, where the image is the same file still and the texture is there; None
+    where it is to be looked for (_prepare), as a UDIM set always is."""
+    if '<UDIM>' in str(source):
+        return None
+    try:
+        space, _, transform = color_conversion(source, srgb, color_space)
+        asked = (str(source), transform, mipmaps, light, bool(native8 and native.eight_bit_textures()), str(cache_root()))
+        image = os.stat(str(source))
+        stamp = image.st_size, image.st_mtime_ns
+        held = _READY.get(asked)
+        if held is not None and held[0] == stamp and _made(held[1]):
+            return held[1]
+        found = _prepare(source, srgb, mipmaps, color_space, light, native8)
+    except (OSError, AttributeError):
+        return None
+    if len(_READY) >= 4096:
+        _READY.clear()
+    _READY[asked] = stamp, found
+    return found
 
 
 # MoonRay's own way with 8-bit images (the Source Override native.eight_bit_textures, on by default; the user,
@@ -165,13 +256,40 @@ EFFECT_ALIASES = {'diffColor': 'diffCol', 'specColor': 'specCol',
 
 
 def source_tiles(source):
+    """The files of an image by its path: {0: the file}, or a set's {tile number: file}; {} where there is none."""
+    source, reading = asset_path(source), _KNOWN.get()
+    held = _TILES.get(source) if reading else None
+    if held is None or not held and reading == 'edit':
+        held = _source_tiles(source)
+        if len(_TILES) >= 4096: _TILES.clear()
+        _TILES[source] = held
+    return dict(held)
+
+
+def tile_facts(source):
+    """[(tile number, size, time changed)] of an image's files (source_tiles)."""
     source = asset_path(source)
+    held = _FACTS.get(source) if _KNOWN.get() else None
+    if held is None:
+        found = [(number, path.stat()) for number, path in sorted(source_tiles(source).items())]
+        held = [(number, stat.st_size, stat.st_mtime_ns) for number, stat in found]
+        if len(_FACTS) >= 4096: _FACTS.clear()
+        if held: _FACTS[source] = held
+        else: _FACTS.pop(source, None)
+    return list(held)
+
+
+def _source_tiles(source):
     if '<UDIM>' not in source.name:
         return {0: source} if source.is_file() else {}
     if not source.parent.is_dir(): return {}
     pattern = re.compile('^' + re.escape(source.name).replace(re.escape('<UDIM>'), r'(1[0-9]{3})') + '$')
     return {int(match.group(1)): path for path in sorted(source.parent.iterdir())
             if path.is_file() for match in [pattern.match(path.name)] if match}
+
+
+# A number in a file's name that may be a UDIM tile's: 1000 to 1999, standing alone.
+_TILE = re.compile(r'(?<![0-9])(1[0-9]{3})(?![0-9])')
 
 
 def udim_set(path):
@@ -184,7 +302,7 @@ def udim_set(path):
     if '<UDIM>' in path.name or not path.parent.is_dir():
         return None
     best = None
-    for match in re.finditer(r'(?<![0-9])(1[0-9]{3})(?![0-9])', path.name):
+    for match in _TILE.finditer(path.name):
         if not 1001 <= int(match.group(1)) <= 1999:
             continue
         pattern = path.parent / (path.name[:match.start()] + '<UDIM>' + path.name[match.end():])
@@ -194,6 +312,18 @@ def udim_set(path):
     if best is None:
         return None
     return str(best[0]).replace('\\', '/'), best[1]
+
+
+def is_tile(path, pattern):
+    """Whether a file is a tile of a UDIM set (a path with <UDIM> in it), by its name, as source_tiles finds them."""
+    before, token, after = pattern.partition('<UDIM>')
+    return bool(token) and re.fullmatch(re.escape(before) + '1[0-9]{3}' + re.escape(after), path.replace('\\', '/')) is not None
+
+
+def same_image(paths):
+    """Whether image files are one image to a graph: a file alone, or tiles of one UDIM set. Told from their names, as they are
+    while they are dragged; udim_set looks beside the file for its tiles."""
+    return len({(os.path.dirname(path), _TILE.sub('<UDIM>', os.path.basename(path))) for path in paths}) == 1
 
 
 def folder_tiles(clips, scene_filename=None):
@@ -361,7 +491,8 @@ def resolve_scene_source(filename,scene_filename=None):
     import time
     key=(str(filename),str(scene_filename) if scene_filename else None)
     held=_RESOLVED.get(key)
-    if held is not None and time.monotonic()-held[0]<RESOLVED_FRESH:
+    # (As the last reading found it, where it did: known_files.)
+    if held is not None and (time.monotonic()-held[0]<RESOLVED_FRESH or _KNOWN.get() and source_tiles(held[1][0])):
         return held[1]
     found=_resolve_scene_source(filename,scene_filename)
     if len(_RESOLVED)>=4096:_RESOLVED.clear()

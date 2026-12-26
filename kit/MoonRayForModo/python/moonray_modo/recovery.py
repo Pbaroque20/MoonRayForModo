@@ -15,7 +15,7 @@ def prepare(snapshot,destination,width,height,samples,environment,runtime):
     settings=values(snapshot.get('recovery',{}))
     if not settings['enabled']:return None
     destination=Path(destination).resolve();folder=destination.with_name(destination.name+'.recovery');folder.mkdir(parents=True,exist_ok=True)
-    clean={k:v for k,v in snapshot.items() if k not in ('recovery','display','preview_buffer','_denoise_guides','warnings','_geometry_revision')}
+    clean={k:v for k,v in snapshot.items() if k not in ('recovery','display','preview_buffer','_denoise_guides','warnings','_notices_again','_geometry_revision')}
     assets={}
     def scan(value):
         if isinstance(value,dict):

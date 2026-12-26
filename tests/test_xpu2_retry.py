@@ -3,6 +3,7 @@
 """A render started by hand gives XPU2 another try after it left the session to MoonRay XPU (persistent.retry_xpu2)."""
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 from test_bucket_settings import persistent_session
 from moonray_modo import native
 
@@ -41,6 +42,59 @@ class XPU2Retry(unittest.TestCase):
         Session.submit(state, 'scene', 'runtime', 0, 'auto', 1, 0)
         self.assertEqual(calls, ['dispatch'])
         self.assertEqual(state.xpu2_refused, 'it does not render this scene')
+
+
+class LeftForAVintageCamera(unittest.TestCase):
+    """A scene seen through a dwVintageCamera whose glass XPU2 does not trace is MoonRay's by what it is
+    (persistent.VINTAGE_OPTICS), and only while it is."""
+    THROUGH, OTHER = 'local camera = VintageCamera("/modo/camera") {', 'local camera = PerspectiveCamera("/modo/camera") {'
+    state = XPU2Retry.state
+
+    def setUp(self):
+        self.traces = False
+        held = patch.object(native, 'xpu2_traces_glass', lambda: self.traces)
+        held.start()
+        self.addCleanup(held.stop)
+
+    def left(self):
+        Session = persistent_session()
+        reason = Session.submit.__globals__['VINTAGE_OPTICS']
+        state, calls = self.state(reason)
+        return Session, reason, state, calls
+
+    def test_by_hand_the_scene_is_not_loaded_again_for_nothing(self):
+        Session, reason, state, calls = self.left()
+        Session.retry_xpu2(state)
+        Session.submit(state, self.THROUGH, 'runtime', 0, 'auto', 1, 0)
+        self.assertEqual((calls, state.xpu2_refused), (['dispatch'], reason))
+
+    def test_another_camera_gives_it_back_without_being_asked(self):
+        Session, reason, state, calls = self.left()
+        Session.submit(state, self.OTHER, 'runtime', 0, 'auto', 1, 0)
+        self.assertEqual((calls, state.xpu2_refused), (['restart'], None))
+        # And where no MoonRay is running, the next one started is XPU2.
+        Session, reason, state, calls = self.left()
+        state.running = lambda: False
+        state._launch = lambda: calls.append(('launch', state.xpu2_refused))
+        Session.submit(state, self.OTHER, 'runtime', 0, 'auto', 1, 0)
+        self.assertEqual(calls, [('launch', None)])
+
+    def test_a_preference_changed_starts_it_again_as_moonrays(self):
+        Session, reason, state, calls = self.left()
+        Session.submit(state, self.THROUGH, 'runtime', 4, 'auto', 1, 0)
+        self.assertEqual((calls, state.xpu2_refused), (['restart'], reason))
+
+    def test_xpu2_keeps_the_one_whose_glass_it_traces(self):
+        # The camera made, or chosen, while XPU2 renders the preview: MoonRay takes the scene over from an XPU2 that does not
+        # trace its glass, and it is a scene as any other to one that does.
+        Session, reason, _, _ = self.left()
+        for traces, done, refused, notices in ((False, ['restart'], reason, 1), (True, ['dispatch'], None, 0)):
+            self.traces = traces
+            said, (state, calls) = [], self.state(None)
+            state.xpu2_active, state.xpu2_isa = True, native.cpu_instruction_set()
+            state.status = SimpleNamespace(emit=said.append)
+            Session.submit(state, self.THROUGH, 'runtime', 0, 'auto', 1, 0)
+            self.assertEqual((calls, state.xpu2_refused, len(said)), (done, refused, notices), traces)
 
 
 class AfterAFallback(unittest.TestCase):

@@ -149,6 +149,8 @@ def labels(geometry,category='object',scene=None,instances=False):
 _IDS={}
 # An instancer's IDs by its list of instances (ids), kept while what they are named by is the same.
 _INSTANCE_IDS={}
+# A geometry's one ID as it is written, by the ID (ids).
+_ALONE={}
 
 
 def ids(geometry,category='object',scene=None,instances=False):
@@ -181,6 +183,14 @@ def ids(geometry,category='object',scene=None,instances=False):
         if held is not None and held[0] is keys and held[1]==signature:return held[2]
     found=entries(geometry,category,scene,instances)
     if not found:raise ValueError('Cryptomatte instances require stable identities')
+    if len(found)==1:
+        # The same run each time, one for each ID: a list's bytes and fingerprint are kept by the list (rdlb.heavy), and each
+        # mesh's one ID was a new list at every write.
+        held=found[0][1];made=_ALONE.get(held)
+        if made is None:
+            if len(_ALONE)>=65536:_ALONE.clear()
+            made=_ALONE[held]=packed('f',(as_float(held),))
+        return made
     made=packed('f',(as_float(held) for _,held,_ in found))
     if instances:
         if len(_INSTANCE_IDS)>=256:_INSTANCE_IDS.clear()

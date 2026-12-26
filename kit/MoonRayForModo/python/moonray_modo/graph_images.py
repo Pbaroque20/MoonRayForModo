@@ -10,12 +10,43 @@ import copy
 import os
 import uuid
 from . import nodes
+from .file_inputs import file_parameter
 
 # The inputs the form offers an image for, in the order they are usually reached for.
 INPUTS = ('albedo', 'roughness', 'metallic', 'emission', 'transmission', 'transmission_color', 'clearcoat',
           'clearcoat_roughness', 'anisotropy', 'scattering_color', 'input_normal', 'presence')
-# Inputs that hold a colour, whose images are read as sRGB; the rest are data.
-COLOURS = ('albedo', 'emission', 'transmission_color', 'scattering_color', 'metallic_color')
+# How far to the left of what they feed the nodes of an image are put, and how far below one another.
+COLUMN, ROW = 260, 120
+
+
+def reads_colour(kind, key):
+    """Whether an input of a node holds a colour, whose image is read as sRGB (albedo, emission, a blend's layers). The rest
+    are data: a number, a direction, and what a normal is made of."""
+    return nodes.specs(kind).get(key, {}).get('type') in ('Rgb', 'Rgba') and nodes.category(kind) != 'normal'
+
+
+def takes_normal(kind, key):
+    """Whether an input of a node takes a normal: an image feeds it through a Normal Map node, which turns its colours into
+    directions."""
+    return nodes.specs(kind).get(key, {}).get('interface') == 'INTERFACE_NORMALMAP'
+
+
+def takes_image(kind, key):
+    """Whether an image can feed an input of a node (nodes.validate): any that takes a texture or a normal, not a
+    material's or a displacement's."""
+    spec = nodes.specs(kind)[key]
+    return nodes.connectable(kind, key) and (spec['type'] != 'SceneObject*' or spec.get('interface') in ('INTERFACE_MAP', 'INTERFACE_NORMALMAP'))
+
+
+def file_key(node):
+    """The setting an image node keeps its image's file in: a node with one image file (image, ImageMap, ImageNormalMap,
+    UsdUVTexture ...). None for any other: a triplanar map's six files, a material's flakes, an OpenVDB grid, a Modo Texture
+    layer that is not an Image Map."""
+    kind = node['type']
+    if kind == 'OpenVdbMap' or (kind == 'modo_texture' and (node.get('parameters') or {}).get('kind', 'imageMap') != 'imageMap'):
+        return None
+    files = [key for key, spec in nodes.specs(kind).items() if file_parameter(spec)]
+    return files[0] if len(files) == 1 else None
 
 
 def offered(shader):
@@ -141,7 +172,7 @@ def label(found):
 def place(graph, column, row):
     """A spot to the left of the material for a new node."""
     x, y = graph['nodes'][graph['root']].get('position', [300, 50])
-    return [x - 260 * column, y + 120 * row]
+    return [x - COLUMN * column, y + ROW * row]
 
 
 def set_image(settings, key, path):
@@ -159,10 +190,11 @@ def set_image(settings, key, path):
         return graph
     row = INPUTS.index(key) if key in INPUTS else len(root.get('inputs', {}))
     identity = 'node_' + uuid.uuid4().hex[:12]
-    graph['nodes'][identity] = {'type': 'image', 'parameters': {'file': path, 'srgb': key in COLOURS}, 'inputs': {},
-                                'position': place(graph, 2 if key == 'input_normal' else 1, row)}
+    normal = takes_normal(root['type'], key)
+    graph['nodes'][identity] = {'type': 'image', 'parameters': {'file': path, 'srgb': reads_colour(root['type'], key)}, 'inputs': {},
+                                'position': place(graph, 2 if normal else 1, row)}
     wired = identity
-    if key == 'input_normal':
+    if normal:
         # A normal map is read through a node that turns its colours into directions.
         wired = 'node_' + uuid.uuid4().hex[:12]
         graph['nodes'][wired] = {'type': 'normalmap', 'parameters': {}, 'inputs': {'in': identity}, 'position': place(graph, 1, row)}

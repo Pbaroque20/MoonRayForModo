@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
         std::string materialPtx, chainPtx;
         if (std::ifstream a{fs::path(argv[3]).parent_path() / "material" / "async_material.ptx", std::ios::binary})
             materialPtx.assign(std::istreambuf_iterator<char>(a), {});
-        std::string mapsPtx, lightsPtx, lobesPtx, volumesPtx, volumeMapsPtx, dwaPtx, dwaLobesPtx, extrasPtx;
+        std::string mapsPtx, lightsPtx, lobesPtx, volumesPtx, volumeMapsPtx, dwaPtx, dwaLobesPtx, extrasPtx, lensPtx;
         if (std::ifstream a{fs::path(argv[3]).parent_path() / "maps" / "async_maps.ptx", std::ios::binary})
             mapsPtx.assign(std::istreambuf_iterator<char>(a), {});
         if (std::ifstream a{fs::path(argv[3]).parent_path() / "lights" / "async_lights.ptx", std::ios::binary})
@@ -63,6 +63,8 @@ int main(int argc, char** argv) {
             dwaLobesPtx.assign(std::istreambuf_iterator<char>(a), {});
         if (std::ifstream a{fs::path(argv[3]).parent_path() / "extras" / "async_extras.ptx", std::ios::binary})
             extrasPtx.assign(std::istreambuf_iterator<char>(a), {});
+        if (std::ifstream a{fs::path(argv[3]).parent_path() / "lens" / "async_lens.ptx", std::ios::binary})
+            lensPtx.assign(std::istreambuf_iterator<char>(a), {});
         if (std::ifstream a{fs::path(argv[3]).parent_path() / "adaptive" / "async_adaptive.ptx", std::ios::binary})
             chainPtx.assign(std::istreambuf_iterator<char>(a), {});
 
@@ -108,6 +110,7 @@ int main(int argc, char** argv) {
             gpuOptions.dwaPtx = dwaPtx;
             gpuOptions.dwaLobesPtx = dwaLobesPtx;
             gpuOptions.extrasPtx = extrasPtx;
+            gpuOptions.lensPtx = lensPtx;
             gpu = std::make_unique<async::GpuLane>(ptx, materialPtx, chainPtx, gpuOptions);
             gpu->prepare(plan);
         }

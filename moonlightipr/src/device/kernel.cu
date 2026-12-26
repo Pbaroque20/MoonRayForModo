@@ -28,6 +28,17 @@ extern "C" { __constant__ LaunchParams params; }
 // MoonRay's glitter shares FEATURE_IRIDESCENCE's kernels (64, as the preprocessor needs it): what it adds to the hit and
 // the surface, and its code, are in them alone, and the other kernels are as they were without it.
 #define ML_GLITTER_CODE ((ML_FEATURES & 64u) != 0u)
+// ML_LENS=1: a kernel for a camera with a vintage lens (a dwVintageCamera; LaunchParams::lens), whose rays are traced through
+// its glass by the source XPU2 traces it with. A few such kernels stand beside the others, whose code has none of this and is
+// as it was (tools/compile_moonlightipr_variants.py). Every function of it is inlined: a call that is not costs every render
+// 12-20% (tests/test_moonlightipr_first_compile.py).
+#ifndef ML_LENS
+#define ML_LENS 0
+#endif
+#if ML_LENS
+#define LENS_HD __attribute__((always_inline)) __device__
+#include "../../../vintage/lens_trace.h"
+#endif
 
 struct Hit {
     float3 p, ng, ns;
@@ -2995,6 +3006,14 @@ ML_INLINE void cameraClip(float3& origin, float3 direction, float& reach) {
         if (!(along > 1e-6f)) return;
         from /= along;
         to = params.cameraFar > 0.0f ? farthest / along : 1e16f;
+#if ML_LENS
+        if (params.lens) {
+            // They are measured from the camera's place, a vintage lens's film, and its ray starts at the glass before it.
+            const float ahead = dot(origin - vec(params.cameraOrigin), normalize(vec(params.cameraW))) / along;
+            from = fmaxf(from - ahead, 0.0f);
+            if (params.cameraFar > 0.0f) to = fmaxf(to - ahead, from);
+        }
+#endif
     } else if (params.cameraProjection == 3) {
         // The rays start on the near plane and run (far - near) (OrthographicCamera createSimpleRay).
         to = params.cameraFar > 0.0f ? farthest : 1e16f;
@@ -3058,6 +3077,38 @@ ML_INLINE void lensRay(float3& origin, float3& direction, Seed& seed) {
     origin = origin + (normalize(vec(params.cameraU)) * lensX + normalize(vec(params.cameraV)) * lensY) * params.lensRadius;
     direction = normalize(focus - origin);
 }
+
+#if ML_LENS
+// The numbers a ray takes on its way through haze and dust in a vintage lens, or a filter before it (lens_trace.h): from the
+// path's own seed, after the place on the lens.
+struct LensDraws {
+    Seed& seed;
+    __forceinline__ __device__ void operator()(unsigned, float* u) const {
+        for (int i = 0; i < 4; ++i) u[i] = rnd(seed);
+    }
+};
+
+// lensRay for a vintage lens, traced glass by glass (vintage/lens_trace.h): the ray from the place on the film that a pinhole
+// would show at sx, sy, through a point of the pupil as that place sees it and out before the lens, in place of the pinhole's.
+// Returned: the light it carries, by channel (one alone where the lens disperses and the sample traces one band), 0 where
+// the glass, a ring or the hood stops it. Where no part of the pupil is seen at all the ray stays the pinhole's, for what
+// the pixel shows the denoiser and the AOVs. The same numbers drawn for both, as for lensRay.
+ML_INLINE float3 glassRay(float sx, float sy, unsigned pixel, float3& origin, float3& direction, Seed& seed) {
+    const lenstrace::Lens& lens = *reinterpret_cast<const lenstrace::Lens*>(params.bokeh);
+    const float u = rnd(seed), v = rnd(seed);
+    const float r = sqrtf(u), phi = 2.0f * ML_PI * v;
+    // The picture's half width and half height a unit away from the eye: times the focal length, the film's, upside down.
+    const float across = length(vec(params.cameraU)), up = length(vec(params.cameraV));
+    lenstrace::Traced traced;
+    lenstrace::trace(lens, -lens.focal * across * (sx + params.cameraShift[0]), -lens.focal * up * (sy + params.cameraShift[1]),
+                     r * cosf(phi), r * sinf(phi), lenstrace::bandOf(lens, pixel, params.sample), LensDraws{seed}, traced);
+    if (!traced.seen) return vec(0.0f);
+    const float3 x = vec(params.cameraU) * (1.0f / across), y = vec(params.cameraV) * (1.0f / up), z = -normalize(vec(params.cameraW));
+    origin = vec(params.cameraOrigin) + (x * traced.p.x + y * traced.p.y + z * traced.p.z) * (1.0f / lens.unit);
+    direction = normalize(x * traced.d.x + y * traced.d.y + z * traced.d.z);
+    return vec(traced.rgb);
+}
+#endif
 
 
 // ---- AOVs ----------------------------------------------------------------------------------------
@@ -3196,7 +3247,13 @@ extern "C" __global__ void __raygen__moonlightipr() {
         if (params.half) reinterpret_cast<float4*>(params.half)[pixel] = make_float4(0.0f, 0.0f, 0.0f, 1.0f);
         return;
     }
+#if ML_LENS
+    float3 lensLight = vec(1.0f);
+    if (params.lens) lensLight = glassRay(sx, sy, pixel, origin, direction, seed);
+    else lensRay(origin, direction, seed);
+#else
     lensRay(origin, direction, seed);
+#endif
     // A MoonRay camera's clipping planes: how far the first ray may go (cameraClip); later rays are not clipped.
     float firstReach = 1e16f;
     cameraClip(origin, direction, firstReach);
@@ -3213,6 +3270,12 @@ extern "C" __global__ void __raygen__moonlightipr() {
     // The path's weight up to the last surface, then that surface's two weights for the ray
     // leaving it: all lobes for light found along the ray, and only the lobes that may bounce on.
     float3 throughput = vec(1.0f), lightWeight = vec(1.0f), bounceWeight = vec(1.0f);
+#if ML_LENS
+    // The path begins with the light the lens lets through, as MoonRay's does. A sample it lets none through with gathers
+    // nothing, and goes only as far as what the camera sees first, to say so to the denoiser (lensMost, below).
+    throughput = lensLight;
+    const float lensMost = maxComponent(lensLight);
+#endif
     // The share of lightWeight that the last rough bounce's glossy lobes make, which see the environment as reflections
     // do (params.envSplit); the rest is diffuse.
     float3 glossyShare = vec(0.0f);
@@ -3838,12 +3901,22 @@ extern "C" __global__ void __raygen__moonlightipr() {
             if (camera && params.aovPass >= PASS_EMISSION) break;
             if (!bounces) break;
             throughput *= bounceWeight;
+#if ML_LENS
+            if (maxComponent(throughput) <= 0.0f && (lensMost > 0.0f || !camera)) break;
+#else
             if (maxComponent(throughput) <= 0.0f) break;
+#endif
         }
 
         // Russian roulette, once the path has had a chance to gather the main bounces.
         if (depth >= 3 && !emerged) {
+#if ML_LENS
+            // By what the surfaces have left of the light, not by how little of it the lens let in (Physical exposure at f/16
+            // lets in a sixty-fourth, and nearly every path would end here).
+            const float survive = clamp(maxComponent(throughput) / lensMost, 0.05f, 0.95f);
+#else
             const float survive = clamp(maxComponent(throughput), 0.05f, 0.95f);
+#endif
             if (rnd(seed) >= survive) break;
             throughput *= vec(1.0f / survive);
         }
@@ -3856,6 +3929,9 @@ extern "C" __global__ void __raygen__moonlightipr() {
                 guideAlbedo = hit.albedo;
                 guideNormal = make_float3(dot(hit.ns, normalize(vec(params.cameraU))), dot(hit.ns, normalize(vec(params.cameraV))),
                                           -dot(hit.ns, normalize(vec(params.cameraW))));
+#if ML_LENS
+                if (!(lensMost > 0.0f)) break;
+#endif
                 // A fibre's light is all glossy, as MoonRay's hair lobes are.
                 if (params.aovPass == PASS_DIFFUSE) break;
                 PASS_NOW(PASS_GLOSSY);
@@ -3989,6 +4065,9 @@ extern "C" __global__ void __raygen__moonlightipr() {
             guideAlbedo = lerp(surface.albedo, vec(1.0f), surface.transmission * (1.0f - surface.metallic));
             guideNormal = make_float3(dot(ns, normalize(vec(params.cameraU))), dot(ns, normalize(vec(params.cameraV))),
                                       -dot(ns, normalize(vec(params.cameraW))));
+#if ML_LENS
+            if (!(lensMost > 0.0f)) break;
+#endif
         }
         const bool mayBounce = depth < params.maxDepth;
         // A smooth or thin glass crossing past Total bounces, up to Mirror / Refraction (params.mirrorOutsideTotal).
@@ -4560,6 +4639,10 @@ extern "C" __global__ void __raygen__moonlightipr() {
 #endif
     if (!finite(radiance)) radiance = vec(0.0f);
     else if (params.passes) passTo(pixel, passNow, radiance, passMark, passShare);
+#if ML_LENS
+    // See-through as far as it let on the light the lens had let in, however much that was.
+    if (glassSeen > 0.0f) glassSeen /= (lensLight.x + lensLight.y + lensLight.z) * (1.0f / 3.0f);
+#endif
     if (glassSeen > 0.0f && isfinite(glassSeen)) seenThroughGlass(pixel, glassSeen);
 
     // Sample 0 overwrites, so a reset needs no clear.
@@ -4644,13 +4727,23 @@ extern "C" __global__ void __raygen__aovs() {
     domeEye(sx, sy, origin, direction);
     // Through the lens, as the beauty's ray of this sample goes (the same numbers drawn): with depth of field, the
     // alpha and the other AOVs are blurred as the picture is. They were sharp where the picture was not (a report).
+#if ML_LENS
+    // A sample that a vintage lens stops counts as every other: here it is what stands there that is asked, not its light.
+    if (params.lens) glassRay(sx, sy, pixel, origin, direction, seed);
+    else lensRay(origin, direction, seed);
+#else
     lensRay(origin, direction, seed);
+#endif
     const float3 forward = normalize(vec(params.cameraW));
     // Clipped as the beauty's camera ray is (cameraClip), the depth still measured from the camera.
     float reach = 1e16f;
     const float3 unclipped = origin;
     cameraClip(origin, direction, reach);
     float travelled = length(origin - unclipped);
+#if ML_LENS
+    // A vintage lens's ray starts at its glass, before the film: as far along it as the camera's place would be.
+    if (params.lens) travelled += dot(unclipped - vec(params.cameraOrigin), forward) / dot(direction, forward);
+#endif
     for (int crossing = 0; crossing < 16; ++crossing) {
         Hit hit;
         traceRadiance(origin, direction, hit, reach, SEEN_CAMERA);

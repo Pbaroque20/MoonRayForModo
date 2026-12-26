@@ -1832,8 +1832,12 @@ struct CpuCounters {
         const bool fy = surface::filter(c.filter, c.filterWidth, sample::draw(root, 1, c.sampling), y);
         const float lensU = c.camera.dof ? sample::draw(root, 2, c.sampling) : 0.0f, lensV = c.camera.dof ? sample::draw(root, 3, c.sampling) : 0.0f;
         const float time = c.motionBlur ? sample::draw(root, 4, c.sampling) : 0.0f;
-        surface::Ray ray;
-        const auto made = surface::cameraSample(c.camera, float(pixel % c.width) + x, float(pixel / c.width) + y, lensU, lensV, time, ray);
+        surface::LensRay sampled;
+        sampled.pixel = pixel;
+        sampled.index = index;
+        sampled.seed = c.seed;
+        const auto made = surface::cameraSample(c.camera, float(pixel % c.width) + x, float(pixel / c.width) + y, lensU, lensV, time, sampled);
+        const surface::Ray& ray = sampled.ray;
         std::printf("XPU2 debug: failed sample pixel %u, %u index %u: filter %d %d (%g %g), lens %g %g, time %g, camera %u, ray %g %g %g -> %g %g %g\n",
                     pixel % c.width, pixel / c.width, index, int(fx), int(fy), x, y, lensU, lensV, time, unsigned(made), ray.origin.x,
                     ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z);

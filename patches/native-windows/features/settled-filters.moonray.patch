@@ -1,0 +1,200 @@
+diff --git a/lib/rendering/pbr/core/PbrTLState.cc b/lib/rendering/pbr/core/PbrTLState.cc
+--- a/lib/rendering/pbr/core/PbrTLState.cc
++++ b/lib/rendering/pbr/core/PbrTLState.cc
+@@ -1388,10 +1388,10 @@
+     if (!numEntries) {
+         return;
+     }
++    auto& work = *modoTileWork();
++    if (work.enabled())
++        for (unsigned i=0; i<numEntries; ++i) work.submit(entries[i]->mSubpixel.mPixel);
+     if (MNRY_VERIFY(mFs)->mExecutionMode == mcrt_common::ExecutionMode::XPU) {
+-        auto& work = *modoTileWork();
+-        if (work.enabled())
+-            for (unsigned i=0; i<numEntries; ++i) work.submit(entries[i]->mSubpixel.mPixel);
+         mXPURayQueue->addEntries(mTopLevelTls, numEntries, entries, mArena);
+     } else {
+         mRayQueue.addEntries(mTopLevelTls, numEntries, entries, mArena);
+@@ -1414,6 +1414,7 @@
+     if (!numEntries) {
+         return;
+     }
++    modoTileWork()->submitEntries(numEntries, entries);
+     mAovQueue->addEntries(mTopLevelTls, numEntries, entries, mArena);
+ }
+ 
+@@ -1423,8 +1424,8 @@
+     if (!numEntries) {
+         return;
+     }
++    modoTileWork()->submitEntries(numEntries, entries);
+     if (MNRY_VERIFY(mFs)->mExecutionMode == mcrt_common::ExecutionMode::XPU) {
+-        modoTileWork()->submitEntries(numEntries, entries);
+         mXPUOcclusionRayQueue->addEntries(mTopLevelTls, numEntries, entries);
+     } else {
+         mOcclusionQueue.addEntries(mTopLevelTls, numEntries, entries, mArena);
+diff --git a/lib/rendering/rndr/Film.cc b/lib/rendering/rndr/Film.cc
+--- a/lib/rendering/rndr/Film.cc
++++ b/lib/rendering/rndr/Film.cc
+@@ -1219,6 +1219,7 @@
+                 MNRY_ASSERT(0 && "unexpected aov buffer format");
+             }
+         }
++        if (modoTileWork()->enabled()) modoTileWork()->finish(currPixel, numLocalSamples);
+ 
+         MNRY_ASSERT(entriesRemaining >= numLocalSamples);
+         entriesRemaining -= numLocalSamples;
+@@ -1356,6 +1357,7 @@
+         // Update aov buffer
+         film->mTiler.linearToTiledCoords(px, py, &px, &py);
+         film->addAovSamplesToBufferSafe(film->mAovBuf, film->mAovEntries, px, py, localDepths, localAovs);
++        if (modoTileWork()->enabled()) modoTileWork()->finish(currPixel, numLocalSamples);
+ 
+         MNRY_ASSERT(entriesRemaining >= numLocalSamples);
+         entriesRemaining -= numLocalSamples;
+diff --git a/lib/rendering/rndr/RenderFrame.cc b/lib/rendering/rndr/RenderFrame.cc
+--- a/lib/rendering/rndr/RenderFrame.cc
++++ b/lib/rendering/rndr/RenderFrame.cc
+@@ -206,10 +206,13 @@
+     bool canceled = false;
+ 
+     // The UI runs in another process. Keep the normal batch and CPU schedules.
+-    modoPassPreview()->enabled.store(fs.mExecutionMode == mcrt_common::ExecutionMode::XPU &&
+-        (fs.mRenderMode == RenderMode::PROGRESSIVE || fs.mRenderMode == RenderMode::PROGRESS_CHECKPOINT) &&
+-        std::getenv("MOONRAY_MODO_SESSION") != nullptr);
+-    if (modoPassPreview()->enabled.load()) modoTileWork()->reset(driver->getWidth(), driver->getHeight());
++    const bool modoSession = std::getenv("MOONRAY_MODO_SESSION") != nullptr &&
++        (fs.mRenderMode == RenderMode::PROGRESSIVE || fs.mRenderMode == RenderMode::PROGRESS_CHECKPOINT);
++    modoPassPreview()->enabled.store(modoSession && fs.mExecutionMode == mcrt_common::ExecutionMode::XPU);
++    // In vector mode too a tile's light comes in after its primary rays are done.
++    if (modoSession && (fs.mExecutionMode == mcrt_common::ExecutionMode::XPU ||
++                        fs.mExecutionMode == mcrt_common::ExecutionMode::VECTORIZED))
++        modoTileWork()->reset(driver->getWidth(), driver->getHeight());
+     else modoTileWork()->reset(0, 0);
+ 
+     switch(fs.mRenderMode) {
+@@ -369,7 +372,9 @@
+ {
+     fs.mRenderContext->snapshotAovsForDisplayFilters(true, true);
+     const DisplayFilterDriver& displayFilterDriver = driver->getDisplayFilterDriver();
+-    simpleLoop (true, 0u, (unsigned int)driver->getTiles()->size() - 1u, [&](unsigned tileIdx) {
++    // Modo: the picture's last tile too: it is left out here, and had its filters from its own run alone.
++    const unsigned modoTiles = (unsigned int)driver->getTiles()->size() - (modoSettledFilters() ? 0u : 1u);
++    simpleLoop (true, 0u, modoTiles, [&](unsigned tileIdx) {
+ #       ifdef TBB_ONEAPI
+         const int threadId = oneapi::tbb::this_task_arena::current_thread_index();
+ #       else
+@@ -425,12 +430,16 @@
+                 && !driver->areCoarsePassesComplete();
+             bool clampPasses = hasDisplayFilters;
+             if (modoPassPreview()->enabled.load() && modoGroupedTiles(true)) clampPasses = true;
++            // Modo: with XPU the filters are made at each pass's end (renderPasses), so there has to be one.
++            const bool modoSettled = modoSettledFilters() && modoTileWork()->enabled();
++            if (modoSettled && modoPassPreview()->enabled.load() &&
++                driver->getDisplayFilterDriver().hasDisplayFilters()) clampPasses = true;
+             if (clampPasses) {
+                 for (clampPass = 1; clampPass < workQueue->getNumPasses(); ++clampPass) {
+                     // we are responsible for ensuring thread-safety
+                     workQueue->clampToPass(clampPass);
+                     RenderPassesResult result = renderPasses(driver, fs, true);
+-                    if (hasDisplayFilters) {
++                    if (hasDisplayFilters && !modoSettled) {
+                         runDisplayFiltersEndOfPass(driver, fs);
+                     }
+                     if (result == RenderPassesResult::ERROR_OR_CANCEL) {
+diff --git a/lib/rendering/rndr/RenderFramePasses.cc b/lib/rendering/rndr/RenderFramePasses.cc
+--- a/lib/rendering/rndr/RenderFramePasses.cc
++++ b/lib/rendering/rndr/RenderFramePasses.cc
+@@ -14,6 +14,7 @@
+ 
+ #include "RenderDriver.h"
+ #include "modo_xpu_scheduling.h"
++#include "modo_output_picture.h"
+ #include "modo_pass_preview.h"
+ #include "AdaptiveRenderTilesTable.h"
+ #include <cmath>
+@@ -433,12 +434,29 @@
+     // Primary weights can precede queued GPU light contributions. Only here,
+     // after taskGroup.wait(), are all submitted samples accounted for. Keep a
+     // safe first image without changing which passes the work queue releases.
+-    if (!canceled && !driver->isDraining() && modoPassPreview()->enabled.load()) {
+-        if (!modoTileWork()->drained())
+-            std::cerr << "Modo XPU preview: unbalanced tile work after queue drain" << std::endl;
+-        scene_rdl2::fb_util::RenderBuffer beauty;
+-        driver->snapshotRenderBuffer(&beauty, true, false);
+-        modoPassPreview()->publish(std::move(beauty));
++    if (!canceled && !driver->isDraining() && modoTileWork()->enabled()) {
++        if (!modoTileWork()->drained()) {
++            std::cerr << "Modo preview: unbalanced tile work after queue drain" << std::endl;
++            modoTileWork()->settle();
++        }
++        // The display filters, here where all light is in. Of every tile: what a filter blurs reaches into the tiles
++        // beside it, and MoonRay's marks of the tiles to do, bits of shared words that all workers set at once, lose
++        // one now and then.
++        if (modoSettledFilters() && driver->mDisplayFilterDriver.hasDisplayFilters()) {
++            driver->mDisplayFilterDriver.requestAllTilesUpdate();
++            runDisplayFiltersEndOfPass(driver, fs);
++        }
++        if (modoPassPreview()->enabled.load()) {
++            scene_rdl2::fb_util::RenderBuffer beauty;
++            driver->snapshotRenderBuffer(&beauty, true, false);
++            // And the other buffer the session shows, if it shows one: of the same pass, and as whole.
++            const std::string view = modoPassPreview()->wanted();
++            ModoOutputPicture picture;
++            if (!view.empty() && modoOutputPicture(*fs.mRenderContext, view, beauty, picture))
++                modoPassPreview()->publish(std::move(beauty), view, std::move(picture));
++            else
++                modoPassPreview()->publish(std::move(beauty));
++        }
+     }
+     if (stopAtPassBoundary) return RenderPassesResult::STOP_AT_PASS_BOUNDARY;
+     if (canceled) return RenderPassesResult::ERROR_OR_CANCEL;
+@@ -464,6 +482,35 @@
+     // and the display filter buffers get refined with each progessive pass.
+     driver->mDisplayFilterDriver.runDisplayFilters(tileIdx, threadId);
+ }
++
++namespace {
++
++// Modo: the display filters of the tiles whose light is all in, in vector mode. Made of a tile as its worker leaves it,
++// they took in one whose light was still in the queues, and showed it dark until the pass after. By one worker at a
++// time, ten times a second at most: the whole picture is copied for them, and was for every tile.
++void
++modoFilterTilesAtRest(const RenderDriver &driver, unsigned threadId)
++{
++    using Clock = std::chrono::steady_clock;
++    static std::mutex mutex;
++    static Clock::time_point due;
++    static ModoTileWork::Snapshot work;
++    std::unique_lock<std::mutex> only(mutex, std::try_to_lock);
++    const auto began = Clock::now();
++    if (!only || began < due) return;
++    // Which are at rest is asked before the picture is copied: their light is then in the copy.
++    modoTileWork()->before(work);
++    driver.getFrameState().mRenderContext->snapshotAovsForDisplayFilters(true, false);
++    const std::vector<scene_rdl2::fb_util::Tile> &tiles = *driver.getTiles();
++    for (size_t i = 0; i < tiles.size(); ++i) {
++        if (modoTileWork()->resting(work, tiles[i].mMinX, tiles[i].mMinY))
++            driver.getDisplayFilterDriver().runDisplayFilters(i, threadId);
++    }
++    const auto ended = Clock::now();
++    due = ended + std::max<Clock::duration>(std::chrono::milliseconds(100), 3 * (ended - began));
++}
++
++} // namespace
+ 
+ //---------------------------------------------------------------------------------------------------------------
+ 
+@@ -694,7 +741,11 @@
+     // This is done for non coarse passes because each of the neighboring
+     // tiles are guaranteed to have valid data, though it might be outdated data.
+     if (driver->areCoarsePassesComplete() && fs.mRenderMode == RenderMode::PROGRESSIVE) {
+-        runDisplayFiltersTile(driver, params.mTileIdx, tls->mThreadIdx);
++        if (!modoSettledFilters() || !modoTileWork()->enabled()) {
++            runDisplayFiltersTile(driver, params.mTileIdx, tls->mThreadIdx);
++        } else if (!modoPassPreview()->enabled.load()) {
++            modoFilterTilesAtRest(*driver, tls->mThreadIdx);
++        } // Modo: with XPU at the pass's end, as its beauty is shown (renderPasses).
+     }
+ 
+     return true;

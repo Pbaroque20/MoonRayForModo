@@ -4,7 +4,7 @@
 import atexit,struct,subprocess,threading
 from functools import lru_cache
 from pathlib import Path
-from . import display,native,working_space
+from . import disk_work,display,native,working_space
 _lock=threading.Lock()
 _process=None
 _signature=None
@@ -13,7 +13,7 @@ _signature=None
 def _crypto_capability(path,mtime,size):
  return b'No Cryptomatte ID/coverage channel pairs found' in Path(path).read_bytes()
 
-def available(runtime):return (Path(runtime)/'modo_display_stream.exe').is_file()
+def available(runtime):return disk_work.there(Path(runtime)/'modo_display_stream.exe')
 
 def _close():
  global _process,_signature

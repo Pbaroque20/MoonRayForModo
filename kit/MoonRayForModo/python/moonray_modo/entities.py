@@ -44,7 +44,7 @@ STARTING = {'EnvLight': {'modo_replace_environment': True, 'visible_in_camera': 
 MODO_LENS_CAMERAS = ('PerspectiveCamera', 'OrthographicCamera', 'TiltShiftCamera')
 # The perspective cameras: MoonRay's own, and the tilt-shift camera the plugin adds to it (tools/port_tilt_shift.py),
 # which is one with a lens that can tilt (lens_tilt, tilt_direction) and the film offset as its shift.
-PERSPECTIVE_CAMERAS = ('PerspectiveCamera', 'TiltShiftCamera')
+PERSPECTIVE_CAMERAS = ('PerspectiveCamera', 'TiltShiftCamera', 'VintageCamera')
 # What the tilt-shift camera has that a perspective camera has not, left out where it is written as one (camera_lines).
 TILT_ATTRIBUTES = ('lens_tilt', 'tilt_direction')
 
@@ -275,7 +275,7 @@ def channels(name):
     return result
 
 
-INTERFACES = {'LIGHT': 'light', 'LIGHTFILTER': 'lightfilter', 'CAMERA': 'camera', 'GEOMETRY': 'geometry', 'VOLUME': 'volume',
+INTERFACES = {'DISPLAYFILTER': 'displayfilter', 'LIGHT': 'light', 'LIGHTFILTER': 'lightfilter', 'CAMERA': 'camera', 'GEOMETRY': 'geometry', 'VOLUME': 'volume',
               # What a display filter takes in: one of the render's outputs, or another display filter.
               'RENDEROUTPUT': 'renderoutput'}
 # Lengths, angles and sizes cannot be negative; MoonRay's schema seldom says so itself.
@@ -286,7 +286,7 @@ def choice_labels(name, key):
     """(value, popup name, label) for an attribute with named values, in value order."""
     spec = catalog()[name]['attributes'][key]
     internal = dict(next(choices for k, _, _, _, choices in channels(name) if k == key))
-    return [(number, internal[number], ' '.join(word.capitalize() for word in label.replace('_', ' ').split()))
+    return [(number, internal[number], label if name=='VintageCamera' and key=='lens_model' else ' '.join(word.capitalize() for word in label.replace('_', ' ').split()))
             for label, number in sorted(spec['enum'].items(), key=lambda entry: entry[1])]
 
 
@@ -436,13 +436,18 @@ def reference_category(spec):
 
 
 def limits(name, key):
-    """The lowest a number may be, or None. The ranges in MoonRay's schema are slider ranges, not
-    limits, so only a floor of zero is taken from them or from what the attribute measures."""
-    spec = catalog()[name]['attributes'][key]
+    """The lowest and the highest a number may be, None where there is no such limit. The ranges in MoonRay's schema are
+    slider ranges, not limits, so only a floor of zero is taken from them or from what the attribute measures. The
+    vintage camera's and filter's are limits: MoonRay ended at an f-number outside its camera's ("VintageCamera requires
+    f/1.4 to f/16", the user, 2026-12-24)."""
+    entry = catalog()[name]
+    spec = entry['attributes'][key]
     if spec['type'] not in ('Float', 'Double') or key == 'offset_radius':
-        return None
+        return None, None
+    if entry.get('source', '').startswith('vintage/') and ('min' in spec or 'max' in spec):
+        return spec.get('min'), spec.get('max')
     measured = any(key == word or key.endswith('_' + word) for word in NEVER_NEGATIVE)
-    return 0.0 if measured or spec.get('min') == 0 else None
+    return 0.0 if measured or spec.get('min') == 0 else None, None
 
 
 def parse_list(text, kind):
@@ -474,8 +479,9 @@ def parse_list(text, kind):
     return [int(v) for v in values] if element in ('Int', 'Long') and all(v == int(v) for v in values) else values
 
 
-def from_channels(name, read):
-    """The attributes the user has changed, from read(channel name) for each of the item's channels."""
+def from_channels(name, read, said=None):
+    """The attributes the user has changed, from read(channel name) for each of the item's channels. said: a list told of
+    each number that was above or below what its attribute takes (limits), and is brought within it."""
     attributes = catalog()[name]['attributes']
     parameters = {}
     for key, channel, plan, default, choices in channels(name):
@@ -499,10 +505,14 @@ def from_channels(name, read):
                     raise ValueError('%s must be a list such as 1 2 3 (%s)' % (key, exc))
         else:
             value = read(channel)
-            floor = limits(name, key)
-            if floor is not None:
-                # The form keeps such numbers from going negative; one set some other way is brought back.
-                value = max(float(value), floor)
+            low, high = limits(name, key)
+            if low is not None or high is not None:
+                # The form keeps such numbers within their limits; one set some other way is brought back.
+                given = float(value)
+                value = given if low is None else max(given, low)
+                value = value if high is None else min(value, high)
+                if said is not None and high is not None and abs(value - given) > 1e-4:
+                    said.append('%s is %g, outside %g to %g: %g is used' % (spec.get('label', key), given, low, high, value))
             if choices and isinstance(value, str):
                 # Modo hands a popup back by name.
                 value = {internal: number for number, internal in choices}.get(value, default)
@@ -532,9 +542,11 @@ def collect(scene, warnings):
                     continue
                 if render_visible(item):
                     from . import primitive_attributes
+                    said = []
                     held = {'identity': item.id, 'name': item.name, 'class': name, 'matrix': world_matrix(item),
-                            'parameters': from_channels(name, lambda channel: item.channel(channel).get()),
+                            'parameters': from_channels(name, lambda channel: item.channel(channel).get(), said),
                             'attributes': primitive_attributes.read(item)}
+                    warnings.extend('%s: %s.' % (item.name, what) for what in said)
                     if uses_modo_lens(item, name):
                         # Its lens as the Modo camera's own properties have it, read as a Modo camera is rendered, and
                         # its shutter as the scene's (host.snapshot gives the scene this camera's Blur Length and Offset).
@@ -626,6 +638,8 @@ def located(entity, scene_filename, warnings):
 
 def value(entity, key):
     """An attribute as authored, or MoonRay's default when it was left alone."""
+    if key == 'focal' and entity['class'] == 'VintageCamera':
+        return vintage_prime(value(entity, 'lens_model'))[1]
     if key in entity['parameters']:
         return entity['parameters'][key]
     return catalog()[entity['class']]['attributes'].get(key, {}).get('default')
@@ -687,7 +701,8 @@ def checked(scene):
             # left out with it. MoonRay draws nothing for it; XPU2 refused the whole scene and gave it to XPU (a report,
             # 2026-12-07).
             model = parameters.get('model') or ''
-            if not model or not Path(str(model)).is_file():
+            from .textures import source_tiles
+            if not model or not source_tiles(str(model)):
                 continue
         result.append(dict(entity, parameters=parameters))
     return result
@@ -1217,7 +1232,7 @@ def proxy(name, number):
 # The MoonRay cameras that are Modo cameras: Modo's own camera item with the class's attributes added as a package
 # (camera_package), so that Modo's viewport lists them, looks through them by their lens and draws their resolution
 # gate as it does for any camera. The bake camera is not: it renders from a mesh's UVs and has no view.
-VIEWED_CAMERAS = ('DomeMaster3DCamera', 'FisheyeCamera', 'OrthographicCamera', 'PerspectiveCamera', 'SphericalCamera', 'TiltShiftCamera')
+VIEWED_CAMERAS = ('DomeMaster3DCamera', 'FisheyeCamera', 'OrthographicCamera', 'PerspectiveCamera', 'SphericalCamera', 'TiltShiftCamera', 'VintageCamera')
 CAMERA_PACKAGE_PREFIX = 'moonray.cameraKind.'
 CAMERA_NEAR = 0.001
 
@@ -1547,8 +1562,33 @@ WIDEST_VIEW = 150.0
 MODO_FILM = .036
 
 
+# dwVintageCamera's primes: name, focal length (mm) and widest f-number, by lens_model (vintage/profiles.py; kept in
+# step by vintage/generate.py --kit).
+VINTAGE_PRIMES = (('Helios-44-2', 58.6, 2.0), ('Cooke Triplet V', 35.0, 7.7), ('Tessar', 50.0, 4.5), ('Sonnar', 85.0, 2.0), ('Dagor', 32.0, 8.0), ('Petzval Portrait', 100.0, 3.5), ('Topogon', 24.0, 6.3), ('Heliar', 75.0, 3.5), ('Lowenthal Telephoto', 135.0, 4.5), ('Retrofocus', 35.0, 2.5), ('JP Retrofocus', 35.0, 2.8), ('JP Fast Gauss', 50.0, 1.4), ('JP Double Gauss', 55.0, 1.8), ('JP Compact Telephoto', 105.0, 2.8), ('DE Aspheric Wide', 28.0, 2), ('DE Compact Triplet', 45.0, 2.8), ('DE Extended Gauss', 50.0, 1.4), ('DE Compound Triplet', 80.0, 2.8), ('US TLR Triplet', 85.0, 3.5), ('US TLR Triplet (scaled)', 120.0, 3.5))
+
+
+# The nearest each focuses, in metres from its film, where that is not half a metre: the telephoto as far as its glass
+# moves, the twin-lens reflexes' as their mounts have it (vintage/helios.h, setup; profiles.py, min_focus).
+VINTAGE_NEAREST = {8: .575, 18: .9144, 19: .9144}
+
+
+def vintage_prime(index):
+    index = int(index)
+    if not 0 <= index < len(VINTAGE_PRIMES):
+        raise ValueError('Unknown VintageCamera lens_model')
+    return VINTAGE_PRIMES[index]
+
+
+def vintage_nearest(entity):
+    """The nearest a dwVintageCamera's lens focuses, in metres from its film."""
+    return VINTAGE_NEAREST.get(int(value(entity, 'lens_model')), .5)
+
+
 def lens_inputs(name):
     """The attributes modo_lens() reads for a camera class."""
+    if name == 'VintageCamera':
+        # A prime has no focal length of its own: its lens model's.
+        return ('lens_model', 'film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset')
     return {'PerspectiveCamera': ('focal', 'film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset'),
             'TiltShiftCamera': ('focal', 'film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset'),
             'OrthographicCamera': ('film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset'),
@@ -1568,7 +1608,7 @@ def modo_lens(name, number, target=1.0):
     lens = {'filmFit': 'horizontal', 'projType': 'persp', 'offsetX': 0.0, 'offsetY': 0.0}
     if name in PERSPECTIVE_CAMERAS:
         film = max(1e-3, number('film_width_aperture'))
-        lens.update(focalLen=max(1e-3, number('focal')) / 1000.0, apertureX=film / 1000.0,
+        lens.update(focalLen=(vintage_prime(number('lens_model'))[1] if name == 'VintageCamera' else max(1e-3, number('focal'))) / 1000.0, apertureX=film / 1000.0,
                     offsetX=number('horizontal_film_offset') / 1000.0, offsetY=number('vertical_film_offset') / 1000.0)
         return lens
     if name == 'OrthographicCamera':
@@ -1641,6 +1681,9 @@ def reference(entities, name, interface, owner):
         if len(found) > 1:
             raise ValueError('%s refers to %s, which is the name of more than one display filter' % (owner, name))
         return 'RenderOutput(%s)' % _string(INPUT_PREFIX + name)
+    # A dwVintageCamera's front filter slots take dwVintageFilter items alone (vintage/film.py).
+    if interface == 'DISPLAYFILTER':
+        entities = [e for e in entities if e['class'] == 'VintageFilter']
     category = {'LIGHT': 'light', 'LIGHTFILTER': 'lightfilter', 'CAMERA': 'camera', 'GEOMETRY': 'geometry', 'VOLUME': 'volume'}.get(interface)
     found = [e for e in entities if name in (e['name'], e['identity'])
              and (category is None or catalog()[e['class']]['category'] == category)]
@@ -1763,10 +1806,56 @@ def block(entities, entity, extra=()):
     return name, maps + lines + ['}']
 
 
+def seen_through_vintage(scene):
+    """Whether the scene is rendered through a dwVintageCamera, which MoonRay renders in the place of an XPU2 that does not
+    trace its glass (persistent.refusal)."""
+    return any(e.get('class') == 'VintageCamera' and (e.get('parameters') or {}).get('modo_render_camera') for e in scene.get('entities') or ())
+
+
+def traced_vintage(scene):
+    """The dwVintageCamera the scene is rendered through with its glass traced (Trace vintage optics), or None."""
+    entity = render_camera(scene)
+    return entity if entity is not None and entity['class'] == 'VintageCamera' and value(entity, 'dof') else None
+
+
+def vintage_darkness(scene):
+    """What is said of a dwVintageCamera whose own settings leave the picture dark (the user, 2026-12-25, of a black one: "not
+    sure why its dark"), or None. With Physical exposure on its light goes by its f-number squared, f/2's being the picture as
+    it is lit (vintage/helios.h, pupilSample): f/16 has a sixty-fourth of it. Said from three stops on."""
+    entity = traced_vintage(scene)
+    if entity is None or not value(entity, 'physical_exposure'):
+        return None
+    wide = vintage_prime(value(entity, 'lens_model'))[2]
+    low, high = limits('VintageCamera', 'dof_aperture')
+    stop = max(wide, min(high, max(low, float(value(entity, 'dof_aperture')))))
+    share = lambda number: (number / 2.0) ** 2
+    if share(stop) < 8:
+        return None
+    remedy = 'Open the aperture (a smaller f-number), or switch Physical exposure off.' if share(wide) < 8 else \
+        'Its lens opens no further than f/%g: switch Physical exposure off.' % wide
+    return '%s: with Physical exposure on, f/%g lets in 1/%d of the light of f/2, so the picture is dark. %s' % (
+        entity.get('name') or 'dwVintageCamera', stop, round(share(stop)), remedy)
+
+
+def light_power(scene):
+    """What the lights that MoonRay brightens by the scene's scale are multiplied by, for that scale being given as metres.
+
+    A scene brought in from MoonRay keeps the scale it was made with (scene_variables: 0.01, a unit a centimetre, where its
+    file said none). A dwVintageCamera's glass is real millimetres and what stands before it in Modo is in metres: at 0.01
+    its 35 mm lens was three and a half metres long, the whole scene within it, and the picture black (a report,
+    2026-12-24). MoonRay is told metres for it (rdla.py), and a normalized light, whose brightness goes by that scale
+    squared (LightUtil.h), is given here what it had: 1 for every other scene and camera."""
+    if traced_vintage(scene) is None:
+        return 1.0
+    from .moonlightipr_scene import scene_scale_of
+    return scene_scale_of(scene) ** -2
+
+
 def emit_lights(scene, lines, refs=None):
     """Light filters, then the lights that may use them, into the scene's light table. refs, where given, is told
     each light by its item, for an object's Light Links to name it."""
     entities = checked(scene)
+    power = light_power(scene)
     # A camera a filter throws its picture from is written too: named only, MoonRay would stand a camera of its own
     # making at the middle of the scene.
     thrown = {entity['parameters'].get('projector') for entity in entities if catalog()[entity['class']]['category'] == 'lightfilter'} - {None, ''}
@@ -1778,6 +1867,8 @@ def emit_lights(scene, lines, refs=None):
             lines += block(entities, entity)[1]
     for entity in entities:
         if catalog()[entity['class']]['category'] == 'light':
+            if power != 1 and value(entity, 'normalized') and value(entity, 'apply_scene_scale'):
+                entity = dict(entity, parameters=dict(entity['parameters'], intensity=value(entity, 'intensity') * power))
             name, body = block(entities, entity)
             lines += body + ['table.insert(lights, %s)' % name]
             if refs is not None:
@@ -1790,12 +1881,19 @@ def emit_lights(scene, lines, refs=None):
 # written as a render output: a buffer of the preview and a channel of the final EXR.
 INPUT_PREFIX = '/modo/displayfilter/input/'
 FILTER_PREFIX = 'displayfilter_'
+# A display filter's picture over the denoised beauty is a buffer of its own beside the one the render makes (the user,
+# 2026-12-24: "for denoised version, we should add another denoiser pass, something like dwVintageFilter + Denoise"): what
+# its key begins with, and what its name in the preview's list ends with.
+DENOISED_PREFIX = 'denoised_'
+DENOISED_NAME = ' + Denoise'
 
 
 # The inputs MoonRay refuses a display filter without (each filter's source says "Missing ..." and draws nothing,
 # which the preview shows as pink), with the render output each starts on. None where no output of the render is
 # that picture (a tangent space filter's dPds), which the artist must give it.
 FILTER_INPUTS = {
+    # dwVintageFilter develops the picture from Beauty unless chained (vintage/film.py).
+    'VintageFilter': {'input': 'Beauty'},
     'BlendDisplayFilter': {'input1': 'Beauty', 'input2': 'Beauty'},
     'OpDisplayFilter': {'input1': 'Beauty', 'input2': 'Beauty'},
     'ClampDisplayFilter': {'input': 'Beauty'}, 'ColorCorrectDisplayFilter': {'input': 'Beauty'},
@@ -1971,7 +2069,7 @@ def lines_colour(entity):
 def ink_lines(snapshot, key):
     """lines_colour of the display filter whose buffer is key, or None."""
     for entity in (snapshot or {}).get('entities') or []:
-        if entity.get('class') == 'ToonDisplayFilter' and filter_key(entity) == key:
+        if entity.get('class') == 'ToonDisplayFilter' and filter_key(entity) == filter_buffer(key):
             return lines_colour(entity)
     return None
 
@@ -1980,6 +2078,25 @@ def filter_key(entity):
     """The buffer a display filter is in the preview."""
     import re
     return FILTER_PREFIX + re.sub(r'[^A-Za-z0-9]+', '_', entity['identity'])
+
+
+def denoised_key(key):
+    """The buffer of a display filter's picture over the denoised beauty, key being the one the render makes."""
+    return DENOISED_PREFIX + key
+
+
+def over_denoised(key):
+    """Whether a buffer is a display filter's picture over the denoised beauty."""
+    return str(key).startswith(DENOISED_PREFIX + FILTER_PREFIX)
+
+
+def filter_buffer(key):
+    """The buffer the render makes of the display filter whose picture a buffer is, whether that one or the one over the
+    denoised beauty; None for any other buffer."""
+    key = str(key)
+    if over_denoised(key):
+        return key[len(DENOISED_PREFIX):]
+    return key if key.startswith(FILTER_PREFIX) else None
 
 
 def filter_output(entity):
@@ -2028,6 +2145,55 @@ def emit_display_filters(scene, lines):
     for entity in entities:
         if catalog()[entity['class']]['category'] == 'displayfilter':
             lines += block(entities, told_the_camera(entity, scene))[1]
+
+
+# A dwVintageCamera's places for filters in front of its lens.
+FRONT_FILTERS = ('front_filter', 'front_filter_2', 'front_filter_3', 'front_filter_4')
+# What its glass is made from, and that of each dwVintageFilter in front of it (vintage/vintage_ray.inc, configureLens).
+VINTAGE_LENS = ('lens_model', 'dof_aperture', 'dof_focus_distance', 'lens_haze', 'lens_dust', 'iris_rotation', 'vignette_compensation',
+                'hood_length', 'hood_rear_diameter', 'hood_front_diameter', 'physical_exposure', 'lens_dispersion')
+VINTAGE_GLASS = ('ring_diameter', 'mount_depth', 'diffusion', 'glass_thickness', 'glass_spacing', 'reflection_scale', 'transmission',
+                 'diffusion_profile', 'ghosts')
+
+
+def vintage_lens(entity, among, note):
+    """A dwVintageCamera's lens for a renderer that is not given the scene as text (MoonLightIPR: moonlightipr_scene.vintage_lens):
+    its VINTAGE_LENS settings, and under 'filters' the VINTAGE_GLASS of each dwVintageFilter in front of it, found among the
+    scene's items, in the order the light meets them. note(what) is told of a filter that is not there."""
+    held = {key: value(entity, key) for key in VINTAGE_LENS}
+    low, high = limits('VintageCamera', 'dof_aperture')
+    held.update(dof_aperture=min(high, max(low, float(held['dof_aperture']))), filters=[])
+    for name in filter(None, map(entity['parameters'].get, FRONT_FILTERS)):
+        found = [e for e in among if e['class'] == 'VintageFilter' and name in (e['name'], e['identity'])]
+        if len(found) == 1:
+            held['filters'].append({key: value(found[0], key) for key in VINTAGE_GLASS})
+        else:
+            note('the front filter %s, %s,' % (name, 'the name of more than one' if found else 'which is not a dwVintageFilter'))
+    return held
+
+
+# An output that is never rendered, for the picture a dwVintageFilter wants and one that is only glass has no use for.
+NO_PICTURE = '/modo/displayfilter/none'
+
+
+def emit_front_filters(scene, lines):
+    """The dwVintageFilters in front of the lens the scene is rendered through, each as it was set, for a text that writes no
+    display filter (a preview that shows another buffer). Only named by the camera, they were made up by MoonRay with
+    nothing set, and the glass did nothing until the film itself was looked at (2026-12-24)."""
+    camera = traced_vintage(scene)
+    if camera is None:
+        return
+    worn = {camera['parameters'].get(key) for key in FRONT_FILTERS} - {None, ''}
+    entities = checked(scene)
+    held = [e for e in entities if e['class'] == 'VintageFilter' and worn & {e['name'], e['identity']}]
+    if held:
+        lines += ['RenderOutput(%s) {' % _string(NO_PICTURE), '  ["active"] = false,', '}']
+    from .film_told import SETTINGS
+    for entity in held:
+        # Without its picture: that may be another filter's, which is not written here either. Nor what its film is set to, no part
+        # of the glass: another stock leaves this text as it is (panel._films_alone).
+        glass = dict(entity, parameters={key: v for key, v in entity['parameters'].items() if key != 'input' and key not in SETTINGS})
+        lines += block(entities, glass, (('input', 'RenderOutput(%s)' % _string(NO_PICTURE)),))[1]
 
 
 def shadow_receiver_references(scene, identities):
@@ -2206,14 +2372,24 @@ def tilt_shift():
 
 # ---- MoonLightIPR ------------------------------------------------------------------------------
 
-def camera_view(camera, entity, matrix, note):
+def camera_view(camera, entity, matrix, note, among=()):
     """The scene's camera as MoonLightIPR is to look through a MoonRay camera item: from the item's own place, by its own
-    lens and settings. None for a camera it has no reading of. note(what) records what is left out."""
+    lens and settings. None for a camera it has no reading of. note(what) records what is left out; among: the scene's items,
+    for those the camera names."""
     import math
     name = entity['class']
     view = dict(camera, matrix=matrix, dof=False, film_offset=[0.0, 0.0], pixel_aspect=1.0, projection_values=[0.0, 0.0, 0.0, 0.0])
     view.pop('matrix_close', None)
     view.pop('focal_mm_close', None)
+    if name == 'VintageCamera':
+        # Its lens, which MoonLightIPR traces glass by glass as MoonRay does. The rest of the view is the prime's framing, all
+        # there is with Trace vintage optics off, and a thin lens as wide, which a MoonLightIPR that does not trace glass
+        # draws in its place (moonlightipr_session.traces_glass).
+        if value(entity, 'dof'):
+            view['vintage'] = vintage_lens(entity, among, note)
+        wide = vintage_prime(value(entity, 'lens_model'))[2]
+        entity = dict(entity, parameters=dict(entity['parameters'], bokeh=False, bokeh_angle=0., stereo_view=0,
+                                              dof_aperture=max(wide, value(entity, 'dof_aperture'))))
     # Its clipping planes, as MoonRay is given them (camera_lines: near as near as a Modo camera sees unless set).
     if 'near' in catalog()[name]['attributes']:
         view.update(near=float(entity['parameters'].get('near', CAMERA_NEAR)), far=float(value(entity, 'far')))
@@ -2978,7 +3154,8 @@ def preview(scene, warnings):
         elif category == 'camera':
             if entity['parameters'].get('modo_render_camera'):
                 # The view is from the item, through its own kind of lens.
-                view = camera_view(scene['camera'], entity, matrix, lambda what: warnings.append('MoonLightIPR leaves out %s of %s.' % (what, label)))
+                view = camera_view(scene['camera'], entity, matrix, lambda what: warnings.append('MoonLightIPR leaves out %s of %s.' % (what, label)),
+                                   entities_checked)
                 if view is None:
                     warnings.append('MoonLightIPR looks through the Modo camera, not %s.' % label)
                 else:

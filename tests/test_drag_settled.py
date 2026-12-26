@@ -100,14 +100,14 @@ class LastTransforms(unittest.TestCase):
         self.assertIsNone(out_of_place(Scene(cam=0, box=1 + 1e-7, wheel=2, boltA=3, boltB=4, fog=0, sea=0), SENT))
 
 
-def refreshed(scene, snapshot):
+def refreshed(scene, snapshot, **given):
     host = types.ModuleType('moonray_modo.host')
     host.world_matrix = lambda item: list(item.matrix)
     held = sys.modules.get('moonray_modo.host')
     sys.modules['moonray_modo.host'] = host
     try:
         from moonray_modo import incremental
-        incremental.refresh_transforms(scene, snapshot)
+        incremental.refresh_transforms(scene, snapshot, **given)
         return snapshot
     finally:
         if held is None:
@@ -143,6 +143,65 @@ class DragStepsInABlurredScene(unittest.TestCase):
     def test_the_camera_moved_stands_there_at_the_shutters_close(self):
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/incremental.py').read_text(encoding='utf-8')
         self.assertIn("if 'matrix_close' in camera:result['camera']['matrix_close']=list(result['camera']['matrix'])", source)
+
+
+class WhatIsKeptMovesToo(unittest.TestCase):
+    """A material's edit makes the meshes again from what is kept of the scene as Modo evaluated it, and any edit takes the meshes of
+    the reading kept: a ring moved, then its metal edited, was back where it had been (Modo, December 2026, in every engine; in
+    MoonLightIPR after a followed drag and the edit of a light as well)."""
+
+    def test_the_evaluated_surfaces_and_the_lines(self):
+        before = {'surfaces': [{'source_item': 'ring', 'matrix': place(0), 'material': 'gold'}, {'source_item': 'stone', 'matrix': place(5), 'material': 'glass'},
+                               {'source_item': 'copy', 'matrix': place(8), 'material': 'gold'}],
+                  '_lines': ([{'source_item': 'wire', 'identity': 'wire|curves', 'matrix': place(2), 'points': [1]}], ['a notice']), 'prototypes': {}}
+        snapshot = {'meshes': [{'identity': 'ring|gold|0', 'source_item': 'ring', 'matrix': place(0)}], '_evaluated_data': before}
+        refreshed(Scene(ring=.5, stone=5, copy=1, wire=2.5), snapshot, loose={'copy'})
+        data = snapshot['_evaluated_data']
+        self.assertEqual([surface['matrix'] for surface in data['surfaces']], [place(.5), place(5), place(8)])
+        self.assertEqual((data['_lines'][0][0]['matrix'], data['_lines'][0][0]['points'], data['_lines'][1]), (place(2.5), [1], ['a notice']))
+        self.assertEqual(snapshot['meshes'][0]['matrix'], place(.5))
+        # The reading it was kept from is not changed in place.
+        self.assertEqual((before['surfaces'][0]['matrix'], before['_lines'][0][0]['matrix']), (place(0), place(2)))
+        self.assertIs(data['surfaces'][1], before['surfaces'][1])
+
+    def method(self):
+        import ast
+        text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
+        node = next(n for n in ast.walk(ast.parse(text)) if isinstance(n, ast.FunctionDef) and n.name == '_reading_in_place')
+        scope = {'__package__': 'moonray_modo', '__name__': 'moonray_modo.panel'}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), 'panel.py', 'exec'), scope)
+        return scope['_reading_in_place']
+
+    def test_the_reading_kept_is_brought_there_once_before_an_edit_is_read_from_it(self):
+        from unittest import mock
+        from moonray_modo import incremental
+        cache = {'meshes': [{'identity': 'ring', 'matrix': place(0)}], '_loose_items': {'copy'}}
+        panel = types.SimpleNamespace(_geometry_cache=cache, _moved_since_read={'ring-position'})
+        asked = []
+
+        def refresh(scene, snapshot, identities, loose):
+            asked.append((identities, loose))
+            snapshot['meshes'][0]['matrix'] = place(1)
+        modo = types.ModuleType('modo')
+        modo.Scene = lambda: None
+        with mock.patch.dict(sys.modules, {'modo': modo}), mock.patch.object(incremental, 'refresh_transforms', refresh):
+            in_place = self.method()
+            in_place(panel)
+            in_place(panel)
+        self.assertEqual(asked, [({'ring-position'}, {'copy'})])
+        self.assertEqual(panel._geometry_cache['meshes'][0]['matrix'], place(1))
+        self.assertEqual(cache['meshes'][0]['matrix'], place(0))
+
+    def test_who_says_so(self):
+        """Each move sent as a move alone with no reading after it, and each reading that goes on from the one kept."""
+        text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
+        said = "self.__dict__.setdefault('_moved_since_read',set()).update("
+        self.assertEqual(text.count(said), 3)
+        tick = text.split('    def _live_tick(self):')[1]
+        self.assertIn("self._drag_count('released as a move alone')\n                    if items:" + said + 'items)', tick)
+        self.assertIn(said + 'moved)', text.split('def _drag_settled')[1].split('def _drag_settle_said')[0])
+        read = text.split('    def _capture_read(')[1].split('\n    def ')[0]
+        self.assertLess(read.index('else:self._reading_in_place()'), read.index('reuse_geometry=self._geometry_cache if reuse else None'))
 
 
 class FirstDragAfterRealtime(unittest.TestCase):

@@ -12,6 +12,7 @@ be held up by it."""
 import os
 import shutil
 import tempfile
+import threading
 
 # Below this a drive is nearly full: reading a heavy car alone writes about a gigabyte.
 LOW_BYTES = 2 * 1024 ** 3
@@ -69,6 +70,31 @@ def short(extra=(), low=None):
             continue
         seen[name] = free(path)
     return sorted(((name, room) for name, room in seen.items() if room is not None and room < low), key=lambda entry: entry[1])
+
+
+class Look:
+    """The drives looked at (short) on a thread: Windows answers how much room a drive has only once the drive does, and with
+    the disk busy that held Modo 0.2 to 0.7 s every few seconds of a render (2026-12-26)."""
+
+    def __init__(self):
+        self.found, self.busy = None, False
+
+    def begin(self):
+        if not self.busy:
+            self.busy = True
+            threading.Thread(target=self._look, name='MoonRay room on the drives', daemon=True).start()
+
+    def _look(self):
+        try:
+            self.found = short()
+        except Exception:
+            self.found = []
+        self.busy = False
+
+    def take(self):
+        """What the last look found, once; None where there is nothing new."""
+        found, self.found = self.found, None
+        return found
 
 
 def amount(room):

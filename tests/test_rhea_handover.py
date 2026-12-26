@@ -20,6 +20,21 @@ class Handover(unittest.TestCase):
         self.assertNotIn('rheaKnown = 1.0 - rheaView.objectWarp.unknown;', self.text)
         self.assertEqual(len(re.findall(r'rheaKnown = std::max\(0\.0, 1\.0 - (?:ow|rheaView\.objectWarp)\.unknown - (?:ow|rheaView\.objectWarp)\.firstLooks\)', self.text)), 2)
 
+    def test_cold_until_a_whole_frame_has_taught_the_store(self):
+        # "Warming light cache" (the user, 2026-12-25; native.RHEA_COLD) for as long as the session says so.
+        self.assertIn('"@@MODO_XPU2 RHEA %d %d %d"', self.text)
+        self.assertIn('learning ? 1 : 0, rheaCold ? 1 : 0);', self.text)
+        # Cold as it starts, as the store is put by (an edit, another look) and as the kit has it flushed.
+        self.assertEqual(self.text.count('bool rheaCold = true;'), 1)
+        put_by = self.text[self.text.index('auto rheaPutBy = [&] {'):]
+        self.assertIn('rheaCold = true;', put_by[:put_by.index('};')])
+        self.assertEqual(self.text.count('rheaCache.park('), 1)  # there alone
+        self.assertIn('rheaCold = true, rheaTaught.clear();', self.text)
+        # Warm once XPU2's frame at rest came to its own end, and as one is taken back that was taught whole.
+        self.assertEqual(self.text.count('rheaCold = false;'), 1)
+        self.assertIn('if (!x.cancelled && !x.failed) {', self.text[:self.text.index('rheaCold = false;')][-500:])
+        self.assertIn('rheaCold = from != "disk" && !rheaTaught.count(key);', self.text)
+
     def test_the_frames_end_is_xpu2s_own(self):
         end = self.text.index('coverage = rheaView.completeWarp(x, fade.alpha, shown);\n                        // The frame\'s end is XPU2\'s own picture')
         block = self.text[end:end + 2200]

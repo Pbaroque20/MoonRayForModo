@@ -61,6 +61,9 @@ struct GpuOptions {
     std::string dwaPtx, dwaLobesPtx;
     // The extras module (async_extras.cu): the camera's ray and the AOVs' accumulation, called by the path tracer.
     std::string extrasPtx;
+    // The lens module (async_lens.cu): a VintageCamera's ray through its lens, in place of the extras module's camera for a
+    // scene that has one, and compiled for the first such scene (GpuLane::programFor). None: the CPU renders those alone.
+    std::string lensPtx;
     // Rhea's light alone (async_rhea.cu): a program of its own, linked to the others' modules (GpuLane::RheaLight). None: the
     // CPU shades it.
     std::string rheaPtx;
@@ -116,6 +119,7 @@ public:
     explicit GpuLane(const std::string& ptx, const std::string& materialPtx = {}, const std::string& chainPtx = {},
                      GpuOptions options = {})
         : driver(options.device), options_(options) {
+        if (options_.lensPtx.empty()) lensNever() = true;
         driver.deviceCap = 20ull << 30;
         {
             // The allocation cap: the card's own memory where it has more than that.
@@ -270,6 +274,7 @@ public:
             if (f.kind == lights::FilterCookie) return "cookie light filters (version 1)";
             if (f.kind == lights::FilterVdb) return "VDB light filters";
         }
+        if (lensNever().load() && surface::tracesLens(plan->camera)) return "the camera's lens (its program for the card is not there)";
         if (!plan->shadowLinks.empty()) return "shadow linking";
         if (!plan->lobeLightSetBits.empty()) return "lobe light sets";
         // Emissive volumes light every surface (their emissive regions are light sources, volume_emission.h): a GPU
@@ -284,6 +289,11 @@ public:
         }
         // Volumes the GPU does not render are stand-ins (standIn): their samples are deferred to the CPU lane.
         return {};
+    }
+    // Whether the lens module is not to be had: this build came without it, or it would not compile (lensReady).
+    static std::atomic<bool>& lensNever() {
+        static std::atomic<bool> never{false};
+        return never;
     }
     // A launch thread's records of lights in motion at the sample's time (GpuBackend::movedLight): however many move, the
     // card holds this many a thread.
@@ -370,7 +380,7 @@ public:
             config.guide.cells = reinterpret_cast<guide::Cell*>(guideCells_->pointer);
         }
         {
-            // The camera's bokeh image and bake camera maps (camera_core.h) with device pointers.
+            // The camera's bokeh image, bake camera maps and lens (camera_core.h) with device pointers.
             auto keep = [&](const void* host, size_t bytes) {
                 B b = upload(host, bytes);
                 configKeep_.push_back(b);
@@ -409,6 +419,9 @@ public:
                 view.normalMap = floats(data.normalMap);
                 config.camera.map = reinterpret_cast<const void*>(keep(&view, sizeof(view)));
             }
+            // A lens is one block that points nowhere (vintage/lens_trace.h).
+            if (plan->lens && config.camera.map)
+                config.camera.map = reinterpret_cast<const void*>(keep(plan->lens->words.data(), plan->lens->bytes()));
         }
         scene_.config = upload(&config, sizeof(config));
     }
@@ -506,24 +519,100 @@ public:
         if (otherBooleans) uploadBooleans(*plan);
         if (plan->rounds.get() != roundsSent_) uploadRounds(*plan);
         if (reflag && moved.empty()) buildTops(*plan);
-        if (scene_.volumes && !plan->volumes.empty()) {
-            // A moved volume's record (its grids' transforms, its settings at the render origin), and its baked grid
-            // where it was made again.
-            scene_.volumes = upload(plan->volumes.data(), plan->volumes.size() * sizeof(volume::Shader));
-            uploadRainOverlays(*plan);  // the rain curtains drawn as overlays, moved with them
-            bool regrid = plan->volumeGridViews.size() != gridsSent_.size();
-            for (size_t k = 0; !regrid && k < gridsSent_.size(); ++k) regrid = gridHeld(plan->volumeGridViews[k]) != gridsSent_[k];
-            // Or another rain table (a rain volume's rate or drops changed).
-            regrid = regrid || plan->rainbowViews.size() != rainbowsSent_.size();
-            for (size_t k = 0; !regrid && k < rainbowsSent_.size(); ++k) regrid = plan->rainbowViews[k].theta != rainbowsSent_[k];
-            if (regrid) uploadGrids(*plan);
-            uploadRegions(*plan);  // a moved glowing volume's regions where it is
-        }
+        updateVolumes(*plan);
         uploadConfig(plan);
         placementsMoved_ = moved.size();
         return true;
     }
     size_t placementsMoved_ = 0;
+    // The volumes of another plan of the scene prepared, the same ones: a moved one's record (its grids' transforms, its
+    // settings at the render origin, where the camera now is), and its baked grid where it was made again.
+    void updateVolumes(const cpu::Plan& plan) {
+        if (!scene_.volumes || plan.volumes.empty()) return;
+        scene_.volumes = upload(plan.volumes.data(), plan.volumes.size() * sizeof(volume::Shader));
+        uploadRainOverlays(plan);  // the rain curtains drawn as overlays, moved with them
+        bool regrid = plan.volumeGridViews.size() != gridsSent_.size();
+        for (size_t k = 0; !regrid && k < gridsSent_.size(); ++k) regrid = gridHeld(plan.volumeGridViews[k]) != gridsSent_[k];
+        // Or another rain table (a rain volume's rate or drops changed).
+        regrid = regrid || plan.rainbowViews.size() != rainbowsSent_.size();
+        for (size_t k = 0; !regrid && k < rainbowsSent_.size(); ++k) regrid = plan.rainbowViews[k].theta != rainbowsSent_[k];
+        if (regrid) uploadGrids(plan);
+        uploadRegions(plan);  // a moved glowing volume's regions where it is
+    }
+    // The records of a plan's materials as its meshes wear them, one a mesh (prepareOwn's).
+    static void wornMaterials(const cpu::Plan& plan, std::vector<shade::MaterialRecord>& records, std::vector<surface::Lambert>& plain) {
+        records.assign(plan.meshes.size(), shade::MaterialRecord{});
+        plain.assign(plan.meshes.size(), surface::Lambert{});
+        for (size_t i = 0; i < plan.meshes.size(); ++i) {
+            const cpu::Mesh& mesh = plan.meshes[i];
+            if (mesh.material == ~0u || standIn(mesh)) continue;
+            records[i] = plan.materialRecords.at(mesh.material);
+            plain[i] = plan.materials.at(mesh.material);
+        }
+    }
+    template <class T>
+    static bool sameBytes(const std::vector<T>& a, const std::vector<T>& b, size_t count) {
+        return a.size() >= count && b.size() >= count && (!count || std::memcmp(a.data(), b.data(), count * sizeof(T)) == 0);
+    }
+    // Whether the materials of another plan of the scene prepared ask for nothing the card has not: the same textures, room
+    // in each thread's scratch for the deepest of them, and the pool of their values beginning with the one prepared, as an
+    // edited plan's does (cpu::prepare), so that whatever else points into it (a light's maps, a filter's) finds its own there.
+    // Null where they do; else what does not fit.
+    const char* materialsMisfit(const cpu::Plan& plan) const {
+        if (!plan_ || plan_->materialPool.empty()) return "no materials on the card";
+        if (plan.meshes.size() != plan_->meshes.size()) return "other meshes";
+        if (plan.textures != plan_->textures) return "other textures";
+        if (plan.dwaSlots > plan_->dwaSlots || plan.mapRegisters > plan_->mapRegisters) return "a deeper material than the card has room for";
+        if (plan.glitter != plan_->glitter) return "glitter";
+        if (!sameBytes(plan.materialPool, plan_->materialPool, plan_->materialPool.size())) return "every material's values made anew";
+        return nullptr;
+    }
+    // An edit of materials alone (the session tells: nothing else of the scene was edited since the plan prepared, but the
+    // camera): their records go, and the configuration. Its meshes and lights stay, its films, and its textures with every
+    // tile read so far: a scene prepared whole began again without one, and each edit of a material read them all anew. Null
+    // once done; else what the card has not or cannot take so, the lane as it was: prepare the plan then. Called with nothing
+    // of a frame's out.
+    const char* updateMaterials(const cpu::PlanView& plan) {
+        if (!followers_.empty()) {  // a follower that cannot is prepared again with the rest (the caller's prepare)
+            const char* any = nullptr;
+            forwardOrDrop([&](GpuLane& f) {
+                if (const char* why = f.updateMaterials(plan)) any = why;
+            });
+            if (any) return any;
+        }
+        if (!plan_ || !scene_.traversable || !scene_.meshMaterials) return "no scene on the card";
+        if (const char* why = materialsMisfit(*plan)) return why;
+        const cpu::Plan& was = *plan_;
+        if (plan->volumes.size() != was.volumes.size() || mapsVolumes(*plan) != volumeMaps_) return "other volumes";
+        if (plan->width != was.width || plan->height != was.height || plan->adaptive != was.adaptive || plan->realtime != was.realtime) return "another frame";
+        if (plan->maxPresenceDepth != was.maxPresenceDepth || plan->aovPrimKeys != was.aovPrimKeys) return "other attributes or presence";
+        if (plan->lights.size() != was.lights.size() || plan->lightMotion.size() != was.lightMotion.size() || plan->filterLists.size() != was.filterLists.size())
+            return "other lights";
+        if (plan->booleans.get() != booleansSent_ || !sameRoles(plan->booleanRoles, booleanRolesSent_) || plan->rounds.get() != roundsSent_)
+            return "Render Booleans or rounded edges";
+        for (size_t i = 0; i < plan->meshes.size(); ++i) {
+            const auto &x = was.meshes[i], &y = plan->meshes[i];
+            if (x.data != y.data || x.visibility != y.visibility || x.volume != y.volume || x.singleSided != y.singleSided || x.material != y.material ||
+                x.cpuOnly != y.cpuOnly || x.instance != y.instance || x.instancePrimData != y.instancePrimData ||
+                std::memcmp(x.objectToWorld, y.objectToWorld, sizeof x.objectToWorld) != 0)
+                return "a mesh changed";
+        }
+        std::vector<shade::MaterialRecord> records;
+        std::vector<surface::Lambert> plain;
+        wornMaterials(*plan, records, plain);
+        plan_ = plan;
+        rheaMatter_.on = false;
+        scene_.materials = upload(plain.data(), plain.size() * sizeof(surface::Lambert));
+        scene_.meshMaterials = upload(records.data(), records.size() * sizeof(shade::MaterialRecord));
+        scene_.materialPool = upload(plan->materialPool.data(), plan->materialPool.size() * sizeof(float));
+        if (plan->walkSequences && !scene_.walkSequences)  // (the first material that scatters by a random walk)
+            scene_.walkSequences = upload(plan->walkSequences->data(), plan->walkSequences->size() * sizeof(float));
+        updateVolumes(*plan);
+        uploadConfig(plan);
+        driver.drain();
+        uploads_.clear();
+        return nullptr;
+    }
     // The GPU's rate in samples a second, as its launches have found it across frames (realtime's launch sizes).
     double rateHint() const { return rateHint_; }
     // The lane's pinned host and device memory now and at its peak, in MB (gpu::Driver's counts).
@@ -801,11 +890,12 @@ public:
         {const std::string why = cpuOnly(plan); if (!why.empty()) throw cpu::Unsupported("the GPU leaves " + why + " to the CPU");}
         plan_ = plan;
         scene_ = {};
+        rheaMatter_.on = false;
         placedKeep_.clear();
         tops_.clear();
         // Its stacks before anything of it is on the card, so that what is measured as free there (fineBudget) is; and after its
         // program is made (stacksReady).
-        Program& program = mapsVolumes(*plan) ? mappedReady() : programs_[0];
+        Program& program = programFor(mapsVolumes(*plan), surface::tracesLens(plan->camera));
         program.fitStack(!plan->volumes.empty(), plan->subsurface);
         holdStacks(program);
         // Where the prepare's time goes (prepareLaps_, the session prints them): meshes, the rest of the records,
@@ -1533,8 +1623,8 @@ public:
         rheaOutgrown_.clear();  // nothing out: freed at once
         cpu::need(!adaptive || single_ || programs_[1].pipeline, "No adaptive GPU program");
         program_ = &programs_[adaptive && !single_ ? 1 : 0];
-        // A scene with volumes whose maps the card runs: the program with the mapped volume module, made the first time.
-        if (volumeMaps_ && program_ == &programs_[0]) program_ = &mappedReady();
+        // A scene with volumes whose maps the card runs, or a camera that traces its lens: the program with that module.
+        if (program_ == &programs_[0]) program_ = &programFor(volumeMaps_, surface::tracesLens(plan_->camera));
         itemsPerChunk_ = samplesPerChunk * TilePixels;
         adaptive_ = adaptive;
         sizeParked(partial);
@@ -1593,6 +1683,56 @@ public:
             mapped_.ownsModules = false;  // programs_[0]'s
         }
         return mapped_;
+    }
+    // The program a scene renders with, made the first time: with the mapped volume module where the card runs maps on its
+    // volumes, and with the lens module's camera where its camera traces a lens. The modules but the lens's are the same,
+    // compiled already: the pipeline alone is linked anew.
+    Program& programFor(bool maps, bool lens) {
+        Program& plain = maps ? mappedReady() : programs_[0];
+        if (!lens) return plain;
+        Program& to = lens_[&plain == &programs_[0] ? 0 : 1];
+        if (!to.pipeline) {
+            const OptixModule camera = lensReady();
+            OptixModule modules[ModuleCount];
+            for (int i = 0; i < ModuleCount; ++i) modules[i] = plain.modules[i];
+            to.ownsModules = false;  // programs_[0]'s
+            to.create(*this, modules, camera);
+        }
+        return to;
+    }
+    // The lens module compiled ahead, beside the rest (--compile-shaders). Where it cannot be, the rest are as they were:
+    // the processor renders the scenes that ask for it (cpuOnly).
+    void lensAhead() {
+        if (options_.lensPtx.empty()) return;
+        try {
+            lensReady();
+        } catch (const std::exception& e) {
+            std::printf("MoonRay XPU2: a vintage camera's lens is left to the processor (its graphics card program: %s)\n", e.what());
+            std::fflush(stdout);
+        }
+    }
+    // The lens module, compiled for the first scene that asks for it, and from OptiX's cache after. It is small: one thread,
+    // and no task of its own.
+    OptixModule lensReady() {
+        if (lensModule_) return lensModule_;
+        cpu::need(!options_.lensPtx.empty(), "This XPU2 has no lens program for the graphics card");
+        const auto began = std::chrono::steady_clock::now();
+        const OptixPipelineCompileOptions po = pipelineOptions();
+        OptixModuleCompileOptions mo{};
+        mo.maxRegisterCount = OPTIX_COMPILE_DEFAULT_MAX_REGISTER_COUNT;
+        mo.optLevel = OPTIX_COMPILE_OPTIMIZATION_DEFAULT;
+        mo.debugLevel = OPTIX_COMPILE_DEBUG_LEVEL_NONE;
+        char log[8192];
+        size_t length = sizeof(log);
+        if (optixModuleCreateFromPTX(optix_, &mo, &po, options_.lensPtx.data(), options_.lensPtx.size(), log, &length, &lensModule_) != OPTIX_SUCCESS) {
+            lensModule_ = nullptr;
+            lensNever() = true;
+            throw std::runtime_error("OptiX module (the camera's lens): " + std::string(log, std::min(length, sizeof(log))));
+        }
+        std::printf("MoonRay XPU2: the program of the camera's lens is ready for the graphics card (%.2f s)\n",
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
+        std::fflush(stdout);
+        return lensModule_;
     }
 
     // The stacks every scene needs (holdStacks), asked for as the lane is made ready, while the first scene is still being
@@ -2418,6 +2558,7 @@ public:
         gpu::Driver::check(driver.cuEventRecord_p(firstHitsDone_->value, stream_));
         slot.done = firstHitsDone_;
         firstPending_ = count;
+        firstHitsDone_->ready();  // sent to the card now, the caller working on (as in rheaLaunch)
         return true;
     }
     // looks: the hits' lookups, where they were asked for (firstHitsBegin's looks) and the card had the store; false where
@@ -2679,6 +2820,20 @@ public:
         } else
             L.s.store.grads = nullptr, L.s.store.extras = nullptr;
         LaunchParams p = baseParams();
+        if (RheaMatter& q = rheaMatter_; q.on) {  // (their last launch has ended: each is waited for)
+            room(q.poolOn, q.pool.size() * sizeof(float));
+            room(q.recordsOn, q.records.size() * sizeof(shade::MaterialRecord));
+            room(q.plainOn, q.plain.size() * sizeof(surface::Lambert));
+            if (q.fresh) {
+                copyIn(q.poolOn, q.pool.data(), q.pool.size() * sizeof(float));
+                copyIn(q.recordsOn, q.records.data(), q.records.size() * sizeof(shade::MaterialRecord));
+                copyIn(q.plainOn, q.plain.data(), q.plain.size() * sizeof(surface::Lambert));
+                q.fresh = false;
+            }
+            p.materialPool = reinterpret_cast<const float*>(q.poolOn->pointer);
+            p.meshMaterials = reinterpret_cast<const shade::MaterialRecord*>(q.recordsOn->pointer);
+            p.materials = reinterpret_cast<const surface::Lambert*>(q.plainOn->pointer);
+        }
         const U32 width = U32(std::min<size_t>(count, options_.launchThreads));
         for (const Flight& f : inFlight_)
             if (f.readback && f.readback->done) gpu::Driver::check(driver.cuStreamWaitEvent_p(stream_, f.readback->done->value, 0));
@@ -2698,6 +2853,13 @@ public:
                 at += own;
             }
             r.skyMade = job.skyMade;
+        }
+        if (job.s.angledMeshes) {
+            const size_t bytes = size_t(job.s.angleTables) * 2 * rhealight::Angles * sizeof(rhealight::ByAngle), ofBytes = size_t(job.s.angledMeshes) * sizeof(U32);
+            const bool more = room(r.angles, bytes), others = room(r.angled, ofBytes);
+            if (more || others || r.anglesMade != job.anglesMade)
+                copyIn(r.angles, job.s.angles, bytes), copyIn(r.angled, job.s.angled, ofBytes), r.anglesMade = job.anglesMade;
+            L.s.angles = reinterpret_cast<const rhealight::ByAngle*>(r.angles->pointer), L.s.angled = reinterpret_cast<const U32*>(r.angled->pointer);
         }
         if (job.s.plains) {
             const size_t bytes = size_t(job.s.plains) * sizeof(rhealight::Plain);
@@ -2762,7 +2924,13 @@ public:
         readBack(r.read);
         gpu::Driver::check(driver.cuEventRecord_p(r.done->value, stream_));
         slot.done = r.done;
-        if (meanwhile) meanwhile();
+        if (meanwhile) {
+            // Sent to the card now, before the caller's own work: Windows' display driver holds a stream's commands in a batch
+            // until something asks after them (as in cutShort), and the launch waited there till that work was over: card
+            // and processor took turns, 17 to 19 ms of each step of the user's Cobra (2026-12-25).
+            r.done->ready();
+            meanwhile();
+        }
         while (!r.done->ready()) std::this_thread::yield();
         const auto back = std::chrono::steady_clock::now();
         // The stopped frame's launches, over by now, collected before what this one asked for.
@@ -2794,6 +2962,23 @@ public:
                       since(sent, back) - double(ms) + since(back, std::chrono::steady_clock::now()));
         if (r.times.size() < 200) r.times += text;
         return out;
+    }
+    // The materials of another plan of the same meshes, for Rhea's light alone (rheaLaunch): one edited is drawn by phase one
+    // ahead of the card's own scene, and each value of one pulled with no scene made for it. That scene stays as it was
+    // prepared, the stopped frame's launches still reading it. False where they ask for more than the card has (materialsMisfit).
+    bool rheaMaterials(const cpu::PlanView& plan) {
+        RheaMatter& r = rheaMatter_;
+        r.on = false;
+        if (!plan_ || !plan) return false;
+        const auto same = [](const auto& a, const auto& b) { return a.size() == b.size() && sameBytes(a, b, b.size()); };
+        if (plan == plan_ || (same(plan->materialPool, plan_->materialPool) && same(plan->materialRecords, plan_->materialRecords))) return true;
+        if (materialsMisfit(*plan)) return false;
+        std::vector<shade::MaterialRecord> records;
+        std::vector<surface::Lambert> plain;
+        wornMaterials(*plan, records, plain);
+        if (!same(records, r.records) || !same(plain, r.plain) || !same(plan->materialPool, r.pool))
+            r.records = std::move(records), r.plain = std::move(plain), r.pool = plan->materialPool, r.fresh = true;
+        return r.on = true;
     }
     // The calls since the last asking, each its points and its ms: sent, on the card, and back (the log's).
     std::string rheaLightTimes() {
@@ -3420,8 +3605,9 @@ private:
         bool ownsModules = true;  // the mapped program's are the first program's
         OptixShaderBindingTable sbt{};
 
-        // Takes the compiled modules (compileModules) and makes their programs and pipeline.
-        void create(GpuLane& lane, OptixModule (&compiled)[ModuleCount]) {
+        // Takes the compiled modules (compileModules) and makes their programs and pipeline. lens: the lens module, whose
+        // camera then stands at the extras module's place (surface::CameraCallable): the path tracer calls the place.
+        void create(GpuLane& lane, OptixModule (&compiled)[ModuleCount], OptixModule lens = nullptr) {
             for (int i = 0; i < ModuleCount; ++i) modules[i] = compiled[i];
             const OptixModule module = modules[0];
             const OptixPipelineCompileOptions po = pipelineOptions();
@@ -3482,8 +3668,9 @@ private:
                     desc[CallablesFirst + k].callables.moduleCC = modules[callables[k].module];
                     desc[CallablesFirst + k].callables.entryFunctionNameCC = callables[k].entry;
                 } else {
-                    desc[CallablesFirst + k].callables.moduleDC = modules[callables[k].module];
-                    desc[CallablesFirst + k].callables.entryFunctionNameDC = callables[k].entry;
+                    const bool lensHere = lens && k == surface::CameraCallable;
+                    desc[CallablesFirst + k].callables.moduleDC = lensHere ? lens : modules[callables[k].module];
+                    desc[CallablesFirst + k].callables.entryFunctionNameDC = lensHere ? "__direct_callable__lens" : callables[k].entry;
                 }
             }
             if (exceptions()) {  // the diagnostic's exception program, after the callables
@@ -4214,6 +4401,10 @@ private:
         for (auto& file : plan.textures)
             if (std::find(files.begin(), files.end(), file) == files.end()) files.push_back(file);
         fine_ = {};
+        // The card's count of the tiles asked for starts again with the list of them. A frame's begin() does so too, but Rhea's
+        // light is launched before it where the scene was made again for an edit: it took as many places as the scene before had
+        // asked for out of the new list, not one of them written, and the session ended there (2026-12-26).
+        if (state_) memset32(state_->pointer + offsetof(DeviceState, requestTail), 0, sizeof(U64) / 4);
         fine_.sources.push_back({nullptr, 0, 0, 0});  // id 0 is untracked
         singleLevel_ = false;
         std::vector<std::pair<std::shared_ptr<texture::File>, B>> images;
@@ -4945,6 +5136,10 @@ private:
                      &rheaLight_.facings, &rheaLight_.sky, &rheaLight_.plain, &rheaLight_.guess, &rheaLight_.soft, &rheaLight_.counts, &rheaLight_.countsHost})
             b->reset();
         rheaLight_.read = {}, rheaLight_.done.reset(), rheaLight_.landed.reset();
+        rheaMatter_ = {};
+        for (auto& p : lens_) p.destroy();
+        if (lensModule_) optixModuleDestroy(lensModule_);
+        lensModule_ = nullptr;
         mapped_.destroy();
         for (auto& p : programs_) p.destroy();
         if (optix_) optixDeviceContextDestroy(optix_);
@@ -4966,8 +5161,8 @@ private:
         std::string failure;
         double seconds = 0, linkSeconds = 0;
         // A launch's buffers each way, the view's tables on the card and which making each is of; what a launch counts.
-        B asksHost, asks, litHost, lit, launch, camera, facings, sky, plain, guess, soft, counts, countsHost;
-        U64 facingsMade = 0, skyMade = 0, guessMade = 0, plainMade = 0, softMade = 0;
+        B asksHost, asks, litHost, lit, launch, camera, facings, sky, plain, guess, soft, angles, angled, counts, countsHost;
+        U64 facingsMade = 0, skyMade = 0, guessMade = 0, plainMade = 0, softMade = 0, anglesMade = 0;
         Readback read;
         std::shared_ptr<gpu::Event> done, landed;
         size_t tiles = 0;  // texture tiles its launches asked for
@@ -4975,10 +5170,21 @@ private:
         std::shared_ptr<TimingEvent> begun, ended;
         std::string times;
     };
+    // The materials Rhea's light is given in place of the scene's own (rheaMaterials): as sent, and on the card.
+    struct RheaMatter {
+        std::vector<shade::MaterialRecord> records;
+        std::vector<surface::Lambert> plain;
+        std::vector<float> pool;
+        B recordsOn, plainOn, poolOn;
+        bool on = false, fresh = false;
+    };
+    RheaMatter rheaMatter_;
     GpuOptions options_;
     OptixDeviceContext optix_ = nullptr;
     Program programs_[2];  // uniform, adaptive
     Program mapped_;       // programs_[0] with the mapped volume module (made by begin where a scene needs it)
+    Program lens_[2];      // programs_[0] and mapped_ with the lens module's camera (programFor)
+    OptixModule lensModule_ = nullptr;
     bool volumeMaps_ = false;  // the scene has volumes whose maps the card runs
     Program* program_ = &programs_[0];
     bool single_ = false;  // one program for every frame

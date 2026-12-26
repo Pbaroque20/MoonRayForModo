@@ -97,7 +97,8 @@ struct Camera {Matrix rasterToCamera,cameraToRender; float nearClip,farClip;
     // (Camera::createRay) and the aperture window's size, the stereo eye (PerspectiveCamera's focal point, camera
     // space), the lens (ProjectiveCamera's depth of field, LensDistribution's bokeh: 0 disk, 1 polygon, 2 image),
     // and the other types' settings (k, flags and mode; camera_core.h says which). bokehImage is a lights::Image,
-    // map a DomeMaster3D interocular map or a BakeCamera's position map (camera_core.h's CameraMap).
+    // map a DomeMaster3D interocular map, a BakeCamera's position map (camera_core.h's CameraMap) or a VintageCamera's
+    // lens (camera_core.h's lensSample).
     unsigned type=CameraPerspective;float regionX=0,regionY=0,apertureWidth=0,apertureHeight=0;
     V3 focalPoint{0,0,0};
     unsigned dof=0,bokeh=0;int bokehSides=0;float lensRadius=0,focusDistance=0,bokehAngle=0;

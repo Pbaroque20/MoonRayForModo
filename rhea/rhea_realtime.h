@@ -161,7 +161,9 @@ inline RealtimeOutputs outputsOf(const cpu::Plan& plan) {
 }
 
 // Why a plan cannot take Rhea's frames (empty: it can). Rhea's lift is a still pinhole perspective camera's (DESIGN.md
-// 19, cameras): other cameras, depth of field and motion blur are XPU2's frames as they were.
+// 19, cameras): other cameras, depth of field and motion blur are XPU2's frames as they were. A dwVintageCamera's lens
+// bends its picture and looks from its own glass, not from the camera's place: a move drawn from there would jump where
+// XPU2's frame took its place, so such a camera's moves are XPU2's own.
 inline std::string unsupported(const cpu::Plan& plan) {
     if (!plan.paths) return "not the path tracer";
     if (!plan.pixelSamples.empty()) return "a pixel sample map";
@@ -169,6 +171,7 @@ inline std::string unsupported(const cpu::Plan& plan) {
     if (c.type == surface::CameraBake) return "a bake camera";
     if (c.type == surface::CameraDome && c.k[surface::DomeInterocular] != 0.0f) return "a dome's stereo eyes";
     if (c.type == surface::CameraSpherical && (c.flags & surface::SphInsideOut)) return "an inside-out spherical camera";
+    if (surface::tracesLens(c)) return "the camera's vintage lens, which Rhea's view from one point cannot follow";
     if (!outputsOf(plan).complete()) return "the scene lacks Rhea's outputs";
     View v;
     if (!v.init(c, plan.width, plan.height)) return "the camera's view";
@@ -195,12 +198,13 @@ public:
         op.light = light;
         reset();
     }
-    // Materials alone edited (gone: ObjectStore::forget): the store kept but for the objects that wear them, the pictures
-    // of them let go, and the next frame drawn by phase one from it, as one of a store taken back is.
-    void materialsEdited(const std::vector<std::uint8_t>& gone, double most) {
+    // Materials alone edited: the pictures of them let go, and the next frame drawn by phase one from the store, as one of a
+    // store taken back is. The light the store holds is of places, not of the material: what of it goes (store.forget) goes
+    // after that picture, or where a value is pulled once for all its steps; before it where the store holds the old look
+    // itself (store.showsColourOf).
+    void materialsEdited() {
         last = Shown{}, warped = Warped{}, lastKind = 0;
         mesh.clear();
-        store.forget(gone, most);
         objectWarp.plainStale = true;
         forgetSeen();
     }

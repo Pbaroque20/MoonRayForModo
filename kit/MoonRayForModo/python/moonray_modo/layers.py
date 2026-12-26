@@ -152,8 +152,10 @@ def _texture_groups(layer, channel, stop_type='polyRender'):
     return list(reversed(result))
 
 
-def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, material_key=None):
+def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, material_key=None, only=None):
+    """only: the layers of these material tags alone (an edit of theirs, material_edit)."""
     from .host import channel, color
+    from .material_edit import say_of
     items = ordered(scene.renderItem)
     positions = {item.id:i for i,item in enumerate(items)}
     by_id = {item.id:item for item in items}
@@ -162,8 +164,9 @@ def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, mat
     for layer in reversed(items): # Modo's upper rows are applied last.
         if layer_filter is not None and layer.id not in layer_filter:
             continue
+        if layer_filter is None:say_of(warnings, None)
         top = layer
-        while top.parent is not None and top.parent.id != scene.renderItem.id:
+        while ignored and top.parent is not None and top.parent.id != scene.renderItem.id:
             top = top.parent
         if top.id in ignored:
             # Modo shades nothing with a layer above the Base Shader (seen in its own renders): neither is it here.
@@ -171,6 +174,11 @@ def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, mat
                 told.add(top.id)
                 warnings.append('%s is above the Base Shader, where Modo does not apply it; it is left out too. Move it below the Base Shader.' % top.name)
             continue
+        if only is not None:
+            # An edit's own layers, before anything is asked of the others; one whose tag cannot be told goes on to be said.
+            try:
+                if material_tag(layer,texture=True) not in only:continue
+            except ValueError:pass
         if not channel(layer,'enable',1) or not channel(layer,'render',1):
             continue
         if channel(layer,'effect','') in baked_effects:
@@ -193,6 +201,7 @@ def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, mat
             if not properties.is_material(layer) and layer.type not in UNREAD_MATERIALS and layer.type not in ('defaultShader','mask','envMaterial','renderOutput','furMaterial') and channel(layer,'effect',None) is not None:
                 try:
                     scope=material_key if layer_filter is not None else material_tag(layer,texture=True)
+                    if layer_filter is None:say_of(warnings, scope)
                     if scope in materials and texture_groups(layer,channel) is not None:
                         warnings.append('Layer %s (%s): no Shader Tree translator for effect %s; use a MoonShine graph or baked image.'%(layer.name,layer.type,channel(layer,'effect','')))
                 except ValueError:pass
@@ -203,8 +212,9 @@ def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, mat
             else:
                 # Render Cache has already resolved selection membership.
                 tag = material_key
-            if tag is None:
+            if tag is None or (only is not None and tag not in only):
                 continue
+            if layer_filter is None:say_of(warnings, tag)
             if tag not in materials:
                 raise ValueError('mask has no translated base material')
             groups = texture_groups(layer, channel)
@@ -415,12 +425,12 @@ def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, mat
                         warnings.append('Relocated texture resolved for '+layer.name+': '+str(path))
                     if '<UDIM>' in path.name and (tile!='repeat' or tile_v!='repeat'):
                         raise ValueError('UDIM tile addressing requires Repeat on both axes')
-                    sources = textures.source_tiles(path)
-                    if not sources:
+                    files = textures.tile_facts(path)
+                    if not files:
                         raise ValueError('missing image '+str(path))
                     space = channel(clip,'colorspace','(default)')
-                    node.update(color_space=space if effect in textures.COLOR_EFFECTS else 'raw',path=str(textures.asset_path(path)),mtime=max(p.stat().st_mtime_ns for p in sources.values()),size=sum(p.stat().st_size for p in sources.values()),
-                        tile_signature=[(n,p.stat().st_size,p.stat().st_mtime_ns) for n,p in sorted(sources.items())],
+                    node.update(color_space=space if effect in textures.COLOR_EFFECTS else 'raw',path=str(textures.asset_path(path)),mtime=max(changed for _,_,changed in files),size=sum(size for _,size,_ in files),
+                        tile_signature=files,
                         srgb=effect not in ('normal','normalCoat','bump','coatBump') and (space=='sRGB' or
                             (space=='(default)' and effect in textures.COLOR_EFFECTS and path.suffix.lower() not in ('.exr','.hdr','.tx'))),
                         use_alpha=source_channel=='use')

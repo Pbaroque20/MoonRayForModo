@@ -8,10 +8,13 @@
 //   pause                       stop sampling but keep everything loaded
 //   continue <generation>       sample on from where a pause left that scene (a mouse pressed that moved nothing)
 //   finish <generation>         stop sampling and send what is rendered so far as the finished picture
+//   film modo-film-v1 <film>    a dwVintageFilter's film the beauty goes through from now on, the picture there is as well;
+//                               without one, none (ModoFilmImage::look). For a host that found the word in this program.
 //   quit
 // Events leave on standard output, in the form the MoonRay session already uses:
 //   @@MODO_SESSION APPLIED <generation>    the scene is loaded
-//   @@MODO_SHARED <generation> beauty ...  a frame is waiting in shared memory
+//   @@MODO_SHARED <generation> beauty ...  a frame is waiting in shared memory (with a film: display8_film, the picture
+//                                        through it, and once none has come for a moment the numbers of both)
 //   @@MODO_SESSION DONE <generation>       the picture is clean, or the sample target was reached
 //   @@MODO_SESSION SAMPLES <generation> <n> the frame about to be sent holds n samples a pixel
 //   @@MODO_SESSION DEMAND <generation> <n> ... what the camera read each image at (demandSaid), once a scene has settled
@@ -26,7 +29,7 @@
 #include "moonlightipr/moonlightipr.h"
 #include "display_lut.h"
 #include "scene_loader.h"
-#include "modo_shared_image.h"
+#include "modo_film_image.h"
 
 #include <algorithm>
 #include <chrono>
@@ -84,8 +87,9 @@ const unsigned LIGHT_PASSES = 4, GEOMETRY_AOVS = 6;
 // After the geometry AOVs: the shadow matte, read as the fifth of the passes (PASS_SHADOW).
 const unsigned SHADOW_AOV = LIGHT_PASSES + GEOMETRY_AOVS + 1;
 
+// Each event is written whole (modo_protocol_line.h): a film's pictures are announced by a thread of their own.
 void event(const char* kind, const std::string& generation) {
-    std::cout << "\n@@MODO_SESSION " << kind << " " << generation << std::endl;
+    modoProtocolLine("@@MODO_SESSION " + std::string(kind) + " " + generation);
 }
 
 // How many samples a pixel the frame just sent holds, for the label under the picture.
@@ -93,16 +97,23 @@ void event(const char* kind, const std::string& generation) {
 std::string compilingFor = "0";
 
 void samplesSent(const std::string& generation, uint32_t samples) {
-    std::cout << "\n@@MODO_SESSION SAMPLES " << generation << " " << samples << std::endl;
+    modoProtocolLine("@@MODO_SESSION SAMPLES " + generation + " " + std::to_string(samples));
 }
 
 // What the camera's rays read each image at (Renderer::textureDemand), for the Texture Manager's On demand: the slots in
 // order (each image by its index, then each UDIM set), 0 where none read it. Said once a scene's picture has settled.
 //   @@MODO_SESSION DEMAND <generation> <slots> <texels across, a number a slot ...>
 void demandSaid(const std::string& generation, const std::vector<uint32_t>& demand) {
-    std::cout << "\n@@MODO_SESSION DEMAND " << generation << " " << demand.size();
-    for (uint32_t value : demand) std::cout << " " << value;
-    std::cout << std::endl;
+    std::string line = "@@MODO_SESSION DEMAND " + generation + " " + std::to_string(demand.size());
+    for (uint32_t value : demand) line += " " + std::to_string(value);
+    modoProtocolLine(line);
+}
+
+// "film modo-film-v1 <film>" by its second word and the rest. The word stands in this program for the host to find
+// (moonlightipr_session.py, shows_film), which tells a film to no other; it changes where what is told of one does.
+void filmTold(ModoFilmImage& image, const std::string& word, const std::string& film) {
+    if (word == "modo-film-v1") image.look(film);
+    else std::cerr << "MoonLightIPR ignored a film not told as modo-film-v1" << std::endl;
 }
 
 }
@@ -168,7 +179,7 @@ int main(int argc, char** argv) {
         // input when the session ends, and a failure's return used to destroy its lock under it, the thread then
         // throwing std::system_error ("Invalid argument") and the process ending 0xC0000409 with the failure unsaid.
         Commands& commands = *new Commands;
-        ModoSharedImage sharedImage;
+        ModoFilmImage sharedImage;
         std::vector<float> pixels;
         // A followed drag's pictures sent ready to draw (display_lut.h), in a mapping of their own (another size).
         ModoSharedImage displayImage;
@@ -224,6 +235,15 @@ int main(int argc, char** argv) {
                     viewChanged = true;
                     continue;
                 }
+                if (line.rfind("film ", 0) == 0) {
+                    // Another film, or none: made of the last picture there, which need not be sent again.
+                    std::istringstream words(line.substr(5));
+                    std::string word, film;
+                    std::getline(words >> word >> std::ws, film);
+                    commands.next();
+                    filmTold(sharedImage, word, film);
+                    continue;
+                }
                 if (line.rfind("view ", 0) != 0) return true;
                 commands.next();
                 const bool denoised = line.find(" beauty") == std::string::npos;
@@ -232,7 +252,7 @@ int main(int argc, char** argv) {
             return false;
         };
         auto send = [&](const moonlightipr::SceneSettings& settings, const std::string& generation) {
-            if (!sharedImage.ready()) return false;
+            if (!sharedImage.ready(generation)) return false;
             const std::string key = readPicture(settings);
             // Said before the frame, so that the frame is shown with its own count.
             samplesSent(generation, renderer.sampleCount());
@@ -251,6 +271,10 @@ int main(int argc, char** argv) {
                 // "display <n> <path>": the display table a drag's pictures are drawn through; no path, none.
                 if (path.empty()) displayTable.clear();
                 else if (!displayTable.load(path)) std::cerr << "MoonLightIPR display table not read: " << path << std::endl;
+                continue;
+            }
+            if (verb == "film") {
+                filmTold(sharedImage, generation, path);
                 continue;
             }
             if (verb == "vectors") {
@@ -304,11 +328,15 @@ int main(int argc, char** argv) {
                 continue;
             }
             if (verb == "finish") {
-                // Stopped by the user, who wants what there is: sent whole, and reported as done.
+                // Stopped by the user, who wants what there is: sent whole, and reported as done once it is there (through
+                // its film as well). What is looked at may change meanwhile: then that is sent.
                 if (!lastGeneration.empty() && generation == lastGeneration && renderer.sampleCount() > 0) {
-                    while (!commands.waiting() && !send(lastSettings, generation))
-                        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-                    if (!commands.waiting()) event("DONE", generation);
+                    for (bool sent = false; !interrupted(); std::this_thread::sleep_for(std::chrono::milliseconds(2))) {
+                        if (viewChanged) viewChanged = sent = false;
+                        if (!sent) sent = send(lastSettings, generation);
+                        if (sent && sharedImage.settled()) break;
+                    }
+                    if (!interrupted()) event("DONE", generation);
                 }
                 continue;
             }
@@ -320,7 +348,7 @@ int main(int argc, char** argv) {
                 compilingFor = generation;
                 settings = loader.apply(path);
             } catch (const std::exception& error) {
-                std::cerr << "MoonLightIPR scene rejected: " << error.what() << std::endl;
+                std::cerr << "MoonLightIPR scene rejected: " + std::string(error.what()) + "\n" << std::flush;
                 event("FAILED", generation);
                 continue;
             }
@@ -350,8 +378,9 @@ int main(int argc, char** argv) {
                 }
             };
             auto publish = [&]() {
-                // A drag's step, its beauty looked at, the display table loaded: sent ready to draw.
-                if (settings.drag && displayTable.ready() && aovShown < 0 && !passShown) {
+                // A drag's step, its beauty looked at, the display table loaded: sent ready to draw. (Through a film, that
+                // is made of its numbers and draws it.)
+                if (settings.drag && displayTable.ready() && aovShown < 0 && !passShown && !sharedImage.films()) {
                     if (!displayImage.ready()) return false;
                     const std::string key = readPicture(settings);
                     if (key == "beauty") {
@@ -362,7 +391,7 @@ int main(int argc, char** argv) {
                         return sent;
                     }
                 }
-                if (!sharedImage.ready()) return false;
+                if (!sharedImage.ready(generation)) return false;
                 const std::string key = readPicture(settings);
                 samplesSent(generation, renderer.sampleCount());
                 const bool sent = sharedImage.publish(generation, key, settings.width, settings.height,
@@ -396,10 +425,12 @@ int main(int argc, char** argv) {
             }
             if (interrupted()) continue;   // a newer scene replaces this one
 
-            // The viewer may still hold the previous frame; wait for it before the final one.
-            if (viewChanged) { viewChanged = false; published = 0; }
-            while (published != renderer.sampleCount() && !interrupted() && !publish())
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            // The viewer may still hold the previous frame; wait for it before the final one, and for that one to be there
+            // through its film.
+            for (; !interrupted(); std::this_thread::sleep_for(std::chrono::milliseconds(2))) {
+                if (viewChanged) { viewChanged = false; published = 0; }
+                if ((published == renderer.sampleCount() || publish()) && sharedImage.settled()) break;
+            }
             if (renderer.converged() && !interrupted())
                 std::cout << "MoonLightIPR clean at " << renderer.sampleCount() << " samples a pixel" << std::endl;
             if (!interrupted()) sendDemand();

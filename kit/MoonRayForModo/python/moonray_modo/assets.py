@@ -22,7 +22,7 @@ def paths(value):
     def visit(node):
         if isinstance(node,dict):
             for key,child in node.items():
-                if key not in ('warnings','production','preview_buffer_files','_recovery','vertices','vertices_close','faces','face_materials','uvs','uv_sets','normals','radii','velocities','counts','instances','matrix','matrix_close','position'):visit(child)
+                if key not in ('warnings','_notices_again','production','preview_buffer_files','_recovery','vertices','vertices_close','faces','face_materials','uvs','uv_sets','normals','radii','velocities','counts','instances','matrix','matrix_close','position'):visit(child)
         elif isinstance(node,(list,tuple)):
             for child in node:visit(child)
         elif isinstance(node,str) and (re.match(r'^[A-Za-z]:[/\\]',node) or node.replace('\\','/').startswith('//')) and Path(node).suffix:found.add(node)
@@ -42,6 +42,14 @@ def inventory(scene):
 def signature(scene):
     from .textures import source_tiles
     return [(name,[(tile,p.stat().st_size,p.stat().st_mtime_ns) for tile,p in source_tiles(name).items()]) for name in paths(scene)]
+
+def changed(read,found):
+    """Whether a file is another one now (found: signature) than the one a scene was read with (read: textures.facts)."""
+    from .textures import asset_path
+    for name,files in found:
+        held=read.get(str(asset_path(name)))
+        if held is not None and held!=sorted(files):return True
+    return False
 
 def package(scene,destination,width,height,samples,environment,asset_store=None):
     from . import rdla,textures

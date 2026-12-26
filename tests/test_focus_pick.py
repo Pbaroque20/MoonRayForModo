@@ -104,6 +104,130 @@ class RenderBooleans(unittest.TestCase):
 
 
 
+def through(kind, **parameters):
+    """The scene seen through a MoonRay camera of this class, at the origin, a wall one metre in front of it."""
+    entity = {'identity': 'camera9', 'name': 'lens', 'class': kind, 'matrix': I,
+              'parameters': dict(parameters, modo_render_camera=True)}
+    camera = {'identity': 'camera9', 'matrix': I, 'focal_mm': 58.6, 'film_mm': 36.0, 'dof': False}
+    wall = {'identity': 'wall', 'vertices': [(-9, -9, -1), (9, -9, -1), (9, 9, -1), (-9, 9, -1)], 'faces': [[0, 1, 2, 3]],
+            'matrix': I, 'material': 'wall'}
+    return {'camera': camera, 'width': 360, 'height': 240, 'meshes': [wall], 'entities': [entity]}
+
+
+class Sets(unittest.TestCase):
+    """Which setting the Focus tool sets. The user, 2026-12-24: "when setting focus with dwvintagecamera active in preview
+    window, it should set the value in its own ... not the generic property"."""
+    def test_a_vintage_cameras_own_focus_from_film(self):
+        self.assertEqual(focus.target(through('VintageCamera'), 1.25),
+                         ('camera9', 'mr_dof_focus_distance', 'Focus from film 1.250 m.'))
+
+    def test_what_a_vintage_lens_cannot_do_is_said(self):
+        self.assertEqual(focus.target(through('VintageCamera'), .3)[2],
+                         'Focus from film 0.300 m. Its lens focuses no nearer than 0.5 m.')
+        self.assertIn('no nearer than 0.9144 m', focus.target(through('VintageCamera', lens_model=18), .8)[2])
+        self.assertIn('Trace vintage optics is off', focus.target(through('VintageCamera', dof=False), 2)[2])
+
+    def test_a_moonray_cameras_own_or_modos_where_it_uses_modos_lens(self):
+        for kind in ('PerspectiveCamera', 'TiltShiftCamera', 'OrthographicCamera'):
+            self.assertEqual(focus.target(through(kind, dof=True), 2), ('camera9', 'mr_dof_focus_distance', 'Focus distance 2.000 m.'))
+            self.assertEqual(focus.target(through(kind, dof=True, modo_lens=True), 2), ('camera9', 'focusDist', 'Focus distance 2.000 m.'))
+            self.assertIn('Depth of field is off', focus.target(through(kind), 2)[2])
+
+    def test_modos_own_for_a_modo_camera(self):
+        seen = dict(through('VintageCamera'), entities=[])
+        self.assertEqual(focus.target(seen, 2), ('camera9', 'focusDist', 'Focus distance 2.000 m. Depth of field is off on this camera.'))
+        seen['camera'] = dict(seen['camera'], identity='camera2', dof=True)
+        self.assertEqual(focus.target(seen, 2), ('camera2', 'focusDist', 'Focus distance 2.000 m.'))
+        # A MoonRay camera in the scene that is not the one seen through changes nothing.
+        idle = through('VintageCamera')['entities'][0]
+        seen['entities'] = [dict(idle, parameters={})]
+        self.assertEqual(focus.target(seen, 2)[:2], ('camera2', 'focusDist'))
+        # Nor does one with no focus of its own.
+        seen['entities'] = [dict(idle, **{'class': 'FisheyeCamera'})]
+        self.assertEqual(focus.target(seen, 2)[:2], ('camera2', 'focusDist'))
+
+    def test_the_tool_sets_that_and_says_it(self):
+        panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
+        body = panel[panel.index('    def focus_at(self,point):'):panel.index('    def material_at(self,point):')]
+        import textwrap
+        ran, said = [], []
+
+        class Rect:
+            left = top = staticmethod(lambda: 0)
+            width, height = staticmethod(lambda: 360), staticmethod(lambda: 240)
+            isEmpty = staticmethod(lambda: False)
+            contains = staticmethod(lambda point: True)
+        point = types.SimpleNamespace(x=lambda: 180, y=lambda: 120)
+        names = {'__package__': 'moonray_modo', '__name__': 'moonray_modo.panel', 'lx': types.SimpleNamespace(eval=ran.append),
+                 'QtCore': types.SimpleNamespace(QPointF=lambda p: p)}
+        exec(textwrap.dedent(body), names)
+        window = types.SimpleNamespace(preview=types.SimpleNamespace(image_rect=Rect), status=types.SimpleNamespace(setText=said.append),
+                                       _picked_scene=lambda: focus.through_glass(through('VintageCamera')))
+        names['focus_at'](window, point)
+        self.assertEqual((ran, said), (['channel.value 1.000000 channel:{camera9:mr_dof_focus_distance}'], ['Focus from film 1.000 m.']))
+
+
+class ThroughTheGlass(unittest.TestCase):
+    """A dwVintageCamera's lens stands in front of its film and looks from there: what is near is not where a pinhole at the
+    film would see it."""
+    # Where the lens's own rays from 12 mm off the middle of the film meet a wall it is focused on (vintage/helios.h):
+    # lens model, the wall's distance from the film and the place on it, in mm.
+    TRACED = ((0, 700, 119.5), (0, 1000, 181.5), (0, 2000, 387.1), (2, 1000, 214.8), (7, 1000, 134.7), (11, 1000, 219.8),
+              (12, 1000, 194.7), (15, 1000, 243.3), (17, 2000, 274.3), (18, 1000, 115.5))
+
+    def test_as_the_traced_lens_sees(self):
+        from moonray_modo import entities
+        for model, wall, place in self.TRACED:
+            seen = through('VintageCamera', lens_model=model, dof_focus_distance=wall / 1000)
+            focal = entities.vintage_prime(model)[1]
+            seen['camera']['focal_mm'] = focal
+            glass = focus.through_glass(seen)
+            eye, direction = focus.ray(glass['camera'], 360, 240, .5 + 12 / 36, .5)
+            met = 1000 * (eye[0] + direction[0] * (wall / 1000 + eye[2]))
+            self.assertLess(abs(met - place) / place, .025, (model, wall, met))
+            self.assertGreater((12 * wall / focal - place) / place, .05, 'the pinhole was right already')
+
+    def test_the_distance_is_from_the_film(self):
+        for u, v in ((.5, .5), (.9, .2)):
+            self.assertAlmostEqual(focus.depth(focus.through_glass(through('VintageCamera')), u, v), 1.0)
+            self.assertAlmostEqual(focus.depth(through('PerspectiveCamera'), u, v), 1.0)
+
+    def test_the_outline_goes_back_the_way_the_pick_came(self):
+        from moonray_modo import selection_outline
+        glass = focus.through_glass(through('VintageCamera'))
+        eye, direction = focus.ray(glass['camera'], 360, 240, .8, .3)
+        found = selection_outline.projector(glass['camera'], 360, 240)([e + .7 * d for e, d in zip(eye, direction)])
+        self.assertAlmostEqual(found[0], .8)
+        self.assertAlmostEqual(found[1], .3)
+
+    def test_the_cameras_own_place_and_turn(self):
+        seen = through('VintageCamera', dof_focus_distance=1.0)
+        turned = [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 5, 6, 7, 1]
+        seen['camera']['matrix'] = turned
+        glass = focus.through_glass(seen)['camera']
+        # It looks along -x here: 58.6 mm of glass, focused at a metre, stands 62.5 mm in front of the film.
+        self.assertAlmostEqual(glass['matrix'][12], 5 - .06255, places=4)
+        self.assertEqual(glass['matrix'][:12] + glass['matrix'][13:], turned[:12] + turned[13:])
+        self.assertEqual(seen['camera']['matrix'], turned)
+
+    def test_nearer_than_it_focuses_it_stays_at_its_nearest(self):
+        near = focus.through_glass(through('VintageCamera', lens_model=8, dof_focus_distance=.1))['camera']
+        self.assertEqual(near, focus.through_glass(through('VintageCamera', lens_model=8, dof_focus_distance=.575))['camera'])
+
+    def test_other_cameras_and_an_untraced_lens_are_as_they_were(self):
+        for seen in (through('PerspectiveCamera', dof=True), through('VintageCamera', dof=False), {'camera': {}}, None):
+            self.assertIs(focus.through_glass(seen), seen)
+
+    def test_a_camera_that_moves_during_the_shutter(self):
+        # A draft's lines are drawn from there too (moonlightipr_scene), from the camera's two places.
+        seen = through('VintageCamera', dof_focus_distance=1.0)
+        self.assertNotIn('matrix_close', focus.through_glass(seen)['camera'])
+        seen['camera']['matrix_close'] = I[:12] + [0.0, 0.0, 2.0, 1.0]
+        glass = focus.through_glass(seen)['camera']
+        self.assertAlmostEqual(glass['matrix_close'][14] - glass['matrix'][14], 2.0)
+        self.assertEqual(seen['camera']['matrix_close'][14], 2.0)
+
+
 class Hover(unittest.TestCase):
     """While Focus is armed, the distance under the pointer as it moves (the user, 2026-12-18)."""
     def test_the_distance_follows_the_pointer(self):

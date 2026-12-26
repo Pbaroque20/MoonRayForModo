@@ -26,19 +26,32 @@ def wire_share(width,soft,node,number,rgb):
     return node('OpMap',{'operation':'2','op1':total,'op2':rgb(1.0/WIRE_STEPS)})
 
 
+class _Named(dict):
+    """How an attribute's line begins, by its name."""
+
+    def __missing__(self, key):
+        from .rdla import string
+        found = self[key] = '  [%s] = ' % string(key)
+        return found
+
+
+_NAMED = _Named()
+
+
 def bindings(material, index, lines, glass=False, absorption=False, separate_masks=False, mask_state=None, group_mask=None):
     from .rdla import string, number, vector
     count = [0]
     def node(kind, attributes):
-        name = '/modo/graph/%d/%d' % (index,count[0]); count[0]+=1
-        lines.append('%s(%s) {' % (kind,string(name)))
+        name = '%s("/modo/graph/%d/%d")' % (kind,index,count[0]); count[0]+=1
+        written = [name + ' {']
         for key, value in attributes.items():
-            if value.startswith('bind('):
+            if value[:5] == 'bind(':
                 unit = '1' if key in ('height','opacity','mask') or (kind=='RampMap' and key=='input') else ('Vec3(1, 1, 1)' if key=='input_texture_coordinates' else 'Rgb(1, 1, 1)')
                 value = value[:-1] + ', ' + unit + ')'
-            lines.append('  [%s] = %s,' % (string(key),value))
-        lines.append('}')
-        return 'bind(%s(%s))' % (kind,string(name))
+            written.append(_NAMED[key] + value + ',')
+        written.append('}')
+        lines.extend(written)
+        return 'bind(' + name + ')'
     def rgb(value):
         return vector(value if isinstance(value,(list,tuple)) else [value]*3,'Rgb')
     defaults = defaults_for(material)

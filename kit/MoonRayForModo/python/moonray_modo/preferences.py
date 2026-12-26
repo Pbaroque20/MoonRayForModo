@@ -65,6 +65,8 @@ KEYS = {
     # (native.crypto_once).
     'fog_alpha': (True, bool), 'camera_light_lpe': (True, bool), 'mirrored_meshes': (True, bool), 'scalar_emission': (True, bool), 'tilt_shift': (True, bool), 'rainbow': (True, bool), 'booleans': (True, bool), 'dielectrics': (True, bool), 'round_edges': (True, bool), 'displaced_hard_edges': (True, bool), 'eight_bit_textures': (True, bool), 'toon_lines_apart': (True, bool), 'toon_close_gaps': (True, bool), 'toon_ink_color': (True, bool), 'toon_smooth_lines': (True, bool), 'filter_inputs': (True, bool),
     'crypto_once': (True, bool),
+    # The preview's display filters made of a tile once its light is in (native.settled_filters).
+    'settled_filters': (True, bool),
     # MoonRay's look along PATH as it starts passes over entries that are not folders (native.dso_search).
     'dso_search': (True, bool),
     # A render stopped by hand or by Smart Render finishes the tiles in hand (native.drain_tiles).
@@ -448,7 +450,7 @@ class Dialog(QtWidgets.QDialog):
                           "Render with MoonLightIPR (RT off) makes the picture at the active camera's resolution, as MoonRay's "
                           'Render does. Realtime keeps Realtime preview resolution, as XPU2 realtime does'))
         form.addRow(check('moonlightipr/follow_drags', 'Follow drags',
-                          'Realtime (RT on) follows a drag of the camera or of items as it happens: the picture stops sampling '
+                          "Realtime (RT on) follows a drag of the camera, of items or of a material's value as it happens: the picture stops sampling "
                           'when the mouse is pressed, shows each step of the drag at one sample a pixel, and samples to the end '
                           'once the mouse is let go. Off, the picture is rendered once the mouse is let go'))
         form.addRow(check('moonlightipr/hold_first', 'Hold at first samples',

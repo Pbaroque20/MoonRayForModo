@@ -81,6 +81,8 @@ PLAYBACK_REST=0.35
 DRAFT_MOST=4500000
 # How long Modo's thread is left alone after an update of a followed scene, in lengths of that update.
 LIVE_REST=2.0
+# The longest reading (seconds) a value pulled in MoonLightIPR is followed with, where its material cannot be read alone.
+PULL_READ=0.4
 # What marks a scene sent as a step of a drag (MoonLightIPR's _drag, XPU2 RT's _xpu2_drag and _camera_delta): left out of
 # the scene kept as the one sent (_kept_capture), from which later scenes are made. So is _moved_alone's: the camera alone
 # moved, at rest (camera_text).
@@ -980,12 +982,19 @@ class Panel(Tools, QtWidgets.QWidget):
         camera where it stood when the scene was read: after Camera Navigation moved it, or with another camera chosen,
         a click picked through the old one (the user, 2026-12-18: "the mesh selection selects the active camera, not the
         camera that the user is on")."""
-        kept=getattr(self,'_kept_capture',None)
-        if kept and kept.get('camera') and getattr(self,'_kept_reading',0)>getattr(self,'_asset_reading',0):return kept
-        return self._asset_scene
+        kept=getattr(self,'_kept_capture',None);scene=self._asset_scene
+        if kept and kept.get('camera') and getattr(self,'_kept_reading',0)>getattr(self,'_asset_reading',0):scene=kept
+        # Every renderer's picture is through a dwVintageCamera's glass, but for a MoonLightIPR's that does not trace it.
+        from .focus import through_glass
+        seen=through_glass(scene);renderer=getattr(self,'renderer',None)
+        if seen is not scene and getattr(renderer,'using_moonlightipr',False):
+            from .moonlightipr_session import traces_glass
+            if not traces_glass(renderer.moonlightipr.directory):return scene
+        return seen
 
     def focus_at(self,point):
-        """Set the render camera's focus distance to the surface under a point of the image."""
+        """Set the focus distance of the camera rendered through to the surface under a point of the image: the setting it
+        focuses by (focus.target)."""
         try:
             rect=self.preview.image_rect()
             if rect.isEmpty() or not rect.contains(QtCore.QPointF(point)):
@@ -993,14 +1002,12 @@ class Panel(Tools, QtWidgets.QWidget):
             scene=self._picked_scene()
             if not scene or not scene.get('camera'):
                 self.status.setText('Render once, then pick the focus point.');return
-            from .focus import depth
+            from .focus import depth,target
             distance=depth(scene,(point.x()-rect.left())/rect.width(),(point.y()-rect.top())/rect.height())
             if distance is None:
                 self.status.setText('Nothing to focus on there.');return
-            camera=scene['camera']
-            lx.eval('channel.value %.6f channel:{%s:focusDist}'%(distance,camera['identity']))
-            message='Focus distance %.3f m.'%distance
-            if not camera.get('dof'):message+=' Depth of field is off on this camera.'
+            identity,channel,message=target(scene,distance)
+            lx.eval('channel.value %.6f channel:{%s:%s}'%(distance,identity,channel))
             self.status.setText(message)
         except Exception as exc:
             self.status.setText('Cannot set focus: '+str(exc))
@@ -1406,6 +1413,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 scene=move_only(modo.Scene(),self._kept_capture,[identity for identity in items if identity not in carried],
                                 camera_moved=bool(carried),camera_matrix=getattr(self,'_camera_place',None) if carried else None,
                                 loose=(self._geometry_cache or {}).get('_loose_items') or (),watched=next(iter(carried),None))
+                if scene is not None:self.__dict__.setdefault('_moved_since_read',set()).update(items)
             # In the middle of a drag the outlines are drawn in fewer passes, so that more pictures of it are shown.
             # A change is shown first in a quick, small picture, and then, once that is up and nothing more has
             # changed, in a fine one.
@@ -1452,6 +1460,8 @@ class Panel(Tools, QtWidgets.QWidget):
         import struct
         frame=self.renderer.buffers.displayed or {}
         def linear(key,count):
+            # A picture that came drawn (buffer_cache.show_ready): the numbers held are of one before it.
+            if self.renderer.buffers.ready_shown:return None
             # A buffer held in memory is rows of three floats, the bottom row first.
             held=(frame.get('linear') or {}).get(key) or ((self.renderer.buffers.progressive_frames.get(key) or {}).get('linear') or {}).get(key)
             if not held or (held[0],held[1])!=(self.preview.image.width(),self.preview.image.height()):return None
@@ -1562,12 +1572,18 @@ class Panel(Tools, QtWidgets.QWidget):
     # Settings: the scene's, and how the window follows them
 
     def _view_words(self):
-        """How the picture is shown, in a few words: the view transform and the LUT, for the foot of the window."""
+        """How the picture is shown, in a few words: the view transform and the LUT, for the foot of the window. A film's
+        buffer is shown in plain sRGB whatever the view (film_view)."""
         try:
             from pathlib import Path
             from . import modo_color
             held=self._settings_values()['display'];view=held.get('view','modo')
-            if view=='modo':
+            seen=self.renderer.buffers.displayed or {}
+            from .entities import filter_buffer
+            if seen.get('film') and filter_buffer(seen.get('key'))==filter_buffer(self.buffer.currentData()):
+                words='sRGB (film)'
+                if held.get('lut_space')=='linear':held=dict(held,lut='')
+            elif view=='modo':
                 read=modo_color.RESOLVED
                 words='Modo: %s, %s'%(read.get('name',''),read['view']) if read else 'sRGB'
             elif view=='ocio':words='OCIO: %s, %s'%(held.get('display',''),held.get('ocio_view',''))
@@ -1648,9 +1664,13 @@ class Panel(Tools, QtWidgets.QWidget):
         rendering=bool(getattr(self,'_rendering',False))
         now=time.monotonic()
         if not rendering and getattr(self,'_disk_notice',None) is None:return
-        if rendering and now-getattr(self,'_room_checked',0.0)<disk_room.EVERY:return
-        self._room_checked=now
-        found=disk_room.short() if rendering else []
+        found=[]
+        if rendering:
+            # (Looked at beside Modo; what was found is taken up at a poll after.)
+            look=self.__dict__.setdefault('_room_look',disk_room.Look())
+            if now-getattr(self,'_room_checked',0.0)>=disk_room.EVERY:self._room_checked=now;look.begin()
+            found=look.take()
+            if found is None:return
         notice,status=disk_room.said(found,rendering,now-getattr(self,'_shown_at',now),self._renderer_name())
         if notice!=getattr(self,'_disk_notice',None):
             self._disk_notice=notice
@@ -1718,7 +1738,7 @@ class Panel(Tools, QtWidgets.QWidget):
         previous,self._shown=self._shown,watched
         self._sync_output_menu(values['custom_aovs'],filters)
         # The Composite buffer is made again by the graph as it now is, of the render that is kept.
-        self.renderer.buffers.compositor.request(values['compositor'])
+        self.renderer.buffers.compositor.stored(values['compositor'])
         if not self.display_timer.isActive():
             blocker=QtCore.QSignalBlocker(self.exposure);self.exposure.setValue(values['display']['exposure']);del blocker
             # Set quietly: lit by hand, as its signal is held.
@@ -1839,15 +1859,33 @@ class Panel(Tools, QtWidgets.QWidget):
             self.status.setText('Cannot open the compositor: '+str(exc))
 
     def _display_filter_buffers(self):
-        """The scene's display filters that render, as (name, buffer): each is a picture of its own."""
+        """The scene's display filters that render, as (name, buffer): each is a picture of its own, with a second one over
+        the denoised beauty where it is made from the beauty ("dwVintageFilter + Denoise", denoised_filters.buffers)."""
         import modo
-        from . import entities
+        from . import denoised_filters, entities
         from .host import render_visible
-        result=[]
+        found=[]
         for name in entities.classes('displayfilter'):
-            try:result+=[(item.name,entities.filter_key({'identity':item.id})) for item in entities.items_of(modo.Scene(),name) if render_visible(item)]
+            try:found+=[(item.name,item.id,name,denoised_filters.item_inputs(name,item)) for item in entities.items_of(modo.Scene(),name) if render_visible(item)]
             except (LookupError,RuntimeError,TypeError,AttributeError):pass
-        return tuple(sorted(result))
+        # Asked for at every look at the scene's settings: worked out again only where the filters or their inputs changed.
+        if found!=getattr(self,'_filters_found',None):
+            self._filters_listed=denoised_filters.buffers(found);self._filters_found=found
+        return self._filters_listed
+
+    def _denoised_chosen(self):
+        """Whether the buffer chosen is a denoised picture: the denoised beauty, or a display filter over it."""
+        from .entities import over_denoised
+        key=self.buffer.currentData()
+        return key=='denoised_beauty' or over_denoised(key)
+
+    def _undenoised_row(self):
+        """The list's row that stands for the buffer chosen where nothing is denoised: a display filter as the render makes
+        it for that filter over the denoised beauty, while it is listed, else the beauty."""
+        from .entities import filter_buffer,over_denoised
+        key=self.buffer.currentData()
+        row=self.buffer.findData(filter_buffer(key)) if over_denoised(key) else -1
+        return row if row>=0 and not self.buffer.view().isRowHidden(row) else self.buffer.findData('beauty')
 
     def _sync_output_menu(self,custom_aovs,filters=()):
         names=[(v['name'],v['name']) for v in custom_aovs if v['kind']!='cryptomatte']
@@ -1863,9 +1901,15 @@ class Panel(Tools, QtWidgets.QWidget):
         if names==[(self.buffer.itemText(i),self.buffer.itemData(i)) for i in range(base,self.buffer.count())]:return
         key=self.buffer.currentData();blocker=QtCore.QSignalBlocker(self.buffer)
         while self.buffer.count()>base:self.buffer.removeItem(self.buffer.count()-1)
-        for label,name in names:self.buffer.addItem(label,name)
-        gone=self.buffer.findData(key)<0
-        self.buffer.setCurrentIndex(max(0,self.buffer.findData(key)));del blocker
+        from .entities import filter_buffer,over_denoised
+        for label,name in names:
+            self.buffer.addItem(label,name)
+            if over_denoised(name):
+                self.buffer.setItemData(self.buffer.count()-1,"This filter over the denoised picture: the render's noise is taken out first, and a film's grain stays.",QtCore.Qt.ToolTipRole)
+        row=self.buffer.findData(key);gone=row<0
+        # A display filter no longer made from the beauty has no picture over the denoised one: it is shown as rendered.
+        if gone and over_denoised(key):row=self.buffer.findData(filter_buffer(key))
+        self.buffer.setCurrentIndex(max(0,row));del blocker
         # The buffer that was shown is no longer in the list (the Composite, its graph emptied): the beauty is shown.
         if gone:self._buffer_changed(self.buffer.currentIndex())
         self._limit_buffers()
@@ -1946,6 +1990,8 @@ class Panel(Tools, QtWidgets.QWidget):
         if on:
             # The scene realtime follows, which closing ends it (_poll, _rt_off_for_closed).
             self._rt_scene=self._scene_key()
+            # Known before the buffers listed are gone over: a film chosen before RT gave way to the beauty.
+            self._vintage_seen=self._through_vintage()
             self.ipr_mode.setChecked(True)
             self.start_render()
         else:
@@ -2027,9 +2073,10 @@ class Panel(Tools, QtWidgets.QWidget):
             # XPU2's sampling (the user, 2026-11-22: the indicator "would replace the XPU2 render status, like its sampling").
             from . import native
             realtime=bool(getattr(self,'_following',False))
-            if realtime and native.xpu2_rt_engine()=='rhea':
+            # (Not through a dwVintageCamera's glass: XPU2 draws that itself, Rhea having no view through it.)
+            if realtime and native.xpu2_rt_engine()=='rhea' and not getattr(self,'_through_glass',False):
                 said=str(getattr(self.renderer,'backend_status','') or '')
-                return said if said.startswith('Rhea') else 'Rhea'
+                return said if native.says_rhea(said) else 'Rhea'
             try:return xpu2_sampling.words(self._settings_values(),realtime=realtime)
             except Exception:pass
         return ('LS ' if engine=='ls' else '')+('Adaptive %d-%d ps'%(settings['min_adaptive_samples'],settings['max_adaptive_samples'])
@@ -2114,23 +2161,44 @@ class Panel(Tools, QtWidgets.QWidget):
         self.buffer.setCurrentIndex(max(0,self.buffer.findData(key)));del blocker
 
     def _xpu2_realtime(self):
-        """Whether the preview is XPU2's realtime: MoonRay chosen, realtime following the scene, XPU2 rendering it."""
+        """Whether the preview is XPU2's realtime: MoonRay chosen, realtime following the scene, XPU2 rendering it. Not where
+        it left the scene to MoonRay XPU, whose realtime has every buffer: a film could not be looked at in realtime, the
+        scene seen through a dwVintageCamera whose glass XPU2 did not trace (_vintage_seen) being MoonRay's and the list
+        XPU2's."""
         from . import native
-        return self._engine()=='moonray' and getattr(self,'_following',False) and native.xpu2()
+        from .persistent import refusal
+        return bool(self._engine()=='moonray' and getattr(self,'_following',False) and native.xpu2()
+                    and not refusal(self.renderer.session,getattr(self,'_vintage_seen',False)))
+
+    def _xpu2_films(self):
+        """The dwVintageFilters whose film XPU2's realtime is seen through, by their buffers (film_told), where the preview is
+        that and the kit's XPU2 makes them (native.xpu2_shows_film); none anywhere else."""
+        from . import denoised_filters,native
+        if not self._xpu2_realtime() or not native.xpu2_shows_film():return set()
+        return denoised_filters.films(getattr(self,'_filters_found',None) or ())
+
+    def _through_vintage(self):
+        """Whether the camera the preview looks through is a dwVintageCamera, asked of Modo: before its scene is read."""
+        try:
+            import modo
+            from . import entities
+            with host.through(self._preview_camera()):return entities.class_of(host.rendered_camera(modo.Scene()))=='VintageCamera'
+        except Exception:return False
 
     def _limit_buffers(self):
         """MoonLightIPR makes the beauty and, where it is asked for, a denoised beauty, and the AOVs of its own
         (moonlightipr_aovs): the list then holds those. It shows the beauty unless another is chosen by hand, and choosing
         the denoised one is what has MoonLightIPR denoise. The other buffers are MoonRay's."""
         from .moonlightipr_aovs import AOVS as MOONLIGHTIPR_AOVS,OWN_KEYS
-        from .entities import FILTER_PREFIX
+        from .entities import filter_buffer,over_denoised
         only=self._engine()=='moonlightipr'
         self._order_buffers(only)
         denoises=self._moonlightipr_denoises()
         self.buffer.setItemText(0,'Beauty')
         # MoonRay LS is a quick look: the beauty alone.
         low=self._low()
-        # The Denoiser set to Off in Render Settings is off everywhere: the denoised beauty is not in the list.
+        # The Denoiser set to Off in Render Settings is off everywhere: the denoised beauty is not in the list, nor a
+        # display filter over it.
         on=self._denoiser_on()
         # PBR validity is a diagnostic, listed while the preferences have it on (Diagnostics).
         from .native import pbr_validity
@@ -2142,8 +2210,10 @@ class Panel(Tools, QtWidgets.QWidget):
         # XPU2's realtime: the beauty alone; the other buffers are a render's. No denoised beauty (the user, 2026-11-22:
         # "we should remove denoised beauty in realtime XPU2": its first passes, a few samples a pixel, came out of the
         # denoiser as blotches). PBR validity is the exception: while it is on, realtime renders it beside the beauty
-        # (outputs.preview), in MoonRay XPU's realtime and XPU2's alike.
-        xpu2_realtime=self._xpu2_realtime()
+        # (outputs.preview), in MoonRay XPU's realtime and XPU2's alike. And a dwVintageFilter's film is looked at in it, as
+        # when realtime is off (the owner, 2026-12-25), which XPU2 makes of the beauty itself (_xpu2_films); over the denoised
+        # beauty too, where the picture is that very one: realtime's is clean, and the choice stands as realtime goes off.
+        xpu2_realtime=self._xpu2_realtime();films=self._xpu2_films()
         # The AOVs ticked in Render Settings, each engine's own: XPU and XPU2 Outputs (AOVs), MoonLightIPR Outputs (AOVs).
         # A buffer not ticked is not listed (nor rendered, outputs.rendered); Alpha alone in a new scene.
         from . import moonlightipr_aovs,outputs
@@ -2152,10 +2222,10 @@ class Panel(Tools, QtWidgets.QWidget):
         ticked=moonlightipr_aovs.listed(values) if only else outputs.listed(values)
         for row in range(1,self.buffer.count()):
             key=self.buffer.itemData(row)
-            denoised=key=='denoised_beauty'
+            denoised=key=='denoised_beauty' or over_denoised(key)
             if checking:hidden=key!='pbr_validity'
-            elif xpu2_realtime:hidden=True
-            else:hidden=(low or (denoised and not on) or (only and not ((denoises and denoised) or key in MOONLIGHTIPR_AOVS or str(key).startswith(FILTER_PREFIX)))
+            elif xpu2_realtime:hidden=filter_buffer(key) not in films or (denoised and not on)
+            else:hidden=(low or (denoised and not on) or (only and not ((denoises and denoised) or key in MOONLIGHTIPR_AOVS or (not denoised and filter_buffer(key))))
                          or (not only and key in OWN_KEYS) or (key=='pbr_validity' and not validity)
                          or ((key in MOONLIGHTIPR_AOVS if only else key in options.AOVS) and key not in ticked))
             self.buffer.view().setRowHidden(row,hidden)
@@ -2164,12 +2234,13 @@ class Panel(Tools, QtWidgets.QWidget):
             if not was or self.buffer.currentData() not in ('beauty','pbr_validity'):
                 self.buffer.setCurrentIndex(self.buffer.findData('pbr_validity'))
             return
-        # A buffer no longer listed (its tick taken off) gives way to the beauty.
+        # A buffer no longer listed (its tick taken off) gives way to the beauty, a display filter over the denoised beauty
+        # to that filter as rendered.
         row=self.buffer.currentIndex()
-        if row>0 and self.buffer.view().isRowHidden(row):self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
+        if row>0 and self.buffer.view().isRowHidden(row):self.buffer.setCurrentIndex(self._undenoised_row())
         if was and self.buffer.currentData()=='pbr_validity':self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
         if not on and self.buffer.currentData()=='denoised_beauty':self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
-        if xpu2_realtime and self.buffer.currentData()!='beauty':
+        if xpu2_realtime and self.buffer.currentData()!='beauty' and filter_buffer(self.buffer.currentData()) not in films:
             self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
             return
         if low:
@@ -2181,7 +2252,7 @@ class Panel(Tools, QtWidgets.QWidget):
             return
         shown=self.buffer.currentData()
         # An AOV MoonLightIPR gathers stays chosen, and a display filter, which is made from its pictures (live_filters).
-        if shown in MOONLIGHTIPR_AOVS or str(shown).startswith(FILTER_PREFIX):return
+        if shown in MOONLIGHTIPR_AOVS or filter_buffer(shown):return
         # A playblast or Render Animation with MoonLightIPR chooses the picture itself: the beauty while a frame renders,
         # then the denoised one (playblast._settled). Put back to the denoised picture under it at each frame, the beauty
         # it kept was the denoised picture already, and asking for the denoised one then changed nothing: "Animation
@@ -2227,11 +2298,17 @@ class Panel(Tools, QtWidgets.QWidget):
     def _xpu2_fell_back(self,reason):
         """Why XPU2 left the preview to MoonRay XPU, among the notices until it takes the preview again: a tester could not
         read the line that flashed by in the status, nor find it in the Render Log."""
+        from .persistent import VINTAGE_OPTICS,VINTAGE_SAID
+        # Seen through a dwVintageCamera whose glass this XPU2 does not trace the scene is MoonRay's by what it is: said, but
+        # no failure, with nothing to put right nor to report (the user reported it twice as one, 2026-12-24).
+        self._vintage_notice=VINTAGE_SAID if reason==VINTAGE_OPTICS else None
         self._fallback_notice=('XPU2 left this scene to MoonRay XPU: %s. Fix that and the preview goes back to XPU2.'%reason.rstrip('.')
-                               if reason else None)
+                               if reason and reason!=VINTAGE_OPTICS else None)
         # Kept for a report (engine_report) once XPU2 has the preview again.
         if self._fallback_notice:self._last_failure=self._fallback_notice
         self._set_notices(getattr(self,'_notices_given',[]))
+        # The buffers listed follow (_xpu2_realtime), once the scene being handed over as this is said is on its way.
+        QtCore.QTimer.singleShot(0,lambda:None if self.disposed else self._limit_buffers())
 
     def _set_notices(self,messages):
         # What was given, kept apart from what the preview adds of the room left on the drives (_watch_room) and of the
@@ -2242,8 +2319,8 @@ class Panel(Tools, QtWidgets.QWidget):
         # And a drag the preview could not follow (_drag_unfollowed_notice), until one it follows; and why XPU2 left the
         # scene to MoonRay XPU (_xpu2_fell_back), first, while it has.
         drag=getattr(self,'_drag_notice',None)
-        fell=getattr(self,'_fallback_notice',None)
-        unique=list(dict.fromkeys(str(message) for message in ([fell] if fell else [])+list(messages)+[added for added in (disk,memory,drag) if added] if message))
+        fell=getattr(self,'_fallback_notice',None);first=fell or getattr(self,'_vintage_notice',None)
+        unique=list(dict.fromkeys(str(message) for message in ([first] if first else [])+list(messages)+[added for added in (disk,memory,drag) if added] if message))
         text='\n\n'.join(unique)
         if text!=self.warnings.toPlainText():self.warnings.setPlainText(text)
         self.notice_toggle.setText('Notices (%d)'%len(unique))
@@ -2289,8 +2366,8 @@ class Panel(Tools, QtWidgets.QWidget):
             from .moonlightipr_detail import forget_sea
             forget_sea()
             self.renderer.buffers.denoiser.close()
-            if self.buffer.currentData()=='denoised_beauty' and self._engine()!='moonlightipr' and not (self.ipr_mode.isChecked() and self._rt_capable()):
-                self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
+            if self._denoised_chosen() and self._engine()!='moonlightipr' and not (self.ipr_mode.isChecked() and self._rt_capable()):
+                self.buffer.setCurrentIndex(self._undenoised_row())
             if not self.preview_lock.isChecked():self.timer.start()
         # The buffers listed follow: XPU2's realtime has the beauty and the denoised beauty alone.
         self._limit_buffers()
@@ -2393,6 +2470,17 @@ class Panel(Tools, QtWidgets.QWidget):
         with host.by_engine(self._engine()),host.through(self._preview_camera()):
             return self._capture_read(reuse,transform_items)
 
+    def _reading_in_place(self):
+        """The reading kept (_geometry_cache) with everything where Modo now has it, before an edit is read from it. A drag
+        followed as moves alone never came into that reading where its release was sent as a move alone too (MoonLightIPR's, a
+        draft's): the object dragged went back to where the drag began once a material or a light was edited (2026-12-26)."""
+        moved=self.__dict__.pop('_moved_since_read',None)
+        if not moved or self._geometry_cache is None:return
+        import modo
+        from .incremental import refresh_transforms
+        cache=self._geometry_cache=dict(self._geometry_cache,meshes=[dict(mesh) for mesh in self._geometry_cache['meshes']])
+        refresh_transforms(modo.Scene(),cache,moved,loose=cache.get('_loose_items') or ())
+
     def _capture_read(self,reuse=False,transform_items=None):
         import modo
         mark=self._scene_mark()
@@ -2401,7 +2489,8 @@ class Panel(Tools, QtWidgets.QWidget):
             self._scene_id=mark;self._geometry_cache=None;forget_sea()
         # The whole scene read (realtime starting, or an edit that is not one mesh, a move or a material), with RT on as
         # with Render: what the wait is said first. A move or a material reads little, and says nothing.
-        if not reuse or self._geometry_cache is None:self._reading()
+        if not reuse or self._geometry_cache is None:self._reading();self.__dict__.pop('_moved_since_read',None)
+        else:self._reading_in_place()
         # A whole reading of a scene with no unsaved changes, as the Scene cache kept it at the last cold start, where
         # one was (scene_reading); else read from Modo, and kept for the next.
         from . import scene_reading
@@ -2415,7 +2504,7 @@ class Panel(Tools, QtWidgets.QWidget):
         scene=scene_reading.load(held_key)
         if scene is None:
             if kept:self._reading()  # the kept one is not what the scene, its files or the preferences now give
-            scene = scene_reading.read(held_key,lambda:host.snapshot(evaluated_geometry=evaluated,reuse_geometry=self._geometry_cache if reuse else None,refresh_materials=reuse=='materials' or isinstance(reuse,dict),dirty_meshes=reuse.get('dirty_meshes') if isinstance(reuse,dict) else None,shading_kept=isinstance(reuse,dict) and bool(reuse.get('shading_kept'))))
+            scene = scene_reading.read(held_key,lambda:host.snapshot(evaluated_geometry=evaluated,reuse_geometry=self._geometry_cache if reuse else None,refresh_materials=reuse=='materials' or isinstance(reuse,dict),edited=transform_items if reuse=='materials' else None,dirty_meshes=reuse.get('dirty_meshes') if isinstance(reuse,dict) else None,shading_kept=isinstance(reuse,dict) and bool(reuse.get('shading_kept'))))
         # A move: every mesh where its item now stands, but the copies read again with it (incremental.classify).
         if reuse=='transforms' or (isinstance(reuse,dict) and reuse.get('placements')):
             from .incremental import refresh_transforms
@@ -2425,12 +2514,15 @@ class Panel(Tools, QtWidgets.QWidget):
             if scene.get('render_booleans'):
                 from . import render_booleans
                 render_booleans.again(scene,scene.setdefault('warnings',[]))
-        import copy,time
+        import time
+        from .material_edit import copied
         full_capture=scene.pop('_full_capture',not reuse)
         if not reuse or reuse in ('materials','transforms') or isinstance(reuse,dict):
             # What was found of the meshes when they were last read whole holds while they are only moved or shaded anew.
             held=self._geometry_cache if self._geometry_cache is not None and reuse in ('materials','transforms') else {}
-            self._geometry_cache=dict(scene,meshes=[dict(m) for m in scene['meshes']],materials=copy.deepcopy(scene['materials']),native_materials=copy.deepcopy(scene.get('native_materials',{})))
+            # Its notices a list of its own: what the render settings add to the scene's (scene_setup) is theirs, said again
+            # with every scene, and went on being said once they were changed.
+            self._geometry_cache=dict(scene,warnings=list(scene.get('warnings') or []),meshes=[dict(m) for m in scene['meshes']],materials=copied(scene['materials']),native_materials=copied(scene.get('native_materials',{})))
             for key in ('_item_transforms','_loose_items'):
                 if key in held:self._geometry_cache[key]=held[key]
         if full_capture or isinstance(reuse,dict):self._last_full_capture=time.monotonic()
@@ -2479,11 +2571,17 @@ class Panel(Tools, QtWidgets.QWidget):
         realtime rested. The finding waits in _asset_results for the live tick, which takes it only for the scene it
         was found of: baseline, what that scene's files are; otherwise a look to compare with it."""
         import _thread
-        from .assets import signature
+        from .assets import changed,signature
+        from .textures import facts
         if not baseline:self._asset_busy=True
         results=self.__dict__.setdefault('_asset_results',[])
+        # How they stood when the scene was read: an edit's reading takes them as the one before it found them
+        # (textures.known_files). One that is another by now is said as a look that finds a change.
+        read=facts() if baseline else {}
         def work():
-            try:results.append((scene,baseline,signature(scene)))
+            try:
+                found=signature(scene);results.append((scene,baseline,found))
+                if changed(read,found):results.append((scene,False,None))
             except Exception:pass
             finally:
                 if not baseline:self._asset_busy=False
@@ -2530,6 +2628,17 @@ class Panel(Tools, QtWidgets.QWidget):
         try:
             from . import native
             return bool(native.xpu2())
+        except Exception:return False
+
+    def _value_drags(self):
+        """Whether a material's value pulled (a colour, a slider) is followed step by step, each step's picture shown when it
+        comes: as XPU2 RT follows the camera (_xpu2_drags), and in MoonRay's own realtime, whose session shows a step's first
+        picture before it takes the next (persistent_session.inc)."""
+        if self._xpu2_drags():return True
+        if self.preview_engine.currentData()!='moonray' or not self.ipr_mode.isChecked():return False
+        try:
+            from . import native
+            return not native.xpu2()
         except Exception:return False
 
     def _moonlightipr_blur(self):
@@ -2761,9 +2870,9 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _submit(self, scene, output=None, refining=False, digest=None):
         self._step_before=None      # (what a drag's step goes on from: _step_on)
-        # MoonLightIPR denoises when its denoised beauty is the buffer chosen, as of now (said again below, once the list
-        # is settled for this render).
-        self.renderer.moonlightipr_wanted=self.buffer.currentData()=='denoised_beauty'
+        # MoonLightIPR denoises when its denoised beauty, or a display filter over it, is the buffer chosen, as of now (said
+        # again below, once the list is settled for this render).
+        self.renderer.moonlightipr_wanted=self._denoised_chosen()
         # Realtime with MoonRay where XPU2 does not render it (opted into): on MoonRay's processor path, the graphics
         # card left to Modo, or on the graphics card (XPU), as Realtime with standard XPU says, whatever the scene's
         # Rendering Mode says for its renders.
@@ -2912,13 +3021,23 @@ class Panel(Tools, QtWidgets.QWidget):
         if engine=='moonray' and self._following and not output:scene=dict(scene,_realtime=True)
         if not output:
             # Denoised Beauty is offered under XPU2's realtime too (a tester asked for it), and the list there is the
-            # beauty and it alone (_limit_buffers).
+            # beauty and it alone (_limit_buffers), unless XPU2 leaves the scene to MoonRay (a dwVintageCamera's glass that it
+            # does not trace: persistent.refusal).
+            from .entities import seen_through_vintage,traced_vintage
+            self._vintage_seen=seen_through_vintage(scene);self._through_glass=traced_vintage(scene) is not None
             self._offer_denoised(True)
             self._limit_buffers()
+            # What is looked at, and how, as of now. A drag's steps and its release are made from the scene sent last
+            # (_kept_capture), which says what was chosen as it was read: a buffer or an exposure chosen since gave way to
+            # the ones before it at the first step, the list still naming it. (MoonRay LS has the beauty alone: ipr.prepare.)
+            from .scene_setup import shown
+            # And the compositor's graph, for the buffers it takes: an edit of it has nothing read again (panel_tools._store).
+            scene=dict(scene,preview_buffer=scene['preview_buffer'] if scene.get('_ipr') else self.buffer.currentData(),display=shown(values),
+                       compositor=values['compositor'])
             # As the list now stands: settling it may have put the beauty back in the denoised beauty's place, and the
             # picture MoonLightIPR sends must be the one the list names (a tester saw the denoised picture under Beauty,
             # and choosing Denoised Beauty then changed nothing).
-            self.renderer.moonlightipr_wanted=self.buffer.currentData()=='denoised_beauty'
+            self.renderer.moonlightipr_wanted=self._denoised_chosen()
         self.renderer.submit(scene, self.runtime_path(), width, height, grid,
                              values['environment'], values['threads'], output, persistent_preview=get('persistent_preview'), engine=engine, resume=resume)
         if resume:self.status.setText('Continuing the stopped render.')
@@ -3063,7 +3182,11 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _preview_denoiser(self):
         denoising=self._settings_values()['denoising']
-        if self._following or self._low():return 'off'
+        if self._low():return 'off'
+        # Realtime is not denoised as it goes. MoonRay's is once at rest, while a denoised picture is what is looked at: a
+        # scene XPU2 leaves to it (persistent.refusal) is followed by MoonRay, and a film over the denoised beauty was never
+        # made. XPU2's realtime has the beauty alone (_limit_buffers).
+        if self._following and (self._engine()!='moonray' or self._xpu2_realtime() or not self._denoised_chosen()):return 'off'
         # The Denoiser set to Off in Render Settings is off everywhere: not the preview, not Smart Render, not the
         # denoised beauty chosen in the list.
         # A denoiser chosen is used in every engine's preview (Denoise Preview removed, 2026-12-09).
@@ -3073,8 +3196,17 @@ class Panel(Tools, QtWidgets.QWidget):
         if self.disposed:return
         engine=self._preview_denoiser()
         self._buffer_picked=None
+        # A display filter looked at stays the one looked at: over the denoised beauty with a denoiser chosen, as the render
+        # makes it with none, as the beauty is turned to and from below.
+        from .entities import denoised_key,filter_buffer
+        film=filter_buffer(self.buffer.currentData())
         # Denoised Beauty is in the list while a denoiser is chosen.
         self._limit_buffers()
+        if film:
+            row=self.buffer.findData(denoised_key(film)) if self._denoiser_on() else -1
+            if row>=0 and not self.buffer.view().isRowHidden(row):self.buffer.setCurrentIndex(row)
+            if self._engine()!='moonlightipr':self.renderer.buffers.denoiser.request(self._preview_denoiser())
+            return
         if self._engine()=='moonlightipr':
             # MoonLightIPR denoises for itself, when its denoised picture is chosen: the scene's setting is MoonRay's.
             self._limit_buffers()
@@ -3210,9 +3342,9 @@ class Panel(Tools, QtWidgets.QWidget):
     def _buffer_changed(self,index):
         if self.disposed:return
         # MoonRay LS is a quick look and is not denoised. MoonLightIPR denoises as it goes. With the Denoiser Off
-        # there is no denoised beauty.
-        if (self._low() or not self._denoiser_on()) and self.buffer.currentData()=='denoised_beauty':
-            self.buffer.setCurrentIndex(self.buffer.findData('beauty'));return
+        # there is no denoised beauty, nor a display filter over it.
+        if (self._low() or not self._denoiser_on()) and self._denoised_chosen():
+            self.buffer.setCurrentIndex(self._undenoised_row());return
         try:
             from .display import values
             stored=self._settings_values();key=self.buffer.currentData()
@@ -3221,16 +3353,23 @@ class Panel(Tools, QtWidgets.QWidget):
                 from . import compositor
                 if compositor.trivial(stored.get('compositor')):
                     self.status.setText(NO_COMPOSITE);return
-            if key=='denoised_beauty' and self._engine()!='moonlightipr':
-                # Chosen with no denoiser set in the scene: the kept render is denoised now.
-                engine=self._preview_denoiser()
-                if engine=='auto':self.renderer.buffers.denoiser.request(engine)
+            denoised=self._denoised_chosen()
+            if denoised and self._engine()!='moonlightipr' and not self._rendering:
+                # The kept render is denoised now, where it was not as it finished (one that realtime followed), and where
+                # it has what the denoiser needs beside the beauty.
+                held=(self.renderer.buffers.frame or {}).get('files',{})
+                if all(name in held for name in ('beauty','denoise_albedo','denoise_normal')):
+                    self.renderer.buffers.denoiser.request(self._preview_denoiser())
             self.renderer.buffers.select(key,values(stored['display']))
-            if self._following and self._engine()=='moonray' and key not in ('beauty','denoised_beauty') and self._ipr_refine_scene is not None:
-                # MoonRay's realtime renders the beauty and the buffer looked at (outputs.preview): another is rendered
-                # from the scene as last read, not read again.
+            from .entities import filter_buffer
+            if self._following and self._engine()=='moonray' and key!='beauty' and self._ipr_refine_scene is not None and not (
+                    (denoised or filter_buffer(key) in self._xpu2_films()) and self._realtime_has(key)) and not (
+                    key=='composite' and self._composite_has(stored.get('compositor'))):
+                # MoonRay's realtime renders the beauty and the buffer looked at (outputs.preview), and what the denoiser
+                # needs beside the beauty for a denoised one (denoising.guides_required): another is rendered from the
+                # scene as last read, not read again. Not a film XPU2's realtime makes of the picture it has.
                 self._submit(dict(self._ipr_refine_scene,preview_buffer=key))
-            if key=='denoised_beauty' and self._engine()=='moonlightipr' and not getattr(self.renderer,'moonlightipr_denoises',False):
+            if denoised and self._engine()=='moonlightipr' and not getattr(self.renderer,'moonlightipr_denoises',False):
                 # MoonLightIPR has not been denoising: it denoises the picture as it stands, a finished Render as well,
                 # without rendering again (a tester's report: it started over); the buffer chosen asked it for that.
                 self.renderer.moonlightipr_denoises=True
@@ -3239,6 +3378,27 @@ class Panel(Tools, QtWidgets.QWidget):
             else:self.preview.set_overlay(None)
         except Exception as exc:
             self.status.setText('Cannot update buffer display: '+str(exc))
+
+    def _composite_has(self,graph):
+        """Whether the render kept, or the one under way, has every buffer the compositor's graph takes: each edit of the graph
+        had MoonRay's realtime render the scene again, though only a buffer it had not made yet needs that."""
+        from . import compositor,cryptomatte_pick,outputs
+        renderer=self.renderer
+        coming=self._rendering and renderer.active is not None and not renderer.active.get('output')
+        held=renderer.active if coming else renderer.buffers.frame or {}
+        try:needed=set(compositor.buffers(graph))|{cryptomatte_pick.buffer_of(held.get('snapshot'),category) for category,_ in compositor.mattes(graph)}
+        except ValueError:return True   # said by the compositor itself
+        return needed<=set(outputs.preview(held['snapshot']) if coming else held.get('files') or {})
+
+    def _realtime_has(self,key):
+        """Whether realtime's picture needs no other render for a denoised picture, or a film, now chosen (key): XPU2's, which has
+        no denoised one and makes a film of what it has, as long as it is there to (it is let go of once idle for long:
+        idle_release), and MoonRay's where the denoiser's guides are rendered with it and, while it still renders, the display
+        filter shown until it is denoised."""
+        from .entities import filter_buffer
+        if self._xpu2_realtime():return filter_buffer(key) not in self._xpu2_films() or self.renderer.session.running()
+        return bool(getattr(self.renderer,'denoise_guides',None)) and (
+            not self._rendering or key=='denoised_beauty' or filter_buffer(key) in getattr(self.renderer,'preview_files',{}))
 
     def _add_cryptomatte(self,key,stored):
         """Choosing a Cryptomatte the scene does not output yet adds it and renders; True if it did."""
@@ -3312,6 +3472,36 @@ class Panel(Tools, QtWidgets.QWidget):
         return (repr(sorted(settings.items(),key=lambda entry:entry[0])),lx.service.Selection().GetTime(),self._scene_mark(),self._engine(),
                 self._motion_wanted(),self.runtime_path())
 
+    def _material_step(self,items):
+        """The scene sent last with the materials of these items read anew (host.material_step), read as _capture reads; None
+        where the step is to be read the usual way."""
+        with host.by_engine(self._engine()),host.through(self._preview_camera()):
+            return host.material_step(self._kept_capture,self._geometry_cache,items)
+
+    def _films_alone(self,items):
+        """A film set otherwise (a dwVintageFilter's stock, its grain, its exposure) and nothing else of the scene, in a preview
+        that is rendered without its films (Renderer.films_apart): what is kept of the scene takes its settings, and the session
+        is told of the film looked at, which it makes of the pictures it has. Read and sent as an edit, another stock held Modo a
+        quarter of a second and had the whole view rendered again from its start."""
+        kept=getattr(self,'_kept_capture',None)
+        if kept is None or not self.renderer.films_apart():return False
+        import modo
+        from .film_told import set_anew
+        found=set_anew(modo.Scene(),kept.get('entities') or (),items)
+        if found is None:return False
+        # Each scene kept has them, those that share a list still sharing one: the last sent, the one read, those made from them.
+        motion=getattr(self,'_motion_kept',None);scenes={};lists={}
+        for scene in (kept,self._geometry_cache,self._ipr_refine_scene,getattr(self,'_drag_scene',None),motion and motion[1],self.renderer.active['snapshot']):
+            if scene and scene.get('entities'):scenes[id(scene)]=scene
+        for scene in scenes.values():
+            was=scene['entities']
+            if id(was) not in lists:lists[id(was)]=(was,[found.get(entity.get('identity'),entity) for entity in was])
+            scene['entities']=lists[id(was)][1]
+        self.renderer.films_set()
+        # What the next edit is compared with, taken once the view rests.
+        self.last_digest=('a film alone',object());self._digest_later()
+        return True
+
     def _materials_as_rendered(self,items,channels):
         """Whether the materials edited (items, their MoonRay settings written: changes.tagged) render as they did when
         last edited: their settings with each graph as a render sees it (nodes.rendered), no node's place nor a node wired
@@ -3344,6 +3534,12 @@ class Panel(Tools, QtWidgets.QWidget):
         if bool(scene.get('motion_steps'))!=self._preview_blurred():return None
         try:
             if self._capture_key()!=self._kept_key:return None
+            # Seen through the camera the preview now looks through: with RT on and nothing edited since, another one chosen
+            # in its list showed the same view again (0.6.4 to 0.6.4.2; in MoonLightIPR its motion vectors had it read anew).
+            # The meshes read are kept (_followed_reading): the key above leaves the camera out.
+            import modo
+            with host.through(self._preview_camera()):camera=host.rendered_camera(modo.Scene())
+            if camera.id!=(scene.get('camera') or {}).get('identity'):return None
         except Exception:return None
         return scene
 
@@ -3383,7 +3579,7 @@ class Panel(Tools, QtWidgets.QWidget):
         try:reuse=classify(modo.Scene(),items,self._geometry_cache) if items else True
         except Exception:return None
         if not reuse:return None
-        return self._capture(reuse,items if reuse=='transforms' else None)
+        return self._capture(reuse,items if reuse in ('transforms','materials') else None)
 
     def _scene_now(self):
         """The scene as it stands, for a tool that only looks at it (the Texture Manager's images): the reading the
@@ -3460,17 +3656,13 @@ class Panel(Tools, QtWidgets.QWidget):
             cache['meshes']=[dict(mesh,**{key:placed[mesh.get('identity')][key] for key in ('matrix','instances') if key in placed.get(mesh.get('identity'),{})})
                              if mesh.get('identity') in placed else mesh for mesh in cache['meshes']]
             if scene.get('camera') and cache.get('camera'):cache['camera']=dict(cache['camera'],matrix=scene['camera']['matrix'])
+            self.__dict__.setdefault('_moved_since_read',set()).update(moved)
         self._submit(scene,digest=self._digest(scene,timeless=True))
 
     def _drag_settle_said(self,text):
         """What the look at a drag's last transforms found, in the drag report (test-results/drag-report.log)."""
-        try:
-            from pathlib import Path
-            import time as clock
-            folder=Path(r'C:\Users\Raphael Tobar\MoonRayForModo\test-results')
-            if folder.is_dir():
-                with open(folder/'drag-report.log','a',encoding='utf-8') as log:log.write(clock.strftime('%H:%M:%S ')+'MoonLightIPR drag settled: '+text+'\n')
-        except Exception:pass
+        from . import drag_timing
+        drag_timing.log('MoonLightIPR drag settled: '+text)
 
     def _drag_count(self,what):
         report=getattr(self,'_drag_steps',None)
@@ -3558,12 +3750,7 @@ class Panel(Tools, QtWidgets.QWidget):
         if parts:text=text[:-1]+'. Timings: '+parts+'.'
         from . import terminal
         terminal.note('Preview',text)
-        try:
-            from pathlib import Path
-            folder=Path(r'C:\Users\Raphael Tobar\MoonRayForModo\test-results')
-            if folder.is_dir():
-                with open(folder/'drag-report.log','a',encoding='utf-8') as log:log.write(clock.strftime('%H:%M:%S ')+text+'\n')
-        except Exception:pass
+        drag_timing.log(text)
 
     @staticmethod
     def _view_matrices():
@@ -3738,13 +3925,15 @@ class Panel(Tools, QtWidgets.QWidget):
         # An animation playing in Modo is not followed frame by frame: the frame it stops on is rendered. A time
         # dragged by hand is another matter, and is followed as any drag is.
         if not self._time_settled() and not held:return
-        # MoonLightIPR follows a drag that only moves things (the camera, lights, items' places) step by step, as the
-        # scene's meshes are kept and packed away from Modo's thread; anything else dragged is rendered once the mouse is
-        # let go (below). Up to 0.5.3.1 every drag waited for the release: following one held Modo up more than it showed.
+        # MoonLightIPR follows a drag that moves things (the camera, lights, items' places) or pulls a material's value step
+        # by step, as the scene's meshes are kept and packed away from Modo's thread; anything else dragged is rendered once
+        # the mouse is let go (below). Up to 0.5.3.1 every drag waited for the release: following one held Modo up more than it showed.
         ipr=self._engine()=='moonlightipr'
         # XPU2 RT with Follow drags (_xpu2_drags): the viewport's camera is looked at during a drag as MoonLightIPR's is,
         # and each step sent as a move of the camera alone.
         xdrag=not ipr and self._xpu2_drags()
+        # A material's value pulled is followed by MoonLightIPR and by MoonRay's own realtime as well (_value_drags).
+        vdrag=xdrag or (held and (ipr or self._value_drags()))
         if held and ipr and not self._ipr_drags():
             # Drags not followed (Follow drags off, the default): what Modo tells of waits for the release.
             self.release_timer.start();return
@@ -3774,7 +3963,7 @@ class Panel(Tools, QtWidgets.QWidget):
             self._drag_count('rested');return
         # Keep host reads from competing with the Python writer during a drag. Notices stay queued.
         if held and self.preview_engine.currentData()=='moonray_ls' and getattr(self.renderer,'writer',None) is not None:return
-        if not held:self._live_drag_read=False
+        if not held:self._live_drag_read=self._pull_waits=False
         try:
             import modo
             full,items=self.changes.consume();time=lx.service.Selection().GetTime()
@@ -3806,7 +3995,6 @@ class Panel(Tools, QtWidgets.QWidget):
             moved=self.__dict__.setdefault('_drag_moved',set())
             if not held and moved:
                 items|=moved;moved.clear()
-            from .assets import signature
             # Periodic reconciliation covers host notifications omitted by some
             # procedural mesh providers. Normal idle ticks do not capture geometry.
             now=clock.monotonic()
@@ -3844,14 +4032,18 @@ class Panel(Tools, QtWidgets.QWidget):
             if reuse:
                 from .incremental import classify
                 reuse=classify(modo.Scene(),items,self._geometry_cache) if items else True
+            if reuse is True and items and not settling and not released and self._films_alone(items):
+                self._drag_count('a film alone');return
             sky=False
             if held and reuse is True:
                 # A physically based sky is painted again for every place its sun is put, which a drag cannot keep
                 # up with: the sun of such a sky is shown where it was let go.
                 from .incremental import moves_sky
                 if moves_sky(modo.Scene(),items,self._geometry_cache):reuse=False;sky=True
-            if held and ipr and reuse not in (True,'transforms') and (reuse=='materials' or sky or getattr(self,'_live_drag_read',False)):
-                # MoonLightIPR follows moves alone: a material, a mesh's points or the scene read whole wait for the release.
+            if held and ipr and reuse not in (True,'transforms') and (
+                    getattr(self,'_pull_waits',False) if reuse=='materials' else sky or getattr(self,'_live_drag_read',False)):
+                # MoonLightIPR follows moves, and materials that can be read by themselves (below): a mesh's points or the
+                # scene read whole wait for the release.
                 # The scene is read whole once in a drag all the same (below), as what is told first (an item's first
                 # move, or an edit made before the drag) would otherwise have every step of it wait.
                 self._drag_count('waited: '+('the scene read whole' if full else 'settings or time changed' if changed
@@ -3859,12 +4051,19 @@ class Panel(Tools, QtWidgets.QWidget):
                                              else 'edit is %s'%(type(reuse).__name__ if isinstance(reuse,dict) else reuse)))
                 self.changes.put_back(full,items)
                 self.release_timer.start();return
+            # A material's value pulled (a colour, a slider), the last step's scene still being written: a newer one would have
+            # it given up (render._begin_pending), and of a scene slow to write none reached the renderer before the release.
+            # Held back before it is judged (below), for the same reason.
+            if held and vdrag and reuse=='materials' and getattr(self.renderer,'writer',None) is not None:
+                self._drag_count('waited: the last step is being written')
+                self.changes.put_back(full,items);return
             # A material's settings written again with nothing to render anew (a node moved or added unwired in the graph
             # editor): the picture stands. Judged once the edit is taken up, not while it waits for the release (above):
             # judging notes the material's form as rendered (nodes.FORMS), so an edit judged and then held back was, at
             # the release, the form already noted, and dropped. A graph image node's Invert pressed on a presence with the
             # mouse button still down was never rendered (the user, 2026-12-21: "sometimes it never updates").
-            if reuse=='materials' and not settling and self._materials_as_rendered(items,self.changes.consumed_channels):return
+            # (The release of a value pulled is sent whatever it finds: the last step's form is the one noted.)
+            if reuse=='materials' and not settling and not released and self._materials_as_rendered(items,self.changes.consumed_channels):return
             if held and reuse not in (True,'transforms','materials') and not sky and not getattr(self,'_live_drag_read',False):
                 # The first step of a drag often makes something new in the scene (an item's first move gives it a
                 # place of its own), which needs the scene read whole. That is done once in a drag, so that the rest
@@ -3901,6 +4100,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 else:step=self._drag_scene
                 if step is not None:
                     self._drag_count('released as a move alone')
+                    if items:self.__dict__.setdefault('_moved_since_read',set()).update(items)
                     # The settings and moment seen, as below for a scene read (nothing changed: the same).
                     self._live_settings=settings;self._last_time=time;self._detail_kept=True
                     self._drag_scene=None;self._drag_held=False;self._live_digest_pending=False
@@ -3932,7 +4132,7 @@ class Panel(Tools, QtWidgets.QWidget):
                     # Read once, and the shutter's ends asked of where the items stand: where nothing moves, that
                     # reading is the picture (its meshes not read a second time); else the scene is read with its motion.
                     from .animation import shutter_moves
-                    scene=first=self._capture(reuse,items if reuse=='transforms' else None);blurred=True
+                    scene=first=self._capture(reuse,items if reuse in ('transforms','materials') else None);blurred=True
                     try:
                         with host.by_engine(self._engine()):
                             moving=shutter_moves(self._geometry_cache,self._settings_values()['surface']==2) if self._geometry_cache is not None else None
@@ -4017,9 +4217,28 @@ class Panel(Tools, QtWidgets.QWidget):
                 step=move_only(modo.Scene(),self._kept_capture,list(items),loose=(self._geometry_cache or {}).get('_loose_items') or ())
                 if step is not None and alone(self._kept_capture,step):
                     fast=dict(step,_moved_alone=True);release_move=True
+            # A material's value pulled: the materials edited since the pull began are read anew in the scene sent last, and
+            # nothing else of it. Read as any edit is, a step held Modo 0.2 s, and the mouse with it: two or three a second.
+            pulled=None
+            if held and vdrag and reuse=='materials':
+                moved.update(told)
+                if not carried and getattr(self,'_kept_capture',None) is not None:
+                    pulled=self._material_step(moved)
+                    from .material_edit import WHY
+                    self._drag_count('a material read alone' if pulled is not None else 'a material, the scene read: '+WHY[0])
+                if ipr and pulled is None and (self._geometry_cache or {}).get('_evaluated_data') is None:
+                    # Not to be read by itself: it waits for the release, as do the pull's next steps, not looked at again.
+                    # (In a scene read as Modo evaluates it, an edited layer's stacks alone are made anew: read below.)
+                    # Judged already (above), its form noted: the release is sent whatever it finds, as after a step sent.
+                    self._pull_waits=self._drag_held=True
+                    self.changes.put_back(full,items);self.release_timer.start();return
             if fast is not None:scene=fast
+            elif pulled is not None:scene=pulled
             elif not blurred:
-                scene = self._capture(reuse,items if reuse=='transforms' else None)
+                reading=clock.perf_counter()
+                scene = self._capture(reuse,items if reuse in ('transforms','materials') else None)
+                # (A value pulled in MoonLightIPR, read the usual way: followed while that is quick.)
+                if held and ipr and reuse=='materials' and clock.perf_counter()-reading>PULL_READ:self._pull_waits=True
                 # A step of a held drag read the usual way (move_only refused it: a dicing camera, something else moved):
                 # its camera read from the camera item, which Modo moves only at the release, so the step went back to
                 # where the drag began and the next came out again (the user, 2026-12-07: "they still snap back in
@@ -4037,7 +4256,7 @@ class Panel(Tools, QtWidgets.QWidget):
             # release below. Kept only once it was sent, a step held back left them unseen, and the next drag read the
             # whole scene again as though they had changed: the first two drags after RT came on, on a test dragon.
             self._last_time=time;self._live_settings=settings
-            if held and fast is None:
+            if held and fast is None and pulled is None:
                 # Whatever was dragged, if it changed what lights the scene from all around (an environment, one of
                 # its layers or where that sits, a sky's sun, a MoonRay environment light), it is shown on release.
                 from .incremental import surroundings
@@ -4086,6 +4305,13 @@ class Panel(Tools, QtWidgets.QWidget):
                 # is rendered to its first sample alone and held there (render.DRAG_SAMPLES).
                 self._drag_scene=fast;self._drag_held=True;self._drag_followed=True
                 self._submit(dict(scene,_drag=True),digest=('live-drag',object()))
+            elif held and vdrag and reuse=='materials':
+                # A step as a camera's drag has them (above): Rhea's first phase alone, XPU2 and the light cache's letting go
+                # left to the release. That is read the usual way (moved) and sent though it finds the last step's scene.
+                # (MoonRay is told of no drag: the mark has a step's picture shown though a newer step was sent.)
+                self._drag_count('sent')
+                self._drag_scene=None;self._drag_held=True;self._live_digest_pending=False
+                self._submit(dict(scene,**{'_drag' if ipr else '_xpu2_drag':True}),digest=('live-drag',object()))
             else:
                 self._drag_scene=None
                 digest=self._digest(scene,timeless=self._engine()=='moonlightipr')
@@ -4101,7 +4327,9 @@ class Panel(Tools, QtWidgets.QWidget):
                     # was held at its first sample.
                     self._drag_held=False
                     self._submit(scene,digest=digest)
-                elif digest != self.last_digest:self._submit(scene,digest=digest)
+                elif digest != self.last_digest:
+                    # (Something moved as MoonRay's own realtime follows it: its picture is shown though a newer step was sent.)
+                    self._submit(dict(scene,_xpu2_drag=True) if vdrag and not xdrag else scene,digest=digest)
         except Exception as exc:
             self.changes.invalidate();self._failed(str(exc))
         finally:

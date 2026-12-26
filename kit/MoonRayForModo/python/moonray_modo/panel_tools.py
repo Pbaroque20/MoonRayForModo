@@ -4,6 +4,7 @@
 dialogs for the scene data that has no place in a properties form. The MoonRay menu, the Render
 item's form and the window's own menus all come here through Panel.run().
 """
+import contextlib
 from pathlib import Path
 from PySide2 import QtCore, QtGui, QtWidgets
 import lx
@@ -49,8 +50,12 @@ class Tools:
         """Write settings to the scene, through the undoable command."""
         stored = properties.scene_settings()
         stored.update(changes)
+        from .changes import nothing_to_render
         try:
-            lx.eval('moonray.sceneSettings ' + properties.encode(stored))
+            # (How the pictures are shown, and the compositor's graph, are no part of what is rendered: each render takes them
+            # as they now are, panel._submit.)
+            with nothing_to_render() if set(changes) <= {'display', 'compositor'} else contextlib.nullcontext():
+                lx.eval('moonray.sceneSettings ' + properties.encode(stored))
             return True
         except Exception as exc:
             self.status.setText('Cannot store settings: ' + str(exc))
@@ -176,6 +181,8 @@ class Tools:
                         if read is None:
                             raise ValueError('Frame %d could not be read' % frame)
                         snapshot = self._configure_snapshot(read)
+                # (On a copy: the reading may be the preview's own.)
+                snapshot = native.told(dict(snapshot, warnings=list(snapshot.get('warnings', []))), native.find_runtime(self.runtime_path() or native.default_runtime()))
                 width, height = self._dimensions(snapshot, True)
                 name = 'scene' if frame is None else 'frame.%04d' % frame
                 output = 'output/beauty.exr' if frame is None else 'output/beauty.%04d.exr' % frame
@@ -496,7 +503,7 @@ class Tools:
         size = max(16, round(widest / self._preview_share({'width': widest, 'height': tallest})))
         # Motion blur where the scene asks for it (the camera rendered through, or the render settings), as a render has it.
         motion = self._motion_wanted()
-        dialog = PlayblastDialog(self.settings, size, widest, self.buffer.currentData() == 'denoised_beauty', self, motion=motion)
+        dialog = PlayblastDialog(self.settings, size, widest, self._denoised_chosen(), self, motion=motion)
         if not dialog.exec_():
             return
         directory = dialog.folder.text().strip()
@@ -515,7 +522,7 @@ class Tools:
             if self.draft.isChecked():
                 self.draft.setChecked(False)
             if self.buffer.currentData() not in ('beauty', 'denoised_beauty'):
-                self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
+                self.buffer.setCurrentIndex(self.buffer.findData('denoised_beauty' if self._denoised_chosen() else 'beauty'))
             if dialog.play.isChecked():
                 def play(files, fps=dialog.fps.value()/dialog.step.value()):
                     self._playblast_player = Player(files, fps, self)
@@ -660,7 +667,9 @@ class Tools:
         except Exception:
             pass
         order = ['beauty', 'denoised_beauty'] + list(options.AOVS)
-        keys = [key for key in order if key in held] + sorted(key for key in held if key not in order)
+        # A display filter over the denoised beauty comes after that filter as rendered.
+        from .entities import filter_buffer, over_denoised
+        keys = [key for key in order if key in held] + sorted((key for key in held if key not in order), key=lambda key: (filter_buffer(key) or key, over_denoised(key)))
         return [(key, named.get(key, key)) for key in keys]
 
     def _moonlightipr_linear(self, key):
@@ -670,19 +679,27 @@ class Tools:
         frame = self.renderer.buffers.progressive_frames.get(sent) or {}
         return frame.get('linear', {}).get(sent)
 
+    def _moonlightipr_scene(self):
+        """The scene of the pictures MoonLightIPR sent last, or None; and whether what is shown is a film its session makes
+        itself, which came drawn (render._moonlightipr_film): the numbers held then are of a picture before it, or there are
+        none, but its session has them all."""
+        renderer = self.renderer
+        drawn = bool(getattr(renderer, 'film_key', '') and renderer.buffers.ready_shown and renderer.active)
+        return (renderer.active['snapshot'] if drawn else renderer.buffers.progressive_scene), drawn
+
     def _moonlightipr_listing(self):
         """What Export AOVs offers of a MoonLightIPR render: its beauty, its denoised beauty where the Denoiser is on, and
         its own AOVs, motion vectors where the scene was read with the shutter's ends (which it is where something moves,
         panel._capture_preview). (the scene, the buffers as (key, name)); ValueError where nothing is rendered yet."""
         from . import moonlightipr_aovs
-        from .entities import FILTER_PREFIX
-        snapshot = self.renderer.buffers.progressive_scene
-        if snapshot is None or self._moonlightipr_linear('beauty') is None:
+        from .entities import filter_buffer, over_denoised
+        snapshot, drawn = self._moonlightipr_scene()
+        if snapshot is None or not (drawn or self._moonlightipr_linear('beauty') is not None):
             raise ValueError('Render with MoonLightIPR first; its picture and AOVs are what is exported.')
         listed = [(self.buffer.itemData(i), self.buffer.itemText(i)) for i in range(self.buffer.count())]
         moved = len(snapshot.get('motion_steps') or []) == 2
         return snapshot, [(key, name) for key, name in listed if key == 'beauty'
-                          or (key == 'denoised_beauty' and self._denoiser_on()) or str(key).startswith(FILTER_PREFIX)
+                          or ((key == 'denoised_beauty' or over_denoised(key)) and self._denoiser_on()) or (filter_buffer(key) and not over_denoised(key))
                           or (key in moonlightipr_aovs.AOVS and (key != 'motion_vectors' or moved))]
 
     def _moonlightipr_fetch(self, keys):
@@ -697,55 +714,77 @@ class Tools:
         from . import moonlightipr_aovs, native
         renderer = self.renderer
         buffers, session = renderer.buffers, renderer.moonlightipr
-        snapshot = buffers.progressive_scene
+        snapshot, drawn = self._moonlightipr_scene()
         kept_aov, kept_view = session.aov_now, getattr(session, 'denoised_view', True)
         pictures, self._moonlightipr_skipped = {}, []
-        # A display filter looked at has no picture meanwhile: what the session sends is for here (live_filters).
-        from .entities import FILTER_PREFIX
+        from .entities import filter_buffer, over_denoised
+
+        def came(key, before):
+            """A buffer's numbers once they have come (another picture than the one before); None: not in half a minute."""
+            ends = time.monotonic() + 30
+            while time.monotonic() < ends:
+                QtWidgets.QApplication.processEvents()
+                now = self._moonlightipr_linear(key)
+                if now is not None and now is not before and not buffers.busy():
+                    return now
+                time.sleep(0.02)
+            return None
+
+        def sent(key):
+            """A picture of the session's own, asked for where it is not the one it sent last."""
+            aov = (0, 'none') if key in ('beauty', 'denoised_beauty') else (moonlightipr_aovs.kind(key), key)
+            view = key == 'denoised_beauty' if key in ('beauty', 'denoised_beauty') else getattr(session, 'denoised_view', True)
+            before = self._moonlightipr_linear(key)
+            if aov == session.aov_now and view == getattr(session, 'denoised_view', True) and before is not None:
+                return before
+            # (The view first: told between the two, the beauty came once as the view was before, and was taken for this one.)
+            if view != getattr(session, 'denoised_view', True):
+                session.view(view)
+            session.aov(*aov)
+            return came(key, before)
+
+        def plain():
+            """The film the session puts its beauty through is put away: it sends that as it is again."""
+            if getattr(renderer, 'film_key', ''):
+                before = self._moonlightipr_linear('beauty')
+                renderer._moonlightipr_look('beauty')
+                if session.running():
+                    came('beauty', before)
+
+        # A display filter looked at has no picture meanwhile: what the session sends is for here (live_filters), and that its
+        # own picture is not among it is not said (buffer_cache.making).
+        film = getattr(renderer, 'film_key', '')
+        making, buffers.making = buffers.making, lambda key: True
         renderer.live_filters.hold(True)
         try:
+            plain()
             for key in keys:
-                if key.startswith(FILTER_PREFIX):
-                    # The session has none of these: the one shown as it is, any other made now from its pictures.
-                    before = self._moonlightipr_linear(key)
-                    if key != buffers.key or before is None:
-                        renderer.live_filters.hold(False)
-                        renderer._moonlightipr_look(key, again=True)
-                        ends = time.monotonic() + 30
-                        while time.monotonic() < ends and self._moonlightipr_linear(key) in (None, before):
-                            QtWidgets.QApplication.processEvents()
-                            time.sleep(0.02)
-                        renderer.live_filters.hold(True)
-                        if self._moonlightipr_linear(key) in (None, before):
-                            self._moonlightipr_skipped.append(key + ' (not made)')
-                            continue
-                    pictures[key] = self._moonlightipr_linear(key)
-                    continue
-                aov = (0, 'none') if key in ('beauty', 'denoised_beauty') else (moonlightipr_aovs.kind(key), key)
-                view = key == 'denoised_beauty' if key in ('beauty', 'denoised_beauty') else getattr(session, 'denoised_view', True)
-                before = self._moonlightipr_linear(key)
-                if aov == session.aov_now and view == getattr(session, 'denoised_view', True) and before is not None:
-                    # What the session sent last is that one already.
-                    pictures[key] = before
-                    continue
-                session.aov(*aov)
-                if view != getattr(session, 'denoised_view', True):
-                    session.view(view)
-                # Until it has come (another picture than the one before); half a minute at most.
-                ends = time.monotonic() + 30
-                while time.monotonic() < ends:
-                    QtWidgets.QApplication.processEvents()
-                    now = self._moonlightipr_linear(key)
-                    if now is not None and now is not before and not buffers.busy():
-                        pictures[key] = now
-                        break
-                    time.sleep(0.02)
+                if filter_buffer(key):
+                    # The one shown as it is, any other made now from the session's pictures.
+                    now = before = self._moonlightipr_linear(key)
+                    if key != buffers.key or before is None or drawn:
+                        if renderer._moonlightipr_film(key):
+                            # By the session, once the beauty it goes over is the one there.
+                            sent('denoised_beauty' if over_denoised(key) else 'beauty')
+                            renderer._moonlightipr_look(key, drawn=False)
+                            now = came(key, before)
+                            plain()
+                        else:
+                            renderer.live_filters.hold(False)
+                            renderer._moonlightipr_look(key, again=True)
+                            now = came(key, before)
+                            renderer.live_filters.hold(True)
                 else:
-                    self._moonlightipr_skipped.append(key + ' (not sent)')
+                    now = sent(key)
+                if now is None:
+                    self._moonlightipr_skipped.append(key + (' (not made)' if filter_buffer(key) else ' (not sent)'))
+                else:
+                    pictures[key] = now
         finally:
+            buffers.making = making
             renderer.live_filters.hold(False)
             # What is looked at, as it was: the session sends it again.
-            if any(key.startswith(FILTER_PREFIX) for key in keys):
+            if film or any(filter_buffer(key) for key in keys):
                 renderer._moonlightipr_look(buffers.key)
             session.aov(*kept_aov)
             if getattr(session, 'denoised_view', True) != kept_view:
@@ -797,6 +836,7 @@ class Tools:
         if not frame or not frame.get('files'):
             self.status.setText('Let a MoonRay preview finish first; its outputs are what is exported.')
             return
+        self.renderer.buffers.compositor.on_disk()
         # The Cryptomatte categories exported are those the render made: each is ticked in Render Settings (XPU and XPU2
         # Outputs (AOVs): Cryptomatte: Objects, Cryptomatte: Materials), or chosen in the buffer list, which adds it and
         # renders. Export no longer adds the missing one and renders again by itself: it went against a tick taken off.
@@ -940,6 +980,9 @@ class Tools:
             return self._run_image_tool(frame, image_formats.cryptomatte(source, channels, header, target), target)
         values = self._settings_values()
         display = display_values(dict(values['display'], working_space=frame['snapshot'].get('asset_settings', {}).get('working_space', 'rec709')))
+        # A film's picture in plain sRGB, as the preview shows it.
+        from .film_view import shown
+        display = shown(display, frame['snapshot'], key)
         from .entities import ink_lines
         ink = ink_lines(frame['snapshot'], key)
         if ink is not None and (image_formats.holds_alpha(kind) or image_formats.find(kind)[2] == 'exr'):

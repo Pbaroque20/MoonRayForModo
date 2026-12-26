@@ -109,8 +109,9 @@ def find_runtime(root):
     if candidates[0].name.lower() == 'avx2':
         # A saved preference may point inside a variant removed by an upgrade.
         candidates.append(candidates[0].parent)
+    from . import disk_work
     for directory in candidates:
-        if (directory / 'moonray.exe').is_file():
+        if disk_work.there(directory / 'moonray.exe'):
             from .cpu_isa import select
             isa = cpu_instruction_set()
             selected = _recent(('isa', str(directory), isa),
@@ -122,20 +123,31 @@ def find_runtime(root):
 # What a few looks at the runtime's files and PATH's folders found, kept a few seconds (_recent): asked anew at every pass
 # of a render, every step of a drag XPU2 RT follows is one (a camera step every ~0.1 s), and each asked the disk some 70
 # times, about 24 ms a step on Modo's thread and seconds where the disk was busy (the user's Render Boolean scene,
-# 2026-12-18). Those files and folders do not change while Modo runs; the preferences are read anew each time.
+# 2026-12-18). Those files and folders do not change while Modo runs; the preferences are read anew each time. After those
+# seconds they are looked at again on a thread (disk_work), what was found before standing until then.
 _RECENT = {}
 RECENT_SECONDS = 5.0
 
 
 def _recent(key, compute):
     import time
-    now = time.monotonic()
     held = _RECENT.get(key)
-    if held is not None and now - held[0] < RECENT_SECONDS:
-        return held[1]
-    value = compute()
-    _RECENT[key] = (now, value)
-    return value
+    if held is None:
+        held = _RECENT[key] = (time.monotonic(), compute())
+    elif time.monotonic() - held[0] >= RECENT_SECONDS:
+        _RECENT[key] = (time.monotonic(), held[1])
+
+        def renew():
+            try:
+                value = compute()
+            except Exception:
+                _RECENT.pop(key, None)      # asked again where it is needed, and what is wrong said there
+            else:
+                if key in _RECENT:          # (else forgotten meanwhile: set_cpu_instruction_set)
+                    _RECENT[key] = (time.monotonic(), value)
+        from . import disk_work
+        disk_work.later(renew)
+    return held[1]
 
 
 def folders_only(path):
@@ -200,6 +212,8 @@ def environment(directory):
     # (crypto_once).
     env['MOONRAY_MODO_FOG_ALPHA'] = '1' if fog_alpha() else '0'
     env['MOONRAY_MODO_CRYPTO_ONCE'] = '1' if crypto_once() else '0'
+    # The preview's display filters made of a tile once its light is in, in vector and XPU modes (settled_filters).
+    env['MOONRAY_MODO_SETTLED_FILTERS'] = '1' if settled_filters() else '0'
     # A light seen by a camera ray past every surface, in light path expressions (camera_light_lpe).
     env['MOONRAY_MODO_CAMERA_LIGHT_LPE'] = '1' if camera_light_lpe() else '0'
     # A mesh its placement mirrors, with normals of its own, no longer black (mirrored_meshes).
@@ -423,6 +437,16 @@ def _cpu():
     except Exception:return ''
 
 
+# Rhea's state while its light cache is cold: from RT on, or a light changed, until phase one and phase two have both been
+# through (the user, 2026-12-25: 'when Rhea is cold, the status indicator should say "Warming light cache"').
+RHEA_COLD='Warming light cache'
+
+
+def says_rhea(status):
+    """Whether a status (execution_status's) is Rhea's own line, shown as it is."""
+    return str(status or '').startswith(('Rhea',RHEA_COLD))
+
+
 def execution_status(log):
     """Read selection and fallback in log order; preparation is not GPU confirmation."""
     result=None
@@ -436,21 +460,21 @@ def execution_status(log):
         if 'falling back to cpu' in line: result='Vector active (CPU fallback — see Render Log)'
         if 'xpu2 preview session' in line: result='XPU2 active (%s + %s)'%(_gpu() or 'NVIDIA GPU',_cpu() or 'CPU')
         # XPU2 RT (Rhea): the session says which renders each frame when it changes (xpu2_session.cc rheaFits).
-        if 'moonray xpu2: realtime by rhea' in line and not (result or '').startswith('Rhea'):
+        if 'moonray xpu2: realtime by rhea' in line and not says_rhea(result):
             result='XPU2 Rhea active (%s + %s)'%(_gpu() or 'NVIDIA GPU',_cpu() or 'CPU')
         elif "moonray xpu2: frames by xpu2 alone" in line: result='XPU2 active (%s + %s)'%(_gpu() or 'NVIDIA GPU',_cpu() or 'CPU')
         # Rhea's own line (xpu2_session.cc rheaStatus), in place of XPU2's status while Rhea renders realtime (the user,
         # 2026-11-22: "there should be an indicator in the status bar. This would replace the XPU2 render status"): how much
-        # of the view its store knew, and whether XPU2 is teaching it now.
+        # of the view its store knew, whether XPU2 is teaching it now, and whether it is cold (RHEA_COLD).
         elif line.startswith('@@modo_xpu2 rhea '):
             parts=line.split()
             try:known,learning=int(parts[2]),parts[3]=='1'
             except (IndexError,ValueError):continue
-            result='Rhea · %d%% of the view known%s'%(known,' · learning' if learning else '')
+            result=RHEA_COLD if parts[4:5]==['1'] else 'Rhea · %d%% of the view known%s'%(known,' · learning' if learning else '')
     # XPU2 with safe GPU stacks (use_xpu2_safe_stacks, after a GPU program failed), said for as long as it renders with
     # them: the notice of the failure went with its frame (the user, 2026-12-22: "add it to the status line"), as LGS,
     # larger GPU stacks ("you can make the larger gpu stacks shorter by writing out LGS").
-    if result and _SAFE_STACKS and result.startswith(('XPU2', 'Rhea')):
+    if result and _SAFE_STACKS and (result.startswith('XPU2') or says_rhea(result)):
         result+=' · LGS'
     return result
 
@@ -463,6 +487,11 @@ def supports_paired_instance_motion(directory):
                         (root/'modo-instance-motion.json',root/'RdlInstancerGeometry.dll',root/'librendering_geom.dll'))
     except OSError:return False
     return _paired_instance_capability(str(root),signature)
+
+
+def pairs_instance_motion(directory):
+    """supports_paired_instance_motion as it was found a few seconds ago, for a render's every pass."""
+    return _recent(('paired', str(directory)), lambda: supports_paired_instance_motion(directory))
 
 
 from functools import lru_cache
@@ -490,7 +519,7 @@ def configured_runtime(settings):
     return find_runtime(str(settings.value('runtime', default_runtime())))
 
 
-_CRYPTO_LIBS=('libscene_rdl2.dll','librendering_rndr.dll','moonray.exe')
+_CRYPTO_LIBS=('libscene_rdl2.dll','librendering_rndr.dll')
 def _switch(key, variable, default=True):
     """One of MoonRay's preferences in Modo that MoonRay reads as it starts, on by default (or as default says). Outside
     Modo, from its environment variable as it stands, the default when that is not set."""
@@ -708,6 +737,14 @@ def crypto_once():
     return _switch('crypto_once', 'MOONRAY_MODO_CRYPTO_ONCE')
 
 
+def settled_filters():
+    """Whether MoonRay makes the preview's display filters (a film, a halftone, toon lines) of a tile once all of the tile's light
+    is in, in its vector and XPU modes: with XPU at each pass's end, with the beauty of that pass, in vector mode as the
+    tile comes to rest. MoonRay's own makes a tile's as soon as its camera rays are sent off, their light still on the
+    way: dark squares until the pass after (the user, 2026-12-24: "also XPU seems to leave black squares")."""
+    return _switch('settled_filters', 'MOONRAY_MODO_SETTLED_FILTERS')
+
+
 def usd_specular():
     """Whether a UsdPreviewSurface material in the specular workflow reflects its specular colour; MoonRay's own gives
     that workflow no highlight at all."""
@@ -856,7 +893,7 @@ def engine_name(mode):
 
 def source_switches():
     """The MoonRay Source Overrides MoonRay reads as it starts: a session started with others is started again."""
-    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), rainbow(), booleans(), dielectrics(), round_edges(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows(), open_mesh_refraction()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve(), rotation_keys(), rotation_axis()) + tuple(
+    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), settled_filters(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), rainbow(), booleans(), dielectrics(), round_edges(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows(), open_mesh_refraction()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve(), rotation_keys(), rotation_axis()) + tuple(
         globals()[key]() for key in ('usd_specular', 'opaque_alpha', 'transmission_roughness', 'auto_xpu')) + (xpu2(), xpu2_chain(), __import__('moonray_modo.devices', fromlist=['state']).state(),
         # XPU2 started again with another Rhea radiance cache (Preferences), which it reads as it starts.
         xpu2_rhea_cache(),
@@ -910,8 +947,38 @@ def _mouse_held():
     return _HELD_AT[0] is not None and time.monotonic() - _HELD_AT[0] < SETTINGS_AFTER_DRAG
 
 
+_STAMPS = {}
+STAMP_FRESH = 0.05
+
+
+def _store_stamp(QtCore, name, key, now):
+    """When Windows' registry was last written where a setting is kept, or None where that does not tell whether the setting
+    is still what it was read as: a test's stand-in for QSettings, no registry, or written a moment ago (the time goes by
+    ticks of some 16 ms: a second write in the same one leaves it as it was)."""
+    if getattr(QtCore.QSettings, '__module__', '') != 'PySide2.QtCore':
+        return None
+    group = key.rpartition('/')[0]
+    found = _STAMPS.get((name, group))
+    if found is None or now - found[0] >= STAMP_FRESH:
+        try:
+            import winreg
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, '\\'.join(['Software', 'MoonRayForModo', name] + group.split('/') * bool(group))) as opened:
+                    stamp = winreg.QueryInfoKey(opened)[2]
+            except FileNotFoundError:
+                stamp = 0  # nothing of it is stored yet
+            if (time.time() + 11644473600) * 1e7 - stamp < 1e6:
+                stamp = None
+        except (ImportError, OSError):
+            stamp = None
+        found = _STAMPS[(name, group)] = (now, stamp)
+    return found[1]
+
+
 def settings_value(key, default=None):
-    """One of the preview's settings (the store settings_name names), kept for SETTINGS_FRESH seconds."""
+    """One of the preview's settings (the store settings_name names), kept for SETTINGS_FRESH seconds, and from then on for as
+    long as nothing is written where it is stored (_store_stamp): each read of the registry through QSettings takes half a
+    millisecond of Modo's thread, and an edit of a material asked for 27."""
     # PySide's QtCore, looked up in sys.modules, and time and sys imported once with the module: imported at each call,
     # through PySide's import hook, they cost about 2 ms a read.
     pyside = sys.modules.get('PySide2')
@@ -923,9 +990,12 @@ def settings_value(key, default=None):
     # Kept by the store's kind too: a test's stand-in for QSettings is never answered with what the real one held.
     place = (id(QtCore.QSettings), name, key)
     held = _SETTINGS_HELD.get(place)
+    if held is not None and now - held[0] >= SETTINGS_FRESH and held[2] is not None and held[2] == _store_stamp(QtCore, name, key, now):
+        held = _SETTINGS_HELD[place] = (now, held[1], held[2])
     if held is None or (now - held[0] >= SETTINGS_FRESH and (now - held[0] >= SETTINGS_DRAG_FRESH or not _mouse_held())):
+        stamp = _store_stamp(QtCore, name, key, now)  # asked before the value: a write between the two is seen by the next
         found = QtCore.QSettings('MoonRayForModo', name).value(key, None)
-        held = (now, _MISSING if found is None else found)
+        held = (now, _MISSING if found is None else found, stamp)
         if len(_SETTINGS_HELD) >= 4096:
             _SETTINGS_HELD.clear()
         _SETTINGS_HELD[place] = held
@@ -1073,25 +1143,39 @@ def supports_bump_step(directory):
     except (OSError,ValueError,TypeError,AttributeError):return False
 
 def supports_crypto_categories(directory):
+    """Whether this runtime's MoonRay writes more than one Cryptomatte in a render: its libraries are asked, which hold the
+    name of the attribute the other mattes are read from where they were built with them (the crypto-categories patches). By
+    the hashes in a record beside them (modo-crypto-categories.json) before: a library built anew and put in without its new
+    hash had every scene with two Cryptomattes refused, though it writes them (the user, 2026-12-25)."""
     root=Path(directory).resolve()
-    named=[root/'modo-crypto-categories.json']+[root/n for n in _CRYPTO_LIBS]
-    try:signature=tuple((p.stat().st_size,p.stat().st_mtime_ns) for p in named)
+    try:signature=tuple((p.stat().st_size,p.stat().st_mtime_ns) for p in (root/n for n in _CRYPTO_LIBS))
     except OSError:return False
     return _crypto_capability(str(root),signature)
 
 @lru_cache(maxsize=8)
 def _crypto_capability(directory,signature):
-    # Hashed once for the files as they stand, not once in every Modo, on its own thread, as RT came on (1.35 s).
+    # Read once for the files as they stand (200 MB), not once in every Modo, on its own thread, as RT came on. A no is not
+    # kept from one Modo to the next: a file that could not be read just then is no answer.
     from . import kept_answers
-    return bool(kept_answers.ask('crypto categories '+directory,kept_answers.stamp([],signature),lambda:_crypto_hashed(directory)))
+    return bool(kept_answers.ask('several cryptomattes '+directory,kept_answers.stamp([],signature),lambda:_crypto_inside(directory),bool))
 
-def _crypto_hashed(directory):
-    import hashlib
-    root=Path(directory)
-    try:
-        data=json.loads((root/'modo-crypto-categories.json').read_text(encoding='utf-8'))
-        return data.get('version')==1 and all(hashlib.sha256((root/n).read_bytes()).hexdigest()==data['sha256'][n] for n in _CRYPTO_LIBS)
-    except (OSError,ValueError,KeyError,TypeError):return False
+def _crypto_inside(directory):
+    try:return all(b'modo_material_id' in (Path(directory)/n).read_bytes() for n in _CRYPTO_LIBS)
+    except OSError:return False
+
+
+def told(scene, directory):
+    """The scene, told what the MoonRay in this folder can do (rdla asks): whether it writes more than one Cryptomatte in a
+    render, reads a tiled bump image as finely as it is tiled, has the newer pixel filters, and which display filters it
+    has. Every writer of a whole scene tells it: a render, and what is written to be rendered elsewhere (Convert LXO to
+    RDL, Package for Render, Rhizome). Those did not until 2026-12-25: a scene with two Cryptomattes was refused there, as
+    if MoonRay could not write them, and a Gaussian pixel filter became a cubic one."""
+    # (Asked at every pass of a render, each step of a drag among them.)
+    said = _recent(('told', str(directory)), lambda: dict(
+        _crypto_categories=supports_crypto_categories(directory), _bump_step=supports_bump_step(directory),
+        _pixel_filters=supports_pixel_filters(directory), _display_filter_classes=display_filter_classes(directory)))
+    scene.update(said, _display_filter_classes=list(said['_display_filter_classes']))
+    return scene
 
 
 # XPU2: its own runtime beside the kit's, chosen in Preferences > MoonRay > XPU2.
@@ -1116,6 +1200,24 @@ def xpu2_available():
     Looked at once (a kit is installed with Modo closed): asked at every tick of a drag."""
     if not _XPU2_AVAILABLE:_XPU2_AVAILABLE.append((xpu2_runtime() / 'moonray_xpu2.exe').is_file())
     return _XPU2_AVAILABLE[0]
+
+
+# XPU2's program for the graphics card that traces a dwVintageCamera's lens (xpu2/interactive/async_lens.cu).
+XPU2_LENS_PROGRAM = 'lens/async_lens.ptx'
+
+
+def xpu2_traces_glass():
+    """Whether the kit's XPU2 traces a dwVintageCamera's lens itself: its runtime's record (xpu2-runtime.json) names the
+    program that does. One built before it did knows no such camera, and MoonRay renders what is seen through one in its
+    place (persistent.vintage_optics)."""
+    return _recorded(xpu2_runtime(), XPU2_LENS_PROGRAM)
+
+
+@lru_cache(maxsize=8)
+def _recorded(runtime, program):
+    """Whether the record an XPU2 runtime was built with names this GPU program. Read once, as xpu2_available looks once."""
+    try:return program in (json.loads((runtime / 'xpu2-runtime.json').read_text(encoding='utf-8'))['programs'] or ())
+    except (OSError, ValueError, KeyError, TypeError):return False
 
 
 def xpu2():
@@ -1198,6 +1300,19 @@ def xpu2_rhea_outlines():
 def xpu2_follow_drags():
     """Whether XPU2 RT follows a drag of the viewport's camera step by step (Preferences: XPU2 RT follows drags)."""
     return str(_setting('xpu2/follow_drags', 'false')).lower() in ('true', '1')
+
+
+def xpu2_shows_film():
+    """Whether the kit's XPU2 develops its realtime pictures with a dwVintageFilter's film itself (film_told): its runtime's
+    record (xpu2-runtime.json, build_session.py) says so. The realtime of one built before it is the beauty alone."""
+    return _film_recorded(xpu2_runtime())
+
+
+@lru_cache(maxsize=4)
+def _film_recorded(runtime):
+    """Whether an XPU2 runtime's record names the film. Read once, as xpu2_available looks once."""
+    try:return bool(json.loads((runtime / 'xpu2-runtime.json').read_text(encoding='utf-8')).get('film'))
+    except (OSError, ValueError, AttributeError):return False
 
 
 # XPU2's safe GPU stacks (async_gpu.h's GpuLane::safeStacks: each stack half as large again, whole in every scene): on

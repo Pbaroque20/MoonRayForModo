@@ -128,6 +128,13 @@ def clear(programs=False):
         moonlightipr_scene._packed.clear()
     except Exception:
         pass
+    # And the environment images it has seen laid out and mirrored there (textures.known_files).
+    try:
+        from . import environment_layout, environments
+        environment_layout.LAID_OUT.clear()
+        environments.MIRRORED.clear()
+    except Exception:
+        pass
     # And the ocean tiles it has seen on disk (ocean.make).
     try:
         from . import ocean

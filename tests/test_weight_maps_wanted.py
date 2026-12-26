@@ -125,7 +125,15 @@ class SceneReading(unittest.TestCase):
         self.assertFalse(newly({'Wear', 'skin'}, meshes))
         self.assertTrue(newly({'Wear', 'Shoulder'}, meshes))
         self.assertFalse(newly({'Elbow'}, meshes))
-        self.assertIn('or maps_newly_wanted(painted_wanted(result), reuse_geometry[\'meshes\'])', source)
+        # And what an edited material asks for says so (host.asked_anew, which every edit and every step of a value pulled goes by).
+        start = source.index('def asked_anew(')
+        wanted = {'Wear', 'Shoulder'}
+        space.update(__package__='moonray_modo', tension_maps=lambda materials: set(), painted_wanted=lambda reading: wanted)
+        exec(source[start:source.index('\ndef ', start + 1)], space)
+        self.assertEqual(space['asked_anew']({}, {}, {'materials': {}}, meshes), 'a weight map')
+        wanted = {'Wear', 'skin'}
+        self.assertEqual(space['asked_anew']({}, {}, {'materials': {}}, meshes), '')
+        self.assertEqual(source.count('asked_anew(now, then, '), 3)
 
 
 if __name__ == '__main__':

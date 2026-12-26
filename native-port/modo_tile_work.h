@@ -6,11 +6,12 @@
 #include <memory>
 #include <vector>
 
-// Monitor the native XPU queues without waiting on them. One entry per 8x8
-// film tile, independent of the scheduler's permutation and the UI grouping.
-// A producer holds a reference from the start of a tile until it has queued
-// its primaries. Each path holds one until its children, shadow queries and
-// radiances have been queued. Radiances retire only after the film writes.
+// Monitor the native queues of XPU and vector mode without waiting on them. One
+// entry per 8x8 film tile, independent of the scheduler's permutation and the UI
+// grouping. A producer holds a reference from the start of a tile until it has
+// queued its primaries. Each path holds one until its children, shadow queries,
+// radiances and entries of the other buffers have been queued. Those last two
+// retire only after the film writes.
 class ModoTileWork {
     using Counter = std::atomic<uint64_t>;
     std::unique_ptr<Counter[]> tiles;
@@ -20,7 +21,12 @@ class ModoTileWork {
     Counter& tile(uint32_t pixel) { return tiles[index(pixel & 0xffffu, pixel >> 16)]; }
 
 public:
-    // Only the frame coordinator changes the grid, before launching workers.
+    // Only the frame coordinator changes the grid, before launching workers, and
+    // settles it between passes: a count that had gone wrong would hold its tile's
+    // picture back for the rest of the frame.
+    void settle() {
+        for (unsigned i=0; i<count; ++i) tiles[i].store(tiles[i].load(std::memory_order_relaxed) & ~uint64_t(0xffffffffu), std::memory_order_release);
+    }
     void reset(unsigned width, unsigned height) {
         columns = (width+7)/8;
         count = columns*((height+7)/8);
@@ -58,6 +64,11 @@ public:
     void before(Snapshot& stamps) const {
         stamps.resize(count);
         for (unsigned i=0; i<count; ++i) stamps[i] = tiles[i].load(std::memory_order_acquire);
+    }
+    // Whether a tile had nothing outstanding as before() looked, and has been given nothing since.
+    bool resting(const Snapshot& before, unsigned x, unsigned y) const {
+        const uint64_t prior = before[index(x,y)];
+        return uint32_t(prior) == 0 && tiles[index(x,y)].load(std::memory_order_acquire) == prior;
     }
     void after(Snapshot& stamps) const {
         std::atomic_thread_fence(std::memory_order_acq_rel);

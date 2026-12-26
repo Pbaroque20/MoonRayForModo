@@ -35,14 +35,16 @@ def logging():
 
 def log(text):
     """A line in the drag log (test-results/drag-report.log, where the plugin's source folder is on this machine)."""
-    try:
-        from pathlib import Path
-        folder = Path(r'C:\Users\Raphael Tobar\MoonRayForModo\test-results')
-        if folder.is_dir():
-            with open(folder / 'drag-report.log', 'a', encoding='utf-8') as stream:
-                stream.write(time.strftime('%H:%M:%S ') + text + '\n')
-    except Exception:
-        pass
+    from . import disk_work
+    disk_work.later(_written, time.strftime('%H:%M:%S ') + text + '\n')
+
+
+def _written(line):
+    from pathlib import Path
+    folder = Path(r'C:\Users\Raphael Tobar\MoonRayForModo\test-results')
+    if folder.is_dir():
+        with open(folder / 'drag-report.log', 'a', encoding='utf-8') as stream:
+            stream.write(line)
 
 
 def begin():

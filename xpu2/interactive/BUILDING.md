@@ -39,7 +39,8 @@ build. Stage the contents of the resulting `runtime-xpu2` together.
 | AVX | `moonray_xpu2.exe` | `xpu2_geom.dll` |
 | AVX2 | `moonray_xpu2_avx2.exe` | `xpu2_geom_avx2.dll` |
 
-Each session links its own ISPC texture kernels and loads its matching geometry
+Each session links its own ISPC kernels (the textures', and the film of a
+dwVintageFilter that RT is looked at through) and loads its matching geometry
 library. Both share the reference libraries, scene proxies, sampling tables
 and GPU programs. The kit checks the session and AVX2 geometry hashes in
 `xpu2-runtime.json` before starting AVX2. Device discovery, shader compilation

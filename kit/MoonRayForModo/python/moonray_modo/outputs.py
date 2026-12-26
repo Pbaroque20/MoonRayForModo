@@ -194,14 +194,16 @@ def preview(scene):
     # is another, not every buffer at every edit (each was rendered, and each edit renamed their files, so that none was
     # the camera's alone). The composite is made of the others, which it keeps.
     chosen=scene.get('preview_buffer','beauty')
+    # A display filter over the denoised beauty is shown as the render makes it until it is denoised (denoised_filters).
+    chosen=entities.filter_buffer(chosen) or chosen
     if scene.get('_geometry_detail') and chosen!='composite':
         return {key:value for key,value in result.items() if key in ('beauty',chosen)}
     return result
 
 def display_kind(scene,key):
-    from .entities import FILTER_PREFIX
+    from .entities import filter_buffer
     # MoonLightIPR's own light passes (moonlightipr_aovs.OWN) are colours, as the beauty is.
-    if key in ('denoised_beauty','composite') or key.startswith(FILTER_PREFIX) or key.startswith('moonlightipr_'):return 'beauty'
+    if key in ('denoised_beauty','composite') or filter_buffer(key) or key.startswith('moonlightipr_'):return 'beauty'
     for entry in values(scene.get('custom_aovs',[])):
         # A number shown as it is, in grey, as alpha is; a colour as the beauty.
         if entry['name']==key and entry['kind'] in ('attribute','visibility'):return 'alpha'

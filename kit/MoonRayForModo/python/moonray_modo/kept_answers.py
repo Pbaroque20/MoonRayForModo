@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Answers about a runtime that take long to come by and hold for as long as some files stay as they are: whether its
-DLLs are the ones its Cryptomatte categories were built with (native.supports_crypto_categories, 200 MB hashed: 1.35 s),
+DLLs write more than one Cryptomatte in a render (native.supports_crypto_categories, 200 MB read: up to 1.35 s),
 and whether XPU2's shaders are compiled (native.xpu2_shaders_state, its program started to say so: 0.4 to 0.65 s). Both
 were asked on Modo's own thread as the first realtime preview of every Modo came on. Kept by those files' sizes and
 times, from one Modo to the next, in the kit's folder under LOCALAPPDATA; asked again where any of the files changed."""

@@ -301,21 +301,29 @@ def without_cache_fur(found):
                                              and str(entry.get('source_item') or '') in grown)]
 
 
-def evaluated_extras(found, scene, warnings):
+def evaluated_extras(found, scene, warnings, data=None):
     """Read with Modo's evaluated geometry, the extra geometry its render cache gave (and fur), with the curves and loose
     points of line meshes it does not give: a mesh of LINE or curve polygons with its object overrides' Curves on, hair
     grown from guides, points to render. Without them they were left out of every evaluated reading (the geometry soak,
-    2026-12-01: its curve and hair cells rendered empty). Entries of an item the render cache gave are kept as it gave them."""
+    2026-12-01: its curve and hair cells rendered empty). Entries of an item the render cache gave are kept as it gave them.
+    data: the reading (_evaluated_data) they are kept in, and taken from again by an edit of materials (_snapshot)."""
     from .extra_geometry import collect as collect_extra
     from . import properties
     found = without_cache_fur(found)
     given = {str(entry.get('source_item') or str(entry.get('identity', '')).split('|')[0]) for entry in found}
-    try:
-        more = collect_extra(scene, warnings, properties.scene_settings().get('production', {}))
-    except (LookupError, RuntimeError, TypeError, ValueError) as exc:
-        warnings.append('Curves and points of line meshes were not read: %s' % exc)
-        return list(found)
-    return list(found) + [entry for entry in more if str(entry.get('source_item') or '') not in given]
+    if data is not None and '_lines' in data:
+        more, said = data['_lines']
+        warnings.extend(said)
+    else:
+        told = len(warnings)
+        try:
+            more = collect_extra(scene, warnings, properties.scene_settings().get('production', {}))
+        except (LookupError, RuntimeError, TypeError, ValueError) as exc:
+            warnings.append('Curves and points of line meshes were not read: %s' % exc)
+            return list(found)
+        if data is not None:
+            data['_lines'] = ([dict(entry) for entry in more], warnings[told:])
+    return list(found) + [dict(entry) for entry in more if str(entry.get('source_item') or '') not in given]
 
 
 def dome_light(item, warnings):
@@ -421,9 +429,9 @@ def unworn(scene, result, warnings):
             continue
 
 
-def image_layers(scene, materials, warnings, baked_effects=()):
+def image_layers(scene, materials, warnings, baked_effects=(), only=None):
     from .layers import collect
-    collect(scene, materials, warnings, baked_effects=baked_effects)
+    collect(scene, materials, warnings, baked_effects=baked_effects, only=only)
 
 
 def arranged(graph):
@@ -1073,18 +1081,218 @@ def refused_cut(result, made):
     return result
 
 
-def snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=False,dirty_meshes=None,shading_kept=False):
-    """The scene as MoonRay is to be given it. The Shader Tree's order and its layer masks are found once for the
-    reading (layers.held_tree), not again for each material's stack."""
+def material_names(scene):
+    """The names materials are called by in notices, by item."""
+    return {item.id: item.UniqueName() for item in scene.items('advancedMaterial', superType=True)}
+
+
+def read_materials(scene, result, warnings, evaluated_geometry=False, worn=None, edit=None):
+    """The Shader Tree's materials read into result: 'materials' by material tag, 'native_materials' by item. worn: the
+    tags to read (None for all). edit: an edit's tags, read alone, and the reading the others are taken from
+    (material_edit.touched)."""
+    from .layers import ordered, material_tag
+    from . import left_out, material_edit
+    from .material_edit import say_of
+    material_candidates = {}
+    library, only, before = {}, None, None
+    if edit is not None:
+        only, before = edit
+        library = before.begin(result, warnings, only, worn)
+    for material in reversed(ordered(scene.renderItem)):
+        from .materials import active as material_active
+        unread = left_out.unread_material(material,channel)
+        if unread:
+            warnings.append(unread)
+        if not properties.is_material(material) or not material_active(material) or not channel(material, 'enable', 1):
+            continue
+        try:
+            tag = material_tag(material)
+        except ValueError as exc:
+            if not evaluated_geometry:
+                warnings.append('Material %s: %s' % (material.name, exc))
+            continue
+        if tag is None or (worn is not None and tag not in worn):
+            continue
+        material_candidates.setdefault(tag,[]).append(material)
+        if only is not None and tag not in only:
+            continue  # (the base material, which the others may lie over)
+        say_of(warnings, tag)
+        result['materials'][tag] = material_values(material, warnings)
+        if material.type=='advancedMaterial' and not properties.read(material).get('native_shader'):
+            # What of Modo's material MoonRay is not given as Modo renders it, as measured against Modo's renders.
+            if float(channel(material,'reflAmt',0))>0 and not channel(material,'reflSpec',1):
+                warnings.append("%s: a reflection amount apart from the specular amount (Match Specular off) is not followed." % material.name)
+            # Principled settings MoonRay's material has nothing for.
+            if channel(material,'brdfType','')=='principled':
+                for name,label in (('specTint','Specular Tint'),('flatness','Flatness')):
+                    if float(channel(material,name,0))>0:
+                        warnings.append("%s: %s is not followed: MoonRay's material has nothing like it." % (material.name,label))
+        if channel(material,'subsAmt',0) or result['materials'][tag].get('anisotropy',0) or result['materials'][tag].get('sheen',0):
+            result['materials'][tag]['shader'] = 'DwaBaseMaterial'
+        if result['materials'][tag].get('anisotropy',0) and result['materials'][tag]['shader'] != 'DwaBaseMaterial':
+            warnings.append('Anisotropy requires MoonShine Material: ' + material.name)
+        if channel(material, 'tranAmt', 0):
+            if channel(material, 'disperse', 0):
+                warnings.append('Dispersion uses an Abbe approximation of Modo’s violet-to-red index span: ' + material.name)
+            if channel(material, 'metallic', 0) or channel(material, 'coatAmt', 0):
+                result['materials'][tag]['shader']='DwaBaseMaterial'
+    say_of(warnings, None)
+    for tag in only or ():
+        # (A tag whose one material is no longer the one: a MoonShine layer switched off.)
+        if tag in result['materials'] and result['materials'][tag] is None:
+            del result['materials'][tag]
+    if not evaluated_geometry:
+        # (Not the layers of a material nothing wears, which was not read: each was said to have no base material.)
+        image_layers(scene, result['materials'], warnings, only=only if worn is None else worn if only is None else worn & only)
+        from .layers import material_stack
+        for tag,candidates in material_candidates.items():
+            if only is not None and tag not in only:
+                continue
+            say_of(warnings, tag)
+            inherited = [m for m in material_candidates.get('',[]) if m not in candidates] if tag else []
+            result['materials'][tag]['material_stack'] = material_stack(scene,candidates+inherited,warnings,tag)
+    for tag, material in result['materials'].items():
+        if only is not None and tag not in only:
+            continue
+        say_of(warnings, tag)
+        maps = material.get('textures', {})
+        if material.get('shader') == 'DwaBaseMaterial':
+            if 'specCol' in maps:
+                warnings.append('MoonShine uses dielectric IOR or metallic base color; specular-color maps are not translated: ' + (tag or 'base material'))
+            continue
+    from . import shader_library
+    from .layers import material_stack
+    read = set(only or ())
+    for item in scene.items('advancedMaterial', superType=True):
+        try:
+            tag = material_tag(item)
+        except ValueError:
+            tag = None
+        if only is not None and tag not in only:
+            before.say_again(warnings, material_edit.by_item(item.id))
+            continue
+        library.pop(item.id, None)
+        held=properties.read(item)
+        if held.get('native_shader') or held.get('materialx_override'):
+            say_of(warnings, material_edit.by_item(item.id))
+            library[item.id] = material_stack(scene,[item],warnings,tag)[0]
+            read.add(item.id)
+    say_of(warnings, None)
+    # The tags an edit may have changed the materials of (None: any), for what the meshes are asked to carry (_snapshot).
+    concerned = material_edit.concerned(before, only, read - set(only)) if edit is not None else None
+    if not evaluated_geometry:
+        material_edit.keep(result, library, warnings, lx.service.Selection().GetTime(), before, read)
+    result['materials'], library = shader_library.mend(result['materials'], library, warnings, material_names(scene))
+    result['native_materials'] = library
+    shader_library.attach_dependencies(result['materials'],library)
+    return concerned
+
+
+def smoothing_said(material):
+    """(whether by its own MoonRay settings, the angle in degrees) a material has the meshes that wear it smoothed by: the topmost
+    of its stack that says, its settings before Modo's own Smoothing Angle. None where nothing says."""
+    stack = (material or {}).get('material_stack') or [material or {}]
+    for own, key in ((True, 'smoothing_angle'), (False, 'modo_smoothing_angle')):
+        said = next((layer.get(key) for layer in reversed(stack) if layer.get(key) is not None), None)
+        if said is not None:
+            return own, said
+    return None
+
+
+def asked_anew(now, then, reading, meshes):
+    """What edited materials (now, by tag) ask of the meshes that they were read without, as these materials (then) asked for;
+    '' where nothing. reading: the scene the weight maps wanted are asked of (painted_wanted)."""
+    from . import coordinates, reference_points, shader_tree_masks
+    # Rest positions come with the meshes: a material that now asks for them (glitter turned on) reads them again.
+    return ('UVs' if coordinates.asked(now) != coordinates.asked(then)
+            else 'rest positions' if reference_points.wanted(now) != reference_points.wanted(then)
+            else 'tension or parts' if tension_maps(now) != tension_maps(then)
+            # A material that now reads a weight or colour map its mesh was read without (painted_wanted).
+            else 'a weight map' if maps_newly_wanted(painted_wanted(reading), meshes)
+            # A Modo Mask node that now goes by Parts or Selection Sets the meshes were read without.
+            else 'mask tags' if shader_tree_masks.tags_newly_wanted(now, meshes)
+            # A material that smooths its meshes otherwise: they carry how as they are read (material_smoothing).
+            else 'smoothing' if any(smoothing_said(material) != smoothing_said(then[tag]) for tag, material in now.items() if tag in then) else '')
+
+
+def material_step(kept, cached, edited):
+    """A step of a material's value being pulled (a colour, a slider): the scene sent last (kept) with the materials of these
+    items read anew, and all else in it the same objects as they stand. None where more may hang on them, or where it cannot be
+    told (material_edit.WHY): the step is read the usual way then (snapshot), as the end of every pull is.
+    cached: the reading the pull began from; edited: every item it has touched since."""
+    from . import material_edit
+    from .incremental import LIGHTS
     from .layers import held_tree
+    from .textures import known_files
+    why = material_edit.WHY
+    why[0] = ''
+    if cached.get('_evaluated_data') is not None or kept.get('render_booleans'):
+        why[0] = 'its surfaces are read with their materials'
+        return None
+    scene = modo.Scene()
+    with held_tree(), held_channels(), known_files():
+        try:
+            items = [scene.item(identity) for identity in edited]
+        except LookupError as exc:
+            why[0] = str(exc)
+            return None
+        if any(item.type in LIGHTS or material_edit.of_environment(item) for item in items):
+            why[0] = 'a light, a camera or an environment, read with the rest of the scene'
+            return None
+        worn = worn_tags(cached)
+        found = material_edit.touched(scene, edited, cached, lx.service.Selection().GetTime(), worn)
+        if found is None:
+            return None
+        if '_materials_stand' not in cached:
+            cached['_materials_stand'] = materials_stand(found[1], cached, worn) and cached['materials'] == kept['materials']
+        if not cached['_materials_stand']:
+            why[0] = 'its materials are not the scene\'s as they were read'
+            return None
+        result = {'materials': {}}
+        concerned = read_materials(scene, result, material_edit.Notices(), False, worn, found)
+    if concerned is None:
+        why[0] = 'a material that holds one that holds it'
+        return None
+    materials = {tag: material for tag, material in result['materials'].items() if tag in worn}
+    now, then = ({tag: material for tag, material in held.items() if tag in concerned} for held in (materials, cached['materials']))
+    # (What a reading works out for a layer once the materials are read: occlusion, tension, a mask by Parts.)
+    words = material_edit.words(now)
+    why[0] = ('a layer of weights of its own' if any(material_edit.holds(words, word) for word in (b'vmap', b'modo_mask'))
+              else asked_anew(now, then, {'materials': now}, cached['meshes']))
+    if why[0] or set(materials) != set(kept['materials']):
+        return None
+    step = dict(kept, materials=materials, native_materials=result['native_materials'])
+    if '_materials_read' in result:
+        step['_materials_read'] = result['_materials_read']
+    return step
+
+
+def materials_stand(read, cached, worn):
+    """Whether a reading's materials (read: material_edit.Read) are in its scene as they were read, nothing made of them since: a
+    sea, a shadow catcher, an object's copy for its Dielectric Priority, weights worked out for a layer."""
+    from . import material_edit, shader_library
+    plain = {'materials': {}}
+    library = read.begin(plain, material_edit.Notices(), (), worn)
+    materials, library = shader_library.mend(plain['materials'], library, [], {})
+    shader_library.attach_dependencies(materials, library)
+    return materials == cached['materials']
+
+
+def snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=False,dirty_meshes=None,shading_kept=False,edited=None):
+    """The scene as MoonRay is to be given it. The Shader Tree's order and its layer masks are found once for the
+    reading (layers.held_tree), not again for each material's stack. edited: with refresh_materials, the items edited since
+    reuse_geometry was read, where only theirs are to be read (material_edit)."""
+    from .layers import held_tree
+    from .textures import known_files
     from . import environment_diagnosis as diagnosis, mesh_reader
     # What one reading holds, found still held from an earlier one, said and let go of (environment_diagnosis).
     try:diagnosis.stale_caches()
     except Exception:pass
     diagnosis.READINGS[0]+=1
     try:
-        with held_tree(), held_channels(), mesh_reader.threads():
-            result=_snapshot(evaluated_geometry,reuse_geometry,refresh_materials,dirty_meshes,shading_kept)
+        # (An edit's reading, of a scene read before, takes the image files as they were found: textures.known_files.)
+        with held_tree(), held_channels(), mesh_reader.threads(), known_files(reuse_geometry is not None):
+            result=_snapshot(evaluated_geometry,reuse_geometry,refresh_materials,dirty_meshes,shading_kept,edited)
     finally:
         diagnosis.READINGS[0]-=1
     # A scene with an environment that reaches no renderer: why, in the Render Log (environment_diagnosis.explain).
@@ -1093,7 +1301,7 @@ def snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fals
     return result
 
 
-def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=False,dirty_meshes=None,shading_kept=False):
+def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=False,dirty_meshes=None,shading_kept=False,edited=None):
     SLOW_READS.clear()
     scene = modo.Scene()
     try:
@@ -1149,7 +1357,8 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         projection = 'persp'
     if projection not in ('persp','ortho'):
         raise ValueError('Unsupported camera projection: '+projection)
-    warnings = []
+    from .material_edit import Notices
+    warnings = Notices()
     smoothed_whole = []
     render = scene.renderItem
     width, height = picture_size(scene, camera)
@@ -1233,82 +1442,28 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     result['_full_capture']=reuse_geometry is None
     native_shape_materials = {}
     from .layers import ordered_items, material_tag
+    # What is said of the parts every reading reads (cameras, lights, environments, MoonRay items), known apart: a reading that
+    # keeps the materials and meshes of the one before keeps what was said of those, and of the others says what holds now. "16
+    # is used" stood among the notices after the f-number had been put right.
+    said_again=list(warnings)
     if reuse_geometry is not None and not refresh_materials:
         result['materials']=reuse_geometry['materials'];result['native_materials']=reuse_geometry.get('native_materials',{})
+        if '_materials_read' in reuse_geometry:result['_materials_read']=reuse_geometry['_materials_read']
         result['meshes']=[dict(mesh) for mesh in reuse_geometry['meshes']]
         if reuse_geometry.get('_evaluated_data') is not None:result['_evaluated_data']=reuse_geometry['_evaluated_data']
-        warnings.extend(reuse_geometry.get('warnings',[]))
+        before=set(reuse_geometry.get('_notices_again') or ())
+        warnings.extend(notice for notice in reuse_geometry.get('warnings',[]) if notice not in before)
     else:
-        material_candidates = {}
         # An edit of materials, the meshes kept: only the materials something rendered wears are read. A material on
         # hidden meshes alone had its Shader Tree stack and its images read at every edit of any other (Modo's
         # Shader Tree is slow to ask). A mesh shown or hidden, or tagged anew, is a reading of the whole scene.
         worn = worn_tags(reuse_geometry) if reuse_geometry is not None and refresh_materials and not evaluated_geometry else None
         from . import left_out
         warnings.extend(left_out.group_blends(scene.items('mask',superType=False),channel))
-        from .layers import ordered
-        for material in reversed(ordered(scene.renderItem)):
-            from .materials import active as material_active
-            unread = left_out.unread_material(material,channel)
-            if unread:
-                warnings.append(unread)
-            if not properties.is_material(material) or not material_active(material) or not channel(material, 'enable', 1):
-                continue
-            try:
-                tag = material_tag(material)
-            except ValueError as exc:
-                if not evaluated_geometry:
-                    warnings.append('Material %s: %s' % (material.name, exc))
-                continue
-            if tag is None or (worn is not None and tag not in worn):
-                continue
-            material_candidates.setdefault(tag,[]).append(material)
-            result['materials'][tag] = material_values(material, warnings)
-            if material.type=='advancedMaterial' and not properties.read(material).get('native_shader'):
-                # What of Modo's material MoonRay is not given as Modo renders it, as measured against Modo's renders.
-                if float(channel(material,'reflAmt',0))>0 and not channel(material,'reflSpec',1):
-                    warnings.append("%s: a reflection amount apart from the specular amount (Match Specular off) is not followed." % material.name)
-                # Principled settings MoonRay's material has nothing for.
-                if channel(material,'brdfType','')=='principled':
-                    for name,label in (('specTint','Specular Tint'),('flatness','Flatness')):
-                        if float(channel(material,name,0))>0:
-                            warnings.append("%s: %s is not followed: MoonRay's material has nothing like it." % (material.name,label))
-            if channel(material,'subsAmt',0) or result['materials'][tag].get('anisotropy',0) or result['materials'][tag].get('sheen',0):
-                result['materials'][tag]['shader'] = 'DwaBaseMaterial'
-            if result['materials'][tag].get('anisotropy',0) and result['materials'][tag]['shader'] != 'DwaBaseMaterial':
-                warnings.append('Anisotropy requires MoonShine Material: ' + material.name)
-            if channel(material, 'tranAmt', 0):
-                if channel(material, 'disperse', 0):
-                    warnings.append('Dispersion uses an Abbe approximation of Modo’s violet-to-red index span: ' + material.name)
-                if channel(material, 'metallic', 0) or channel(material, 'coatAmt', 0):
-                    result['materials'][tag]['shader']='DwaBaseMaterial'
-        if not evaluated_geometry:
-            image_layers(scene, result['materials'], warnings)
-            from .layers import material_stack
-            for tag,candidates in material_candidates.items():
-                inherited = [m for m in material_candidates.get('',[]) if m not in candidates] if tag else []
-                result['materials'][tag]['material_stack'] = material_stack(scene,candidates+inherited,warnings,tag)
-        for tag, material in result['materials'].items():
-            maps = material.get('textures', {})
-            if material.get('shader') == 'DwaBaseMaterial':
-                if 'specCol' in maps:
-                    warnings.append('MoonShine uses dielectric IOR or metallic base color; specular-color maps are not translated: ' + (tag or 'base material'))
-                continue
-        from . import shader_library
-        from .layers import material_stack
-        library = {}
-        for item in scene.items('advancedMaterial', superType=True):
-            held=properties.read(item)
-            if held.get('native_shader') or held.get('materialx_override'):
-                try:
-                    tag = material_tag(item)
-                except ValueError:
-                    tag = None
-                library[item.id] = material_stack(scene,[item],warnings,tag)[0]
-        names = {item.id: item.UniqueName() for item in scene.items('advancedMaterial', superType=True)}
-        result['materials'], library = shader_library.mend(result['materials'], library, warnings, names)
-        result['native_materials'] = library
-        shader_library.attach_dependencies(result['materials'],library)
+        from . import material_edit
+        concerned = read_materials(scene, result, warnings, evaluated_geometry, worn, material_edit.touched(
+            scene, edited, reuse_geometry, lx.service.Selection().GetTime(), worn) if worn is not None and edited else None)
+        library = result['native_materials']
         if evaluated_geometry:
             from . import evaluated
             displaced = displaced_by_modo()
@@ -1332,6 +1487,8 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             else:
                 data=dict(cached,surfaces=[dict(v) for v in cached['surfaces']]) if cached else evaluated.capture(lx.service.Selection().GetTime(),displaced=displaced)
             data['_modo_displaced']=displaced
+            # (The curves and points of line meshes are read again but for an edit of materials: evaluated_extras.)
+            if dirty_meshes:data.pop('_lines',None)
             result['_evaluated_data']=data
             # Scene Proxies' surfaces once each, shaded by their own scenes.
             evaluated.proxies(data, scene, lx.service.Selection().GetTime(), warnings, displaced=displaced)
@@ -1340,8 +1497,11 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             # where Modo told of nothing at all since the last reading (geometry_cache's quiet reading).
             from . import geometry_cache
             quiet = not cached and bool(geometry_cache.LAST.get('quiet'))
-            result['materials'] = evaluated.assign_materials(data, scene, warnings, shading_kept=shading_kept or quiet)
-            result['materials'], _ = shader_library.mend(result['materials'], library, warnings, names)
+            # (cached: only the stacks of an edited layer or material are made anew.)
+            layers = material_edit.layers_edited(scene, edited, reuse_geometry.get('time'), lx.service.Selection().GetTime()) if cached and edited and not dirty_meshes else None
+            result['materials'] = evaluated.assign_materials(data, scene, warnings, shading_kept=shading_kept or quiet, before=cached, edited=layers)
+            from . import shader_library
+            result['materials'], _ = shader_library.mend(result['materials'], library, warnings, material_names(scene))
             shader_library.attach_dependencies(result['materials'],library)
             result['meshes'] = evaluated.meshes(data, result['materials'], warnings, scene)
             from . import reference_points
@@ -1355,15 +1515,14 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             result['extra_geometry']=evaluated.extra_geometry(data,warnings)
             warnings.extend(left_out.vertex_maps_lost(result['materials']))
         if reuse_geometry is not None and refresh_materials and not evaluated_geometry:
-            from . import reference_points
-            # Rest positions come with the meshes: a material that now asks for them (glitter turned on) reads them again.
-            if (coordinates.descriptors(result['materials']) != coordinates.descriptors(reuse_geometry['materials'])
-                    or reference_points.wanted(result['materials']) != reference_points.wanted(reuse_geometry['materials'])
-                    or tension_maps(result['materials']) != tension_maps(reuse_geometry['materials'])
-                    # A material that now reads a weight or colour map its mesh was read without (painted_wanted).
-                    or maps_newly_wanted(painted_wanted(result), reuse_geometry['meshes'])
-                    # A Modo Mask node that now goes by Parts or Selection Sets the meshes were read without.
-                    or shader_tree_masks.tags_newly_wanted(result['materials'], reuse_geometry['meshes'])):
+            # Of the materials the edit may have changed (material_edit.concerned): the others ask what they did. And of those
+            # read now: a whole reading has the ones nothing wears besides, and compared with them every edit of any material
+            # read the whole scene again.
+            now, then = ({tag: material for tag, material in held['materials'].items()
+                          if tag in result['materials'] and (concerned is None or tag in concerned)} for held in (result, reuse_geometry))
+            anew = asked_anew(now, then, result if concerned is None else {'materials': now}, reuse_geometry['meshes'])
+            if anew:
+                material_edit.WHOLE[0] = anew
                 return snapshot(evaluated_geometry=False)
             result['meshes']=[dict(mesh) for mesh in reuse_geometry['meshes'] if not dirty_meshes or mesh['identity'].split('|')[0] not in dirty_meshes]
         # Resolve each visible instance to one mesh prototype, including hidden sources.
@@ -1390,26 +1549,29 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                 instance_attributes[instance.id]=primitive_attributes.read(instance)
             except (ValueError, LookupError) as exc:
                 warnings.append('Instance %s: %s.' % (instance.name, exc))
+        # (Asked only where meshes are read.)
+        reads_meshes = not evaluated_geometry and (reuse_geometry is None or bool(dirty_meshes))
+        asking = result['materials'] if reads_meshes else {}
         # Rest positions, where a material reads its surface in reference space (glitter): reference_points.
         from . import reference_points
-        rest_wanted = reference_points.wanted(result['materials'])
+        rest_wanted = reference_points.wanted(asking)
         # Base-mesh points too where a Tension layer compares the mesh with them: tension.
         from . import tension as tension_layers
-        tension_wanted = bool(tension_layers.wanted(result['materials'])[0])
+        tension_wanted = bool(tension_layers.wanted(asking)[0])
         # Each polygon's Part too where a Variation Texture by Mesh Part reads it: occlusion.part_numbers.
         from . import occlusion as point_numbers
         from .procedurals import VARIATION_PART_MAP
-        parts_wanted = point_numbers.reads(result['materials'], VARIATION_PART_MAP)
+        parts_wanted = point_numbers.reads(asking, VARIATION_PART_MAP)
         # Each polygon's Part and Selection Sets too where a graph's Modo Mask goes by them (shader_tree_masks).
-        mask_tags_wanted = shader_tree_masks.tags_wanted(result['materials'])
+        mask_tags_wanted = shader_tree_masks.tags_wanted(asking)
         # The weight and colour maps the scene reads (painted_wanted): only those read from each mesh. A tester's rigged
         # model's dozens of weight maps, read by nothing, went to MoonRay as values at every point and slowed it, its
         # realtime and the machine to a crawl.
-        wanted_maps = painted_wanted(result)
+        wanted_maps = painted_wanted(result) if reads_meshes else set()
         # Fresh read-only evaluated meshes; never change selection, time or scene geometry.
         from . import ahead
         known_materials = frozenset(result['materials']) | {''}
-        for item in ([] if evaluated_geometry or (reuse_geometry is not None and not dirty_meshes) else scene.items('mesh', superType=False)):
+        for item in (scene.items('mesh', superType=False) if reads_meshes else []):
             if dirty_meshes and item.id not in dirty_meshes:continue
             if not render_visible(item) and item.id not in instances:
                 continue
@@ -1708,11 +1870,11 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                 for face_tag in face_tags.worn(result['meshes'][-1]):
                     # Polygons no material is set on wear the scene's base material.
                     worn = result['materials'].get(face_tag) or result['materials'].get('', {})
-                    said = next((layer.get('smoothing_angle') for layer in reversed(worn.get('material_stack', [worn])) if layer.get('smoothing_angle') is not None), None)
-                    if said is None:
+                    own, said = smoothing_said(worn) or (False, None)
+                    if not own:
                         # Modo's own smoothing angle, as Modo draws the mesh. Working it out takes seconds on a heavy mesh,
                         # which is then smoothed all over, as MoonRay smooths, and named in a notice.
-                        modo_said = next((layer.get('modo_smoothing_angle') for layer in reversed(worn.get('material_stack', [worn])) if layer.get('modo_smoothing_angle') is not None), None)
+                        modo_said, said = said, None
                         if modo_said is not None and modo_said < 179.0:
                             if len(faces) <= SMOOTHING_ANGLE_FACES or native_smoothing:
                                 said = modo_said
@@ -1775,6 +1937,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         result['meshes'].sort(key=lambda m:(ranks.get(m['identity'],len(ranks)),m['identity']))
     from .entities import class_of as moonray_class, NATIVE_LIGHTS, prototype_light, prototype_light_values
     dome_lights = []
+    told=len(warnings)
     for item in scene.items('light'):
         if not render_visible(item):
             continue
@@ -1875,13 +2038,14 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     if not result['lights'] and lit and list(scene.items('light')):
         warnings.append('No lights are visible. The scene is lit by the environment (%s); turn its eye off, or set Environment lights the scene to Follow Modo in the MoonRay preferences, for no light at all.'
                         % ', '.join(environment['name'] for environment in lit))
+    said_again+=warnings[told:]
     solar_discs(result)
     from .extra_geometry import collect as collect_extra,furs as furs_extra
     # Render Curve as Polygons' tubes (extra_geometry.tube_meshes) are made again with the curves, read as written: those
     # a reading kept from the last let go first.
     reusing=reuse_geometry is not None and not dirty_meshes and not (evaluated_geometry and refresh_materials)
     if not evaluated_geometry and not reusing:result['meshes']=[m for m in result['meshes'] if '|tube|' not in str(m.get('identity',''))]
-    result['extra_geometry']=reuse_geometry.get('extra_geometry',[]) if reuse_geometry is not None and not dirty_meshes and not (evaluated_geometry and refresh_materials) else evaluated_extras(result.get('extra_geometry',[])+furs_extra(scene,warnings,result['meshes']),scene,warnings) if evaluated_geometry else collect_extra(scene,warnings,properties.scene_settings().get('production',{}),tubes=result['meshes'])
+    result['extra_geometry']=reuse_geometry.get('extra_geometry',[]) if reuse_geometry is not None and not dirty_meshes and not (evaluated_geometry and refresh_materials) else evaluated_extras(result.get('extra_geometry',[])+furs_extra(scene,warnings,result['meshes']),scene,warnings,result.get('_evaluated_data')) if evaluated_geometry else collect_extra(scene,warnings,properties.scene_settings().get('production',{}),tubes=result['meshes'])
     from .extra_geometry import without_fur_bases
     # A Fur material that grows nothing is most often on a mesh that is hidden or set not to render: said, since
     # nothing else does.
@@ -1912,6 +2076,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                 warnings.append(str(exc));path=filename
             result['source_assets'].append(str(asset_path(path)))
     from .entities import collect as collect_entities
+    told=len(warnings)
     result['entities']=collect_entities(scene,warnings)
     from .camera_choice import modo_render_moonray
     picked = any(entity.get('parameters', {}).get('modo_render_camera') for entity in result['entities'])
@@ -1933,6 +2098,15 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         result['camera_keyed'] = keyed[0].id
     if spherical:
         spherical_camera(result, camera, channel(camera, 'projType', '') == 'sphericalvr', warnings)
+    # A dwVintageCamera whose aperture and Physical exposure leave the picture dark.
+    from .entities import vintage_darkness
+    try:
+        dark = vintage_darkness(result)
+    except (KeyError, TypeError, ValueError):
+        dark = None  # what is wrong with the camera is said as its scene is written
+    if dark:
+        warnings.append(dark)
+    said_again += warnings[told:]
     # A MoonRay camera rendered through is a Modo camera too: its own Overscan holds, not the render camera's.
     through = next((entity for entity in result['entities'] if entity.get('parameters', {}).get('modo_render_camera')), None)
     if through is not None:
@@ -2003,22 +2177,27 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         worn = worn_tags(result)
         result['materials'] = {tag: material for tag, material in result['materials'].items() if tag in worn}
     result['cryptomatte_objects'] = cryptomatte_objects(scene)
-    # Modo's Occlusion textures: how open each point of the meshes that wear them is, worked out over the whole scene.
-    try:
-        from . import occlusion
-        occlusion.apply(result, warnings)
-    except (ValueError, OSError) as exc:
-        warnings.append('Occlusion textures are left out: %s' % exc)
-    # Modo's Tension textures: how each mesh wearing one has stretched or folded from its base mesh.
-    from . import tension
-    tension.apply(result, warnings)
-    # Gradients on Texture U or V: the UV map at each corner, as a weight.
-    from . import texture_uv
-    texture_uv.apply(result, warnings)
+    # Each of these reads a weight of the kit's own (a layer's vmap): looked for only where one is, or the meshes are new.
+    from . import material_edit
+    words = material_edit.words(result.get('materials'))
+    if reuse_geometry is None or evaluated_geometry or dirty_meshes or material_edit.holds(words, b'vmap'):
+        # Modo's Occlusion textures: how open each point of the meshes that wear them is, worked out over the whole scene.
+        try:
+            from . import occlusion
+            occlusion.apply(result, warnings)
+        except (ValueError, OSError) as exc:
+            warnings.append('Occlusion textures are left out: %s' % exc)
+        # Modo's Tension textures: how each mesh wearing one has stretched or folded from its base mesh.
+        from . import tension
+        tension.apply(result, warnings)
+        # Gradients on Texture U or V: the UV map at each corner, as a weight.
+        from . import texture_uv
+        texture_uv.apply(result, warnings)
     # Graphs' Modo Mask nodes: on each mesh, 1 where it is in the mask, 0 where not.
-    if shader_tree_masks.wanted(result.get('materials')):
+    if material_edit.holds(words, b'modo_mask') and shader_tree_masks.wanted(result.get('materials')):
         shader_tree_masks.apply(result, warnings, shader_tree_masks.coverage(scene, result['materials']))
     result['warnings'] = sorted(set(warnings))
+    result['_notices_again'] = sorted(set(said_again))
     return result
 
 

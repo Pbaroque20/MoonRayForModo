@@ -142,10 +142,11 @@ class Optics(unittest.TestCase):
         menu = (ROOT / 'kit/MoonRayForModo/entities.cfg').read_text(encoding='utf-8')
         menu = menu[menu.index('<hash type="Sheet" key="MoonRayEntityMenu:sheet">'):menu.index('MoonRayEntity0:sheet')]
         labels = dict(re.findall(r'val="cmd moonray\.entity\.add (\w+)">\s*<atom type="Label">([^<]+)</atom>', menu))
-        self.assertEqual(len(labels), 55)
+        self.assertEqual(len(labels), 57)
         starred = {name for name, label in labels.items() if label.startswith('*')}
+        # And dwVintageCamera and dwVintageFilter (vintage/, Astra's experiment made part of the kit, 2026-12-22).
         self.assertEqual(starred, {'BackplateEnvironment', 'FogVolume', 'IceCloudVolume', 'IridescentCloudVolume', 'OceanPlaneGeometry',
-                                   'RainVolume', 'TiltShiftCamera'})
+                                   'RainVolume', 'TiltShiftCamera', 'VintageCamera', 'VintageFilter'})
         self.assertEqual(labels['RectLight'], 'dwRectLight')
 
     @unittest.skipUnless(COMPILER.is_file(), 'Native compiler required')
@@ -279,7 +280,7 @@ class Kit(unittest.TestCase):
         self.assertEqual((fog['rain']['rate'], fog['rain']['table']), (5.0, TABLE.resolve().as_posix()))
         self.assertEqual(moonlightipr_materials.FOG_RAIN, 4)
         loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
-        self.assertIn('if (mark != 0x6e534c4d)', loader)
+        self.assertIn('if (mark != 0x6f534c4d)', loader)
         self.assertIn('material.volumeRainbowTable = in.text(in.value<uint32_t>());', loader)
 
     def test_the_switch_reaches_all_three_engines(self):

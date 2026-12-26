@@ -86,7 +86,10 @@ def lens_modifiers():
         def eval(self):
             if self.kind is None:return
             attributes=self.mod_attr();slots=self.slots
-            number=lambda label:attributes.GetFlt(self.mod_cust_index(slots[label]))
+            # The vintage prime's lens model is a whole number among the lens's float channels.
+            def number(label):
+                index=self.mod_cust_index(slots[label])
+                return attributes.GetInt(index) if label=='lens_model' else attributes.GetFlt(index)
             if self.own and attributes.GetInt(self.mod_cust_index(slots['modo_lens'])):
                 for channel in LENS_FLOATS:
                     index=self.mod_cust_index(slots['out.'+channel]);attributes.SetFlt(index,attributes.GetFlt(index))
@@ -247,7 +250,7 @@ def register():
     def package(name):
         plan=entities.channels(name)
         Drawn=instance(name)
-        floors={channel:entities.limits(name,key) for key,channel,kind,default,choices in plan if entities.limits(name,key) is not None}
+        limits={channel:entities.limits(name,key) for key,channel,kind,default,choices in plan}
         # The channels the Modo camera's lens gives a MoonRay camera that uses it, and that switch's channel.
         from moonray_modo.camera_convert import taken
         driven={channel for key,channel,kind,default,choices in plan if key in taken(name)}
@@ -305,10 +308,12 @@ def register():
                     else:
                         add.NewChannel(channel,lx.symbol.sTYPE_STRING)
             def cui_UIHints(self,channelName,hints):
-                # Lengths, sizes and angles stop at zero in the form.
-                if channelName in floors:
-                    try:lx.object.UIHints(hints).MinFloat(float(floors[channelName]))
-                    except Exception:pass
+                # Lengths, sizes and angles stop at zero in the form, a vintage lens's and film's numbers where they do.
+                low,high=limits.get(channelName,(None,None))
+                try:
+                    if low is not None:lx.object.UIHints(hints).MinFloat(float(low))
+                    if high is not None:lx.object.UIHints(hints).MaxFloat(float(high))
+                except Exception:pass
                 return lx.result.OK
             # A camera that uses the Modo camera's lens: what that lens gives it (camera_convert.taken) is greyed in its dw
             # tab, where values typed did nothing, and looks again as the switch is turned.
@@ -816,6 +821,7 @@ def register():
             elif category and spec['type']=='SceneObject*':
                 # A portal shows an environment or a distant light, not any light.
                 if (name,key)==('PortalLight','light'):category=('EnvLight','DistantLight')
+                if name=='VintageCamera' and key in ('front_filter', 'front_filter_2', 'front_filter_3', 'front_filter_4'):category=('VintageFilter',)
                 # A rain volume's sun: any of the scene's directional lights, MoonRay's or Modo's own.
                 if name in ('RainVolume','FogVolume','IceCloudVolume','IridescentCloudVolume') and key=='modo_sun':category='sun'
                 # And only a real mesh can be a mesh light's surface, or a bake camera's subject.

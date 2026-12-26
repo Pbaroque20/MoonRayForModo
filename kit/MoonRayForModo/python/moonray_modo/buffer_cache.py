@@ -5,6 +5,7 @@ import hashlib
 import json
 import shutil
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 from . import terminal
@@ -29,7 +30,7 @@ class _WorkerRetirement(QtCore.QObject):
         except OSError:pass
         _retired_workers.discard(self);self.deleteLater()
 
-from . import native, options, outputs
+from . import disk_work, native, options, outputs
 from .buffers import conversion
 
 
@@ -43,6 +44,10 @@ class BufferCache(QtCore.QObject):
         super().__init__(parent)
         self.directory=tempfile.TemporaryDirectory(prefix='MoonRayBuffers-')
         self.root=Path(self.directory.name)
+        # The pictures' folders there are on the disk (_on_disk), and whether the converter has written a view into one since
+        # they were last counted (_prune).
+        self.folders=set();self.converted=False
+        self.removing=None      # the thread deleting folders of pictures no longer held (_remove)
         self.process=QtCore.QProcess(self)
         terminal.watch(self.process,'Buffers')
         self.process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
@@ -66,30 +71,50 @@ class BufferCache(QtCore.QObject):
         self.denoiser=CachedDenoise(self)
         from .cached_composite import CachedComposite
         self.compositor=CachedComposite(self)
-        # The display filters' buffers made again over the denoised beauty, once there is one (denoised_filters).
+        # The display filters' pictures over the denoised beauty, once there is one (denoised_filters).
         from .cached_filters import CachedFilters
         self.films=CachedFilters(self)
         self.key='beauty';self.display={};self.serial=0;self.closed=False;self.log=''
         # A realtime preview's (render.submit): its picture comes on as it renders, so there is nothing to say while no
         # pass has finished yet ("Buffers will be available..." stood in the status line all through MoonRay's realtime).
         self.quiet=False
+        # Whether a buffer the frame lacks is being made for it at this moment (render._moonlightipr_making): nothing to say then.
+        self.making=lambda key:False
+
+    def ready(self,words):
+        """Something made after a render is there: said, but in realtime, which goes back to what it says at rest."""
+        self.notice.emit('Following the scene' if self.quiet else words)
 
     def select(self,key,display):
         if not isinstance(key,str) or not key or not all(c.isalnum() or c=='_' for c in key):raise ValueError('Unknown preview buffer')
+        before=self.display
         self.key=key;self.display=dict(display);self.serial+=1
+        self.compositor.off_screen()
         self.selected.emit(key)
         self._request()
+        # A film over the denoised beauty that no render's end asked for yet.
+        self.films.again()
+        # A film in the Composite is taken back through the view (film_view): another view, another Composite.
+        if any(before.get(k)!=self.display.get(k) for k in ('view','config','source','display','ocio_view')):self.compositor.again()
 
     def forget(self):
         """Let go of the last render's pictures: a render begun afresh shows nothing of the one before."""
         self.frame=None;self.progressive=None;self.progressive_frames.clear();self.progressive_scene=None;self.displayed=None
+        self.compositor.end()
         self.serial+=1;self._prune()
+
+    def _on_disk(self,folder):
+        """A picture's folder, there for a file to go into. One that came in memory and is shown from it has none: each had
+        one made and deleted on Modo's own thread, at every step of a drag, and the pictures' folder listed to find it, which
+        held Modo for more than a second while the disk was busy (2026-12-26)."""
+        if folder not in self.folders:folder.mkdir(exist_ok=True);self.folders.add(folder)
+        return folder
 
     def keep(self,pictures,runtime,snapshot,backend):
         """Make pictures handed over in memory the kept frame: a render stopped part way, with its beauty and the
         denoiser's guides as they stood. Each buffer's name has its takes, (width, height, float RGB pixels), one
         after another; the last is the one shown, and all are kept for the denoiser to take the middle of."""
-        folder=self.root/uuid.uuid4().hex;folder.mkdir();files={};takes={}
+        folder=self._on_disk(self.root/uuid.uuid4().hex);files={};takes={}
         try:
             for key,taken in pictures.items():
                 takes[key]=[]
@@ -114,11 +139,14 @@ class BufferCache(QtCore.QObject):
         return self.worker is not None or self.process.state()!=QtCore.QProcess.NotRunning
 
     def _release_held(self):
-        """The picture held while the converter was busy, shown now that it is free."""
-        if self.closed or self.held_memory is None or self.busy():return
+        """The picture held while the converter was busy, shown now that it is free; and the next composite of a graph being
+        edited made, which waited for the one before it to be shown (cached_composite.shown)."""
+        if self.closed or self.busy():return
         held=self.held_memory;self.held_memory=None
-        try:self.publish_memory(*held)
-        except ValueError:pass
+        if held is not None:
+            try:self.publish_memory(*held)
+            except ValueError:pass
+        self.compositor.shown()
 
     def show_ready(self,width,height,data):
         """A picture that came ready to draw (8-bit RGBA, rows top to bottom: MoonLightIPR's drag steps, display_table),
@@ -128,6 +156,7 @@ class BufferCache(QtCore.QObject):
         from . import drag_timing
         began=drag_timing.now()
         self.ready_shown=True;self.serial+=1;self.held_memory=None
+        self.compositor.on_screen=False
         image=QtGui.QImage(data,width,height,width*4,QtGui.QImage.Format_RGBA8888).copy()
         drag_timing.add('ready',drag_timing.now()-began)
         self.image_object.emit(image)
@@ -142,7 +171,7 @@ class BufferCache(QtCore.QObject):
             self.held_memory=(key,width,height,pixels,runtime,snapshot,backend,beside)
             return
         if not 0<len(pixels) or len(pixels)!=width*height*12:raise ValueError('Invalid shared image size')
-        folder=self.root/uuid.uuid4().hex;folder.mkdir()
+        folder=self.root/uuid.uuid4().hex
         from . import drag_timing
         frame={'folder':folder,'files':{},'linear':{key:(width,height,pixels)},'runtime':Path(runtime),'snapshot':snapshot,'backend':backend,'partial':True,
                'arrived':drag_timing.now()}
@@ -152,18 +181,25 @@ class BufferCache(QtCore.QObject):
             if other!=key and len(held[2])==held[0]*held[1]*12:
                 frame['linear'][other]=tuple(held);self.progressive_frames.pop(other,None);self.progressive_frames[other]=frame
         self.progressive_frames.pop(key,None);self.progressive_frames[key]=frame
-        # Bound float AOV storage. Re-selecting an evicted AOV requests another snapshot.
-        while sum(sum(len(v[2]) for v in f.get('linear',{}).values()) for f in self.progressive_frames.values())>128*1024*1024:
-            self.progressive_frames.pop(next(iter(self.progressive_frames)))
+        # Bound float AOV storage. Re-selecting an evicted AOV requests another snapshot. Never what was just given: a display
+        # filter's picture comes with the beauty it was made from, and past 5.6 Mpx the two were let go of at once, never shown.
+        others=[other for other,held in self.progressive_frames.items() if held is not frame]
+        while others and self._held_bytes()>128*1024*1024:self.progressive_frames.pop(others.pop(0))
         self.serial+=1;self._request();self._prune()
+
+    def _held_bytes(self):
+        """What the pictures held in numbers take; one that belongs with another is counted with it, once."""
+        frames={id(frame):frame for frame in self.progressive_frames.values()}
+        return sum(len(held[2]) for frame in frames.values() for held in frame.get('linear',{}).values())
 
     def publish(self,files,runtime,snapshot,backend,partial=False,filter_inputs=None):
         """Keep a render's buffers (files: {key: file}). filter_inputs: the file MoonRay wrote what its display filters
         take in to (rdla.filter_inputs_file), kept where a filter made again over the denoised beauty also reads
         another of the render's outputs (denoised_filters)."""
-        self.ready_shown=False
+        # A film the renderer makes itself is none of these files: the last one it drew stays up, its numbers to follow.
+        self.ready_shown=self.ready_shown and not partial and self.making(self.key)
         if partial and (self.worker is not None or (self.job and self.process.state()!=QtCore.QProcess.NotRunning)):return
-        folder=self.root/uuid.uuid4().hex;folder.mkdir();copied={}
+        folder=self._on_disk(self.root/uuid.uuid4().hex);copied={}
         try:
             for key,source in files.items():
                 if not Path(source).is_file() or Path(source).stat().st_size<16:
@@ -184,9 +220,11 @@ class BufferCache(QtCore.QObject):
             self.progressive_scene=snapshot;self.progressive=frame
             for key in copied:self.progressive_frames[key]=frame
         else:
-            carried=self.progressive_frames.get('denoised_beauty')
-            if carried is not None and self.progressive_scene is snapshot and 'denoised_beauty' not in copied and 'denoised_beauty' in carried.get('linear',{}):
-                frame['linear']={'denoised_beauty':carried['linear']['denoised_beauty']}
+            # And with them the pictures the renderer made of itself: a denoised beauty, and films (film_told).
+            from .entities import filter_buffer
+            carried={key:held['linear'][key] for key,held in self.progressive_frames.items()
+                     if (key=='denoised_beauty' or filter_buffer(key)) and key not in copied and key in held.get('linear',{})}
+            if carried and self.progressive_scene is snapshot:frame['linear']=carried
             self.frame=frame;self.progressive=None;self.progressive_frames.clear();self.progressive_scene=None
         self.serial+=1;self._request();self._prune()
         if not partial:self.compositor.again();self.films.again()
@@ -202,11 +240,14 @@ class BufferCache(QtCore.QObject):
             return
         self._start()
 
-    def _display_of(self,snapshot):
-        """How a render's pictures are shown: the display chosen, with the colours the scene is rendered in."""
+    def _display_of(self,snapshot,key=None):
+        """How a render's pictures are shown: the display chosen, with the colours the scene is rendered in; a buffer named
+        by key that is a film's, in plain sRGB (film_view)."""
         display=dict(self.display,working_space=snapshot.get('asset_settings',{}).get('working_space','rec709'))
         if display['working_space']=='acescg' and display.get('view')=='ocio' and display.get('source')=='Linear Rec.709 (sRGB)':display['source']='ACEScg'
-        return display
+        if key is None:return display
+        from .film_view import shown
+        return shown(display,snapshot,key)
 
     def expect(self,runtime,snapshot):
         """A render begins: the display converter its first picture goes through, started while the renderer reads the scene
@@ -218,44 +259,60 @@ class BufferCache(QtCore.QObject):
             if kind=='cryptomatte' or not available(runtime):return
             from .display_async import Stream
             if self.stream is None:self.stream=Stream(self)
-            self.stream.expect(kind,self._display_of(snapshot),runtime)
+            self.stream.expect(kind,self._display_of(snapshot,self.key),runtime)
         except Exception:pass
 
     def _start(self):
         from . import drag_timing
+        from .entities import filter_buffer,over_denoised
         started=drag_timing.now()
         key=self.key
         if key=='denoised_beauty' and key not in self.progressive_frames and 'beauty' in self.progressive_frames:
             # While a render goes on there is no denoised picture of it yet: the beauty as it comes on is shown,
             # not the denoised picture of the render before.
             key='beauty'
+        if over_denoised(key) and key not in self.progressive_frames:
+            # A display filter over the denoised beauty: while a render goes on, and until this one's is made, as the
+            # render itself makes it, for the same reasons.
+            if self.progressive_frames or self.frame is None or (key not in self.frame['files'] and (
+                    filter_buffer(key) in self.frame['files'] or filter_buffer(key) in self.frame.get('linear',{}))):
+                key=filter_buffer(key)
         frame=self.progressive_frames.get(key,self.frame)
-        if key=='denoised_beauty' and frame is not None and key not in frame['files'] and self.denoiser.job is not None:
-            # Being made: shown when the denoiser is done with it.
+        if frame is not None and key not in frame['files'] and (
+                (key=='denoised_beauty' and self.denoiser.job is not None)
+                or (over_denoised(key) and (self.denoiser.job is not None or self.films.job is not None))):
+            # Being made: shown when the denoiser, and the display filter over its picture, are done with it.
             if frame.get('arrived') is not None:frame.setdefault('starts',[]).append((started,'denoising'))
             self.notice.emit('Denoising...');return
         if frame is None or (key not in frame['files'] and key not in frame.get('linear',{})):
-            self.notice.emit('Choose a Denoiser in Render Settings to process the completed pass.' if key=='denoised_beauty'
+            if self.making(key):return
+            if key=='composite' and self.compositor.coming():return
+            self.notice.emit('Choose a Denoiser in Render Settings to process the completed pass.' if key=='denoised_beauty' or over_denoised(key)
                              else 'The composite is made when a MoonRay render has finished.' if key=='composite'
                              else 'Selected output will be available after a preview with these outputs completes.');return
         # A buffer made after the render is another picture whenever it is made anew.
         made=frame.get('denoise_engine') if key=='denoised_beauty' else frame.get('composite_signature') if key=='composite' else None
-        # A display filter's buffer made again over the denoised beauty is another picture than the render's.
-        if key in frame.get('rendered_filters',{}):made=['denoised',frame.get('denoised_filters')]
+        if over_denoised(key):made=frame.get('denoised_filters')
         signature=hashlib.sha256(json.dumps([key,self.display,made],sort_keys=True).encode('utf-8')).hexdigest()
         destination=frame['folder']/(signature+'.png')
-        self.job=dict(frame=frame,key=key,serial=self.serial,destination=destination)
+        # Where MoonLightIPR shows the beauty for a filter it cannot run (live_filters), that very picture is under the
+        # filter's name: no film, and shown as the beauty is.
+        held=frame.get('linear',{})
+        beauty=key in held and 'beauty' in held and held[key][2] is held['beauty'][2]
+        display=self._display_of(frame['snapshot'],'beauty' if beauty else key)
+        film=display!=self._display_of(frame['snapshot'])
+        self.job=dict(frame=frame,key=key,serial=self.serial,destination=destination,film=film)
         # A drag's picture, from its arrival to this choice of what to show (drag_timing 'chosen').
         if frame.get('arrived') is not None and 'chosen' not in frame:frame['chosen']=started
         if frame.get('arrived') is not None:frame.setdefault('starts',[]).append((started,'chosen'))
-        if destination.is_file():self._show();self.job=None;self._prune();return
+        # (A picture converted into the frame's folder before, where the runtime has no display processor.)
+        if frame.get('converted') and destination.is_file():self._show();self.job=None;self._prune();return
         try:
-            display=self._display_of(frame['snapshot'])
             kind=outputs.display_kind(frame['snapshot'],key)
             from .display_stream import available
             if kind=='cryptomatte' and not available(frame['runtime']):
                 raise ValueError('Cryptomatte ID display requires the updated native display processor')
-            if frame['snapshot'].get('_draft') and key in frame.get('linear',{}) and (frame['runtime']/'modo_display.dll').is_file():
+            if frame['snapshot'].get('_draft') and key in frame.get('linear',{}) and disk_work.there(frame['runtime']/'modo_display.dll'):
                 # A draft's lines are shown as they are drawn, without the display's transform, and at once.
                 from .memory_display import Worker
                 width,height,pixels=frame['linear'][key]
@@ -277,9 +334,10 @@ class BufferCache(QtCore.QObject):
                     self.worker=Worker(pixels,width,height,kind,display,frame['runtime'],self)
                     self.worker.finished.connect(self._memory_finished);self.worker.start();return
                 if key not in frame['files']:
-                    path=frame['folder']/(key+'.pfm')
+                    path=self._on_disk(frame['folder'])/(key+'.pfm')
                     with path.open('wb') as stream:stream.write(('PF\n%d %d\n-1.0\n'%(width,height)).encode('ascii'));stream.write(pixels)
                     frame['files'][key]=path
+            self._on_disk(frame['folder']);self.converted=frame['converted']=True
             args=conversion(kind,frame['files'][key],destination,display)
             env=QtCore.QProcessEnvironment()
             for key,value in native.environment(frame['runtime']).items():env.insert(key,value)
@@ -317,7 +375,7 @@ class BufferCache(QtCore.QObject):
                 job['frame']['memory_display_failed']=True
                 self.notice.emit('Using file display fallback: '+error);self._request()
             else:
-                self.displayed=dict(job['frame'],key=job['key'])
+                self.displayed=dict(job['frame'],key=job['key'],film=job['film'])
                 image=QtGui.QImage(data,width,height,width*4,QtGui.QImage.Format_RGBA8888).copy()
                 # A drag's picture from its arrival to ready to draw (drag_timing): its folder, the display process, the polls.
                 arrived=job['frame'].get('arrived')
@@ -344,7 +402,7 @@ class BufferCache(QtCore.QObject):
         self.log=(self.log+self.process.readAllStandardOutput().data().decode('utf-8',errors='replace'))[-4096:]
 
     def _show(self):
-        self.displayed=dict(self.job['frame'],key=self.job['key'])
+        self.displayed=dict(self.job['frame'],key=self.job['key'],film=self.job['film'])
         self.image_ready.emit(str(self.job['destination']))
 
     def _finished(self,code,status):
@@ -374,18 +432,28 @@ class BufferCache(QtCore.QObject):
 
     def _prune(self):
         keep={entry['folder'] for entry in list(self.progressive_frames.values())+[self.frame,self.job['frame'] if self.job else None] if entry}
-        for folder in self.root.iterdir():
-            if folder.is_dir() and folder not in keep:
-                try:shutil.rmtree(folder)
-                except OSError:pass
+        gone=self.folders-keep
+        if gone:self.folders-=gone;self._remove(gone)
         # Bound converted views too; retain the current displayed image and in-flight file.
-        if self.frame:
+        if self.frame and self.converted:
+            self.converted=self.job is not None
             keep_png={self.job['destination']} if self.job else set()
             pngs=sorted(self.frame['folder'].glob('*.png'),key=lambda path:path.stat().st_mtime,reverse=True)
             for path in pngs[24:]:
                 if path not in keep_png:
                     try:path.unlink()
                     except OSError:pass
+
+    def _remove(self,folders):
+        """Folders of pictures no longer held deleted, on a thread: a render's buffers are 25 MB each at 1920 by 1080, and with the
+        disk busy their deletion held Modo for 3.6 s (2026-12-26). One in use still is counted again, for the next time."""
+        def remove():
+            for folder in folders:
+                try:shutil.rmtree(folder)
+                except FileNotFoundError:pass
+                except OSError:self.folders.add(folder)
+        self.removing=threading.Thread(target=remove,name='MoonRay pictures removed',daemon=True)
+        self.removing.start()
 
     def close(self):
         if self.closed:return
@@ -400,4 +468,7 @@ class BufferCache(QtCore.QObject):
             else:worker.deleteLater()
         if self.process.state()!=QtCore.QProcess.NotRunning:
             self.process.kill();self.process.waitForFinished(2000)
-        if not retired and self.process.state()==QtCore.QProcess.NotRunning:self.directory.cleanup()
+        if self.removing is not None:self.removing.join(2)
+        if not retired and self.process.state()==QtCore.QProcess.NotRunning:
+            try:self.directory.cleanup()
+            except OSError:pass

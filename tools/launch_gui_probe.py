@@ -108,9 +108,35 @@ process = subprocess.Popen([r'C:\Program Files\Modo16.1v9\modo\modo.exe',
     '-cmdlate:@{' + str(probe) + '}'], stdout=log, stderr=subprocess.STDOUT,startupinfo=startup,env=environment)
 (root / 'test-results/gui-process.txt').write_text(str(process.pid))
 print('Started isolated Modo GUI test, PID', process.pid)
+def answer_no(pid,title='Reload Auto-Saves'):
+    """Modo asks as it starts whether to reload its auto-saves where the last test Modo did not end cleanly (stopped at its time
+    limit, or crashed as it closed): No. Unanswered, the probe never began."""
+    import ctypes
+    from ctypes import wintypes
+    user=ctypes.WinDLL('user32')
+    user.PostMessageW.argtypes=[wintypes.HWND,wintypes.UINT,wintypes.WPARAM,wintypes.LPARAM]
+    asked=[]
+    @ctypes.WINFUNCTYPE(wintypes.BOOL,wintypes.HWND,wintypes.LPARAM)
+    def look(window,_):
+        owner=wintypes.DWORD();user.GetWindowThreadProcessId(window,ctypes.byref(owner))
+        name=ctypes.create_unicode_buffer(64);user.GetWindowTextW(window,name,64)
+        if owner.value==pid and name.value==title and user.IsWindowVisible(window):asked.append(window)
+        return True
+    user.EnumWindows(look,0)
+    for window in asked:
+        user.PostMessageW(window,0x100,0x1B,0x00010001);user.PostMessageW(window,0x101,0x1B,0xC0010001)   # Escape, down and up
+    return bool(asked)
 if args.wait:
     try:
-        exit_code=process.wait(timeout=args.timeout)
+        import time
+        until=time.monotonic()+args.timeout
+        while True:
+            try:
+                exit_code=process.wait(timeout=min(2,max(0.1,until-time.monotonic())))
+                break
+            except subprocess.TimeoutExpired:
+                if time.monotonic()>=until:raise
+                if answer_no(process.pid):print('Modo asked whether to reload its auto-saves: No')
         print('Modo exit:', exit_code)
         # Modo's GUI also returns 1 for a normal scripted quit in the no-plugin
         # control profile. Windows exception codes are never accepted.

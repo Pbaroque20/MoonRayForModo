@@ -11,6 +11,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = json.loads((ROOT / 'patches/native-windows/sources.json').read_text(encoding='utf-8'))['repositories']['moonray']
 MOONRAY = ROOT / SOURCE['path']
 RNDR = Path('lib/rendering/rndr')
+SETTLED_FILTERS = (('''            // Modo: with XPU the filters are made at each pass's end (renderPasses), so there has to be one.
+            const bool modoSettled = modoSettledFilters() && modoTileWork()->enabled();
+            if (modoSettled && modoPassPreview()->enabled.load() &&
+                driver->getDisplayFilterDriver().hasDisplayFilters()) clampPasses = true;
+''', ''), ('if (hasDisplayFilters && !modoSettled) {', 'if (hasDisplayFilters) {'))
 
 
 @unittest.skipUnless(shutil.which('git') and (MOONRAY / '.git').exists(), 'Requires the MoonRay source checkout')
@@ -31,6 +36,11 @@ class XpuScheduler(unittest.TestCase):
             guard = '            if (modoPassPreview()->enabled.load() && modoGroupedTiles(true)) clampPasses = true;\n'
             self.assertEqual(actual.count(guard), 1)
             actual = actual.replace(guard, '')
+            # And the display filters made where all light is in (settled-filters.moonray.patch, a source override): a
+            # pass has an end of its own while there are any, and they are not made here again.
+            for ours, linux_has in SETTLED_FILTERS:
+                self.assertEqual(actual.count(ours), 1)
+                actual = actual.replace(ours, linux_has)
         self.assertEqual(section(linux), actual, file)
 
     def test_native_tile_order_and_work_distribution(self):

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Conservative host notifications; scene access is deferred to the idle timer."""
+import contextlib
 import lx,lxifc,weakref
 
 # Modo's hide commands (Hide Selected, Hide Unselected, Invert Hidden, Unhide, Unhide Selected Items). Hiding items
@@ -38,6 +39,21 @@ def watch_hiding():
         _HIDING.update(listener=held,com=quit_release.listen(held))
     except Exception:return False
     return True
+
+
+@contextlib.contextmanager
+def nothing_to_render():
+    """What is written to the scene meanwhile leaves every render of it as it is (how its pictures are shown: the exposure).
+    Modo tells of it as of any setting, a channel of the Render item and the record there of all the scene's settings: every
+    preview had the whole scene read again for an exposure changed, and found nothing new to render, Modo held for 1.2 s with
+    a car in it. What the previews had noted before is put back (as links._unseen_scenes does)."""
+    held=[(changes,changes.full,set(changes.items),set(changes.channel_items),changes._told) for changes in list(_LIVE)]
+    for changes,*_ in held:changes._told=True    # (nor are they told of an edit: _hear)
+    try:yield
+    finally:
+        for changes,full,items,channels,told in held:
+            changes.full,changes._told=full,told
+            changes.items.intersection_update(items);changes.channel_items.intersection_update(channels)
 
 
 class Changes(lxifc.SceneItemListener):
@@ -164,6 +180,45 @@ class Changes(lxifc.SceneItemListener):
         for item in (source,target):
             identity=self._place(item)
             if identity is not None:self.items.add(identity)
+    def _as_rendered(self,item):
+        """Whether the Render item's record of the scene's settings (properties.TAG), told of as written, says of the render
+        what it said when it was last looked at. The view and the exposure its pictures are shown by and the compositor's
+        graph are in that record and no part of a render: undone in Modo, each had the whole scene read again (what the kit
+        writes itself is told beforehand, nothing_to_render)."""
+        known=self.__dict__.setdefault('_records',{});place=self._record_place(item);held=self._record(item)
+        same=held is not None and known.get(place)==held
+        known[place]=held
+        return same
+    @staticmethod
+    def _record_place(item):
+        """The Render item and the scene it is in: two scenes' have one name."""
+        context=item.Context()
+        return getattr(context,'__peekobj__',lambda:None)(),item.Ident()
+    @staticmethod
+    def _record(item):
+        """What the record on the Render item says of a render, or None where there is none to read."""
+        import json,lxu
+        from .properties import TAG
+        try:held=json.loads(lx.object.StringTag(item).Get(lxu.utils.lxID4(TAG)))
+        except (RuntimeError,LookupError,TypeError,ValueError):return None
+        if not isinstance(held,dict):return None
+        return json.dumps({key:value for key,value in held.items() if key not in ('display','compositor')},sort_keys=True)
+    def _remember_record(self):
+        """The record of the scene now open looked at before Modo first tells of it: the first undo too then knows what it was."""
+        try:
+            import modo
+            item=lx.object.Item(modo.Scene().renderItem)
+            self.__dict__.setdefault('_records',{})[self._record_place(item)]=self._record(item)
+        except Exception:self.__dict__.setdefault('_records',{})[None]=None
+    def _shown_by(self,item,name):
+        """Whether a channel only says how the pictures are shown (render_channels: the view, the exposure): one of the Render
+        item's. A MoonRay light, and a film, have an exposure of their own under the same name, which is theirs to render."""
+        if not name.startswith('mr_'):return False
+        held=self.__dict__.get('_shown_channels')
+        if held is None:
+            from . import render_channels
+            held=self._shown_channels={render_channels.channel(entry) for entry in render_channels.entries() if entry['path'][0]=='display'}
+        return name in held and item.Type()==self._kind('polyRender')
     def _hear(self):
         """An edit said at once, the first since the panel last looked (consume): its timer comes to it only once Modo has drawn
         its own views."""
@@ -181,20 +236,45 @@ class Changes(lxifc.SceneItemListener):
             kind=lx.service.Scene().ItemTypeName(item.Type())
             from .incremental import MATERIALS
             if kind in MATERIALS or kind.startswith('material.'):self.items.add(item.Ident());self._hear()
+            elif kind=='polyRender' and self._as_rendered(item):pass
             elif not self._beside(item):self.full=True
         except (RuntimeError,LookupError,TypeError):self.full=True
+    def _reaches_out(self,item,name):
+        """Whether a channel set may change more of the scene than its item's own part in it: the scene is then read again. A
+        layer's or a material's opacity is its material's like any value of it, and so is a texture layer switched on or off
+        but one that displaces; read whole, each held Modo for 1.1 s with a car in the scene. A material switched off shows
+        the one beneath, which may smooth the meshes otherwise; and the angle a material smooths them by is in the meshes as
+        they are read: taken for an edit of the material alone, another one changed nothing in the preview."""
+        if name in ('smooth','smAngle'):return True
+        if name not in ('enable','render','visible','ptag','ptyp','effect','opacity'):return False
+        if name not in ('enable','opacity'):return True
+        from .incremental import MATERIALS
+        kind=lx.service.Scene().ItemTypeName(item.Type())
+        material=kind=='advancedMaterial' or kind.startswith('material.')
+        if name=='opacity':return not material and kind not in MATERIALS
+        return material or kind not in MATERIALS or not self._colours(item)
+    @staticmethod
+    def _colours(item):
+        """Whether a texture layer goes into its material and nothing else: its effect is one the kit reads there."""
+        from .textures import EFFECT_ALIASES,EFFECTS
+        try:effect=lx.object.Scene(item.Context()).Channels(lx.symbol.s_ACTIONLAYER_EDIT,0.0).String(item,item.ChannelLookup('effect'))
+        except (RuntimeError,LookupError,TypeError,ValueError,AttributeError):return False
+        return effect!='displace' and EFFECT_ALIASES.get(effect,effect) in EFFECTS
     def sil_ChannelValue(self,action,item,index):
         try:
             item=lx.object.Item(item)
             # A Schematic node moved or resized, a note or backdrop changed: nothing a render reads.
             if self._schematic(item):return
-            if item.ChannelName(index) in ('enable','render','visible','ptag','ptyp','effect','opacity'):
-                self.full=True
+            name=item.ChannelName(index)
+            if self._shown_by(item,name):return
+            if self._reaches_out(item,name):self.full=True
             self.items.add(item.Ident());self.channel_items.add(item.Ident());self._hear()
         except (RuntimeError,LookupError):self.full=True
     def consume(self):
         result=(self.full or not self.registered,set(self.items));self.full=False;self.items.clear();self._told=False
-        self.consumed_channels=set(self.channel_items);self.channel_items.clear();return result
+        self.consumed_channels=set(self.channel_items);self.channel_items.clear()
+        if not self.__dict__.get('_records'):self._remember_record()
+        return result
     def put_back(self,full,items):
         """What consume handed out, put back to be looked at later (a drag's release): the items with the mark of those
         whose channels changed (consumed_channels). Put back without it, a texture layer's Invert clicked while the mouse

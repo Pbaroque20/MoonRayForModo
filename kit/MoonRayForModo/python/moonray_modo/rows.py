@@ -534,8 +534,11 @@ def zigzag4(held):
 
 
 def corner_count(faces):
-    """How many corners the faces have in all."""
-    return len(faces.data) if isinstance(faces, Faces) else sum(map(len, faces))
+    """How many corners the faces have in all (counted once for as long as they are the same list: serialization.small)."""
+    if isinstance(faces, Faces):
+        return len(faces.data)
+    from .serialization import small
+    return small('corners', faces, lambda: sum(map(len, faces)))
 
 
 def _smoothing(library):

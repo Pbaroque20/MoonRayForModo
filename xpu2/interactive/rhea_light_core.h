@@ -54,6 +54,18 @@ struct Guess {  // a patch's estimated light (ObjectWarp::Guess)
     unsigned there = 0;
     float light[3] = {};
 };
+// A material as it is seen at one angle: what materialOf finds of one with nothing to read at a hit (no maps left:
+// map_admission.h). A table of them is worked out once a material, by its own code (rhea/by_angle.h), and looked up in its
+// place (angled): most of a car is paint, metal, glass and rubber of one colour each, and its materials, read and their lobes
+// made anew at every hit, were most of what a step of a drag took on the card.
+struct ByAngle {
+    float diffuse[3] = {}, presence = 1;
+    float emission[3] = {}, bend = 1;  // bend: the sine of the way on through it over that of the way it is seen
+    float mirror[2][4] = {};           // its reflections, sharp and broad: how much they give back, and how rough
+    float through[3] = {}, throughRough = 0;
+    unsigned under = 0, pad[3] = {};
+};
+constexpr int Angles = 65;  // a table: by the angle's cosine from 0 to 1, seen from outside, then as many from inside
 struct Soft {  // a node of the grid whose smoothed broad reflections a pixel takes (ObjectWarp::softAt)
     float w = 0, rough = 0;
     unsigned obj = 0;
@@ -87,7 +99,8 @@ constexpr unsigned Seen = 1u, Found = 2u, Guessed = 4u, HasFit = 8u;
 constexpr unsigned Undone = 16u;  // its material is one the card does not read: the CPU's to shade
 constexpr unsigned RaysShift = 8u, MatterShift = 16u, ShadowShift = 24u;  // what it took: rays, materials read, shadow rays (8 bits each)
 // (Both compilers lay these out alike: each goes over the bus as it lies.)
-static_assert(sizeof(Lit) == 128 && sizeof(Ask) == 12 && sizeof(Soft) == 36 && sizeof(Guess) == 24 && sizeof(Facing) == 64 && sizeof(Plain) == 64);
+static_assert(sizeof(Lit) == 128 && sizeof(Ask) == 12 && sizeof(Soft) == 36 && sizeof(Guess) == 24 && sizeof(Facing) == 64 && sizeof(Plain) == 64 &&
+              sizeof(ByAngle) == 96);
 
 // What a ray through a raster place meets and no more (a launch of an outline's rays, Launch::met).
 struct Met {
@@ -102,6 +115,9 @@ struct Settings {
     unsigned facingObjects = 0;
     int skies = 0;                     // the levels of sky (0: no environment)
     SkyMap sky[SkyLevels];
+    const ByAngle* angles = nullptr;   // tables of 2 * Angles
+    const unsigned* angled = nullptr;  // a mesh's, counted from one (0: its material is read at each hit)
+    unsigned angleTables = 0, angledMeshes = 0;
     Plain* plain = nullptr;            // one a mesh
     unsigned plains = 0;
     Guess* guess = nullptr;
@@ -122,7 +138,7 @@ struct Settings {
 struct Job {
     Settings s;
     const surface::Camera* camera = nullptr;
-    U64 facingsMade = 0, skyMade = 0, guessMade = 0, plainMade = 0, softMade = 0;
+    U64 facingsMade = 0, skyMade = 0, guessMade = 0, plainMade = 0, softMade = 0, anglesMade = 0;
 };
 // A launch, as the card reads it (LaunchParams::rheaStore's place).
 struct Launch {
@@ -280,34 +296,17 @@ RHEA_IN bool hairColour(const sh::Bsdf& bsdf, unsigned record, float* colour) {
 }
 RHEA_IN bool diffuseIs(const float* c) { return c[0] > DiffuseFrom || c[1] > DiffuseFrom || c[2] > DiffuseFrom; }
 
-template <class B>
-RHEA_CALL void materialOf(B& backend, const surface::Ray& ray, const resume::Hit& hit, Matter& m, shade::State& st, bool closely) {
-    clear(m);
-    st = sh::State{};
-    // What a reflection or glass shows, read as XPU2's paths past the camera read it: a texture's nearest texel at the ray's
-    // level, not up to 56 of them. A third less of the time such a hit takes, and nearer the finished picture (a bumpy
-    // paint's flakes behind glass came out as black specks).
-    // A paint's flakes so too, in the view itself: the sheen all of them make, not the one flake a point lies on (which may
-    // look away: a wing's blue went dark and speckled where the finished picture, of many flakes a pixel, is deep blue).
-    st.pathType = closely ? sh::PathPrimary : sh::PathIndirectGlossy;
-    float presence = 1.0f;
-    sh::Bsdf& bsdf = backend.bsdf();
-    sh::reset(bsdf);
-    if (backend.shade(hit, ray, st, bsdf, presence) != tex::Ready) {
-#ifdef __CUDACC__
-        // Not to be read on the card: a view's own point is the CPU's then (Undone), a reflection's a middle grey. (Its plain
-        // colour, below, is a third of this module's code, for materials the card is not given in the first place.)
-        m.diffuse[0] = m.diffuse[1] = m.diffuse[2] = 0.18f, m.diffused = true, m.undone = true;
-        return;
-#else
-        surface::Lambert l{};  // its plain diffuse colour and glow
-        backend.material(hit, ray, l);
-        m.diffuse[0] = l.albedo.x, m.diffuse[1] = l.albedo.y, m.diffuse[2] = l.albedo.z;
-        m.emission[0] = l.emission.x, m.emission[1] = l.emission.y, m.emission[2] = l.emission.z;
-        m.diffused = diffuseIs(m.diffuse);
-        return;
-#endif
-    }
+// The way a reflection about a normal goes, kept above the face itself.
+RHEA_IN void backOf(const shade::State& st, const V3& n, V3& back) {
+    V3 nn;
+    if (!surface::normalize(n, nn)) return;
+    V3 r = plus(scaled(nn, 2.0f * along(nn, st.wo)), scaled(st.wo, -1.0f));
+    const float below = along(r, st.Ng);
+    if (below < 0.01f) r = plus(r, scaled(st.Ng, 0.01f - below));
+    surface::normalize(r, back);
+}
+// What a hit's lobes make of its surface.
+RHEA_IN void matterFrom(const sh::Bsdf& bsdf, const shade::State& st, float presence, Matter& m) {
     m.presence = clampTo(presence, 0.0f, 1.0f);
     const float glow[3] = {bsdf.selfEmission.x, bsdf.selfEmission.y, bsdf.selfEmission.z};
     for (int c = 0; c < 3; ++c) m.emission[c] = finite(glow[c]) && glow[c] > 0 ? glow[c] : 0.0f;
@@ -357,14 +356,65 @@ RHEA_CALL void materialOf(B& backend, const surface::Ray& ray, const resume::Hit
     if (m.hair)
         for (int c = 0; c < 3; ++c) m.diffuse[c] += hair[c];
     m.diffused = diffuseIs(m.diffuse), m.under = bsdf.bssrdf.type != sh::BssrdfNone;
-    V3 nn;
-    if (surface::normalize(n, nn)) {
-        V3 r = plus(scaled(nn, 2.0f * along(nn, st.wo)), scaled(st.wo, -1.0f));
-        const float below = along(r, st.Ng);
-        if (below < 0.01f) r = plus(r, scaled(st.Ng, 0.01f - below));
-        surface::normalize(r, m.back);
-    }
+    backOf(st, n, m.back);
     m.shaded = true;
+}
+
+template <class B>
+RHEA_CALL void materialOf(B& backend, const surface::Ray& ray, const resume::Hit& hit, Matter& m, shade::State& st, bool closely) {
+    clear(m);
+    st = sh::State{};
+    // What a reflection or glass shows, read as XPU2's paths past the camera read it: a texture's nearest texel at the ray's
+    // level, not up to 56 of them. A third less of the time such a hit takes, and nearer the finished picture (a bumpy
+    // paint's flakes behind glass came out as black specks).
+    // A paint's flakes so too, in the view itself: the sheen all of them make, not the one flake a point lies on (which may
+    // look away: a wing's blue went dark and speckled where the finished picture, of many flakes a pixel, is deep blue).
+    st.pathType = closely ? sh::PathPrimary : sh::PathIndirectGlossy;
+    float presence = 1.0f;
+    sh::Bsdf& bsdf = backend.bsdf();
+    sh::reset(bsdf);
+    if (backend.shade(hit, ray, st, bsdf, presence) != tex::Ready) {
+#ifdef __CUDACC__
+        // Not to be read on the card: a view's own point is the CPU's then (Undone), a reflection's a middle grey. (Its plain
+        // colour, below, is a third of this module's code, for materials the card is not given in the first place.)
+        m.diffuse[0] = m.diffuse[1] = m.diffuse[2] = 0.18f, m.diffused = true, m.undone = true;
+        return;
+#else
+        surface::Lambert l{};  // its plain diffuse colour and glow
+        backend.material(hit, ray, l);
+        m.diffuse[0] = l.albedo.x, m.diffuse[1] = l.albedo.y, m.diffuse[2] = l.albedo.z;
+        m.emission[0] = l.emission.x, m.emission[1] = l.emission.y, m.emission[2] = l.emission.z;
+        m.diffused = diffuseIs(m.diffuse);
+        return;
+#endif
+    }
+    matterFrom(bsdf, st, presence, m);
+}
+// Two angles' colours and how rough each is, between them (where it is there at one of them alone, as rough as at that one).
+RHEA_IN void between(const float* a, const float* b, float f, float* k, float& rough) {
+    const float wa = (1.0f - f) * lum(a), wb = f * lum(b);
+    for (int ch = 0; ch < 3; ++ch) k[ch] = (1.0f - f) * a[ch] + f * b[ch];
+    rough = wa + wb > 0 ? (wa * a[3] + wb * b[3]) / (wa + wb) : 0.0f;
+}
+// A material looked up in its table (ByAngle), its hit's state made (materialOf). The table is of a normal that is the face's own;
+// one bent by its mesh's smoothing is held above it as the lobes' own frames are (shade_builder.h).
+RHEA_CALL void angleMatter(const ByAngle* table, const shade::State& st, Matter& m) {
+    clear(m);
+    const V3 n = sh::adaptNormal(st, st.N);
+    const float c = clampTo(along(n, st.wo), 0.0f, 1.0f), at = c * float(Angles - 1);
+    const int i = clampTo(int(at), 0, Angles - 2);
+    const float f = at - float(i);
+    const ByAngle &a = table[(st.entering ? 0 : Angles) + i], &b = (&a)[1];
+    for (int ch = 0; ch < 3; ++ch) m.diffuse[ch] = (1.0f - f) * a.diffuse[ch] + f * b.diffuse[ch], m.emission[ch] = (1.0f - f) * a.emission[ch] + f * b.emission[ch];
+    for (int q = 0; q < 2; ++q) between(a.mirror[q], b.mirror[q], f, m.mirror[q].k, m.mirror[q].rough);
+    between(a.through, b.through, f, m.through, m.throughRough);
+    m.presence = (1.0f - f) * a.presence + f * b.presence;
+    m.diffused = diffuseIs(m.diffuse), m.under = a.under != 0;
+    backOf(st, lum(m.mirror[0].k) + lum(m.mirror[1].k) > 0 ? n : st.N, m.back);
+    if (lum(m.through) > 0) {
+        const float bend = (1.0f - f) * a.bend + f * b.bend, rest = 1.0f - bend * bend * (1.0f - c * c);
+        surface::normalize(plus(scaled(plus(scaled(n, c), scaled(st.wo, -1.0f)), bend), scaled(n, -sqrtf(atLeast(rest, 0.0f)))), m.on);
+    }
 }
 
 // --- What a surface is lit by ----------------------------------------------------------------------------------------------
@@ -748,6 +798,17 @@ RHEA_CALL bool nextGlint(B& backend, const Settings& s, const shade::State& st, 
     return false;
 }
 
+// A hit on a material that has a table, looked up. Not a view's own point with lamps to be seen in its reflections: those are
+// made from its lobes (nextGlint).
+template <class B>
+RHEA_IN bool angled(B& backend, const Settings& s, const surface::Ray& ray, const resume::Hit& hit, bool first, Matter& m, shade::State& st) {
+    if (hit.geom >= s.angledMeshes || !s.angled[hit.geom]) return false;
+    st = sh::State{};
+    if (!backend.surfaceState(hit, ray, st)) return false;
+    angleMatter(s.angles + size_t(s.angled[hit.geom] - 1) * (2 * Angles), st, m);
+    return !(first && s.lamps && s.glints && ((lum(m.mirror[0].k) > 0.004f && m.mirror[0].rough > s.glint) || lum(m.mirror[1].k) > 0.004f));
+}
+
 // --- What a ray from a surface comes to (ObjectWarp::meets) ------------------------------------------------------------------
 constexpr unsigned PlainLeast = 48;
 RHEA_CALL bool plainOf(const Settings& s, const resume::Hit& hit, const V3& way, Matter& m) {
@@ -1027,7 +1088,7 @@ RHEA_IN void take(B& backend, const Settings& s, Point& p, const surface::Ray& r
     float glint[3] = {0, 0, 0};
     if (!only) {
         const bool plain = p.broadRay && p.rough >= s.plainFrom;
-        if (!plain || !plainOf(s, hit, ray.direction, m)) {
+        if (!angled(backend, s, ray, hit, first, m, st) && (!plain || !plainOf(s, hit, ray.direction, m))) {
             materialOf(backend, ray, hit, m, st, first && !flakedAt(s, obj)), ++p.matters;
             if (plain) plainLearn(s, hit.geom, m);
         }

@@ -1203,7 +1203,7 @@ during drags, XPU2 after the release), then "we need to make this drag-fast now 
   so the stopped frame's GPU samples are harvested by the next command (`rheaHarvest`: the card's film read back after the
   drain, resolved as XPU2 resolves it, learned with that frame's camera). Behind the car and back: the view known on the
   way back 74-77%, 50-53% without the harvest.
-- **The status line:** `@@MODO_XPU2 RHEA <known%> <learning>`; the kit says "Rhea · 81% of the view known · learning" in
+- **The status line:** `@@MODO_XPU2 RHEA <known%> <learning>` (and whether the store is cold, section 55); the kit says "Rhea · 81% of the view known · learning" in
   place of XPU2's status, and the picture's line "Rhea" in place of XPU2's sampling.
 - **A camera drag's release** is a move alone in the kit (no scene read, hash or text), as its steps were.
 - **The depth-aware fill** (`pullPushDepth`, from the research's Bregman divergence in lifted inverse depth): the surfaces'
@@ -2189,3 +2189,116 @@ one's colour as well, and was dark over all that the white one uncovered as the 
 **A stored "hybrid"** was the default from 2026-12-09, and every OK of Preferences stores every setting, so it tells nothing
 of a choice: it reads as the default of today. Hybrid chosen since is stored as "blend". Vector gradient and Radiance
 projection stay as chosen.
+
+## 55. Cold and warm, and a card kept waiting (2026-12-25)
+
+The user, of a drag begun too soon after realtime came on: "you have to let Rhea do a full render phase 1 and 2 so the
+radiance cache would warm", and "when Rhea is cold, the status indicator should say "Warming light cache"".
+
+**Cold** is a store that no whole frame of XPU2's has taught since it was last emptied: as a scene is opened, a light or
+the geometry edited (its key changes), another Rhea style chosen, the cache flushed. **Warm** is once a realtime frame at
+rest has come to its own end. An edit of materials alone keeps the store, and stays warm; a store put by that had been
+taught whole is warm when it is taken back (`rheaTaught`), one read from the disk always. The session says it with each
+line (`@@MODO_XPU2 RHEA <known percent> <learning> <cold>`), the first before the first picture of an emptied store; the
+kit shows "Warming light cache" for as long as the last of the three is 1 (`native.RHEA_COLD`), else the share known. What
+stood there before was wrong at just that time: the live look's first picture counts all that its rays met, so a store
+with nothing in it was "90% of the view known".
+
+**The card waited for the processor.** A step of a drag puts its launch in the card's queue, does the processor's part (the
+outlines, the light put together, the denoiser's guides), then waits for the card. On Windows a launch may lie in the
+driver until something asks after it, which nothing did before that wait: the two ran one after the other. Asking once,
+straight after the launch, sends it off (`rheaLaunch`, `firstHitsBegin`; `cutShort` did so already).
+
+Outside Modo that took a step on the user's Cobra from 76 to 57 ms, and the card's answer from 17 ms after its work to 1. In Modo's
+own window it is no gain: 8.0 and 8.8 pictures a second before, 7.8 and 8.2 after; on a wider view 6.0 to 7.0 and 6.2 to
+6.8 over two runs each. There the answer came 3 to 4 ms after the work in both builds: something else in Modo sends the
+launch off. It stays for doing no harm. A step in the window is some 100 ms, 80 of them the card at work, two thirds of that
+on the 100,000 to 150,000 detail pixels: fewer of those, not a better order, is what would make a drag quicker.
+
+**A store that never gets a cell.** Where every surface gives off its light and reflects none (a photo scan worn as
+luminosity), XPU2's frames teach the store the surroundings alone. It was then not empty (`ObjectStore::empty`), but had no
+cell to send the card, so the card's side had no store, and the processor shaded every step: 0.3 to 0.5 s each for some
+110,000 detail pixels. Whether there are cells to send is what is asked now (`cardSlots().empty()`): the card shades such a
+scene as it shades any other whose store is still empty.
+
+## 56. A drag's step in little over half the time (2026-12-25)
+
+The user: "I think we can speed up performance if the lights were actually light probe proxies (similar to game engines), in
+order to save compute time during realtime drags." Measured before anything was changed: a step of a drag on their AC Cobra, both
+phases finished, is 97 ms outside Modo, 72 of them the card at work on some 180,000 points; and of a point's time two thirds go
+on reading materials (1.8 of them: its own, and what its reflections meet), not on lights. That scene is lit by its environment,
+which costs next to nothing. So it is the materials that were made cheap; probes for reflections would come after them.
+
+**Layers worked out once.** Of the 6,488 maps the kit writes for the Cobra's materials 447 are left to run at a hit. The others are
+worked out as the scene is prepared, in XPU2 itself, so its own frames gain too (../xpu2/interactive/INDEXER.md 20). 97 ms to 75.
+
+**Materials looked up by their angle** (`by_angle.h`; `rhea_light_core.h` ByAngle, angleMatter, angled). A material with nothing
+to read at a hit looks another way only as it is seen at another angle: its Fresnel. It is shaded once by its own code at 65
+cosines, seen from outside and from inside, as a table on the card, and a hit on it is two entries and what lies between. The
+processor, which shades the outlines and the first picture after RT goes on, reads the same tables. 75 ms to 57; 0.2 materials
+a point are left to read.
+
+- *Which.* No maps, or flat normal maps alone (`readsNothing`: each Modo material has two); no hair, points or rounded edges; a
+  DwaBase or UsdPreviewSurface material. A mesh that is an open sheet has another table than a closed one of the same material,
+  for what goes through it.
+- *Whether the angle is all there is to it is tried.* Each entry is made at three places, turned another way in each. Where they
+  do not agree within a sixth there is no table and the hits are shaded as ever. A metal brushed one way is refused outright.
+- *Lamps.* A point the view sees itself, with a lamp to be seen in a reflection that is not sharp, is still shaded whole: the
+  lamp's glint is made from the material's lobes, which a table does not have.
+- *Kept* until a material is another (`update` goes by the records, not by the plan, which a moved camera makes anew). Made in
+  14 ms for the Cobra's 23.
+
+**A coated paint's roughness jumped.** One patch of paint came out up to 14 of 255 less blue than before. `givenBack` works out how
+rough a reflection is from four samples about its middle, laid along the lobe's own axes, and those lie as chance has it: two
+neighbouring spots of one paint, seen at one angle, were 0.31 and 0.42 rough, wherever one of the four fell below the horizon. A
+table's entry is the mean of twelve such readings, a quarter of a right angle apart at each place, and has no jumps. In XPU2's
+finished picture that patch is less blue still: the table is the nearer one.
+
+**Tried, and not kept.**
+- *Every second detail pixel*, those between made from their neighbours where they agree: 2 ms at most now that a point is cheap,
+  for a second call to the card and 200 lines.
+- *The store looked up in single precision*: lookups are 2 to 4 % of the time, not the fifth they were taken for.
+- *Fewer threads a launch, points taken by the batch, the nearest texel instead of a filtered one*: slower, or no quicker.
+- *The four samples laid in the plane of the view*, to be rid of the jumps where a material is still read whole: no nearer to the
+  finished picture.
+
+**In Modo's own window** (1080x608, both phases finished, two drags each, builds in turn, on an i7-4930K and an RTX 3090): 5.8 and
+6.2 pictures a second became 11.5 and 11.5, 208 ms behind the hand became 129; from closer by, 7.5 became 12.8 and 14.5. The Cobra
+lit by eight lamps: a step of 72 ms became 53. A scene of one of each kind of material, whose floor is textured and whose fur has
+no table: 128 became 120. The first picture after RT goes on, which the processor shades: 1.2 s became 0.7. The pictures are as
+near to XPU2's finished one as they were.
+
+Switches: `XPU2_SESSION_RHEA_LIGHT_ANGLES=0` (no tables), `XPU2_SESSION_FOLD_MAPS=0` (every map run at every hit).
+
+## 57. A material's value edited, and pulled (2026-12-26)
+
+The user: "we need to fix the delay in Compositor, where a preview update takes about 1-2 seconds. Seems like it's an unnecessary
+scene read by Modo, and also material updates/changes". On their AC Cobra a colour's first new picture stood 5.4 s after the edit,
+since the kit sent the car whole again and the store began from nothing; and while a colour was pulled nothing of it was seen. What
+the kit does about it is in `material_edit.py`, `material_text.py` and `host.material_step`; what the card's scene does, in
+../xpu2/interactive/INDEXER.md 21. This is the session's part.
+
+**A single edit is drawn as a drag's step is.** The first picture of an edit went through three rings and a fade of 0.4 s from the
+picture before it, so that a new colour was whole 0.9 s after the edit had come. Now: one ring, no fade, the store's letting go of
+the edited objects (`ObjectStore::forget`, 35 ms on the Cobra) after the picture instead of before it. 0.36 s. The fade stays where
+the light cache is taken back and where realtime comes on. `XPU2_SESSION_RHEA_EDIT_FADE=0.4` brings it back for edits.
+
+**A value pulled** (the kit marks each step `drag`, as it does a camera's) is phase one alone for each step, finished before the
+next is taken up. Of XPU2's own nothing is made for it: no scene for the card, no frame. The light in the store stands meanwhile
+(`Realtime::materialsEdited`): it was gathered with the old colour, and what a red door throws on the floor goes on being red until
+the mouse is let go. The objects pulled are gathered over the steps (`rheaPulled`), and the release, a command without the mark, lets
+go of their light once, brings the card's scene up to date and starts XPU2's frame.
+
+**Which materials the card shades by.** The light program read the materials of the card's scene, which is XPU2's and follows after
+the first picture. So for an edited material whose maps are read at a hit, that first picture still had the old look. The light
+program is now given the plan's own materials, in buffers of their own (`GpuLane::rheaMaterials`). Where the plan's ask for something
+the card's scene does not hold (another texture, a deeper stack of maps), the processor shades a pull's steps, and a single edit
+waits for the card's scene instead (`rheaCardFirst`): that is the sooner of the two.
+
+**Where the store holds a colour as seen** (skin; `ObjectStore::showsColourOf`), it lets go before the picture: the old look would
+be shown from the store itself.
+
+Outside Modo, on the Cobra at 1080x608: a textured material's edit whole after 0.36 s where it took 0.91, a pull's steps 200 to 275 ms
+each, and the picture after the release the same as that of the last value edited in one go. In Modo's own window: a colour after 0.6 to
+0.7 s, 13 pictures while one is pulled for three seconds where there were 2, and none before the kit's part. What spaces the steps
+there is no longer the session but the rest the kit leaves Modo between two looks at the scene.

@@ -14,7 +14,7 @@ import time
 from functools import lru_cache
 from pathlib import Path
 from PySide2 import QtCore
-from . import display_stream, native
+from . import disk_work, display_stream, native
 
 
 SHARED = b'modo-display-shared-v1'
@@ -29,11 +29,14 @@ def _shares(path, mtime, size):
 def shares(runtime):
     """Whether the runtime's display processor takes a picture in shared memory (modo_display_stream.cpp)."""
     helper = Path(runtime) / 'modo_display_stream.exe'
-    try:
-        stat = helper.stat()
-    except OSError:
-        return False
-    return _shares(str(helper), stat.st_mtime_ns, stat.st_size)
+
+    def look():
+        try:
+            stat = helper.stat()
+        except OSError:
+            return False
+        return _shares(str(helper), stat.st_mtime_ns, stat.st_size)
+    return disk_work.known(('display shares', str(helper)), look)
 
 
 class Job(QtCore.QObject):

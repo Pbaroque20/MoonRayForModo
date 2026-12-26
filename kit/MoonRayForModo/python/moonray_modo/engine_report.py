@@ -258,6 +258,10 @@ def engines(panel):
             except ValueError:
                 programs.append(name)
         rows.append(('Runtime', dll_check.runtime_check(programs) or 'complete: every DLL moonray.exe, maketx.exe and oiiotool.exe need is there'))
+        # XPU2 renders only where MoonRay can be kept loaded (persistent.NOT_KEPT).
+        from . import persistent
+        if not persistent.supported(Path(programs[0]).parent):
+            rows.append(('MoonRay kept loaded', 'no: moonray.exe is not the one modo-session.json was written for, so XPU2 is not used'))
     except Exception:
         pass
     return rows

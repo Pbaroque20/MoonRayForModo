@@ -56,14 +56,22 @@ def enabled(snapshot,final=False,linear=False):
     value=settings(snapshot.get('denoising',{}))
     return value['engine']!='off' and value['final' if final else 'preview'] and not linear and (final or snapshot.get('preview_buffer','beauty')=='beauty')
 
+def looked_at(snapshot):
+    """Whether the buffer looked at is a denoised picture: the denoised beauty, or a display filter's over it."""
+    from .entities import over_denoised
+    key=snapshot.get('preview_buffer','beauty')
+    return key=='denoised_beauty' or over_denoised(key)
+
 def guides_required(snapshot,final=False,linear=False):
     if snapshot.get('_ipr') and not final:return False
     # MoonRay's realtime under XPU2 has no denoised beauty (panel), and no longer a picture from a quarter of its pixels
-    # to denoise and upscale while things move (Lower Resolution While Moving, removed 2026-10-30): no guides.
+    # to denoise and upscale while things move (Lower Resolution While Moving, removed 2026-10-30): no guides. A scene
+    # XPU2 leaves to MoonRay (a dwVintageCamera's glass that it does not trace) has them while a denoised picture is looked
+    # at: it is made once the realtime picture is at rest (panel._preview_denoiser).
     if snapshot.get('_realtime') and not final:
         try:
             from . import native
-            if native.xpu2():return False
+            if native.xpu2():return not snapshot.get('_xpu2',True) and looked_at(snapshot)
         except Exception:pass
     return enabled(snapshot,final,linear) or (not final and not linear)
 

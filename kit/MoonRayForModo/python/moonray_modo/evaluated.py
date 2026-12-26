@@ -12,8 +12,8 @@ from pathlib import Path
 from .rows import Rows, Faces, within
 
 _bridge = None
-# Each Shader Tree stack's material as the last reading made it (assign_materials), with its tag: taken again while an
-# edit leaves the Shader Tree as it was (shading_kept), so that only stacks not seen before are made.
+# Each Shader Tree stack's material as the last reading made it (assign_materials), with its tag and what was said of it, for a
+# reading of a scene Modo told of nothing in since. An edit takes them from the reading it goes on from (_evaluated_data's '_stacks').
 _kept_stacks = {}
 
 
@@ -296,13 +296,16 @@ def applying_stacks(data, scene):
     return found
 
 
-def assign_materials(data, scene, warnings, shading_kept=False):
+def assign_materials(data, scene, warnings, shading_kept=False, before=None, edited=None):
     """Use host-resolved Shader Tree membership for each evaluated surface. shading_kept: the Shader Tree is as it was at
-    the last reading (an edit of meshes alone), and each stack's material as it was made then is taken again."""
+    the last reading (an edit of meshes alone), and each stack's material as it was made then is taken again. before: that
+    reading's _evaluated_data. edited: the layers and materials edited since it was read (material_edit.layers_edited), and
+    nothing else: the stacks without any of them are taken again, the others' materials made anew under the tags they had."""
     from .host import material_values, channel
     from .materials import active as material_active
     from .layers import ordered_items, collect
     from .mask_types import tag_kind, mask_items, covered
+    from .material_edit import copied
     global _kept_stacks
     coverage={}
     # Each Shader Tree's items, their order and themselves by identifier: the scene's, and a Scene Proxy's own (proxies).
@@ -319,9 +322,13 @@ def assign_materials(data, scene, warnings, shading_kept=False):
     # it; read undisplaced (host.by_engine, MoonLightIPR), they are kept for the renderer to displace by.
     from .host import displaced_by_modo
     baked=('displace',) if displaced_by_modo() else ()
-    kept=_kept_stacks.get(baked,{}) if shading_kept else {}
+    kept=((before.get('_stacks') if before else _kept_stacks) or {}).get(baked,{}) if shading_kept or edited is not None else {}
     made={}
-    import copy
+    def again(stack):
+        """A stack's material as the last reading made it: the same tag, the same material, and what was said of it."""
+        if stack in tags or stack not in kept or not kept[stack][0] or (edited and not edited.isdisjoint(stack)):return
+        tag,material,said=made[stack]=kept[stack]
+        tags[stack]=tag;materials[tag]=copied(material);warnings.extend(said)
     for surface in data['surfaces']:
         surface.setdefault('source_material',surface['material'])
         surface.setdefault('source_layers',list(surface['layers']))
@@ -338,7 +345,7 @@ def assign_materials(data, scene, warnings, shading_kept=False):
             break
         for i,layers in zip(indices,found):
             applying[i]=layers
-    numbered=[int(tag.rsplit('_',1)[1]) for tag,_ in kept.values() if tag.rsplit('_',1)[1].isdigit()]
+    numbered=[int(held[0].rsplit('_',1)[1]) for held in kept.values() if held[0].rsplit('_',1)[-1].isdigit()]
     following=max(numbered)+1 if numbered else 0
     for index,surface in enumerate(data['surfaces']):
         surface['material']=surface['source_material']
@@ -350,10 +357,7 @@ def assign_materials(data, scene, warnings, shading_kept=False):
         if applying is not None:
             stack=tagged(tuple(identity for identity in applying[index] if identity in by_id))
             surface['layers']=[identity for identity in stack if isinstance(identity,str)]
-            if stack not in tags and stack in kept and kept[stack][0]:
-                # As the last reading made it: the same tag, the same material.
-                tag,material=kept[stack]
-                tags[stack]=tag;materials[tag]=copy.deepcopy(material);made[stack]=kept[stack]
+            again(stack)
             if stack in tags:
                 surface['material']=tags[stack]
                 continue
@@ -364,21 +368,21 @@ def assign_materials(data, scene, warnings, shading_kept=False):
         if applying is None:
             stack=tagged(tuple(identity for identity in surface['layers'] if identity in by_id and matches(by_id[identity])))
             surface['layers']=[identity for identity in stack if isinstance(identity,str)]
-            if stack not in tags and stack in kept and kept[stack][0]:
-                tag,material=kept[stack]
-                tags[stack]=tag;materials[tag]=copy.deepcopy(material);made[stack]=kept[stack]
+            again(stack)
         if stack not in tags:
             from . import properties
             candidates=[by_id[identity] for identity in stack if isinstance(identity,str) and identity in by_id
                         and properties.is_material(by_id[identity]) and material_active(by_id[identity]) and channel(by_id[identity],'enable',1)]
             if not candidates:
-                tags[stack]='';made[stack]=('',None);following+=1
+                tags[stack]='';made[stack]=('',None,[]);following+=1
                 warnings.append('Evaluated surface has no supported material: '+surface['source_item'])
                 continue
             base=min(candidates,key=lambda item:order[item.id])
-            # Numbered on from the stacks kept, which keep theirs (as the count of stacks, where none are kept).
-            tag='evaluated_material_%d' % following;following+=1
-            tags[stack]=tag
+            # Numbered on from the stacks kept, which keep theirs (as the count of stacks, where none are kept). One read again
+            # for an edit has the tag it had: under another its surfaces were others, and the scene was loaded whole.
+            tag=kept[stack][0] if stack in kept else ''
+            if not tag:tag='evaluated_material_%d' % following;following+=1
+            tags[stack]=tag;told=len(warnings)
             materials[tag]=material_values(base,warnings)
             if channel(base,'subsAmt',0) or channel(base,'aniso',0):
                 materials[tag]['shader']='DwaBaseMaterial'
@@ -387,9 +391,9 @@ def assign_materials(data, scene, warnings, shading_kept=False):
             if candidates:
                 from .layers import material_stack
                 materials[tag]['material_stack']=material_stack(where,candidates,warnings,tag,set(stack),baked_effects=baked)
-            made[stack]=(tag,copy.deepcopy(materials[tag]))
+            made[stack]=(tag,copied(materials[tag]),warnings[told:])
         surface['material']=tags[stack]
-    _kept_stacks={baked:made}
+    _kept_stacks=data['_stacks']={baked:made}
     return materials
 
 def _coordinates():

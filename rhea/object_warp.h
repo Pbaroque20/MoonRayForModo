@@ -35,6 +35,7 @@
 #include "rhea_light_core.h"
 #include "posterized.h"
 #include "matter.h"
+#include "by_angle.h"
 #include "rough_sky.h"
 
 // The vector look's posterized textures (Options::poster), compiled out: nothing of them runs, no bake, no lookups
@@ -332,6 +333,14 @@ public:
         generation = freshGeneration();
     }
     bool empty() const { return light.used == 0 && skyFilled.empty(); }
+    // Whether a picture drawn before those cells are let go would show an old look: the store holds colours, not the light
+    // alone, or one of these objects' colour as seen (SeenAs: skin, wax).
+    bool showsColourOf(const std::vector<std::uint8_t>& gone) const {
+        if (!op.lightOnly) return true;
+        for (size_t k = 0; k < gone.size(); ++k)
+            if (gone[k] && facings.count(std::uint32_t(k) | SeenAs)) return true;
+        return false;
+    }
     // After an edit of materials alone (Realtime::materialsEdited): the cells of the objects that wear them let go (gone: a
     // flag each, by the object's number plus one), and the others' weight held to `most` a cell, so that light the edit
     // changed on them, what it bounces there, gives way to the next pictures' soon. The light alone (op.lightOnly) has
@@ -1701,6 +1710,8 @@ public:
         // mirror direction alone, there or not (lightsAlong).
         double lightGlint = 0.08;
         bool lightGlints = true;
+        // The materials with nothing to read at a hit looked up by the angle they are seen at (by_angle.h).
+        bool lightAngles = true;
         // Edges by object and crease (DESIGN.md 38; XPU2_SESSION_RHEA_OBJECT_EDGES): grid corners of different objects, or
         // whose normals part by more than creaseCos, are no smooth surface (their pixels traced each); the fills take a
         // node's colour from its own object; a ray's lookups from its object's cells (ObjectStore::Options::byObject).
@@ -1893,6 +1904,10 @@ public:
         coarseRaySeconds = coarsePictureSeconds = ringRaySeconds = ringPictureSeconds = fxaaSeconds = stageSeconds = coverSeconds = 0;
         covered = coverShaded = stepShaded = stepTaken = 0, lightGridSeconds = edgeShadeSeconds = 0;
         if (op.light && scene.plan) roughSky.update(*scene.plan, std::max(1u, op.threads));
+        if (op.light && scene.plan && op.lightAngles) angles.update(scene.plan, std::max(1u, op.threads));
+        lamps_ = false;
+        if (scene.plan)
+            for (const auto& l : scene.plan->lights) lamps_ = lamps_ || l.type != xpu2::interactive::lights::Env;
         if (op.light && (plainStale || plains_ != scene.plan->meshes.size())) plainFresh(scene.plan->meshes.size()), plainStale = false, ++plainMade_;
         if (op.light && op.lightGuess > 0) guessFresh(*scene.plan, store);
         matterNs = 0, meetsNs = 0, glintsNs = 0, meetsRays = 0, glintsRays = 0, wideSeconds = 0, softFrom_ = nullptr;
@@ -1920,7 +1935,7 @@ public:
         // The card's copy of the store, where it answers this view's lookups (not the albedo composite's finer table).
         bool cardLooks = false;
         cardLooked = 0;
-        if (cardStore && cardTrace && !store.op.albedo && !store.empty()) {
+        if (cardStore && cardTrace && !store.op.albedo && !store.cardSlots().empty()) {
             xpu2::interactive::rheastore::View sv;
             store.cardView(sv);
             sv.lookupUp = op.lookupUp, sv.angle = angle, sv.kind = int(nv.kind), sv.parts = !op.light && (op.specular || op.vector) ? 1 : 0;
@@ -1930,8 +1945,11 @@ public:
             sv.fp[0] = f.x, sv.fp[1] = f.y, sv.fp[2] = f.z;
             cardLooks = cardStore(sv);
         }
-        // The light alone's points shaded together (cardLight, or the card's source on the CPU).
-        lightTogether_ = op.light && scene.plan && (op.lightCore || (cardLight && (cardLooks || store.empty())));
+        // The light alone's points shaded together (cardLight, or the card's source on the CPU). By the card where it has the
+        // store's cells, or where there is none: a scene that gives off its light and reflects none (a photo scan worn as
+        // luminosity) teaches the store the environment alone, never a cell, and every step was the CPU's: 0.3 to 0.5 s each on
+        // the user's cloister (2026-12-25).
+        lightTogether_ = op.light && scene.plan && (op.lightCore || (cardLight && (cardLooks || store.cardSlots().empty())));
         if (lightTogether_) lightJob(nv, scene, store, angle);
         backdrop_ = op.light && op.backdrop && scene.plan && ObjectStore::seesBeyond(*scene.plan, nv.lens(), angle);
         skyPlaces_.of = nullptr;
@@ -4417,6 +4435,10 @@ private:
     }
     std::vector<std::uint8_t> cells_;                 // the fine grid's cells (draw, ringTogether)
     xpu2::interactive::rhealight::Job job_;
+    bool lamps_ = false;  // the scene has lights beside its environment
+public:
+    AngleTables angles;
+private:
     std::vector<xpu2::interactive::rhealight::Facing> facingTable_, facingNow_;
     std::vector<xpu2::interactive::rhealight::Soft> softNodes_;
     std::vector<xpu2::interactive::rhealight::Ask> asks_;
@@ -4464,6 +4486,10 @@ private:
             for (int k = 0; k < rl::SkyLevels; ++k) s.sky[k].rgb = roughSky.texels(k, s.sky[k].w, s.sky[k].h), s.sky[k].rough = RoughSky::Rough[k];
         }
         job_.skyMade = roughSky.made;
+        if (op.lightAngles) {
+            s.angles = angles.tables.data(), s.angled = angles.of.data(), s.angleTables = angles.count(), job_.anglesMade = angles.made;
+            s.angledMeshes = s.angleTables ? unsigned(angles.of.size()) : 0u;
+        }
         s.strength = float(std::clamp(op.lightStrength, 0.0, 1.0)), s.glint = float(op.lightGlint), s.plainFrom = float(op.lightPlain);
         s.bounces = op.lightBounces, s.panes = op.lightPanes, s.lobes = op.lightLobes, s.spread = op.lightSpread, s.wide = op.lightWide;
         s.guessRays = op.lightGuess, s.first = op.lightFirst ? 1 : 0, s.glints = op.lightGlints ? 1 : 0;
@@ -4872,7 +4898,7 @@ private:
             return;
         }
         Matter m;
-        if (!plain || !plainOf(hit, way, m)) {
+        if (!(op.lightAngles && angles.matter(backend, r, hit, m)) && (!plain || !plainOf(hit, way, m))) {
             matterOf(backend, r, hit, m);
             if (plain) plainLearn(hit.geom, m);
         }
@@ -5129,7 +5155,10 @@ private:
             static thread_local unsigned turn = 0;
             const bool timed = (++turn & 15u) == 0;
             const auto began = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-            matterOf(backend, ray, hit, m, &st);
+            // (Not looked up where lamps are to be seen in its reflections: those are made from its lobes, glints.)
+            if (!(op.lightAngles && angles.matter(backend, ray, hit, m, &st)) ||
+                (op.lightGlints && lamps_ && ((lum3d(m.mirror[0].k) > 0.004 && m.mirror[0].rough > op.lightGlint) || lum3d(m.mirror[1].k) > 0.004)))
+                matterOf(backend, ray, hit, m, &st);
             if (timed)
                 matterNs.fetch_add(16 * std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - began).count(), std::memory_order_relaxed);
         }

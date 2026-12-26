@@ -3,14 +3,18 @@
 """A private MoonLightIPR GPU preview process, fed acknowledged and coalesced scene snapshots."""
 import os
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 from PySide2 import QtCore
 from .threads import forgotten
-from . import moonlightipr_scene, native
+from . import disk_work, moonlightipr_scene, native
 from . import terminal
 
 EXECUTABLE = 'moonlightipr_session.exe'
 PROGRAM = 'MoonLightIPRKernel.ptx'
+# The device program for a scene seen through a dwVintageCamera's glass, of the few there are the one that serves any
+# (tools/compile_moonlightipr_variants.py, LENS).
+GLASS_PROGRAM = 'MoonLightIPRKernel_f255.ptx'
 
 
 def directory(runtime):
@@ -44,6 +48,12 @@ def supported(directory):
     return found
 
 
+def traces_glass(directory):
+    """Whether the MoonLightIPR of a folder traces a dwVintageCamera's lens glass by glass (GLASS_PROGRAM). One without that
+    program draws a thin lens as wide in its place, which stands where the film does (renderer.cpp, Impl::lensKernel)."""
+    return bool(directory) and (Path(directory) / GLASS_PROGRAM).is_file()
+
+
 def rejected(reason):
     """What the window says of a scene MoonLightIPR rejected: plainly, where the graphics card ran out of memory."""
     words = (reason or '').lower()
@@ -51,6 +61,29 @@ def rejected(reason):
         return ('MoonLightIPR ran out of graphics card memory for this scene, even with its textures made smaller. '
                 'Choose MoonRay to render it, or close other programs using the graphics card.')
     return 'MoonLightIPR rejected the scene' + (': ' + reason if reason else '') + '. Open Render Log for details.'
+
+
+# What a session is told a dwVintageFilter's film with ("film modo-film-v1 ..."): it stands in a program that knows it.
+FILMS = b'modo-film-v1'
+
+
+@lru_cache(maxsize=4)
+def _films(path, changed, size):
+    return FILMS in Path(path).read_bytes()
+
+
+def shows_film(directory):
+    """Whether the MoonLightIPR of this folder puts its pictures through a dwVintageFilter's film itself (Session.film):
+    read off the program, once. The pictures of one built before it go through a program of their own (live_filters)."""
+    program = Path(directory) / EXECUTABLE
+
+    def look():
+        try:
+            held = program.stat()
+            return _films(str(program), held.st_mtime_ns, held.st_size)
+        except OSError:
+            return False
+    return disk_work.known(('moonlightipr film', str(program)), look)
 
 
 def used_kernels_list():
@@ -120,6 +153,10 @@ class Packer(QtCore.QThread):
             with WRITING:
                 payload, keys, warnings = moonlightipr_scene.pack(request['snapshot'], request['width'], request['height'],
                     request['environment'], self.known, request['samples'], request['denoise'], request['runtime'])
+            from .entities import seen_through_vintage, traced_vintage
+            # (The first of the three asks little; the last checks every item of the scene.)
+            if seen_through_vintage(request['snapshot']) and not traces_glass(request['directory']) and traced_vintage(request['snapshot']):
+                warnings = warnings + ["MoonLightIPR draws the dwVintageCamera's lens as a thin one: its runtime has no program that traces the glass (%s)." % GLASS_PROGRAM]
             self.path.write_bytes(payload)
             self.ended = time.perf_counter()
             self.outcome = (keys, warnings, '')
@@ -172,6 +209,8 @@ class Session(QtCore.QObject):
         self.samples_now = None
         # The AOV the session gathers (moonlightipr_aovs): its number and the buffer key its frames come under.
         self.aov_now = (0, 'none')
+        # The film the beauty goes through (film); None until the first.
+        self.film_now = None
         # Held at one moment of the shutter (motion vectors without blur), and that moment.
         self.vectors_now = (0, 0.5)
         # The scene being made ready on another thread, if one is.
@@ -294,8 +333,7 @@ class Session(QtCore.QObject):
         worker.deleteLater()
         if self.closed: return
         if worker.abandoned or self.stopping or not self.running():
-            try: path.unlink()
-            except OSError: pass
+            disk_work.remove(path)
             if not self.stopping: self._dispatch()
             return
         if error:
@@ -311,16 +349,14 @@ class Session(QtCore.QObject):
         again: packed anew in its turn, where no newer scene waits."""
         held, self.held_pack = getattr(self, 'held_pack', None), None
         if held is None: return
-        try: held[1].unlink()
-        except OSError: pass
+        disk_work.remove(held[1])
         if again and self.latest is None: self.latest = held[0]
 
     def _send(self, request, path, keys, warnings):
         """Hands a packed scene to the session."""
         from . import drag_timing
         if self.closed or self.stopping or not self.running():
-            try: path.unlink()
-            except OSError: pass
+            disk_work.remove(path)
             return
         self.warnings.emit(warnings)
         # The AOV looked at, said before every scene: a session newly started has not been told, and one told already
@@ -332,6 +368,8 @@ class Session(QtCore.QObject):
         table = getattr(self, 'display_table', None)
         # An empty one lets go of it: a display filter is looked at, and has to have the drag's pictures as numbers.
         if table is not None: self.process.write(('display 0 %s\n' % table).encode('utf-8'))
+        # And the film they go through (film).
+        if getattr(self, 'film_now', ''): self._tell_film()
         self.process.write(('scene %d %s\n' % (request['id'], path)).encode('utf-8'))
         self.sent = dict(request, keys=keys, path=path, written=drag_timing.now())
         self.current = request['id']
@@ -357,9 +395,11 @@ class Session(QtCore.QObject):
                     packet = receive(line, self.process.processId())
                     # A frame of a scene that has since been replaced is acknowledged but not shown, but for a step of a
                     # drag's, its only frame, sent once the next step is on its way (drag_steps): shown unless a newer
-                    # frame has been.
+                    # frame has been. And the one shown last comes again through another film, or without one, as the next
+                    # scene loads, or once stopped (film).
                     shown = getattr(self, 'frame_shown', -1)
-                    fresh = packet[0] == self.current or (packet[0] in getattr(self, 'drag_steps', ()) and packet[0] > shown)
+                    fresh = (packet[0] == self.current or (packet[0] in getattr(self, 'drag_steps', ()) and packet[0] > shown)
+                             or (packet[0] == shown and getattr(self, 'film_now', None) is not None))
                     if not self.stopping and not self.closed and fresh:
                         self.frame_shown = max(shown, packet[0])
                         self.memory_image.emit(packet)
@@ -402,8 +442,7 @@ class Session(QtCore.QObject):
             if self.stopping or self.closed: continue
             if parts[1] in ('APPLIED', 'FAILED') and self.sent and generation == self.sent['id']:
                 sent, self.sent = self.sent, None
-                try: sent['path'].unlink()
-                except OSError: pass
+                disk_work.remove(sent['path'])      # (on Modo's thread, up to 0.25 s a step with the disk busy)
                 if parts[1] == 'APPLIED':
                     from . import drag_timing
                     if sent.get('written') is not None: drag_timing.add('apply', drag_timing.now() - sent['written'])
@@ -415,8 +454,7 @@ class Session(QtCore.QObject):
                     # Packed against meshes the session did not take: packed again, unless a newer one waits.
                     held, self.held_pack = getattr(self, 'held_pack', None), None
                     if held is not None:
-                        try: held[1].unlink()
-                        except OSError: pass
+                        disk_work.remove(held[1])
                         if self.latest is None: self.latest = held[0]
                     self.failed.emit(rejected(getattr(self, 'rejection', '')))
                 self._dispatch()
@@ -464,6 +502,18 @@ class Session(QtCore.QObject):
         self.aov_now = now
         if self.running() and not self.stopping and not self.closed:
             self.process.write(('aov %d %s\n' % now).encode('utf-8'))
+
+    def film(self, told):
+        """Have the beauty, or the denoised one where that is looked at (view), go through a dwVintageFilter's film before it is
+        sent (told: film_told.line; '' for none), and the picture there is as well, at once. It comes drawn (display8_film) and,
+        once no other has come for a moment, in numbers: its own first, then the film's, under the film's buffer. For a
+        session that can (shows_film)."""
+        if told == (getattr(self, 'film_now', None) or ''): return
+        self.film_now = told
+        if self.running() and not self.stopping and not self.closed: self._tell_film()
+
+    def _tell_film(self):
+        self.process.write(b'film ' + FILMS + (' %s\n' % self.film_now).encode('utf-8'))
 
     def again(self):
         """Have the picture looked at sent once more, as it stands: a display filter just chosen is made from it."""

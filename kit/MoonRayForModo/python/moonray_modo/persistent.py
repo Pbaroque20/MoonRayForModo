@@ -23,15 +23,30 @@ _WRITTEN = {}
 
 def _write_small(root, name, text, encoding='ascii'):
     """A small file the session reads as a whole (name, in its folder root), staged and swapped in, only where its text is
-    not what was last written there (or the file is gone: a session started again in the same folder)."""
+    not what was last written there (a session started again in the same folder has none: _none_written)."""
     target = Path(root) / name
     key = str(target)
-    if _WRITTEN.get(key) == text and target.is_file():
+    if _WRITTEN.get(key) == text:
         return
     staged = target.with_suffix('.tmp')
     staged.write_text(text, encoding=encoding)
     swap_in(staged, target)
     _WRITTEN[key] = text
+
+
+def _none_written(root):
+    """The folder of a session emptied, as one starts in it: its small files are to be written anew."""
+    for key in [key for key in list(_WRITTEN) if Path(key).parent == Path(root)]:
+        _WRITTEN.pop(key, None)
+
+
+def _clear_scenes(root,first):
+    """The scene files of requests before this one deleted (on a thread: disk_work)."""
+    for path in Path(root).glob('*.rdla'):
+        number=path.name.split('.')[0]
+        if number.isdigit() and int(number)<first:
+            try:path.unlink()
+            except OSError:pass
 
 
 def write_outlines(root):
@@ -46,12 +61,27 @@ def write_outlines(root):
     except (OSError,AttributeError,TypeError):pass
 
 
+def say_choices(root,important):
+    """What a session reads as each frame begins, in files of its folder root: whether the tiles with the most in them are
+    rendered first (MoonRay), and Rhea's style and outlines. Nothing where there is no folder yet."""
+    if root is None:return
+    try:_write_small(root,'important.txt','1' if important else '0')
+    except OSError:pass
+    write_outlines(root)
+
+
 # What supported found, by the runtime's files as they stood (their sizes and times): moonray.exe hashed again at every
 # submit took about 7 ms twice a step of a camera drag (2026-12-14, the Christmas Tree).
 _SUPPORTED={}
 
 
 def supported(runtime):
+    """Whether the runtime's MoonRay can be kept loaded: its moonray.exe the one its note (modo-session.json) was written for."""
+    from . import disk_work
+    return disk_work.known(('session',str(runtime)),lambda:_supported(runtime))
+
+
+def _supported(runtime):
     try:
         root=Path(runtime);exe,meta=root/'moonray.exe',root/'modo-session.json'
         key=(str(root),)+tuple((s.st_size,s.st_mtime_ns) for s in (exe.stat(),meta.stat()))
@@ -65,6 +95,20 @@ def supported(runtime):
         if len(_SUPPORTED)>=64:_SUPPORTED.clear()
         _SUPPORTED[key]=held
     return held
+
+
+# Told where XPU2 is chosen and MoonRay cannot be kept loaded, without which neither XPU2 nor a session renders: the preview
+# rendered with MoonRay XPU, begun anew each time, and nothing said why (2026-12-25, a moonray.exe put in without its note).
+NOT_KEPT=('XPU2 is not used, and MoonRay starts anew for each render: the moonray.exe in use is not the one its note '
+          "(modo-session.json) was written for. Close Modo and install the kit again, or choose the kit's own runtime as the "
+          'MoonRay folder in the preferences.')
+
+
+def tell_not_kept(snapshot,runtime):
+    """NOT_KEPT among a preview's notices, once, where XPU2 is to render it and this runtime cannot be kept loaded."""
+    if supported(runtime) or not native.xpu2_renders(snapshot.get('execution_mode','auto')):return
+    said=snapshot.setdefault('warnings',[])
+    if NOT_KEPT not in said:said.append(NOT_KEPT)
 
 
 # The most MoonRay takes of a scene through shared memory: the loaded renderer refuses more.
@@ -125,27 +169,51 @@ except ValueError:pass
 def saves(runtime):
     """Whether this runtime's MoonRay, kept loaded, can save its picture as it renders and take a render up from a
     save: what Safe Denoising and Continue need, with the picture still shown as it comes on."""
-    try:return bool(json.loads((Path(runtime)/'modo-session.json').read_text(encoding='utf-8')).get('saves'))
-    except (OSError,ValueError,TypeError,AttributeError):return False
+    return _said(runtime,'saves')
+
+
+def _said(runtime,what):
+    """What the note beside a runtime's MoonRay (modo-session.json) says it can do."""
+    from . import disk_work
+    try:return bool(disk_work.record(Path(runtime)/'modo-session.json').get(what))
+    except TypeError:return False
 
 
 def important(runtime):
     """Whether this runtime's MoonRay can take the tiles with the most in them first."""
-    try:return bool(json.loads((Path(runtime)/'modo-session.json').read_text(encoding='utf-8')).get('important'))
-    except (OSError,ValueError):return False
+    return _said(runtime,'important')
 
 
 def drains(runtime):
     """Whether this runtime's MoonRay can be asked to finish with what it has in hand: the tiles its workers are on
     rendered to the end and the frame ended there as a finished one."""
-    try:return bool(json.loads((Path(runtime)/'modo-session.json').read_text(encoding='utf-8')).get('drains'))
-    except (OSError,ValueError):return False
+    return _said(runtime,'drains')
 
 def holds(runtime):
     """Whether this runtime's MoonRay, kept loaded, can hand over several views of a render at one asking: what
     lets a stop keep its picture without asking for each view in turn."""
-    try:return bool(json.loads((Path(runtime)/'modo-session.json').read_text(encoding='utf-8')).get('holds'))
-    except (OSError,ValueError,TypeError,AttributeError):return False
+    return _said(runtime,'holds')
+
+
+# Why an XPU2 built before it traced a dwVintageCamera's lens (native.xpu2_traces_glass) leaves such a scene to MoonRay
+# (vintage_optics).
+VINTAGE_OPTICS="this XPU2 does not trace a dwVintageCamera's lens"
+# What is said of it: nothing has failed, and nothing is to be put right (panel._xpu2_fell_back).
+VINTAGE_SAID="MoonRay XPU renders this preview: this kit's XPU2 does not trace a dwVintageCamera's glass. Look through another camera and XPU2 renders it again."
+
+
+def vintage_optics(text):
+    """Whether a scene's text holds a dwVintageCamera (vintage/) whose glass the kit's XPU2 does not trace."""
+    return not native.xpu2_traces_glass() and 'VintageCamera(' in (text or '')
+
+
+def refusal(session,vintage):
+    """Why XPU2 leaves a scene about to be written to MoonRay, or None where it renders it: for a dwVintageCamera whose glass
+    it does not trace (native.xpu2_traces_glass) as long as the scene is seen through one (vintage), whatever the scene
+    before it was seen through (submit starts the other renderer), else why it left this session's scene."""
+    if vintage and not native.xpu2_traces_glass():return VINTAGE_OPTICS
+    refused=getattr(session,'xpu2_refused',None)
+    return None if refused==VINTAGE_OPTICS else refused
 
 
 def xpu2_chosen(session):
@@ -170,6 +238,9 @@ class Session(QtCore.QObject):
     # XPU2 left this scene to MoonRay XPU (its reason), or took it again (''): MoonRay's own sampling settings, greyed
     # while XPU2 renders, are what the preview uses (xpu2_sampling.active).
     fallback=QtCore.Signal(str)
+    # Whether it renders something apart from the preview (the material widget, the node editor's pictures): what XPU2 does
+    # with that says nothing of the preview's sampling settings.
+    apart=False
 
     @property
     def xpu2_refused(self):
@@ -179,8 +250,9 @@ class Session(QtCore.QObject):
     def xpu2_refused(self,reason):
         before=self.__dict__.get('_xpu2_refused')
         self.__dict__['_xpu2_refused']=reason or None
-        from . import xpu2_sampling
-        xpu2_sampling.fell_back(reason)
+        if not self.apart:
+            from . import xpu2_sampling
+            xpu2_sampling.fell_back(reason)
         if bool(before)!=bool(reason) or (reason and reason!=before):self.fallback.emit(reason or '')
 
     def __init__(self,parent=None):
@@ -211,13 +283,16 @@ class Session(QtCore.QObject):
         return native.engine_name((self.sent or self.latest or {}).get('mode'))
 
     def select_view(self,key):
+        # A display filter over the denoised beauty is made after the render (denoised_filters): as the render has it till then.
+        from .entities import filter_buffer
+        key=filter_buffer(key) or key
         if not key or not key.isascii() or len(key)>64 or not all(c.isalnum() or c=='_' for c in key):return
         self.view=key
         # XPU2's realtime denoises its pictures where Denoised Beauty is chosen; MoonRay kept loaded hands over its beauty.
         if key=='denoised_beauty' and not getattr(self,'xpu2_active',False):key='beauty'
         # Written only when it changes: it was written again at every picture of a drag, each time a chance to meet the
         # session reading it (swap_in).
-        if getattr(self,'_view_written',None)==key and (self.root/'view.txt').exists():return
+        if getattr(self,'_view_written',None)==key:return
         staged=self.root/'view.tmp';staged.write_text(key,encoding='ascii');swap_in(staged,self.root/'view.txt')
         self._view_written=key
 
@@ -258,15 +333,12 @@ class Session(QtCore.QObject):
         drag: a step of a drag XPU2 RT follows, told XPU2 as such (the command's fifth line): Rhea's first phase alone, XPU2
         waiting for the release."""
         self.idle.cancel()
-        # Whether the render takes the tiles with the most in them first: read by MoonRay as each render begins.
-        try:
-            _write_small(self.root,'important.txt','1' if important else '0')
-        except (OSError,AttributeError):pass
-        write_outlines(getattr(self,'root',None))
+        say_choices(getattr(self,'root',None),important)
         # written: what the text was written from, where that is not what the request is for: a drag's steps send the camera's
         # place alone and keep the text there was before the drag (render.Renderer._begin_pass; camera_text).
         request=dict(text=text,runtime=Path(runtime),threads=threads,mode=mode,id=generation,bucket_size=bucket_size,prepared=prepared,
-                     again=(prepared or {}).get('again'),written=(prepared or {}).get('written'),moonray_mode=moonray_mode,drag=bool(drag))
+                     again=(prepared or {}).get('again'),written=(prepared or {}).get('written'),moonray_mode=moonray_mode,drag=bool(drag),
+                     important=bool(important))
         # The drag's steps, whose pictures are handed on though a newer step was sent since (Renderer._picture_snapshot).
         steps=self.__dict__.setdefault('steps',[])
         if drag:steps.append(generation);del steps[:-32]
@@ -286,9 +358,21 @@ class Session(QtCore.QObject):
             schedule_changed=(self.xpu_scheduling!=native.xpu_scheduling() or
                               (self.xpu_scheduling=='linux' and
                                getattr(self,'linux_xpu_previews',native.DEFAULT_LINUX_XPU_PREVIEWS)!=native.linux_xpu_previews()))
+        # A dwVintageCamera made while an XPU2 that does not trace its glass renders the preview: MoonRay takes it over (as
+        # _launch leaves such a scene).
+        if self.running() and getattr(self,'xpu2_active',False) and not self.stopping and vintage_optics(text):
+            self.xpu2_refused=VINTAGE_OPTICS
+            self.status.emit(VINTAGE_SAID)
+            self.stopping=True;self.process.kill();return
+        vintage=False
+        if getattr(self,'xpu2_refused',None)==VINTAGE_OPTICS:
+            # Left to MoonRay for its dwVintageCamera: no use in XPU2 trying it again by hand, which only loaded the scene
+            # anew, and seen through another camera it is XPU2's again without being asked.
+            vintage=vintage_optics(text);retry=not vintage
+            if retry and not self.running():self.xpu2_refused=None
         if self.running() and (signature!=self.signature or isa_changed or (retry and getattr(self,'xpu2_refused',None))):
             # A preference changed (XPU2's among them), or a render started by hand (retry_xpu2): XPU2 may try again.
-            self.xpu2_refused=None
+            if not vintage:self.xpu2_refused=None
             self.stopping=True;self.process.kill();return
         if self.stopping:return
         if schedule_changed and self.running():
@@ -329,6 +413,15 @@ class Session(QtCore.QObject):
         root=getattr(self,'root',None)
         if root is None:return
         try:_write_small(root,'display.txt',self.display_table,'utf-8')
+        except (OSError,AttributeError,TypeError):pass
+
+    def look_through(self,line):
+        """The film XPU2 is to develop its realtime pictures with (film_told.line; '': none), which it hands over drawn, and in
+        numbers once they rest (film.txt in its folder). Told at any time: the picture there is goes through it at once."""
+        before,self.film=getattr(self,'film',''),str(line or '')
+        root=getattr(self,'root',None)
+        if root is None or not (self.film or before):return      # (none looked at, nor before: no file of it)
+        try:_write_small(root,'film.txt',self.film,'utf-8')
         except (OSError,AttributeError,TypeError):pass
 
     def _write_scene(self,request,suffix,text,payload=None):
@@ -396,6 +489,12 @@ class Session(QtCore.QObject):
         # and this one tried again a moment later: never two on the graphics card at once.
         if not self.clear_to_start():
             self._launch_later();return
+        # A dwVintageCamera's glass that the kit's XPU2 does not trace (vintage_optics): it is not started for a scene that
+        # holds one, which it would refuse as it read it, and the preview says why. Decided first: the scene is written for
+        # the renderer that takes it (XPU2 reads its binary geometry from shared memory, MoonRay from a file).
+        if self.xpu2_chosen() and request['mode'] in ('xpu','auto') and not getattr(self,'xpu2_refused',None) and vintage_optics(request['text']):
+            self.xpu2_refused=VINTAGE_OPTICS
+            self.status.emit(VINTAGE_SAID)
         # A scene already applied has given up its prepared parts (APPLIED), its text holding its meshes' fingerprints alone:
         # started from that text, MoonRay taking over from XPU2 rendered every mesh empty. Written again first.
         # Nor does one made for a move of the camera alone hold them.
@@ -404,6 +503,10 @@ class Session(QtCore.QObject):
         self._release_mappings()
         for path in self.root.iterdir():
             if path.is_file():path.unlink()
+        # (With what submit had written there: the first frame of a session was drawn in Rhea's default style, whatever was
+        # chosen, until an edit had it written again.)
+        _none_written(self.root);self._view_written=None
+        say_choices(self.root,request.get('important'))
         self.select_view(self.view)
         self.partial='';self.applied=None;self.sent=request
         self.steps=[request['id']] if request.get('drag') else []  # (none of the process before it: submit)
@@ -447,6 +550,7 @@ class Session(QtCore.QObject):
         # The view again, now that it is known whose: Denoised Beauty is XPU2's own (realtime), the beauty MoonRay's.
         self.select_view(self.view)
         self.show_through(getattr(self,'display_table',''))      # (the folder was emptied above)
+        self.look_through(getattr(self,'film',''))
         if self.xpu2_active:
             self.xpu2_isa=native.cpu_instruction_set()
             program=native.xpu2_program()
@@ -595,11 +699,8 @@ class Session(QtCore.QObject):
                 except (OSError,ValueError) as exc:
                     self.failed.emit('Cannot send scene update: '+str(exc));return
                 # Keep current/queued source files only; the native loader has closed older ones.
-                keep={str(v['id']) for v in (self.applied,self.sent,self.latest) if v}
-                for path in self.root.glob('*.rdla'):
-                    if path.name.split('.')[0] not in keep:
-                        try:path.unlink()
-                        except OSError:pass
+                from . import disk_work
+                disk_work.later(_clear_scenes,self.root,min(v['id'] for v in (self.applied,self.sent,self.latest) if v))
             elif parts[1]=='FRAME' or parts[1].startswith('FRAME_'):
                 key=parts[1][6:] if parts[1].startswith('FRAME_') else 'beauty'
                 if not key or not all(c.isalnum() or c=='_' for c in key):continue

@@ -98,7 +98,10 @@ directly, in MoonRay's own terms:
   MoonShine graph); Modo's layers and procedurals become MoonRay maps, some of them the plugin's own.
 - **Rendering it.** MoonRay runs as its own process, `moonray.exe`, MoonRay's command-line renderer. A patch adds a
   persistent mode (`MOONRAY_MODO_SESSION`, `native-port/persistent_session.inc`): the process stays up, takes each edit
-  as a small delta of the scene rather than the whole scene again, and renders progressively.
+  as a small delta of the scene rather than the whole scene again, and renders progressively. An edit that comes while a
+  frame is being prepared waits for it and for its first picture (a second at most): MoonRay cannot go back to a scene
+  whose preparation was broken off, and would have to load it whole again. The plugins a scene used stay loaded for as
+  long as the process runs, since the graphics card's structures still refer to them while a scene is let go.
 - **Seeing it.** Frames come back through shared memory to the MoonRay Preview, a Qt panel in Modo (Modo's CustomView,
   [CUSTOM_VIEW.md](CUSTOM_VIEW.md)), with line messages (`@@MODO_SESSION`) for progress and events. A render to a file
   writes EXRs as MoonRay does.
@@ -112,6 +115,19 @@ Modo's own memory, so a renderer that fails does not take Modo with it.
 XPU2 has not taken yet is written over by the next, so that it always goes on from where the mouse is. Every step's picture
 is shown, unless a newer one came first, and XPU2 draws it through a table of the display's colours itself, so that Modo
 only puts it on the screen. The scene stays as it was loaded: letting go sends the camera once more, not the scene.
+
+**Following an edit.** An edit is sorted by what it can change (`incremental.classify`). A light, a camera, a film or a Toon
+filter has the scene around the meshes read again; a material has its own Shader Tree entries read and no other's
+(`material_edit.py`); a move, the places of what moved. Only an edit that can change anything at all, such as a layer switched
+off, has the scene read whole. A material's value that is dragged goes to the renderer step by step in the same way. A film's own
+settings are no edit of the render at all where the preview's session makes the film itself (XPU2, MoonLightIPR): it is told of
+them alone and develops the picture it has again (`film_told.set_anew`, `panel._films_alone`).
+
+**The disk.** Modo stands still for as long as its own thread waits, and a look at a file that takes no time on a quiet disk takes
+a tenth to a third of a second on one that Windows is scanning. So nothing asks the disk on that thread while you edit or drag:
+an edit takes the scene's image files as they were found when it was read, and a thread beside it watches them and has the scene
+read again when one is saved anew (`textures.known_files`); the runtime's own files are remembered, and files no longer needed
+are deleted on a thread (`disk_work.py`).
 
 ## 3. The C++ adapter (`MoonRayGeometry.lx`)
 

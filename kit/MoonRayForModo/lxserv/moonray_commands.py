@@ -66,7 +66,17 @@ class OpenPreview(lxu.command.BasicCommand):
     def basic_Execute(self, msg, flags):
         if lx.service.Platform().IsHeadless():
             lx.throw(lx.symbol.e_CMD_DISABLED)
-        lx.eval('layout.createOrClose MoonRayForModoWindow MoonRayForModoLayout true "MoonRay Preview" width:1000 height:720 persistent:true style:palette')
+        window = 'layout.createOrClose MoonRayForModoWindow MoonRayForModoLayout %s "MoonRay Preview" width:1000 height:720 persistent:true style:palette'
+        lx.eval(window % 'true')
+        from moonray_modo.panel import live_panels
+        if not live_panels():
+            # Another view is in the window: Use Graph Editor in Current Viewport puts the graph there where it is the current
+            # one, and Modo keeps that in its layout, after it is closed too. The window then never had its preview again, and
+            # most of the MoonRay menu ended with Modo's "Failed". Opened anew, the window's view is the current one whatever
+            # was clicked last, and is given the preview back.
+            lx.eval(window % 'false')
+            lx.eval(window % 'true')
+            lx.eval('viewport.restore base.MoonRayForModoViewport false customview')
 
 
 if not lx.service.Platform().IsHeadless():
@@ -99,7 +109,8 @@ class PreviewPage(lxu.command.BasicCommand):
         widget = next((w for w in live_panels() if w.isVisible()), None)
         if widget is None:
             lx.eval('moonray.open')
-            widget = next(w for w in live_panels() if w.isVisible())
+            # (A preview put back in its window is there at once, and seen a moment later.)
+            widget = next((w for w in live_panels() if w.isVisible()), None) or live_panels()[-1]
         # The window does the rest: output renders, the scene dialogs, or selecting the Render
         # item, whose MoonRay properties hold the render settings.
         widget.run(self.dyna_String(0))

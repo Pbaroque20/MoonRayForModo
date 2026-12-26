@@ -1,20 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""Make the display filters' buffers of a kept preview frame again over its denoised beauty (denoised_filters),
-without touching the renderer."""
+"""Make the display filters' pictures of a kept preview frame over its denoised beauty (denoised_filters), each a buffer
+of its own beside the render's (entities.denoised_key), without touching the renderer."""
 from pathlib import Path
 import shutil
 import tempfile
 from PySide2 import QtCore
-from . import native
+from . import entities, native
 from . import terminal
-from .denoised_filters import program, remade, size, steps
+from .denoised_filters import PROGRAM, program, remade, size, steps
 
 
 class CachedFilters(QtCore.QObject):
-    """Makes the display filters' buffers of the kept frame again over its denoised beauty, once the denoiser has
-    made it, and puts them in the frame in place of those the render made. A filter that cannot be made so keeps the
-    render's picture, and a notice says why."""
+    """Makes the display filters' pictures of the kept frame over its denoised beauty, once the denoiser has made it, and
+    puts them in the frame beside those the render made. Where one cannot be made, a notice says why."""
 
     def __init__(self, cache):
         super().__init__(cache)
@@ -27,29 +26,53 @@ class CachedFilters(QtCore.QObject):
         self.process.errorOccurred.connect(self.error)
 
     def wanted(self, frame):
-        """The frame's buffers to make again, or none: no frame, one part way, MoonRay LS's, one with no denoised beauty
-        yet, or one whose filters are made already."""
+        """The frame's display filters to make over its denoised beauty, or none: no frame, one part way, MoonRay LS's, one
+        with no denoised beauty yet, or one whose filters are made already. Those the render made a picture of, and the
+        one looked at: MoonRay's realtime has the picture of the buffer looked at alone (outputs.preview)."""
         if frame is None or frame.get('partial') or self.cache.closed:
             return []
         snapshot = frame.get('snapshot') or {}
         if snapshot.get('_ipr') or 'denoised_beauty' not in frame['files'] or program(frame['runtime']) is None:
             return []
-        # Made already over this denoised picture (another denoiser's is another file).
-        if frame.get('denoised_filters') == str(frame['files']['denoised_beauty']):
-            return []
+        # Those made already over this denoised picture, or that could not be (another denoiser's is another file).
+        done = frame.get('filters_done', []) if frame.get('denoised_filters') == str(frame['files']['denoised_beauty']) else []
         try:
             keys = remade(snapshot, others=bool(frame.get('filter_inputs')))
         except (KeyError, ValueError):
             return []
-        return [key for key in keys if key in frame['files']]
+        return [key for key in keys if key not in done and (key in frame['files'] or entities.denoised_key(key) == self.cache.key)]
+
+    def cannot(self, frame):
+        """Why the filter looked at over the denoised beauty is not to be made of this frame, where that is not said yet."""
+        key = self.cache.key
+        if not entities.over_denoised(key) or frame is None or frame.get('partial') or self.cache.closed:
+            return None
+        files, snapshot = frame['files'], frame.get('snapshot') or {}
+        if 'denoised_beauty' not in files or key in files or snapshot.get('_ipr'):
+            return None
+        plain = entities.filter_buffer(key)
+        if frame.get('denoised_filters') == str(files['denoised_beauty']) and plain in frame.get('filters_done', []):
+            return None
+        if program(frame['runtime']) is None:
+            return 'this runtime has no %s. Install the runtime of this kit.' % PROGRAM
+        try:
+            if plain in remade(snapshot, others=True):
+                return 'this render kept none of the other outputs the filter reads.'
+        except (KeyError, ValueError):
+            pass
+        return 'this render was made without the filter. Render again.'
 
     def again(self):
-        """The frame has changed, or its denoised beauty has been made: its filters are made again where they are to be."""
+        """The frame has changed, its denoised beauty has been made, or another filter is looked at: what is to be made is."""
         if self.job is not None or self.cache.closed:
             return
         frame = self.cache.frame
         keys = self.wanted(frame)
         if not keys:
+            why = self.cannot(frame)
+            if why:
+                self.done(frame, str(frame['files']['denoised_beauty']), [entities.filter_buffer(self.cache.key)])
+                self.cache.notice.emit('Shown as rendered, not over the denoised beauty: ' + why)
             return
         beauty = Path(str(frame['files']['denoised_beauty']))
         measured = size(beauty)
@@ -64,7 +87,7 @@ class CachedFilters(QtCore.QObject):
                 self.cleanup(); return
             jobs, self.targets = made
             tool, args, self.expected = jobs[0]
-            self.job = (frame, str(frame['files']['denoised_beauty']))
+            self.job = (frame, str(frame['files']['denoised_beauty']), keys)
             env = QtCore.QProcessEnvironment()
             for key, value in native.environment(frame['runtime']).items():
                 env.insert(key, value)
@@ -80,35 +103,56 @@ class CachedFilters(QtCore.QObject):
     def finished(self, code, status):
         if self.job is None:
             return
-        frame, made = self.job
+        frame, made, keys = self.job
         if code or status != QtCore.QProcess.NormalExit or not all(Path(path).is_file() for path in self.targets.values()):
-            # Kept as the render made them, and not tried again for this denoised picture.
-            frame['denoised_filters'] = made
-            self.cleanup()
-            self.cache.notice.emit('Display filters shown as rendered, not over the denoised beauty: ' + (self.log.strip()[-300:] or 'the program failed'))
+            self.failed('Display filters not made over the denoised beauty: ' + (self.log.strip()[-300:] or 'the program failed'))
             return
         if self.cache.frame is frame and not self.cache.closed:
+            self.done(frame, made, keys)
             try:
                 import hashlib
                 mark = hashlib.sha1(made.encode('utf-8')).hexdigest()[:8]
                 for key, path in self.targets.items():
-                    kept = frame['folder'] / ('denoised-%s-%s.exr' % (mark, key))
+                    over = entities.denoised_key(key)
+                    kept = frame['folder'] / ('%s-%s.exr' % (over, mark))
                     shutil.copyfile(str(path), str(kept))
-                    frame.setdefault('rendered_filters', {}).setdefault(key, frame['files'][key])
-                    frame['files'][key] = kept
-                    frame.get('linear', {}).pop(key, None)
-                frame['denoised_filters'] = made
+                    frame['files'][over] = kept
+                    frame.get('linear', {}).pop(over, None)
                 self.cache.serial += 1; self.cache._request()
+                if entities.over_denoised(self.cache.key) and entities.filter_buffer(self.cache.key) in keys:
+                    names = {entities.filter_key(entity): entity['name'] for entity in entities.display_filters(frame['snapshot'])}
+                    self.cache.ready(names[entities.filter_buffer(self.cache.key)] + entities.DENOISED_NAME + ' ready')
+                # A graph that takes one of them can be made now.
+                self.cache.compositor.again()
             except OSError as exc:
                 self.cache.notice.emit('Cannot keep the display filters made over the denoised beauty: ' + str(exc))
         self.cleanup()
         if not self.cache.closed:
             self.again()
 
+    @staticmethod
+    def done(frame, made, keys):
+        """These filters are not to be made over this denoised picture (made, its file) again."""
+        if frame.get('denoised_filters') != made:
+            frame['denoised_filters'], frame['filters_done'] = made, []
+        frame['filters_done'] = frame['filters_done'] + list(keys)
+
+    def failed(self, words):
+        """They could not be made: said, and not tried again for this denoised picture. The render's own are shown in their
+        place (BufferCache._start), not those over another denoiser's picture."""
+        frame, made, keys = self.job
+        self.done(frame, made, keys)
+        for key in keys:
+            frame['files'].pop(entities.denoised_key(key), None)
+        self.cleanup()
+        self.cache.notice.emit(words)
+        if not self.cache.closed:
+            self.cache.serial += 1; self.cache._request()
+            self.again()
+
     def error(self, error):
         if error == QtCore.QProcess.FailedToStart and self.job is not None:
-            self.job[0]['denoised_filters'] = self.job[1]
-            self.cleanup(); self.cache.notice.emit('Cannot start the display filters: ' + self.process.errorString())
+            self.failed('Cannot start the display filters: ' + self.process.errorString())
 
     def cleanup(self):
         self.job = None; self.targets = {}

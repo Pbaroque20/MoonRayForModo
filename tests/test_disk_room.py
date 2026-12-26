@@ -98,6 +98,27 @@ class Said(unittest.TestCase):
             self.assertTrue(disk_room.full_error(text), text)
         self.assertFalse(disk_room.full_error('Scene missing'))
 
+    def test_the_drives_are_looked_at_beside_modo(self):
+        """The disk busy, Windows' answer took up to 0.7 s, Modo standing still for it every few seconds of a render."""
+        waiting = []
+        thread = lambda target, name, daemon: SimpleNamespace(start=lambda: waiting.append(target))
+        with mock.patch.object(disk_room.threading, 'Thread', thread), mock.patch.object(disk_room, 'short', return_value=self.found) as short:
+            look = disk_room.Look()
+            look.begin()
+            look.begin()
+            self.assertEqual((len(waiting), short.call_count, look.take()), (1, 0, None))
+            waiting.pop()()
+            self.assertEqual((look.take(), look.take()), (self.found, None), 'taken up once')
+            look.begin()
+            short.side_effect = RuntimeError('a drive that went')
+            waiting.pop()()
+            self.assertEqual(look.take(), [])
+            look.begin()
+            self.assertEqual(len(waiting), 1, 'and it goes on looking')
+        panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
+        watch = panel[panel.index('    def _watch_room(self):'):panel.index('    def _out_of_commands(self, slot):')]
+        self.assertNotIn('disk_room.short()', watch)
+
     def test_room_is_said_as_a_person_reads_it(self):
         self.assertEqual(disk_room.amount(90 * 1024 ** 2), '90 MB')
         self.assertEqual(disk_room.amount(int(1.42 * GB)), '1.4 GB')

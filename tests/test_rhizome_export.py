@@ -3,6 +3,7 @@
 """The Rhizome window's export (rhizome_window.export_job) hands the master the geometry's lists as binary, as the preview
 hands them to XPU2 (rdlb.py), and takes a reading the Scene cache kept (scene_reading). A tester's Lamborghini took
 minutes to export for Rhizome, every point formatted as text, where the preview started at once."""
+import importlib
 import sys
 import tempfile
 import types
@@ -80,16 +81,30 @@ class ExportJob(unittest.TestCase):
         return {'width': 64, 'height': 36, 'meshes': []}
 
     def scene_text(self, scene, width, height, samples, environment, output):
+        self.assertEqual(scene['_crypto_categories'], 'as the runtime has it')
         frame = round(self.selection.time * 24)
         if self.rdlb._SINK is not None and frame not in self.empty_frames:
             self.rdlb._SINK.objects['mesh'] = Record(b'points of frame %d' % frame)
             return '-- rdlb ["vertex_list"]\n'
         return 'vertex_list = {1, 2, 3}\n'
 
+    def told(self, scene, runtime):
+        self.assertEqual(runtime, 'the runtime')
+        scene['_crypto_categories'] = 'as the runtime has it'
+        return scene
+
     def export(self, frames, kept=None):
         settings = {'surface': 2, 'samples': 4, 'environment': 0.1}
         import moonray_modo
-        from moonray_modo import native, rdla, scene_reading, scene_setup
+
+        def found(name):
+            # As the window finds it, by the package's name and by Python's own table alike: a test before this one may have
+            # left the package with a module no longer in the table (sys.modules put back as it was), and what is patched
+            # there the window never sees.
+            module = importlib.import_module('moonray_modo.' + name)
+            setattr(moonray_modo, name, module)
+            return module
+        native, rdla, scene_reading, scene_setup = map(found, ('native', 'rdla', 'scene_reading', 'scene_setup'))
         # host reads Modo through its SDK (lxu.utils), which tests do not have: a stand-in with its snapshot.
         host = types.ModuleType('moonray_modo.host')
         host.snapshot = self.snapshot
@@ -101,6 +116,8 @@ class ExportJob(unittest.TestCase):
                 mock.patch.object(scene_setup, 'configure', lambda snapshot, held: snapshot), \
                 mock.patch.object(rdla, 'scene_text', self.scene_text), \
                 mock.patch.object(native, 'binary_geometry', lambda: self.binary), \
+                mock.patch.object(native, 'find_runtime', lambda chosen: 'the runtime'), \
+                mock.patch.object(native, 'told', self.told), \
                 mock.patch.object(scene_reading, 'key', lambda evaluated: ('frame', self.selection.time)), \
                 mock.patch.object(scene_reading, 'load', lambda key: kept), \
                 mock.patch.object(scene_reading, 'keep', lambda *a: None):

@@ -8,7 +8,9 @@ user, 2026-12-22: "treat denoiser prior to the film grain when vintage filter is
 denoise that grain". Where the denoiser has made its picture, each display filter that reads the beauty, itself or
 through other filters, is run again over the denoised picture by modo_display_filters.exe: MoonRay's own filters, run
 as MoonRay runs them (from the same beauty, its picture is MoonRay's own, bit for bit). The film's grain goes over the
-clean picture, after the denoiser, and is not denoised."""
+clean picture, after the denoiser, and is not denoised. In the preview that picture is a buffer of its own beside the
+render's, "dwVintageFilter + Denoise" (the user, 2026-12-24; entities.denoised_key); in a saved render it is in the
+denoised file, the render's own in the render's."""
 from pathlib import Path
 from . import entities
 
@@ -27,7 +29,7 @@ def is_beauty(name):
     return str(name).strip().lower() == 'beauty'
 
 
-def _reads(entity):
+def read_by(entity):
     """What a display filter reads, by the names its inputs were given."""
     attributes = entities.catalog()[entity['class']]['attributes']
     return [value for key, value in sorted((entity.get('parameters') or {}).items())
@@ -48,7 +50,7 @@ def sources(snapshot):
             return set()
         seen = seen | {entity['identity']}
         found = set()
-        for name in _reads(entity):
+        for name in read_by(entity):
             other = named.get(name)
             found |= walk(other, seen) if other is not None else {name}
         return found
@@ -60,6 +62,47 @@ def remade(snapshot, others=False):
     nothing else unless the render's other outputs are there to read (others)."""
     return [key for key, names in sources(snapshot).items()
             if any(is_beauty(name) for name in names) and (others or all(is_beauty(name) for name in names))]
+
+
+def item_inputs(name, item):
+    """What a display filter's item in Modo takes in: ((input, the name chosen for it), ...)."""
+    return tuple((key, str(item.channel(entities.CHANNEL_PREFIX + key).get() or ''))
+                 for key, attribute in sorted(entities.catalog()[name]['attributes'].items()) if attribute.get('interface') == 'RENDEROUTPUT')
+
+
+def of_items(items):
+    """A scene's display filters by name, with what they take in alone, from their items in Modo: (item name, item id, class,
+    item_inputs) of each."""
+    return [{'class': name, 'name': label, 'identity': identity, 'parameters': {key: value for key, value in inputs if value}}
+            for label, identity, name, inputs in sorted(items)]
+
+
+def buffers(items):
+    """The preview's buffers of a scene's display filters, ((name, buffer), ...) by name: each filter's picture as the
+    render makes it and, after it, the one over the denoised beauty where the filter is made from the beauty. items: as
+    of_items takes them."""
+    filters = of_items(items)
+    try:
+        over = remade({'entities': entities.completed_filters(filters, [])}, others=True)
+    except (KeyError, ValueError):
+        over = []
+    result = []
+    for entity in filters:
+        key = entities.filter_key(entity)
+        result.append((entity['name'], key))
+        if key in over:
+            result.append((entity['name'] + entities.DENOISED_NAME, entities.denoised_key(key)))
+    return tuple(result)
+
+
+def films(items):
+    """The buffers, among those of a scene's display filters (items: as of_items takes them), of the films a preview can make
+    itself (film_told)."""
+    from .film_told import made
+    try:
+        return set(made(entities.completed_filters(of_items(items), [])))
+    except (KeyError, ValueError):
+        return set()
 
 
 def variables(snapshot, width, height, output_file=None):

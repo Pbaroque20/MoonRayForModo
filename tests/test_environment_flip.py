@@ -29,7 +29,7 @@ class EnvironmentFlip(unittest.TestCase):
 
     def test_the_capture_mirrors_and_clears_the_transform(self):
         source = (KIT / 'moonray_modo/environments.py').read_text(encoding='utf-8')
-        self.assertIn("scale=[1.0,1.0],transformed=False,mirrored_from=str(path.resolve())", source)
+        self.assertIn("scale=[1.0,1.0],transformed=False,mirrored_from=str(textures.asset_path(path))", source)
         self.assertIn("['--flop'] if across", source)
         self.assertIn("['--flip'] if down", source)
 
