@@ -2489,7 +2489,7 @@ class Panel(Tools, QtWidgets.QWidget):
         scene=scene_reading.load(held_key)
         if scene is None:
             if kept:self._reading()  # the kept one is not what the scene, its files or the preferences now give
-            scene = scene_reading.read(held_key,lambda:host.snapshot(evaluated_geometry=evaluated,reuse_geometry=self._geometry_cache if reuse else None,refresh_materials=reuse=='materials' or isinstance(reuse,dict),dirty_meshes=reuse.get('dirty_meshes') if isinstance(reuse,dict) else None,shading_kept=isinstance(reuse,dict) and bool(reuse.get('shading_kept'))))
+            scene = scene_reading.read(held_key,lambda:host.snapshot(evaluated_geometry=evaluated,reuse_geometry=self._geometry_cache if reuse else None,refresh_materials=reuse=='materials' or isinstance(reuse,dict),edited=transform_items if reuse=='materials' else None,dirty_meshes=reuse.get('dirty_meshes') if isinstance(reuse,dict) else None,shading_kept=isinstance(reuse,dict) and bool(reuse.get('shading_kept'))))
         # A move: every mesh where its item now stands, but the copies read again with it (incremental.classify).
         if reuse=='transforms' or (isinstance(reuse,dict) and reuse.get('placements')):
             from .incremental import refresh_transforms
@@ -3516,7 +3516,7 @@ class Panel(Tools, QtWidgets.QWidget):
         try:reuse=classify(modo.Scene(),items,self._geometry_cache) if items else True
         except Exception:return None
         if not reuse:return None
-        return self._capture(reuse,items if reuse=='transforms' else None)
+        return self._capture(reuse,items if reuse in ('transforms','materials') else None)
 
     def _scene_now(self):
         """The scene as it stands, for a tool that only looks at it (the Texture Manager's images): the reading the
@@ -4065,7 +4065,7 @@ class Panel(Tools, QtWidgets.QWidget):
                     # Read once, and the shutter's ends asked of where the items stand: where nothing moves, that
                     # reading is the picture (its meshes not read a second time); else the scene is read with its motion.
                     from .animation import shutter_moves
-                    scene=first=self._capture(reuse,items if reuse=='transforms' else None);blurred=True
+                    scene=first=self._capture(reuse,items if reuse in ('transforms','materials') else None);blurred=True
                     try:
                         with host.by_engine(self._engine()):
                             moving=shutter_moves(self._geometry_cache,self._settings_values()['surface']==2) if self._geometry_cache is not None else None
@@ -4152,7 +4152,7 @@ class Panel(Tools, QtWidgets.QWidget):
                     fast=dict(step,_moved_alone=True);release_move=True
             if fast is not None:scene=fast
             elif not blurred:
-                scene = self._capture(reuse,items if reuse=='transforms' else None)
+                scene = self._capture(reuse,items if reuse in ('transforms','materials') else None)
                 # A step of a held drag read the usual way (move_only refused it: a dicing camera, something else moved):
                 # its camera read from the camera item, which Modo moves only at the release, so the step went back to
                 # where the drag began and the next came out again (the user, 2026-12-07: "they still snap back in
