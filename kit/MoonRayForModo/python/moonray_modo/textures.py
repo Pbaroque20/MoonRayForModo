@@ -174,6 +174,10 @@ def source_tiles(source):
             if path.is_file() for match in [pattern.match(path.name)] if match}
 
 
+# A number in a file's name that may be a UDIM tile's: 1000 to 1999, standing alone.
+_TILE = re.compile(r'(?<![0-9])(1[0-9]{3})(?![0-9])')
+
+
 def udim_set(path):
     """The UDIM set a chosen file is one tile of: its path with <UDIM> in place of the tile's number, and the tile numbers
     found beside it (sorted), or None. The number is a stand-alone run of four digits from 1001 to 1999 in the file's name
@@ -184,7 +188,7 @@ def udim_set(path):
     if '<UDIM>' in path.name or not path.parent.is_dir():
         return None
     best = None
-    for match in re.finditer(r'(?<![0-9])(1[0-9]{3})(?![0-9])', path.name):
+    for match in _TILE.finditer(path.name):
         if not 1001 <= int(match.group(1)) <= 1999:
             continue
         pattern = path.parent / (path.name[:match.start()] + '<UDIM>' + path.name[match.end():])
@@ -194,6 +198,18 @@ def udim_set(path):
     if best is None:
         return None
     return str(best[0]).replace('\\', '/'), best[1]
+
+
+def is_tile(path, pattern):
+    """Whether a file is a tile of a UDIM set (a path with <UDIM> in it), by its name, as source_tiles finds them."""
+    before, token, after = pattern.partition('<UDIM>')
+    return bool(token) and re.fullmatch(re.escape(before) + '1[0-9]{3}' + re.escape(after), path.replace('\\', '/')) is not None
+
+
+def same_image(paths):
+    """Whether image files are one image to a graph: a file alone, or tiles of one UDIM set. Told from their names, as they are
+    while they are dragged; udim_set looks beside the file for its tiles."""
+    return len({(os.path.dirname(path), _TILE.sub('<UDIM>', os.path.basename(path))) for path in paths}) == 1
 
 
 def folder_tiles(clips, scene_filename=None):

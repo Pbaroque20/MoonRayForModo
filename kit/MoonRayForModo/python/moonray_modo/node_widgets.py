@@ -7,7 +7,7 @@ from PySide2 import QtCore,QtGui,QtWidgets
 from shiboken2 import isValid
 from . import nodes,parameter_state
 
-from .file_inputs import file_parameter
+from .file_inputs import file_parameter,named_as_image
 from .scrub_field import ScrubSpinBox,ScrubIntBox
 
 TYPED=(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QComboBox,QtWidgets.QAbstractButton,QtWidgets.QPlainTextEdit)
@@ -87,6 +87,21 @@ def grid_brush():
     return QtGui.QBrush(tile)
 
 
+def dragged_files(event):
+    """The files a drag carries, by path, from Explorer or any program that drags files; [] for a drag of anything else."""
+    return [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+
+
+def answer_drag(event,taken):
+    """Answer a drag of files, and whether it is taken: as a copy whatever key is held, for with Shift Explorer offers to move its
+    files, and deletes them where that is accepted. One not taken is accepted all the same, as nothing to do: the pointer says no,
+    and Qt offers it to no widget around this one, Modo's own among them, as it does one that is ignored."""
+    action=QtCore.Qt.IgnoreAction
+    if taken:action=next((held for held in (QtCore.Qt.CopyAction,QtCore.Qt.LinkAction) if event.possibleActions()&held),action)
+    event.setDropAction(action);event.accept()
+    return action!=QtCore.Qt.IgnoreAction
+
+
 def curve(a,b):
     distance=max(50,abs(b.x()-a.x())*.5)
     path=QtGui.QPainterPath(a);path.cubicTo(a+QtCore.QPointF(distance,0),b-QtCore.QPointF(distance,0),b)
@@ -156,6 +171,9 @@ class GraphView(QtWidgets.QGraphicsView):
         # The marquee, from the point it began, and what was selected already where it adds to that; holding: the left button
         # is down on the canvas, and the list of properties waits for it to come up.
         self.band=None;self.band_from=None;self.band_base=[];self.holding=False
+        # Files dragged over the canvas (dragEnterEvent), None while there are none; what would take them (outline), and the
+        # item that outlines it.
+        self.dragged=None;self.outlined=None;self.drop_mark=None
         self.setRenderHint(QtGui.QPainter.Antialiasing);self.setDragMode(self.RubberBandDrag)
         # The whole view drawn again at each change: Qt's least update left a moved node's wire where it had been on a
         # tester's screen until something drew the whole view (a node deleted). A graph is small enough for it.
@@ -369,6 +387,42 @@ class GraphView(QtWidgets.QGraphicsView):
         elif what=='add':self.editor.quick_add(self.mapToScene(event.pos()),event.globalPos())
         elif what=='frame':self.editor.frame()
         elif what=='frame_all':self.editor.frame(everything=True)
+    # Files dragged from Explorer onto the canvas: images are the editor's to load (Editor.drop_target, drop_images), and every
+    # other file is refused here. An editor that loads none (the compositor's) leaves each drag to Qt, as any drag but one of files is.
+    def dragEnterEvent(self,event):
+        files=dragged_files(event) if hasattr(self.editor,'drop_images') else []
+        self.dragged=None
+        if not files:super().dragEnterEvent(event);return
+        from .textures import same_image
+        images=[path for path in files if named_as_image(path)]
+        self.dragged={'files':files,'taken':bool(images),'single':same_image(images)}
+        self.dragMoveEvent(event)
+    def dragMoveEvent(self,event):
+        if self.dragged is None:super().dragMoveEvent(event);return
+        taken=answer_drag(event,self.dragged['taken'])
+        self.outline(self.editor.drop_target(event.pos()) if taken and self.dragged['single'] else None)
+    def dragLeaveEvent(self,event):
+        if self.dragged is None:super().dragLeaveEvent(event);return
+        self.dragged=None;self.outline(None)
+    def dropEvent(self,event):
+        if self.dragged is None:super().dropEvent(event);return
+        dragged,self.dragged=self.dragged,None;self.outline(None)
+        if not answer_drag(event,dragged['taken']):return
+        editor,point=self.editor,self.mapToScene(event.pos())
+        target=editor.drop_target(event.pos()) if dragged['single'] else None
+        # Loaded once Explorer has its answer: it waits for this to return, and would hang on a message box of the editor's.
+        def load():
+            if not (isValid(self) and self.isVisible()):return
+            # The keys come to the canvas with the images: Ctrl+Z takes them off again, and is not Explorer's, undoing a file.
+            self.activateWindow();self.setFocus(QtCore.Qt.OtherFocusReason)
+            editor.drop_images(dragged['files'],point,target)
+        QtCore.QTimer.singleShot(0,load)
+    def outline(self,target):
+        """Outline what an image let go here would go to (Editor.drop_target; Node.drop_outline); None for nothing."""
+        if target==self.outlined and (target is None or isValid(self.drop_mark)):return
+        if self.drop_mark is not None and isValid(self.drop_mark):self.scene().removeItem(self.drop_mark)
+        self.outlined=target
+        self.drop_mark=self.editor.items[target[0]].drop_outline(target[1]) if target else None
 
 
 class VectorEdit(QtWidgets.QWidget):
