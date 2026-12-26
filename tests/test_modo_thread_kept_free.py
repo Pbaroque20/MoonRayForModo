@@ -21,7 +21,7 @@ from test_hide_commands import stubs  # noqa: E402
 
 
 class Folders(unittest.TestCase):
-    NAMES = ('publish_memory', 'publish', 'keep', 'forget', '_held_bytes', '_on_disk', '_prune')
+    NAMES = ('publish_memory', 'publish', 'keep', 'forget', '_held_bytes', '_on_disk', '_prune', '_remove')
 
     def cache(self):
         folder = tempfile.TemporaryDirectory()
@@ -33,7 +33,13 @@ class Folders(unittest.TestCase):
         cache.root.mkdir()
         self.source = Path(folder.name) / 'beauty.exr'
         self.source.write_bytes(b'x' * 32)
-        for name, function in functions('buffer_cache.py', *self.NAMES, uuid=uuid, shutil=shutil, Path=Path, QtCore=QT).items():
+        # Deleted on a thread, which here has done it as it is begun.
+        self.threads = []
+
+        def thread(target, name, daemon):
+            self.threads.append(daemon)
+            return SimpleNamespace(start=target, join=lambda wait: None)
+        for name, function in functions('buffer_cache.py', *self.NAMES, uuid=uuid, shutil=shutil, Path=Path, QtCore=QT, threading=SimpleNamespace(Thread=thread)).items():
             if name in self.NAMES:
                 setattr(cache, name, types.MethodType(function, cache))
         return cache
@@ -68,6 +74,7 @@ class Folders(unittest.TestCase):
         self.assertTrue(cache.frame['files']['beauty'].is_file())
         cache.forget()
         self.assertEqual(self.there(cache), [])
+        self.assertEqual(self.threads, [True] * 3, 'beside Modo, once for each')
 
     def test_one_that_cannot_go_yet_goes_later(self):
         cache = self.cache()

@@ -1661,9 +1661,13 @@ class Panel(Tools, QtWidgets.QWidget):
         rendering=bool(getattr(self,'_rendering',False))
         now=time.monotonic()
         if not rendering and getattr(self,'_disk_notice',None) is None:return
-        if rendering and now-getattr(self,'_room_checked',0.0)<disk_room.EVERY:return
-        self._room_checked=now
-        found=disk_room.short() if rendering else []
+        found=[]
+        if rendering:
+            # (Looked at beside Modo; what was found is taken up at a poll after.)
+            look=self.__dict__.setdefault('_room_look',disk_room.Look())
+            if now-getattr(self,'_room_checked',0.0)>=disk_room.EVERY:self._room_checked=now;look.begin()
+            found=look.take()
+            if found is None:return
         notice,status=disk_room.said(found,rendering,now-getattr(self,'_shown_at',now),self._renderer_name())
         if notice!=getattr(self,'_disk_notice',None):
             self._disk_notice=notice

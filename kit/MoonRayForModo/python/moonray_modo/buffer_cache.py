@@ -5,6 +5,7 @@ import hashlib
 import json
 import shutil
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 from . import terminal
@@ -46,6 +47,7 @@ class BufferCache(QtCore.QObject):
         # The pictures' folders there are on the disk (_on_disk), and whether the converter has written a view into one since
         # they were last counted (_prune).
         self.folders=set();self.converted=False
+        self.removing=None      # the thread deleting folders of pictures no longer held (_remove)
         self.process=QtCore.QProcess(self)
         terminal.watch(self.process,'Buffers')
         self.process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
@@ -429,11 +431,8 @@ class BufferCache(QtCore.QObject):
 
     def _prune(self):
         keep={entry['folder'] for entry in list(self.progressive_frames.values())+[self.frame,self.job['frame'] if self.job else None] if entry}
-        for folder in self.folders-keep:
-            try:shutil.rmtree(folder)
-            except FileNotFoundError:pass
-            except OSError:continue
-            self.folders.discard(folder)
+        gone=self.folders-keep
+        if gone:self.folders-=gone;self._remove(gone)
         # Bound converted views too; retain the current displayed image and in-flight file.
         if self.frame and self.converted:
             self.converted=self.job is not None
@@ -443,6 +442,17 @@ class BufferCache(QtCore.QObject):
                 if path not in keep_png:
                     try:path.unlink()
                     except OSError:pass
+
+    def _remove(self,folders):
+        """Folders of pictures no longer held deleted, on a thread: a render's buffers are 25 MB each at 1920 by 1080, and with the
+        disk busy their deletion held Modo for 3.6 s (2026-12-26). One in use still is counted again, for the next time."""
+        def remove():
+            for folder in folders:
+                try:shutil.rmtree(folder)
+                except FileNotFoundError:pass
+                except OSError:self.folders.add(folder)
+        self.removing=threading.Thread(target=remove,name='MoonRay pictures removed',daemon=True)
+        self.removing.start()
 
     def close(self):
         if self.closed:return
@@ -457,4 +467,7 @@ class BufferCache(QtCore.QObject):
             else:worker.deleteLater()
         if self.process.state()!=QtCore.QProcess.NotRunning:
             self.process.kill();self.process.waitForFinished(2000)
-        if not retired and self.process.state()==QtCore.QProcess.NotRunning:self.directory.cleanup()
+        if self.removing is not None:self.removing.join(2)
+        if not retired and self.process.state()==QtCore.QProcess.NotRunning:
+            try:self.directory.cleanup()
+            except OSError:pass
