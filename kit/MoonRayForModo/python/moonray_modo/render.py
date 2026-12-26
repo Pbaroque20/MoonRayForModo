@@ -925,18 +925,6 @@ class Renderer(QtCore.QObject):
             return film_told.line(snapshot,key,table or None)
         except (KeyError,OSError,TypeError,ValueError):return ''
 
-    def _xpu2_film(self,key):
-        """What XPU2's session is told of the film a buffer holds, for its realtime to be seen through (film.txt); '' where that
-        is no film, or not XPU2's to make: MoonRay's realtime, and any render, has a scene's display filters as outputs."""
-        active=getattr(self,'active',None)
-        if (not active or not self._filtering(key) or active.get('output') or active.get('moonlightipr') or not active['snapshot'].get('_realtime')
-                or not getattr(self,'pass_xpu2',False) or not native.xpu2_shows_film()):return ''
-        from .entities import filter_buffer,seen_through_vintage
-        # (Left to MoonRay since the pass began; or stopped, and the session gone with its picture.)
-        if xpu2_refusal(self.session,seen_through_vintage(active['snapshot'])) or (self.canceled and not self.session.running()):return ''
-        # The film over the denoised beauty is the same one: XPU2's realtime picture is the clean one, and grain goes over it.
-        return self._film_told(filter_buffer(key))
-
     def _film_table_due(self):
         """The display has been left alone: the table for the film looked at made, and the session told of it."""
         if self.closed or not self.film_key or not getattr(self,'active',None):return
@@ -953,11 +941,12 @@ class Renderer(QtCore.QObject):
         if key!=self.film_key:self.film_key,self.film_beauty,self.film_late=key,None,self.canceled
 
     def _film_made(self,key):
-        """Whether a buffer is the film the session makes: its row over the denoised beauty too, where the session's own
-        picture is the clean one (XPU2's realtime)."""
-        from .entities import denoised_key
+        """Whether a buffer is the film the session makes: over the beauty or the denoised one, whichever that is. XPU2's
+        realtime picture is the clean one for both; and one over the denoised beauty is looked for as the filter's own
+        until it has come (buffer_cache._start)."""
+        from .entities import filter_buffer
         film=getattr(self,'film_key','')
-        return bool(film) and key in (film,denoised_key(film))
+        return bool(film) and filter_buffer(key)==filter_buffer(film)
 
     def _film_shown(self,snapshot):
         """The film's picture came drawn, ready to be shown (display8_film): it is what is on screen from now on."""
@@ -1585,6 +1574,18 @@ class Renderer(QtCore.QObject):
             for path in base.parent.glob(base.name+'*'):
                 try:path.unlink()
                 except OSError:pass
+
+    def _xpu2_film(self,key):
+        """What XPU2's session is told of the film a buffer holds, for its realtime to be seen through (film.txt); '' where that
+        is no film, or not XPU2's to make: MoonRay's realtime, and any render, has a scene's display filters as outputs."""
+        active=getattr(self,'active',None)
+        if (not active or not self._filtering(key) or active.get('output') or active.get('moonlightipr') or not active['snapshot'].get('_realtime')
+                or not getattr(self,'pass_xpu2',False) or not native.xpu2_shows_film()):return ''
+        from .entities import filter_buffer,seen_through_vintage
+        # (Left to MoonRay since the pass began; or stopped, and the session gone with its picture.)
+        if xpu2_refusal(self.session,seen_through_vintage(active['snapshot'])) or (self.canceled and not self.session.running()):return ''
+        # The film over the denoised beauty is the same one: XPU2's realtime picture is the clean one, and grain goes over it.
+        return self._film_told(filter_buffer(key))
 
     def _select_view(self,key):
         if getattr(self,'using_moonlightipr',False):

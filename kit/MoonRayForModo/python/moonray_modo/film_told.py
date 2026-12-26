@@ -32,15 +32,6 @@ def made(filters):
     return found
 
 
-def listed(items):
-    """The buffers of the films a preview can make, among a scene's display filters as the preview's list was made from them
-    (denoised_filters.buffers)."""
-    try:
-        return set(made(entities.completed_filters(denoised_filters.of_items(items), [])))
-    except (KeyError, ValueError):
-        return set()
-
-
 def _of_category(snapshot, category):
     # (Not entities.checked, which looks over every item of the scene and its files: this is asked at each step of a drag.)
     catalog = entities.catalog()
