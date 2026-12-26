@@ -81,6 +81,8 @@ PLAYBACK_REST=0.35
 DRAFT_MOST=4500000
 # How long Modo's thread is left alone after an update of a followed scene, in lengths of that update.
 LIVE_REST=2.0
+# The longest reading (seconds) a value pulled in MoonLightIPR is followed with, where its material cannot be read alone.
+PULL_READ=0.4
 # What marks a scene sent as a step of a drag (MoonLightIPR's _drag, XPU2 RT's _xpu2_drag and _camera_delta): left out of
 # the scene kept as the one sent (_kept_capture), from which later scenes are made. So is _moved_alone's: the camera alone
 # moved, at rest (camera_text).
@@ -3903,15 +3905,15 @@ class Panel(Tools, QtWidgets.QWidget):
         # An animation playing in Modo is not followed frame by frame: the frame it stops on is rendered. A time
         # dragged by hand is another matter, and is followed as any drag is.
         if not self._time_settled() and not held:return
-        # MoonLightIPR follows a drag that only moves things (the camera, lights, items' places) step by step, as the
-        # scene's meshes are kept and packed away from Modo's thread; anything else dragged is rendered once the mouse is
-        # let go (below). Up to 0.5.3.1 every drag waited for the release: following one held Modo up more than it showed.
+        # MoonLightIPR follows a drag that moves things (the camera, lights, items' places) or pulls a material's value step
+        # by step, as the scene's meshes are kept and packed away from Modo's thread; anything else dragged is rendered once
+        # the mouse is let go (below). Up to 0.5.3.1 every drag waited for the release: following one held Modo up more than it showed.
         ipr=self._engine()=='moonlightipr'
         # XPU2 RT with Follow drags (_xpu2_drags): the viewport's camera is looked at during a drag as MoonLightIPR's is,
         # and each step sent as a move of the camera alone.
         xdrag=not ipr and self._xpu2_drags()
-        # A material's value pulled is followed by MoonRay's own realtime as well (_value_drags).
-        vdrag=xdrag or (held and not ipr and self._value_drags())
+        # A material's value pulled is followed by MoonLightIPR and by MoonRay's own realtime as well (_value_drags).
+        vdrag=xdrag or (held and (ipr or self._value_drags()))
         if held and ipr and not self._ipr_drags():
             # Drags not followed (Follow drags off, the default): what Modo tells of waits for the release.
             self.release_timer.start();return
@@ -3941,7 +3943,7 @@ class Panel(Tools, QtWidgets.QWidget):
             self._drag_count('rested');return
         # Keep host reads from competing with the Python writer during a drag. Notices stay queued.
         if held and self.preview_engine.currentData()=='moonray_ls' and getattr(self.renderer,'writer',None) is not None:return
-        if not held:self._live_drag_read=False
+        if not held:self._live_drag_read=self._pull_waits=False
         try:
             import modo
             full,items=self.changes.consume();time=lx.service.Selection().GetTime()
@@ -4017,8 +4019,10 @@ class Panel(Tools, QtWidgets.QWidget):
                 # up with: the sun of such a sky is shown where it was let go.
                 from .incremental import moves_sky
                 if moves_sky(modo.Scene(),items,self._geometry_cache):reuse=False;sky=True
-            if held and ipr and reuse not in (True,'transforms') and (reuse=='materials' or sky or getattr(self,'_live_drag_read',False)):
-                # MoonLightIPR follows moves alone: a material, a mesh's points or the scene read whole wait for the release.
+            if held and ipr and reuse not in (True,'transforms') and (
+                    getattr(self,'_pull_waits',False) if reuse=='materials' else sky or getattr(self,'_live_drag_read',False)):
+                # MoonLightIPR follows moves, and materials that can be read by themselves (below): a mesh's points or the
+                # scene read whole wait for the release.
                 # The scene is read whole once in a drag all the same (below), as what is told first (an item's first
                 # move, or an edit made before the drag) would otherwise have every step of it wait.
                 self._drag_count('waited: '+('the scene read whole' if full else 'settings or time changed' if changed
@@ -4201,10 +4205,18 @@ class Panel(Tools, QtWidgets.QWidget):
                     pulled=self._material_step(moved)
                     from .material_edit import WHY
                     self._drag_count('a material read alone' if pulled is not None else 'a material, the scene read: '+WHY[0])
+                if ipr and pulled is None and (self._geometry_cache or {}).get('_evaluated_data') is None:
+                    # Not to be read by itself: it waits for the release, as do the pull's next steps, not looked at again.
+                    # (In a scene read as Modo evaluates it, an edited layer's stacks alone are made anew: read below.)
+                    self._pull_waits=True
+                    self.changes.put_back(full,items);self.release_timer.start();return
             if fast is not None:scene=fast
             elif pulled is not None:scene=pulled
             elif not blurred:
+                reading=clock.perf_counter()
                 scene = self._capture(reuse,items if reuse in ('transforms','materials') else None)
+                # (A value pulled in MoonLightIPR, read the usual way: followed while that is quick.)
+                if held and ipr and reuse=='materials' and clock.perf_counter()-reading>PULL_READ:self._pull_waits=True
                 # A step of a held drag read the usual way (move_only refused it: a dicing camera, something else moved):
                 # its camera read from the camera item, which Modo moves only at the release, so the step went back to
                 # where the drag began and the next came out again (the user, 2026-12-07: "they still snap back in
@@ -4277,7 +4289,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 # (MoonRay is told of no drag: the mark has a step's picture shown though a newer step was sent.)
                 self._drag_count('sent')
                 self._drag_scene=None;self._drag_held=True;self._live_digest_pending=False
-                self._submit(dict(scene,_xpu2_drag=True),digest=('live-drag',object()))
+                self._submit(dict(scene,**{'_drag' if ipr else '_xpu2_drag':True}),digest=('live-drag',object()))
             else:
                 self._drag_scene=None
                 digest=self._digest(scene,timeless=self._engine()=='moonlightipr')

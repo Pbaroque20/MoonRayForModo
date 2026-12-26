@@ -139,7 +139,7 @@ class Tick(unittest.TestCase):
         self.assertIn("if reuse=='materials' and not settling and not released and self._materials_as_rendered(", self.tick)
         step = self.tick[self.tick.index("elif held and vdrag and reuse=='materials':"):]
         self.assertIn("self._drag_scene=None;self._drag_held=True", step[:700])
-        self.assertIn("self._submit(dict(scene,_xpu2_drag=True),digest=('live-drag',object()))", step[:800])
+        self.assertIn("self._submit(dict(scene,**{'_drag' if ipr else '_xpu2_drag':True}),digest=('live-drag',object()))", step[:800])
         # Every item the pull touched is among those the release reads.
         self.assertIn('moved.update(told)\n                if not carried', self.tick)
 
@@ -156,9 +156,25 @@ class Tick(unittest.TestCase):
                                            ipr_mode=types.SimpleNamespace(isChecked=lambda: realtime))
             with mock.patch.dict(sys.modules, {'moonray_modo.native': native}), mock.patch.object(moonray_modo, 'native', native, create=True):
                 self.assertIs(scope['_value_drags'](window), said, (xpu2, follows, engine, realtime))
-        self.assertIn('vdrag=xdrag or (held and not ipr and self._value_drags())', self.tick)
+        self.assertIn('vdrag=xdrag or (held and (ipr or self._value_drags()))', self.tick)
         # Something moved there, read the usual way: its picture is shown though a newer step was sent.
         self.assertIn('self._submit(dict(scene,_xpu2_drag=True) if vdrag and not xdrag else scene,digest=digest)', self.tick)
+
+    def test_moonlightipr_follows_a_value_where_it_can_be_read_by_itself(self):
+        """A colour dragged showed nothing in MoonLightIPR before the mouse was let go. One whose material cannot be read by itself still
+        waits, and is asked of Modo once in the drag, not at every look."""
+        held = self.tick.index("if held and ipr and reuse not in (True,'transforms') and (")
+        self.assertIn("getattr(self,'_pull_waits',False) if reuse=='materials' else sky or getattr(self,'_live_drag_read',False)):", self.tick[held:held + 260])
+        pulled = self.tick.index("if ipr and pulled is None and (self._geometry_cache or {}).get('_evaluated_data') is None:")
+        self.assertLess(held, pulled)
+        self.assertIn("self._pull_waits=True\n                    self.changes.put_back(full,items);self.release_timer.start();return", self.tick[pulled:pulled + 520])
+        # In a scene read as Modo evaluates it each step is read the usual way, for as long as that is quick.
+        self.assertIn("if held and ipr and reuse=='materials' and clock.perf_counter()-reading>PULL_READ:self._pull_waits=True", self.tick)
+        self.assertIn('if not held:self._live_drag_read=self._pull_waits=False', self.tick)
+        # Follow drags off: nothing is looked at before the release.
+        self.assertLess(self.tick.index('if held and ipr and not self._ipr_drags():'), held)
+        # Marked as MoonLightIPR's own steps are: one sample, shown though a newer one was sent.
+        self.assertIn("if (request.get('snapshot') or {}).get('_drag'):", source('_send', 'moonlightipr_session.py'))
 
     def test_a_steps_picture_is_shown_though_a_newer_was_sent(self):
         """render: a marked step's scene is kept by its number; persistent: the numbers whose pictures are handed on."""
@@ -170,7 +186,7 @@ class Tick(unittest.TestCase):
         self.assertIn("if request.get('drag') and getattr(self,'xpu2_active',False) and mode=='delta':command+='drag\\n'", dispatch)
 
     def test_nothing_else_is_asked_of_modo_for_a_step(self):
-        order = [self.tick.index(text) for text in ('if fast is not None:scene=fast', 'elif pulled is not None:scene=pulled', 'elif not blurred:\n                scene = self._capture(')]
+        order = [self.tick.index(text) for text in ('if fast is not None:scene=fast', 'elif pulled is not None:scene=pulled', 'elif not blurred:\n                reading=clock.perf_counter()\n                scene = self._capture(')]
         self.assertEqual(order, sorted(order))
         self.assertIn('if held and fast is None and pulled is None:', self.tick)
 

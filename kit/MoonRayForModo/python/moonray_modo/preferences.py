@@ -450,7 +450,7 @@ class Dialog(QtWidgets.QDialog):
                           "Render with MoonLightIPR (RT off) makes the picture at the active camera's resolution, as MoonRay's "
                           'Render does. Realtime keeps Realtime preview resolution, as XPU2 realtime does'))
         form.addRow(check('moonlightipr/follow_drags', 'Follow drags',
-                          'Realtime (RT on) follows a drag of the camera or of items as it happens: the picture stops sampling '
+                          "Realtime (RT on) follows a drag of the camera, of items or of a material's value as it happens: the picture stops sampling "
                           'when the mouse is pressed, shows each step of the drag at one sample a pixel, and samples to the end '
                           'once the mouse is let go. Off, the picture is rendered once the mouse is let go'))
         form.addRow(check('moonlightipr/hold_first', 'Hold at first samples',
