@@ -8,7 +8,8 @@ the scene, or one that does not trace the glass leaves it to MoonRay XPU and say
 the beauty and the Film buffer kept. Then MoonLightIPR, the same glass in it.
 Writes test-results/vintage-camera-gui/{beauty,film,moonlightipr}.png and report.json; Modo then quits.
 Another lens: MOONRAY_PROBE_LENS (its lens_model), its film MOONRAY_PROBE_FILM_WIDTH (mm), a square picture
-MOONRAY_PROBE_SQUARE=1, and MOONRAY_PROBE_OUT another folder for the results."""
+MOONRAY_PROBE_SQUARE=1, and MOONRAY_PROBE_OUT another folder for the results; MOONRAY_PROBE_XPU2_RUNTIME an XPU2 to test in
+place of the kit's."""
 import json
 import os
 import pathlib
@@ -154,7 +155,19 @@ def step(name):
     return entry
 
 
+def own_xpu2():
+    """MOONRAY_PROBE_XPU2_RUNTIME: XPU2 from there, not from the test profile's kit, whose runtimes no launch refreshes. The
+    devices, asked as the window opened, are asked again of that one."""
+    if os.environ.get('MOONRAY_PROBE_XPU2_RUNTIME'):
+        from moonray_modo import devices, native
+        native.xpu2_runtime = lambda: pathlib.Path(os.environ['MOONRAY_PROBE_XPU2_RUNTIME'])
+        native._XPU2_AVAILABLE[:] = []
+        result['xpu2_runtime'] = os.environ['MOONRAY_PROBE_XPU2_RUNTIME']
+        result['devices'] = [devices.listed(again=True), devices.mode()]
+
+
 def first():
+    own_xpu2()
     p = held['panel'] = panel()
     p.renderer.image_object.connect(caught)
     p.renderer.image_ready.connect(caught)
