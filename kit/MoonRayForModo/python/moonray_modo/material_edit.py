@@ -148,6 +148,26 @@ def touched(scene, edited, cached, time, worn):
     return tags, read
 
 
+def layers_edited(scene, edited, read_at, time):
+    """The items of an edit that are in stacks of the Shader Tree, for a scene read as Modo evaluates it, whose materials are made
+    for each stack its surfaces wear (evaluated.assign_materials); None where all are to be made anew (WHY says why). read_at:
+    the moment of the reading it goes on from."""
+    WHY[0] = '' if read_at == time else 'another moment'
+    found = set()
+    try:
+        for identity in edited if not WHY[0] else ():
+            item = scene.item(identity)
+            if read_anyway(item):
+                continue
+            WHY[0] = beyond(item)
+            if WHY[0]:
+                break
+            found.add(identity)
+    except (LookupError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+        WHY[0] = str(exc) or type(exc).__name__
+    return None if WHY[0] else found
+
+
 def concerned(read, tags, library):
     """The tags whose materials an edit of these may have changed: these, and any that holds one of the MoonRay materials read
     again (library, by item) as an input. None for all."""

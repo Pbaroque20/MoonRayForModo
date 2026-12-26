@@ -301,21 +301,29 @@ def without_cache_fur(found):
                                              and str(entry.get('source_item') or '') in grown)]
 
 
-def evaluated_extras(found, scene, warnings):
+def evaluated_extras(found, scene, warnings, data=None):
     """Read with Modo's evaluated geometry, the extra geometry its render cache gave (and fur), with the curves and loose
     points of line meshes it does not give: a mesh of LINE or curve polygons with its object overrides' Curves on, hair
     grown from guides, points to render. Without them they were left out of every evaluated reading (the geometry soak,
-    2026-12-01: its curve and hair cells rendered empty). Entries of an item the render cache gave are kept as it gave them."""
+    2026-12-01: its curve and hair cells rendered empty). Entries of an item the render cache gave are kept as it gave them.
+    data: the reading (_evaluated_data) they are kept in, and taken from again by an edit of materials (_snapshot)."""
     from .extra_geometry import collect as collect_extra
     from . import properties
     found = without_cache_fur(found)
     given = {str(entry.get('source_item') or str(entry.get('identity', '')).split('|')[0]) for entry in found}
-    try:
-        more = collect_extra(scene, warnings, properties.scene_settings().get('production', {}))
-    except (LookupError, RuntimeError, TypeError, ValueError) as exc:
-        warnings.append('Curves and points of line meshes were not read: %s' % exc)
-        return list(found)
-    return list(found) + [entry for entry in more if str(entry.get('source_item') or '') not in given]
+    if data is not None and '_lines' in data:
+        more, said = data['_lines']
+        warnings.extend(said)
+    else:
+        told = len(warnings)
+        try:
+            more = collect_extra(scene, warnings, properties.scene_settings().get('production', {}))
+        except (LookupError, RuntimeError, TypeError, ValueError) as exc:
+            warnings.append('Curves and points of line meshes were not read: %s' % exc)
+            return list(found)
+        if data is not None:
+            data['_lines'] = ([dict(entry) for entry in more], warnings[told:])
+    return list(found) + [dict(entry) for entry in more if str(entry.get('source_item') or '') not in given]
 
 
 def dome_light(item, warnings):
@@ -1463,6 +1471,8 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             else:
                 data=dict(cached,surfaces=[dict(v) for v in cached['surfaces']]) if cached else evaluated.capture(lx.service.Selection().GetTime(),displaced=displaced)
             data['_modo_displaced']=displaced
+            # (The curves and points of line meshes are read again but for an edit of materials: evaluated_extras.)
+            if dirty_meshes:data.pop('_lines',None)
             result['_evaluated_data']=data
             # Scene Proxies' surfaces once each, shaded by their own scenes.
             evaluated.proxies(data, scene, lx.service.Selection().GetTime(), warnings, displaced=displaced)
@@ -1471,7 +1481,9 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             # where Modo told of nothing at all since the last reading (geometry_cache's quiet reading).
             from . import geometry_cache
             quiet = not cached and bool(geometry_cache.LAST.get('quiet'))
-            result['materials'] = evaluated.assign_materials(data, scene, warnings, shading_kept=shading_kept or quiet)
+            # (cached: only the stacks of an edited layer or material are made anew.)
+            layers = material_edit.layers_edited(scene, edited, reuse_geometry.get('time'), lx.service.Selection().GetTime()) if cached and edited and not dirty_meshes else None
+            result['materials'] = evaluated.assign_materials(data, scene, warnings, shading_kept=shading_kept or quiet, before=cached, edited=layers)
             from . import shader_library
             result['materials'], _ = shader_library.mend(result['materials'], library, warnings, material_names(scene))
             shader_library.attach_dependencies(result['materials'],library)
@@ -2017,7 +2029,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     # a reading kept from the last let go first.
     reusing=reuse_geometry is not None and not dirty_meshes and not (evaluated_geometry and refresh_materials)
     if not evaluated_geometry and not reusing:result['meshes']=[m for m in result['meshes'] if '|tube|' not in str(m.get('identity',''))]
-    result['extra_geometry']=reuse_geometry.get('extra_geometry',[]) if reuse_geometry is not None and not dirty_meshes and not (evaluated_geometry and refresh_materials) else evaluated_extras(result.get('extra_geometry',[])+furs_extra(scene,warnings,result['meshes']),scene,warnings) if evaluated_geometry else collect_extra(scene,warnings,properties.scene_settings().get('production',{}),tubes=result['meshes'])
+    result['extra_geometry']=reuse_geometry.get('extra_geometry',[]) if reuse_geometry is not None and not dirty_meshes and not (evaluated_geometry and refresh_materials) else evaluated_extras(result.get('extra_geometry',[])+furs_extra(scene,warnings,result['meshes']),scene,warnings,result.get('_evaluated_data')) if evaluated_geometry else collect_extra(scene,warnings,properties.scene_settings().get('production',{}),tubes=result['meshes'])
     from .extra_geometry import without_fur_bases
     # A Fur material that grows nothing is most often on a mesh that is hidden or set not to render: said, since
     # nothing else does.
