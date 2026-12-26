@@ -11,6 +11,9 @@ from . import terminal
 
 EXECUTABLE = 'moonlightipr_session.exe'
 PROGRAM = 'MoonLightIPRKernel.ptx'
+# The device program for a scene seen through a dwVintageCamera's glass, of the few there are the one that serves any
+# (tools/compile_moonlightipr_variants.py, LENS).
+GLASS_PROGRAM = 'MoonLightIPRKernel_f255.ptx'
 
 
 def directory(runtime):
@@ -42,6 +45,12 @@ def supported(directory):
     if found:
         _SUPPORTED.add(str(directory))
     return found
+
+
+def traces_glass(directory):
+    """Whether the MoonLightIPR of a folder traces a dwVintageCamera's lens glass by glass (GLASS_PROGRAM). One without that
+    program draws a thin lens as wide in its place, which stands where the film does (renderer.cpp, Impl::lensKernel)."""
+    return bool(directory) and (Path(directory) / GLASS_PROGRAM).is_file()
 
 
 def rejected(reason):
@@ -120,6 +129,10 @@ class Packer(QtCore.QThread):
             with WRITING:
                 payload, keys, warnings = moonlightipr_scene.pack(request['snapshot'], request['width'], request['height'],
                     request['environment'], self.known, request['samples'], request['denoise'], request['runtime'])
+            from .entities import seen_through_vintage, traced_vintage
+            # (The first of the three asks little; the last checks every item of the scene.)
+            if seen_through_vintage(request['snapshot']) and not traces_glass(request['directory']) and traced_vintage(request['snapshot']):
+                warnings = warnings + ["MoonLightIPR draws the dwVintageCamera's lens as a thin one: its runtime has no program that traces the glass (%s)." % GLASS_PROGRAM]
             self.path.write_bytes(payload)
             self.ended = time.perf_counter()
             self.outcome = (keys, warnings, '')

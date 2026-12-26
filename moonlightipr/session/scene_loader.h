@@ -10,6 +10,8 @@
 #include <unordered_map>
 #include <vector>
 
+namespace lenstrace { struct Table; }   // vintage/lens_table.h
+
 namespace moonlightipr {
 
 struct SceneSettings {
@@ -49,6 +51,9 @@ private:
     uint32_t environmentImageWidth[ENVIRONMENT_PARTS] = {}, environmentImageHeight[ENVIRONMENT_PARTS] = {};
     std::shared_ptr<std::vector<float>> environmentImage[ENVIRONMENT_PARTS];   // RGB, top row first, centre column facing -Z
     uint64_t generation = 0;
+    // The dwVintageCamera's lens as it was last set up, for a scene that has it again: while the camera moves nothing of it
+    // is worked out or sent to the graphics card.
+    std::shared_ptr<const lenstrace::Table> lens;
 };
 
 }

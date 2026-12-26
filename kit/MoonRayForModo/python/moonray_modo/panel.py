@@ -982,10 +982,13 @@ class Panel(Tools, QtWidgets.QWidget):
         camera that the user is on")."""
         kept=getattr(self,'_kept_capture',None);scene=self._asset_scene
         if kept and kept.get('camera') and getattr(self,'_kept_reading',0)>getattr(self,'_asset_reading',0):scene=kept
-        # MoonLightIPR's picture is a pinhole's whatever the lens; MoonRay's is through a dwVintageCamera's glass.
-        if getattr(getattr(self,'renderer',None),'using_moonlightipr',False):return scene
+        # Every renderer's picture is through a dwVintageCamera's glass, but for a MoonLightIPR's that does not trace it.
         from .focus import through_glass
-        return through_glass(scene)
+        seen=through_glass(scene);renderer=getattr(self,'renderer',None)
+        if seen is not scene and getattr(renderer,'using_moonlightipr',False):
+            from .moonlightipr_session import traces_glass
+            if not traces_glass(renderer.moonlightipr.directory):return scene
+        return seen
 
     def focus_at(self,point):
         """Set the focus distance of the camera rendered through to the surface under a point of the image: the setting it

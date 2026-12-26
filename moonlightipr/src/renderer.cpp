@@ -143,6 +143,10 @@ struct Mesh {
 };
 const size_t HOST_MESH_TRIANGLES = 100000;
 
+// In a kernel's number beside its features: it traces a vintage lens (kernel.cu's ML_LENS; Impl::lensKernel). The kernels
+// themselves do not know of it.
+const unsigned LENS_KERNEL = FEATURE_ALL + 1;
+
 // OptiX's test of a ray against a curve is made for one set of build flags, so every set of curves is built with
 // these, whether or not it changes shape during the shutter.
 const unsigned CURVE_BUILD_FLAGS = OPTIX_BUILD_FLAG_ALLOW_UPDATE | OPTIX_BUILD_FLAG_ALLOW_COMPACTION | OPTIX_BUILD_FLAG_PREFER_FAST_TRACE;
@@ -476,6 +480,15 @@ struct Renderer::Impl {
     // Where OptiX keeps compiled kernels, and the list of those this machine's scenes have used (usedKernels).
     std::string cacheFolder;
     unsigned kernelFeatures = FEATURE_ALL;
+    // The vintage lens the camera's rays are traced through (Renderer::setLens), and its copy on the graphics card.
+    std::shared_ptr<const std::vector<uint32_t>> lens;
+    Buffer lensBlock;
+    // The features last asked of specialize, and whether for a lens: one given or taken away since asks for another kernel.
+    unsigned wantedFeatures = 0;
+    bool wantedLens = false;
+    // The features of each kernel there is for a vintage lens, once looked for (lensKernel).
+    std::vector<unsigned> lensKernels;
+    bool lensKernelsRead = false;
 
     ~Impl() {
         if (launched) cudaEventDestroy(launched);
@@ -503,8 +516,34 @@ struct Renderer::Impl {
         return dot == std::string::npos ? kernelPath : kernelPath.substr(0, dot) + suffix + kernelPath.substr(dot);
     }
 
+    // The kernel for a vintage lens that has these features and the fewest others. One is not made for every set, as they are
+    // for other cameras: a few are, and one with them all (tools/compile_moonlightipr_variants.py). Where there is none, the
+    // features as they were given, the camera's thin lens drawn.
+    unsigned lensKernel(unsigned features) {
+        if (!lensKernelsRead) {
+            lensKernelsRead = true;
+            for (unsigned made = 0; made <= FEATURE_ALL; ++made)
+                if (std::ifstream(variantPath(made | LENS_KERNEL)).good()) lensKernels.push_back(made);
+            if (lensKernels.empty())
+                std::cerr << "MoonLightIPR draws a vintage lens as a thin one: its kernels are not beside " << kernelPath << std::endl;
+        }
+        const auto count = [](unsigned bits) {
+            unsigned set = 0;
+            for (; bits; bits &= bits - 1) ++set;
+            return set;
+        };
+        unsigned best = features;
+        for (unsigned made : lensKernels)
+            if ((made & features) == features && (!(best & LENS_KERNEL) || count(made) < count(best & FEATURE_ALL))) best = made | LENS_KERNEL;
+        return best;
+    }
+
     void specialize(unsigned features) {
-        if (std::getenv("MOONLIGHTIPR_FULL_KERNEL")) features = FEATURE_ALL;
+        wantedFeatures = features;
+        wantedLens = lens != nullptr;
+        if (std::getenv("MOONLIGHTIPR_FULL_KERNEL")) features |= FEATURE_ALL;
+        // LENS_KERNEL is in a number of usedKernels alone (prepareKernel); a scene has its lens.
+        if (lens || (features & LENS_KERNEL)) features = lensKernel(features & FEATURE_ALL);
         std::string path = kernelPath;
         if (features != FEATURE_ALL) {
             const std::string candidate = variantPath(features);
@@ -527,7 +566,7 @@ struct Renderer::Impl {
         std::vector<uint32_t> found{0};
         std::ifstream list(usedList());
         for (unsigned features; list >> features;)
-            if (features <= FEATURE_ALL && std::find(found.begin(), found.end(), features) == found.end()) found.push_back(features);
+            if (features <= (FEATURE_ALL | LENS_KERNEL) && std::find(found.begin(), found.end(), features) == found.end()) found.push_back(features);
         return found;
     }
 
@@ -542,6 +581,7 @@ struct Renderer::Impl {
     // The kernel a launch runs: the plain one where no scene has chosen one yet.
     void ready() {
         if (!pipeline) specialize(0);
+        else if (wantedLens != (lens != nullptr)) specialize(wantedFeatures);
     }
 
     // Runs OptiX's compile tasks on a pool of threads until none is left: each task may give more to run.
@@ -982,7 +1022,7 @@ struct Renderer::Impl {
         params.lensAngle = camera.bladeAngle;
         // The bokeh image as running sums: down its rows, then across each, each ending at 1; made again only when the
         // image changes. An image with nothing bright in it is no bokeh image.
-        const uint32_t n = camera.bokehSize;
+        const uint32_t n = lens ? 0 : camera.bokehSize;
         if (!n || camera.bokeh.size() != size_t(n) * n) {
             params.bokeh = 0;
             params.bokehSize = 0;
@@ -1014,6 +1054,9 @@ struct Renderer::Impl {
                 bokehMade.clear();
             }
         }
+        // A vintage lens, which has an iris of its own, takes its place.
+        params.lens = lens ? 1u : 0u;
+        if (lens) params.bokeh = lensBlock.ptr;
         params.cameraProjection = camera.projection <= 3 ? camera.projection : 0;
         std::copy(camera.projectionValues, camera.projectionValues + 4, params.cameraProjectionValues);
         // Rows count upward from the picture's foot; the region's top and bottom are measured from its head.
@@ -2654,6 +2697,16 @@ void Renderer::setCameraMotion(const Camera* close) {
     impl->restart();
 }
 
+void Renderer::setLens(std::shared_ptr<const std::vector<uint32_t>> words) {
+    if (words && words->empty()) words.reset();
+    // The one there already, as while the camera moves (SceneLoader holds on to it): nothing to send.
+    if (words == impl->lens) return;
+    impl->lens = std::move(words);
+    if (impl->lens) impl->lensBlock.upload(*impl->lens);
+    impl->updateCamera();
+    impl->restart();
+}
+
 void Renderer::setWorkingSpace(const float* matrix) {
     impl->params.working = matrix != nullptr;
     if (matrix) std::copy(matrix, matrix + 9, impl->params.workingMatrix);
@@ -3081,7 +3134,7 @@ void Renderer::readPass(uint32_t pass, float* rgb) {
 
 void Renderer::synchronize() { ML_CHECK(cudaDeviceSynchronize()); }
 
-void Renderer::prepareKernel(uint32_t features) { impl->specialize(features & FEATURE_ALL); }
+void Renderer::prepareKernel(uint32_t features) { impl->specialize(features & (FEATURE_ALL | LENS_KERNEL)); }
 
 std::vector<uint32_t> Renderer::usedKernels() const { return impl->used(); }
 

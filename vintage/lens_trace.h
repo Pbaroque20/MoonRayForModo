@@ -21,10 +21,13 @@
 #if !defined(__CUDACC_RTC__)
 #include <math.h>
 #endif
+// What its functions are marked with, where the program that includes it has not said.
+#ifndef LENS_HD
 #if defined(__CUDACC__)
 #define LENS_HD __host__ __device__
 #else
 #define LENS_HD
+#endif
 #endif
 // The namespace whose cosf, sinf and expf are called: XPU2 names its own (sample_stream.h), the same to the bit on a card
 // and on a processor.

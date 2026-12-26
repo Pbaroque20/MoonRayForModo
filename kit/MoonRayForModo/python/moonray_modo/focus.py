@@ -179,10 +179,10 @@ def _chunks_of(mesh, vertices, faces):
 
 
 def through_glass(scene):
-    """The scene as a dwVintageCamera's traced lens shows it, for picking in MoonRay's picture of it: its camera moved to
-    where the glass stands, in front of the film by as far as a thin lens focused there throws its image, and as long a
-    lens. The scene itself where it is seen through another camera, or this one traces no glass (Trace vintage optics
-    off).
+    """The scene as a dwVintageCamera's traced lens shows it, for picking in a picture that traced it, and for the lines of
+    a draft of it (moonlightipr_scene): its camera moved to where the glass stands, in front of the film by as far as a
+    thin lens focused there throws its image, and as long a lens. The scene itself where it is seen through another
+    camera, or this one traces no glass (Trace vintage optics off).
 
     Picked through a pinhole at the film, as other cameras are, a thing half a metre to ten metres away was missed by
     4.5 % of the picture's width on average over the twenty lenses, and by 8 % at the Helios's worst: the Focus tool
@@ -198,10 +198,13 @@ def through_glass(scene):
     far = max(float(entities.value(entity, 'dof_focus_distance')), entities.vintage_nearest(entity))
     # Film to thing is far = near + the rest, with 1/near + 1/rest = 1/focal: the nearer root.
     near = (far - math.sqrt(max(0.0, far * far - 4.0 * focal * far))) / 2.0
-    camera = scene['camera']
-    matrix = [float(value) for value in camera.get('matrix', IDENTITY)]
-    matrix[12:15] = [matrix[12 + a] - near * matrix[8 + a] for a in range(3)]
-    return dict(scene, camera=dict(camera, matrix=matrix, focal_mm=near * 1000.0, film_behind=near))
+    camera = dict(scene['camera'], focal_mm=near * 1000.0, film_behind=near)
+    for key in ('matrix', 'matrix_close'):
+        if key == 'matrix' or camera.get(key):
+            matrix = [float(value) for value in camera.get(key, IDENTITY)]
+            matrix[12:15] = [matrix[12 + a] - near * matrix[8 + a] for a in range(3)]
+            camera[key] = matrix
+    return dict(scene, camera=camera)
 
 
 def target(scene, distance):

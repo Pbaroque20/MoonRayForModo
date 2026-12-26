@@ -2,20 +2,47 @@
 # Copyright 2026 Raphael Tobar
 """The dwVintageCamera's lens as XPU2 and MoonLightIPR trace it (vintage/lens_trace.h, lens_table.h): the same rays,
 light and differentials as MoonRay's own (vintage/helios.h), in single precision."""
+import importlib.util
 import os
 import pathlib
 import re
+import struct
 import subprocess
+import sys
 import tempfile
+import types
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
+from moonray_modo import entities, focus, moonlightipr_scene  # noqa: E402
+
 XPU2 = ROOT / 'xpu2/interactive'
 COMPILER = ROOT / 'toolchain/msys64/ucrt64/bin/g++.exe'
 
 
 def read(path):
     return (ROOT / path).read_text(encoding='utf-8')
+
+
+def cut(text, start, end):
+    """A piece of a source: from where start is in it to the first end after that, both kept."""
+    at = text.index(start)
+    return text[at:text.index(end, at) + len(end)]
+
+
+def run(case, source, folders, *given):
+    """A C++ program built and run by itself: what it printed. case: the test, which fails where it does."""
+    env = dict(os.environ, PATH=str(COMPILER.parent) + os.pathsep + os.environ.get('PATH', ''))
+    with tempfile.TemporaryDirectory() as folder:
+        path, exe = pathlib.Path(folder) / 'check.cpp', pathlib.Path(folder) / 'check.exe'
+        path.write_text(source, encoding='utf-8')
+        built = subprocess.run([str(COMPILER), '-std=c++17', '-O2', '-ffp-contract=off', '-Wall', '-Wextra'] + ['-I' + str(ROOT / f) for f in folders]
+                               + [str(path), '-o', str(exe)], capture_output=True, text=True, env=env)
+        case.assertEqual(built.returncode, 0, built.stderr[-3000:])
+        ran = subprocess.run([str(exe)] + [str(g) for g in given], capture_output=True, text=True, env=env)
+        case.assertEqual(ran.returncode, 0, ran.stdout)
+        return ran.stdout
 
 
 # Every lens helios.h has, and what goes in front of one, each sample traced twice with the same random numbers; then
@@ -305,15 +332,7 @@ int main() {
 class Arithmetic(unittest.TestCase):
     @unittest.skipUnless(COMPILER.is_file(), 'Native compiler required')
     def test_a_sample_is_moonrays(self):
-        env = dict(os.environ, PATH=str(COMPILER.parent) + os.pathsep + os.environ.get('PATH', ''))
-        with tempfile.TemporaryDirectory() as folder:
-            source, exe = pathlib.Path(folder) / 'check.cpp', pathlib.Path(folder) / 'check.exe'
-            source.write_text(CHECK, encoding='utf-8')
-            built = subprocess.run([str(COMPILER), '-std=c++17', '-O2', '-ffp-contract=off', '-Wall', '-Wextra', '-I', str(ROOT / 'xpu2/interactive'),
-                                    '-I', str(ROOT / 'vintage'), str(source), '-o', str(exe)], capture_output=True, text=True, env=env)
-            self.assertEqual(built.returncode, 0, built.stderr[-3000:])
-            ran = subprocess.run([str(exe)], capture_output=True, text=True, env=env)
-            self.assertEqual(ran.returncode, 0, ran.stdout)
+        run(self, CHECK, ('xpu2/interactive', 'vintage'))
 
     def test_a_setting_more_stops_the_build(self):
         # lens_trace.h follows helios.h by hand: a term more there must not go untraced here in silence.
@@ -372,6 +391,299 @@ class Xpu2(unittest.TestCase):
 
     def test_rhea_leaves_it_to_xpu2_and_says_so(self):
         self.assertIn('if (surface::tracesLens(c)) return "the camera\'s vintage lens', read('rhea/rhea_realtime.h'))
+
+
+# MoonLightIPR's own functions, cut out of its sources (@LOADER@, @KERNEL@) and built for a processor. The lens a packed
+# scene holds, printed as its session reads it; then its kernel's rays through that lens, from a camera placed and turned,
+# against helios.h's: where they start, which way they go, their light, and where the camera's clipping planes cut them.
+MOONLIGHTIPR = r'''
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include "lens_table.h"
+#define __forceinline__ inline
+#define __device__
+struct float3 {
+    float x, y, z;
+};
+inline float3 make_float3(float x, float y, float z) { return {x, y, z}; }
+using std::isfinite;
+#include "vec.h"
+
+struct Seed {
+    const float* next;
+};
+ML_INLINE float rnd(Seed& seed) { return *seed.next++; }
+struct {
+    float cameraOrigin[3], cameraU[3], cameraV[3], cameraW[3], cameraShift[2];
+    float cameraNear, cameraFar;
+    unsigned cameraProjection, sample, lens;
+    uintptr_t bokeh;
+} params;
+#define ML_LENS 1
+@KERNEL@
+@LOADER@
+
+helios::V turned(const helios::V* axes, helios::V v) { return axes[0] * v.x + axes[1] * v.y + axes[2] * v.z; }
+double length(helios::V v) { return std::sqrt(v.dot(v)); }
+helios::V exact(float3 v) { return {v.x, v.y, v.z}; }
+
+int main(int, char** given) {
+    Reader in(given[1]);
+    float unit = 0;
+    helios::Options o = vintageLens(in, unit);
+    std::printf("%d %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %d %d %d", o.model, unit, o.fstop, o.focus, o.haze, o.dust, o.rotation,
+                o.compensation, o.hoodLength, o.hoodRear, o.hoodFront, o.exposure, o.dispersion, o.plateCount);
+    for (int i = 0; i < o.plateCount; ++i) {
+        const helios::Plate& p = o.plates[i];
+        std::printf(" %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %d %d", p.diameter, p.depth, p.diffusion, p.thickness, p.spacing, p.reflection,
+                    p.transmission[0], p.transmission[1], p.transmission[2], p.diffusionProfile, p.ghosts);
+    }
+    std::printf(" %d\n", in.finished());
+
+    // Nothing that draws numbers of its own on the way: the kernel's are its path's, helios.h's a hash's.
+    o.haze = o.dust = 0;
+    for (helios::Plate& p : o.plates) {
+        p.diffusion = 0;
+        p.ghosts = false;
+    }
+    helios::Lens lens;
+    lens.setup(o);
+    const auto table = lenstrace::Table::of(o, unit, nullptr);
+    const double width = 960, height = 540, film = 36, aspect = 1.25, shift[2] = {.1, -.2};
+    helios::V back = helios::V{.3, .25, .9}.unit(), right = helios::V{0, 1, 0}.cross(back).unit(), up = back.cross(right);
+    const helios::V axes[3] = {right, up, back}, eye = {1.2, 1.7, -.9};
+    const double across = film / 2 / lens.focalLength(), high = across * height / width / aspect;
+    auto set = [](float* to, helios::V v) { to[0] = float(v.x), to[1] = float(v.y), to[2] = float(v.z); };
+    set(params.cameraOrigin, eye);
+    set(params.cameraU, right * across);
+    set(params.cameraV, up * high);
+    set(params.cameraW, back * -1);
+    params.cameraShift[0] = float(shift[0]);
+    params.cameraShift[1] = float(shift[1]);
+    params.cameraNear = .1f;
+    params.cameraFar = 7;
+    params.cameraProjection = 0;
+    params.lens = 1;
+    params.bokeh = reinterpret_cast<uintptr_t>(table->words.data());
+    std::mt19937 random(3);
+    std::uniform_real_distribution<float> any(0, 1);
+    int apart = 0, seen = 0, wrong = 0;
+    double light = 0, wanted = 0;
+    for (int k = 0; k < 600; ++k) {
+        const float sx = 2 * any(random) - 1, sy = 2 * any(random) - 1, drawn[2] = {any(random), any(random)};
+        const unsigned pixel = random() & 0xffffff;
+        params.sample = random() & 1023;
+        const float3 pinhole = vec(9.0f);
+        float3 origin = pinhole, direction = pinhole;
+        Seed seed{drawn};
+        const float3 rgb = glassRay(sx, sy, pixel, origin, direction, seed);
+        const auto want = lens.sample(-film / 2 * (sx + shift[0]), -film / 2 * height / width / aspect * (sy + shift[1]), drawn[1], drawn[0], pixel,
+                                      params.sample);
+        const double sum = rgb.x + rgb.y + rgb.z, wantSum = want.rgb[0] + want.rgb[1] + want.rgb[2];
+        wrong += seed.next != drawn + 2;
+        if ((want.pupil > 0) != (origin.x != pinhole.x) || (sum > 0) != (wantSum > 0)) {
+            ++apart;
+            continue;
+        }
+        light += sum;
+        wanted += wantSum;
+        if (!(want.pupil > 0)) continue;
+        ++seen;
+        const helios::V p = want.ray.p * (1 / double(unit)), d = want.ray.d.unit(), from = eye + turned(axes, p), way = turned(axes, d);
+        const bool placed = length(exact(origin) - from) < 5e-6 && length(way.cross(exact(direction))) < 2e-5;
+        float reach = 1e16f;
+        cameraClip(origin, direction, reach);
+        const double tn = std::max(0., (-double(params.cameraNear) - p.z) / d.z), tf = std::max(tn, (-double(params.cameraFar) - p.z) / d.z);
+        const bool clipped = length(exact(origin) - (from + way * tn)) < 1e-5 && std::fabs(reach - (tf - tn)) < 1e-4;
+        if (!placed || !clipped) ++apart;
+    }
+    const bool good = !wrong && seen > 300 && apart <= 3 && std::fabs(light / wanted - 1) < 2e-4;
+    std::printf("%d seen, %d apart, %d wrong, light %.6f\n", seen, apart, wrong, light / wanted);
+    return !good;
+}
+'''
+
+
+class MoonLightIPR(unittest.TestCase):
+    """The lens in MoonLightIPR: a few kernels of their own, for the scenes seen through one."""
+    KIT = 'kit/MoonRayForModo/python/moonray_modo/'
+    IDENTITY = [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]
+    # Where a dwVintageCamera's lens is in a scene without a bokeh image or an interocular distance map: after the header.
+    AT = 252
+
+    def entity(self, kind='VintageCamera', name='Lens', **parameters):
+        return {'identity': name.lower() + '9', 'name': name, 'class': kind, 'matrix': self.IDENTITY, 'parameters': parameters}
+
+    def worn(self):
+        """A camera whose every setting is its own, and the two filters in front of it, one of them not in the first place."""
+        first = self.entity('VintageFilter', 'Fog', ring_diameter=71.0, mount_depth=4.0, diffusion=6.0, glass_thickness=3.0, glass_spacing=7.0,
+                            reflection_scale=0.8, transmission=[0.9, 0.85, 0.6], diffusion_profile=2, ghosts=False)
+        second = self.entity('VintageFilter', 'Sheet', diffusion=2.0, diffusion_profile=1)
+        camera = self.entity(lens_model=1, dof_aperture=4.0, dof_focus_distance=2.5, lens_haze=3.0, lens_dust=2.0, iris_rotation=11.0,
+                             vignette_compensation=40.0, hood_length=30.0, hood_rear_diameter=90.0, hood_front_diameter=110.0,
+                             physical_exposure=True, lens_dispersion=True, front_filter='Fog', front_filter_3='sheet9', modo_render_camera=True)
+        return camera, [camera, first, second]
+
+    def scene(self, **parameters):
+        camera, items = self.worn()
+        camera['parameters'].update(parameters)
+        return {'camera': {'identity': 'lens9', 'matrix': self.IDENTITY, 'focal_mm': 50.0, 'film_mm': 36.0}, 'materials': {'': {'color': [.5, .5, .5]}},
+                'meshes': [{'name': 'Quad', 'identity': 'quad', 'vertices': [[-1, 0, -1], [1, 0, -1], [1, 0, 1], [-1, 0, 1]], 'faces': [[0, 3, 2, 1]]}],
+                'lights': [], 'environments': [], 'entities': items}
+
+    def held(self):
+        camera, items = self.worn()
+        said = []
+        held = entities.vintage_lens(camera, items, said.append)
+        self.assertEqual(said, [])
+        return held
+
+    @unittest.skipUnless(COMPILER.is_file(), 'Native compiler required')
+    def test_its_reader_and_its_rays(self):
+        kernel, loader = read('moonlightipr/src/device/kernel.cu'), read('moonlightipr/session/scene_loader.cpp')
+        pieces = {'@KERNEL@': cut(kernel, 'ML_INLINE void cameraClip(', '\n}\n') + cut(kernel, 'struct LensDraws {', '\n#endif')[:-len('#endif')],
+                  '@LOADER@': cut(loader, 'class Reader {', '\n};\n') + cut(loader, 'helios::Options vintageLens(', '\n}\n')}
+        source = MOONLIGHTIPR
+        for name, piece in pieces.items():
+            source = source.replace(name, piece)
+        held = self.held()
+        with tempfile.TemporaryDirectory() as folder:
+            packed = pathlib.Path(folder) / 'lens.bin'
+            packed.write_bytes(moonlightipr_scene.vintage_lens({'vintage': held}))
+            said = run(self, source, ('vintage', 'moonlightipr/src/device'), packed)
+        wanted = [held['lens_model'], 1000, held['dof_aperture'], 1000 * held['dof_focus_distance'], held['lens_haze'] / 100, held['lens_dust'] / 100,
+                  held['iris_rotation'], held['vignette_compensation'] / 100, held['hood_length'], held['hood_rear_diameter'],
+                  held['hood_front_diameter'], held['physical_exposure'], held['lens_dispersion'], 2]
+        for glass in held['filters']:
+            wanted += [glass['ring_diameter'], glass['mount_depth'], glass['diffusion'] / 100, glass['glass_thickness'], glass['glass_spacing'],
+                       glass['reflection_scale'], *glass['transmission'], glass['diffusion_profile'], glass['ghosts']]
+        found = [float(v) for v in said.splitlines()[0].split()]
+        self.assertEqual(len(found), len(wanted) + 1)
+        for value, want in zip(found, wanted + [1]):  # 1: all of it read
+            self.assertAlmostEqual(value, float(want), 5)
+
+    def test_every_setting_of_the_glass_reaches_it(self):
+        # As MoonRay's camera reads them of itself and of each filter (vintage/vintage_ray.inc). The filters by their slots.
+        glass = read('vintage/vintage_ray.inc')
+        glass = glass[:glass.index('mLens.setup(options);')]
+        own = set(re.findall(r'(?:value|flag)\("(\w+)"\)', glass)) | {'lens_model'}
+        self.assertEqual(own - {'dof', 'bokeh'}, set(entities.VINTAGE_LENS))
+        self.assertEqual(set(re.findall(r'fc\.getAttributeKey<[^>]+>\("(\w+)"\)', glass)), set(entities.VINTAGE_GLASS))
+        self.assertEqual(re.findall(r'"(front_filter\w*)"', glass)[:4], list(entities.FRONT_FILTERS))
+        for kind, keys in (('VintageCamera', entities.VINTAGE_LENS + entities.FRONT_FILTERS), ('VintageFilter', entities.VINTAGE_GLASS)):
+            self.assertLessEqual(set(keys), set(entities.catalog()[kind]['attributes']))
+
+    def test_a_scene_carries_it(self):
+        payload, _, warnings = moonlightipr_scene.pack(self.scene(), 320, 180, 0.0)
+        section = moonlightipr_scene.vintage_lens({'vintage': self.held()})
+        self.assertEqual(payload[self.AT:self.AT + len(section)], section)
+        self.assertEqual([w for w in warnings if 'Lens' in w], [])
+        # Its glass not traced, or another camera: a nought, and what follows it as it is.
+        for seen in (self.scene(dof=False), dict(self.scene(), entities=[])):
+            plain = moonlightipr_scene.pack(seen, 320, 180, 0.0)[0]
+            self.assertEqual(struct.unpack_from('<I', plain, self.AT), (0,))
+            self.assertEqual(plain[self.AT + 4:], payload[self.AT + len(section):])
+
+    def test_a_filter_that_is_not_there_is_said(self):
+        _, _, warnings = moonlightipr_scene.pack(self.scene(front_filter_2='Gone'), 320, 180, 0.0)
+        self.assertIn('MoonLightIPR leaves out the front filter Gone, which is not a dwVintageFilter, of Lens.', warnings)
+
+    def test_an_aperture_no_lens_has_is_brought_to_one(self):
+        # As it is written for MoonRay, whose camera takes no other (entities.limits).
+        for given, held in ((.5, 1.4), (4, 4.0), (45, 16.0)):
+            camera, items = self.worn()
+            camera['parameters']['dof_aperture'] = given
+            self.assertEqual(entities.vintage_lens(camera, items, None)['dof_aperture'], held)
+
+    def test_a_drafts_lines_are_drawn_from_its_glass(self):
+        # A pinhole's lines, where the picture traced through the glass has its edges.
+        scene = self.scene()
+        packed = moonlightipr_scene.pack(dict(scene, _draft=2), 320, 180, 0.0)[0]
+        self.assertEqual(struct.unpack_from('<I', packed, self.AT), (0,))
+        eye = struct.unpack_from('<3f', packed, 104)
+        glass = focus.through_glass(scene)['camera']['matrix'][12:15]
+        self.assertLess(glass[2], -.03)
+        for a, b in zip(eye, glass):
+            self.assertAlmostEqual(a, b, 6)
+        kernel = read('moonlightipr/src/device/kernel.cu')
+        self.assertLess(kernel.index('if (params.draft == 2 ||'), kernel.index('if (params.lens) lensLight = glassRay('))
+
+    def test_no_other_kernel_holds_it(self):
+        # The other kernels stay as they are, compiled already on every user's graphics card: what is the lens's is behind
+        # ML_LENS alone.
+        kept, off = [], []
+        for line in read('moonlightipr/src/device/kernel.cu').splitlines():
+            word = line.strip()
+            if re.match(r'#\s*if', word):
+                off.append('lens' if word == '#if ML_LENS' else '')
+            elif word.startswith('#else') and off[-1] == 'lens':
+                off[-1] = ''
+            elif word.startswith('#endif'):
+                off.pop()
+            elif 'lens' not in off:
+                kept.append(re.sub(r'//.*', '', line))
+        kept = '\n'.join(kept)
+        self.assertIn('lensRay(origin, direction, seed);', kept)
+        for its in ('lenstrace', 'glassRay', 'lensLight', 'lensMost', 'params.lens)', 'LENS_HD'):
+            self.assertNotIn(its, kept)
+        # Nor does the size of what every kernel is given change (its field was one of padding).
+        shared = read('moonlightipr/src/device/shared.h')
+        self.assertRegex(shared, r'DevicePtr bokeh;\s*unsigned bokehSize;\s*unsigned lens;\s*unsigned cameraProjection;')
+
+    def test_the_kernels_there_are(self):
+        spec = importlib.util.spec_from_file_location('variants', ROOT / 'tools/compile_moonlightipr_variants.py')
+        variants = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(variants)
+        # Always one that has every feature: it serves the scenes no other does, and tells the kit there are any.
+        self.assertIn(variants.ALL - 1, variants.LENS)
+        self.assertIn("GLASS_PROGRAM = '%s'" % variants.name(2 * variants.ALL - 1), read(self.KIT + 'moonlightipr_session.py'))
+        self.assertEqual(variants.defines(4), ['-DML_FEATURES=4u'])
+        self.assertEqual(variants.defines(variants.ALL + 4), ['-DML_FEATURES=4u', '-DML_LENS=1'])
+        # The number the renderer looks for has the lens's beside the features.
+        self.assertIn('const unsigned LENS_KERNEL = FEATURE_ALL + 1;', read('moonlightipr/src/renderer.cpp'))
+
+    def test_a_moonlightipr_without_them_says_what_it_draws(self):
+        source = read(self.KIT + 'moonlightipr_session.py')
+        names = {'Path': pathlib.Path}
+        exec(re.search(r"^GLASS_PROGRAM = .*$", source, re.M)[0] + '\n' + cut(source, 'def traces_glass(', '\n\n\n'), names)
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertFalse(names['traces_glass'](folder))
+            (pathlib.Path(folder) / names['GLASS_PROGRAM']).write_bytes(b'')
+            self.assertTrue(names['traces_glass'](folder))
+        self.assertFalse(names['traces_glass'](None))
+        self.assertIn("if seen_through_vintage(request['snapshot']) and not traces_glass(request['directory']) and traced_vintage(request['snapshot']):", source)
+
+    def test_a_pick_goes_the_way_its_picture_does(self):
+        """Through the glass, as in every renderer's picture of it, but for one drawn by a MoonLightIPR that has no kernel for
+        the lens, which is a thin one's at the film."""
+        import textwrap
+        from unittest.mock import patch
+        names = {'__package__': 'moonray_modo', '__name__': 'moonray_modo.panel'}
+        panel = read(self.KIT + 'panel.py')
+        exec(textwrap.dedent(panel[panel.index('    def _picked_scene(self):'):panel.index('    def focus_at(self,point):')]), names)
+
+        def picked(scene, moonlightipr, traces=None):
+            renderer = types.SimpleNamespace(using_moonlightipr=moonlightipr, moonlightipr=types.SimpleNamespace(directory='its folder'))
+            session = types.SimpleNamespace(traces_glass=lambda folder: folder == 'its folder' and traces)
+            with patch.dict(sys.modules, {'moonray_modo.moonlightipr_session': session}):
+                return names['_picked_scene'](types.SimpleNamespace(_asset_scene=scene, renderer=renderer))
+        scene = self.scene()
+        glass = focus.through_glass(scene)['camera']
+        self.assertNotEqual(glass, scene['camera'])
+        for moonlightipr, traces in ((False, None), (True, True)):
+            self.assertEqual(picked(scene, moonlightipr, traces)['camera'], glass)
+        self.assertIs(picked(scene, True, False), scene)
+        plain = self.scene(dof=False)
+        self.assertIs(picked(plain, True, False), plain)
 
 
 if __name__ == '__main__':

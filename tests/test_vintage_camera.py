@@ -141,9 +141,21 @@ class Lens(unittest.TestCase):
         entity = {'class': 'VintageCamera', 'parameters': {'lens_model': 3}}
         self.assertEqual(entities.value(entity, 'focal'), entities.vintage_prime(3)[1])
 
-    def test_moonlightipr_frames_it_and_says_so(self):
-        _, source = method(ROOT / 'kit/MoonRayForModo/python/moonray_modo/entities.py', 'camera_view')
-        self.assertIn("note(\"the %s's glass, haze, front filters and hood (MoonRay traces them): it keeps the framing\" % prime)", source)
+    def test_moonlightipr_frames_it_and_has_its_glass(self):
+        # The glass as it is set (tests/test_vintage_lens_trace.py), and a thin lens as wide as it opens, for a MoonLightIPR
+        # that traces none.
+        entity = {'identity': 'c', 'name': 'lens', 'class': 'VintageCamera', 'matrix': rdla.IDENTITY,
+                  'parameters': {'lens_model': 18, 'dof_aperture': 2.0, 'film_width_aperture': 56.0, 'dof_focus_distance': 3.0}}
+        said = []
+        for traced in (True, False):
+            entity['parameters']['dof'] = traced
+            seen = entities.camera_view({'focal_mm': 50.0, 'film_mm': 36.0}, entity, rdla.IDENTITY, said.append)
+            self.assertEqual((seen['focal_mm'], seen['film_mm'], seen['dof']), (85.0, 56.0, traced))
+            self.assertEqual('vintage' in seen, traced)
+            if traced:
+                self.assertEqual((seen['f_stop'], seen['focus_distance'], seen['iris_blades']), (3.5, 3.0, 0))
+                self.assertEqual((seen['vintage']['lens_model'], seen['vintage']['dof_aperture'], seen['vintage']['filters']), (18, 2.0, []))
+        self.assertEqual(said, [])
 
 
 def oklab(rgb):

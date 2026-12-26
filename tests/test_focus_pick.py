@@ -218,11 +218,14 @@ class ThroughTheGlass(unittest.TestCase):
         for seen in (through('PerspectiveCamera', dof=True), through('VintageCamera', dof=False), {'camera': {}}, None):
             self.assertIs(focus.through_glass(seen), seen)
 
-    def test_moonlightiprs_picture_is_a_pinholes(self):
-        panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
-        body = panel[panel.index('    def _picked_scene(self):'):panel.index('    def focus_at(self,point):')]
-        self.assertIn("if getattr(getattr(self,'renderer',None),'using_moonlightipr',False):return scene", body)
-        self.assertIn('return through_glass(scene)', body)
+    def test_a_camera_that_moves_during_the_shutter(self):
+        # A draft's lines are drawn from there too (moonlightipr_scene), from the camera's two places.
+        seen = through('VintageCamera', dof_focus_distance=1.0)
+        self.assertNotIn('matrix_close', focus.through_glass(seen)['camera'])
+        seen['camera']['matrix_close'] = I[:12] + [0.0, 0.0, 2.0, 1.0]
+        glass = focus.through_glass(seen)['camera']
+        self.assertAlmostEqual(glass['matrix_close'][14] - glass['matrix'][14], 2.0)
+        self.assertEqual(seen['camera']['matrix_close'][14], 2.0)
 
 
 class Hover(unittest.TestCase):
