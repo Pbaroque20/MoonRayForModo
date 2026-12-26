@@ -180,6 +180,44 @@ class Changes(lxifc.SceneItemListener):
         for item in (source,target):
             identity=self._place(item)
             if identity is not None:self.items.add(identity)
+    def _as_rendered(self,item):
+        """Whether the Render item's record of the scene's settings (properties.TAG), told of as written, says of the render
+        what it said when it was last looked at. The view and the exposure its pictures are shown by and the compositor's
+        graph are in that record and no part of a render: undone in Modo, each had the whole scene read again (what the kit
+        writes itself is told beforehand, nothing_to_render)."""
+        known=self.__dict__.setdefault('_records',{});place=self._record_place(item);held=self._record(item)
+        same=held is not None and known.get(place)==held
+        known[place]=held
+        return same
+    @staticmethod
+    def _record_place(item):
+        """The Render item and the scene it is in: two scenes' have one name."""
+        context=item.Context()
+        return getattr(context,'__peekobj__',lambda:None)(),item.Ident()
+    @staticmethod
+    def _record(item):
+        """What the record on the Render item says of a render, or None where there is none to read."""
+        import json,lxu
+        from .properties import TAG
+        try:held=json.loads(lx.object.StringTag(item).Get(lxu.utils.lxID4(TAG)))
+        except (RuntimeError,LookupError,TypeError,ValueError):return None
+        if not isinstance(held,dict):return None
+        return json.dumps({key:value for key,value in held.items() if key not in ('display','compositor')},sort_keys=True)
+    def _remember_record(self):
+        """The record of the scene now open looked at before Modo first tells of it: the first undo too then knows what it was."""
+        try:
+            import modo
+            item=lx.object.Item(modo.Scene().renderItem)
+            self.__dict__.setdefault('_records',{})[self._record_place(item)]=self._record(item)
+        except Exception:self.__dict__.setdefault('_records',{})[None]=None
+    def _shown_by(self,name):
+        """Whether a channel of the Render item only says how its pictures are shown (render_channels: the view, the exposure)."""
+        if not name.startswith('mr_'):return False
+        held=self.__dict__.get('_shown_channels')
+        if held is None:
+            from . import render_channels
+            held=self._shown_channels={render_channels.channel(entry) for entry in render_channels.entries() if entry['path'][0]=='display'}
+        return name in held
     def _hear(self):
         """An edit said at once, the first since the panel last looked (consume): its timer comes to it only once Modo has drawn
         its own views."""
@@ -197,6 +235,7 @@ class Changes(lxifc.SceneItemListener):
             kind=lx.service.Scene().ItemTypeName(item.Type())
             from .incremental import MATERIALS
             if kind in MATERIALS or kind.startswith('material.'):self.items.add(item.Ident());self._hear()
+            elif kind=='polyRender' and self._as_rendered(item):pass
             elif not self._beside(item):self.full=True
         except (RuntimeError,LookupError,TypeError):self.full=True
     def sil_ChannelValue(self,action,item,index):
@@ -204,13 +243,17 @@ class Changes(lxifc.SceneItemListener):
             item=lx.object.Item(item)
             # A Schematic node moved or resized, a note or backdrop changed: nothing a render reads.
             if self._schematic(item):return
-            if item.ChannelName(index) in ('enable','render','visible','ptag','ptyp','effect','opacity'):
+            name=item.ChannelName(index)
+            if self._shown_by(name):return
+            if name in ('enable','render','visible','ptag','ptyp','effect','opacity'):
                 self.full=True
             self.items.add(item.Ident());self.channel_items.add(item.Ident());self._hear()
         except (RuntimeError,LookupError):self.full=True
     def consume(self):
         result=(self.full or not self.registered,set(self.items));self.full=False;self.items.clear();self._told=False
-        self.consumed_channels=set(self.channel_items);self.channel_items.clear();return result
+        self.consumed_channels=set(self.channel_items);self.channel_items.clear()
+        if not self.__dict__.get('_records'):self._remember_record()
+        return result
     def put_back(self,full,items):
         """What consume handed out, put back to be looked at later (a drag's release): the items with the mark of those
         whose channels changed (consumed_channels). Put back without it, a texture layer's Invert clicked while the mouse

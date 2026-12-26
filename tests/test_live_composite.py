@@ -234,7 +234,8 @@ class Followed(unittest.TestCase):
         def request():
             self.shown += 1
         self.cache = types.SimpleNamespace(frame=self.frame('one'), closed=False, serial=0, notice=Signal(), key='composite', _request=request, _on_disk=lambda folder: folder,
-                                           _display_of=lambda snapshot, key=None: display.values({'view': 'srgb'}))
+                                           _display_of=lambda snapshot, key=None: display.values({'view': 'srgb'}), busy=lambda: self.converting)
+        self.converting = False
         self.made = self.cached.CachedComposite(self.cache)
 
     def frame(self, name, **files):
@@ -292,6 +293,41 @@ class Followed(unittest.TestCase):
         self.assertEqual(self.shown, 1, 'and the first is shown meanwhile')
         self.answer()
         self.assertEqual((len(self.runs()), self.shown), (2, 2))
+
+    def test_each_is_shown_before_the_next_is_made(self):
+        """A picture come while another is made ready to show puts that one aside (buffer_cache): made as fast as they could be,
+        nothing of a value dragged for three seconds was seen before it stood still."""
+        self.converting = True      # from here on a picture handed over is being made ready to show
+        self.made.edited(graph(0.0))
+        self.assertEqual(self.program(), [], 'something else is being shown still')
+        self.made.shown()
+        self.converting = False
+        self.made.shown()
+        self.assertEqual(len(self.runs()), 1)
+        self.converting = True
+        self.answer()
+        for step in range(1, 9):
+            self.made.edited(graph(0.1 * step))
+        self.assertEqual((len(self.runs()), self.shown), (1, 1), 'none is made meanwhile')
+        self.converting = False
+        self.made.shown()
+        self.assertEqual(len(self.runs()), 2)
+        self.assertIn(repr(2.0 ** 0.8), self.program()[0].written.split('run 2 ')[1], 'and then the newest')
+        text = (KIT / 'moonray_modo/buffer_cache.py').read_text(encoding='utf-8')
+        self.assertIn('self.compositor.shown()', text[text.index('    def _release_held(self):'):text.index('    def show_ready(')])
+
+    def test_an_edit_nobody_looks_at_waits_for_the_scene(self):
+        self.cache.key = 'beauty'
+        for step in range(5):
+            self.made.edited(graph(0.1 * step))
+        self.assertEqual(self.program(), [])
+        self.made.written()
+        self.made.stored(graph(0.4))
+        self.assertEqual(len(self.runs()), 1)
+        self.answer()
+        self.made.viewers.append(lambda: False)     # the editor's own viewer opened
+        self.made.edited(graph(0.6))
+        self.assertEqual(len(self.runs()), 2)
 
     def test_the_editors_graph_goes_before_the_scenes_until_it_is_written(self):
         self.made.stored(graph(0.0))
@@ -462,7 +498,7 @@ class Pictures(unittest.TestCase):
                 folder.mkdir()
                 frame = {'folder': folder, 'files': dict(files), 'runtime': self.runtime, 'partial': False, 'snapshot': {'camera': {'matrix': rdla.IDENTITY}, 'meshes': [], 'entities': [self.FILM]}}
                 cache = types.SimpleNamespace(frame=frame, closed=False, serial=0, notice=Signal(), key='composite', _request=lambda: None, _on_disk=lambda at: at,
-                                              _display_of=lambda snapshot, key=None: chosen)
+                                              _display_of=lambda snapshot, key=None: chosen, busy=lambda: False)
                 composite = cached.CachedComposite(cache)
                 try:
                     for name, built in graphs.items():

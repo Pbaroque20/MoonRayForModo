@@ -354,6 +354,7 @@ class Editor(QtWidgets.QDialog):
         try:
             panel.renderer.buffers.notice.connect(self.heard)
             panel.renderer.buffers.compositor.followers.append(self.refresh_mini)
+            panel.renderer.buffers.compositor.viewers.append(self.mini_busy)
             panel.renderer.image_object.connect(self.main_shown)
         except Exception:
             pass
@@ -496,6 +497,7 @@ class Editor(QtWidgets.QDialog):
             self.write_timer.stop(); self.write()
         for let_go in (lambda: self.panel.renderer.buffers.notice.disconnect(self.heard),
                        lambda: self.panel.renderer.buffers.compositor.followers.remove(self.refresh_mini),
+                       lambda: self.panel.renderer.buffers.compositor.viewers.remove(self.mini_busy),
                        lambda: self.panel.renderer.image_object.disconnect(self.main_shown),
                        lambda: self.mini_stream and self.mini_stream.stop()):
             try:
@@ -1051,7 +1053,11 @@ class Editor(QtWidgets.QDialog):
         if isinstance(held, tuple):
             from .display_stream import available
             if self.panel.renderer.buffers.key == 'composite':
-                return      # The preview window's own picture of it is taken as it comes (main_shown).
+                # The preview window's own picture of it: the one it shows, where that is this one, else as it comes (main_shown).
+                shown = self.panel.renderer.buffers.displayed or {}
+                if shown.get('key') == 'composite' and shown.get('composite_signature') == frame.get('composite_signature'):
+                    self.main_shown(self.panel.preview.image)
+                return
             if available(frame['runtime']):
                 self._mini_convert(held, display, frame['runtime'], stamp)
                 return
@@ -1062,7 +1068,7 @@ class Editor(QtWidgets.QDialog):
 
     def main_shown(self, image):
         """The preview window shows a picture: where it is the Composite, the viewer has it too."""
-        if not self.mini.isVisible() or (self.panel.renderer.buffers.displayed or {}).get('key') != 'composite':
+        if not self.mini.isVisible() or image.isNull() or (self.panel.renderer.buffers.displayed or {}).get('key') != 'composite':
             return
         wanted = self.mini_wanted()
         if wanted is not None:
@@ -1087,6 +1093,12 @@ class Editor(QtWidgets.QDialog):
             self.mini_seen = stamp
             self.mini_note.setText('Cannot show the Composite: ' + str(exc))
 
+    def mini_busy(self):
+        """Whether the viewer's picture is still being made ready; None where it is not open (cached_composite.viewers)."""
+        if not self.mini.isVisible():
+            return None
+        return self.mini_stream is not None and self.mini_stream.pending is not None
+
     def _mini_converted(self, job):
         data, width, height, error = job.outcome
         job.deleteLater()
@@ -1096,7 +1108,12 @@ class Editor(QtWidgets.QDialog):
             return
         image = QtGui.QImage(data, width, height, width * 4, QtGui.QImage.Format_RGBA8888).copy()
         self.mini_view.set_image(image); self._mini_said(image)
-        QtCore.QTimer.singleShot(0, self.refresh_mini)
+        QtCore.QTimer.singleShot(0, self.mini_shown)
+
+    def mini_shown(self):
+        """On with the next, where there is one: the one there already, or one to be made."""
+        self.refresh_mini()
+        self.panel.renderer.buffers.compositor.shown()
 
     def _mini_file(self, source, display, runtime):
         """The same from a file, by the image tool: a runtime whose program or display process cannot take it from memory."""

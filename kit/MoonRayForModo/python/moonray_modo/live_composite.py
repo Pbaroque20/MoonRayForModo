@@ -8,7 +8,9 @@ another file on Modo's own thread, the program started anew and the graphics car
 once more by the image tool and read again to be shown. The user, 2026-12-26: "a preview update takes about 1-2 seconds".
 The graph's steps themselves take a few milliseconds.
 
-One run at a time, by the graph asked for last: those a value passes through faster than they are made are passed over."""
+One run at a time, by the graph asked for last, and none while the picture before it is still being made ready to show: those
+a value passes through faster than that are passed over. (A picture come while another is made ready puts that one aside,
+buffer_cache: made as fast as they could be, none of a dragged value's was shown until it stood still.)"""
 from functools import lru_cache
 from pathlib import Path
 from PySide2 import QtCore
@@ -50,11 +52,12 @@ class Picture:
 
 class LiveComposite(QtCore.QObject):
     """made(frame, wanted, width, height, pixels): a picture, rows bottom first as a PFM's. refused(words): there is none.
-    said(words): something to say beside it. gone(): the program cannot be kept running here (broken)."""
+    said(words): something to say beside it. gone(): the program cannot be kept running here (broken). showing(): whether the
+    picture before is still being made ready to show; once it is there, resume()."""
 
-    def __init__(self, parent, made, refused, said, gone):
+    def __init__(self, parent, made, refused, said, gone, showing=lambda: False):
         super().__init__(parent)
-        self.made, self.refused, self.said, self.gone = made, refused, said, gone
+        self.made, self.refused, self.said, self.gone, self.showing = made, refused, said, gone, showing
         self.frame = None           # the render whose pictures it has
         # What was asked for last and is not begun: (render, wanted, program, [(slot, Picture)], text); and the run it is at:
         # (number, what was asked, width, height).
@@ -107,8 +110,12 @@ class LiveComposite(QtCore.QObject):
         wait = [picture for picture in pictures if not picture.ready]
         for picture in wait:
             self._read(picture)
-        if not wait:
+        if not wait and not self.showing():
             self._run()
+
+    def resume(self):
+        """The picture before is shown: on with what was asked for last."""
+        self._next()
 
     # ---- the render's buffers
     def _read(self, picture):

@@ -25,8 +25,9 @@ class CachedComposite(QtCore.QObject):
         # being edited, which the scene does not have yet (edited).
         self.live = None; self.editing = False
         self.wanting = None     # what was asked for last (wanted), None where there is none to make
-        # Called once a new composite is there (the editor's own viewer).
-        self.followers = []
+        # Called once a new composite is there (the editor's own viewer). And where one is looked at, the preview window and
+        # that viewer: each says None where it shows something else, else whether it still makes the last one ready to show.
+        self.followers = []; self.viewers = [lambda: self.cache.busy() if self.cache.key == 'composite' else None]
         self.process = QtCore.QProcess(self)
         terminal.watch(self.process, 'Compositor')
         self.process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
@@ -66,9 +67,10 @@ class CachedComposite(QtCore.QObject):
 
     def edited(self, graph):
         """The graph as it now stands in the editor, which writes it to the scene a moment later: its composite is made at
-        once."""
+        once, where one is looked at (and where none is, from the scene, once the value dragged stands still)."""
         self.editing = True
-        self.request(graph)
+        if any(viewer() is not None for viewer in self.viewers):
+            self.request(graph)
 
     def written(self):
         """The editor's graph is the scene's."""
@@ -156,7 +158,7 @@ class CachedComposite(QtCore.QObject):
     def _follow(self, frame, graph, wanted, program):
         from .live_composite import LiveComposite
         if self.live is None:
-            self.live = LiveComposite(self, self._made, self._refused, self.cache.notice.emit, self._gone)
+            self.live = LiveComposite(self, self._made, self._refused, self.cache.notice.emit, self._gone, lambda: any(viewer() for viewer in self.viewers))
         if self.live.at(frame, wanted):
             return
         root = self.cache._on_disk(frame['folder'])
@@ -220,6 +222,11 @@ class CachedComposite(QtCore.QObject):
     def coming(self):
         """Whether the composite asked for last is being made."""
         return self.job is not None or (self.live is not None and self.wanting is not None and self.live.at(self.cache.frame, self.wanting))
+
+    def shown(self):
+        """The last composite is on the screen: the next is made, by the graph as it now is (live_composite)."""
+        if self.live is not None:
+            self.live.resume()
 
     def _followed(self):
         for follower in list(self.followers):
@@ -320,7 +327,7 @@ class CachedComposite(QtCore.QObject):
 
     def close(self):
         self.requested = None
-        self.followers = []
+        self.followers = []; self.viewers = []
         if self.live is not None:
             self.live.close()
         self.job = None     # What a run cut short has to say is not listened to.

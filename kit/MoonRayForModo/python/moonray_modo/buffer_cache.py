@@ -136,11 +136,14 @@ class BufferCache(QtCore.QObject):
         return self.worker is not None or self.process.state()!=QtCore.QProcess.NotRunning
 
     def _release_held(self):
-        """The picture held while the converter was busy, shown now that it is free."""
-        if self.closed or self.held_memory is None or self.busy():return
+        """The picture held while the converter was busy, shown now that it is free; and the next composite of a graph being
+        edited made, which waited for the one before it to be shown (cached_composite.shown)."""
+        if self.closed or self.busy():return
         held=self.held_memory;self.held_memory=None
-        try:self.publish_memory(*held)
-        except ValueError:pass
+        if held is not None:
+            try:self.publish_memory(*held)
+            except ValueError:pass
+        self.compositor.shown()
 
     def show_ready(self,width,height,data):
         """A picture that came ready to draw (8-bit RGBA, rows top to bottom: MoonLightIPR's drag steps, display_table),

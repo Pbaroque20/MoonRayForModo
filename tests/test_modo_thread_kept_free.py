@@ -162,11 +162,83 @@ class Exposure(unittest.TestCase):
         window = SimpleNamespace(status=SimpleNamespace(setText=lambda text: self.fail(text)))
         self.assertTrue(store(window, display={'exposure': 1.0}))
         self.assertEqual((written, held.full, held.items), (['moonray.sceneSettings display,samples'], False, set()))
+        # The compositor's graph too (the user, 2026-12-26: "seems like it's an unnecessary scene read by Modo").
+        for more in ({'compositor': {'nodes': {}}}, {'compositor': {}, 'display': {'exposure': 0.5}}):
+            self.assertTrue(store(window, **more))
+            self.assertEqual((held.full, held.items), (False, set()), more)
         # Anything else of the scene's settings may be rendered, and is looked at.
         for more in ({'display': {}, 'region_enabled': True}, {'denoising': {}}, {'custom_aovs': []}):
             held.full = False
             store(window, **more)
             self.assertTrue(held.full, more)
+
+
+class Undone(Exposure):
+    """What Modo itself changes, by its undo or in the Render item's form: told of like any edit, with nothing said before."""
+
+    def setUp(self):
+        super().setUp()
+        import json
+
+        class Item:
+            """The Render item, and the scene it is in."""
+            names = ['mr_exposure', 'mr_samples', 'mr_display_view', 'mr_region_enabled']
+
+            def __init__(self, scene=100, **record): self.scene, self.record = scene, record
+            def Type(self): return 7
+            def Ident(self): return 'polyRender004'
+            def Context(self): return self
+            def __peekobj__(self): return self.scene
+            def ChannelName(self, index): return self.names[index]
+            def Get(self, tag): return json.dumps(self.record)
+        self.item = Item(samples=4, display={'exposure': 0.0}, compositor={})
+        self.kind = Item
+        lx = self.changes.lx
+        utils = types.ModuleType('lxu')
+        utils.utils = SimpleNamespace(lxID4=lambda text: text)
+        modo = types.ModuleType('modo')
+        modo.Scene = lambda: SimpleNamespace(renderItem=self.item)
+        scenes = SimpleNamespace(ItemTypeName=lambda kind: 'polyRender', ItemTypeLookup=lambda name: {'polyRender': 7}.get(name, 1))
+        for patch in (mock.patch.dict(sys.modules, {'lxu': utils, 'modo': modo}),
+                      mock.patch.object(lx, 'object', SimpleNamespace(Item=lambda item: item, StringTag=lambda item: item), create=True),
+                      mock.patch.object(lx, 'service', SimpleNamespace(Scene=lambda: scenes), create=True)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        held = self.held = self.changes.Changes.__new__(self.changes.Changes)
+        held.full, held.items, held.channel_items, held.consumed_channels, held.registered = False, set(), set(), set(), True
+
+    def test_a_graph_or_an_exposure_undone_reads_nothing_again(self):
+        self.held.consume()         # the window's look, before anything is told of
+        for change in ({'compositor': {'nodes': {'a': 1}}}, {'display': {'exposure': 2.0}}, {'compositor': {}, 'display': {'exposure': 0.0}}):
+            self.item.record.update(change)
+            self.held.tagged(self.item)
+            self.assertEqual(self.held.consume(), (False, set()), change)
+
+    def test_anything_else_of_the_record_is_looked_at(self):
+        self.held.consume()
+        self.item.record.update(samples=8, compositor={'nodes': {}})
+        self.held.tagged(self.item)
+        self.assertTrue(self.held.consume()[0])
+        self.held.tagged(self.item)
+        self.assertFalse(self.held.consume()[0], 'told of once more, the same')
+        # Another scene's record, though its item has the same name, is another record.
+        other = self.kind(scene=200, samples=8)
+        self.held.tagged(other)
+        self.assertTrue(self.held.consume()[0])
+        # One that cannot be read may say anything.
+        other.Get = lambda tag: 1 / 0 if False else 'not a record'
+        for _ in range(2):
+            self.held.tagged(other)
+            self.assertTrue(self.held.consume()[0])
+
+    def test_the_exposure_changed_in_the_form_reads_nothing_again(self):
+        self.held.consume()
+        self.held.sil_ChannelValue(0, self.item, 0)
+        self.assertEqual(self.held.consume(), (False, set()))
+        self.held.sil_ChannelValue(0, self.item, 1)
+        self.assertEqual(self.held.consume(), (False, {'polyRender004'}))
+        from moonray_modo import render_channels
+        self.assertIn('mr_exposure', [render_channels.channel(entry) for entry in render_channels.entries() if entry['path'][0] == 'display'])
 
 
 class Said(unittest.TestCase):
