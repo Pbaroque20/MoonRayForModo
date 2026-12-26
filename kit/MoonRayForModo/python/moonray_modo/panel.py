@@ -2975,6 +2975,11 @@ class Panel(Tools, QtWidgets.QWidget):
             self._vintage_seen=seen_through_vintage(scene)
             self._offer_denoised(True)
             self._limit_buffers()
+            # What is looked at, and how, as of now. A drag's steps and its release are made from the scene sent last
+            # (_kept_capture), which says what was chosen as it was read: a buffer or an exposure chosen since gave way to
+            # the ones before it at the first step, the list still naming it. (MoonRay LS has the beauty alone: ipr.prepare.)
+            from .scene_setup import shown
+            scene=dict(scene,preview_buffer=scene['preview_buffer'] if scene.get('_ipr') else self.buffer.currentData(),display=shown(values))
             # As the list now stands: settling it may have put the beauty back in the denoised beauty's place, and the
             # picture MoonLightIPR sends must be the one the list names (a tester saw the denoised picture under Beauty,
             # and choosing Denoised Beauty then changed nothing).
