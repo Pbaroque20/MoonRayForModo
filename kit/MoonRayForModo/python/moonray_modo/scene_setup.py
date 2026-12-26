@@ -40,6 +40,14 @@ def values():
     return held
 
 
+def shown(values):
+    """How the scene's pictures are shown (display.values): its display settings, in its working space."""
+    from .display import values as display_values
+    display = display_values(dict(values['display'],working_space=values['asset_settings'].get('working_space','rec709')))
+    if display['working_space']=='acescg' and display['view']=='ocio' and display['source']=='Linear Rec.709 (sRGB)':display['source']='ACEScg'
+    return display
+
+
 def configure(scene, values):
     scene['render_settings'] = values['render']
     scene['scene_variables'] = values['scene_variables']
@@ -94,10 +102,8 @@ def configure(scene, values):
     # XPU2's sampling generations, written into a preview's scene for XPU2 (rdla.py).
     scene['xpu2_generations'] = values['xpu2_generations']
     scene['denoising'] = values['denoising']
-    from .display import values as display_values
-    scene['display'] = display_values(dict(values['display'],working_space=values['asset_settings'].get('working_space','rec709')))
+    scene['display'] = shown(values)
     if scene['display']['working_space']=='acescg':
-        if scene['display']['view']=='ocio' and scene['display']['source']=='Linear Rec.709 (sRGB)':scene['display']['source']='ACEScg'
         scene['warnings'].append('ACEScg color boundaries are enabled. Native spectral presets and volume color grids must be authored for this working space; color parity is not yet validated.')
     if values['region_enabled']:
         scene['region'] = values['region']
