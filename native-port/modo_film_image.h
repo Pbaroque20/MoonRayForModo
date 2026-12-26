@@ -8,7 +8,7 @@
 // renderer's beauty is left here and a thread of its own develops the newest as soon as the kit has taken the one before
 // (vintage/film_picture.h, a few milliseconds on the processor's threads). The renderer never waits for the film, and a
 // picture that a newer one overtook is not developed. Another film, or none, is another picture made of the last one, with
-// nothing rendered.
+// nothing rendered. A renderer about to say that it is done can wait until its last picture is with the kit (settled).
 //
 // The kit gets display8_film, the film drawn through the display's table (display_lut.h), ready to be shown; and, once no
 // picture has come for a moment, the film's numbers under its buffer's name: what the window reads, compares and saves.
@@ -82,6 +82,7 @@ class ModoFilmImage {
     std::atomic<bool> looked{false};
     Picture next, now;
     bool waiting = false, again = false;         // a picture to develop; the last one again, the film being another
+    bool making = false;                         // one being developed, not yet handed over
     bool ownDue = false, filmDue = false;        // the numbers of the last one, at rest
     bool returning = false;                      // the film put away: the last picture to be shown as it is
     Clock::time_point rest;
@@ -128,10 +129,19 @@ class ModoFilmImage {
             }
             if (!taken(lock)) continue;
             if (waiting) std::swap(now, next), waiting = false;
-            // False: another picture went before it (one that is not developed), and it is still to be handed over.
+            // False: another picture went before it (one that is not developed), and it is still to be handed over. Made with
+            // the lock let go, it is not handed over once its film is put away: after the picture as it is, it would be the last.
             auto hand = [&](const std::string& key, size_t bytes, bool beauty, const std::function<void(void*)>& fill) {
+                const bool alone = !lock.owns_lock();
+                if (alone) lock.lock();
+                if (alone && !film) {
+                    lock.unlock();
+                    return true;
+                }
                 std::lock_guard<std::mutex> hold(door);
-                if (!image.publishBytes(now.generation, key, now.w, now.h, bytes, fill)) return false;
+                if (alone) lock.unlock();
+                // (Room for it and yet not taken: there was no memory for it. Nor will there be for the same at once again.)
+                if (!image.publishBytes(now.generation, key, now.w, now.h, bytes, fill)) return image.ready();
                 held = {now.generation, key, now.w, now.h, beauty};
                 return true;
             };
@@ -145,11 +155,11 @@ class ModoFilmImage {
                 lock.unlock();
                 const bool handed = hand(now.key, 3 * sizeof(float), true, own);
                 lock.lock();
-                if (handed) ownDue = false, filmDue = true;
+                if (handed && film) ownDue = false, filmDue = true;
                 continue;
             }
             const Look by = film;
-            again = false, filmDue = false;
+            again = false, filmDue = false, making = develop;
             if (develop) ownDue = by.own;
             lock.unlock();
             bool drawn = false, handed = false;
@@ -175,6 +185,7 @@ class ModoFilmImage {
                 handed = hand(by.key, 3 * sizeof(float), false, own);
             }
             lock.lock();
+            making = false;
             if (film && !handed) again = true;
             else if (film && drawn) filmDue = true;
             rest = Clock::now() + Rest;
@@ -196,10 +207,11 @@ public:
         if (ended) CloseHandle(ended);
     }
 
-    // ModoSharedImage's own calls, for the renderer.
-    bool ready() {
+    // ModoSharedImage's own calls, for the renderer. Asked of a generation, whether a picture of it is wanted: it is where one
+    // of another still waits to be developed, whose place it takes (a drag's steps).
+    bool ready(const std::string& generation = {}) {
         std::lock_guard<std::mutex> lock(mutex);
-        if (film) return !waiting;
+        if (film) return !waiting || (!generation.empty() && generation != next.generation);
         std::lock_guard<std::mutex> hold(door);
         return image.ready();
     }
@@ -240,6 +252,12 @@ public:
         if (!image.picture() || image.pictureBytes() != floats * sizeof(float)) return false;
         to.assign(image.picture(), image.picture() + floats);
         return true;
+    }
+
+    // Whether the kit has been handed the last picture as it now looks at it: through the film, or as it is once that is put away.
+    bool settled() {
+        std::lock_guard<std::mutex> lock(mutex);
+        return !(film ? waiting || again || making : returning);
     }
 
     // Whether a film is looked at: the renderer's pictures are then wanted as numbers, not drawn.
