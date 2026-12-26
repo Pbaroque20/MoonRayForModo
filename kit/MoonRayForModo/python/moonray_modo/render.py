@@ -13,7 +13,7 @@ from . import native, rdla, options, denoising, outputs
 from .progress import Progress, duration
 from .buffer_cache import BufferCache
 from .persistent import Session, supported as persistent_supported, saves as persistent_saves, refusal as xpu2_refusal, tell_not_kept
-from .moonlightipr_session import Session as MoonLightIPRSession, supported as moonlightipr_supported, directory as moonlightipr_directory
+from .moonlightipr_session import Session as MoonLightIPRSession, supported as moonlightipr_supported, directory as moonlightipr_directory, shows_film as moonlightipr_shows_film
 
 MOONLIGHTIPR_STATUS = 'MoonLightIPR (GPU preview, approximate)'
 MOONLIGHTIPR_SAMPLES = 256
@@ -799,9 +799,12 @@ class Renderer(QtCore.QObject):
                 self.smart=Watch(level,time.monotonic)
         except (ValueError,KeyError) as exc:
             self.status.emit('Smart Render is not applied: %s'%exc)
+        was=getattr(self,'using_moonlightipr',False)
         self.using_moonlightipr=self.active['moonlightipr']
         if self.using_moonlightipr:
             self._begin_moonlightipr();return
+        # The film MoonLightIPR made of its pictures is not this renderer's.
+        if was and getattr(self,'film_key',''):self._film_looked('')
         target = int(self.active['samples'])
         adaptive=options.render_values(self.active['snapshot'].get('render_settings',{}))['sampling_mode']==2
         # One render, as MoonRay's own command makes it: no quick passes in front of it, each begun from nothing. MoonRay
@@ -870,19 +873,38 @@ class Renderer(QtCore.QObject):
         from .entities import filter_buffer
         return filter_buffer(key) is not None
 
-    def _moonlightipr_look(self,key,again=False):
+    def _moonlightipr_film(self,key):
+        """What MoonLightIPR's session is told of the film a buffer holds, which it then makes of its pictures itself
+        (Session.film); '' where that is no film, or not the session's to make: one built before it could (shows_film), or one
+        let go of, with its pictures."""
+        session=self.moonlightipr
+        if not self.active or not self._filtering(key) or not (session.latest or (session.running() and not session.stopping)):return ''
+        if not moonlightipr_shows_film((session.latest or {}).get('directory') or session.directory):return ''
+        return self._film_told(key)
+
+    def _moonlightipr_look(self,key,again=False,drawn=True):
         """The buffer now looked at, where it is a display filter's: MoonLightIPR sends the picture it is made from, the
         denoised one for the filter over the denoised beauty (entities.over_denoised: the film's grain goes over the
-        denoised picture, as MoonRay's does), and that goes through the filter (live_filters). again: where it was
-        another buffer before, the picture there is goes through it now (not at each edit, which says again what is
-        looked at). Returns whether it was a filter's."""
+        denoised picture, as MoonRay's does), and that goes through the filter (live_filters); a dwVintageFilter's film the
+        session makes itself, as it sends it (_moonlightipr_film). again: where it was another buffer before, the picture
+        there is goes through it now (not at each edit, which says again what is looked at). drawn: False has a film of the
+        session's come in numbers alone, at once (Export AOVs). Returns whether it was a filter's."""
+        film,before=self._moonlightipr_film(key),getattr(self,'film_key','')
+        if film or before:self._film_looked(film.split(' ')[0])
+        from .entities import over_denoised
+        denoised=over_denoised(key)
+        if film:
+            self.live_filters.choose(None)
+            self.moonlightipr.view(denoised);self.moonlightipr.aov(0,'')
+            self.moonlightipr.film(film if drawn else film.split(' table=')[0])
+            return True
+        self.moonlightipr.film('')
         if not self._filtering(key) or not self.active:
             self.live_filters.choose(None)
             return False
-        again=again and key!=self.live_filters.key
+        # (Not for a film the session was making until now: it has been let go of, and what it made is there.)
+        again=again and key not in (self.live_filters.key,before)
         self.live_filters.choose(key,self.active['snapshot'],self.active['runtime'])
-        from .entities import over_denoised
-        denoised=over_denoised(key)
         self.moonlightipr.view(denoised)
         from .moonlightipr_aovs import kind
         picture=self.live_filters.begin()
@@ -937,11 +959,12 @@ class Renderer(QtCore.QObject):
         if key!=self.film_key:self.film_key,self.film_beauty,self.film_late=key,None,self.canceled
 
     def _film_made(self,key):
-        """Whether a buffer is the film the session makes: its row over the denoised beauty too, where the session's own
-        picture is the clean one (XPU2's realtime)."""
-        from .entities import denoised_key
+        """Whether a buffer is the film the session makes: over the beauty or the denoised one, whichever that is. XPU2's
+        realtime picture is the clean one for both; and one over the denoised beauty is looked for as the filter's own
+        until it has come (buffer_cache._start)."""
+        from .entities import filter_buffer
         film=getattr(self,'film_key','')
-        return bool(film) and key in (film,denoised_key(film))
+        return bool(film) and filter_buffer(key)==filter_buffer(film)
 
     def _film_shown(self,snapshot):
         """The film's picture came drawn, ready to be shown (display8_film): it is what is on screen from now on."""
@@ -991,9 +1014,11 @@ class Renderer(QtCore.QObject):
 
     def _moonlightipr_shown(self,packet):
         """Whether a frame is for showing: of the scene last asked for or, while newer edits wait their turn (a drag), of
-        one before it, never older than one already shown."""
-        return (not self.closed and not self.canceled and self.using_moonlightipr
-                and getattr(self,'moonlightipr_newest',0)<=packet[0]<=self.moonlightipr_serial)
+        one before it, never older than one already shown. Stopped, the one shown last alone, through a film chosen since,
+        or as it was before the film that is put away."""
+        newest=getattr(self,'moonlightipr_newest',0)
+        if self.canceled and not (packet[0]==newest and (getattr(self,'film_key','') or getattr(self,'film_late',False))):return False
+        return not self.closed and self.using_moonlightipr and newest<=packet[0]<=self.moonlightipr_serial
 
     def _moonlightipr_display_table(self,snapshot,shown,xpu2=None):
         """The display table MoonLightIPR, or XPU2 RT (xpu2: the runtime), draws a followed drag's pictures through
@@ -1013,14 +1038,24 @@ class Renderer(QtCore.QObject):
     def _moonlightipr_memory(self,packet):
         if not self._moonlightipr_shown(packet):return
         self._picture_seen(('moonlightipr',packet[0]),packet[2],packet[3])
+        film=getattr(self,'film_key','')
         if packet[1].startswith('display8_'):
-            # A drag's step sent ready to draw (display_table): shown at once, not converted.
+            # A drag's step sent ready to draw (display_table), or any picture with a film the session makes (_moonlightipr_film):
+            # shown at once, not converted. Not one of either kind that was on its way as the other was chosen.
+            if (packet[1]=='display8_film')!=bool(film):return
             self.moonlightipr_frame=None;self.moonlightipr_newest=packet[0]
+            if film:self._film_shown(self.active['snapshot'])
             self.buffers.show_ready(packet[2],packet[3],packet[4])
             self.frames_shown=getattr(self,'frames_shown',0)+1
+            if film:self._moonlightipr_hold_first(packet[0])
             return
         if packet[1]=='beauty':self.moonlightipr_beauty_denoised=bool(getattr(self.moonlightipr,'denoised_view',True))
-        if not self.live_filters.take(packet):
+        if film:
+            # The picture's own numbers, kept until the film's come (_film_beside).
+            beside=self._film_beside(*packet)
+            if beside is None:return
+            packet=tuple(packet)+(beside,)
+        if film or not self.live_filters.take(packet):
             self.moonlightipr_frame=packet
             self._moonlightipr_flush()
         self._moonlightipr_hold_first(packet[0])
