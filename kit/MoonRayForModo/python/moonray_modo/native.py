@@ -109,8 +109,9 @@ def find_runtime(root):
     if candidates[0].name.lower() == 'avx2':
         # A saved preference may point inside a variant removed by an upgrade.
         candidates.append(candidates[0].parent)
+    from . import disk_work
     for directory in candidates:
-        if (directory / 'moonray.exe').is_file():
+        if disk_work.there(directory / 'moonray.exe'):
             from .cpu_isa import select
             isa = cpu_instruction_set()
             selected = _recent(('isa', str(directory), isa),
@@ -122,20 +123,31 @@ def find_runtime(root):
 # What a few looks at the runtime's files and PATH's folders found, kept a few seconds (_recent): asked anew at every pass
 # of a render, every step of a drag XPU2 RT follows is one (a camera step every ~0.1 s), and each asked the disk some 70
 # times, about 24 ms a step on Modo's thread and seconds where the disk was busy (the user's Render Boolean scene,
-# 2026-12-18). Those files and folders do not change while Modo runs; the preferences are read anew each time.
+# 2026-12-18). Those files and folders do not change while Modo runs; the preferences are read anew each time. After those
+# seconds they are looked at again on a thread (disk_work), what was found before standing until then.
 _RECENT = {}
 RECENT_SECONDS = 5.0
 
 
 def _recent(key, compute):
     import time
-    now = time.monotonic()
     held = _RECENT.get(key)
-    if held is not None and now - held[0] < RECENT_SECONDS:
-        return held[1]
-    value = compute()
-    _RECENT[key] = (now, value)
-    return value
+    if held is None:
+        held = _RECENT[key] = (time.monotonic(), compute())
+    elif time.monotonic() - held[0] >= RECENT_SECONDS:
+        _RECENT[key] = (time.monotonic(), held[1])
+
+        def renew():
+            try:
+                value = compute()
+            except Exception:
+                _RECENT.pop(key, None)      # asked again where it is needed, and what is wrong said there
+            else:
+                if key in _RECENT:          # (else forgotten meanwhile: set_cpu_instruction_set)
+                    _RECENT[key] = (time.monotonic(), value)
+        from . import disk_work
+        disk_work.later(renew)
+    return held[1]
 
 
 def folders_only(path):
@@ -475,6 +487,11 @@ def supports_paired_instance_motion(directory):
                         (root/'modo-instance-motion.json',root/'RdlInstancerGeometry.dll',root/'librendering_geom.dll'))
     except OSError:return False
     return _paired_instance_capability(str(root),signature)
+
+
+def pairs_instance_motion(directory):
+    """supports_paired_instance_motion as it was found a few seconds ago, for a render's every pass."""
+    return _recent(('paired', str(directory)), lambda: supports_paired_instance_motion(directory))
 
 
 from functools import lru_cache
@@ -1153,10 +1170,11 @@ def told(scene, directory):
     has. Every writer of a whole scene tells it: a render, and what is written to be rendered elsewhere (Convert LXO to
     RDL, Package for Render, Rhizome). Those did not until 2026-12-25: a scene with two Cryptomattes was refused there, as
     if MoonRay could not write them, and a Gaussian pixel filter became a cubic one."""
-    scene['_crypto_categories'] = supports_crypto_categories(directory)
-    scene['_bump_step'] = supports_bump_step(directory)
-    scene['_pixel_filters'] = supports_pixel_filters(directory)
-    scene['_display_filter_classes'] = display_filter_classes(directory)
+    # (Asked at every pass of a render, each step of a drag among them.)
+    said = _recent(('told', str(directory)), lambda: dict(
+        _crypto_categories=supports_crypto_categories(directory), _bump_step=supports_bump_step(directory),
+        _pixel_filters=supports_pixel_filters(directory), _display_filter_classes=display_filter_classes(directory)))
+    scene.update(said, _display_filter_classes=list(said['_display_filter_classes']))
     return scene
 
 

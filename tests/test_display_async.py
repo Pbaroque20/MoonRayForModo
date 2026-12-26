@@ -119,8 +119,8 @@ class ExpectsThePicture(unittest.TestCase):
         qt.QtCore = core
         display_stream = types.SimpleNamespace(command=lambda kind, settings, runtime: (['program', kind], (kind, str(settings))))
         with patch.dict(sys.modules, {'PySide2': qt, 'PySide2.QtCore': core}):
-            source = read(KIT / 'display_async.py').replace('from . import display_stream, native\n', '')
-            space = {'__name__': 'stream', 'display_stream': display_stream, 'native': types.SimpleNamespace(environment=lambda runtime: {})}
+            source = read(KIT / 'display_async.py').replace('from . import disk_work, display_stream, native\n', '')
+            space = {'__name__': 'stream', 'disk_work': None, 'display_stream': display_stream, 'native': types.SimpleNamespace(environment=lambda runtime: {})}
             exec(compile(source, 'display_async.py', 'exec'), space)
         space['shares'] = lambda runtime: False
         self.stream, self.shown = space['Stream'](), []

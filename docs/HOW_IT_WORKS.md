@@ -116,6 +116,17 @@ XPU2 has not taken yet is written over by the next, so that it always goes on fr
 is shown, unless a newer one came first, and XPU2 draws it through a table of the display's colours itself, so that Modo
 only puts it on the screen. The scene stays as it was loaded: letting go sends the camera once more, not the scene.
 
+**Following an edit.** An edit is sorted by what it can change (`incremental.classify`). A light, a camera, a film or a Toon
+filter has the scene around the meshes read again; a material has its own Shader Tree entries read and no other's
+(`material_edit.py`); a move, the places of what moved. Only an edit that can change anything at all, such as a layer switched
+off, has the scene read whole. A material's value that is dragged goes to the renderer step by step in the same way.
+
+**The disk.** Modo stands still for as long as its own thread waits, and a look at a file that takes no time on a quiet disk takes
+a tenth to a third of a second on one that Windows is scanning. So nothing asks the disk on that thread while you edit or drag:
+an edit takes the scene's image files as they were found when it was read, and a thread beside it watches them and has the scene
+read again when one is saved anew (`textures.known_files`); the runtime's own files are remembered, and files no longer needed
+are deleted on a thread (`disk_work.py`).
+
 ## 3. The C++ adapter (`MoonRayGeometry.lx`)
 
 Python is fine for a scene's structure, and too slow for its geometry: reading a 200,000-polygon mesh a polygon at a

@@ -701,7 +701,8 @@ def checked(scene):
             # left out with it. MoonRay draws nothing for it; XPU2 refused the whole scene and gave it to XPU (a report,
             # 2026-12-07).
             model = parameters.get('model') or ''
-            if not model or not Path(str(model)).is_file():
+            from .textures import source_tiles
+            if not model or not source_tiles(str(model)):
                 continue
         result.append(dict(entity, parameters=parameters))
     return result

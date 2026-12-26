@@ -17,7 +17,7 @@ value is dragged the program draws it as well, through the display's table (disp
 from functools import lru_cache
 from pathlib import Path
 from PySide2 import QtCore
-from . import native, terminal
+from . import disk_work, native, terminal
 from .live_filters import Shared
 from .pfm_files import size_of
 
@@ -36,11 +36,13 @@ def _serves(path, mtime, size):
 
 def serves(program):
     """Whether a compositor program can be kept running and take its pictures in memory (composite.cpp, serve)."""
-    try:
-        stat = Path(program).stat()
-        return _serves(str(program), stat.st_mtime_ns, stat.st_size)
-    except (OSError, TypeError):
-        return False
+    def look():
+        try:
+            stat = Path(program).stat()
+            return _serves(str(program), stat.st_mtime_ns, stat.st_size)
+        except (OSError, TypeError):
+            return False
+    return disk_work.known(('composite serves', str(program)), look)
 
 
 class Picture:

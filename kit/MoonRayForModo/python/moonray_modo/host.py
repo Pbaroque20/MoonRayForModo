@@ -1210,13 +1210,14 @@ def material_step(kept, cached, edited):
     from . import material_edit
     from .incremental import LIGHTS
     from .layers import held_tree
+    from .textures import known_files
     why = material_edit.WHY
     why[0] = ''
     if cached.get('_evaluated_data') is not None or kept.get('render_booleans'):
         why[0] = 'its surfaces are read with their materials'
         return None
     scene = modo.Scene()
-    with held_tree(), held_channels():
+    with held_tree(), held_channels(), known_files():
         try:
             items = [scene.item(identity) for identity in edited]
         except LookupError as exc:
@@ -1269,13 +1270,15 @@ def snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fals
     reading (layers.held_tree), not again for each material's stack. edited: with refresh_materials, the items edited since
     reuse_geometry was read, where only theirs are to be read (material_edit)."""
     from .layers import held_tree
+    from .textures import known_files
     from . import environment_diagnosis as diagnosis, mesh_reader
     # What one reading holds, found still held from an earlier one, said and let go of (environment_diagnosis).
     try:diagnosis.stale_caches()
     except Exception:pass
     diagnosis.READINGS[0]+=1
     try:
-        with held_tree(), held_channels(), mesh_reader.threads():
+        # (An edit's reading, of a scene read before, takes the image files as they were found: textures.known_files.)
+        with held_tree(), held_channels(), mesh_reader.threads(), known_files(reuse_geometry is not None):
             result=_snapshot(evaluated_geometry,reuse_geometry,refresh_materials,dirty_meshes,shading_kept,edited)
     finally:
         diagnosis.READINGS[0]-=1

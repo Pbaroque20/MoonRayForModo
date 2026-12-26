@@ -30,7 +30,7 @@ class _WorkerRetirement(QtCore.QObject):
         except OSError:pass
         _retired_workers.discard(self);self.deleteLater()
 
-from . import native, options, outputs
+from . import disk_work, native, options, outputs
 from .buffers import conversion
 
 
@@ -305,13 +305,14 @@ class BufferCache(QtCore.QObject):
         # A drag's picture, from its arrival to this choice of what to show (drag_timing 'chosen').
         if frame.get('arrived') is not None and 'chosen' not in frame:frame['chosen']=started
         if frame.get('arrived') is not None:frame.setdefault('starts',[]).append((started,'chosen'))
-        if destination.is_file():self._show();self.job=None;self._prune();return
+        # (A picture converted into the frame's folder before, where the runtime has no display processor.)
+        if frame.get('converted') and destination.is_file():self._show();self.job=None;self._prune();return
         try:
             kind=outputs.display_kind(frame['snapshot'],key)
             from .display_stream import available
             if kind=='cryptomatte' and not available(frame['runtime']):
                 raise ValueError('Cryptomatte ID display requires the updated native display processor')
-            if frame['snapshot'].get('_draft') and key in frame.get('linear',{}) and (frame['runtime']/'modo_display.dll').is_file():
+            if frame['snapshot'].get('_draft') and key in frame.get('linear',{}) and disk_work.there(frame['runtime']/'modo_display.dll'):
                 # A draft's lines are shown as they are drawn, without the display's transform, and at once.
                 from .memory_display import Worker
                 width,height,pixels=frame['linear'][key]
@@ -336,7 +337,7 @@ class BufferCache(QtCore.QObject):
                     path=self._on_disk(frame['folder'])/(key+'.pfm')
                     with path.open('wb') as stream:stream.write(('PF\n%d %d\n-1.0\n'%(width,height)).encode('ascii'));stream.write(pixels)
                     frame['files'][key]=path
-            self._on_disk(frame['folder']);self.converted=True
+            self._on_disk(frame['folder']);self.converted=frame['converted']=True
             args=conversion(kind,frame['files'][key],destination,display)
             env=QtCore.QProcessEnvironment()
             for key,value in native.environment(frame['runtime']).items():env.insert(key,value)

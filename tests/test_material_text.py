@@ -252,11 +252,11 @@ class Small(unittest.TestCase):
         self.assertNotEqual(a.tobytes(), c.tobytes())
         self.assertEqual(len(a), 1)
 
-    def test_a_runtime_s_record_is_read_as_it_changes(self):
+    def test_a_runtime_s_record_is_read_once(self):
         source = (KIT / 'render.py').read_text(encoding='utf-8')   # (it asks for Qt)
-        start = source.index('_SCENE_FILES={}')
-        held = {'Path': Path}
-        exec(source[start:source.index('\n\n\n', source.index('def binary_sessions', start))], held)
+        start = source.index('def binary_sessions')
+        held = {'Path': Path, '__package__': 'moonray_modo'}
+        exec(source[start:source.index('\n\n\n', start)], held)
         binary_sessions = held['binary_sessions']
         with tempfile.TemporaryDirectory() as folder:
             record = Path(folder) / 'modo-session.json'
@@ -265,7 +265,12 @@ class Small(unittest.TestCase):
             with mock.patch.object(Path, 'read_text', autospec=True, side_effect=Path.read_text) as read:
                 self.assertTrue(binary_sessions(folder) and binary_sessions(folder))
                 self.assertEqual(read.call_count, 1)
+            # Another one in its place (a runtime installed while Modo runs): found within seconds (disk_work.known).
+            from moonray_modo import disk_work
             record.write_text(json.dumps({'scene_files': False, 'more': 1}), encoding='utf-8')
+            with mock.patch.object(disk_work, 'FRESH', 0.0):
+                self.assertTrue(binary_sessions(folder))
+            self.assertTrue(disk_work.settled())
             self.assertFalse(binary_sessions(folder))
         self.assertFalse(binary_sessions(None))
 

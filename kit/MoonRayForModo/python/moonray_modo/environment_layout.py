@@ -68,15 +68,24 @@ def image(path):
     return target
 
 
+# What laid_out made of an image (its path, size and time), taken as there in an edit's reading (textures.known_files).
+LAID_OUT = {}
+
+
 def laid_out(entry):
     """A plain environment image entry (kind image, environments.collect or the Backplate's HDRI) with its file laid out
     for the engines (image), the file it was made from kept as laid_out_from; any other entry as it is. Where the file
     cannot be made, the entry as it is (the engines show it mirrored, as before)."""
     if entry.get('kind') != 'image' or entry.get('laid_out_from') or not entry.get('path'):
         return entry
-    try:
-        made = image(entry['path'])
-        stat = made.stat()
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return entry
-    return dict(entry, path=str(made), mtime=stat.st_mtime_ns, size=stat.st_size, laid_out_from=str(entry['path']))
+    from .textures import files_known
+    asked = (str(entry['path']), entry.get('size'), entry.get('mtime'))
+    held = LAID_OUT.get(asked) if files_known() else None
+    if held is None:
+        try:
+            made = image(entry['path'])
+            stat = made.stat()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return entry
+        held = LAID_OUT[asked] = dict(path=str(made), mtime=stat.st_mtime_ns, size=stat.st_size)
+    return dict(entry, laid_out_from=str(entry['path']), **held)

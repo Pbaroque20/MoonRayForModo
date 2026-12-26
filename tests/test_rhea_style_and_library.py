@@ -63,7 +63,7 @@ class RheaStyle(unittest.TestCase):
                       source)
         # Written only where it changes: swapped in at every step of a drag XPU2 RT follows, it waited on the session
         # reading it, up to 0.4 s a step (the user's scene, 2026-12-18).
-        self.assertIn("if _WRITTEN.get(key) == text and target.is_file():", source)
+        self.assertIn("if _WRITTEN.get(key) == text:", source)
 
     def test_session_and_lines(self):
         session = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')

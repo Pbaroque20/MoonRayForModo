@@ -43,6 +43,14 @@ def signature(scene):
     from .textures import source_tiles
     return [(name,[(tile,p.stat().st_size,p.stat().st_mtime_ns) for tile,p in source_tiles(name).items()]) for name in paths(scene)]
 
+def changed(read,found):
+    """Whether a file is another one now (found: signature) than the one a scene was read with (read: textures.facts)."""
+    from .textures import asset_path
+    for name,files in found:
+        held=read.get(str(asset_path(name)))
+        if held is not None and held!=sorted(files):return True
+    return False
+
 def package(scene,destination,width,height,samples,environment,asset_store=None):
     from . import rdla,textures
     from .working_space import label as working_label

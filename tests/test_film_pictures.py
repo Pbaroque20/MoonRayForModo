@@ -178,7 +178,7 @@ class Kept(unittest.TestCase):
     def test_chosen_over_the_denoised_beauty_a_finished_render_shows_the_film_it_has(self):
         start = functions('buffer_cache.py', '_start', hashlib=hashlib, json=json, outputs=outputs)['_start']
         for frame, shown in (({'files': {'beauty': 'b.exr'}, 'linear': {KEY: (4, 2, b'')}}, KEY), ({'files': {'beauty': 'b.exr', KEY: 'f.exr'}}, KEY)):
-            frame = dict(frame, folder=Path('.'), snapshot=scene(FILM))
+            frame = dict(frame, folder=Path('.'), snapshot=scene(FILM), converted=True)
             cache = SimpleNamespace(key=OVER, display={}, serial=1, notice=Signal(), making=lambda key: False, progressive_frames={}, frame=frame, job=None,
                                     _prune=lambda: None, denoiser=SimpleNamespace(job=None), films=SimpleNamespace(job=None), shown=[],
                                     _display_of=lambda snapshot, key=None: {})

@@ -197,7 +197,7 @@ class RheaStepsLight(unittest.TestCase):
     def test_what_the_disk_says_is_kept_a_few_seconds(self):
         import os
         import tempfile
-        from moonray_modo import native
+        from moonray_modo import disk_work, native
         with tempfile.TemporaryDirectory() as folder:
             kept = os.path.join(folder, 'kept')
             os.mkdir(kept)
@@ -208,19 +208,26 @@ class RheaStepsLight(unittest.TestCase):
             held = native.RECENT_SECONDS
             try:
                 native.RECENT_SECONDS = 0.0
-                self.assertEqual(native.folders_only(path), '')  # looked at again
+                self.assertEqual(native.folders_only(path), kept)  # looked at again on a thread, as it was until then
             finally:
                 native.RECENT_SECONDS = held
+            self.assertTrue(disk_work.settled())
+            self.assertEqual(native.folders_only(path), '')
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/native.py').read_text(encoding='utf-8')
         self.assertIn("env['RDL2_DSO_PATH'] = _recent(('dsos', str(directory))", source)
         self.assertIn("return list(_recent(('display_filters', str(directory)),", source)
-        # The capability checks stay as they are: a binary changed under them is caught at once (their own signature).
+        # The checks of what a runtime can do go by its files as they stand; a pass takes what they found a few seconds ago (told).
         self.assertNotIn("_recent(('crypto_categories'", source)
+        self.assertIn("said = _recent(('told', str(directory)), lambda: dict(", source)
 
     def test_the_sessions_small_files_are_written_when_they_change(self):
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/persistent.py').read_text(encoding='utf-8')
         self.assertIn("_write_small(self.root,'important.txt','1' if important else '0')", source)
-        self.assertIn("if _WRITTEN.get(key) == text and target.is_file():", source)
+        self.assertIn("if _WRITTEN.get(key) == text:", source)
+        # A session started again in the same folder has none of them: written anew (test_disk_work).
+        launch = source[source.index('    def _launch(self'):source.index('    def _dispatch')]
+        self.assertLess(launch.index('path.unlink()'), launch.index('_none_written(self.root);self._view_written=None'))
+        self.assertLess(launch.index('_none_written(self.root);self._view_written=None'), launch.index('self.select_view(self.view)'))
 
 
 class FitSelected(unittest.TestCase):

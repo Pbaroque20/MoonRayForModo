@@ -425,12 +425,12 @@ def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, mat
                         warnings.append('Relocated texture resolved for '+layer.name+': '+str(path))
                     if '<UDIM>' in path.name and (tile!='repeat' or tile_v!='repeat'):
                         raise ValueError('UDIM tile addressing requires Repeat on both axes')
-                    sources = textures.source_tiles(path)
-                    if not sources:
+                    files = textures.tile_facts(path)
+                    if not files:
                         raise ValueError('missing image '+str(path))
                     space = channel(clip,'colorspace','(default)')
-                    node.update(color_space=space if effect in textures.COLOR_EFFECTS else 'raw',path=str(textures.asset_path(path)),mtime=max(p.stat().st_mtime_ns for p in sources.values()),size=sum(p.stat().st_size for p in sources.values()),
-                        tile_signature=[(n,p.stat().st_size,p.stat().st_mtime_ns) for n,p in sorted(sources.items())],
+                    node.update(color_space=space if effect in textures.COLOR_EFFECTS else 'raw',path=str(textures.asset_path(path)),mtime=max(changed for _,_,changed in files),size=sum(size for _,size,_ in files),
+                        tile_signature=files,
                         srgb=effect not in ('normal','normalCoat','bump','coatBump') and (space=='sRGB' or
                             (space=='(default)' and effect in textures.COLOR_EFFECTS and path.suffix.lower() not in ('.exr','.hdr','.tx'))),
                         use_alpha=source_channel=='use')

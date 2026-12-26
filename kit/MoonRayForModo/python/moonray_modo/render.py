@@ -70,21 +70,18 @@ def xpu2_output(snapshot):
                 and scalar_only(snapshot) in (None,COOKIE,VDB_ITEM) and not (snapshot.get('recovery') or {}).get('enabled'))
 
 
-# What a runtime's record of its session says of scene files (binary_sessions), by the file as it stands: read from the disk at
-# every edit, it was 10 to 30 ms of each.
-_SCENE_FILES={}
-
-
 def binary_sessions(runtime):
     """Whether this runtime's loaded MoonRay reloads a scene from its text and its geometry's binary file."""
-    try:
-        import json
-        record=Path(runtime)/'modo-session.json'
-        stat=record.stat();key=(str(record),stat.st_mtime_ns,stat.st_size)
-        if key not in _SCENE_FILES:
-            _SCENE_FILES[key]=bool(json.loads(record.read_text(encoding='utf-8')).get('scene_files'))
-        return _SCENE_FILES[key]
-    except (OSError,ValueError,TypeError,AttributeError):return False
+    from . import disk_work
+    try:return bool(disk_work.record(Path(runtime)/'modo-session.json').get('scene_files'))
+    except TypeError:return False
+
+
+def _clear_outputs(base):
+    """The files a render of the session wrote under this name deleted (on a thread: disk_work)."""
+    for path in base.parent.glob(base.name+'*'):
+        try:path.unlink()
+        except OSError:pass
 
 
 def deep_beside(path):
@@ -789,7 +786,8 @@ class Renderer(QtCore.QObject):
             return
         self.active, self.pending = self.pending, None
         self.film_late = False
-        if not self.session.running():
+        # (MoonLightIPR writes nothing there: not looked through at each step of a drag it follows.)
+        if not self.session.running() and not (getattr(self,'using_moonlightipr',False) and self.active['moonlightipr']):
             for path in Path(self.directory.name).iterdir():
                 if path.is_file():path.unlink()
         self.canceled = False
@@ -1211,7 +1209,7 @@ class Renderer(QtCore.QObject):
             snapshot['_rhea_outputs']=str(self.current_base.with_suffix('.rhea.exr'))
         native.told(snapshot,request['runtime'])
         # A render's alone: a scene written to be rendered elsewhere has its moving instances as any MoonRay reads them.
-        snapshot['_paired_instance_motion']=native.supports_paired_instance_motion(request['runtime'])
+        snapshot['_paired_instance_motion']=native.pairs_instance_motion(request['runtime'])
         if not request['output'] and not request.get('linear_preview'):
             # Realtime renders the beauty and the buffer looked at (outputs.preview): asked with the buffer the request
             # names, not the beauty this render's own picture is read from, which left realtime with the beauty alone
@@ -1434,14 +1432,13 @@ class Renderer(QtCore.QObject):
             self.process.setProcessEnvironment(env)
             self.process.setWorkingDirectory(self.directory.name)
             self.process.setProgram(str(request['runtime'] / 'moonray.exe'))
-            args=native.arguments(scene, self.image_path, request['threads'],mode)
             self.engine_mode=mode
-            self.engine_mode=mode
-            if not self.using_session and Path(scene).with_suffix('.rdlb').is_file():
-                args[2:2]=['-in', str(Path(scene).with_suffix('.rdlb').resolve())]
             sampling=options.render_values(snapshot.get('render_settings',{}))
-            if sampling['sampling_mode']==2 and '-info' not in args: args.append('-info')
-            self.process.setArguments(args)
+            if not self.using_session:
+                args=native.arguments(scene, self.image_path, request['threads'],mode)
+                if Path(scene).with_suffix('.rdlb').is_file():
+                    args[2:2]=['-in', str(Path(scene).with_suffix('.rdlb').resolve())]
+                self.process.setArguments(args)
             label=('Adaptive rendering, %d–%d SPP, error %g' % (sampling['min_adaptive_samples'],sampling['max_adaptive_samples'],sampling['target_adaptive_error'])) if sampling['sampling_mode']==2 else ('Rendering %d samples/pixel' % (self.sample_grid**2))
             if snapshot.get('_ipr'):label='LS · '+label
             # XPU2 renders the preview: how XPU2 samples it, as the picture's line says it.
@@ -1615,10 +1612,8 @@ class Renderer(QtCore.QObject):
         # Acknowledgement means older native output files are no longer in use.
         for old in list(self.session_files):
             if old>=serial:continue
-            base=self.session_files.pop(old)
-            for path in base.parent.glob(base.name+'*'):
-                try:path.unlink()
-                except OSError:pass
+            from . import disk_work
+            disk_work.later(_clear_outputs,self.session_files.pop(old))
 
     def _xpu2_film(self,key):
         """What XPU2's session is told of the film a buffer holds, for its realtime to be seen through (film.txt); '' where that

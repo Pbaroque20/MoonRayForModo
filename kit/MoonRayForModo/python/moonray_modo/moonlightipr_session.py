@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from PySide2 import QtCore
 from .threads import forgotten
-from . import moonlightipr_scene, native
+from . import disk_work, moonlightipr_scene, native
 from . import terminal
 
 EXECUTABLE = 'moonlightipr_session.exe'
@@ -76,11 +76,14 @@ def shows_film(directory):
     """Whether the MoonLightIPR of this folder puts its pictures through a dwVintageFilter's film itself (Session.film):
     read off the program, once. The pictures of one built before it go through a program of their own (live_filters)."""
     program = Path(directory) / EXECUTABLE
-    try:
-        held = program.stat()
-        return _films(str(program), held.st_mtime_ns, held.st_size)
-    except OSError:
-        return False
+
+    def look():
+        try:
+            held = program.stat()
+            return _films(str(program), held.st_mtime_ns, held.st_size)
+        except OSError:
+            return False
+    return disk_work.known(('moonlightipr film', str(program)), look)
 
 
 def used_kernels_list():
@@ -330,8 +333,7 @@ class Session(QtCore.QObject):
         worker.deleteLater()
         if self.closed: return
         if worker.abandoned or self.stopping or not self.running():
-            try: path.unlink()
-            except OSError: pass
+            disk_work.remove(path)
             if not self.stopping: self._dispatch()
             return
         if error:
@@ -347,16 +349,14 @@ class Session(QtCore.QObject):
         again: packed anew in its turn, where no newer scene waits."""
         held, self.held_pack = getattr(self, 'held_pack', None), None
         if held is None: return
-        try: held[1].unlink()
-        except OSError: pass
+        disk_work.remove(held[1])
         if again and self.latest is None: self.latest = held[0]
 
     def _send(self, request, path, keys, warnings):
         """Hands a packed scene to the session."""
         from . import drag_timing
         if self.closed or self.stopping or not self.running():
-            try: path.unlink()
-            except OSError: pass
+            disk_work.remove(path)
             return
         self.warnings.emit(warnings)
         # The AOV looked at, said before every scene: a session newly started has not been told, and one told already
@@ -442,8 +442,7 @@ class Session(QtCore.QObject):
             if self.stopping or self.closed: continue
             if parts[1] in ('APPLIED', 'FAILED') and self.sent and generation == self.sent['id']:
                 sent, self.sent = self.sent, None
-                try: sent['path'].unlink()
-                except OSError: pass
+                disk_work.remove(sent['path'])      # (on Modo's thread, up to 0.25 s a step with the disk busy)
                 if parts[1] == 'APPLIED':
                     from . import drag_timing
                     if sent.get('written') is not None: drag_timing.add('apply', drag_timing.now() - sent['written'])
@@ -455,8 +454,7 @@ class Session(QtCore.QObject):
                     # Packed against meshes the session did not take: packed again, unless a newer one waits.
                     held, self.held_pack = getattr(self, 'held_pack', None), None
                     if held is not None:
-                        try: held[1].unlink()
-                        except OSError: pass
+                        disk_work.remove(held[1])
                         if self.latest is None: self.latest = held[0]
                     self.failed.emit(rejected(getattr(self, 'rejection', '')))
                 self._dispatch()

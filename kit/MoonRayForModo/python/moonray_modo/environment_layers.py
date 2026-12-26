@@ -66,8 +66,11 @@ def has_alpha(path):
     if path.suffix.lower() in ('.hdr', '.hdri', '.pfm'):
         return False
     try:
-        stat = path.stat()
-        key = (str(path.resolve()), stat.st_size, stat.st_mtime_ns)
+        from . import textures
+        facts = textures.tile_facts(path)
+        if not facts:
+            return True
+        key = (str(textures.asset_path(path)), facts[0][1], facts[0][2])
         if key not in _ALPHA:
             # Kept in the Scene cache too: asking oiiotool took a car's first reading 17 s, at every start of Modo.
             from . import cache_folder

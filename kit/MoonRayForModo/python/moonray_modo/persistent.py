@@ -23,15 +23,30 @@ _WRITTEN = {}
 
 def _write_small(root, name, text, encoding='ascii'):
     """A small file the session reads as a whole (name, in its folder root), staged and swapped in, only where its text is
-    not what was last written there (or the file is gone: a session started again in the same folder)."""
+    not what was last written there (a session started again in the same folder has none: _none_written)."""
     target = Path(root) / name
     key = str(target)
-    if _WRITTEN.get(key) == text and target.is_file():
+    if _WRITTEN.get(key) == text:
         return
     staged = target.with_suffix('.tmp')
     staged.write_text(text, encoding=encoding)
     swap_in(staged, target)
     _WRITTEN[key] = text
+
+
+def _none_written(root):
+    """The folder of a session emptied, as one starts in it: its small files are to be written anew."""
+    for key in [key for key in list(_WRITTEN) if Path(key).parent == Path(root)]:
+        _WRITTEN.pop(key, None)
+
+
+def _clear_scenes(root,first):
+    """The scene files of requests before this one deleted (on a thread: disk_work)."""
+    for path in Path(root).glob('*.rdla'):
+        number=path.name.split('.')[0]
+        if number.isdigit() and int(number)<first:
+            try:path.unlink()
+            except OSError:pass
 
 
 def write_outlines(root):
@@ -52,6 +67,12 @@ _SUPPORTED={}
 
 
 def supported(runtime):
+    """Whether the runtime's MoonRay can be kept loaded: its moonray.exe the one its note (modo-session.json) was written for."""
+    from . import disk_work
+    return disk_work.known(('session',str(runtime)),lambda:_supported(runtime))
+
+
+def _supported(runtime):
     try:
         root=Path(runtime);exe,meta=root/'moonray.exe',root/'modo-session.json'
         key=(str(root),)+tuple((s.st_size,s.st_mtime_ns) for s in (exe.stat(),meta.stat()))
@@ -139,27 +160,30 @@ except ValueError:pass
 def saves(runtime):
     """Whether this runtime's MoonRay, kept loaded, can save its picture as it renders and take a render up from a
     save: what Safe Denoising and Continue need, with the picture still shown as it comes on."""
-    try:return bool(json.loads((Path(runtime)/'modo-session.json').read_text(encoding='utf-8')).get('saves'))
-    except (OSError,ValueError,TypeError,AttributeError):return False
+    return _said(runtime,'saves')
+
+
+def _said(runtime,what):
+    """What the note beside a runtime's MoonRay (modo-session.json) says it can do."""
+    from . import disk_work
+    try:return bool(disk_work.record(Path(runtime)/'modo-session.json').get(what))
+    except TypeError:return False
 
 
 def important(runtime):
     """Whether this runtime's MoonRay can take the tiles with the most in them first."""
-    try:return bool(json.loads((Path(runtime)/'modo-session.json').read_text(encoding='utf-8')).get('important'))
-    except (OSError,ValueError):return False
+    return _said(runtime,'important')
 
 
 def drains(runtime):
     """Whether this runtime's MoonRay can be asked to finish with what it has in hand: the tiles its workers are on
     rendered to the end and the frame ended there as a finished one."""
-    try:return bool(json.loads((Path(runtime)/'modo-session.json').read_text(encoding='utf-8')).get('drains'))
-    except (OSError,ValueError):return False
+    return _said(runtime,'drains')
 
 def holds(runtime):
     """Whether this runtime's MoonRay, kept loaded, can hand over several views of a render at one asking: what
     lets a stop keep its picture without asking for each view in turn."""
-    try:return bool(json.loads((Path(runtime)/'modo-session.json').read_text(encoding='utf-8')).get('holds'))
-    except (OSError,ValueError,TypeError,AttributeError):return False
+    return _said(runtime,'holds')
 
 
 # Why an XPU2 built before it traced a dwVintageCamera's lens (native.xpu2_traces_glass) leaves such a scene to MoonRay
@@ -259,7 +283,7 @@ class Session(QtCore.QObject):
         if key=='denoised_beauty' and not getattr(self,'xpu2_active',False):key='beauty'
         # Written only when it changes: it was written again at every picture of a drag, each time a chance to meet the
         # session reading it (swap_in).
-        if getattr(self,'_view_written',None)==key and (self.root/'view.txt').exists():return
+        if getattr(self,'_view_written',None)==key:return
         staged=self.root/'view.tmp';staged.write_text(key,encoding='ascii');swap_in(staged,self.root/'view.txt')
         self._view_written=key
 
@@ -473,6 +497,7 @@ class Session(QtCore.QObject):
         self._release_mappings()
         for path in self.root.iterdir():
             if path.is_file():path.unlink()
+        _none_written(self.root);self._view_written=None
         self.select_view(self.view)
         self.partial='';self.applied=None;self.sent=request
         self.steps=[request['id']] if request.get('drag') else []  # (none of the process before it: submit)
@@ -665,11 +690,8 @@ class Session(QtCore.QObject):
                 except (OSError,ValueError) as exc:
                     self.failed.emit('Cannot send scene update: '+str(exc));return
                 # Keep current/queued source files only; the native loader has closed older ones.
-                keep={str(v['id']) for v in (self.applied,self.sent,self.latest) if v}
-                for path in self.root.glob('*.rdla'):
-                    if path.name.split('.')[0] not in keep:
-                        try:path.unlink()
-                        except OSError:pass
+                from . import disk_work
+                disk_work.later(_clear_scenes,self.root,min(v['id'] for v in (self.applied,self.sent,self.latest) if v))
             elif parts[1]=='FRAME' or parts[1].startswith('FRAME_'):
                 key=parts[1][6:] if parts[1].startswith('FRAME_') else 'beauty'
                 if not key or not all(c.isalnum() or c=='_' for c in key):continue

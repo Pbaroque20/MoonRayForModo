@@ -103,7 +103,7 @@ class Folders(unittest.TestCase):
         cache._prune()
         self.assertEqual((views(), cache.converted), (24, False))
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/buffer_cache.py').read_text(encoding='utf-8')
-        self.assertLess(source.index("self._on_disk(frame['folder']);self.converted=True"), source.index("args=conversion(kind,frame['files'][key],destination,display)"))
+        self.assertLess(source.index("self._on_disk(frame['folder']);self.converted=frame['converted']=True"), source.index("args=conversion(kind,frame['files'][key],destination,display)"))
 
 
 class Exposure(unittest.TestCase):

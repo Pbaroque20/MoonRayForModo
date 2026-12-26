@@ -103,8 +103,9 @@ class Told(unittest.TestCase):
             self.assertFalse(said.exists(), 'nothing is written where no film is looked at')
             look(state, KEY + ' stock=3 own=1 table=C:/Users/Zoë/a table.mlt')
             self.assertEqual(said.read_text(encoding='utf-8'), KEY + ' stock=3 own=1 table=C:/Users/Zoë/a table.mlt')
-            # The folder emptied as the session is started again (_launch): said again.
+            # The folder emptied as the session is started again (_launch, _none_written): said again.
             said.unlink()
+            look.__globals__['_none_written'](Path(folder))
             look(state, state.film)
             self.assertTrue(said.read_text(encoding='utf-8').startswith(KEY))
             look(state, '')

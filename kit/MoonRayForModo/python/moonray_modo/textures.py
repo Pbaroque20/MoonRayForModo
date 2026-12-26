@@ -74,11 +74,46 @@ def register(path):
 # textures were asked at every edit of a material, some 40 ms of Modo's thread.
 _ABSOLUTE={}
 
+# Whether a scene is being read just now, 'whole' or for an 'edit' (known_files), and what was found of its files: the files of
+# an image, or the tiles of a set, by its path, and each one's size and time.
+_KNOWN=ContextVar('moonray_files_known',default=None)
+_TILES={}
+_FACTS={}
+
+
+@contextmanager
+def known_files(edit=True):
+    """A reading of the scene on Modo's thread, which waits for the disk as little as can be: with the disk busy a look takes 0.1
+    to 0.3 s, and an edit of a material on a car made some fifty (disk_work). A scene read whole asks for each image file once
+    (it asked up to five times). An edit's reading, of a scene read before, takes the files as they were found: a thread compares
+    them with the disk (panel._assets_signed) and has the scene read whole where one is another by now. An image not found
+    before, or named anew, is asked for by an edit as ever."""
+    import time
+    if not edit:
+        # What is held from here on is what this reading finds.
+        _TILES.clear();_FACTS.clear();now=time.monotonic()
+        for held in (_RESOLVED,_ABSOLUTE):
+            for key in [key for key,(at,_) in list(held.items()) if now-at>=RESOLVED_FRESH]:held.pop(key,None)
+    token=_KNOWN.set('edit' if edit else 'whole')
+    try:yield
+    finally:_KNOWN.reset(token)
+
+
+def files_known():
+    """Whether the files made of a scene's images are taken as the last reading had them: in an edit's (known_files)."""
+    return _KNOWN.get()=='edit'
+
+
+def facts():
+    """How the image files stand by the last reading, whole, and the edits since: {path: tile_facts}."""
+    return {str(path):held for path,held in list(_FACTS.items())}
+
+
 def asset_path(source):
     import time
     source=Path(source)
     held=_ABSOLUTE.get(source)
-    if held is not None and time.monotonic()-held[0]<RESOLVED_FRESH:return held[1]
+    if held is not None and (_KNOWN.get() or time.monotonic()-held[0]<RESOLVED_FRESH):return held[1]
     # Windows Python 3.9 rejects the UDIM token as an actual file name.
     # Resolve its directory (including short-path aliases), retaining the pattern.
     try:found=source.parent.resolve()/source.name if '<UDIM>' in source.name else source.resolve()
@@ -221,7 +256,30 @@ EFFECT_ALIASES = {'diffColor': 'diffCol', 'specColor': 'specCol',
 
 
 def source_tiles(source):
+    """The files of an image by its path: {0: the file}, or a set's {tile number: file}; {} where there is none."""
+    source, reading = asset_path(source), _KNOWN.get()
+    held = _TILES.get(source) if reading else None
+    if held is None or not held and reading == 'edit':
+        held = _source_tiles(source)
+        if len(_TILES) >= 4096: _TILES.clear()
+        _TILES[source] = held
+    return dict(held)
+
+
+def tile_facts(source):
+    """[(tile number, size, time changed)] of an image's files (source_tiles)."""
     source = asset_path(source)
+    held = _FACTS.get(source) if _KNOWN.get() else None
+    if held is None:
+        found = [(number, path.stat()) for number, path in sorted(source_tiles(source).items())]
+        held = [(number, stat.st_size, stat.st_mtime_ns) for number, stat in found]
+        if len(_FACTS) >= 4096: _FACTS.clear()
+        if held: _FACTS[source] = held
+        else: _FACTS.pop(source, None)
+    return list(held)
+
+
+def _source_tiles(source):
     if '<UDIM>' not in source.name:
         return {0: source} if source.is_file() else {}
     if not source.parent.is_dir(): return {}
@@ -433,7 +491,8 @@ def resolve_scene_source(filename,scene_filename=None):
     import time
     key=(str(filename),str(scene_filename) if scene_filename else None)
     held=_RESOLVED.get(key)
-    if held is not None and time.monotonic()-held[0]<RESOLVED_FRESH:
+    # (As the last reading found it, where it did: known_files.)
+    if held is not None and (time.monotonic()-held[0]<RESOLVED_FRESH or _KNOWN.get() and source_tiles(held[1][0])):
         return held[1]
     found=_resolve_scene_source(filename,scene_filename)
     if len(_RESOLVED)>=4096:_RESOLVED.clear()

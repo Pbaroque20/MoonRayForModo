@@ -2571,11 +2571,17 @@ class Panel(Tools, QtWidgets.QWidget):
         realtime rested. The finding waits in _asset_results for the live tick, which takes it only for the scene it
         was found of: baseline, what that scene's files are; otherwise a look to compare with it."""
         import _thread
-        from .assets import signature
+        from .assets import changed,signature
+        from .textures import facts
         if not baseline:self._asset_busy=True
         results=self.__dict__.setdefault('_asset_results',[])
+        # How they stood when the scene was read: an edit's reading takes them as the one before it found them
+        # (textures.known_files). One that is another by now is said as a look that finds a change.
+        read=facts() if baseline else {}
         def work():
-            try:results.append((scene,baseline,signature(scene)))
+            try:
+                found=signature(scene);results.append((scene,baseline,found))
+                if changed(read,found):results.append((scene,False,None))
             except Exception:pass
             finally:
                 if not baseline:self._asset_busy=False
@@ -3631,13 +3637,8 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _drag_settle_said(self,text):
         """What the look at a drag's last transforms found, in the drag report (test-results/drag-report.log)."""
-        try:
-            from pathlib import Path
-            import time as clock
-            folder=Path(r'C:\Users\Raphael Tobar\MoonRayForModo\test-results')
-            if folder.is_dir():
-                with open(folder/'drag-report.log','a',encoding='utf-8') as log:log.write(clock.strftime('%H:%M:%S ')+'MoonLightIPR drag settled: '+text+'\n')
-        except Exception:pass
+        from . import drag_timing
+        drag_timing.log('MoonLightIPR drag settled: '+text)
 
     def _drag_count(self,what):
         report=getattr(self,'_drag_steps',None)
@@ -3725,12 +3726,7 @@ class Panel(Tools, QtWidgets.QWidget):
         if parts:text=text[:-1]+'. Timings: '+parts+'.'
         from . import terminal
         terminal.note('Preview',text)
-        try:
-            from pathlib import Path
-            folder=Path(r'C:\Users\Raphael Tobar\MoonRayForModo\test-results')
-            if folder.is_dir():
-                with open(folder/'drag-report.log','a',encoding='utf-8') as log:log.write(clock.strftime('%H:%M:%S ')+text+'\n')
-        except Exception:pass
+        drag_timing.log(text)
 
     @staticmethod
     def _view_matrices():
@@ -3975,7 +3971,6 @@ class Panel(Tools, QtWidgets.QWidget):
             moved=self.__dict__.setdefault('_drag_moved',set())
             if not held and moved:
                 items|=moved;moved.clear()
-            from .assets import signature
             # Periodic reconciliation covers host notifications omitted by some
             # procedural mesh providers. Normal idle ticks do not capture geometry.
             now=clock.monotonic()
