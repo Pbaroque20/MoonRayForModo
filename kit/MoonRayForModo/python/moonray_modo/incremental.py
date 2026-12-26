@@ -502,7 +502,7 @@ def named_elsewhere(snapshot):
 # Parts of a scene sent that name items only as who they are, never by where they stand, or that are the items' own
 # records made new by a drag (placed_records): a light's light links, an object's settings and Cryptomatte name, a
 # MoonRay item naming another (a filter its light, a mesh light its mesh: written from that one's record).
-NAMES_ONLY=('lights','entities','asset_owners','production','native_light_links','cryptomatte_objects','motion_policies','warnings')
+NAMES_ONLY=('lights','entities','asset_owners','production','native_light_links','cryptomatte_objects','motion_policies','warnings','_notices_again')
 _PLACED={'key':None,'names':frozenset()}
 
 

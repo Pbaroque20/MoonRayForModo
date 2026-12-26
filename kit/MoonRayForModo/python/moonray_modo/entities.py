@@ -1816,6 +1816,25 @@ def traced_vintage(scene):
     return entity if entity is not None and entity['class'] == 'VintageCamera' and value(entity, 'dof') else None
 
 
+def vintage_darkness(scene):
+    """What is said of a dwVintageCamera whose own settings leave the picture dark (the user, 2026-12-25, of a black one: "not
+    sure why its dark"), or None. With Physical exposure on its light goes by its f-number squared, f/2's being the picture as
+    it is lit (vintage/helios.h, pupilSample): f/16 has a sixty-fourth of it. Said from three stops on."""
+    entity = traced_vintage(scene)
+    if entity is None or not value(entity, 'physical_exposure'):
+        return None
+    wide = vintage_prime(value(entity, 'lens_model'))[2]
+    low, high = limits('VintageCamera', 'dof_aperture')
+    stop = max(wide, min(high, max(low, float(value(entity, 'dof_aperture')))))
+    share = lambda number: (number / 2.0) ** 2
+    if share(stop) < 8:
+        return None
+    remedy = 'Open the aperture (a smaller f-number), or switch Physical exposure off.' if share(wide) < 8 else \
+        'Its lens opens no further than f/%g: switch Physical exposure off.' % wide
+    return '%s: with Physical exposure on, f/%g lets in 1/%d of the light of f/2, so MoonRay renders a dark picture. %s' % (
+        entity.get('name') or 'dwVintageCamera', stop, round(share(stop)), remedy)
+
+
 def light_power(scene):
     """What the lights that MoonRay brightens by the scene's scale are multiplied by, for that scale being given as metres.
 

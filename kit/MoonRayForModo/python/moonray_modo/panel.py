@@ -2484,7 +2484,9 @@ class Panel(Tools, QtWidgets.QWidget):
         if not reuse or reuse in ('materials','transforms') or isinstance(reuse,dict):
             # What was found of the meshes when they were last read whole holds while they are only moved or shaded anew.
             held=self._geometry_cache if self._geometry_cache is not None and reuse in ('materials','transforms') else {}
-            self._geometry_cache=dict(scene,meshes=[dict(m) for m in scene['meshes']],materials=copy.deepcopy(scene['materials']),native_materials=copy.deepcopy(scene.get('native_materials',{})))
+            # Its notices a list of its own: what the render settings add to the scene's (scene_setup) is theirs, said again
+            # with every scene, and went on being said once they were changed.
+            self._geometry_cache=dict(scene,warnings=list(scene.get('warnings') or []),meshes=[dict(m) for m in scene['meshes']],materials=copy.deepcopy(scene['materials']),native_materials=copy.deepcopy(scene.get('native_materials',{})))
             for key in ('_item_transforms','_loose_items'):
                 if key in held:self._geometry_cache[key]=held[key]
         if full_capture or isinstance(reuse,dict):self._last_full_capture=time.monotonic()

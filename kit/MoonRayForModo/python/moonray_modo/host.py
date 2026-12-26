@@ -1233,11 +1233,16 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     result['_full_capture']=reuse_geometry is None
     native_shape_materials = {}
     from .layers import ordered_items, material_tag
+    # What is said of the parts every reading reads (cameras, lights, environments, MoonRay items), known apart: a reading that
+    # keeps the materials and meshes of the one before keeps what was said of those, and of the others says what holds now. "16
+    # is used" stood among the notices after the f-number had been put right.
+    said_again=list(warnings)
     if reuse_geometry is not None and not refresh_materials:
         result['materials']=reuse_geometry['materials'];result['native_materials']=reuse_geometry.get('native_materials',{})
         result['meshes']=[dict(mesh) for mesh in reuse_geometry['meshes']]
         if reuse_geometry.get('_evaluated_data') is not None:result['_evaluated_data']=reuse_geometry['_evaluated_data']
-        warnings.extend(reuse_geometry.get('warnings',[]))
+        before=set(reuse_geometry.get('_notices_again') or ())
+        warnings.extend(notice for notice in reuse_geometry.get('warnings',[]) if notice not in before)
     else:
         material_candidates = {}
         # An edit of materials, the meshes kept: only the materials something rendered wears are read. A material on
@@ -1775,6 +1780,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         result['meshes'].sort(key=lambda m:(ranks.get(m['identity'],len(ranks)),m['identity']))
     from .entities import class_of as moonray_class, NATIVE_LIGHTS, prototype_light, prototype_light_values
     dome_lights = []
+    told=len(warnings)
     for item in scene.items('light'):
         if not render_visible(item):
             continue
@@ -1875,6 +1881,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     if not result['lights'] and lit and list(scene.items('light')):
         warnings.append('No lights are visible. The scene is lit by the environment (%s); turn its eye off, or set Environment lights the scene to Follow Modo in the MoonRay preferences, for no light at all.'
                         % ', '.join(environment['name'] for environment in lit))
+    said_again+=warnings[told:]
     solar_discs(result)
     from .extra_geometry import collect as collect_extra,furs as furs_extra
     # Render Curve as Polygons' tubes (extra_geometry.tube_meshes) are made again with the curves, read as written: those
@@ -1912,6 +1919,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                 warnings.append(str(exc));path=filename
             result['source_assets'].append(str(asset_path(path)))
     from .entities import collect as collect_entities
+    told=len(warnings)
     result['entities']=collect_entities(scene,warnings)
     from .camera_choice import modo_render_moonray
     picked = any(entity.get('parameters', {}).get('modo_render_camera') for entity in result['entities'])
@@ -1933,6 +1941,15 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         result['camera_keyed'] = keyed[0].id
     if spherical:
         spherical_camera(result, camera, channel(camera, 'projType', '') == 'sphericalvr', warnings)
+    # A dwVintageCamera whose aperture and Physical exposure leave the picture dark.
+    from .entities import vintage_darkness
+    try:
+        dark = vintage_darkness(result)
+    except (KeyError, TypeError, ValueError):
+        dark = None  # what is wrong with the camera is said as its scene is written
+    if dark:
+        warnings.append(dark)
+    said_again += warnings[told:]
     # A MoonRay camera rendered through is a Modo camera too: its own Overscan holds, not the render camera's.
     through = next((entity for entity in result['entities'] if entity.get('parameters', {}).get('modo_render_camera')), None)
     if through is not None:
@@ -2019,6 +2036,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     if shader_tree_masks.wanted(result.get('materials')):
         shader_tree_masks.apply(result, warnings, shader_tree_masks.coverage(scene, result['materials']))
     result['warnings'] = sorted(set(warnings))
+    result['_notices_again'] = sorted(set(said_again))
     return result
 
 

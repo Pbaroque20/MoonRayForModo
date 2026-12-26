@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 # What a snapshot holds of its render alone (file names, notices), which is not in what the scene looks like.
-OF_THE_RENDER = ('preview_buffer_files', '_rhea_outputs', '_denoise_guides', 'warnings', '_missing_textures', '_moved_alone')
+OF_THE_RENDER = ('preview_buffer_files', '_rhea_outputs', '_denoise_guides', 'warnings', '_notices_again', '_missing_textures', '_moved_alone')
 
 
 def base(snapshot):

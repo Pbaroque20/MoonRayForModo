@@ -422,6 +422,56 @@ class XPU2(unittest.TestCase):
                       if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', None) == 'NOTICE_ERRORS')
         self.assertFalse([word for word in errors if word in module.VINTAGE_SAID.lower()])
 
+    def test_a_dark_picture_is_explained(self):
+        # A picture black at f/16 with Physical exposure on: "not sure why its dark" (the user, 2026-12-25).
+        def said(**parameters):
+            return entities.vintage_darkness({'entities': [{'identity': 'c', 'class': 'VintageCamera', 'name': 'Camera A',
+                                                            'parameters': dict({'modo_render_camera': True, 'dof': True}, **parameters)}]})
+        primes = {name: number for number, (name, _, _) in enumerate(entities.VINTAGE_PRIMES)}
+        fast = next(number for name, number in primes.items() if entities.VINTAGE_PRIMES[number][2] == 2.8)
+        slow = next(number for name, number in primes.items() if entities.VINTAGE_PRIMES[number][2] == 8)
+        self.assertEqual(said(lens_model=fast, physical_exposure=True, dof_aperture=16.0),
+                         'Camera A: with Physical exposure on, f/16 lets in 1/64 of the light of f/2, so MoonRay renders a dark picture. '
+                         'Open the aperture (a smaller f-number), or switch Physical exposure off.')
+        # Three stops and more: not at f/5.6, nor with the light made up for, nor for its framing alone, nor for another camera.
+        self.assertIsNone(said(lens_model=fast, physical_exposure=True, dof_aperture=5.6))
+        self.assertIn('f/8 lets in 1/16 ', said(lens_model=fast, physical_exposure=True, dof_aperture=8.0))
+        self.assertIsNone(said(lens_model=fast, dof_aperture=16.0))
+        self.assertIsNone(said(lens_model=fast, physical_exposure=True, dof_aperture=16.0, dof=False))
+        self.assertIsNone(said(lens_model=fast, physical_exposure=True, dof_aperture=16.0, modo_render_camera=False))
+        self.assertIsNone(entities.vintage_darkness({}))
+        # No f-number helps a lens that opens no further; one asked wider than it goes is as dark as its widest.
+        self.assertIn('f/8 lets in 1/16 ', said(lens_model=slow, physical_exposure=True, dof_aperture=2.0))
+        self.assertTrue(said(lens_model=slow, physical_exposure=True, dof_aperture=2.0).endswith('Its lens opens no further than f/8: switch Physical exposure off.'))
+        # The Notices button stays yellow (panel.notice_is_error).
+        errors = next(ast.literal_eval(n.value) for n in ast.parse(self.PERSISTENT.with_name('panel.py').read_text(encoding='utf-8')).body
+                      if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', None) == 'NOTICE_ERRORS')
+        self.assertFalse([word for word in errors if word in said(lens_model=slow, physical_exposure=True).lower()])
+
+    def test_what_no_longer_holds_is_said_no_more(self):
+        """A reading that keeps the meshes takes over what was said of them, not of the camera, the lights and the MoonRay items,
+        which it reads itself: "1500, outside 1.4 to 16: 16 is used" stood on after the f-number had been put right."""
+        text = self.PERSISTENT.with_name('host.py').read_text(encoding='utf-8')
+        kept = text.index("before=set(reuse_geometry.get('_notices_again') or ())")
+        self.assertIn("warnings.extend(notice for notice in reuse_geometry.get('warnings',[]) if notice not in before)", text[kept:kept + 200])
+        self.assertLess(text.index('said_again=list(warnings)'), kept)
+        # Told apart: the lights and environments, then the MoonRay items and the camera looked through.
+        lights = text.index("told=len(warnings)\n    for item in scene.items('light'):")
+        self.assertLess(lights, text.index('said_again+=warnings[told:]'))
+        self.assertLess(text.index("'No lights are visible."), text.index('said_again+=warnings[told:]'))
+        items = text.index("told=len(warnings)\n    result['entities']=collect_entities(scene,warnings)")
+        self.assertLess(items, text.index('dark = vintage_darkness(result)'))
+        self.assertLess(text.index('dark = vintage_darkness(result)'), text.index('said_again += warnings[told:]'))
+        self.assertIn("result['_notices_again'] = sorted(set(said_again))", text)
+        # Notices still, wherever a scene's notices are left out of what it is.
+        from moonray_modo import camera_text, incremental
+        self.assertIn('_notices_again', camera_text.OF_THE_RENDER)
+        self.assertIn('_notices_again', incremental.NAMES_ONLY)
+        for name in ('recovery.py', 'assets.py'):
+            self.assertRegex(self.PERSISTENT.with_name(name).read_text(encoding='utf-8'), r"'warnings',\s*'_notices_again'")
+        # And what the render settings add is not taken for the scene's.
+        self.assertIn("self._geometry_cache=dict(scene,warnings=list(scene.get('warnings') or []),", self.PERSISTENT.with_name('panel.py').read_text(encoding='utf-8'))
+
     def test_its_film_can_be_looked_at_in_realtime(self):
         # XPU2's realtime has the beauty alone; MoonRay's, which renders this scene, every buffer (panel._limit_buffers).
         import textwrap
