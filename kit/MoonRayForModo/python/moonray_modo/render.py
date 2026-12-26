@@ -1089,10 +1089,8 @@ class Renderer(QtCore.QObject):
         snapshot.pop('_rhea_outputs',None)
         if snapshot['_xpu2'] and snapshot.get('_realtime') and not request['output'] and native.xpu2_rt_engine()=='rhea':
             snapshot['_rhea_outputs']=str(self.current_base.with_suffix('.rhea.exr'))
-        snapshot['_crypto_categories']=native.supports_crypto_categories(request['runtime'])
-        snapshot['_bump_step']=native.supports_bump_step(request['runtime'])
-        snapshot['_pixel_filters']=native.supports_pixel_filters(request['runtime'])
-        snapshot['_display_filter_classes']=native.display_filter_classes(request['runtime'])
+        native.told(snapshot,request['runtime'])
+        # A render's alone: a scene written to be rendered elsewhere has its moving instances as any MoonRay reads them.
         snapshot['_paired_instance_motion']=native.supports_paired_instance_motion(request['runtime'])
         if not request['output'] and not request.get('linear_preview'):
             # Realtime renders the beauty and the buffer looked at (outputs.preview): asked with the buffer the request

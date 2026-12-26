@@ -5,7 +5,7 @@
 into test-results/cl-export/<scene name>.rdla, for MoonRay to be run on it outside Modo. Also noted: the scene's
 materials by kind, and the export's notices. With MOONRAY_PROBE_PLACEHOLDER set to a picture, a texture the scene names
 that is not on this machine is read as that picture instead (each listed), for a scene sent from another machine
-without its textures."""
+without its textures. MOONRAY_PROBE_FORMAT: rdla (as it is), rdlb or split (RDLA and RDLB), for a heavy scene."""
 import json
 import os
 import pathlib
@@ -35,7 +35,7 @@ try:
         textures.prepare = prepare
     warnings = []
     started = time.perf_counter()
-    written = scene_export.export({'path': out / (source.stem + '.rdla'), 'format': 'rdla', 'outputs': True, 'collect': False, 'frames': False}, warnings)
+    written = scene_export.export({'path': out / (source.stem + '.rdla'), 'format': os.environ.get('MOONRAY_PROBE_FORMAT', 'rdla'), 'outputs': True, 'collect': False, 'frames': False}, warnings)
     result['export_seconds'] = round(time.perf_counter() - started, 1)
     result['written'] = [str(p) for p in written]
     result['warnings'] = warnings

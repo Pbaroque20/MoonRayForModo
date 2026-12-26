@@ -202,7 +202,9 @@ def export_job(directory, name, frames, progress=None):
     import lx
     import modo
     from . import host, native, rdla, rdlb, scene_reading
+    from .preferences import Preferences
     from .scene_setup import configure, values as scene_values
+    runtime = native.find_runtime(Preferences().get('runtime') or native.default_runtime())
     held = scene_values()
     job = Path(directory) / 'job'
     job.mkdir(parents=True, exist_ok=True)
@@ -234,6 +236,7 @@ def export_job(directory, name, frames, progress=None):
                 snapshot.pop('_full_capture', None)
                 snapshot.pop('_evaluated_data', None)
             configure(snapshot, held)
+            native.told(snapshot, runtime)
             stem = '%s.%04d' % (name, frame) if many else name
             arguments = (snapshot, snapshot['width'], snapshot['height'], held['samples'], held['environment'],
                          str(Path(directory) / (stem + '.exr')))

@@ -176,6 +176,8 @@ class Tools:
                         if read is None:
                             raise ValueError('Frame %d could not be read' % frame)
                         snapshot = self._configure_snapshot(read)
+                # (On a copy: the reading may be the preview's own.)
+                snapshot = native.told(dict(snapshot, warnings=list(snapshot.get('warnings', []))), native.find_runtime(self.runtime_path() or native.default_runtime()))
                 width, height = self._dimensions(snapshot, True)
                 name = 'scene' if frame is None else 'frame.%04d' % frame
                 output = 'output/beauty.exr' if frame is None else 'output/beauty.%04d.exr' % frame

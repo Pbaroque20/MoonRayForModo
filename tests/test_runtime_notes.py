@@ -83,6 +83,46 @@ class SeveralCryptomattes(unittest.TestCase):
         for folder in found:
             self.assertTrue(native.supports_crypto_categories(folder), folder)
 
+    def test_a_scene_is_told_what_the_renderer_can_do(self):
+        folder = self.runtime()
+        (folder / 'modo-session.json').write_text('{"bump_step": true, "pixel_filters": true}', encoding='utf-8')
+        (folder / 'ToonDisplayFilter.so').write_bytes(b'')
+        scene = {'custom_aovs': []}
+        with mock.patch.object(native, '_recent', lambda key, make: make()):
+            self.assertIs(native.told(scene, folder), scene)
+            self.assertEqual([scene[k] for k in ('_crypto_categories', '_bump_step', '_pixel_filters', '_display_filter_classes')],
+                             [True, True, True, ['ToonDisplayFilter']])
+            # An older one, with none of it.
+            self.forget()
+            (folder / 'modo-session.json').write_text('{}', encoding='utf-8')
+            native.told(scene, self.runtime(rendering=b'an older library'))
+        self.assertEqual([scene[k] for k in ('_crypto_categories', '_bump_step', '_pixel_filters')], [False, False, False])
+
+    def test_told_two_cryptomattes_are_written_and_a_newer_pixel_filter_kept(self):
+        """What Convert LXO to RDL refused, and what it changed."""
+        scene = {'camera': {'matrix': rdla.IDENTITY, 'film_mm': 36, 'focal_mm': 50}, 'lights': [], 'materials': {}, 'meshes': [],
+                 'render_settings': {'pixel_filter': 3},
+                 'custom_aovs': [{'name': c, 'kind': 'cryptomatte', 'category': c} for c in ('object', 'material')]}
+        folder = self.runtime()
+        (folder / 'modo-session.json').write_text('{"bump_step": true, "pixel_filters": true}', encoding='utf-8')
+        text = rdla.scene_text(native.told(scene, folder), 16, 16, 1, 0, 'test.exr')
+        self.assertIn('modo_material_id', text)
+        self.assertIn('["pixel_filter"] = 3', text)
+        self.assertFalse([w for w in scene.get('warnings', []) if 'pixel filter' in w])
+
+    def test_every_writer_of_a_whole_scene_tells_it(self):
+        """A render, and the scenes written to be rendered elsewhere: between reading the scene and writing it."""
+        for name, function in (('render', 'def _launch'), ('scene_export', 'def export('), ('rhizome_window', 'def export_job('),
+                               ('panel_tools', 'def _render_package_stage(')):
+            source = (KIT / 'moonray_modo' / (name + '.py')).read_text(encoding='utf-8')
+            self.assertEqual(source.count('native.told('), 1, name)
+            before = source[:source.index('native.told(')]
+            written = source.index('rdla.scene_text(', len(before)) if 'rdla.scene_text(' in source[len(before):] else -1
+            self.assertGreater(written, 0, name)
+            if name != 'render':
+                self.assertIn(function, before, name)
+                self.assertNotIn('\n    def ' if name == 'panel_tools' else '\ndef ', source[source.index(function) + 5:written], name)
+
     def test_a_refusal_says_what_to_do(self):
         scene = {'camera': {'matrix': rdla.IDENTITY, 'film_mm': 36, 'focal_mm': 50}, 'lights': [], 'materials': {}, 'meshes': [],
                  'custom_aovs': [{'name': c, 'kind': 'cryptomatte', 'category': c} for c in ('object', 'material')]}

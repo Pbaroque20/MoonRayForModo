@@ -198,6 +198,7 @@ def export(choices, warnings):
                 snapshot.pop('_full_capture', None)
                 snapshot.pop('_evaluated_data', None)
             configure(snapshot, held)
+            native.told(snapshot, runtime)
             if not choices['outputs']:
                 snapshot['custom_aovs'] = []
                 snapshot.pop('deep', None)

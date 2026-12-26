@@ -1114,6 +1114,19 @@ def _crypto_inside(directory):
     except OSError:return False
 
 
+def told(scene, directory):
+    """The scene, told what the MoonRay in this folder can do (rdla asks): whether it writes more than one Cryptomatte in a
+    render, reads a tiled bump image as finely as it is tiled, has the newer pixel filters, and which display filters it
+    has. Every writer of a whole scene tells it: a render, and what is written to be rendered elsewhere (Convert LXO to
+    RDL, Package for Render, Rhizome). Those did not until 2026-12-25: a scene with two Cryptomattes was refused there, as
+    if MoonRay could not write them, and a Gaussian pixel filter became a cubic one."""
+    scene['_crypto_categories'] = supports_crypto_categories(directory)
+    scene['_bump_step'] = supports_bump_step(directory)
+    scene['_pixel_filters'] = supports_pixel_filters(directory)
+    scene['_display_filter_classes'] = display_filter_classes(directory)
+    return scene
+
+
 # XPU2: its own runtime beside the kit's, chosen in Preferences > MoonRay > XPU2.
 def xpu2_runtime():
     """XPU2's runtime: its preview session (moonray_xpu2.exe), GPU programs and the libraries it was built with."""
