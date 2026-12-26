@@ -38,6 +38,13 @@ public:
 
     bool holds(const std::string& path) const { return ready() && path == loaded; }
 
+    // What a row of many pixels at once needs of it (vintage/film_picture.ispc): the lattice, its size, the shaper's k, and
+    // the places of the lattice one unit of ln(1 + k v) is.
+    const uint8_t* colors() const { return rgba.data(); }
+    uint32_t size() const { return n; }
+    float shaper() const { return k; }
+    float steps() const { return scale * float(n - 1) * 1.442695041f; }
+
     // Loads the table at path; false (and none loaded) where it cannot be read.
     bool load(const std::string& path) {
         if (ready() && path == loaded) return true;
