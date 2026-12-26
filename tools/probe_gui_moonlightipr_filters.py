@@ -90,8 +90,9 @@ def colour(p):
 
 
 def quiet(p):
-    live = p.renderer.live_filters
-    return not p._rendering and live.busy is None and not live.waiting and not p.renderer.buffers.busy()
+    # (A film MoonLightIPR's session makes itself is shown as it comes, and its numbers follow once it is left alone.)
+    live, film = p.renderer.live_filters, p.renderer.film_key and p.renderer.buffers.ready_shown
+    return not p._rendering and live.busy is None and not live.waiting and not p.renderer.buffers.busy() and not film
 
 
 def when(ready, then, seconds=240, calm=3):
@@ -131,6 +132,7 @@ def first():
 def film_done():
     p = held['panel']
     result['listed']['shown'] = shown(p)
+    result['film_made_by'] = 'the session' if p.renderer.film_key else 'modo_display_filters.exe'
     note('film')
     snapshot, names = p._moonlightipr_listing()
     result['export'] = {'offered': [label for _, label in names]}
