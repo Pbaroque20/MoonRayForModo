@@ -61,6 +61,9 @@ struct GpuOptions {
     std::string dwaPtx, dwaLobesPtx;
     // The extras module (async_extras.cu): the camera's ray and the AOVs' accumulation, called by the path tracer.
     std::string extrasPtx;
+    // The lens module (async_lens.cu): a VintageCamera's ray through its lens, in place of the extras module's camera for a
+    // scene that has one, and compiled for the first such scene (GpuLane::programFor). None: the CPU renders those alone.
+    std::string lensPtx;
     // Rhea's light alone (async_rhea.cu): a program of its own, linked to the others' modules (GpuLane::RheaLight). None: the
     // CPU shades it.
     std::string rheaPtx;
@@ -116,6 +119,7 @@ public:
     explicit GpuLane(const std::string& ptx, const std::string& materialPtx = {}, const std::string& chainPtx = {},
                      GpuOptions options = {})
         : driver(options.device), options_(options) {
+        if (options_.lensPtx.empty()) lensNever() = true;
         driver.deviceCap = 20ull << 30;
         {
             // The allocation cap: the card's own memory where it has more than that.
@@ -270,6 +274,7 @@ public:
             if (f.kind == lights::FilterCookie) return "cookie light filters (version 1)";
             if (f.kind == lights::FilterVdb) return "VDB light filters";
         }
+        if (lensNever().load() && surface::tracesLens(plan->camera)) return "the camera's lens (its program for the card is not there)";
         if (!plan->shadowLinks.empty()) return "shadow linking";
         if (!plan->lobeLightSetBits.empty()) return "lobe light sets";
         // Emissive volumes light every surface (their emissive regions are light sources, volume_emission.h): a GPU
@@ -284,6 +289,11 @@ public:
         }
         // Volumes the GPU does not render are stand-ins (standIn): their samples are deferred to the CPU lane.
         return {};
+    }
+    // Whether the lens module is not to be had: this build came without it, or it would not compile (lensReady).
+    static std::atomic<bool>& lensNever() {
+        static std::atomic<bool> never{false};
+        return never;
     }
     // A launch thread's records of lights in motion at the sample's time (GpuBackend::movedLight): however many move, the
     // card holds this many a thread.
@@ -370,7 +380,7 @@ public:
             config.guide.cells = reinterpret_cast<guide::Cell*>(guideCells_->pointer);
         }
         {
-            // The camera's bokeh image and bake camera maps (camera_core.h) with device pointers.
+            // The camera's bokeh image, bake camera maps and lens (camera_core.h) with device pointers.
             auto keep = [&](const void* host, size_t bytes) {
                 B b = upload(host, bytes);
                 configKeep_.push_back(b);
@@ -409,6 +419,9 @@ public:
                 view.normalMap = floats(data.normalMap);
                 config.camera.map = reinterpret_cast<const void*>(keep(&view, sizeof(view)));
             }
+            // A lens is one block that points nowhere (vintage/lens_trace.h).
+            if (plan->lens && config.camera.map)
+                config.camera.map = reinterpret_cast<const void*>(keep(plan->lens->words.data(), plan->lens->bytes()));
         }
         scene_.config = upload(&config, sizeof(config));
     }
@@ -805,7 +818,7 @@ public:
         tops_.clear();
         // Its stacks before anything of it is on the card, so that what is measured as free there (fineBudget) is; and after its
         // program is made (stacksReady).
-        Program& program = mapsVolumes(*plan) ? mappedReady() : programs_[0];
+        Program& program = programFor(mapsVolumes(*plan), surface::tracesLens(plan->camera));
         program.fitStack(!plan->volumes.empty(), plan->subsurface);
         holdStacks(program);
         // Where the prepare's time goes (prepareLaps_, the session prints them): meshes, the rest of the records,
@@ -1533,8 +1546,8 @@ public:
         rheaOutgrown_.clear();  // nothing out: freed at once
         cpu::need(!adaptive || single_ || programs_[1].pipeline, "No adaptive GPU program");
         program_ = &programs_[adaptive && !single_ ? 1 : 0];
-        // A scene with volumes whose maps the card runs: the program with the mapped volume module, made the first time.
-        if (volumeMaps_ && program_ == &programs_[0]) program_ = &mappedReady();
+        // A scene with volumes whose maps the card runs, or a camera that traces its lens: the program with that module.
+        if (program_ == &programs_[0]) program_ = &programFor(volumeMaps_, surface::tracesLens(plan_->camera));
         itemsPerChunk_ = samplesPerChunk * TilePixels;
         adaptive_ = adaptive;
         sizeParked(partial);
@@ -1593,6 +1606,56 @@ public:
             mapped_.ownsModules = false;  // programs_[0]'s
         }
         return mapped_;
+    }
+    // The program a scene renders with, made the first time: with the mapped volume module where the card runs maps on its
+    // volumes, and with the lens module's camera where its camera traces a lens. The modules but the lens's are the same,
+    // compiled already: the pipeline alone is linked anew.
+    Program& programFor(bool maps, bool lens) {
+        Program& plain = maps ? mappedReady() : programs_[0];
+        if (!lens) return plain;
+        Program& to = lens_[&plain == &programs_[0] ? 0 : 1];
+        if (!to.pipeline) {
+            const OptixModule camera = lensReady();
+            OptixModule modules[ModuleCount];
+            for (int i = 0; i < ModuleCount; ++i) modules[i] = plain.modules[i];
+            to.ownsModules = false;  // programs_[0]'s
+            to.create(*this, modules, camera);
+        }
+        return to;
+    }
+    // The lens module compiled ahead, beside the rest (--compile-shaders). Where it cannot be, the rest are as they were:
+    // the processor renders the scenes that ask for it (cpuOnly).
+    void lensAhead() {
+        if (options_.lensPtx.empty()) return;
+        try {
+            lensReady();
+        } catch (const std::exception& e) {
+            std::printf("MoonRay XPU2: a vintage camera's lens is left to the processor (its graphics card program: %s)\n", e.what());
+            std::fflush(stdout);
+        }
+    }
+    // The lens module, compiled for the first scene that asks for it, and from OptiX's cache after. It is small: one thread,
+    // and no task of its own.
+    OptixModule lensReady() {
+        if (lensModule_) return lensModule_;
+        cpu::need(!options_.lensPtx.empty(), "This XPU2 has no lens program for the graphics card");
+        const auto began = std::chrono::steady_clock::now();
+        const OptixPipelineCompileOptions po = pipelineOptions();
+        OptixModuleCompileOptions mo{};
+        mo.maxRegisterCount = OPTIX_COMPILE_DEFAULT_MAX_REGISTER_COUNT;
+        mo.optLevel = OPTIX_COMPILE_OPTIMIZATION_DEFAULT;
+        mo.debugLevel = OPTIX_COMPILE_DEBUG_LEVEL_NONE;
+        char log[8192];
+        size_t length = sizeof(log);
+        if (optixModuleCreateFromPTX(optix_, &mo, &po, options_.lensPtx.data(), options_.lensPtx.size(), log, &length, &lensModule_) != OPTIX_SUCCESS) {
+            lensModule_ = nullptr;
+            lensNever() = true;
+            throw std::runtime_error("OptiX module (the camera's lens): " + std::string(log, std::min(length, sizeof(log))));
+        }
+        std::printf("MoonRay XPU2: the program of the camera's lens is ready for the graphics card (%.2f s)\n",
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
+        std::fflush(stdout);
+        return lensModule_;
     }
 
     // The stacks every scene needs (holdStacks), asked for as the lane is made ready, while the first scene is still being
@@ -3427,8 +3490,9 @@ private:
         bool ownsModules = true;  // the mapped program's are the first program's
         OptixShaderBindingTable sbt{};
 
-        // Takes the compiled modules (compileModules) and makes their programs and pipeline.
-        void create(GpuLane& lane, OptixModule (&compiled)[ModuleCount]) {
+        // Takes the compiled modules (compileModules) and makes their programs and pipeline. lens: the lens module, whose
+        // camera then stands at the extras module's place (surface::CameraCallable): the path tracer calls the place.
+        void create(GpuLane& lane, OptixModule (&compiled)[ModuleCount], OptixModule lens = nullptr) {
             for (int i = 0; i < ModuleCount; ++i) modules[i] = compiled[i];
             const OptixModule module = modules[0];
             const OptixPipelineCompileOptions po = pipelineOptions();
@@ -3489,8 +3553,9 @@ private:
                     desc[CallablesFirst + k].callables.moduleCC = modules[callables[k].module];
                     desc[CallablesFirst + k].callables.entryFunctionNameCC = callables[k].entry;
                 } else {
-                    desc[CallablesFirst + k].callables.moduleDC = modules[callables[k].module];
-                    desc[CallablesFirst + k].callables.entryFunctionNameDC = callables[k].entry;
+                    const bool lensHere = lens && k == surface::CameraCallable;
+                    desc[CallablesFirst + k].callables.moduleDC = lensHere ? lens : modules[callables[k].module];
+                    desc[CallablesFirst + k].callables.entryFunctionNameDC = lensHere ? "__direct_callable__lens" : callables[k].entry;
                 }
             }
             if (exceptions()) {  // the diagnostic's exception program, after the callables
@@ -4952,6 +5017,9 @@ private:
                      &rheaLight_.facings, &rheaLight_.sky, &rheaLight_.plain, &rheaLight_.guess, &rheaLight_.soft, &rheaLight_.counts, &rheaLight_.countsHost})
             b->reset();
         rheaLight_.read = {}, rheaLight_.done.reset(), rheaLight_.landed.reset();
+        for (auto& p : lens_) p.destroy();
+        if (lensModule_) optixModuleDestroy(lensModule_);
+        lensModule_ = nullptr;
         mapped_.destroy();
         for (auto& p : programs_) p.destroy();
         if (optix_) optixDeviceContextDestroy(optix_);
@@ -4986,6 +5054,8 @@ private:
     OptixDeviceContext optix_ = nullptr;
     Program programs_[2];  // uniform, adaptive
     Program mapped_;       // programs_[0] with the mapped volume module (made by begin where a scene needs it)
+    Program lens_[2];      // programs_[0] and mapped_ with the lens module's camera (programFor)
+    OptixModule lensModule_ = nullptr;
     bool volumeMaps_ = false;  // the scene has volumes whose maps the card runs
     Program* program_ = &programs_[0];
     bool single_ = false;  // one program for every frame

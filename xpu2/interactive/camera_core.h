@@ -2,7 +2,8 @@
 // Copyright 2026 Raphael Tobar
 // MoonRay's cameras for the path tracer, shared by the CPU and CUDA lanes: the perspective and orthographic cameras
 // with their depth of field and bokeh (ProjectiveCamera, PerspectiveCamera, OrthographicCamera, LensDistribution),
-// and the spherical, fisheye, DomeMaster3D and bake cameras.
+// and the spherical, fisheye, DomeMaster3D and bake cameras. And the kit's VintageCamera (dwVintageCamera), a perspective
+// camera whose rays pass through a real lens, glass by glass (lensSample).
 //
 // Adapted from MoonRay pbr/camera/*.cc and pbr/core/Util.h (toUnitDisk), Apache-2.0, copyright 2023-2024
 // DreamWorks Animation LLC; see MOONRAY_LICENSE.txt.
@@ -14,6 +15,13 @@
 #pragma once
 #include "surface_core.h"
 #include "light_image.h"
+// The vintage lens's trace: the processor's, and on the GPU the lens module's alone (async_lens.cu), so that no other
+// program holds a word of it.
+#if !defined(__CUDACC__) || defined(XPU2_LENS_MODULE)
+#define XPU2_LENS_TRACE 1
+#define LENS_TRACE_MATH xpu2
+#include "../../vintage/lens_trace.h"
+#endif
 
 namespace xpu2::interactive::surface {
 using sample::U32;
@@ -33,7 +41,9 @@ enum : unsigned {
     // BakeCamera (mode: its mode)
     BakeBias = 0,
 };
-enum : unsigned { SphInsideOut = 1u, DomeZenith = 1u, DomeFlipX = 2u, DomeFlipY = 4u, BakeRelativeBias = 1u };
+// PerspectiveLens: a VintageCamera with its depth of field on, Camera::map its lens (lenstrace::Lens). All else about it
+// is a perspective camera of the lens's focal length, a thin lens as wide: what asks for the view, not for a sample's ray.
+enum : unsigned { SphInsideOut = 1u, DomeZenith = 1u, DomeFlipX = 2u, DomeFlipY = 4u, BakeRelativeBias = 1u, PerspectiveLens = 1u };
 enum : int { FisheyeStereographic = 0, FisheyeEquidistant = 1, FisheyeEquisolid = 2, FisheyeOrthographic = 3 };
 enum : int { BakeFromCamera = 0, BakeAlongNormal = 1, BakeAlongReflection = 2, BakeAboveReverseNormal = 3 };
 
@@ -656,17 +666,97 @@ X2_HD inline CameraResult cameraSampleHere(const Camera& c, float x, float y, fl
     const Camera m = cameraAtTime(c, time);
     return cameraSampleAt(m, x, y, lensU, lensV, out);
 }
-// The extras module's callable (async_extras.cu): an enumerator, so no global in every relocatable module.
+// A sample's camera ray, and what a lens traced glass by glass takes and gives besides: which sample it is (its
+// wavelength band, its turn on a filter or on dust) and the light it lets through. The ray stands first: a callable is
+// handed the ray, and the lens's finds the rest behind it.
+struct LensRay {
+    Ray ray;
+    V3 weight{1.0f, 1.0f, 1.0f};
+    U32 pixel = 0, index = 0, seed = 0;
+};
+
+#if defined(XPU2_LENS_TRACE)
+X2_HD inline bool tracesLens(const Camera& c) { return c.type == CameraPerspective && (c.flags & PerspectiveLens) && c.map; }
+// The numbers a sample meets the lens's dust and filters with: its own Philox blocks, a group each, past any the paths'
+// dimensions reach (paths::Stream) and of a name no other special group has.
+struct LensDraws {
+    sample::Identity id;
+    X2_HD void operator()(unsigned group, float* u) const {
+        const sample::Words b = sample::block(id, 0x4c454e00u + group);  // "LEN"
+        for (int i = 0; i < 4; ++i) u[i] = sample::unit(b.v[i]);
+    }
+};
+// VintageCamera::createDOFRay (vintage/vintage_ray.inc): the film's place behind the raster's (its image upside down), the
+// lens from there (vintage/lens_trace.h), and the places a pixel along and a pixel down through the same point of the
+// lens for the differentials.
+X2_HD inline CameraResult lensSample(const Camera& camera, float x, float y, float lensU, float lensV, float time, LensRay& out) {
+    const lenstrace::Lens& lens = *static_cast<const lenstrace::Lens*>(camera.map);
+    Matrix rasterToCamera = camera.rasterToCamera, cameraToRender = camera.cameraToRender;
+    if (camera.motion) {
+        rasterToCamera = matrixLerp(rasterToCamera, camera.rasterToCamera1, time);
+        cameraToRender = matrixProduct(cameraTimeToOpen(camera, time), cameraToRender);
+    }
+    x += camera.regionX;
+    y += camera.regionY;
+    auto film = [&](float px, float py) {
+        const V3 q = transformH(rasterToCamera, {px, py, -1.0f});
+        return V3{lens.focal * (q.x / q.z), lens.focal * (q.y / q.z), 0.0f};
+    };
+    float u = lensU, v = lensV;
+    toUnitDisk(u, v);
+    const V3 s = film(x, y);
+    lenstrace::Traced t;
+    lenstrace::trace(lens, s.x, s.y, u, v, lenstrace::bandOf(lens, out.pixel, out.index), LensDraws{{out.pixel, out.index, out.seed, 0}}, t);
+    out.weight = {t.rgb[0], t.rgb[1], t.rgb[2]};
+
+    const float toScene = 1.0f / lens.unit;
+    const V3 p{t.p.x * toScene, t.p.y * toScene, t.p.z * toScene}, d{t.d.x, t.d.y, t.d.z};
+    Ray r{};
+    r.origin = transformPoint(cameraToRender, p);
+    if (!normalize(vector(cameraToRender, d), r.direction)) return CameraResult::Fail;
+    r.dx = r.dy = r.direction;
+    auto aside = [&](float px, float py, V3& origin, V3& direction) {
+        const V3 at = film(px, py);
+        lenstrace::V q, e;
+        V3 turned;
+        if (!lenstrace::beside(lens, t, at.x, at.y, q, e) || !normalize(vector(cameraToRender, {e.x, e.y, e.z}), turned)) return;
+        direction = turned;
+        origin = vector(cameraToRender, {(q.x - t.p.x) * toScene, (q.y - t.p.y) * toScene, (q.z - t.p.z) * toScene});
+    };
+    aside(x + 1.0f, y, r.ox, r.dx);
+    aside(x, y + 1.0f, r.oy, r.dy);
+    // The clip planes from where the ray leaves the lens, which is ahead of the camera's own place: the film.
+    r.nearT = fmaxf(0.0f, (-camera.nearClip - p.z) / d.z);
+    r.farT = fmaxf(r.nearT + 1.0e-6f, (-camera.farClip - p.z) / d.z);
+    if (!finite(r.origin) || !finite(r.ox) || !finite(r.oy) || !finite(r.nearT) || !finite(r.farT)) return CameraResult::Fail;
+    out.ray = r;
+    return CameraResult::Made;
+}
+#endif
+
+// The camera's callable: an enumerator, so no global in every relocatable module. The extras module's (async_extras.cu);
+// for a scene whose camera traces its lens, the lens module's (async_lens.cu) in its place, in the pipeline made for such
+// a scene alone (GpuLane::Program::create).
 enum : unsigned { CameraCallable = 14 };
 // The camera's ray as the path tracer asks for it: on the GPU, in a program built in modules (XPU2_EXTRAS_MODULE), the
-// extras module's callable; elsewhere the function itself.
-X2_HD inline CameraResult cameraSample(const Camera& c, float x, float y, float lensU, float lensV, float time, Ray& out) {
+// callable; elsewhere the function itself. out's sample given, for a lens.
+X2_HD inline CameraResult cameraSample(const Camera& c, float x, float y, float lensU, float lensV, float time, LensRay& out) {
 #if defined(__CUDACC__) && defined(XPU2_EXTRAS_MODULE)
     return CameraResult(optixDirectCall<unsigned, const Camera*, float, float, float, float, float, Ray*>(CameraCallable, &c, x, y, lensU, lensV,
-                                                                                                         time, &out));
+                                                                                                         time, &out.ray));
 #else
-    return cameraSampleHere(c, x, y, lensU, lensV, time, out);
+#if defined(XPU2_LENS_TRACE)
+    if (tracesLens(c)) return lensSample(c, x, y, lensU, lensV, time, out);
 #endif
+    return cameraSampleHere(c, x, y, lensU, lensV, time, out.ray);
+#endif
+}
+// A probe's (what a view meets, no sample of the picture): the ray alone.
+X2_HD inline CameraResult cameraSample(const Camera& c, float x, float y, float lensU, float lensV, float time, Ray& out) {
+    LensRay sampled;
+    const CameraResult made = cameraSample(c, x, y, lensU, lensV, time, sampled);
+    if (made == CameraResult::Made) out = sampled.ray;
+    return made;
 }
 
 }  // namespace xpu2::interactive::surface

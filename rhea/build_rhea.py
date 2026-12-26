@@ -23,7 +23,7 @@ OPENQMC = HERE.parent / 'moonlightipr' / 'third_party' / 'openqmc' / 'include'
 NVRTC_STD = HERE.parent / 'moonlightipr' / 'third_party' / 'nvrtc-std'
 sys.path.insert(0, str(XPU2))
 
-from build_async import FAST_FLAGS, HEADERS  # noqa: E402
+from build_async import FAST_FLAGS, HEADERS, LENS_SOURCES  # noqa: E402
 from gpu_build import compile_ptx  # noqa: E402
 from native_build import bc6h_kernels, build_units  # noqa: E402
 from reference_runtime import sha  # noqa: E402
@@ -67,7 +67,7 @@ def build(source, runtime, out, gpu=False):
     source, runtime, out = (Path(p).resolve() for p in (source, runtime, out))
     out.mkdir(parents=True, exist_ok=False)
     files = list(XPU2.glob('*.h')) + list(XPU2.glob('async_*.cu')) + list(HERE.glob('*.h')) + list(OPENQMC.rglob('*.h')) + \
-        [HERE / 'rhea_engine.cc', HERE / 'build_rhea.py']
+        [HERE / 'rhea_engine.cc', HERE / 'build_rhea.py'] + [XPU2 / n for n in LENS_SOURCES]
     held = {str(p): sha(p) for p in files}
     report = {'status': 'incomplete', 'source_hashes': held, 'gpu': gpu}
     try:
