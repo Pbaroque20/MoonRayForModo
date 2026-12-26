@@ -98,7 +98,10 @@ directly, in MoonRay's own terms:
   MoonShine graph); Modo's layers and procedurals become MoonRay maps, some of them the plugin's own.
 - **Rendering it.** MoonRay runs as its own process, `moonray.exe`, MoonRay's command-line renderer. A patch adds a
   persistent mode (`MOONRAY_MODO_SESSION`, `native-port/persistent_session.inc`): the process stays up, takes each edit
-  as a small delta of the scene rather than the whole scene again, and renders progressively.
+  as a small delta of the scene rather than the whole scene again, and renders progressively. An edit that comes while a
+  frame is being prepared waits for it and for its first picture (a second at most): MoonRay cannot go back to a scene
+  whose preparation was broken off, and would have to load it whole again. The plugins a scene used stay loaded for as
+  long as the process runs, since the graphics card's structures still refer to them while a scene is let go.
 - **Seeing it.** Frames come back through shared memory to the MoonRay Preview, a Qt panel in Modo (Modo's CustomView,
   [CUSTOM_VIEW.md](CUSTOM_VIEW.md)), with line messages (`@@MODO_SESSION`) for progress and events. A render to a file
   writes EXRs as MoonRay does.

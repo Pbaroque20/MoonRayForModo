@@ -53,6 +53,23 @@ public:
     }
 };
 
+// Hold the plugins a scene's classes came from in memory for as long as the session lasts. A context lets go of its scene, and
+// with it of the plugins, before the structures on the graphics card, which may be the last to hold an instanced mesh: its
+// attributes were then taken apart by a plugin no longer there, and the session ended (0xC0000409, where a change came just as
+// those structures were done). A scene loaded whole again also finds them there, not to be read from the disk anew.
+void modoHoldPlugins(const scene_rdl2::rdl2::SceneContext& scene)
+{
+    static std::map<std::string, HMODULE> held;
+    for (auto entry = scene.beginSceneClass(); entry != scene.endSceneClass(); ++entry) {
+        std::string path = entry->second->getSourcePath();
+        if (path.empty() || held.count(path)) continue;
+        std::string native = path;
+        std::replace(native.begin(), native.end(), '/', '\\');
+        // (As scene_rdl2 opened it: one more hold on a module that is there already.)
+        held[path] = LoadLibraryExA(native.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    }
+}
+
 void moonray::RaasCommandLineApplication::renderPersistent(const std::string& directory)
 {
     namespace fs = std::filesystem;
@@ -69,18 +86,29 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
     const auto mailbox = fs::u8path(directory) / "command.txt";
     ModoSceneCommand command(std::getenv("MOONRAY_MODO_COMMAND"));
     auto waiting = [&]() { return command.enabled()?command.ready():fs::exists(mailbox); };
+    // What a frame's preparation is broken off for: a scene to be loaded whole, or the end. A change to the scene there is
+    // waits until the frame has begun: broken off, a preparation can leave half a geometry behind, and the change then had
+    // the scene loaded whole. A value pulled did so at every other step (3.5 s of preparing on a car), and showed nothing.
+    auto breaksOff = [&]() {
+        if (!waiting()) return false;
+        if (command.enabled()) return !command.change();
+        std::ifstream file(mailbox);
+        std::string number, kind;
+        return !(std::getline(file, number) && std::getline(file, kind) && modoCommandChanges(number + '\n' + kind + '\n'));
+    };
     auto event = [](const char* kind, const std::string& id) {
         modoProtocolLine(std::string("@@MODO_SESSION ") + kind + " " + id);
     };
     std::string id = std::getenv("MOONRAY_MODO_GENERATION") ? std::getenv("MOONRAY_MODO_GENERATION") : "0";
     std::unique_ptr<rndr::RenderContext> context;
     auto load = [&]() {
+        if (context) modoHoldPlugins(context->getSceneContext());
         context.reset();
         context.reset(new rndr::RenderContext(mOptions, &mInitMessages));
         context->initialize(mInitMessages, rndr::RenderContext::LoggingConfiguration::ATHENA_DISABLED);
         context->setRenderMode(rndr::RenderMode::PROGRESSIVE);
         std::cout << "Modo native progressive preview / worker tiles" << std::endl;
-        context->setRenderPrepCallBack({}, waiting);
+        context->setRenderPrepCallBack({}, breaksOff);
     };
     load();
     ModoSharedImage sharedImage;
@@ -317,11 +345,16 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                     return true;
                 };
                 ModoBucketReporter tiles(id,driver->getWidth(),driver->getHeight(),*context,true);
-                while (!context->isFrameComplete() && !waiting()) {
+                // A change waits for this frame's first picture, a second at most: each of a value pulled is seen then.
+                const auto begun = Clock::now();
+                auto stops = [&]() {
+                    return waiting() && (published || breaksOff() || Clock::now() - begun >= std::chrono::seconds(1));
+                };
+                while (!context->isFrameComplete() && !stops()) {
                     if (windowsXpu) snapshotTimer.pollUntil(Clock::now() + std::chrono::milliseconds(10));
                     else if (xpu) snapshotTimer.pollUntil(lastSnapshot + interval);
                     else std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                    if(waiting())break;
+                    if(stops())break;
                     if(!draining && drainRequest()) {
                         draining=true;
                         context->requestDrain();
@@ -410,14 +443,16 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
                 }
                 tiles.stop();
                 complete = context->isFrameComplete() && !waiting();
-                // Show a finished short pass before the output writer performs disk I/O.
-                if(complete) {
+                // Show a finished short pass before the output writer performs disk I/O. (One a change waits behind is shown
+                // too, where its frame has shown nothing yet; its files are not written.)
+                const bool unseen = context->isFrameComplete() && !published && !breaksOff();
+                if(complete || unseen) {
                     finished=true;
                     // The previous pass may still occupy the single shared slot. Give its
                     // reader a bounded chance to acknowledge it before publishing the final.
                     if (useShared && passView.enabled.load()) {
                         const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(500);
-                        while(!sharedImage.ready() && !waiting() && std::chrono::steady_clock::now()<deadline)
+                        while(!sharedImage.ready() && (unseen || !waiting()) && std::chrono::steady_clock::now()<deadline)
                             std::this_thread::sleep_for(std::chrono::milliseconds(2));
                     }
                     try { snapshot(selectedView()); }
@@ -435,7 +470,10 @@ void moonray::RaasCommandLineApplication::renderPersistent(const std::string& di
         } else {
             event("CANCELED", id);
         }
-        while (!waiting()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        while (!waiting()) {
+            if (command.enabled()) command.wait(50);
+            else std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
         std::string mode, delta, full;
         {
             std::ifstream file;std::istringstream memory;

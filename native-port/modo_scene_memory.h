@@ -5,6 +5,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <algorithm>
 #include <string>
 #include <cstdint>
 #include <cstring>
@@ -23,6 +24,13 @@ inline std::string modoReadSceneMemory(const std::string& ref){
  if(!data){CloseHandle(mapping);throw std::runtime_error("Cannot map shared scene");}
  try{std::string result(static_cast<const char*>(data),size);UnmapViewOfFile(data);CloseHandle(mapping);return result;}
  catch(...){UnmapViewOfFile(data);CloseHandle(mapping);throw;}
+}
+
+// Whether a command's beginning (its number, then its kind, a line each) is that of a change to the scene there is: not a scene
+// to be loaded whole, nor the end.
+inline bool modoCommandChanges(const std::string& head){
+ const auto line=head.find('\n');
+ return line!=std::string::npos && head.compare(line+1,6,"delta\n")==0;
 }
 
 class ModoSceneCommand {
@@ -49,6 +57,16 @@ class ModoSceneCommand {
  // (session_channel.Channel.hold). Until a time by Windows' own clock, in the mapping's last eight bytes, which no command
  // reaches; a kit that never writes it never holds.
  bool held() const{uint64_t until=0;if(data)memcpy(&until,data+65528,sizeof until);return until && GetTickCount64()<until;}
+ // Whether the command there, not taken yet, only changes the scene there is (its second line, "delta"): read, and left where
+ // it is. One being written over this moment (session_channel.replace) is a drag's newer step, a change too.
+ bool change() const{
+  if(!ready())return false;
+  if(lock && WaitForSingleObject(lock,0)==WAIT_TIMEOUT)return true;
+  uint32_t size=0;memcpy(&size,data,4);
+  const bool found=size<=65524 && modoCommandChanges(std::string(data+4,std::min<uint32_t>(size,64)));
+  if(lock)ReleaseMutex(lock);
+  return found;
+ }
  // Whether the command there, not taken yet, is a step of a drag (its last line, "drag"): read, and left where it is. One
  // being written over this moment (session_channel.replace) is a drag's newer step.
  bool step() const{
