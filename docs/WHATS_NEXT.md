@@ -11,3 +11,4 @@
 - **Fixed:** with RT on in XPU2 or MoonRay XPU, choosing another camera in the preview window's camera list shows that camera at once. If nothing had been edited since the last picture, the old view stayed.
 - **Fixed:** in MoonRay XPU's realtime preview, choosing any buffer but the Beauty (Normal, Depth, a display filter, the Composite) stopped the preview with *Unknown preview buffer*. Each now shows and follows your scene.
 - **Fixed:** the preview window's Focus tool sets the focus distance your camera really uses. On a MoonRay camera with a lens of its own (*Use the Modo camera's lens* off), it set Modo's Focus Distance, which that camera does not read, and the picture stayed as it was.
+- **Fixed:** when XPU2 is chosen but the kit's own files do not belong together (one was replaced without the other), the preview now says that XPU2 is not used, why, and what to do. It rendered with MoonRay XPU before, and said nothing.

@@ -492,7 +492,7 @@ def configured_runtime(settings):
     return find_runtime(str(settings.value('runtime', default_runtime())))
 
 
-_CRYPTO_LIBS=('libscene_rdl2.dll','librendering_rndr.dll','moonray.exe')
+_CRYPTO_LIBS=('libscene_rdl2.dll','librendering_rndr.dll')
 def _switch(key, variable, default=True):
     """One of MoonRay's preferences in Modo that MoonRay reads as it starts, on by default (or as default says). Outside
     Modo, from its environment variable as it stands, the default when that is not set."""
@@ -1083,25 +1083,25 @@ def supports_bump_step(directory):
     except (OSError,ValueError,TypeError,AttributeError):return False
 
 def supports_crypto_categories(directory):
+    """Whether this runtime's MoonRay writes more than one Cryptomatte in a render: its libraries are asked, which hold the
+    name of the attribute the other mattes are read from where they were built with them (the crypto-categories patches). By
+    the hashes in a record beside them (modo-crypto-categories.json) before: a library built anew and put in without its new
+    hash had every scene with two Cryptomattes refused, though it writes them (the user, 2026-12-25)."""
     root=Path(directory).resolve()
-    named=[root/'modo-crypto-categories.json']+[root/n for n in _CRYPTO_LIBS]
-    try:signature=tuple((p.stat().st_size,p.stat().st_mtime_ns) for p in named)
+    try:signature=tuple((p.stat().st_size,p.stat().st_mtime_ns) for p in (root/n for n in _CRYPTO_LIBS))
     except OSError:return False
     return _crypto_capability(str(root),signature)
 
 @lru_cache(maxsize=8)
 def _crypto_capability(directory,signature):
-    # Hashed once for the files as they stand, not once in every Modo, on its own thread, as RT came on (1.35 s).
+    # Read once for the files as they stand (200 MB), not once in every Modo, on its own thread, as RT came on. A no is not
+    # kept from one Modo to the next: a file that could not be read just then is no answer.
     from . import kept_answers
-    return bool(kept_answers.ask('crypto categories '+directory,kept_answers.stamp([],signature),lambda:_crypto_hashed(directory)))
+    return bool(kept_answers.ask('several cryptomattes '+directory,kept_answers.stamp([],signature),lambda:_crypto_inside(directory),bool))
 
-def _crypto_hashed(directory):
-    import hashlib
-    root=Path(directory)
-    try:
-        data=json.loads((root/'modo-crypto-categories.json').read_text(encoding='utf-8'))
-        return data.get('version')==1 and all(hashlib.sha256((root/n).read_bytes()).hexdigest()==data['sha256'][n] for n in _CRYPTO_LIBS)
-    except (OSError,ValueError,KeyError,TypeError):return False
+def _crypto_inside(directory):
+    try:return all(b'modo_material_id' in (Path(directory)/n).read_bytes() for n in _CRYPTO_LIBS)
+    except OSError:return False
 
 
 # XPU2: its own runtime beside the kit's, chosen in Preferences > MoonRay > XPU2.

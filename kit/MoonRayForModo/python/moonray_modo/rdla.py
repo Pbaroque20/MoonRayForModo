@@ -676,7 +676,8 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     coordinates_.alias(render_meshes)
     multi_crypto=crypto and cryptomatte.multiple(scene)
     if multi_crypto and not scene.get('_crypto_categories'):
-        raise ValueError('Multiple Cryptomatte categories require a matching category-enabled runtime')
+        raise ValueError('This scene has more than one Cryptomatte, and the MoonRay in use writes one in a render. Keep one of them '
+                         "in the scene's outputs, or choose the kit's own runtime as the MoonRay folder in the preferences")
     # Fog, from a VDB or in a MoonRay box or sphere, is in the mattes as MoonRay with the plugin's patch has it.
     matted=render_meshes+scene.get('extra_geometry',[])+(entities.volume_shapes(scene) if crypto and cryptomatte.volumes() else [])
     # Cryptomatte in Its Own File (Output Renders): its outputs, and the object IDs they are made from, in a file beside

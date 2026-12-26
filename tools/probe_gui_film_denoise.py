@@ -78,6 +78,8 @@ def shown():
 
 def apart(image):
     """How far a pixel is from the mean of the four beside it, of 255, over the picture's middle: its noise and its grain."""
+    if image.isNull():
+        return None
     grey = image.convertToFormat(QtGui.QImage.Format_Grayscale8)
     data, stride, wide, high = bytes(grey.constBits()), grey.bytesPerLine(), grey.width(), grey.height()
     total = count = 0
@@ -184,7 +186,8 @@ def look(index, there):
         'apart of 255': apart(image), 'size': [image.width(), image.height()], 'info': p.image_info.text(), 'status': p.status.text()[:160],
         'films listed': [t for t in listed if 'Filter' in t[0] or 'Denois' in t[0]], 'files': sorted(name_of(k) for k in frame.get('files', {})),
         'xpu2 active': getattr(p.renderer.session, 'xpu2_active', None), 'notices': p.warnings.toPlainText()[:400],
-        'fatal': [line[:200] for line in str(getattr(p.renderer, 'log', '')).splitlines() if 'Fatal' in line or 'ERROR' in line][-3:]})
+        'fatal': [line[:200] for line in str(getattr(p.renderer, 'log', '')).splitlines() if 'Fatal' in line or 'ERROR' in line][-3:],
+        'log': [] if there else [line[:240] for line in str(getattr(p.renderer, 'log', '')).splitlines()[-25:]]})
     save()
     if index + 1 < len(STEPS):
         later(200, begin, index + 1)

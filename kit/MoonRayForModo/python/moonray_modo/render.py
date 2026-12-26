@@ -12,7 +12,7 @@ from .threads import forgotten
 from . import native, rdla, options, denoising, outputs
 from .progress import Progress, duration
 from .buffer_cache import BufferCache
-from .persistent import Session, supported as persistent_supported, saves as persistent_saves, refusal as xpu2_refusal
+from .persistent import Session, supported as persistent_supported, saves as persistent_saves, refusal as xpu2_refusal, tell_not_kept
 from .moonlightipr_session import Session as MoonLightIPRSession, supported as moonlightipr_supported, directory as moonlightipr_directory
 
 MOONLIGHTIPR_STATUS = 'MoonLightIPR (GPU preview, approximate)'
@@ -370,6 +370,7 @@ class Renderer(QtCore.QObject):
                                         and (not denoising.settings(snapshot.get('denoising',{}))['safe'] or persistent_saves(runtime) or native.xpu2_renders(snapshot.get('execution_mode','auto'))
                                             # The material widget, which XPU2 renders whatever the preview's choice.
                                             or getattr(self.session,'always_xpu2',False)))))
+        if persistent_preview and not output and not moonlightipr and not linear_preview:tell_not_kept(snapshot,runtime)
         # New edits replace queued work; stale images never reach the panel.
         self.pending = request
         # A stop that was still waiting for MoonRay to save is over: this render is not one being stopped.

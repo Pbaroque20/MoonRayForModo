@@ -67,6 +67,20 @@ def supported(runtime):
     return held
 
 
+# Told where XPU2 is chosen and MoonRay cannot be kept loaded, without which neither XPU2 nor a session renders: the preview
+# rendered with MoonRay XPU, begun anew each time, and nothing said why (2026-12-25, a moonray.exe put in without its note).
+NOT_KEPT=('XPU2 is not used, and MoonRay starts anew for each render: the moonray.exe in use is not the one its note '
+          "(modo-session.json) was written for. Close Modo and install the kit again, or choose the kit's own runtime as the "
+          'MoonRay folder in the preferences.')
+
+
+def tell_not_kept(snapshot,runtime):
+    """NOT_KEPT among a preview's notices, once, where XPU2 is to render it and this runtime cannot be kept loaded."""
+    if supported(runtime) or not native.xpu2_renders(snapshot.get('execution_mode','auto')):return
+    said=snapshot.setdefault('warnings',[])
+    if NOT_KEPT not in said:said.append(NOT_KEPT)
+
+
 # The most MoonRay takes of a scene through shared memory: the loaded renderer refuses more.
 SHARED_LIMIT=256*1024*1024
 class _Rewrite(QtCore.QThread):
