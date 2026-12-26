@@ -53,7 +53,7 @@ class TheDefault(unittest.TestCase):
         self.assertLess(first, self.session.index('auto makeLane = [&]'))
         self.assertLess(self.session.index('scene.prepare();', first), command)
         self.assertLess(command, self.session.index('const bool rheaKeeps ='))
-        self.assertLess(command, self.session.index('rheaEarlyDone = rheaEarlyPhaseOne();'))
+        self.assertLess(command, self.session.index('rheaEarlyDone = rheaEarlyPhaseOne('))
 
     def test_the_two_kinds_of_cells_never_mix(self):
         self.assertIn('if (rheaView.op.light != why.empty()) rheaPutBy(), rheaView.look(why.empty());', self.session)

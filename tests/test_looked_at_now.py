@@ -50,8 +50,15 @@ class Submitted(unittest.TestCase):
         self.assertIs(sent['meshes'], read['meshes'])
         self.assertEqual(read, kept, 'the scene kept is as it was read')
         # Read just now: nothing of it is another.
-        fresh = {'preview_buffer': 'normal', 'display': scene_setup.shown(settings(exposure=1.5))}
+        fresh = {'preview_buffer': 'normal', 'display': scene_setup.shown(settings(exposure=1.5)), 'compositor': {}}
         self.assertEqual(self.sent(fresh, 'normal', settings(exposure=1.5)), fresh)
+
+    def test_the_graph_edited_since(self):
+        # An edit of the compositor's graph has nothing read again: the next scene sent takes it along, for the buffers it asks for.
+        graph = {'nodes': [{'id': 1, 'type': 'output'}]}
+        read = {'preview_buffer': 'beauty', 'display': scene_setup.shown(settings()), 'compositor': {}}
+        self.assertEqual(self.sent(read, 'beauty', dict(settings(), compositor=graph))['compositor'], graph)
+        self.assertEqual(read['compositor'], {})
 
     def test_a_quick_look_has_the_beauty_alone(self):
         self.assertEqual(self.sent({'preview_buffer': 'beauty', '_ipr': True}, 'pbr_validity', settings())['preview_buffer'], 'beauty')

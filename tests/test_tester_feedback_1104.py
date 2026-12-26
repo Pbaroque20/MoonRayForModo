@@ -45,7 +45,7 @@ class LookDev(unittest.TestCase):
 
     def test_the_preview_skips_a_write_with_nothing_new_and_the_editor_says_its_form_first(self):
         panel = (KIT / 'moonray_modo/panel.py').read_text(encoding='utf-8')
-        self.assertIn("if reuse=='materials' and not settling and self._materials_as_rendered(items,self.changes.consumed_channels):return", panel)
+        self.assertIn("if reuse=='materials' and not settling and not released and self._materials_as_rendered(items,self.changes.consumed_channels):return", panel)
         editor = (KIT / 'moonray_modo/node_editor.py').read_text(encoding='utf-8')
         self.assertIn('nodes.FORMS.setdefault(self.item.id,nodes.material_form(properties.read(self.item)))', editor)
         changes = (KIT / 'moonray_modo/changes.py').read_text(encoding='utf-8')
