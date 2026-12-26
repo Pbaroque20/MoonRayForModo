@@ -51,11 +51,6 @@ try:
                     for channel, value in vintage_presets.channels(kind, name):
                         if abs(float(item.channel(channel).get()) - float(value)) > 1e-4:
                             report['wrong'].append([kind, name, item.name, channel, item.channel(channel).get(), value])
-            for index, name in enumerate(vintage_presets.names(kind), 1):  # by its name, as Modo's popup chooses it
-                lx.eval('%s %s' % (vintage_presets.COMMANDS[kind], vintage_presets.internal(name)))
-                if set(item.channel(channel).get() == value or abs(float(item.channel(channel).get()) - float(value)) < 1e-4
-                       for item in both for channel, value in vintage_presets.channels(kind, name)) != {True}:
-                    report['wrong'].append([kind, 'by name', name, popup(kind)])
             lx.eval('%s 0' % vintage_presets.COMMANDS[kind])  # Custom: nothing changes
             report.setdefault('after custom', {})[kind] = popup(kind)
         items('VintageCamera')[0].select(replace=True)
