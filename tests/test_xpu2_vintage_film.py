@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
 sys.path.insert(0, str(ROOT / 'tests'))
 import test_filter_over_denoised as over  # noqa: E402
-from moonray_modo import entities, film_told, film_view, native, outputs  # noqa: E402
+from moonray_modo import denoised_filters, entities, film_view, native, outputs  # noqa: E402
 from test_bucket_settings import persistent_session  # noqa: E402
 from test_filter_over_denoised import BLUR, FILM, KEY, OVER, TOON, functions, scene  # noqa: E402
 
@@ -133,9 +133,9 @@ class Listed(unittest.TestCase):
         def item(entity):
             return entity['name'], entity['identity'], entity['class'], tuple((k, v) for k, v in entity['parameters'].items() if isinstance(v, str))
         second = dict(FILM, identity='film2', name='Second', parameters={'input': 'Film'})
-        self.assertEqual(film_told.listed([item(e) for e in (TOON, FILM, BLUR, second)]), {KEY})
-        self.assertEqual(film_told.listed([('Film', 'film1', 'VintageFilter', (('input', ''),))]), {KEY}, 'one left empty takes the beauty')
-        self.assertEqual(film_told.listed([]), set())
+        self.assertEqual(denoised_filters.films([item(e) for e in (TOON, FILM, BLUR, second)]), {KEY})
+        self.assertEqual(denoised_filters.films([('Film', 'film1', 'VintageFilter', (('input', ''),))]), {KEY}, 'one left empty takes the beauty')
+        self.assertEqual(denoised_filters.films([]), set())
 
     def test_only_in_a_realtime_of_an_xpu2_that_makes_them(self):
         films = functions('panel.py', '_xpu2_films')['_xpu2_films']

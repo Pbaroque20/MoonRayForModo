@@ -2161,9 +2161,9 @@ class Panel(Tools, QtWidgets.QWidget):
     def _xpu2_films(self):
         """The dwVintageFilters whose film XPU2's realtime is seen through, by their buffers (film_told), where the preview is
         that and the kit's XPU2 makes them (native.xpu2_shows_film); none anywhere else."""
-        from . import film_told,native
+        from . import denoised_filters,native
         if not self._xpu2_realtime() or not native.xpu2_shows_film():return set()
-        return film_told.listed(getattr(self,'_filters_found',None) or ())
+        return denoised_filters.films(getattr(self,'_filters_found',None) or ())
 
     def _through_vintage(self):
         """Whether the camera the preview looks through is a dwVintageCamera, asked of Modo: before its scene is read."""

@@ -95,6 +95,16 @@ def buffers(items):
     return tuple(result)
 
 
+def films(items):
+    """The buffers, among those of a scene's display filters (items: as of_items takes them), of the films a preview can make
+    itself (film_told)."""
+    from .film_told import made
+    try:
+        return set(made(entities.completed_filters(of_items(items), [])))
+    except (KeyError, ValueError):
+        return set()
+
+
 def variables(snapshot, width, height, output_file=None):
     """The scene's variables as the display filters read them, as the scene MoonRay renders has them (rdla): the frame
     (a film's grain moving from frame to frame), the image and its overscan windows (the grain's pixels) and the scene's
