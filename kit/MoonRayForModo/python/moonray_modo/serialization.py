@@ -41,6 +41,10 @@ def revision(value):
     try:yield
     finally:_active.reset(token)
 
+def keeping():
+    """Whether the scene being written is one that is written again and again (a followed preview's), what is made for it kept."""
+    return _active.get() is not None
+
 def array(kind,source,encode):
     global _bytes
     if _active.get() is None:return encode()

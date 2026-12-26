@@ -705,7 +705,8 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     native_index = [1000000000]
     # Each material's Shader Tree displacement, (height, distance), for its NormalDisplacement below.
     shader_displacement = {}
-    from . import graph as graph_module
+    from . import graph as graph_module, material_text
+    around = material_text.circumstances()
     noted = None
     for index, (tag, material) in enumerate(sorted(materials.items())):
         # What the Shader Tree's displacement layers make, noted by graph.bindings as each material is written (the
@@ -715,8 +716,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         graph_module.DISPLACEMENT = noted[1]
         if clay:material=dict(clay)
         if material.get('material_stack'):
-            from .moonshine import emit_stack
-            emit_stack([absorption.surface(child) for child in material['material_stack']],tag,index,lines,native_library,native_index)
+            material_text.emit_stack([absorption.surface(child) for child in material['material_stack']],tag,index,lines,native_library,native_index,around)
             continue
         if material.get('node_graph'):
             from .nodes import emit as emit_graph
@@ -867,6 +867,8 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     receiver_records += [('material', tag, value.get('rdl_layer_links', {})) for tag, value in sorted(scene.get('materials', {}).items())]
     for prefix, identity, settings in receiver_records:
         spared = set(settings.get('shadow_receivers') or [])
+        if not spared:
+            continue
         found = [place for place, held in enumerate(render_meshes) if held.get('faces') and 'instances' not in held
                  and (held.get('source_item') or str(held.get('identity', '')).split('|')[0]) in spared]
         receivers = ['RdlMeshGeometry("/modo/mesh/%d")' % place for place in found]
@@ -1531,8 +1533,9 @@ def shared_locals(lines):
     variables"). The blocks' names are declared once, at the top, and each block sets them instead; as the blocks run
     one after another, each still sees only what it set."""
     names = []
-    for index, line in enumerate(lines):
-        found = BLOCK_LOCAL.match(line)
+    # (The few lines that may be one found first: a car's scene has 20,000.)
+    for index in [i for i, line in enumerate(lines) if 'local ' in line]:
+        found = BLOCK_LOCAL.match(lines[index])
         if found:
             if found.group(2) not in names:
                 names.append(found.group(2))

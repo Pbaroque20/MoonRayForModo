@@ -84,6 +84,22 @@ def live(delta):
     return bool(delta) and delta.startswith(LIVE)
 
 
+def _within(before, after, index, done, owner, cut, booleans):
+    """The object the line at index is part of (None: of none) and whether that is a cut face's block: looked up from the
+    line back to the last that opens or closes an object, or to the one done before, after which owner and cut stood."""
+    faced=False
+    for i in range(index,done,-1):
+        line=after[i]
+        if line.rstrip().endswith('{'):
+            opened=OBJECT.search(line)
+            if opened:return opened.group(1),faced
+        if i==index:continue
+        line=line.strip()
+        if line in ('}', '})'):return None,False
+        if booleans and line==CUT_FACE and before[i]==after[i]:faced=True
+    return owner,cut or (faced and owner is not None)
+
+
 def difference(previous, current, heavy=None, why=None, booleans=False):
     """Return changed attribute blocks, or None when a full scene load is needed (why, a list where given: the reason
     added to it, for the log).
@@ -103,15 +119,14 @@ def difference(previous, current, heavy=None, why=None, booleans=False):
     cut=False  # the block is a cut face's (CUT_FACE, booleans alone)
     changed=False  # a change only booleans lets through
     changes={}
-    for old,new in zip(before,after):
-        # Only a line that ends by opening a block can name an object. The others, a mesh's long lists among them,
-        # are not searched: searching them was nearly all of the time this took.
-        opened=OBJECT.search(new) if new.rstrip().endswith('{') else None
-        if opened:
-            owner=opened.group(1);cut=False
-        elif booleans and owner is not None and new.strip()==CUT_FACE and old==new:
-            cut=True
-        if old!=new and (BINARY.match(old) or BINARY.match(new)):
+    done=-1  # the last line looked at, after which owner and cut stand
+    # The lines that differ are found first, and only what they are part of is looked up: each of a car's 20,000 lines
+    # was looked at for the one that a colour changed.
+    for index in [i for i,(old,new) in enumerate(zip(before,after)) if old!=new]:
+        old,new=before[index],after[index]
+        owner,cut=_within(before,after,index,done,owner,cut,booleans)
+        done=index
+        if BINARY.match(old) or BINARY.match(new):
             left,right=BINARY.match(old),BINARY.match(new)
             if owner is None or not left or not right or left.group(1)!=right.group(1):return no('a list of the binary file changed place',new)
             if right.group(1) in STRUCTURAL:
@@ -121,9 +136,9 @@ def difference(previous, current, heavy=None, why=None, booleans=False):
             value=heavy(owner,right.group(1)[1:-1])
             if value is None:return no('%s %s (in the binary file) could not be read'%(owner,right.group(1)))
             changes.setdefault(owner,[]).append('  [%s] = %s,'%(right.group(1),value))
-        elif old!=new and owner in WHOLE and not (booleans and owner==BOOLEANS):
+        elif owner in WHOLE and not (booleans and owner==BOOLEANS):
             return no('%s changed (read as structures are built)'%owner)
-        elif old!=new:
+        else:
             # An object on a line of its own (a layered material's colour is one's value): loaded whole for it, a car's
             # paint was seen 5 s after its colour changed, its light cache gone (2026-12-26).
             small=_one_line(old,new) if owner is None else None

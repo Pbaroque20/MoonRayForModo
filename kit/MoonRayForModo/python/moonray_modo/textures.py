@@ -16,6 +16,24 @@ _policy=ContextVar("moonray_texture_policy",default={})
 _collector=ContextVar("moonray_asset_collector",default=None)
 # The textures a scene names that are not on this machine, while a scene is written (noting_missing).
 _missing=ContextVar("moonray_missing_textures",default=None)
+# What prepare is asked for, and what it gives (asked).
+_asked=ContextVar("moonray_textures_asked",default=None)
+
+def policy():
+    """How the scene being written takes its images' colours (configuration)."""
+    return _policy.get()
+
+@contextmanager
+def asked():
+    """The textures asked for inside (prepare), each with what was given: [(what was asked, the texture)]."""
+    found=[]
+    token=_asked.set(found)
+    try:yield found
+    finally:_asked.reset(token)
+
+def lost():
+    """How many textures the scene being written names that are not there (noting_missing), so far."""
+    return len(_missing.get() or ())
 
 @contextmanager
 def configuration(settings):
@@ -82,7 +100,45 @@ def color_rule(source):
 def prepare(source,srgb=False,mipmaps=True,color_space="",light=False,native8=False):
     """The texture MoonRay reads made from an image. native8: the caller writes the Image Map's gamma from the result
     (native_gamma), so an 8-bit sRGB image may be kept 8-bit (eight_bit_textures)."""
-    return register(_prepare(source,srgb,mipmaps,color_space,light,native8))
+    found=register(_ready(source,srgb,mipmaps,color_space,light,native8) or _prepare(source,srgb,mipmaps,color_space,light,native8))
+    noted=_asked.get()
+    if noted is not None:noted.append(((source,srgb,mipmaps,color_space,light,native8),found))
+    return found
+
+
+# The textures found made at the last look, by the image and what was asked of it: (the image file's size and time, the
+# texture's file). A scene is written again at every edit of a material, and each of its images had its folder, its file
+# and the cache gone through anew, some 3 ms an image; an image's own file is what may have changed.
+_READY = {}
+
+
+def _made(texture):
+    try:
+        return os.stat(texture).st_size > 0
+    except OSError:
+        return False
+
+
+def _ready(source, srgb, mipmaps, color_space, light, native8):
+    """The texture an image was made into before, where the image is the same file still and the texture is there; None
+    where it is to be looked for (_prepare), as a UDIM set always is."""
+    if '<UDIM>' in str(source):
+        return None
+    try:
+        space, _, transform = color_conversion(source, srgb, color_space)
+        asked = (str(source), transform, mipmaps, light, bool(native8 and native.eight_bit_textures()), str(cache_root()))
+        image = os.stat(str(source))
+        stamp = image.st_size, image.st_mtime_ns
+        held = _READY.get(asked)
+        if held is not None and held[0] == stamp and _made(held[1]):
+            return held[1]
+        found = _prepare(source, srgb, mipmaps, color_space, light, native8)
+    except (OSError, AttributeError):
+        return None
+    if len(_READY) >= 4096:
+        _READY.clear()
+    _READY[asked] = stamp, found
+    return found
 
 
 # MoonRay's own way with 8-bit images (the Source Override native.eight_bit_textures, on by default; the user,

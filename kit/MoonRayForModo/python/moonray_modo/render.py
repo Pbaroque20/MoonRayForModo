@@ -70,11 +70,20 @@ def xpu2_output(snapshot):
                 and scalar_only(snapshot) in (None,COOKIE,VDB_ITEM) and not (snapshot.get('recovery') or {}).get('enabled'))
 
 
+# What a runtime's record of its session says of scene files (binary_sessions), by the file as it stands: read from the disk at
+# every edit, it was 10 to 30 ms of each.
+_SCENE_FILES={}
+
+
 def binary_sessions(runtime):
     """Whether this runtime's loaded MoonRay reloads a scene from its text and its geometry's binary file."""
     try:
         import json
-        return bool(json.loads((Path(runtime)/'modo-session.json').read_text(encoding='utf-8')).get('scene_files'))
+        record=Path(runtime)/'modo-session.json'
+        stat=record.stat();key=(str(record),stat.st_mtime_ns,stat.st_size)
+        if key not in _SCENE_FILES:
+            _SCENE_FILES[key]=bool(json.loads(record.read_text(encoding='utf-8')).get('scene_files'))
+        return _SCENE_FILES[key]
     except (OSError,ValueError,TypeError,AttributeError):return False
 
 

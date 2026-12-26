@@ -191,6 +191,13 @@ def _cached(kind, source, encode):
     return array(kind, source, encode)
 
 
+def _small(kind, source, make):
+    global _small
+    from .serialization import small
+    _small = small   # imported once, as _cached
+    return small(kind, source, make)
+
+
 @contextmanager
 def collecting(fingerprints=True):
     """While the scene's text is written, its geometry's heavy lists go to a Sink instead."""
@@ -223,7 +230,6 @@ def heavy(klass, name, attribute, kind, source, label, encode, owner=None, writt
     if owner is not None and written is not None:
         _SINK.texts[(owner, attribute)] = written
     # Kept apart from the encodings, which a heavy scene's fill their cache with (serialization.small).
-    from .serialization import small
-    return small('rdlb-fingerprint-' + label, source, lambda: rows.mark(encoded)[:24])
+    return _small('rdlb-fingerprint-' + label, source, lambda: rows.mark(encoded)[:24])
 
 
