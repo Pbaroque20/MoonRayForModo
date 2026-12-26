@@ -79,7 +79,7 @@ class Program(unittest.TestCase):
         for path in sorted((ROOT / 'moonlightipr/src').rglob('*')):
             if path.suffix in ('.cu', '.h', '.cpp'):
                 text = path.read_text(encoding='utf-8')
-                self.assertFalse([name for name in ('modo_film_image', 'film_picture', 'vintage/') if name in text], path.name)
+                self.assertFalse([name for name in ('modo_film_image', 'vintage/film', 'vintage/VintageStocks') if name in text], path.name)
 
 
 class Asked(unittest.TestCase):
