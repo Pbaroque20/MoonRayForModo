@@ -371,6 +371,23 @@ class Session(unittest.TestCase):
         write(self.folder, 'draft.txt', 'off vanilla')
         self.assertEqual(target.read_text(), 'off vanilla')
 
+    def test_a_session_begun_is_told_the_choices(self):
+        """Its folder is emptied as it starts, after they had been written there: the first frame was drawn in Rhea's default
+        style whatever was chosen."""
+        say = self.found['say_choices']
+        say(None, True)     # no folder yet
+        with mock.patch.object(self.found['native'], 'xpu2_rhea_outlines', lambda: False), \
+                mock.patch.object(self.found['native'], 'xpu2_rhea_style', lambda: 'hybrid'):
+            say(self.folder, True)
+            for path in list(self.folder.iterdir()):
+                path.unlink()
+            self.found['_none_written'](self.folder)
+            say(self.folder, True)
+            self.assertEqual({path.name: path.read_text() for path in self.folder.iterdir()}, {'important.txt': '1', 'draft.txt': 'off hybrid'})
+            with Looks() as looks:
+                say(self.folder, True)
+            self.assertEqual(looks.count, 0)
+
     def test_only_scenes_of_requests_before_go(self):
         for name in ('7.full.rdla', '8.delta.rdla', '9.full.rdla', '10.full.rdla', 'notes.rdla', '7.full.rdlb'):
             (self.folder / name).write_bytes(b'x')

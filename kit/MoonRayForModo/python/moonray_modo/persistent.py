@@ -61,6 +61,15 @@ def write_outlines(root):
     except (OSError,AttributeError,TypeError):pass
 
 
+def say_choices(root,important):
+    """What a session reads as each frame begins, in files of its folder root: whether the tiles with the most in them are
+    rendered first (MoonRay), and Rhea's style and outlines. Nothing where there is no folder yet."""
+    if root is None:return
+    try:_write_small(root,'important.txt','1' if important else '0')
+    except OSError:pass
+    write_outlines(root)
+
+
 # What supported found, by the runtime's files as they stood (their sizes and times): moonray.exe hashed again at every
 # submit took about 7 ms twice a step of a camera drag (2026-12-14, the Christmas Tree).
 _SUPPORTED={}
@@ -324,15 +333,12 @@ class Session(QtCore.QObject):
         drag: a step of a drag XPU2 RT follows, told XPU2 as such (the command's fifth line): Rhea's first phase alone, XPU2
         waiting for the release."""
         self.idle.cancel()
-        # Whether the render takes the tiles with the most in them first: read by MoonRay as each render begins.
-        try:
-            _write_small(self.root,'important.txt','1' if important else '0')
-        except (OSError,AttributeError):pass
-        write_outlines(getattr(self,'root',None))
+        say_choices(getattr(self,'root',None),important)
         # written: what the text was written from, where that is not what the request is for: a drag's steps send the camera's
         # place alone and keep the text there was before the drag (render.Renderer._begin_pass; camera_text).
         request=dict(text=text,runtime=Path(runtime),threads=threads,mode=mode,id=generation,bucket_size=bucket_size,prepared=prepared,
-                     again=(prepared or {}).get('again'),written=(prepared or {}).get('written'),moonray_mode=moonray_mode,drag=bool(drag))
+                     again=(prepared or {}).get('again'),written=(prepared or {}).get('written'),moonray_mode=moonray_mode,drag=bool(drag),
+                     important=bool(important))
         # The drag's steps, whose pictures are handed on though a newer step was sent since (Renderer._picture_snapshot).
         steps=self.__dict__.setdefault('steps',[])
         if drag:steps.append(generation);del steps[:-32]
@@ -497,7 +503,10 @@ class Session(QtCore.QObject):
         self._release_mappings()
         for path in self.root.iterdir():
             if path.is_file():path.unlink()
+        # (With what submit had written there: the first frame of a session was drawn in Rhea's default style, whatever was
+        # chosen, until an edit had it written again.)
         _none_written(self.root);self._view_written=None
+        say_choices(self.root,request.get('important'))
         self.select_view(self.view)
         self.partial='';self.applied=None;self.sent=request
         self.steps=[request['id']] if request.get('drag') else []  # (none of the process before it: submit)

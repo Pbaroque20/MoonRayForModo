@@ -222,12 +222,13 @@ class RheaStepsLight(unittest.TestCase):
 
     def test_the_sessions_small_files_are_written_when_they_change(self):
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/persistent.py').read_text(encoding='utf-8')
-        self.assertIn("_write_small(self.root,'important.txt','1' if important else '0')", source)
+        self.assertIn("_write_small(root,'important.txt','1' if important else '0')", source)
         self.assertIn("if _WRITTEN.get(key) == text:", source)
         # A session started again in the same folder has none of them: written anew (test_disk_work).
         launch = source[source.index('    def _launch(self'):source.index('    def _dispatch')]
         self.assertLess(launch.index('path.unlink()'), launch.index('_none_written(self.root);self._view_written=None'))
-        self.assertLess(launch.index('_none_written(self.root);self._view_written=None'), launch.index('self.select_view(self.view)'))
+        self.assertLess(launch.index('_none_written(self.root);self._view_written=None'), launch.index("say_choices(self.root,request.get('important'))"))
+        self.assertLess(launch.index("say_choices(self.root,request.get('important'))"), launch.index('self.select_view(self.view)'))
 
 
 class FitSelected(unittest.TestCase):
