@@ -2220,3 +2220,52 @@ luminosity), XPU2's frames teach the store the surroundings alone. It was then n
 cell to send the card, so the card's side had no store, and the processor shaded every step: 0.3 to 0.5 s each for some
 110,000 detail pixels. Whether there are cells to send is what is asked now (`cardSlots().empty()`): the card shades such a
 scene as it shades any other whose store is still empty.
+
+## 56. A drag's step in little over half the time (2026-12-25)
+
+The user: "I think we can speed up performance if the lights were actually light probe proxies (similar to game engines), in
+order to save compute time during realtime drags." Measured before anything was changed: a step of a drag on their AC Cobra, both
+phases finished, is 97 ms outside Modo, 72 of them the card at work on some 180,000 points; and of a point's time two thirds go
+on reading materials (1.8 of them: its own, and what its reflections meet), not on lights. That scene is lit by its environment,
+which costs next to nothing. So it is the materials that were made cheap; probes for reflections would come after them.
+
+**Layers worked out once.** Of the 6,488 maps the kit writes for the Cobra's materials 447 are left to run at a hit. The others are
+worked out as the scene is prepared, in XPU2 itself, so its own frames gain too (../xpu2/interactive/INDEXER.md 20). 97 ms to 75.
+
+**Materials looked up by their angle** (`by_angle.h`; `rhea_light_core.h` ByAngle, angleMatter, angled). A material with nothing
+to read at a hit looks another way only as it is seen at another angle: its Fresnel. It is shaded once by its own code at 65
+cosines, seen from outside and from inside, as a table on the card, and a hit on it is two entries and what lies between. The
+processor, which shades the outlines and the first picture after RT goes on, reads the same tables. 75 ms to 57; 0.2 materials
+a point are left to read.
+
+- *Which.* No maps, or flat normal maps alone (`readsNothing`: each Modo material has two); no hair, points or rounded edges; a
+  DwaBase or UsdPreviewSurface material. A mesh that is an open sheet has another table than a closed one of the same material,
+  for what goes through it.
+- *Whether the angle is all there is to it is tried.* Each entry is made at three places, turned another way in each. Where they
+  do not agree within a sixth there is no table and the hits are shaded as ever. A metal brushed one way is refused outright.
+- *Lamps.* A point the view sees itself, with a lamp to be seen in a reflection that is not sharp, is still shaded whole: the
+  lamp's glint is made from the material's lobes, which a table does not have.
+- *Kept* until a material is another (`update` goes by the records, not by the plan, which a moved camera makes anew). Made in
+  14 ms for the Cobra's 23.
+
+**A coated paint's roughness jumped.** One patch of paint came out up to 14 of 255 less blue than before. `givenBack` works out how
+rough a reflection is from four samples about its middle, laid along the lobe's own axes, and those lie as chance has it: two
+neighbouring spots of one paint, seen at one angle, were 0.31 and 0.42 rough, wherever one of the four fell below the horizon. A
+table's entry is the mean of twelve such readings, a quarter of a right angle apart at each place, and has no jumps. In XPU2's
+finished picture that patch is less blue still: the table is the nearer one.
+
+**Tried, and not kept.**
+- *Every second detail pixel*, those between made from their neighbours where they agree: 2 ms at most now that a point is cheap,
+  for a second call to the card and 200 lines.
+- *The store looked up in single precision*: lookups are 2 to 4 % of the time, not the fifth they were taken for.
+- *Fewer threads a launch, points taken by the batch, the nearest texel instead of a filtered one*: slower, or no quicker.
+- *The four samples laid in the plane of the view*, to be rid of the jumps where a material is still read whole: no nearer to the
+  finished picture.
+
+**In Modo's own window** (1080x608, both phases finished, two drags each, builds in turn, on an i7-4930K and an RTX 3090): 5.8 and
+6.2 pictures a second became 11.5 and 11.5, 208 ms behind the hand became 129; from closer by, 7.5 became 12.8 and 14.5. The Cobra
+lit by eight lamps: a step of 72 ms became 53. A scene of one of each kind of material, whose floor is textured and whose fur has
+no table: 128 became 120. The first picture after RT goes on, which the processor shades: 1.2 s became 0.7. The pictures are as
+near to XPU2's finished one as they were.
+
+Switches: `XPU2_SESSION_RHEA_LIGHT_ANGLES=0` (no tables), `XPU2_SESSION_FOLD_MAPS=0` (every map run at every hit).

@@ -4015,6 +4015,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
     plan->lobeLightSetBits.insert(plan->lobeLightSetBits.end(),bits.begin(),bits.end());}}
   for(size_t k=0;k<plan->lights.size();++k)plan->lights[k].index=unsigned(k);}
  if(edited)std::printf("XPU2: materials: %zu made, %zu as before the edit\n",materialsMade,materialsKept);
+ if(materialsMade&&textureContext.mapsRun+textureContext.mapsSettled)std::printf("XPU2: maps: %zu run at each hit's material, %zu worked out once\n",textureContext.mapsRun,textureContext.mapsSettled);
  // The kit's MoonRay source switches (MoonRay Source Overrides), read from the environment as MoonRay reads them (on
  // unless 0): every material record carries the shading ones, a DwaToonMaterial's its smooth shadow origins.
  plan->materialNames.assign(plan->materials.size(),std::string());

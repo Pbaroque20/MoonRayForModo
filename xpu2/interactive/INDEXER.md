@@ -610,6 +610,45 @@ Realtime's finished pictures are not the same to the bit from one run to the nex
 A session without the kit's switches works out whether each mesh is an open sheet (`openSurface`, 3.4 s of this car on one
 thread): time a start with `MOONRAY_MODO_OPEN_MESH_REFRACTION=0`, as the kit has it unless it is turned on.
 
+## 20. Layers worked out once (2026-12-25)
+
+The kit writes a Modo material as some eighty maps: one for each effect a Shader Tree layer can have, most of them one colour
+laid over another, and between them corrections that correct nothing (a gamma of 1, a gain of 1). XPU2 ran each of them at
+every hit. On the user's AC Cobra that was 6,488 maps, and reading materials was what two thirds of a hit's time went on, in
+XPU2's own frames as in Rhea's drags (../../rhea/DESIGN.md 56).
+
+`MapProgramBuilder` (`map_admission.h`) now asks three things of a map as it is bound, once, while the scene is prepared:
+
+- **Has it one value everywhere** (`constant`)? It is run by its own code at a hit whose place, directions and coordinates are
+  no numbers at all (NaN). What comes back as a number did not come of any of them. A map that needs a picture, an attribute of
+  the mesh or a table is none. The material then holds the value itself, as if it had been typed in, and has no map there.
+- **Does it hand on another as it came** (`under`)? A gamma of 1; a gain of 1 with no offset; a layer that multiplies or divides
+  by 1, adds or takes away 0, or covers nothing; one that covers all, whose own colour is another map. That map is bound in its
+  place. Only where nothing is lost by it: the attribute's own colour, which a bound map is multiplied by, must be white, and a
+  correction whole (mix 1) and the same for each channel.
+- **Is it the alpha of a file that has none** (`noAlpha`)? Then it is 1 (or 0, as `modoOpaqueAlpha` has it) all over, as
+  `texture::texelChannels` fills it. The file's channels are read from its head, its texels not at all: a picture whose alpha
+  alone was asked for is no longer loaded.
+
+A normal map that is flat stays a map (each Modo material carries two, bumped or not). It is not the same as none: MoonRay bends
+a normal that comes of a map where what it mirrors would lie below the surface (`adaptNormal`), and leaves a surface's own as it
+is. Dropped, the Cobra's windscreen, whose normals are strongly smoothed, came out 0.3% darker.
+
+Layers that read each other in a circle are refused by name ("map cycle"), not followed.
+
+On the Cobra 447 maps are left to run at a hit's material: those that read a picture and what is mixed with them, and the flat
+normals. 17 of its 24 Modo materials have nothing but those. Its render through, 16 samples at 1080x608 on an RTX 3090, takes
+25.7 s where it took 33.8, and reads half the texture tiles (a picture used by its alpha alone, which it has none of, is not read
+any more). The log says both numbers (`XPU2: maps: N run at each hit's material, M worked out once`). `XPU2_SESSION_FOLD_MAPS=0`
+runs every map as it is written.
+
+**It changes no picture.** The Cobra's render came out the same to the last bit both ways; so did a scene of 36 cards, one for
+each kind of layer above and for each near miss (a gamma of 1 mixed by half, a gain by channel, an offset below nothing, an
+opacity over 1, an alpha that is corrected or does not wrap).
+
+What still asks every map at every hit: UsdPreviewSurface's own bindings, volumes, displacement, light filters and the extra
+AOVs.
+
 ## Order
 
 As of 2026-10-30, where it could be checked against the code:

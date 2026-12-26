@@ -3924,9 +3924,9 @@ int session(const Args& args, const fs::path& directory) {
                         double(ow.lightMatters) / double(ow.lightPoints), unsigned(ow.lightLongest / ow.lightCalls), gpu ? gpu->rheaLightTiles() : size_t(0));
         if (ow.op.light)
             std::printf("MoonRay XPU2: Rhea: phase one's threads: materials %.0f ms, reflections %.0f ms (%lld rays), lights %.0f ms (%lld rays); "
-                        "environment blurred %zu times, last %.0f ms\n",
+                        "environment blurred %zu times, last %.0f ms; %u of %u materials without maps looked up by their angle (worked out in %.0f ms)\n",
                         double(ow.matterNs.load()) * 1e-6, double(ow.meetsNs.load()) * 1e-6, ow.meetsRays.load(), double(ow.glintsNs.load()) * 1e-6, ow.glintsRays.load(),
-                        ow.roughSky.made, ow.roughSky.seconds * 1e3);
+                        ow.roughSky.made, ow.roughSky.seconds * 1e3, ow.angles.count(), ow.angles.asked, ow.angles.seconds * 1e3);
         if (rheaCardStore)
             std::printf("MoonRay XPU2: Rhea: phase one's lookups on the card: %zu of %zu rays (store sent %.2f MB, %.1f ms with the view)\n",
                         ow.cardLooked, ow.rays, rheaCardSent / 1048576.0, rheaCardSyncSeconds * 1e3);
@@ -5084,6 +5084,7 @@ int session(const Args& args, const fs::path& directory) {
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_NARROW")) rheaView.objectWarp.op.lightNarrow = std::clamp(std::atof(v), 0.0, 1.0);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_LOBES")) rheaView.objectWarp.op.lightLobes = std::clamp(std::atoi(v), 1, 16);
                     rheaView.objectWarp.op.lightGlints = envOn("XPU2_SESSION_RHEA_LIGHT_GLINTS", true);
+                    rheaView.objectWarp.op.lightAngles = envOn("XPU2_SESSION_RHEA_LIGHT_ANGLES", true);
                     rheaView.objectWarp.op.lightCore = envOn("XPU2_SESSION_RHEA_LIGHT_CORE", false);
                     rheaView.objectWarp.op.lightWhole = envOn("XPU2_SESSION_RHEA_LIGHT_WHOLE", true);
                     rheaView.objectWarp.op.backdrop = envOn("XPU2_SESSION_RHEA_BACKDROP", true);

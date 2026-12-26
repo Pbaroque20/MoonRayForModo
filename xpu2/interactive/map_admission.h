@@ -10,6 +10,7 @@
 #include "shade_mapnodes.h"
 #include <cstring>
 #include <algorithm>
+#include <limits>
 #include <tuple>
 #include <unordered_map>
 #include <numeric>
@@ -265,6 +266,17 @@ struct TextureContext {
     std::unordered_map<std::string, unsigned> placed;  // where in textures
     bool heldRead = false;
     static std::string key(const std::string& path, bool alpha) { return path + (alpha ? "|a" : "|c"); }
+    // A file as it is, whether or not anything of it is read: held for the map that does; none: not one to be opened.
+    std::shared_ptr<texture::File> known(const std::string& path) {
+        for (const bool alpha : {false, true})
+            if (const auto* f = find(path, alpha)) return *f;
+        std::error_code missing;
+        if (assetRoot.empty() || !system || (!remote::find(path) && !fs::is_regular_file(fs::path(path), missing))) return nullptr;
+        if (!*system) *system = texture::system();
+        auto file = std::make_shared<texture::File>(fs::path(path), assetRoot, *system, false);
+        held.emplace(key(path, false), file);
+        return file;
+    }
     const std::shared_ptr<texture::File>* find(const std::string& path, bool alpha) {
         if (!heldRead) {
             heldRead = true;
@@ -284,6 +296,9 @@ struct TextureContext {
         touched.push_back(i);
         return i;
     }
+    // The plan's maps: those its programs run at each hit, and those worked out once or passed over
+    // (MapProgramBuilder::constant, under).
+    size_t mapsRun = 0, mapsSettled = 0;
     // Whether something was read that no edit of the objects a material reaches tells of: the active camera, the scene's
     // variables, which tiles a folder holds, a file that is not there.
     bool outside = false;
@@ -625,9 +640,209 @@ struct MapProgramBuilder {
         }
     }
 
-    // The bindings of o's bound attributes among those listed, at their offsets in o's parameter block.
+    // --- Maps worked out once ----------------------------------------------------------------------------------------
+    // Modo's shader tree gives each of a material's channels a stack of layers, written as a chain of ModoTextureMaps: some
+    // sixty a material, most of them one constant over another (the AC Cobra: 2,261 for 23 materials, whose pictures are
+    // 33). The interpreter runs the whole list at every hit, and it was over half of what a hit's material took. A map
+    // that gives one value wherever it is asked is worked out here, by the interpreter's own code (constant), and set
+    // in the values of what reads it as the hit would have (applyRule); a layer that gives its input back as it came is
+    // passed over (under). XPU2_SESSION_FOLD_MAPS=0: every map run as written.
+    static bool folds() {
+        static const bool on = [] { const char* v = std::getenv("XPU2_SESSION_FOLD_MAPS"); return !(v && v[0] == '0'); }();
+        return on;
+    }
+    std::map<const rdl::SceneObject*, shade::Color> settled;  // the maps of one value, and it
+    std::set<const rdl::SceneObject*> varying;                // those asked that are none
+    std::map<const rdl::SceneObject*, const rdl::SceneObject*> through;  // what under found
+    std::set<const rdl::SceneObject*> following, asking;      // being made, being asked for their value (a cycle through a layer passed over)
+    struct Value {
+        unsigned offset, rule;
+        shade::Color value;
+    };
+    std::vector<Value> values;  // a material's own attributes bound to such maps, until its record is whole (settle)
+    // Whether a map reads its own values alone, no place and no picture (its bindings aside: they are gone by now).
+    static bool alone(const shade::MapNodeHeader& h, const float* p) {
+        switch (h.kind) {
+        case shade::MapConstantColor: case shade::MapConstantScalar: case shade::MapClamp: case shade::MapFloatToRgb:
+        case shade::MapRgbToFloat: case shade::MapHsvToRgb: case shade::MapRgbToHsv: case shade::MapRemap: case shade::MapBlend:
+        case shade::MapColorCorrect: case shade::MapCCContrast: case shade::MapCCGainOffset: case shade::MapCCGamma:
+        case shade::MapCCHsv: case shade::MapCCHueShift: case shade::MapCCSaturation: case shade::MapCCTMI:
+        case shade::MapColorCorrectLegacy: case shade::MapOp: case shade::MapOpSqrt: case shade::MapRgbToLab: return true;
+        case shade::MapRamp: return unsigned(reinterpret_cast<const shade::MapRampParams*>(p)->ramp_type) == shade::RampInput;
+        case shade::MapModoTexture: {
+            const auto& q = *reinterpret_cast<const shade::MapModoTextureParams*>(p);
+            switch (int(q.mode)) {
+            case 0: case 4: case 7: case 8: case 9: case 10: case 11: return true;
+            case 1: return !shade::modoNeedsBump(h, p);
+            case 2: case 3: case 5: case 6: return q.use_coordinates != 0;
+            default: return false;
+            }
+        }
+        default: return false;
+        }
+    }
+    // The maps whose inputs are set in their values where they do not change: those above and the layers and normals they
+    // lead to, which read every input they can be bound by through MapParams.
+    static bool settles(shade::MapKind kind) {
+        shade::MapNodeHeader h{};
+        h.kind = kind;
+        return kind == shade::MapModoTexture || kind == shade::MapModoNormal || kind == shade::MapRamp || alone(h, nullptr);
+    }
+    static const rdl::SceneObject* boundTo(const rdl::SceneObject& m, const char* attribute) {
+        return m.getBinding(*m.getSceneClass().getAttribute(attribute));
+    }
+    // An attribute as a hit would have it, where the map it is bound by never changes (applyRule).
+    bool number(const rdl::SceneObject& m, const char* attribute, float& v) {
+        float own[3] = {get<rdl::Float>(m, attribute), 0.0f, 0.0f};
+        if (const rdl::SceneObject* by = boundTo(m, attribute)) {
+            shade::Color c;
+            if (!constant(*by, c)) return false;
+            shade::applyRule(own, shade::BindFloat, c);
+        }
+        v = own[0];
+        return surface::finite(v);
+    }
+    bool colour(const rdl::SceneObject& m, const char* attribute, shade::Color& v) {
+        const rdl::Rgb c = get<rdl::Rgb>(m, attribute);
+        v = shade::Color{c.r, c.g, c.b};
+        if (const rdl::SceneObject* by = boundTo(m, attribute)) {
+            shade::Color given;
+            if (!constant(*by, given)) return false;
+            shade::applyRule(&v.x, shade::BindColor, given);
+        }
+        return surface::finite(v);
+    }
+    // The map an attribute is as it comes: the one it is bound by, its own value white.
+    static const rdl::SceneObject* whole(const rdl::SceneObject& m, const char* attribute) {
+        const rdl::Rgb own = get<rdl::Rgb>(m, attribute);
+        return own.r == 1.0f && own.g == 1.0f && own.b == 1.0f ? boundTo(m, attribute) : nullptr;
+    }
+    // How strongly a layer lies over what is under it, where that never changes; -1: it does, or m is no layer.
+    float strength(const rdl::SceneObject& m) {
+        if (m.getSceneClass().getName() != "ModoTextureMap" || get<rdl::Int>(m, "mode") != 0) return -1.0f;
+        float opacity, mask;
+        return number(m, "opacity", opacity) && number(m, "mask", mask) ? shade::saturate(opacity * mask) : -1.0f;
+    }
+    // A layer of one colour that covers what is under it whole, or one that is not there over one colour.
+    bool oneColour(const rdl::SceneObject& m, shade::Color& value) {
+        const float much = strength(m);
+        return much == 0.0f ? colour(m, "background", value) : much == 1.0f && get<rdl::Int>(m, "blend") == 0 && colour(m, "foreground", value);
+    }
+    // The map that a map gives back as it came: a layer's foreground, laid normally at full strength over whatever it covers;
+    // its background, under one that adds nothing (an image's colour divided by the alpha of a file that has none); the
+    // input of a colour correction that corrects nothing (each of Modo's images goes through two of them).
+    const rdl::SceneObject* under(const rdl::SceneObject& m) {
+        if (const auto at = through.find(&m); at != through.end()) return at->second;
+        const rdl::SceneObject* as = underOf(m);
+        return through[&m] = as;
+    }
+    const rdl::SceneObject* underOf(const rdl::SceneObject& m) {
+        const std::string& cls = m.getSceneClass().getName();
+        if (cls == "ColorCorrectGammaMap" || cls == "ColorCorrectGainOffsetMap") {
+            const rdl::SceneObject* in = whole(m, "input");
+            if (!in || !get<rdl::Bool>(m, "on")) return in;
+            const bool gamma = cls == "ColorCorrectGammaMap";
+            float mix, by, more = 0.0f;
+            if (get<rdl::Bool>(m, gamma ? "use_per_channel_gamma" : "use_per_channel_gain_offset") || !number(m, "mix", mix) ||
+                !number(m, gamma ? "gamma" : "gain", by) || (!gamma && !number(m, "offset", more)))
+                return nullptr;
+            return mix == 1.0f && by == 1.0f && more == 0.0f ? in : nullptr;
+        }
+        const float much = strength(m);
+        if (much == 0.0f) return whole(m, "background");
+        if (much != 1.0f) return nullptr;
+        const int blend = get<rdl::Int>(m, "blend");
+        if (blend == 0) return whole(m, "foreground");
+        shade::Color over;
+        if ((blend != 1 && blend != 2 && blend != 3 && blend != 5) || !colour(m, "foreground", over)) return nullptr;
+        const float none = blend == 1 || blend == 5 ? 1.0f : 0.0f;  // (times one, plus or less nothing, by one)
+        return over.x == none && over.y == none && over.z == none ? whole(m, "background") : nullptr;
+    }
+    // Whether an ImageMap gives one value wherever it is asked: the alpha of a file that has none (texture::texelChannels),
+    // of a picture that goes on past its edges.
+    bool noAlpha(const rdl::SceneObject& m, shade::Color& value) {
+        if (m.getSceneClass().getName() != "ImageMap" || !get<rdl::Bool>(m, "alpha_only") || !get<rdl::Bool>(m, "wrap_around")) return false;
+        for (const char* n : {"saturation_enabled", "contrast_enabled", "gamma_enabled", "gain_offset_enabled", "TMI_control_enabled"})
+            if (get<rdl::Bool>(m, n)) return false;
+        if (const int from = get<rdl::Int>(m, "texture_coordinates"); from == 2) {
+            // (Coordinates whose third is negative have no picture: a tile's edge. A mesh's own never are.)
+            const rdl::SceneObject* at = boundTo(m, "input_texture_coordinates");
+            const std::string cls = at ? at->getSceneClass().getName() : "";
+            if (!(cls == "ModoTextureMap" && get<rdl::Int>(*at, "mode") == 12) &&
+                !(cls == "AttributeMap" && get<rdl::Int>(*at, "map_type") == 0 && get<rdl::Int>(*at, "primitive_attribute_type") == int(shade::PrimVec2f) &&
+                  !boundTo(*at, "default_value") && get<rdl::Rgb>(*at, "default_value").b >= 0.0f))
+                return false;
+        } else if (from != 0)
+            return false;
+        const std::string path = get<rdl::String>(m, "texture");
+        if (path.empty() || path.find("<UDIM>") != std::string::npos || path.find("<udim>") != std::string::npos) return false;
+        const auto file = textures.known(path);
+        if (!file || file->channels > 3 || (file->channels == 2 && file->alphaChannel == 1)) return false;
+        value = shade::rgb(texture::modoOpaqueAlpha() ? 1.0f : 0.0f);
+        return true;
+    }
+    struct NoPictures {  // what a map worked out here may look up
+        unsigned lookup(unsigned, tex::Binding, const tex::Footprint&, surface::V3&) const { return tex::Invalid; }
+    };
+    // Whether map m gives one value wherever it is asked, and it. One that does not is in the program afterwards.
+    bool constant(const rdl::SceneObject& m, shade::Color& value) {
+        if (!folds()) return false;
+        if (const auto at = settled.find(&m); at != settled.end()) {
+            value = at->second;
+            return true;
+        }
+        if (registers.count(&m) || varying.count(&m) || !m.isA<rdl::Map>()) return false;
+        need(asking.insert(&m).second, m.getName() + ": map cycle");
+        struct Asked {
+            std::set<const rdl::SceneObject*>& all;
+            const rdl::SceneObject* m;
+            ~Asked() { all.erase(m); }
+        } asked{asking, &m};
+        const rdl::SceneObject* top = under(m);
+        if (top ? constant(*top, value) : oneColour(m, value) || noAlpha(m, value)) {
+            settled[&m] = value;
+            ++textures.mapsSettled;
+            return true;
+        }
+        varying.insert(&m);  // (taken out again below where it is none of them after all)
+        if (top) return false;
+        const unsigned r = reg(m), at = nodes[r], header = sizeof(shade::MapNodeHeader) / sizeof(float);
+        const auto& h = *reinterpret_cast<const shade::MapNodeHeader*>(pool.data() + at);
+        if (h.bindingCount || !alone(h, pool.data() + at + header)) return false;
+        // Asked where nothing is a number: a value that came of the place would be none either.
+        const float no = std::numeric_limits<float>::quiet_NaN();
+        shade::State st;
+        st.P = st.Ng = st.N = st.dPds = st.dPdt = st.wo = surface::V3{no, no, no};
+        st.s = st.t = no;
+        shade::Color out{no, no, no};
+        if (shade::sampleMap(h, shade::MapParams{pool.data() + at + header, nullptr, 0, nullptr}, st, NoPictures{}, out) != tex::Ready ||
+            !surface::finite(out))
+            return false;
+        // Out of the program again, the last of it.
+        pool.resize(at);
+        nodes.pop_back();
+        registers.erase(&m);
+        nodeDeps.resize(r);
+        if (!depStack.empty()) depStack.back().pop_back();
+        settled[&m] = value = out;
+        varying.erase(&m);
+        ++textures.mapsSettled;
+        return true;
+    }
+    // One of a material's own attributes, bound to map m: among its bindings, or, where m never changes, for settle.
+    void bind(const rdl::SceneObject& m, unsigned offset, unsigned rule, std::vector<shade::MapBinding>& bindings) {
+        shade::Color value;
+        if (constant(m, value)) values.push_back(Value{offset, rule, value});
+        else bindings.push_back(shade::MapBinding{offset, rule, reg(m)});
+    }
+    void settle(float* record) {
+        for (const Value& v : values) shade::applyRule(record + v.offset, v.rule, v.value);
+        values.clear();
+    }
+    // The bindings of o's bound attributes among those listed, at their offsets in o's parameter block; own, where given,
+    // is that block, and a map that never changes is set in it instead.
     void bindingsOf(const rdl::SceneObject& o, const std::vector<std::pair<std::string, unsigned>>& attrs,
-                    std::vector<shade::MapBinding>& out) {
+                    std::vector<shade::MapBinding>& out, float* own = nullptr) {
         for (auto& [name, offset] : attrs) {
             const rdl::Attribute* a = nullptr;  // none for a placeholder field (HairColumnMap, ListMap)
             for (auto i = o.getSceneClass().beginAttributes(); i != o.getSceneClass().endAttributes(); ++i)
@@ -638,7 +853,9 @@ struct MapProgramBuilder {
             if (!a || !a->isBindable()) continue;
             const rdl::SceneObject* m = o.getBinding(*a);
             if (!m) continue;
-            out.push_back(shade::MapBinding{offset, bindRule(a->getType()), reg(*m)});
+            shade::Color value;
+            if (own && constant(*m, value)) shade::applyRule(own + offset, bindRule(a->getType()), value);
+            else out.push_back(shade::MapBinding{offset, bindRule(a->getType()), reg(*m)});
         }
     }
     // The register holding map m's result; admits m and what it is bound to first.
@@ -648,8 +865,17 @@ struct MapProgramBuilder {
         if (it != registers.end()) {
             r = it->second;
         } else {
+            need(following.insert(&m).second, m.getName() + ": map cycle");
+            const rdl::SceneObject* top = folds() ? under(m) : nullptr;
+            if (top) {
+                r = reg(*top);
+                following.erase(&m);
+                ++textures.mapsSettled;
+                return registers[&m] = r;
+            }
             depStack.emplace_back();
             r = regBuild(m);
+            following.erase(&m);
             if (nodeDeps.size() <= r) nodeDeps.resize(r + 1);
             nodeDeps[r] = std::move(depStack.back());
             depStack.pop_back();
@@ -1073,7 +1299,7 @@ struct MapProgramBuilder {
             need(get<rdl::Float>(m, "choice") >= 0 || bound.count("choice"), m.getName() + ": negative choice");
         std::vector<shade::MapBinding> bindings;
         if (primvarReader) bindingsOf(m, {{"fallback", 3}}, bindings);
-        else if (c->kind != shade::MapNormalToRgb) bindingsOf(m, offsets, bindings);
+        else if (c->kind != shade::MapNormalToRgb) bindingsOf(m, offsets, bindings, folds() && settles(c->kind) ? params.data() : nullptr);
         h.paramCount = unsigned(params.size());
         h.bindingCount = unsigned(bindings.size());
         need(nodes.size() < shade::MapMaxRegisters, m.getName() + ": too many maps in one material");
@@ -1269,6 +1495,7 @@ struct MapProgramBuilder {
             std::memcpy(&f, &v, sizeof f);
             pool.push_back(f);
         };
+        textures.mapsRun += nodes.size();
         word(unsigned(nodes.size()));
         for (unsigned n : nodes) word(n);
         if (textures.registers) *textures.registers = std::max(*textures.registers, unsigned(nodes.size()));

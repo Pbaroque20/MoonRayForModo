@@ -2700,6 +2700,13 @@ public:
             }
             r.skyMade = job.skyMade;
         }
+        if (job.s.angledMeshes) {
+            const size_t bytes = size_t(job.s.angleTables) * 2 * rhealight::Angles * sizeof(rhealight::ByAngle), ofBytes = size_t(job.s.angledMeshes) * sizeof(U32);
+            const bool more = room(r.angles, bytes), others = room(r.angled, ofBytes);
+            if (more || others || r.anglesMade != job.anglesMade)
+                copyIn(r.angles, job.s.angles, bytes), copyIn(r.angled, job.s.angled, ofBytes), r.anglesMade = job.anglesMade;
+            L.s.angles = reinterpret_cast<const rhealight::ByAngle*>(r.angles->pointer), L.s.angled = reinterpret_cast<const U32*>(r.angled->pointer);
+        }
         if (job.s.plains) {
             const size_t bytes = size_t(job.s.plains) * sizeof(rhealight::Plain);
             if (room(r.plain, bytes) || r.plainMade != job.plainMade) gpu::Driver::check(driver.cuMemsetD8Async_p(r.plain->pointer, 0, bytes, stream_)), r.plainMade = job.plainMade;
@@ -4973,8 +4980,8 @@ private:
         std::string failure;
         double seconds = 0, linkSeconds = 0;
         // A launch's buffers each way, the view's tables on the card and which making each is of; what a launch counts.
-        B asksHost, asks, litHost, lit, launch, camera, facings, sky, plain, guess, soft, counts, countsHost;
-        U64 facingsMade = 0, skyMade = 0, guessMade = 0, plainMade = 0, softMade = 0;
+        B asksHost, asks, litHost, lit, launch, camera, facings, sky, plain, guess, soft, angles, angled, counts, countsHost;
+        U64 facingsMade = 0, skyMade = 0, guessMade = 0, plainMade = 0, softMade = 0, anglesMade = 0;
         Readback read;
         std::shared_ptr<gpu::Event> done, landed;
         size_t tiles = 0;  // texture tiles its launches asked for
