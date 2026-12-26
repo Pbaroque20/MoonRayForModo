@@ -3,7 +3,7 @@
 """A dwVintageFilter's film made by the preview itself.
 
 MoonRay runs a scene's display filters over its picture as it renders, and the pictures of other renderers go through a
-program of their own (live_filters), through files. A film is worked out of the beauty alone, in a few milliseconds, so
+program of their own (live_filters). A film is worked out of the beauty alone, in a few milliseconds, so
 XPU2's and MoonLightIPR's sessions develop the pictures they make themselves, as fast as they make them
 (native-port/modo_film_image.h). Here is which films are theirs to make, and the line that tells them of one: the film's
 buffer, what its filter is set to, the scene's frame, by which grain moves, and the table a film is drawn through."""
