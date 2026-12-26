@@ -9,10 +9,12 @@ made elsewhere, such as in the material's properties form, is shown here.
 """
 import copy
 import json
+import math
 import os
 import uuid
 from PySide2 import QtCore,QtGui,QtWidgets
-from . import nodes,materialx,properties,shader_library,node_defaults,node_presets
+from . import nodes,materialx,properties,shader_library,node_defaults,node_presets,graph_images
+from .file_inputs import dropped,image_filter,left_out
 from .ramps import parts as ramps_parts
 from .node_widgets import (GraphView,ParameterDelegate,NumericField,RadialField,ChoiceField,ToggleField,toggled,IntegerField,VectorField,TextField,NameField,RampField,MatrixField,ramp_groups,QuickAdd,key_of,describe,hint,COLORS,HEADERS,NODE_BODY,NODE_EDGE,ACCENT,
                            TEXT,TEXT_PORT,TEXT_DIM,GRID,MENU_STYLE,curve,file_parameter,tint_value)
@@ -57,6 +59,13 @@ def socket_category(editor,identity,key):
     if spec['type']=='SceneObject*':
         return {'INTERFACE_NORMALMAP':'normal','INTERFACE_MAP':'map','INTERFACE_DISPLACEMENT':'displacement'}.get(spec.get('interface'),'material')
     return 'map'
+
+
+def around(place):
+    """Places all about one, itself first and then the nearest: two squares of the grid apart, as far as 1200 each way."""
+    steps=range(-30,31)
+    offsets=sorted(((x*2*GRID,y*2*GRID) for x in steps for y in steps),key=lambda offset:offset[0]**2+offset[1]**2)
+    return [place+QtCore.QPointF(*offset) for offset in offsets]
 
 
 def rounded(width,height,radius,square_bottom=False):
@@ -308,6 +317,16 @@ class Node(QtWidgets.QGraphicsRectItem):
             QtCore.QTimer.singleShot(0,lambda:editor.choose_node_file(identity,key))
             return
         super().mouseDoubleClickEvent(event)
+    def input_at(self,point):
+        """The input whose row a point is in (the node's coordinates), its socket over the node's edge included; None for none."""
+        return next((key for key,socket in self.sockets.items() if key is not None and abs(point.y()-socket.pos().y())<=ROW/2),None)
+    def drop_outline(self,key=None):
+        """What an image held over the canvas would go to, outlined in the selection's amber: the node, or the row of an input."""
+        path=rounded(WIDTH,self.rect().height(),6)
+        if key is not None:path=QtGui.QPainterPath();path.addRoundedRect(QtCore.QRectF(-7,self.sockets[key].pos().y()-ROW/2,WIDTH+7,ROW),4,4)
+        mark=QtWidgets.QGraphicsPathItem(path,self);fill=QtGui.QColor(ACCENT);fill.setAlpha(48)
+        mark.setPen(QtGui.QPen(QtGui.QColor(ACCENT),2));mark.setBrush(fill)
+        return mark
     def retitle(self,value):
         """The header again from the node's values (image_title): an image node's file chosen anew shows in it."""
         words=value.get('label') or image_title(self.kind,value)
@@ -699,7 +718,7 @@ class Editor(QtWidgets.QDialog):
         self.info=QtWidgets.QLabel('Tab or double-click adds a node. Drag between sockets to connect.')
         # A long message is cut short rather than widening the window.
         self.info.setSizePolicy(QtWidgets.QSizePolicy.Ignored,QtWidgets.QSizePolicy.Preferred)
-        self.info.setToolTip('Wheel zooms. Middle drag, or Alt and drag, pans. F frames the selection, A everything. Tab or double-click adds a node; drag an input to empty canvas to add the node that feeds it. Ctrl+D duplicates, Delete removes, Ctrl+Z undoes. Drag a wire off its input to disconnect it or move it to another input; right-click a socket or wire to disconnect.')
+        self.info.setToolTip('Wheel zooms. Middle drag, or Alt and drag, pans. F frames the selection, A everything. Tab or double-click adds a node; drag an input to empty canvas to add the node that feeds it. Drop image files from Explorer on empty canvas to add them, on an image node to replace its image, or on an input to feed it. Ctrl+D duplicates, Delete removes, Ctrl+Z undoes. Drag a wire off its input to disconnect it or move it to another input; right-click a socket or wire to disconnect.')
         footer.addWidget(self.info,1)
         buttons=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close);footer.addWidget(buttons)
         buttons.button(QtWidgets.QDialogButtonBox.Close).setToolTip('Edits are written to the material as they are made; Ctrl+Z here or in Modo undoes them')
@@ -845,8 +864,7 @@ class Editor(QtWidgets.QDialog):
         start=current[0] if multiple and current else current if isinstance(current,str) else ''
         start=os.path.expandvars(os.path.expanduser(start))
         if not os.path.isfile(start):start=os.path.dirname(start) or getattr(self,'last_asset_directory','')
-        filters=('OpenVDB (*.vdb);;All files (*)' if node['type']=='OpenVdbMap' else
-                 'Textures (*.exr *.tx *.hdr *.png *.jpg *.jpeg *.tif *.tiff *.tga *.bmp *.dds *.pic *.rat);;All files (*)')
+        filters='OpenVDB (*.vdb);;All files (*)' if node['type']=='OpenVdbMap' else image_filter()
         path=None
         clips=modo_images() if not multiple and node['type']!='OpenVdbMap' else []
         if clips:
@@ -866,30 +884,120 @@ class Editor(QtWidgets.QDialog):
             if not path:return
             self.last_asset_directory=os.path.dirname(path[0] if multiple else path)
         if not multiple and node['type']!='OpenVdbMap':path=self.udim_choice(path)
+        self.set_file(identity,key,path)
+    def set_file(self,identity,key,path):
+        """A node's file, chosen or dropped on it, as one step to undo; what is wired to the node stays. Whether it was taken."""
         before=copy.deepcopy(self.graph)
         try:
             target=self.target(identity);target.setdefault('parameters',{})[key]=path
             target.setdefault('inputs',{}).pop(key,None)
-            self.validate_draft();self.remember(before);self.rebuild()
-        except (ValueError,TypeError) as exc:self.graph=before;self.error(exc)
+            self.validate_draft();self.remember(before);self.rebuild();return True
+        except (ValueError,TypeError) as exc:self.graph=before;self.error(exc);return False
     def udim_choice(self,path):
         """A file chosen that is one tile of a UDIM set (textures.udim_set: body.1001.exr with body.1002.exr beside it) is
         the whole set, as a path with <UDIM> in place of the number, by itself (asked 2026-11-27: no question); said in
         the Event Log and beside the pointer. One tile alone is had by typing its name in the field. Windows allows no
         <UDIM> in a file's name; the kit finds the tiles by the pattern at render time."""
+        path,said=self.whole_set(path)
+        if said:self.say(said)
+        return path
+    def whole_set(self,path):
+        """(the UDIM set a file is one tile of, what is said of it), or (the file, None) for one that is no tile."""
         from .textures import udim_set
         try:found=udim_set(path)
         except OSError:found=None
-        if not found:return path
+        if not found:return path,None
         pattern,tiles=found
-        said='%s is one of %d UDIM tiles (%d to %d): using %s'%(os.path.basename(path),len(tiles),tiles[0],tiles[-1],os.path.basename(pattern))
+        return pattern,'%s is one of %d UDIM tiles (%d to %d): using %s'%(os.path.basename(path),len(tiles),tiles[0],tiles[-1],os.path.basename(pattern))
+    def say(self,*lines):
+        """Say something without stopping the work: at the foot of the window, in the Event Log, and beside the pointer, as
+        the docked editor has no foot."""
+        self.info.setText('. '.join(lines))
+        for line in lines:
+            try:lx.out('MoonRay: '+line)
+            except Exception:pass
+        QtWidgets.QToolTip.showText(QtGui.QCursor.pos(),'\n'.join(lines),self)
+    def drop_target(self,point):
+        """What an image let go at a point of the canvas (the view's) goes to: (node, None), an image node, whose file it
+        becomes; (node, input), an input, which it feeds; None, where it is a node of its own."""
+        item=self.items.get(getattr(self.view.node_at(point),'identity',None))
+        node=self.graph['nodes'].get(item.identity) if item is not None else None
+        if node is None:return None
+        if graph_images.file_key(node):return item.identity,None
+        key=item.input_at(item.mapFromScene(self.view.mapToScene(point)))
+        return (item.identity,key) if key is not None and graph_images.takes_image(node['type'],key) else None
+    def drop_images(self,paths,point,target=None):
+        """Files let go on the canvas (GraphView.dropEvent), as one step to undo. One image on a target (drop_target) is that
+        node's file, or feeds that input. Otherwise each is an image node with its file chosen, about the point (the scene's),
+        the tiles of a UDIM set one node together. What is not an image is left out, and said."""
+        from shiboken2 import isValid
+        from .textures import is_tile
+        if getattr(self,'scene_gone',False):return
+        self.commit_inputs()
+        images,others=dropped(paths);files=[];said=[]
+        for path in images:
+            if any(is_tile(path,held) for held in files):continue
+            path,words=self.whole_set(path);files.append(path)
+            if words:said.append(words)
+        if others:said.append(left_out(others))
+        # Said once the window has come forward (GraphView.dropEvent), which puts away a tooltip shown before.
+        if said:QtCore.QTimer.singleShot(200,lambda:self.say(*said) if isValid(self) else None)
+        if not files:return
+        self.last_asset_directory=os.path.dirname(files[0])
+        identity,key=target if target and len(files)==1 and target[0] in self.graph['nodes'] else (None,None)
+        if identity is not None and key is None:
+            if not self.set_file(identity,graph_images.file_key(self.graph['nodes'][identity]),files[0]):return
+            self.select([identity])
+        else:
+            before=copy.deepcopy(self.graph)
+            try:
+                made=self.image_nodes(files,point) if identity is None else self.feed_input(identity,key,files[0])
+                self.validate_draft();self.remember(before);self.rebuild()
+            except (ValueError,KeyError,TypeError) as exc:self.graph=before;self.error(exc);return
+            self.select(made);self.bring_into_view(made)
+        self.info.setText('Loaded '+(os.path.basename(files[0]) if len(files)==1 else '%d images'%len(files)))
+    def image_nodes(self,files,point):
+        """An image node for each file, in rows about a point of the scene: in the free room nearest to it, of what is in view
+        where there is some. Their identities."""
+        width,height=self.node_size('image',pictured=True)
+        across,down=((size//GRID+2)*GRID for size in (width,height))
+        columns=math.ceil(math.sqrt(len(files)))
+        width+=across*(columns-1);height+=down*((len(files)-1)//columns)
+        visible,clamp=self.in_view(width,height)
+        places=around(clamp(point.x()-width/2,point.y()-height/2))
+        seen=[place for place in places if visible.contains(QtCore.QRectF(place,QtCore.QSizeF(width,height)))]
+        first=self.free_place(seen+places,width,height)
+        return [self.new_node('image',first+QtCore.QPointF(index%columns*across,index//columns*down),file=path) for index,path in enumerate(files)]
+    def feed_input(self,identity,key,path):
+        """An image node to the left of a node and wired to an input of it, by the rules of the material's form (graph_images):
+        read as colour or as data, as the input is, and through a Normal Map node for a normal. The identities made."""
+        kind,item=self.graph['nodes'][identity]['type'],self.items[identity]
+        normal=graph_images.takes_normal(kind,key);step=graph_images.COLUMN
+        width,height=self.node_size('image',pictured=True)
+        place=QtCore.QPointF(item.pos().x()-step*(2 if normal else 1),item.sockets[key].scenePos().y()-HEADER/2)
+        place=self.free_place(around(place),width+(step if normal else 0),height)
+        made=[self.new_node('image',place,file=path,srgb=graph_images.reads_colour(kind,key))]
+        if normal:
+            made.append(self.new_node('normalmap',place+QtCore.QPointF(step,0)))
+            self.graph['nodes'][made[1]]['inputs']['in']=made[0]
+        self.target(identity).setdefault('inputs',{})[key]=made[-1]
+        return made
+    def select(self,identities):
+        """Select these nodes and no others; the list of properties is filled once, not for each."""
+        self.busy=True
         try:
-            import lx
-            lx.out('MoonRay: '+said)
-        except Exception:
-            pass
-        QtWidgets.QToolTip.showText(QtGui.QCursor.pos(),said,self)
-        return pattern
+            self.canvas.clearSelection()
+            for identity in identities:self.items[identity].setSelected(True)
+        finally:self.busy=False
+        self.inspect()
+    def bring_into_view(self,identities):
+        """Scroll the canvas to these nodes, only as far as it takes to see them."""
+        bounds=QtCore.QRectF()
+        for identity in identities:bounds=bounds.united(self.items[identity].sceneBoundingRect())
+        visible,_=self.in_view(0,0)
+        if visible.contains(bounds):return
+        if bounds.width()>visible.width() or bounds.height()>visible.height():self.view.centerOn(bounds.center())
+        else:self.view.ensureVisible(bounds,GRID,GRID)
     def commit_inputs(self):
         from shiboken2 import isValid
         for field in list(self.numeric_fields):
@@ -1071,7 +1179,7 @@ class Editor(QtWidgets.QDialog):
         self.rebuild()
     def rebuild(self,*args):
         selected=self.selected()
-        if hasattr(self,'view'):self.view.cancel_wire()
+        if hasattr(self,'view'):self.view.cancel_wire();self.view.outline(None)
         self.busy=self.rebuilding=True;self.pending=None;self.items={};self.links=[];self.canvas.clear()
         # Whatever goes wrong in here, the editor is not left busy or rebuilding for good: no edit was taken after it, and
         # no wire followed its node (a tester's wire stayed where its node had been until a node was deleted).
@@ -1354,41 +1462,59 @@ class Editor(QtWidgets.QDialog):
             else:target.setdefault('inputs',{})[key]=None
             self.validate_draft();self.remember(before);self.rebuild()
         except ValueError as exc:self.graph=before;self.error(exc)
-    def add(self,connect=False):
-        self.commit_inputs()
-        kind=self.kinds.currentText()
-        if kind not in nodes.kinds():self.error('Choose a supported node from the search results');return
-        try:defaults=node_defaults.parameters(kind)
-        except ValueError as exc:self.error('Cannot initialize node defaults: '+str(exc));return
+    def node_size(self,kind,pictured=False):
+        """The width and height a new node of a kind is drawn at; pictured, with the picture beneath its inputs, where they are on."""
+        ports=sum(1 for key in nodes.specs(kind) if nodes.connectable(kind,key))
+        shown=ports if self.show_all.isChecked() else min(ports,SHOWN)
+        from .node_previews import SIZE
+        return WIDTH,HEADER+shown*ROW+(ROW if shown<ports else 0)+8+(SIZE+8 if pictured and self.previews.enabled() else 0)
+    def in_view(self,width,height):
+        """The part of the canvas in view, and a function that keeps the place (x, y) of something of this size within it."""
+        visible=self.view.mapToScene(self.view.viewport().rect()).boundingRect()
+        def clamp(x,y):
+            return QtCore.QPointF(max(visible.left(),min(x,visible.right()-width)) if visible.width()>=width else visible.center().x()-width/2,
+                                 max(visible.top(),min(y,visible.bottom()-height)) if visible.height()>=height else visible.center().y()-height/2)
+        return visible,clamp
+    def free_place(self,places,width,height):
+        """The first of these places where something of this size covers no node, or the one where it covers the least of them;
+        on the grid, where nodes snap to it."""
+        taken=[item.sceneBoundingRect().adjusted(-12,-12,12,12).getRect() for item in self.items.values()]
+        def overlap(place):
+            left,top=place.x(),place.y()
+            return sum(max(0,min(left+width,x+across)-max(left,x))*max(0,min(top+height,y+down)-max(top,y)) for x,y,across,down in taken)
+        best=None
+        for place in places:
+            covered=overlap(place)
+            if best is None or covered<best[0]:best=(covered,place)
+            if not covered:break
+        place=best[1]
+        return QtCore.QPointF(round(place.x()/GRID)*GRID,round(place.y()/GRID)*GRID) if self.snap.isChecked() else place
+    def new_node(self,kind,place,**values):
+        """Put a node in the graph, with what its kind starts with and these values over it; its identity. The step to undo is
+        the caller's."""
+        defaults=node_defaults.parameters(kind)
         if kind in ('RampMap','GradientMap'):
             # MoonRay's own default lays these out in the camera's space, where they slide over
             # the surface as the camera moves; a new one starts fixed to the object instead.
             defaults=dict(defaults,space=nodes.SPACE_OBJECT)
-        before=copy.deepcopy(self.graph);identity='node_'+uuid.uuid4().hex[:12]
-        visible=self.view.mapToScene(self.view.viewport().rect()).boundingRect()
-        ports=sum(1 for key in nodes.specs(kind) if nodes.connectable(kind,key))
-        shown=ports if self.show_all.isChecked() else min(ports,SHOWN)
-        width=WIDTH; height=HEADER+shown*ROW+(ROW if shown<ports else 0)+8
+        identity='node_'+uuid.uuid4().hex[:12]
+        self.graph['nodes'][identity]={'type':kind,'parameters':dict(defaults,**values),'inputs':{},'position':[place.x(),place.y()]}
+        return identity
+    def add(self,connect=False):
+        self.commit_inputs()
+        kind=self.kinds.currentText()
+        if kind not in nodes.kinds():self.error('Choose a supported node from the search results');return
+        before=copy.deepcopy(self.graph)
+        width,height=self.node_size(kind);visible,clamp=self.in_view(width,height)
         point=self.add_at or visible.center();self.add_at=None
-        def clamp(x,y):
-            return QtCore.QPointF(max(visible.left(),min(x,visible.right()-width)) if visible.width()>=width else visible.center().x()-width/2,
-                                 max(visible.top(),min(y,visible.bottom()-height)) if visible.height()>=height else visible.center().y()-height/2)
-        position=clamp(point.x()-width/2,point.y()-height/2)
-        candidates=[position]
+        places=[clamp(point.x()-width/2,point.y()-height/2)]
         for row in range(5):
             for column in range(5):
-                candidates.append(clamp(visible.left()+column*max(0,visible.width()-width)/4,
-                                        visible.top()+row*max(0,visible.height()-height)/4))
-        def overlap(pos):
-            bounds=QtCore.QRectF(pos,QtCore.QSizeF(width,height));total=0
-            for item in self.items.values():
-                intersection=bounds.intersected(item.sceneBoundingRect().adjusted(-12,-12,12,12))
-                total+=max(0,intersection.width())*max(0,intersection.height())
-            return total
+                places.append(clamp(visible.left()+column*max(0,visible.width()-width)/4,
+                                    visible.top()+row*max(0,visible.height()-height)/4))
         # Search only the visible area. Crowded views may overlap, never jump offscreen.
-        position=min(candidates,key=overlap)
-        if self.snap.isChecked():position=QtCore.QPointF(round(position.x()/GRID)*GRID,round(position.y()/GRID)*GRID)
-        self.graph['nodes'][identity]={'type':kind,'parameters':defaults,'inputs':{},'position':[position.x(),position.y()]}
+        try:identity=self.new_node(kind,self.free_place(places,width,height))
+        except ValueError as exc:self.error('Cannot initialize node defaults: '+str(exc));return
         unconnected=copy.deepcopy(self.graph)
         if (connect or self.auto_connect.isChecked()) and self.selected_input:
             target,key=self.selected_input

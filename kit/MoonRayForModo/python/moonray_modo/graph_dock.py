@@ -71,12 +71,29 @@ class GraphDock(QtWidgets.QWidget):
             box.addStretch(1)
             self.fill_picker()
         self.layout_.addWidget(self.empty)
+        # An image dragged over the dock where no canvas takes it (dragEnterEvent).
+        self.setAcceptDrops(True)
         # Modo's selection, looked at while the dock is shown: a material chosen there is shown here.
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(500)
         self.timer.timeout.connect(self.follow)
         self.timer.start()
         QtCore.QTimer.singleShot(0, self.follow)
+
+    def dragEnterEvent(self, event):
+        """An image held over the dock with no graph in it, or beside the graph's canvas (node_widgets.GraphView takes it
+        there): refused, and not left to Modo, which loads an image let go over it. Any other drag is left to Modo."""
+        from .file_inputs import named_as_image
+        from .node_widgets import answer_drag, dragged_files
+        if any(named_as_image(path) for path in dragged_files(event)):
+            answer_drag(event, False)
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        # Only a drag refused as it came in moves here (dragEnterEvent): Qt sends the others' to who took them.
+        from .node_widgets import answer_drag
+        answer_drag(event, False)
 
     def fill_picker(self):
         """The list: the scene's materials with a graph (node_editor.graph_materials), under a first line asking for one."""

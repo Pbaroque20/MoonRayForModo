@@ -1,0 +1,659 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""Image files dragged from Explorer onto the MoonShine graph, offscreen: on empty canvas each is an image node, on an image
+node its file, on an input a node wired to it, each as one step to undo and one write to the material. The docked editor
+stands in a window that takes every drop, as Modo's does: what reaches it is what Modo would have loaded as well.
+
+The drags are sent to the window as Qt's Windows side sends them (an enter, moves, then a drop, or a leave where the last
+move was refused), so it is Qt that finds the widget each goes to. Explorer, the pointer's picture and Modo itself are not
+in it. Nothing is rendered, and the settings and the cache are this script's own.
+
+Run with Modo's Python (PySide2) as tools/check_colour_popup.py says."""
+import atexit
+import copy
+import json
+import os
+import pathlib
+import shutil
+import sys
+import tempfile
+import types
+from unittest import mock
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+MODO = pathlib.Path(r'C:\Program Files\Modo16.1v9\modo')
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+os.environ.setdefault('QT_QPA_PLATFORM_PLUGIN_PATH', str(MODO / 'qtplugins/platforms'))
+for folder in (MODO, MODO / 'resrc/python3kit/extra64'):
+    if folder.is_dir() and hasattr(os, 'add_dll_directory'):
+        os.add_dll_directory(str(folder))
+sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
+for name in ('lx', 'lxu', 'lxu.command', 'lxu.object', 'lxu.select', 'modo', 'modo.constants'):
+    sys.modules.setdefault(name, mock.MagicMock())
+
+
+class Interfaces(types.ModuleType):
+    """Modo's lxifc: a class of each name, for the kit's own to be made from."""
+    def __getattr__(self, name):
+        if name.startswith('__'):
+            raise AttributeError(name)
+        return type(name, (), {})
+
+
+sys.modules.setdefault('lxifc', Interfaces('lxifc'))
+# The kit's cache folder is made here (cache_folder.root), and goes with the script.
+WORK = pathlib.Path(tempfile.mkdtemp(prefix='graph-drop-')).resolve()
+os.environ['LOCALAPPDATA'] = str(WORK)
+
+from PySide2 import QtCore, QtGui, QtWidgets  # noqa: E402
+
+app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+class Settings:
+    """QSettings, kept in this script: the real ones are the user's."""
+    held = {}
+
+    def __init__(self, *args):
+        pass
+
+    def value(self, key, default=None, *args):
+        return self.held.get(key, default)
+
+    def contains(self, key):
+        return key in self.held
+
+    def setValue(self, key, value):
+        self.held[key] = value
+
+
+QtCore.QSettings = Settings
+import lx  # noqa: E402
+from moonray_modo import (cache_folder, compositor_editor, file_inputs, graph_dock, graph_images, native, node_editor,  # noqa: E402
+                          nodes, persistent, preview_diagnostics, properties)
+
+assert WORK in cache_folder.root().parents, cache_folder.root()
+# No MoonRay for the nodes' pictures: an image's is made by Qt.
+native.tool = lambda name, *args, **kwargs: WORK / 'no-runtime' / name
+persistent.supported = lambda *args, **kwargs: False
+node_editor.modo_images = lambda: []
+
+
+@atexit.register
+def tidy():
+    """The folder goes, once the log in it is let go."""
+    import faulthandler
+    stream, preview_diagnostics._stream = preview_diagnostics._stream, None
+    if stream is not None:
+        faulthandler.disable()
+        stream.close()
+    shutil.rmtree(str(WORK), ignore_errors=True)
+
+
+failures, checked = [], [0]
+said, written, refused = [], [], []
+
+
+def check(ok, what):
+    checked[0] += 1
+    if not ok:
+        failures.append(what)
+        print('FAILED:', what)
+
+
+class Material:
+    """A material with a graph, read and written as Modo's is: by its MRAY tag."""
+    id, name, type, parent = 'advancedMaterial007', 'Paint', 'advancedMaterial', None
+
+    def __init__(self, graph):
+        self.tag = json.dumps({'moonshine_override': True, 'node_graph': graph})
+
+    def readTag(self, name):
+        return self.tag
+
+
+def evaluated(command):
+    if command.startswith('moonray.material.applyGraph'):
+        material.tag = json.dumps(properties.decode(command.split(' ')[-1]))
+        written.append(command)
+    return mock.MagicMock()
+
+
+lx.eval = evaluated
+lx.out = lambda *words: said.append(' '.join(str(word) for word in words))
+# What the editor says in a box, which would wait for an answer.
+node_editor.Editor.error = lambda self, exc: refused.append(str(exc))
+
+
+def not_opened(item, exc, *args):
+    raise exc
+
+
+node_editor.open_failed = not_opened
+
+# The files: images (all of them PNG inside, whatever their names say, which Qt reads), and what is no image.
+FILES = WORK / 'images'
+FILES.mkdir()
+
+
+def picture(name, colour):
+    image = QtGui.QImage(32, 32, QtGui.QImage.Format_RGB32)
+    image.fill(QtGui.QColor(colour))
+    assert image.save(str(FILES / name), 'PNG'), name
+    return (FILES / name).as_posix()
+
+
+wood, wood_2, wood_10 = picture('wood.png', '#885522'), picture('wood_2.png', '#aa7733'), picture('wood_10.jpg', '#663311')
+bump, old = picture('bump.PNG', '#8080ff'), picture('old.png', '#224488')
+tiles = [picture('body.%d.png' % number, '#44aa66') for number in (1001, 1002, 1011)]
+notes = (FILES / 'notes.txt').as_posix()
+pathlib.Path(notes).write_text('not an image')
+folder, named_folder = (FILES / 'textures').as_posix(), (FILES / 'folder.png').as_posix()
+for made in (folder, named_folder):
+    pathlib.Path(made).mkdir()
+
+
+# Empty canvas, with room for a node about it, under the image node of the graph below.
+SPOT = QtCore.QPointF(35, 420)
+
+
+def start_graph():
+    graph = nodes.new()
+    root = graph['root']
+    graph['nodes'][root]['position'] = [300, 0]
+    graph['nodes']['held'] = {'type': 'image', 'parameters': {'file': old, 'srgb': True}, 'inputs': {}, 'position': [-60, 0]}
+    graph['nodes'][root].setdefault('inputs', {})['albedo'] = 'held'
+    return graph
+
+
+class Host(QtWidgets.QWidget):
+    """Modo's window: it takes any drop that comes to it, and would load the file."""
+    def __init__(self):
+        super().__init__()
+        self.setAcceptDrops(True)
+        self.came = []
+
+    def dragEnterEvent(self, event):
+        self.came.append('enter')
+        event.acceptProposedAction()
+
+    def dragMoveEvent(self, event):
+        event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        self.came.append('drop')
+        event.acceptProposedAction()
+
+
+ALL = QtCore.Qt.CopyAction | QtCore.Qt.MoveAction | QtCore.Qt.LinkAction
+REFUSED, COPY, LINK = QtCore.Qt.IgnoreAction, QtCore.Qt.CopyAction, QtCore.Qt.LinkAction
+
+
+class Drag:
+    """Files held over a window, as QGuiApplicationPrivate::processDrag and processDrop hand them on from Windows."""
+    def __init__(self, window, files=(), actions=ALL, keys=QtCore.Qt.NoModifier, mime=None):
+        self.window, self.actions, self.keys, self.inside, self.answer = window, actions, keys, False, REFUSED
+        self.mime = mime or QtCore.QMimeData()
+        if files:
+            self.mime.setUrls([QtCore.QUrl.fromLocalFile(path) for path in files])
+
+    def event(self, kind, point):
+        return kind(point, self.actions, self.mime, QtCore.Qt.LeftButton, self.keys)
+
+    def over(self, widget, point):
+        """Held over a point of a widget: what the source is answered, which is the pointer's picture."""
+        self.at = widget.mapTo(self.window, point)
+        handle = self.window.windowHandle()
+        if not self.inside:
+            self.inside = True
+            enter = self.event(QtGui.QDragEnterEvent, self.at)
+            app.sendEvent(handle, enter)
+            self.answer = enter.dropAction() if enter.isAccepted() else REFUSED
+        move = self.event(QtGui.QDragMoveEvent, self.at)
+        if self.answer != REFUSED and self.actions & self.answer:
+            move.setDropAction(self.answer)
+            move.accept()
+        app.sendEvent(handle, move)
+        self.answer = move.dropAction() if move.isAccepted() else REFUSED
+        return self.answer
+
+    def leave(self):
+        self.inside = False
+        app.sendEvent(self.window.windowHandle(), QtGui.QDragLeaveEvent())
+
+    def let_go(self):
+        """The button up where it was last held: Windows drops only where the last answer took the files."""
+        if self.answer == REFUSED:
+            self.leave()
+            return REFUSED
+        drop = self.event(QtGui.QDropEvent, self.at)
+        app.sendEvent(self.window.windowHandle(), drop)
+        self.inside = False
+        return drop.dropAction() if drop.isAccepted() else REFUSED
+
+
+def settle(milliseconds=0):
+    """The events and timers of the next while (a drop loads once it has returned; what it says comes 200 ms after)."""
+    loop = QtCore.QEventLoop()
+    QtCore.QTimer.singleShot(milliseconds, loop.quit)
+    loop.exec_()
+    app.processEvents()
+
+
+def drop(editor, files, at, **how):
+    """Files dropped at a point of the scene, and what came of it."""
+    del said[:], written[:], refused[:]
+    before, steps = copy.deepcopy(editor.graph), len(editor.undo_states)
+    window = editor.window()
+    if not editor.view.viewport().rect().contains(editor.view.mapFromScene(at)):
+        editor.view.centerOn(at)
+    drag = Drag(window, files, **how)
+    point = editor.view.mapFromScene(at)
+    drag.over(editor.view.viewport(), point)
+    held = drag.over(editor.view.viewport(), point + QtCore.QPoint(1, 0))
+    outlined = editor.view.outlined
+    answer = drag.let_go()
+    unchanged = editor.graph == before
+    settle()
+    return types.SimpleNamespace(before=before, held=held, answer=answer, outlined=outlined, waited=unchanged,
+                                 made=[key for key in editor.graph['nodes'] if key not in before['nodes']],
+                                 steps=len(editor.undo_states) - steps, written=len(written))
+
+
+def centre_of(editor, identity):
+    return editor.items[identity].sceneBoundingRect().center()
+
+
+def on_input(editor, key):
+    """The middle of an input's row on the material."""
+    item = editor.items[editor.graph['root']]
+    return QtCore.QPointF(item.pos().x() + 90, item.sockets[key].scenePos().y())
+
+
+def one_step(editor, result, what):
+    """One undo gives back the graph as it was, and the material is written once each way."""
+    check(result.answer == COPY and result.held == COPY, what + ': taken as a copy')
+    check(result.waited, what + ': loaded only once the drop has returned')
+    check(not refused, what + ': no error (%s)' % refused)
+    check(result.steps == 1, what + ': one step to undo, not %d' % result.steps)
+    settle(node_editor.PUBLISH_EVERY + 100)
+    check(len(written) == 1, what + ': the material written once, not %d times' % len(written))
+    check(sorted(properties.read(material)['node_graph']['nodes']) == sorted(editor.graph['nodes']), what + ': the material has it')
+    after = copy.deepcopy(editor.graph)
+    editor.undo()
+    check(editor.graph == result.before, what + ': one undo takes it off')
+    editor.redo()
+    check(editor.graph == after, what + ': redo puts it back')
+    editor.undo()
+
+
+def overlaps(editor, identities):
+    rects = [(identity, editor.items[identity].sceneBoundingRect()) for identity in editor.items]
+    return [(a, b) for a, first in rects for b, second in rects if a < b and (a in identities or b in identities) and first.intersects(second)]
+
+
+def clear(editor):
+    """The graph as it began, with nothing to undo."""
+    editor.graph = start_graph()
+    editor.undo_states, editor.redo_states = [], []
+    editor.selected_input = None
+    editor.rebuild()
+    editor.view.resetTransform()
+    editor.view.centerOn(200, 260)
+    app.processEvents()
+
+
+def check_editor(editor, host, where):
+    """What a drop does in an editor, docked or in its own window."""
+    view, root = editor.view, editor.graph['root']
+    editor.show_all.setChecked(True)
+    clear(editor)
+    spot = SPOT
+
+    # One image on empty canvas: a node there, with its file, selected.
+    result = drop(editor, [wood], spot)
+    check(len(result.made) == 1, where + ': one image makes one node')
+    node = editor.graph['nodes'][result.made[0]]
+    check(node['type'] == 'image' and node['parameters']['file'] == wood and not node['inputs'], where + ': the node is the image (%s)' % node)
+    check(editor.selected_nodes() == result.made, where + ': the new node is selected')
+    check(editor.items[result.made[0]].sceneBoundingRect().contains(spot), where + ': the new node is at the pointer')
+    check(result.outlined is None, where + ': nothing is outlined on empty canvas')
+    check(not overlaps(editor, result.made), where + ': the new node covers no other')
+    check(editor.info.text() == 'Loaded wood.png', where + ': the foot of the window says what was loaded (%s)' % editor.info.text())
+    check(app.focusWidget() is view, where + ': the canvas has the keys after a drop (%s)' % app.focusWidget())
+    dropped, title = {key: value for key, value in node.items() if key != 'position'}, node_editor.image_title('image', node)
+    one_step(editor, result, where + ', one image')
+
+    # The same node by Add Node and Browse.
+    clear(editor)
+    editor.kinds.setCurrentText('image')
+    editor.add()
+    added = editor.selected()
+    with mock.patch.object(QtWidgets.QFileDialog, 'getOpenFileName', return_value=(wood, '')) as asked:
+        editor.choose_node_file(added, 'file')
+    check(asked.call_args[0][3] == file_inputs.image_filter(), where + ': Browse offers the one list of image files')
+    node = editor.graph['nodes'][added]
+    check({key: value for key, value in node.items() if key != 'position'} == dropped and node_editor.image_title('image', node) == title,
+          where + ': a dropped image is the node Add Node and Browse make: %s, not %s' % (dropped, node))
+
+    # Several, with what is not an image among them.
+    clear(editor)
+    result = drop(editor, [wood_10, notes, wood, folder, wood_2], spot)
+    files = [editor.graph['nodes'][key]['parameters']['file'] for key in result.made]
+    check(files == [wood, wood_2, wood_10], where + ': a node for each image, in the order of their names (%s)' % files)
+    check(sorted(editor.selected_nodes()) == sorted(result.made), where + ': all the new nodes are selected')
+    check(not overlaps(editor, result.made), where + ': the new nodes cover nothing and not one another: %s' % overlaps(editor, result.made))
+    in_view = view.mapToScene(view.viewport().rect()).boundingRect()
+    check(all(in_view.contains(editor.items[key].sceneBoundingRect()) for key in result.made), where + ': the new nodes are in view')
+    settle(260)
+    words = 'Left out, not images: notes.txt, textures'
+    check(said == ['MoonRay: ' + words], where + ': what was left out is in the Event Log (%s)' % said)
+    check(editor.info.text() == words, where + ': and at the foot of the window (%s)' % editor.info.text())
+    check(QtWidgets.QToolTip.text() == words, where + ': and beside the pointer (%r)' % QtWidgets.QToolTip.text())
+    one_step(editor, result, where + ', several images')
+    drop(editor, [wood, wood_2], spot)
+    settle(260)
+    check(editor.info.text() == 'Loaded 2 images' and not said, where + ': the next drop does not say it again (%s)' % editor.info.text())
+
+    # Thirty of them, on a canvas zoomed out; and one on a canvas zoomed in on the material, with no room left in view.
+    many = [picture('many_%d.png' % number, '#557799') for number in range(30)]
+    clear(editor)
+    view.scale(.4, .4)
+    result = drop(editor, many, spot)
+    check([editor.graph['nodes'][key]['parameters']['file'] for key in result.made] == many and not overlaps(editor, result.made),
+          where + ': thirty images are thirty nodes, covering nothing')
+    one_step(editor, result, where + ', thirty images')
+    for at in (on_input(editor, 'roughness'), editor.items[root].pos() + QtCore.QPointF(90, 10)):
+        clear(editor)
+        view.scale(3, 3)
+        view.centerOn(at + QtCore.QPointF(view.viewport().width() / 6 - 95, 0))
+        in_view = view.mapToScene(view.viewport().rect()).boundingRect()
+        result = drop(editor, [wood], at)
+        check(not in_view.contains(editor.items[result.made[0]].sceneBoundingRect()) and not overlaps(editor, result.made),
+              where + ': with no room in view, the node goes beside what is there')
+        in_view = view.mapToScene(view.viewport().rect()).boundingRect()
+        check(in_view.contains(editor.items[result.made[0]].sceneBoundingRect()), where + ': and the canvas goes to it')
+
+    # A folder whose name ends as an image's does: known for a folder once it is let go.
+    clear(editor)
+    result = drop(editor, [named_folder], spot)
+    settle(260)
+    check(not result.made and not result.steps and not result.written and said == ['MoonRay: Left out, not an image: folder.png'],
+          where + ': a folder named as an image is left out (%s)' % said)
+
+    # Tiles of a UDIM set: one node for the set, whether one tile is dropped or several.
+    pattern = tiles[0].replace('1001', '<UDIM>')
+    for group in (tiles[1:2], tiles):
+        clear(editor)
+        result = drop(editor, group, spot)
+        check([editor.graph['nodes'][key]['parameters']['file'] for key in result.made] == [pattern],
+              where + ': %d tiles are one node of the set' % len(group))
+        settle(260)
+        words = '%s is one of 3 UDIM tiles (1001 to 1011): using body.<UDIM>.png' % os.path.basename(group[0])
+        check(said == ['MoonRay: ' + words], where + ': the set is said once (%s)' % said)
+        one_step(editor, result, where + ', %d tiles' % len(group))
+    clear(editor)
+    result = drop(editor, tiles + [wood], spot)
+    check([editor.graph['nodes'][key]['parameters']['file'] for key in result.made] == [pattern, wood], where + ': a set and an image are two nodes')
+
+    # On an image node: its file, and nothing else of it.
+    clear(editor)
+    result = drop(editor, [wood], centre_of(editor, 'held'))
+    expected = copy.deepcopy(result.before)
+    expected['nodes']['held']['parameters']['file'] = wood
+    check(result.outlined == ('held', None), where + ': the image node is outlined (%s)' % (result.outlined,))
+    check(editor.graph == expected, where + ': only the file of the image node is changed')
+    check(editor.selected_nodes() == ['held'], where + ': the image node is selected')
+    one_step(editor, result, where + ', on an image node')
+    clear(editor)
+    result = drop(editor, tiles, centre_of(editor, 'held'))
+    check(not result.made and editor.graph['nodes']['held']['parameters']['file'] == pattern, where + ': tiles of one set are one image to a node')
+    # Several over it: nodes of their own beside it.
+    clear(editor)
+    result = drop(editor, [wood, wood_2], centre_of(editor, 'held'))
+    check(result.outlined is None and len(result.made) == 2 and editor.graph['nodes']['held'] == result.before['nodes']['held']
+          and not overlaps(editor, result.made), where + ': several images leave the node they are let go over as it is')
+
+    # On an input: a node wired to it, colour or data as the input is.
+    for key, colour in (('emission', True), ('roughness', False), ('presence', False)):
+        clear(editor)
+        result = drop(editor, [wood], on_input(editor, key))
+        check(result.outlined == (root, key), where + ': the input %s is outlined (%s)' % (key, result.outlined))
+        check(len(result.made) == 1 and editor.graph['nodes'][root]['inputs'] == {'albedo': 'held', key: result.made[0]}, where + ': the image feeds ' + key)
+        node = editor.graph['nodes'][result.made[0]]
+        check(node['parameters']['file'] == wood and node['parameters']['srgb'] is colour, where + ': %s is read as %s' % (key, 'colour' if colour else 'data'))
+        # The node by the form's own hand, for the same input.
+        form = graph_images.set_image({'moonshine_override': True, 'node_graph': result.before}, key, wood)
+        fed = form['nodes'][form['nodes'][form['root']]['inputs'][key]]
+        check({name: node['parameters'].get(name) for name in fed['parameters']} == fed['parameters'], where + ': as the material\'s form reads it for ' + key)
+        check(editor.items[result.made[0]].sceneBoundingRect().right() < editor.items[root].sceneBoundingRect().left()
+              and not overlaps(editor, result.made), where + ': the image is to the left of the material, covering nothing')
+        one_step(editor, result, where + ', on ' + key)
+    # An input that is fed already: the new image takes its place, and the node that fed it stays.
+    clear(editor)
+    result = drop(editor, [wood], on_input(editor, 'albedo'))
+    check(editor.graph['nodes'][root]['inputs']['albedo'] == result.made[0] and 'held' in editor.graph['nodes'], where + ': an input that is fed takes the new image')
+    one_step(editor, result, where + ', on a fed input')
+    # A normal, through a Normal Map node.
+    clear(editor)
+    result = drop(editor, [bump], on_input(editor, 'input_normal'))
+    through = editor.graph['nodes'][root]['inputs'].get('input_normal')
+    kinds = sorted(editor.graph['nodes'][key]['type'] for key in result.made)
+    check(kinds == ['image', 'normalmap'] and editor.graph['nodes'][through]['type'] == 'normalmap', where + ': a normal goes through a Normal Map node (%s)' % kinds)
+    image = editor.graph['nodes'][through]['inputs']['in']
+    check(editor.graph['nodes'][image]['parameters']['srgb'] is False and editor.graph['nodes'][image]['parameters']['file'] == bump, where + ': a normal map is data')
+    check(not overlaps(editor, result.made), where + ': the two nodes cover nothing')
+    one_step(editor, result, where + ', on the normal')
+    # The socket itself, half of it over the edge of the node.
+    clear(editor)
+    socket = editor.items[root].sockets['emission'].scenePos()
+    result = drop(editor, [wood], socket - QtCore.QPointF(3, 0))
+    check(result.outlined == (root, 'emission') and editor.graph['nodes'][root]['inputs'].get('emission') in result.made, where + ': a socket is its input')
+
+    # The outline comes and goes with the pointer, over what would take the image; the selection is left alone.
+    clear(editor)
+    editor.items[root].setSelected(True)
+    drag = Drag(editor.window(), [wood])
+    viewport = view.viewport()
+    drag.over(viewport, view.mapFromScene(centre_of(editor, 'held')))
+    mark = view.drop_mark
+    check(mark is not None and mark.parentItem() is editor.items['held'], where + ': the outline is on the node')
+    drag.over(viewport, view.mapFromScene(centre_of(editor, 'held')) + QtCore.QPoint(2, 2))
+    check(view.drop_mark is mark, where + ': and stays while the pointer moves over it')
+    drag.over(viewport, view.mapFromScene(on_input(editor, 'roughness')))
+    row = view.drop_mark
+    check(row is not None and row.parentItem() is editor.items[root] and row.boundingRect().height() < 30 and mark.scene() is None,
+          where + ': an input has its row outlined, and the node before it no longer')
+    drag.over(viewport, view.mapFromScene(spot))
+    check(view.drop_mark is None and row.scene() is None, where + ': nothing is outlined off the nodes')
+    drag.over(viewport, view.mapFromScene(centre_of(editor, 'held')))
+    drag.leave()
+    check(view.drop_mark is None and view.dragged is None, where + ': the outline goes as the files leave')
+    check(editor.selected_nodes() == [root] and not editor.undo_states, where + ': a drag that leaves changes nothing')
+    # The graph drawn again under a drag (the material changed in its form).
+    drag = Drag(editor.window(), [wood])
+    drag.over(viewport, view.mapFromScene(centre_of(editor, 'held')))
+    editor.rebuild()
+    check(view.drop_mark is None, where + ': a graph drawn again has no old outline')
+    drag.over(viewport, view.mapFromScene(centre_of(editor, 'held')))
+    check(view.drop_mark is not None and view.drop_mark.parentItem() is editor.items['held'], where + ': and is outlined anew')
+    drag.leave()
+
+    # What is no image is refused, and does not go on to Modo; with Shift a copy is taken, never a move.
+    clear(editor)
+    del host.came[:]
+    for files in ([notes], [folder], [notes, folder]):
+        result = drop(editor, files, spot)
+        check(result.held == REFUSED and result.answer == REFUSED and not result.made and not said, where + ': %s refused' % [os.path.basename(path) for path in files])
+    result = drop(editor, [wood], spot, keys=QtCore.Qt.ShiftModifier)
+    check(result.held == COPY and result.answer == COPY and len(result.made) == 1 and os.path.isfile(wood), where + ': with Shift, a copy')
+    clear(editor)
+    result = drop(editor, [wood], spot, actions=QtCore.Qt.LinkAction)
+    check(result.answer == LINK and len(result.made) == 1, where + ': a source that offers a link alone')
+    clear(editor)
+    result = drop(editor, [wood], spot, actions=QtCore.Qt.MoveAction)
+    check(result.answer == REFUSED and not result.made, where + ': a source that offers a move alone is refused')
+    check(host.came == [], where + ': no file over the canvas goes on to Modo (%s)' % host.came)
+
+    # The input chosen for new nodes is not fed by a drop on empty canvas.
+    clear(editor)
+    editor.focus_socket(root, 'albedo')
+    result = drop(editor, [wood], spot)
+    check(editor.auto_connect.isChecked() and editor.graph['nodes'][root]['inputs'] == {'albedo': 'held'}, where + ': a drop on empty canvas feeds no input')
+
+    # A value still being typed is kept, as a step of its own before the drop's.
+    clear(editor)
+    editor.items[root].setSelected(True)
+    field = next(field for field in editor.numeric_fields if field.key == 'roughness')
+    field.lineEdit().setText('0.77')
+    result = drop(editor, [wood], spot)
+    check(abs(editor.graph['nodes'][root]['parameters'].get('roughness', 0) - .77) < 1e-6 and len(result.made) == 1, where + ': a value being typed is kept')
+    editor.undo()
+    check(abs(editor.graph['nodes'][root]['parameters'].get('roughness', 0) - .77) < 1e-6 and result.made[0] not in editor.graph['nodes'],
+          where + ': and stays when the drop is undone')
+
+    # Under an override layer of another node the editor says why not, and the graph is as it was.
+    clear(editor)
+    editor.graph['overrides'] = [{'name': 'Layer', 'node': 'held', 'enabled': True, 'parameters': {}, 'inputs': {}}]
+    editor.rebuild()
+    editor.layers.setCurrentIndex(1)
+    result = drop(editor, [wood], on_input(editor, 'roughness'))
+    check(len(refused) == 1 and editor.graph == result.before and not result.steps and not result.written, where + ': an override of another node is not written (%s)' % refused)
+    result = drop(editor, [wood], centre_of(editor, 'held'))
+    check(not refused and editor.graph['overrides'][0]['parameters'] == {'file': wood} and editor.graph['nodes'] == result.before['nodes'],
+          where + ': the override of the node takes the file')
+
+    # Another program's drag of something else is not this window's.
+    clear(editor)
+    del host.came[:]
+    mime = QtCore.QMimeData()
+    mime.setText('words')
+    drag = Drag(editor.window(), mime=mime)
+    drag.over(viewport, view.mapFromScene(spot))
+    check(view.dragged is None and view.drop_mark is None, where + ': a drag of words is left to Qt')
+    drag.leave()
+
+    # The picture on the node, made from the file.
+    clear(editor)
+    result = drop(editor, [wood], spot)
+    for _ in range(40):
+        if isinstance(editor.items[result.made[0]].preview, QtWidgets.QGraphicsPixmapItem):
+            break
+        settle(100)
+    check(isinstance(editor.items[result.made[0]].preview, QtWidgets.QGraphicsPixmapItem), where + ': the node shows its picture')
+
+    # The material's scene closed: nothing is written to it.
+    clear(editor)
+    editor.scene_gone = True
+    result = drop(editor, [wood], spot)
+    check(not result.made and not result.written, where + ': nothing goes to a material whose scene is closed')
+    editor.scene_gone = False
+    clear(editor)
+
+
+# Docked, in a window that takes every drop.
+material = Material(start_graph())
+host = Host()
+host.resize(1500, 1100)
+dock = graph_dock.GraphDock(host)
+dock.timer.stop()
+QtWidgets.QVBoxLayout(host).addWidget(dock)
+host.show()
+host.activateWindow()
+app.processEvents()
+# No graph open: an image is refused and goes no further; anything else is Modo's.
+middle = dock.rect().center()
+drag = Drag(host, [wood])
+check(drag.over(dock, middle) == REFUSED and host.came == [], 'an image over the empty dock is refused, and not Modo\'s')
+drag.let_go()
+drag = Drag(host, [notes])
+check(drag.over(dock, middle) != REFUSED and host.came == ['enter'], 'any other file over the empty dock is Modo\'s')
+drag.let_go()
+check(host.came == ['enter', 'drop'], 'and is dropped on Modo')
+
+dock.show_material(material)
+check(dock.editor is not None, 'the graph opens in the dock (%s)' % dock.placeholder.text())
+app.processEvents()
+dock.editor.show_library.setChecked(True)
+check_editor(dock.editor, host, 'docked')
+# Beside the canvas: the list of nodes.
+del host.came[:]
+library = dock.editor.library
+drag = Drag(host, [wood])
+check(drag.over(library, library.rect().center()) == REFUSED and host.came == [], 'an image beside the canvas is refused, and not Modo\'s')
+view = dock.editor.view
+check(drag.over(view.viewport(), view.mapFromScene(SPOT)) == COPY, 'and is taken once it is over the canvas')
+check(drag.over(library, library.rect().center()) == REFUSED and view.dragged is None, 'and refused again off it')
+drag.leave()
+drag = Drag(host, [notes])
+check(drag.over(library, library.rect().center()) != REFUSED and host.came == ['enter'], 'any other file beside the canvas is Modo\'s')
+drag.leave()
+# The editor closed between the drop and the loading of it.
+drag = Drag(host, [wood])
+drag.over(view.viewport(), view.mapFromScene(SPOT))
+del written[:]
+drag.let_go()
+dock.close_editor()
+settle(300)
+check(not written, 'an editor closed as the files are let go loads nothing')
+dock.dispose()
+host.close()
+
+# The window of MoonRay > Open MoonShine Graph Editor, a dock of its own: empty, and with a graph.
+material = Material(start_graph())
+window = graph_dock.GraphWindow()
+window.dock.timer.stop()
+window.show()
+window.activateWindow()
+app.processEvents()
+drag = Drag(window, [wood])
+check(drag.over(window.dock, window.dock.rect().center()) == REFUSED, 'an image over the empty window is refused')
+drag.let_go()
+window.dock.show_material(material)
+editor = window.dock.editor
+clear(editor)
+result = drop(editor, [wood], SPOT)
+check(len(result.made) == 1 and result.written == 1, 'an image loads in the window opened from the menu')
+one_step(editor, result, 'the window opened from the menu')
+window.close()
+app.processEvents()
+
+# In a window of its own (Edit Node Graph), without its MoonRay Widget, which would render.
+from moonray_modo import material_preview  # noqa: E402
+
+
+class Panel(QtWidgets.QWidget):
+    def __init__(self, item, draft, parent, embedded=False):
+        super().__init__(parent)
+
+    def graph_changed(self, graph):
+        pass
+
+    def shutdown(self):
+        pass
+
+
+material_preview.Panel = Panel
+material = Material(start_graph())
+editor = node_editor.Editor(material)
+editor.show()
+editor.resize(1500, 1100)
+editor.activateWindow()
+app.processEvents()
+check_editor(editor, types.SimpleNamespace(came=[]), 'its own window')
+editor.done(0)
+
+# The compositor's canvas is the same class, and loads no files: a drag over it is what it is over any canvas of Qt's.
+came = []
+for canvas in (QtWidgets.QGraphicsView(QtWidgets.QGraphicsScene(app)), compositor_editor.View(types.SimpleNamespace(), QtWidgets.QGraphicsScene(app))):
+    host = Host()
+    host.resize(600, 400)
+    QtWidgets.QVBoxLayout(host).addWidget(canvas)
+    host.show()
+    app.processEvents()
+    drag = Drag(host, [wood])
+    came.append([drag.over(canvas.viewport(), canvas.viewport().rect().center()), drag.let_go(), host.came])
+    host.close()
+check(came[0] == came[1], 'over the compositor\'s canvas a file is as over any canvas of Qt\'s: %s, not %s' % (came[1], came[0]))
+print('%d checks, %d failed' % (checked[0], len(failures)))
+sys.exit(1 if failures else 0)
