@@ -407,14 +407,28 @@ def refresh_transforms(scene,snapshot,identities=None,loose=()):
                 held=mesh.get('matrix')
                 mesh['matrix']=where(held,identity,lift if mesh.get('_ocean_plane') else None)
                 if mesh['matrix'] is not held:still(mesh,('matrix_close','matrix_frame'),mesh['matrix'])
-    placed=[]
-    for item in snapshot.get('extra_geometry',[]):
-        identity=item.get('source_item') or item['identity'].split('|')[0]
-        if targets is None or identity in targets:
-            held=item.get('matrix');item=dict(item,matrix=where(held,identity))
-            if item['matrix'] is not held:still(item,('matrix_close','matrix_frame'),item['matrix'])
-        placed.append(item)
-    snapshot['extra_geometry']=placed
+    def extra(entries):
+        placed=[]
+        for item in entries:
+            identity=item.get('source_item') or item['identity'].split('|')[0]
+            if targets is None or identity in targets:
+                held=item.get('matrix');item=dict(item,matrix=where(held,identity))
+                if item['matrix'] is not held:still(item,('matrix_close','matrix_frame'),item['matrix'])
+            placed.append(item)
+        return placed
+    snapshot['extra_geometry']=extra(snapshot.get('extra_geometry',[]))
+    data=snapshot.get('_evaluated_data')
+    if data is not None:
+        # What is kept of the scene as Modo evaluated it (host._snapshot, evaluated_extras) at the same places: an edit of a
+        # material makes the meshes from it again, and put a part that had been moved back where it was first read (2026-12-26).
+        def surface(held):
+            identity=held['source_item']
+            if identity in loose or not (targets is None or identity in targets):return held
+            now=where(held.get('matrix'),identity)
+            return held if now is held.get('matrix') else dict(held,matrix=now)
+        data=dict(data,surfaces=[surface(held) for held in data.get('surfaces') or ()])
+        if '_lines' in data:data['_lines']=(extra(data['_lines'][0]),data['_lines'][1])
+        snapshot['_evaluated_data']=data
 
 
 def out_of_place(scene,snapshot,loose=()):

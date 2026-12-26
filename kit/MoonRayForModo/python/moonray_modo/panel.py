@@ -1411,6 +1411,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 scene=move_only(modo.Scene(),self._kept_capture,[identity for identity in items if identity not in carried],
                                 camera_moved=bool(carried),camera_matrix=getattr(self,'_camera_place',None) if carried else None,
                                 loose=(self._geometry_cache or {}).get('_loose_items') or (),watched=next(iter(carried),None))
+                if scene is not None:self.__dict__.setdefault('_moved_since_read',set()).update(items)
             # In the middle of a drag the outlines are drawn in fewer passes, so that more pictures of it are shown.
             # A change is shown first in a quick, small picture, and then, once that is up and nothing more has
             # changed, in a fine one.
@@ -2467,6 +2468,17 @@ class Panel(Tools, QtWidgets.QWidget):
         with host.by_engine(self._engine()),host.through(self._preview_camera()):
             return self._capture_read(reuse,transform_items)
 
+    def _reading_in_place(self):
+        """The reading kept (_geometry_cache) with everything where Modo now has it, before an edit is read from it. A drag
+        followed as moves alone never came into that reading where its release was sent as a move alone too (MoonLightIPR's, a
+        draft's): the object dragged went back to where the drag began once a material or a light was edited (2026-12-26)."""
+        moved=self.__dict__.pop('_moved_since_read',None)
+        if not moved or self._geometry_cache is None:return
+        import modo
+        from .incremental import refresh_transforms
+        cache=self._geometry_cache=dict(self._geometry_cache,meshes=[dict(mesh) for mesh in self._geometry_cache['meshes']])
+        refresh_transforms(modo.Scene(),cache,moved,loose=cache.get('_loose_items') or ())
+
     def _capture_read(self,reuse=False,transform_items=None):
         import modo
         mark=self._scene_mark()
@@ -2475,7 +2487,8 @@ class Panel(Tools, QtWidgets.QWidget):
             self._scene_id=mark;self._geometry_cache=None;forget_sea()
         # The whole scene read (realtime starting, or an edit that is not one mesh, a move or a material), with RT on as
         # with Render: what the wait is said first. A move or a material reads little, and says nothing.
-        if not reuse or self._geometry_cache is None:self._reading()
+        if not reuse or self._geometry_cache is None:self._reading();self.__dict__.pop('_moved_since_read',None)
+        else:self._reading_in_place()
         # A whole reading of a scene with no unsaved changes, as the Scene cache kept it at the last cold start, where
         # one was (scene_reading); else read from Modo, and kept for the next.
         from . import scene_reading
@@ -3611,6 +3624,7 @@ class Panel(Tools, QtWidgets.QWidget):
             cache['meshes']=[dict(mesh,**{key:placed[mesh.get('identity')][key] for key in ('matrix','instances') if key in placed.get(mesh.get('identity'),{})})
                              if mesh.get('identity') in placed else mesh for mesh in cache['meshes']]
             if scene.get('camera') and cache.get('camera'):cache['camera']=dict(cache['camera'],matrix=scene['camera']['matrix'])
+            self.__dict__.setdefault('_moved_since_read',set()).update(moved)
         self._submit(scene,digest=self._digest(scene,timeless=True))
 
     def _drag_settle_said(self,text):
@@ -4061,6 +4075,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 else:step=self._drag_scene
                 if step is not None:
                     self._drag_count('released as a move alone')
+                    if items:self.__dict__.setdefault('_moved_since_read',set()).update(items)
                     # The settings and moment seen, as below for a scene read (nothing changed: the same).
                     self._live_settings=settings;self._last_time=time;self._detail_kept=True
                     self._drag_scene=None;self._drag_held=False;self._live_digest_pending=False
