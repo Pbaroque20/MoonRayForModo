@@ -210,14 +210,15 @@ class Changes(lxifc.SceneItemListener):
             item=lx.object.Item(modo.Scene().renderItem)
             self.__dict__.setdefault('_records',{})[self._record_place(item)]=self._record(item)
         except Exception:self.__dict__.setdefault('_records',{})[None]=None
-    def _shown_by(self,name):
-        """Whether a channel of the Render item only says how its pictures are shown (render_channels: the view, the exposure)."""
+    def _shown_by(self,item,name):
+        """Whether a channel only says how the pictures are shown (render_channels: the view, the exposure): one of the Render
+        item's. A MoonRay light, and a film, have an exposure of their own under the same name, which is theirs to render."""
         if not name.startswith('mr_'):return False
         held=self.__dict__.get('_shown_channels')
         if held is None:
             from . import render_channels
             held=self._shown_channels={render_channels.channel(entry) for entry in render_channels.entries() if entry['path'][0]=='display'}
-        return name in held
+        return name in held and item.Type()==self._kind('polyRender')
     def _hear(self):
         """An edit said at once, the first since the panel last looked (consume): its timer comes to it only once Modo has drawn
         its own views."""
@@ -244,7 +245,7 @@ class Changes(lxifc.SceneItemListener):
             # A Schematic node moved or resized, a note or backdrop changed: nothing a render reads.
             if self._schematic(item):return
             name=item.ChannelName(index)
-            if self._shown_by(name):return
+            if self._shown_by(item,name):return
             if name in ('enable','render','visible','ptag','ptyp','effect','opacity'):
                 self.full=True
             self.items.add(item.Ident());self.channel_items.add(item.Ident());self._hear()

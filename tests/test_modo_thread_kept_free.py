@@ -247,6 +247,20 @@ class Undone(Exposure):
         from moonray_modo import render_channels
         self.assertIn('mr_exposure', [render_channels.channel(entry) for entry in render_channels.entries() if entry['path'][0] == 'display'])
 
+    def test_a_light_s_or_a_film_s_own_exposure_is_an_edit(self):
+        """Of the same name as the pictures' (every MoonRay light has one): held back too, it changed nothing in the preview."""
+        from moonray_modo import entities, render_channels
+        shown = {render_channels.channel(entry) for entry in render_channels.entries() if entry['path'][0] == 'display'}
+        named = [name for name in entities.classes() if shown & {channel for _, channel, *_ in entities.channels(name)}]
+        for name in ('RectLight', 'SphereLight', 'EnvLight', 'VintageFilter'):
+            self.assertIn(name, named)
+        self.held.consume()
+        light = self.kind()
+        light.Type, light.Ident = lambda: 8, lambda: 'moonray.RectLight001'
+        self.held.sil_ChannelValue(0, light, 0)
+        self.assertEqual(self.held.consume(), (False, {'moonray.RectLight001'}))
+        self.assertEqual(self.held.consumed_channels, {'moonray.RectLight001'})
+
 
 class Said(unittest.TestCase):
     def test_through_the_glass_it_is_xpu2_that_renders(self):
