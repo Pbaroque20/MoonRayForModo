@@ -1442,7 +1442,9 @@ class Renderer(QtCore.QObject):
                 except Exception:pass
                 # Realtime by Rhea: Rhea's own line alone (how much of the view it knows, whether it is learning), not
                 # XPU2's sampling (the user, 2026-11-24: during drags, only the Rhea learning percentage).
-                if snapshot.get('_realtime') and native.xpu2_rt_engine()=='rhea':
+                # (Through a dwVintageCamera's glass XPU2 draws it itself, and its sampling is said.)
+                from .entities import traced_vintage
+                if snapshot.get('_realtime') and native.xpu2_rt_engine()=='rhea' and traced_vintage(snapshot) is None:
                     said=str(self.backend_status or '')
                     self.status.emit(said if native.says_rhea(said) else 'XPU2 Rhea')
                     label=None

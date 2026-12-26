@@ -43,6 +43,9 @@ class BufferCache(QtCore.QObject):
         super().__init__(parent)
         self.directory=tempfile.TemporaryDirectory(prefix='MoonRayBuffers-')
         self.root=Path(self.directory.name)
+        # The pictures' folders there are on the disk (_on_disk), and whether the converter has written a view into one since
+        # they were last counted (_prune).
+        self.folders=set();self.converted=False
         self.process=QtCore.QProcess(self)
         terminal.watch(self.process,'Buffers')
         self.process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
@@ -96,11 +99,18 @@ class BufferCache(QtCore.QObject):
         self.frame=None;self.progressive=None;self.progressive_frames.clear();self.progressive_scene=None;self.displayed=None
         self.serial+=1;self._prune()
 
+    def _on_disk(self,folder):
+        """A picture's folder, there for a file to go into. One that came in memory and is shown from it has none: each had
+        one made and deleted on Modo's own thread, at every step of a drag, and the pictures' folder listed to find it, which
+        held Modo for more than a second while the disk was busy (2026-12-26)."""
+        if folder not in self.folders:folder.mkdir(exist_ok=True);self.folders.add(folder)
+        return folder
+
     def keep(self,pictures,runtime,snapshot,backend):
         """Make pictures handed over in memory the kept frame: a render stopped part way, with its beauty and the
         denoiser's guides as they stood. Each buffer's name has its takes, (width, height, float RGB pixels), one
         after another; the last is the one shown, and all are kept for the denoiser to take the middle of."""
-        folder=self.root/uuid.uuid4().hex;folder.mkdir();files={};takes={}
+        folder=self._on_disk(self.root/uuid.uuid4().hex);files={};takes={}
         try:
             for key,taken in pictures.items():
                 takes[key]=[]
@@ -153,7 +163,7 @@ class BufferCache(QtCore.QObject):
             self.held_memory=(key,width,height,pixels,runtime,snapshot,backend,beside)
             return
         if not 0<len(pixels) or len(pixels)!=width*height*12:raise ValueError('Invalid shared image size')
-        folder=self.root/uuid.uuid4().hex;folder.mkdir()
+        folder=self.root/uuid.uuid4().hex
         from . import drag_timing
         frame={'folder':folder,'files':{},'linear':{key:(width,height,pixels)},'runtime':Path(runtime),'snapshot':snapshot,'backend':backend,'partial':True,
                'arrived':drag_timing.now()}
@@ -181,7 +191,7 @@ class BufferCache(QtCore.QObject):
         # A film the renderer makes itself is none of these files: the last one it drew stays up, its numbers to follow.
         self.ready_shown=self.ready_shown and not partial and self.making(self.key)
         if partial and (self.worker is not None or (self.job and self.process.state()!=QtCore.QProcess.NotRunning)):return
-        folder=self.root/uuid.uuid4().hex;folder.mkdir();copied={}
+        folder=self._on_disk(self.root/uuid.uuid4().hex);copied={}
         try:
             for key,source in files.items():
                 if not Path(source).is_file() or Path(source).stat().st_size<16:
@@ -314,9 +324,10 @@ class BufferCache(QtCore.QObject):
                     self.worker=Worker(pixels,width,height,kind,display,frame['runtime'],self)
                     self.worker.finished.connect(self._memory_finished);self.worker.start();return
                 if key not in frame['files']:
-                    path=frame['folder']/(key+'.pfm')
+                    path=self._on_disk(frame['folder'])/(key+'.pfm')
                     with path.open('wb') as stream:stream.write(('PF\n%d %d\n-1.0\n'%(width,height)).encode('ascii'));stream.write(pixels)
                     frame['files'][key]=path
+            self._on_disk(frame['folder']);self.converted=True
             args=conversion(kind,frame['files'][key],destination,display)
             env=QtCore.QProcessEnvironment()
             for key,value in native.environment(frame['runtime']).items():env.insert(key,value)
@@ -411,12 +422,14 @@ class BufferCache(QtCore.QObject):
 
     def _prune(self):
         keep={entry['folder'] for entry in list(self.progressive_frames.values())+[self.frame,self.job['frame'] if self.job else None] if entry}
-        for folder in self.root.iterdir():
-            if folder.is_dir() and folder not in keep:
-                try:shutil.rmtree(folder)
-                except OSError:pass
+        for folder in self.folders-keep:
+            try:shutil.rmtree(folder)
+            except FileNotFoundError:pass
+            except OSError:continue
+            self.folders.discard(folder)
         # Bound converted views too; retain the current displayed image and in-flight file.
-        if self.frame:
+        if self.frame and self.converted:
+            self.converted=self.job is not None
             keep_png={self.job['destination']} if self.job else set()
             pngs=sorted(self.frame['folder'].glob('*.png'),key=lambda path:path.stat().st_mtime,reverse=True)
             for path in pngs[24:]:

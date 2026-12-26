@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Conservative host notifications; scene access is deferred to the idle timer."""
+import contextlib
 import lx,lxifc,weakref
 
 # Modo's hide commands (Hide Selected, Hide Unselected, Invert Hidden, Unhide, Unhide Selected Items). Hiding items
@@ -38,6 +39,18 @@ def watch_hiding():
         _HIDING.update(listener=held,com=quit_release.listen(held))
     except Exception:return False
     return True
+
+
+@contextlib.contextmanager
+def nothing_to_render():
+    """What is written to the scene meanwhile leaves every render of it as it is (how its pictures are shown: the exposure).
+    Modo tells of it as of any setting, the scene's being one record on the Render item (tagged): every preview had the whole
+    scene read again for an exposure changed, and found nothing new to render, Modo held for 1.2 s with a car in it. What the
+    previews had noted before is put back (as links._unseen_scenes does)."""
+    held=[(changes,changes.full) for changes in list(_LIVE)]
+    try:yield
+    finally:
+        for changes,full in held:changes.full=full
 
 
 class Changes(lxifc.SceneItemListener):

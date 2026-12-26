@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""What the preview no longer does on Modo's own thread (2026-12-26, found while the film was tried with RT on): a folder made
+and deleted on the disk for every picture that stays in memory (buffer_cache), and the whole scene read again for an exposure
+changed (changes.nothing_to_render); and what the window says renders where Rhea has no view (a dwVintageCamera's glass)."""
+import shutil
+import sys
+import tempfile
+import types
+import unittest
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
+sys.path.insert(0, str(ROOT / 'tests'))
+from test_filter_over_denoised import QT, functions  # noqa: E402
+from test_hide_commands import stubs  # noqa: E402
+
+
+class Folders(unittest.TestCase):
+    NAMES = ('publish_memory', 'publish', 'keep', 'forget', '_held_bytes', '_on_disk', '_prune')
+
+    def cache(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        cache = SimpleNamespace(closed=False, ready_shown=False, worker=None, held_memory=None, process=QT.QProcess(), root=Path(folder.name) / 'pictures',
+                                key='beauty', serial=0, job=None, progressive_scene=None, progressive=None, progressive_frames={}, frame=None, displayed=None,
+                                folders=set(), converted=False, making=lambda key: False, _request=lambda: None,
+                                compositor=SimpleNamespace(again=lambda: None), films=SimpleNamespace(again=lambda: None))
+        cache.root.mkdir()
+        self.source = Path(folder.name) / 'beauty.exr'
+        self.source.write_bytes(b'x' * 32)
+        for name, function in functions('buffer_cache.py', *self.NAMES, uuid=uuid, shutil=shutil, Path=Path, QtCore=QT).items():
+            if name in self.NAMES:
+                setattr(cache, name, types.MethodType(function, cache))
+        return cache
+
+    def there(self, cache):
+        return sorted(path.name for path in cache.root.iterdir())
+
+    def test_a_picture_in_memory_has_none_on_the_disk(self):
+        cache = self.cache()
+        with mock.patch.object(Path, 'mkdir', side_effect=AssertionError('the disk')), mock.patch.object(Path, 'iterdir', side_effect=AssertionError('the disk')), \
+                mock.patch.object(Path, 'glob', side_effect=AssertionError('the disk')):
+            for _ in range(3):
+                cache.publish_memory('beauty', 2, 1, b'x' * 24, 'runtime', {}, 'XPU2')
+        self.assertEqual(self.there(cache), [])
+        # One that a file must go into after all (the display converter's) has it then, and it goes with the picture.
+        folder = cache.progressive['folder']
+        self.assertEqual(cache._on_disk(folder), folder)
+        cache._on_disk(folder)
+        self.assertEqual(self.there(cache), [folder.name])
+        cache._prune()
+        self.assertEqual(self.there(cache), [folder.name], 'as long as the picture is held')
+        cache.publish_memory('beauty', 2, 1, b'x' * 24, 'runtime', {}, 'XPU2')
+        self.assertEqual((self.there(cache), cache.folders), ([], set()))
+
+    def test_a_renders_files_have_one_until_the_next(self):
+        cache = self.cache()
+        for _ in range(2):
+            cache.publish({'beauty': self.source}, 'runtime', {}, 'XPU2')
+            self.assertEqual(self.there(cache), [cache.frame['folder'].name])
+        self.assertTrue(cache.keep({'beauty': [(2, 1, b'x' * 24)]}, 'runtime', {}, 'XPU2'))
+        self.assertEqual(self.there(cache), [cache.frame['folder'].name])
+        self.assertTrue(cache.frame['files']['beauty'].is_file())
+        cache.forget()
+        self.assertEqual(self.there(cache), [])
+
+    def test_one_that_cannot_go_yet_goes_later(self):
+        cache = self.cache()
+        cache.publish({'beauty': self.source}, 'runtime', {}, 'XPU2')
+        first = cache.frame['folder']
+        with mock.patch.object(shutil, 'rmtree', side_effect=PermissionError('in use')):
+            cache.publish({'beauty': self.source}, 'runtime', {}, 'XPU2')
+        self.assertEqual(len(self.there(cache)), 2)
+        cache._prune()
+        self.assertEqual(self.there(cache), [cache.frame['folder'].name])
+        # One gone by itself (the temporary folder cleaned) is not looked for again.
+        gone = cache.frame['folder']
+        shutil.rmtree(gone)
+        cache.forget()
+        self.assertEqual((cache.folders, first.exists()), (set(), False))
+
+    def test_the_converters_views_are_bounded_where_it_wrote_any(self):
+        cache = self.cache()
+        cache.publish({'beauty': self.source}, 'runtime', {}, 'XPU2')
+        for number in range(30):
+            (cache.frame['folder'] / ('%d.png' % number)).write_bytes(b'x')
+        views = lambda: len(list(cache.frame['folder'].glob('*.png')))
+        cache._prune()
+        self.assertEqual(views(), 30, 'none written since: not counted')
+        cache.converted = True
+        cache._prune()
+        self.assertEqual((views(), cache.converted), (24, False))
+        source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/buffer_cache.py').read_text(encoding='utf-8')
+        self.assertLess(source.index("self._on_disk(frame['folder']);self.converted=True"), source.index("args=conversion(kind,frame['files'][key],destination,display)"))
+
+
+class Exposure(unittest.TestCase):
+    def setUp(self):
+        import importlib
+        import moonray_modo
+        held = {name: sys.modules.get(name) for name in ('lx', 'lxifc', 'moonray_modo.changes')}
+        for name, module in stubs().items():
+            sys.modules.setdefault(name, module)
+        for kind in ('SceneItemListener', 'CmdSysListener'):
+            if not hasattr(sys.modules['lxifc'], kind):
+                setattr(sys.modules['lxifc'], kind, type(kind, (), {}))
+        sys.modules.pop('moonray_modo.changes', None)
+        self.changes = importlib.import_module('moonray_modo.changes')
+
+        def back():
+            # (The package keeps the module it was imported as, beside sys.modules.)
+            if held['moonray_modo.changes'] is None:
+                del moonray_modo.changes
+            else:
+                moonray_modo.changes = held['moonray_modo.changes']
+            for name, module in held.items():
+                if module is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = module
+        self.addCleanup(back)
+
+    def listeners(self, *full):
+        held = [type('Listener', (), {'full': value})() for value in full]
+        for listener in held:
+            self.changes._LIVE.add(listener)
+        return held
+
+    def test_what_was_noted_before_is_put_back(self):
+        held = self.listeners(False, True)
+        with self.changes.nothing_to_render():
+            for listener in held:
+                listener.full = True
+        self.assertEqual([listener.full for listener in held], [False, True])
+        with self.assertRaises(RuntimeError):
+            with self.changes.nothing_to_render():
+                held[0].full = True
+                raise RuntimeError('refused')
+        self.assertFalse(held[0].full)
+
+    def test_the_exposure_alone_is_written_so(self):
+        import contextlib
+        held, = self.listeners(False)
+        written = []
+
+        def wrote(command):
+            written.append(command)
+            held.full = True    # as Modo tells of the Render item's tag, while the command runs
+        store = functions('panel_tools.py', '_store', contextlib=contextlib, lx=SimpleNamespace(eval=wrote),
+                          properties=SimpleNamespace(scene_settings=lambda: {'samples': 4}, encode=lambda values: ','.join(sorted(values))))['_store']
+        window = SimpleNamespace(status=SimpleNamespace(setText=lambda text: self.fail(text)))
+        self.assertTrue(store(window, display={'exposure': 1.0}))
+        self.assertEqual((written, held.full), (['moonray.sceneSettings display,samples'], False))
+        # Anything else of the scene's settings may be rendered, and is looked at.
+        for more in ({'display': {}, 'region_enabled': True}, {'denoising': {}}, {'custom_aovs': []}):
+            held.full = False
+            store(window, **more)
+            self.assertTrue(held.full, more)
+
+
+class Said(unittest.TestCase):
+    def test_through_the_glass_it_is_xpu2_that_renders(self):
+        words = functions('panel.py', '_sampling_words')['_sampling_words']
+        window = SimpleNamespace(_following=True, renderer=SimpleNamespace(backend_status='XPU2 active (a card)'), _settings_values=lambda: {})
+        native = types.ModuleType('moonray_modo.native')
+        native.xpu2_rt_engine, native.says_rhea = lambda: 'rhea', lambda said: said.startswith('Rhea')
+        sampling = types.ModuleType('moonray_modo.xpu2_sampling')
+        sampling.active, sampling.words = lambda: True, lambda values, realtime: 'its sampling'
+        import moonray_modo
+        with mock.patch.dict(sys.modules, {'moonray_modo.native': native, 'moonray_modo.xpu2_sampling': sampling}), \
+                mock.patch.object(moonray_modo, 'native', native, create=True), mock.patch.object(moonray_modo, 'xpu2_sampling', sampling, create=True):
+            for glass, said in ((False, 'Rhea'), (True, 'its sampling')):
+                window._through_glass = glass
+                self.assertEqual(words(window, 'moonray', {}, pixel_samples=16), said, glass)
+        for module, by in (('panel.py', 'self._through_glass=traced_vintage(scene) is not None'),
+                           ('render.py', "native.xpu2_rt_engine()=='rhea' and traced_vintage(snapshot) is None:")):
+            self.assertIn(by, (ROOT / 'kit/MoonRayForModo/python/moonray_modo' / module).read_text(encoding='utf-8'))
+
+
+class Steps(unittest.TestCase):
+    """A drag that XPU2 draws itself (xpu2_session.cc): a step's first picture goes out before the next is taken up."""
+
+    def test_the_command_waiting_is_looked_at_and_left(self):
+        memory = (ROOT / 'native-port/modo_scene_memory.h').read_text(encoding='utf-8')
+        peek = memory[memory.index(' bool step() const{'):memory.index(' std::string receive(){')]
+        self.assertIn('"drag\\n",5)', peek)
+        self.assertNotIn('ResetEvent', peek)
+        self.assertNotIn('SetEvent', peek)
+        self.assertEqual(peek.count('ReleaseMutex(lock)'), 1)
+
+    def test_only_steps_wait_for_one_another(self):
+        session = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
+        at = session.index('if (rheaDragStep && !rheaNow && scene.plan->realtime')
+        rule = session[at:at + 700]
+        self.assertIn('if (!waiting()) return false;', rule)
+        self.assertIn('!command.step()', rule)
+        self.assertLess(session.index('watch.stop = waiting;'), at)
+
+
+if __name__ == '__main__':
+    unittest.main()

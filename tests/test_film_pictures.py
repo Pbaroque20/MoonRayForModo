@@ -129,12 +129,12 @@ class Kept(unittest.TestCase):
     def cache(self, making=(), **more):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        space = functions('buffer_cache.py', 'publish_memory', 'publish', '_held_bytes', uuid=uuid, shutil=shutil, Path=Path, QtCore=QT)
+        space = functions('buffer_cache.py', 'publish_memory', 'publish', '_held_bytes', '_on_disk', uuid=uuid, shutil=shutil, Path=Path, QtCore=QT)
         cache = SimpleNamespace(closed=False, ready_shown=False, worker=None, held_memory=None, process=QT.QProcess(), root=Path(folder.name), key=KEY, serial=0,
-                                job=None, progressive_scene=None, progressive=None, progressive_frames={}, frame=None, asked=[], making=lambda key: key in making,
+                                job=None, progressive_scene=None, progressive=None, progressive_frames={}, frame=None, asked=[], making=lambda key: key in making, folders=set(),
                                 compositor=SimpleNamespace(again=lambda: None), films=SimpleNamespace(again=lambda: None), _prune=lambda: None)
         cache._request = lambda: cache.asked.append(cache.ready_shown)
-        for name in ('publish_memory', 'publish', '_held_bytes'):
+        for name in ('publish_memory', 'publish', '_held_bytes', '_on_disk'):
             setattr(cache, name, types.MethodType(space[name], cache))
         cache.__dict__.update(more)
         return cache

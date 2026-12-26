@@ -2066,7 +2066,8 @@ class Panel(Tools, QtWidgets.QWidget):
             # XPU2's sampling (the user, 2026-11-22: the indicator "would replace the XPU2 render status, like its sampling").
             from . import native
             realtime=bool(getattr(self,'_following',False))
-            if realtime and native.xpu2_rt_engine()=='rhea':
+            # (Not through a dwVintageCamera's glass: XPU2 draws that itself, Rhea having no view through it.)
+            if realtime and native.xpu2_rt_engine()=='rhea' and not getattr(self,'_through_glass',False):
                 said=str(getattr(self.renderer,'backend_status','') or '')
                 return said if native.says_rhea(said) else 'Rhea'
             try:return xpu2_sampling.words(self._settings_values(),realtime=realtime)
@@ -2985,8 +2986,8 @@ class Panel(Tools, QtWidgets.QWidget):
             # Denoised Beauty is offered under XPU2's realtime too (a tester asked for it), and the list there is the
             # beauty and it alone (_limit_buffers), unless XPU2 leaves the scene to MoonRay (a dwVintageCamera's glass that it
             # does not trace: persistent.refusal).
-            from .entities import seen_through_vintage
-            self._vintage_seen=seen_through_vintage(scene)
+            from .entities import seen_through_vintage,traced_vintage
+            self._vintage_seen=seen_through_vintage(scene);self._through_glass=traced_vintage(scene) is not None
             self._offer_denoised(True)
             self._limit_buffers()
             # What is looked at, and how, as of now. A drag's steps and its release are made from the scene sent last

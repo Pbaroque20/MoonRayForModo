@@ -4,6 +4,7 @@
 dialogs for the scene data that has no place in a properties form. The MoonRay menu, the Render
 item's form and the window's own menus all come here through Panel.run().
 """
+import contextlib
 from pathlib import Path
 from PySide2 import QtCore, QtGui, QtWidgets
 import lx
@@ -49,8 +50,11 @@ class Tools:
         """Write settings to the scene, through the undoable command."""
         stored = properties.scene_settings()
         stored.update(changes)
+        from .changes import nothing_to_render
         try:
-            lx.eval('moonray.sceneSettings ' + properties.encode(stored))
+            # (How the pictures are shown is no part of what is rendered: each render takes it as it now is, panel._submit.)
+            with nothing_to_render() if set(changes) == {'display'} else contextlib.nullcontext():
+                lx.eval('moonray.sceneSettings ' + properties.encode(stored))
             return True
         except Exception as exc:
             self.status.setText('Cannot store settings: ' + str(exc))
