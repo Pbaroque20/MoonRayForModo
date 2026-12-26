@@ -1203,7 +1203,7 @@ during drags, XPU2 after the release), then "we need to make this drag-fast now 
   so the stopped frame's GPU samples are harvested by the next command (`rheaHarvest`: the card's film read back after the
   drain, resolved as XPU2 resolves it, learned with that frame's camera). Behind the car and back: the view known on the
   way back 74-77%, 50-53% without the harvest.
-- **The status line:** `@@MODO_XPU2 RHEA <known%> <learning>`; the kit says "Rhea · 81% of the view known · learning" in
+- **The status line:** `@@MODO_XPU2 RHEA <known%> <learning>` (and whether the store is cold, section 55); the kit says "Rhea · 81% of the view known · learning" in
   place of XPU2's status, and the picture's line "Rhea" in place of XPU2's sampling.
 - **A camera drag's release** is a move alone in the kit (no scene read, hash or text), as its steps were.
 - **The depth-aware fill** (`pullPushDepth`, from the research's Bregman divergence in lifted inverse depth): the surfaces'
@@ -2189,3 +2189,34 @@ one's colour as well, and was dark over all that the white one uncovered as the 
 **A stored "hybrid"** was the default from 2026-12-09, and every OK of Preferences stores every setting, so it tells nothing
 of a choice: it reads as the default of today. Hybrid chosen since is stored as "blend". Vector gradient and Radiance
 projection stay as chosen.
+
+## 55. Cold and warm, and a card kept waiting (2026-12-25)
+
+The user, of a drag begun too soon after realtime came on: "you have to let Rhea do a full render phase 1 and 2 so the
+radiance cache would warm", and "when Rhea is cold, the status indicator should say "Warming light cache"".
+
+**Cold** is a store that no whole frame of XPU2's has taught since it was last emptied: as a scene is opened, a light or
+the geometry edited (its key changes), another Rhea style chosen, the cache flushed. **Warm** is once a realtime frame at
+rest has come to its own end. An edit of materials alone keeps the store, and stays warm; a store put by that had been
+taught whole is warm when it is taken back (`rheaTaught`), one read from the disk always. The session says it with each
+line (`@@MODO_XPU2 RHEA <known percent> <learning> <cold>`), the first before the first picture of an emptied store; the
+kit shows "Warming light cache" for as long as the last of the three is 1 (`native.RHEA_COLD`), else the share known. What
+stood there before was wrong at just that time: the live look's first picture counts all that its rays met, so a store
+with nothing in it was "90% of the view known".
+
+**The card waited for the processor.** A step of a drag puts its launch in the card's queue, does the processor's part (the
+outlines, the light put together, the denoiser's guides), then waits for the card. On Windows a launch may lie in the
+driver until something asks after it, which nothing did before that wait: the two ran one after the other. Asking once,
+straight after the launch, sends it off (`rheaLaunch`, `firstHitsBegin`; `cutShort` did so already).
+
+Outside Modo that took a step on the user's Cobra from 76 to 57 ms, and the card's answer from 17 ms after its work to 1. In Modo's
+own window it is no gain: 8.0 and 8.8 pictures a second before, 7.8 and 8.2 after; on a wider view 6.0 to 7.0 and 6.2 to
+6.8 over two runs each. There the answer came 3 to 4 ms after the work in both builds: something else in Modo sends the
+launch off. It stays for doing no harm. A step in the window is some 100 ms, 80 of them the card at work, two thirds of that
+on the 100,000 to 150,000 detail pixels: fewer of those, not a better order, is what would make a drag quicker.
+
+**A store that never gets a cell.** Where every surface gives off its light and reflects none (a photo scan worn as
+luminosity), XPU2's frames teach the store the surroundings alone. It was then not empty (`ObjectStore::empty`), but had no
+cell to send the card, so the card's side had no store, and the processor shaded every step: 0.3 to 0.5 s each for some
+110,000 detail pixels. Whether there are cells to send is what is asked now (`cardSlots().empty()`): the card shades such a
+scene as it shades any other whose store is still empty.
