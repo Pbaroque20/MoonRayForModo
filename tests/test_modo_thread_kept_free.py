@@ -126,7 +126,7 @@ class Exposure(unittest.TestCase):
         self.addCleanup(back)
 
     def listeners(self, *full):
-        held = [type('Listener', (), {'full': value})() for value in full]
+        held = [type('Listener', (), {'full': value, 'items': {'mesh'} if value else set(), 'channel_items': set(), '_told': value})() for value in full]
         for listener in held:
             self.changes._LIVE.add(listener)
         return held
@@ -135,8 +135,12 @@ class Exposure(unittest.TestCase):
         held = self.listeners(False, True)
         with self.changes.nothing_to_render():
             for listener in held:
+                self.assertTrue(listener._told, 'the edit is not said (_hear)')
                 listener.full = True
-        self.assertEqual([listener.full for listener in held], [False, True])
+                listener.items.add('polyRender')
+                listener.channel_items.add('polyRender')
+        self.assertEqual([(listener.full, listener.items, listener.channel_items, listener._told) for listener in held],
+                         [(False, set(), set(), False), (True, {'mesh'}, set(), True)])
         with self.assertRaises(RuntimeError):
             with self.changes.nothing_to_render():
                 held[0].full = True
@@ -149,13 +153,15 @@ class Exposure(unittest.TestCase):
         written = []
 
         def wrote(command):
+            # As Modo tells of the Render item's tag, and of its channel (render_channels), while the command runs.
             written.append(command)
-            held.full = True    # as Modo tells of the Render item's tag, while the command runs
+            held.full = True
+            held.items.add('polyRender')
         store = functions('panel_tools.py', '_store', contextlib=contextlib, lx=SimpleNamespace(eval=wrote),
                           properties=SimpleNamespace(scene_settings=lambda: {'samples': 4}, encode=lambda values: ','.join(sorted(values))))['_store']
         window = SimpleNamespace(status=SimpleNamespace(setText=lambda text: self.fail(text)))
         self.assertTrue(store(window, display={'exposure': 1.0}))
-        self.assertEqual((written, held.full), (['moonray.sceneSettings display,samples'], False))
+        self.assertEqual((written, held.full, held.items), (['moonray.sceneSettings display,samples'], False, set()))
         # Anything else of the scene's settings may be rendered, and is looked at.
         for more in ({'display': {}, 'region_enabled': True}, {'denoising': {}}, {'custom_aovs': []}):
             held.full = False

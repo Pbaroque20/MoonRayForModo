@@ -44,13 +44,16 @@ def watch_hiding():
 @contextlib.contextmanager
 def nothing_to_render():
     """What is written to the scene meanwhile leaves every render of it as it is (how its pictures are shown: the exposure).
-    Modo tells of it as of any setting, the scene's being one record on the Render item (tagged): every preview had the whole
-    scene read again for an exposure changed, and found nothing new to render, Modo held for 1.2 s with a car in it. What the
-    previews had noted before is put back (as links._unseen_scenes does)."""
-    held=[(changes,changes.full) for changes in list(_LIVE)]
+    Modo tells of it as of any setting, a channel of the Render item and the record there of all the scene's settings: every
+    preview had the whole scene read again for an exposure changed, and found nothing new to render, Modo held for 1.2 s with
+    a car in it. What the previews had noted before is put back (as links._unseen_scenes does)."""
+    held=[(changes,changes.full,set(changes.items),set(changes.channel_items),changes._told) for changes in list(_LIVE)]
+    for changes,*_ in held:changes._told=True    # (nor are they told of an edit: _hear)
     try:yield
     finally:
-        for changes,full in held:changes.full=full
+        for changes,full,items,channels,told in held:
+            changes.full,changes._told=full,told
+            changes.items.intersection_update(items);changes.channel_items.intersection_update(channels)
 
 
 class Changes(lxifc.SceneItemListener):
