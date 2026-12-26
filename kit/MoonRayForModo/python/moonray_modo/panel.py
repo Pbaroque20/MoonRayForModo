@@ -1457,6 +1457,8 @@ class Panel(Tools, QtWidgets.QWidget):
         import struct
         frame=self.renderer.buffers.displayed or {}
         def linear(key,count):
+            # A picture that came drawn (buffer_cache.show_ready): the numbers held are of one before it.
+            if self.renderer.buffers.ready_shown:return None
             # A buffer held in memory is rows of three floats, the bottom row first.
             held=(frame.get('linear') or {}).get(key) or ((self.renderer.buffers.progressive_frames.get(key) or {}).get('linear') or {}).get(key)
             if not held or (held[0],held[1])!=(self.preview.image.width(),self.preview.image.height()):return None
@@ -2160,6 +2162,13 @@ class Panel(Tools, QtWidgets.QWidget):
         return bool(self._engine()=='moonray' and getattr(self,'_following',False) and native.xpu2()
                     and not refusal(self.renderer.session,getattr(self,'_vintage_seen',False)))
 
+    def _xpu2_films(self):
+        """The dwVintageFilters whose film XPU2's realtime is seen through, by their buffers (film_told), where the preview is
+        that and the kit's XPU2 makes them (native.xpu2_shows_film); none anywhere else."""
+        from . import film_told,native
+        if not self._xpu2_realtime() or not native.xpu2_shows_film():return set()
+        return film_told.listed(getattr(self,'_filters_found',None) or ())
+
     def _through_vintage(self):
         """Whether the camera the preview looks through is a dwVintageCamera, asked of Modo: before its scene is read."""
         try:
@@ -2193,8 +2202,10 @@ class Panel(Tools, QtWidgets.QWidget):
         # XPU2's realtime: the beauty alone; the other buffers are a render's. No denoised beauty (the user, 2026-11-22:
         # "we should remove denoised beauty in realtime XPU2": its first passes, a few samples a pixel, came out of the
         # denoiser as blotches). PBR validity is the exception: while it is on, realtime renders it beside the beauty
-        # (outputs.preview), in MoonRay XPU's realtime and XPU2's alike.
-        xpu2_realtime=self._xpu2_realtime()
+        # (outputs.preview), in MoonRay XPU's realtime and XPU2's alike. And a dwVintageFilter's film is looked at in it, as
+        # when realtime is off (the owner, 2026-12-25), which XPU2 makes of the beauty itself (_xpu2_films); over the denoised
+        # beauty too, where the picture is that very one: realtime's is clean, and the choice stands as realtime goes off.
+        xpu2_realtime=self._xpu2_realtime();films=self._xpu2_films()
         # The AOVs ticked in Render Settings, each engine's own: XPU and XPU2 Outputs (AOVs), MoonLightIPR Outputs (AOVs).
         # A buffer not ticked is not listed (nor rendered, outputs.rendered); Alpha alone in a new scene.
         from . import moonlightipr_aovs,outputs
@@ -2205,7 +2216,7 @@ class Panel(Tools, QtWidgets.QWidget):
             key=self.buffer.itemData(row)
             denoised=key=='denoised_beauty' or over_denoised(key)
             if checking:hidden=key!='pbr_validity'
-            elif xpu2_realtime:hidden=True
+            elif xpu2_realtime:hidden=filter_buffer(key) not in films or (denoised and not on)
             else:hidden=(low or (denoised and not on) or (only and not ((denoises and denoised) or key in MOONLIGHTIPR_AOVS or (not denoised and filter_buffer(key))))
                          or (not only and key in OWN_KEYS) or (key=='pbr_validity' and not validity)
                          or ((key in MOONLIGHTIPR_AOVS if only else key in options.AOVS) and key not in ticked))
@@ -2221,7 +2232,7 @@ class Panel(Tools, QtWidgets.QWidget):
         if row>0 and self.buffer.view().isRowHidden(row):self.buffer.setCurrentIndex(self._undenoised_row())
         if was and self.buffer.currentData()=='pbr_validity':self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
         if not on and self.buffer.currentData()=='denoised_beauty':self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
-        if xpu2_realtime and self.buffer.currentData()!='beauty':
+        if xpu2_realtime and self.buffer.currentData()!='beauty' and filter_buffer(self.buffer.currentData()) not in films:
             self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
             return
         if low:
@@ -2978,6 +2989,11 @@ class Panel(Tools, QtWidgets.QWidget):
             self._vintage_seen=seen_through_vintage(scene)
             self._offer_denoised(True)
             self._limit_buffers()
+            # What is looked at, and how, as of now. A drag's steps and its release are made from the scene sent last
+            # (_kept_capture), which says what was chosen as it was read: a buffer or an exposure chosen since gave way to
+            # the ones before it at the first step, the list still naming it. (MoonRay LS has the beauty alone: ipr.prepare.)
+            from .scene_setup import shown
+            scene=dict(scene,preview_buffer=scene['preview_buffer'] if scene.get('_ipr') else self.buffer.currentData(),display=shown(values))
             # As the list now stands: settling it may have put the beauty back in the denoised beauty's place, and the
             # picture MoonLightIPR sends must be the one the list names (a tester saw the denoised picture under Beauty,
             # and choosing Denoised Beauty then changed nothing).
@@ -3305,11 +3321,12 @@ class Panel(Tools, QtWidgets.QWidget):
                 if all(name in held for name in ('beauty','denoise_albedo','denoise_normal')):
                     self.renderer.buffers.denoiser.request(self._preview_denoiser())
             self.renderer.buffers.select(key,values(stored['display']))
+            from .entities import filter_buffer
             if self._following and self._engine()=='moonray' and key!='beauty' and self._ipr_refine_scene is not None and not (
-                    denoised and self._realtime_has(key)):
+                    (denoised or filter_buffer(key) in self._xpu2_films()) and self._realtime_has(key)):
                 # MoonRay's realtime renders the beauty and the buffer looked at (outputs.preview), and what the denoiser
                 # needs beside the beauty for a denoised one (denoising.guides_required): another is rendered from the
-                # scene as last read, not read again.
+                # scene as last read, not read again. Not a film XPU2's realtime makes of the picture it has.
                 self._submit(dict(self._ipr_refine_scene,preview_buffer=key))
             if denoised and self._engine()=='moonlightipr' and not getattr(self.renderer,'moonlightipr_denoises',False):
                 # MoonLightIPR has not been denoising: it denoises the picture as it stands, a finished Render as well,
@@ -3322,11 +3339,12 @@ class Panel(Tools, QtWidgets.QWidget):
             self.status.setText('Cannot update buffer display: '+str(exc))
 
     def _realtime_has(self,key):
-        """Whether realtime's picture needs no other render for a denoised picture now chosen (key): XPU2's, which has none,
-        and MoonRay's where the denoiser's guides are rendered with it and, while it still renders, the display filter
-        shown until it is denoised."""
+        """Whether realtime's picture needs no other render for a denoised picture, or a film, now chosen (key): XPU2's, which has
+        no denoised one and makes a film of what it has, as long as it is there to (it is let go of once idle for long:
+        idle_release), and MoonRay's where the denoiser's guides are rendered with it and, while it still renders, the display
+        filter shown until it is denoised."""
         from .entities import filter_buffer
-        if self._xpu2_realtime():return True
+        if self._xpu2_realtime():return filter_buffer(key) not in self._xpu2_films() or self.renderer.session.running()
         return bool(getattr(self.renderer,'denoise_guides',None)) and (
             not self._rendering or key=='denoised_beauty' or filter_buffer(key) in getattr(self.renderer,'preview_files',{}))
 

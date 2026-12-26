@@ -39,6 +39,7 @@
 #include "../../native-port/modo_scene_memory.h"
 #include "../../moonlightipr/session/display_lut.h"
 #include "../../native-port/modo_shared_image.h"
+#include "../../native-port/modo_film_image.h"
 #include <OpenImageIO/imageio.h>
 #include "aov_write.h"
 #include "aov_deep_write.h"
@@ -2422,7 +2423,7 @@ bool envOn(const char* name, bool otherwise) {
 // on the session's picture).
 class FadingShared {
 public:
-    ModoSharedImage image;
+    ModoFilmImage image;  // through a dwVintageFilter's film while the kit looks at one: the last thing done to a picture
     ~FadingShared() {
         stop = true;
         if (ticker.joinable()) ticker.join();
@@ -2515,9 +2516,7 @@ public:
     // nothing of that key and size on screen, or no fade (seconds 0).
     bool begin(const std::string& key, unsigned width, unsigned height, double seconds, std::mutex& lock) {
         const size_t n = size_t(width) * height;
-        if (!(seconds > 0) || lastKey != key || lastW != width || lastH != height || !image.picture() || image.pictureBytes() != n * 3 * sizeof(float))
-            return false;
-        f.from.assign(image.picture(), image.picture() + n * 3);
+        if (!(seconds > 0) || lastKey != key || lastW != width || lastH != height || !image.last(f.from, n * 3)) return false;
         f.key = key, f.w = width, f.h = height, f.seconds = seconds, f.began = std::chrono::steady_clock::now();
         f.haveTarget = false, f.pictures = 0, f.ticks = 0, f.active = true;
         if (!running) {
@@ -3115,6 +3114,8 @@ int session(const Args& args, const fs::path& directory) {
     // lock before the picture: its fade's ticker holds it till the picture is gone.)
     std::mutex sharedMutex;
     FadingShared shared;
+    // The film the kit looks at (film.txt in the session's folder: modo_film_image.h's line; none: the pictures as they are).
+    if (useShared) shared.image.watch(directory / "film.txt");
     Outlines outlines(envOn("MOONRAY_MODO_BUCKETS", false));
     Checkpoints checkpoints;  // Safe Denoising's saves
     std::string liveId;
@@ -3802,7 +3803,7 @@ int session(const Args& args, const fs::path& directory) {
     const bool displayHere = envOn("XPU2_SESSION_DISPLAY", true);
     DisplayTable displayTable;
     auto displayDrawn = [&]() -> bool {
-        if (!displayHere) return false;
+        if (!displayHere || shared.image.films()) return false;  // (a film is made of the numbers, and drawn by itself)
         std::string path;
         {
             std::ifstream f(directory / "display.txt");

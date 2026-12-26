@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <moonray/rendering/displayfilter/DisplayFilter.h>
 #include <moonray/rendering/displayfilter/InputBuffer.h>
-#include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include "VintageAttributes.cc"
 #include "VintageFilter_ispc_stubs.h"
-#include "VintageStocks.h"
+#include "film_settings.h"
 
 using namespace moonray;
 // Each thread's halation sums (VintageFilter.ispc, HaloRows). Plain memory, with nothing to run when a thread ends: this
@@ -26,63 +24,33 @@ public:
     }
     void update() override {
         if(!get(attr_input)){fatal("VintageFilter needs a linear RGB input");return;}
-        mParams.stock=get(attr_stock);
-        mParams.gain=std::exp2(std::clamp(get(attr_exposure),-8.f,8.f));
-        mParams.grain=std::clamp(get(attr_grain),0.f,.2f);
-        mParams.seed=get(attr_seed);
-        mParams.halation=std::clamp(get(attr_halation),0.f,1.f);
-        mParams.mix=std::clamp(get(attr_mix),0.f,1.f);
-        if(mParams.stock<0 || mParams.stock>5){fatal("Unknown film stock");return;}
-        if(mParams.stock>=3){
-            const FilmStock& film=stocks[mParams.stock-3];
-            std::copy_n(film.layers,9,mParams.layers);
-            std::copy_n(film.prints,123,mParams.prints);
-            std::copy_n(film.densities,123,mParams.densities);
-            mParams.beside=film.beside;
-            mParams.beyond=film.beyond;
-        }
+        FilmSettings film;
+        film.stock=get(attr_stock);
+        film.exposure=get(attr_exposure);
+        film.grain=get(attr_grain);
+        film.film_width_mm=get(attr_film_width_mm);
+        film.grain_size_um=get(attr_grain_size_um);
+        film.grain_motion=get(attr_grain_motion);
+        film.grain_period=get(attr_grain_period);
+        film.halation_um=get(attr_halation_um);
+        film.seed=get(attr_seed);
+        film.halation=get(attr_halation);
+        film.mix=get(attr_mix);
 
         const auto& vars=getSceneClass().getSceneContext()->getSceneVariables();
+        film.frame=vars.get(SceneVariables::sFrameKey);
         const auto aperture=vars.getRezedApertureWindow();
         const auto region=vars.getRezedRegionWindow();
-        mParams.originX=int(region.mMinX)-int(aperture.mMinX);
-        mParams.originY=int(region.mMinY)-int(aperture.mMinY);
         const auto* cam=vars.getCamera();
-        float gate=get(attr_film_width_mm);
-        if(gate<=0 && cam){
+        float gate=0.f;
+        if(cam){
             const auto& cls=cam->getSceneClass();
             if(cls.getName()=="VintageCamera" || cls.getName()=="PerspectiveCamera" ||
                cls.getName()=="TiltShiftCamera")
                 gate=cam->get(cls.getAttributeKey<Float>("film_width_aperture"));
         }
-        if(!(gate>0) || !std::isfinite(gate))gate=36.f;
-        const double pitch=1000.*std::clamp(gate,.1f,250.f)/std::max(int(aperture.width()),1);
-        mParams.cells=pitch/std::clamp(get(attr_grain_size_um),1.f,500.f);
-        const int motion=get(attr_grain_motion);
-        const double frame=vars.get(SceneVariables::sFrameKey);
-        const double t=motion?frame/std::max(1,get(attr_grain_period)):0.;
-        const unsigned step=static_cast<unsigned>(static_cast<int64_t>(std::floor(t)));
-        mParams.seed+=step*0x6d2b79f5u;
-        mParams.blend=motion==2?float(t-std::floor(t)):0.f;
-
-        // Integrate the Gaussian over pixel extents. For very wide kernels,
-        // group symmetric intervals and sample at their weighted centroids.
-        const double sigma=std::clamp(get(attr_halation_um),1.f,1000.f)/pitch;
-        const int radius=std::max(1,int(std::ceil(3*sigma)));
-        const auto cdf=[&](double x){return .5*std::erf(x/(std::sqrt(2.)*sigma));};
-        const double mass=2*cdf(radius+.5);
-        mParams.tapCount=std::min(32,radius);
-        mParams.offsets[0]=0;
-        mParams.weights[0]=2*cdf(.5)/mass;
-        for(int i=1;i<=mParams.tapCount;++i){
-            double a=.5+std::floor(double(i-1)*radius/mParams.tapCount);
-            double b=.5+std::floor(double(i)*radius/mParams.tapCount);
-            double w=cdf(b)-cdf(a);
-            double mean=w>0?sigma*(std::exp(-.5*a*a/(sigma*sigma))-std::exp(-.5*b*b/(sigma*sigma)))
-                             /(std::sqrt(2.*3.141592653589793)*w):a;
-            mParams.offsets[i]=std::clamp(int(std::round(mean)),int(a+.5),int(b-.5));
-            mParams.weights[i]=w/mass;
-        }
+        if(!filmParameters(film,gate,int(aperture.width()),int(region.mMinX)-int(aperture.mMinX),
+                           int(region.mMinY)-int(aperture.mMinY),mParams)){fatal("Unknown film stock");return;}
     }
 private:
     void getInputData(const displayfilter::InitializeData&,displayfilter::InputData& data) const override {

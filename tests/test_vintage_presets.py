@@ -121,8 +121,8 @@ class Presets(unittest.TestCase):
             self.assertLess(b, g)
         self.assertGreater(blue[0][1], blue[1][1])
         self.assertGreater(blue[1][1], blue[2][1])
-        # What each takes from a grey, as the black and white film weighs the colours (VintageFilter.ispc), is what it says.
-        self.assertIn('.27f*latent.r+.62f*latent.g+.11f*latent.b', read('vintage/VintageFilter.ispc'))
+        # What each takes from a grey, as the black and white film weighs the colours (film.isph), is what it says.
+        self.assertIn('.27f*latent.r+.62f*latent.g+.11f*latent.b', read('vintage/film.isph'))
         for c, (r, g, b) in zip(('Yellow', 'Orange', 'Red'), blue):
             stops = -math.log2(.27 * r + .62 * g + .11 * b)
             self.assertIn('Takes %.1f stops' % stops, vintage_presets.described('glass', c + ' for Black and White'), c)

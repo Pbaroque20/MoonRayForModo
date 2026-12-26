@@ -100,7 +100,7 @@ def positive_curve(density,contrast):
     return row
 
 def develop(rgb,index):
-    """A linear colour as stock 3+index prints it, without grain or halation: VintageFilter.ispc's measured()."""
+    """A linear colour as stock 3+index prints it, without grain or halation: film.isph's measured()."""
     name,_,density,sensitivity=STOCKS[index]
     near,far=(10*INTERIMAGE[name]*k for k in (BESIDE,BEYOND))
     def along(curve,u):
