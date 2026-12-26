@@ -21,6 +21,7 @@ from pathlib import Path
 from build_async import HEADERS
 from native_build import bc6h_kernels, build, build_units
 from reference_runtime import sha, verify
+from session_film import SOURCES as FILM_SOURCES, film_kernels
 
 HERE = Path(__file__).resolve().parent
 PROGRAM_SOURCES = HEADERS + ('async_gpu.cu', 'async_material.cu', 'async_maps.cu', 'async_lights.cu', 'async_lobes.cu', 'async_volumes.cu', 'async_dwa.cu', 'async_dwalobes.cu', 'async_extras.cu', 'async_adaptive.cu',
@@ -66,6 +67,7 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
     files = list(HERE.glob('*.h')) + [HERE / n for n in ('xpu2_session.cc', 'xpu2_scene.cc', 'xpu2_cpu.cc', 'xpu2_meshopt.cc', 'xpu2_bc6h.cc', 'build_session.py', 'native_build.py',
                                                          'xpu2_geom.cc', 'build_geom.py')]
     files += sorted((HERE.parents[1] / 'native-port').glob('modo_*.h'))
+    files += FILM_SOURCES  # a dwVintageFilter's film on the session's pictures (native-port/modo_film_image.h)
     files += sorted((HERE.parents[1] / 'rhea').glob('*.h'))  # XPU2 RT (Rhea): rhea_realtime.h and what it includes
     held = {str(p): sha(p) for p in files}
     report = {'status': 'incomplete', 'source_hashes': held, 'async_build': str(async_build),
@@ -111,14 +113,15 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
             geom_thread.start()
             try:
                 kernels, kernel_flags = bc6h_kernels(source, work / 'bc6h', target)
+                film, film_flags = film_kernels(source, work / 'film', target)
                 # Enable only AVX2 above the baseline. Do not assume FMA or BMI2.
                 flags = ['-mavx2', '-DXPU2_AVX2_SESSION'] if fast else ['-mno-avx2']
                 exe, native = build_units(source, [HERE / n for n in ('xpu2_session.cc', 'xpu2_scene.cc', 'xpu2_cpu.cc', 'xpu2_meshopt.cc', 'xpu2_bc6h.cc')],
                     work / 'native', [runtime / 'libembree4.dll', runtime / 'librendering_lpe.dll',
                     runtime / 'librendering_displayfilter.dll', runtime / 'libdeepfile.dll',
-                    runtime / 'libOpenEXR-3_4.dll', runtime / 'libImath-3_2.dll', *kernels, '-lcfgmgr32', '-lwinmm', '-lbcrypt', '-lws2_32', '-liphlpapi'],
+                    runtime / 'libOpenEXR-3_4.dll', runtime / 'libImath-3_2.dll', *kernels, *film, '-lcfgmgr32', '-lwinmm', '-lbcrypt', '-lws2_32', '-liphlpapi'],
                     ['-I' + str(v) for v in include] + ['-I' + str(source / 'upstream/meshoptimizer/src'), '-DXPU2_SPLIT_UNITS',
-                    '-mno-fma'] + flags + kernel_flags)
+                    '-mno-fma'] + flags + kernel_flags + film_flags)
             finally:
                 geom_thread.join()
             suffix = '_avx2' if fast else ''
@@ -196,6 +199,8 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
                     'libraries': [p.name for p in libraries], 'proxies': len(proxies)}
         if isa == 'both':
             manifest['avx2'] = {n: sha(rt / n) for n in ('moonray_xpu2_avx2.exe', 'xpu2_geom_avx2.dll')}
+        # What the kit asks before it counts on it (native.xpu2_shows_film): RT through a dwVintageFilter's film.
+        manifest['film'] = 1
         (rt / 'xpu2-runtime.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
         report.update(status='passed', runtime=str(rt), **manifest)
     except Exception as error:
