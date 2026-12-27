@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""Fit to Camera (entities.curtain_fit, lxserv/moonray_volume_fit.py; the user, 2026-12-14: "a button to set the size of
-the volume to fit in a camera's frame"): a rain, fog or ice curtain sized to the render camera's frame where it stands."""
+"""Fit to Camera (entities.curtain_fit, lxserv/moonray_volume_fit.py): a rain, fog or ice curtain brought before the
+render camera, facing it and filling its frame, wherever it stood (the user, 2026-12-14: "a button to set the size of the
+volume to fit in a camera's frame"; 2026-12-26: "the curtain itself should just position itself to where the user already
+has the camera oriented")."""
 import math
 import pathlib
 import sys
@@ -31,8 +33,17 @@ def present():
     return [name for name in entities.CURTAINS if name in entities.catalog()]
 
 
+def camera_at(x, y, z, turn_y=0.0, pitch=0.0, roll=0.0, scale=1.0):
+    """CAMERA rolled, pitched up and turned (radians), then placed."""
+    def times(a, b):
+        return [[sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+    cz, sz, cx, sx, cy, sy = (f(v) for v in (roll, pitch, turn_y) for f in (math.cos, math.sin))
+    axes = times(times([[cz, sz, 0], [-sz, cz, 0], [0, 0, 1]], [[1, 0, 0], [0, cx, sx], [0, -sx, cx]]), [[cy, 0, -sy], [0, 1, 0], [sy, 0, cy]])
+    return dict(CAMERA, matrix=[v * scale for v in axes[0]] + [0] + [v * scale for v in axes[1]] + [0] + [v * scale for v in axes[2]] + [0, x, y, z, 1])
+
+
 def hits(matrix, camera, aspect):
-    """Where the frame's corner rays cross the curtain's middle plane, in its own frame."""
+    """Where the frame's corner rays cross the curtain's middle plane, in its own frame; ahead of the camera, all four."""
     from moonray_modo.backplate import card
     to_local = inverse(matrix)
     near, _, _ = card(camera, aspect, 0.0)
@@ -41,59 +52,99 @@ def hits(matrix, camera, aspect):
     for a, b in zip(near, far):
         o, d = transform(to_local, a), turn(to_local, [b[k] - a[k] for k in range(3)])
         t = -o[2] / d[2]
+        assert t > 0
         out.append((o[0] + t * d[0], o[1] + t * d[1]))
     return out
 
 
-class Fit(unittest.TestCase):
-    def test_a_curtain_facing_the_camera_takes_the_frame(self):
-        where, size = entities.curtain_fit(placed(0, 0, -100), [2000, 1000, 200], CAMERA, ASPECT)
-        self.assertEqual([round(v, 9) for v in where], [0.0, 0.0, -100.0])
-        self.assertEqual([round(v, 9) for v in size], [100.0, 50.0, 200.0])  # its depth kept
+def deep(matrix, camera):
+    """How far before the camera the curtain's middle is, along the view."""
+    m = camera['matrix']
+    length = math.sqrt(sum(v * v for v in m[8:11]))
+    return -sum((matrix[12 + k] - m[12 + k]) * m[8 + k] for k in range(3)) / length
 
-    def test_an_off_centre_curtain_slides_into_the_frame(self):
-        # Off to the side and up, at the same distance: slid back to the middle of the view, not grown.
-        where, size = entities.curtain_fit(placed(30, 10, -100), [10, 10, 4], CAMERA, ASPECT)
-        self.assertEqual([round(v, 9) for v in where], [0.0, 0.0, -100.0])
+
+class Fit(unittest.TestCase):
+    def fills(self, matrix, size, camera, aspect=ASPECT):
+        """The curtain's four corners are the frame's, and its near face looks at the camera."""
+        for (x, y), (right, up) in zip(hits(matrix, camera, aspect), ((-1, -1), (1, -1), (1, 1), (-1, 1))):
+            self.assertAlmostEqual(x, right * size[0] / 2, places=6)
+            self.assertAlmostEqual(y, up * size[1] / 2, places=6)
+        self.assertGreater(sum(matrix[8 + k] * camera['matrix'][8 + k] for k in range(3)), 0.0)
+
+    def test_a_curtain_facing_the_camera_takes_the_frame(self):
+        matrix, size = entities.curtain_fit(placed(0, 0, -100), [2000, 1000, 20], CAMERA, ASPECT)
+        self.assertEqual([round(v, 9) for v in matrix], placed(0, 0, -100))
+        self.assertEqual([round(v, 9) for v in size], [100.0, 50.0, 20.0])  # its depth kept
+
+    def test_an_off_centre_curtain_comes_to_the_middle(self):
+        # Off to the side and up, as deep in the view: brought to the middle of it, not grown.
+        matrix, size = entities.curtain_fit(placed(30, 10, -100), [10, 10, 4], CAMERA, ASPECT)
+        self.assertEqual([round(v, 9) for v in matrix], placed(0, 0, -100))
         self.assertEqual([round(v, 9) for v in size], [100.0, 50.0, 4.0])
 
-    def test_a_turned_curtain_covers_the_frame_edge_to_edge(self):
-        matrix = placed(-40, 5, -300, turn_y=math.radians(35))
-        where, size = entities.curtain_fit(matrix, [1, 1, 7], CAMERA, ASPECT)
-        fitted = list(matrix[:12]) + list(where) + [1]
-        corners = hits(fitted, CAMERA, ASPECT)
-        xs, ys = [c[0] for c in corners], [c[1] for c in corners]
-        # Its sides on the outermost corners: every corner of the frame on the curtain, none of it beyond the frame.
-        self.assertAlmostEqual(max(xs), size[0] / 2, places=6)
-        self.assertAlmostEqual(min(xs), -size[0] / 2, places=6)
-        self.assertAlmostEqual(max(ys), size[1] / 2, places=6)
-        self.assertAlmostEqual(min(ys), -size[1] / 2, places=6)
-        self.assertEqual(size[2], 7.0)
-        # Slid within its own plane: its distance along its own Z unchanged.
-        self.assertAlmostEqual(transform(inverse(matrix), where)[2], 0.0, places=6)
+    def test_it_faces_the_camera_however_it_was_turned(self):
+        # Edge-on and turned away among them: the camera is asked for nothing (it was told to turn, until 2026-12-26).
+        for degrees in (35, 90, 150, 180, -90):
+            matrix, size = entities.curtain_fit(placed(-40, 5, -300, turn_y=math.radians(degrees)), [1, 1, 7], CAMERA, ASPECT)
+            self.assertEqual([round(v, 9) for v in matrix], placed(0, 0, -300), degrees)
+            self.assertEqual([round(v, 9) for v in size], [300.0, 150.0, 7.0], degrees)
+
+    def test_a_curtain_out_of_the_view_comes_into_it_as_far_away(self):
+        for x, y, z in ((0, 0, 100), (100, 0, 0), (60, 0, 80), (0, -100, 0), (-99, 0, -math.sqrt(10000 - 99 ** 2))):
+            matrix, size = entities.curtain_fit(placed(x, y, z), [1, 1, 1], CAMERA, ASPECT)
+            self.assertEqual([round(v, 6) for v in matrix], placed(0, 0, -100), (x, y, z))
+            self.assertEqual([round(v, 6) for v in size], [100.0, 50.0, 1.0], (x, y, z))
+
+    def test_it_goes_where_the_camera_looks(self):
+        # Up, down, tilted, straight down, and of a scale: always the frame, corner for corner, and square to the view.
+        for camera in (camera_at(5, 2, 9, math.radians(140), math.radians(25)), camera_at(-3, 40, 0, 0.3, math.radians(-90)),
+                       camera_at(1, 1, 1, -2.0, -0.4, math.radians(20)), camera_at(0, 0, 0, 1.0, 0.2, 0.0, scale=3.0)):
+            for curtain in (placed(400, 30, -900, 0.7), placed(-20, 0, 700, 1.5), placed(5, 2, 9)):
+                matrix, size = entities.curtain_fit(curtain, [2000, 1000, 200], camera, ASPECT)
+                self.fills(matrix, size, camera)
+                self.assertEqual(size[2], 200.0)
+                self.assertGreaterEqual(deep(matrix, camera), 101.0 - 1e-9)
+
+    def test_the_camera_never_stands_in_it(self):
+        # A fog bank about the camera: before it, its near face just ahead.
+        matrix, size = entities.curtain_fit(placed(0, 0, -5), [2000, 50, 200], CAMERA, ASPECT)
+        self.assertAlmostEqual(deep(matrix, CAMERA), 101.0, places=9)
+        self.fills(matrix, size, CAMERA)
+        # Its depth is in its own units: three times as deep in the world where it is scaled so.
+        matrix, _ = entities.curtain_fit(placed(0, 0, 0, scale=(1.0, 1.0, 3.0)), [1, 1, 200], CAMERA, ASPECT)
+        self.assertAlmostEqual(deep(matrix, CAMERA), 303.0, places=9)
 
     def test_a_scaled_curtain_is_sized_in_its_own_units(self):
-        # Scaled twice along X: half the size makes the same width in the world.
-        _, size = entities.curtain_fit(placed(0, 0, -100, scale=(2.0, 1.0, 1.0)), [1, 1, 1], CAMERA, ASPECT)
+        # Scaled twice along X: half the size makes the same width in the world, and the scale stays.
+        matrix, size = entities.curtain_fit(placed(0, 0, -100, turn_y=0.4, scale=(2.0, 1.0, 1.0)), [1, 1, 1], CAMERA, ASPECT)
         self.assertEqual([round(v, 9) for v in size[:2]], [50.0, 50.0])
+        self.assertEqual([round(v, 9) for v in matrix], placed(0, 0, -100, scale=(2.0, 1.0, 1.0)))
 
     def test_an_orthographic_camera_fits_its_width(self):
         ortho = dict(CAMERA, projection='ortho', ortho_width=40.0)
-        where, size = entities.curtain_fit(placed(3, 0, -100), [1, 1, 1], ortho, ASPECT)
-        self.assertEqual([round(v, 9) for v in size[:2]], [40.0, 20.0])
-        self.assertEqual([round(v, 9) for v in where], [0.0, 0.0, -100.0])
+        for curtain in (placed(3, 0, -100), placed(0, 0, 100, 1.0)):
+            matrix, size = entities.curtain_fit(curtain, [1, 1, 1], ortho, ASPECT)
+            self.assertEqual([round(v, 9) for v in size[:2]], [40.0, 20.0])
+            self.assertEqual([round(v, 9) for v in matrix], placed(0, 0, -100))
 
     def test_the_film_offset_moves_the_frame(self):
         # Film shifted right by a tenth of the film: the frame's middle moves right by a tenth of its width at 100.
         shifted = dict(CAMERA, film_offset=[3.6, 0.0])
-        where, size = entities.curtain_fit(placed(0, 0, -100), [1, 1, 1], shifted, ASPECT)
+        matrix, size = entities.curtain_fit(placed(0, 0, -100), [1, 1, 1], shifted, ASPECT)
         self.assertEqual([round(v, 9) for v in size[:2]], [100.0, 50.0])
-        self.assertAlmostEqual(where[0], 10.0, places=9)
+        self.assertAlmostEqual(matrix[12], 10.0, places=9)
 
-    def test_a_curtain_behind_or_edge_on_is_left_alone(self):
-        self.assertIsNone(entities.curtain_fit(placed(0, 0, 100), [1, 1, 1], CAMERA, ASPECT))
-        # Edge-on: its plane holds the view's axis, so the frame's corners meet it on both sides of the camera.
-        self.assertIsNone(entities.curtain_fit(placed(0, 0, -100, turn_y=math.radians(90)), [1, 1, 1], CAMERA, ASPECT))
+    def test_fitting_again_changes_nothing(self):
+        # From in front, from behind and from around the camera, a film shifted far among the cameras.
+        cameras = [CAMERA, camera_at(5, 2, 9, 2.0, 0.5, 0.3), dict(camera_at(1, 0, 0, 0.4), film_offset=[90.0, -20.0]),
+                   dict(camera_at(0, 3, 0, 0.1, -0.7), projection='ortho', ortho_width=12.0)]
+        for camera in cameras:
+            for curtain in (placed(30, 10, -100, 0.5), placed(0, 0, 900), placed(1, 0, 0)):
+                first, size = entities.curtain_fit(curtain, [10, 10, 40], camera, ASPECT)
+                again, same = entities.curtain_fit(first, size, camera, ASPECT)
+                for a, b in zip(first + size, again + same):
+                    self.assertAlmostEqual(a, b, places=6)
 
     def test_every_curtain_volume_is_sized(self):
         # dwRainVolume's always (0.6.3.4); dwFogVolume's and dwIceCloud's where Atmospherics are in (0.6.4).
@@ -115,8 +166,11 @@ class Wiring(unittest.TestCase):
         self.assertIn("lx.bless(Fit, 'moonray.volume.fitCamera')", command)
         self.assertIn('lx.symbol.fCMD_MODEL | lx.symbol.fCMD_UNDO', command)
         self.assertIn('entities.class_of(item) in entities.CURTAINS', command)
+        # It tells nobody how to turn the camera: its only message is for a scene without one to fit to.
+        self.assertEqual(command.count('dialogs.'), 1)
+        self.assertIn('needs a perspective or orthographic render camera', command)
         # The camera the renderers render through, framed as the reading frames it.
-        self.assertIn('host.rendered_view(scene)', command)
+        self.assertIn('host.rendered_view(modo.Scene())', command)
         host = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/host.py').read_text(encoding='utf-8')
         self.assertIn('def rendered_view(scene):', host)
         self.assertIn('camera = rendered_camera(scene)', host[host.index('def rendered_view(scene):'):])
