@@ -75,7 +75,7 @@ class EveryMeshWhole(unittest.TestCase):
     def test_missing_uv_maps_whole(self):
         source = (KIT / 'moonray_modo/host.py').read_text(encoding='utf-8')
         self.assertIn('def uv_source(whole, name, tags=None):', source)
-        self.assertIn("return rows_mask(whole.uv_values[which], 2, whole.counts, bytes(valid))", source)
+        self.assertIn("return values if mesh_reader.unnamed(name) else rows_mask(values, 2, whole.counts, bytes(valid))", source)
 
 
 if __name__ == '__main__':
